@@ -60,13 +60,7 @@ import {
   sinceRaised,
   unmetDismissedEarlier,
 } from './earlierFindings.js'
-import type {
-  DismissedFacts,
-  EarlierFinding,
-  PathFate,
-  ReviewLists,
-  SinceRaised,
-} from './earlierFindings.js'
+import type { DismissedFacts, EarlierFinding, ReviewLists, SinceRaised } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
@@ -1168,25 +1162,14 @@ async function runPasses(
   // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
   let checked: FixedCounts | undefined
-  const treeFolds = new Set(treePaths.map(foldName))
   const diffPaths = [...request.changedFiles, ...diff.files.map((file) => file.path)]
-  /** What became of an earlier finding's file. One the pull request added and then took out is in neither place. */
-  const fateNow = (part: EarlierFinding): PathFate => {
-    const fate = fateOf(diff, part.path)
-    const gone =
-      part.changedBefore &&
-      fate.kind === 'there' &&
-      findDiffFile(diff, part.path) === undefined &&
-      !treeFolds.has(foldName(part.path))
-    return gone ? { kind: 'deleted' } : fate
-  }
-  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or a deleted one.
+  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
   const stands = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): boolean =>
     fixStands({
       path: part.path,
       cited,
       opened,
-      fate: fateNow(part),
+      fate: fateOf(diff, part.path),
       deletedBefore: part.deletedBefore,
       changed: diffPaths,
     })
@@ -1207,18 +1190,12 @@ async function runPasses(
       changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
     }
   }
-  const since = (
-    part: EarlierFinding,
-    entry: EarlierFinding,
-    cited: string,
-    opened: ReadonlySet<string>,
-  ): SinceRaised =>
+  const since = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): SinceRaised =>
     sinceRaised({
       part,
-      others: partsOf(entry).filter((other) => other.id !== part.id),
       cited,
       opened,
-      fate: fateNow(part),
+      fate: fateOf(diff, part.path),
       diffPaths,
       textHash: request.textHash,
       changed: changes.get(part.raised?.head ?? '') ?? null,
@@ -1229,14 +1206,14 @@ async function runPasses(
     cited: string,
     opened: ReadonlySet<string>,
   ): SinceRaised => {
-    const found = partsOf(entry).map((part) => since(part, entry, cited, opened))
+    const found = partsOf(entry).map((part) => since(part, cited, opened))
     if (found.includes('unread')) return 'unread'
     return found.includes('unchanged') ? 'unchanged' : 'changed'
   }
   /** The files an earlier finding names that a `fixed` needs opened: all but those the diff deletes. */
   const ownFiles = (earlierOne: EarlierFinding): string[] =>
     partsOf(earlierOne).flatMap((part) => {
-      const fate = fateNow(part)
+      const fate = fateOf(diff, part.path)
       if (fate.kind === 'deleted' && !part.deletedBefore) return []
       return [fate.kind === 'renamed' ? fate.to : part.path]
     })
@@ -1552,7 +1529,7 @@ async function runPasses(
       const entry =
         earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
       const opened = openedByFinding.get(entry.id) ?? followupOpened
-      return stands(part, cited, opened) && since(part, entry, cited, opened) === 'changed'
+      return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
     },
   })
   const carried = carryEarlier(settled, {

@@ -439,7 +439,8 @@ a finding that was not asked about is ignored, and a finding given two different
 
 A serious finding (major or blocker, about security, or about what the pull request says it does) is cleared only if
 something changed since it was first raised: a file it names, a file the "fixed" cites, or, for the last kind, the title
-or description. So asking again with nothing changed cannot clear one; dismiss it if it is wrong. The review's record and its line in `prowlet log` say how
+or description. So at an unchanged commit, asking again cannot clear one, because nothing changed; if you disagree with
+it, dismiss it. If the commit it was first raised at can no longer be read, it stays. The review's record and its line in `prowlet log` say how
 many "fixed" answers there were, how many stood, and why the others were thrown away (counts only).
 
 ```text
@@ -469,8 +470,10 @@ are carried without asking, and the posted list names at most 50 and says "and N
 A finding you dismissed on that pull request (see [Dismissing a finding](#dismissing-a-finding)) is left out of all of this: it is not asked about and not carried.
 
 Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
-second opinion. When every earlier finding that blocks is a cited fix and nothing new stops the approval, the review may
-approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and the request
+second opinion. At an unchanged commit a serious finding cannot clear by asking again, because nothing changed; if you
+disagree with it, [dismiss it](#dismissing-a-finding) (an edit of the title or description can still clear one about
+what the pull request says). When every earlier finding that blocks is a cited fix and nothing new stops the approval,
+the review may approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and the request
 you made counts instead). A finding the second look does not repeat is not cleared by that: it stays unless the check
 cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
@@ -1356,7 +1359,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
-| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again is a second opinion that may approve (see "Earlier findings, new commits and asking again"); the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
+| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again is a second opinion that may approve, though at an unchanged commit it cannot clear a serious finding (dismiss one you disagree with; see "Earlier findings, new commits and asking again"); the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 | **Dismiss finding** and **Undo dismissal** | each finding that holds the approval, on the pull request screen | `prowlet dismiss-finding`, `prowlet undismiss-finding` | the command's sentence, for instance "dismissed F1 (...) of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; ..."; a finding set that changed since the page was drawn is refused and nothing is dismissed |
 | **Remember this** | each finding that holds the approval and is not dismissed, beside Dismiss finding | `prowlet dismiss-finding --remember` | "The finding is dismissed and your reason is kept as note m-... for acme/api", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be used), both facts and the command's reason. The dialog says what happens in plain words, starts with an empty reason, shows its 300-character limit, and for a security finding says before the click that a note can never set a security finding aside |

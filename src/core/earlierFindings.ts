@@ -2,10 +2,10 @@
 //
 //   newest review record of the pull request ──earlierFindingsOf──► EarlierFinding[]   (every finding that held the approval)
 //        │
+//        ▼  joinLinkedEarlier: findings the record links as one problem become one entry, asked about once
+//        │
 //        ▼  the follow-up pass (panel.ts) answers the most severe ones at the commit being reviewed: fixed (cited), still, unsure
 //   settleEarlier ──► entries (how each one stands) + the findings that stay open
-//        │
-//        ▼  joinLinkedEarlier: findings the record links as one problem become one entry, asked about once
 //        │
 //        ▼  carryEarlier: a finding that stays open joins this review's blocking findings, questions, holding refuted
 //           findings or lowered nits (as it held before), folded into a finding of this review that reports the same thing
@@ -72,8 +72,6 @@ export type EarlierFinding = {
   kind: EarlierKind
   /** The earlier review already listed this path as deleted, so a deletion now is not a fix of it. */
   deletedBefore: boolean
-  /** An earlier review listed this path as changed and not deleted: gone from the diff and the checkout, it was deleted. */
-  changedBefore: boolean
   /** Where it was first raised; absent when no record says, and then a serious finding is never cleared. */
   raised?: Raised
   /** The id of the owner's note that set this finding aside in that review, when one did. */
@@ -242,15 +240,6 @@ export function earlierFindingsOf(
   const deleted = new Set((record.coverage?.deleted ?? []).map(comparablePath))
   // Only a record that says its verdicts are kept as they were can vouch for a stored `confirmed`.
   const verdictsKept = record.coverage?.verdictsKept === true
-  const changed = new Set(
-    [record, ...history]
-      .flatMap(({ coverage }) => [
-        ...(coverage?.readInFull ?? []),
-        ...(coverage?.diffOnly ?? []),
-        ...(coverage?.binary ?? []),
-      ])
-      .map(comparablePath),
-  )
   const candidates: Candidate[] = []
   for (const kept of record.findings) {
     // A severity or category this version does not know is kept at the heaviest weight, never dropped.
@@ -276,7 +265,6 @@ export function earlierFindingsOf(
       verified: verdictsKept && kept.verdict === 'confirmed',
       kind,
       deletedBefore: deleted.has(comparablePath(kept.file)),
-      changedBefore: changed.has(comparablePath(kept.file)),
       ...(raised === undefined ? {} : { raised }),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
     }
@@ -539,12 +527,10 @@ export type SinceRaised = 'changed' | 'unchanged' | 'unread'
 /**
  * Whether anything a `fixed` could rest on changed since a finding was raised: a file it names, a file the citation
  * names, or, for a finding about what the pull request says, the title or description. Always `changed` for a finding
- * that is not serious. A file another part of the same entry names is that part's reason, not this one's.
+ * that is not serious. Findings linked as one problem have one cause, so a cited fix in one of their files counts for each.
  */
 export function sinceRaised(input: {
   part: EarlierFinding
-  /** The other findings of the same entry. */
-  others: readonly EarlierFinding[]
   cited: string
   opened: ReadonlySet<string>
   fate: PathFate
@@ -559,10 +545,7 @@ export function sinceRaised(input: {
   if (!isSerious(part)) return 'changed'
   if (changed === null) return 'unread'
   const own = [part.path, ...(fate.kind === 'renamed' ? [fate.to] : [])].map(comparablePath)
-  const theirs = new Set(input.others.map((other) => comparablePath(other.path)))
-  const named = citedFiles(input.cited, input.opened, input.diffPaths).filter(
-    (path) => !theirs.has(path),
-  )
+  const named = citedFiles(input.cited, input.opened, input.diffPaths)
   if ([...own, ...named].some((path) => changed.has(path))) return 'changed'
   const before = part.raised?.text
   const edited = before !== undefined && textHash !== undefined && before !== textHash

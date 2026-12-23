@@ -3686,7 +3686,7 @@ describe('a serious earlier finding is cleared only when something changed since
     assert.equal(run.panel.earlier?.checked?.unchanged, 1)
     assert.match(
       followUpNote(run.panel.earlier?.checked),
-      /thrown away 1 \(1 with nothing changed since it was raised\)/,
+      /thrown away 1 \(1 with no change in a file it names or cites\)/,
     )
   })
 
@@ -3772,7 +3772,7 @@ describe('a serious earlier finding is cleared only when something changed since
     )
   })
 
-  it('a joined problem needs a reason for every part', async () => {
+  it('a problem linked over two files is cleared by the one fix, when both files were opened', async () => {
     const record = {
       headSha: RAISED,
       findings: [
@@ -3788,30 +3788,44 @@ describe('a serious earlier finding is cleared only when something changed since
     }
     const joined = joinLinkedEarlier(earlierFindingsOf(record), record)
     assert.equal(joined.length, 1)
-    const one = await fixedWith(joined, 'src/a.ts:12 ok', { since: () => ['src/a.ts'] })
-    assert.equal(statusOf(one), 'still')
-    const both = await fixedWith(joined, 'src/a.ts:12 ok', {
-      since: () => ['src/a.ts', 'src/b.ts'],
-    })
-    assert.equal(statusOf(both), 'fixed')
+    const fixed = await fixedWith(joined, 'src/a.ts:12 ok', { since: () => ['src/a.ts'] })
+    assert.equal(statusOf(fixed), 'fixed')
+    assert.equal(fixed.panel.blocking.length, 0)
+    const nothing = await fixedWith(joined, 'src/a.ts:12 ok')
+    assert.equal(statusOf(nothing), 'still')
+    const oneOpened = await fixedWith(joined, 'src/a.ts:12 ok', { since: () => ['src/a.ts'] }, [
+      'src/a.ts',
+    ])
+    assert.equal(statusOf(oneOpened), 'still')
   })
 
-  it('a file the pull request added and took out again counts as deleted', async () => {
-    const gone = { ...MAJOR, file: 'src/gone.ts' }
-    const record = (listed: string[]) => ({
+  it('a file the pull request added and moved away unfixed is not a fix: every finding on it stays', async () => {
+    const at = (id: string, over: Partial<KeptFinding>): KeptFinding =>
+      keptOf({ id, file: 'src/new.ts', text: `${id}\nThe token goes to the log.`, ...over })
+    const earlier = earlierFindingsOf({
       headSha: RAISED,
-      coverage: { readInFull: listed, diffOnly: [], deleted: [], binary: [] },
-      findings: [keptOf(gone)],
+      coverage: { readInFull: ['src/new.ts'], diffOnly: [], deleted: [], binary: [] },
+      findings: [
+        at('F1', { severity: 'blocker' }),
+        at('F2', { severity: 'major', category: 'security' }),
+        at('F3', { severity: 'minor' }),
+      ],
     })
-    const clear = async (listed: string[]) =>
-      statusOf(
-        await fixedWith(earlierFindingsOf(record(listed)), 'src/gone.ts is gone', {
-          since: () => ['src/gone.ts'],
-        }),
-      )
-    assert.equal(await clear(['src/gone.ts']), 'fixed')
-    // a path no earlier review saw changed is only missing, not deleted
-    assert.equal(await clear([]), 'still')
+    const run = await review({
+      earlier,
+      followup: (ids) => ({
+        answers: ids.map((id) => ({ id, answer: 'fixed', cited: 'src/new.ts no longer exists' })),
+        reads: [],
+      }),
+      request: { diff: FILE_DIFF_B, changedFiles: ['src/b.ts'] },
+      files: ['src/b.ts'],
+      since: () => ['src/new.ts', 'src/b.ts'],
+    })
+    assert.deepEqual(
+      run.panel.earlier?.entries.map((entry) => entry.status),
+      ['still', 'still', 'still'],
+    )
+    assert.notEqual(decisionOf(run.panel).kind, 'approve')
   })
 
   it('the record keeps the raising head and a hash of the text, and a carried finding keeps the ones it had', async () => {

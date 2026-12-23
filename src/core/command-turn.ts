@@ -134,7 +134,7 @@ export function followUpNote(checked: FixedCounts | undefined): string {
     ...(checked.nothingCited > 0 ? [`${checked.nothingCited} with nothing cited`] : []),
     ...(checked.contradicted > 0 ? [`${checked.contradicted} also called still there`] : []),
     ...(checked.unchanged > 0
-      ? [`${checked.unchanged} with nothing changed since it was raised`]
+      ? [`${checked.unchanged} with no change in a file it names or cites`]
       : []),
     ...(checked.headUnread > 0
       ? [`${checked.headUnread} whose raising commit could not be read`]

@@ -601,7 +601,6 @@ describe('who is given the files', () => {
     verified: true,
     kind: 'blocking',
     deletedBefore: false,
-    changedBefore: true,
   }
 
   it('gives them to the trace, the correctness lens and the intent lens, and to no other pass (every pass runs)', async () => {

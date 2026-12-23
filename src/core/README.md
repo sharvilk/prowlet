@@ -6871,13 +6871,12 @@ Read of `SRC/A.ts` does not open `src/a.ts`).
 What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a file the pass
 opened, and the finding's own file opened by the pass. A word of the citation, less a trailing `:line`, names a file by
 its full path, or by the end of its path or its bare name when that fits exactly one file among those the diff changes
-and those the pass opened (`namesOpened`). The words are read from the citation as the pass wrote it
+and those the pass opened (`citedFiles`). The words are read from the citation as the pass wrote it
 (`citedAsWritten`), because cleaning escapes underscores and backticks; only the cleaned `cited` is kept, shown or
 logged. A path the diff shows
 deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough, unless
 the earlier review's coverage already listed that path as deleted (then the deletion is not a fix, and the file would
-have to be opened like any other). A file the pull request added and later removed is in neither the diff nor the
-commit's tree: when an earlier record listed it as changed, it counts as deleted. A citation may end its location with punctuation (`src/a.ts:42.`). A
+have to be opened like any other). A citation may end its location with punctuation (`src/a.ts:42.`). A
 renamed path follows the new path: the pass must have opened the new path. A path that is now a link, a submodule or a
 directory, or that the diff does not mention and the checkout lacks, is not gone and cannot be opened, so its finding
 stays open. Everything else leaves it open:
@@ -6885,8 +6884,10 @@ stays open. Everything else leaves it open:
 **A serious finding also needs a change (`sinceRaised`).** Serious means major or blocker, a security finding, or one
 about what the pull request says it does (the intent lens, or the claim tag). Its `fixed` stands only when, since the
 commit of the review that first raised it, git lists a change to a file it names or to a file the citation names, or,
-for a finding about what the pull request says, the title or description was edited. Each part of a joined entry needs
-its own reason: a file only another part names does not count for it. Other findings are not checked this way.
+for a finding about what the pull request says, the title or description was edited. Findings joined into one entry
+have one cause, so a changed file the citation names counts for every part; each part's file must still have been
+opened. Other findings are not checked this way. At an unchanged commit nothing has changed, so asking for a review
+again cannot clear a serious finding; the owner dismisses one they disagree with.
 
 ```text
  record N:  findings[i].raised = { head, text }        coverage.textHash = SHA-256 of [title, description]
@@ -6981,7 +6982,9 @@ for it and the approval hold stays off. That review runs the same follow-up chec
 may approve when its earlier findings are cleared by cited fixes. This is intended: a push brings the pull request back for a review that may approve.
 
 Known limits (code): a finding re-reported in new words is a second entry unless the follow-up pass says `same_as`; a
-part the owner dismissed comes back unlinked if the dismissal is undone; a change anywhere in a named file counts,
+part the owner dismissed comes back unlinked if the dismissal is undone; a finding on a file that a pull request
+added and a later commit removed again is not in the diff, so it cannot be cleared and stays open (it may have moved
+unfixed; the owner can dismiss it); a change anywhere in a named file counts,
 a merge of the base branch included; a serious finding whose fix is in a file the answer does not cite stays; a record written
 before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered unless `lowered_holds_approval` is false (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
 not a delta.

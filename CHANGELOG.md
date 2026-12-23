@@ -23,8 +23,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   minors that stand between a pull request and an approval. A new finding takes in one earlier finding at most. With
   `fold_duplicates = false`, linked findings are listed and counted apart.
 - A follow-up review no longer clears a serious earlier finding (major or blocker, security, or about what the pull
-  request says) when nothing it rests on changed since it was raised. A file the pull request added and then removed can
-  now be cleared.
+  request says) when nothing it rests on changed since it was raised, so asking for a review again at an unchanged
+  commit cannot clear one.
 
 ## [0.1.0-beta.18] - 2026-12-23
 
