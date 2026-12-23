@@ -306,6 +306,15 @@ function inQuietHours(now: number, quiet: QuietHours, timeZone: string): boolean
     : m >= quiet.startMinute || m < quiet.endMinute
 }
 
+/** When the quiet hours that hold at `now` end; null outside them, or with none set. */
+export function quietUntil(now: number, quiet: QuietHours | null, timeZone: string): number | null {
+  if (quiet === null || !inQuietHours(now, quiet, timeZone)) return null
+  return nextLocalTime(now, timeZone, {
+    hour: Math.floor(quiet.endMinute / 60),
+    minute: quiet.endMinute % 60,
+  })
+}
+
 export function decide(input: DecideInput): NextAction {
   const { now, config } = input
   if (input.running) return { action: 'wait', until: null, reason: 'already-running' }
@@ -343,13 +352,8 @@ export function decide(input: DecideInput): NextAction {
   if (input.breakerUntil !== undefined && input.breakerUntil !== null && input.breakerUntil > now) {
     blocks.push({ until: input.breakerUntil, reason: 'circuit-breaker' })
   }
-  if (config.quietHours !== null && inQuietHours(now, config.quietHours, config.timeZone)) {
-    const end = nextLocalTime(now, config.timeZone, {
-      hour: Math.floor(config.quietHours.endMinute / 60),
-      minute: config.quietHours.endMinute % 60,
-    })
-    blocks.push({ until: end, reason: 'quiet-hours' })
-  }
+  const quietEnd = quietUntil(now, config.quietHours, config.timeZone)
+  if (quietEnd !== null) blocks.push({ until: quietEnd, reason: 'quiet-hours' })
   if (config.dailyCap !== null && input.reviewsToday >= config.dailyCap) {
     blocks.push({
       until: nextLocalTime(now, config.timeZone, { hour: 0, minute: 0 }),

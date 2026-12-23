@@ -5,6 +5,10 @@ import {
   mascot,
   absoluteTime,
   actionButton,
+  clockTime,
+  commandButton,
+  runningWords,
+  START_SERVICE,
   againTag,
   compact,
   dollars,
@@ -13,6 +17,8 @@ import {
   GROUP_TITLES,
   HOME_GROUPS,
   HOME_LISTS,
+  holdWords,
+  isConnectionLost,
   kindTag,
   LIST_HREF,
   marker,
@@ -218,36 +224,36 @@ export function homeAlert(inbox) {
   const resume = () => actionButton('resume', ALERT_BUTTON_KEY)
   const activity = () => alertLink('#/activity', 'Open Activity', 'alert-activity')
   const usage = () => alertLink('#/usage', 'Open Usage', 'alert-usage')
+  const held = holdWords(health)
   if (!health.service.running) {
-    title = 'PRowlet is not running.'
-    text = 'Nothing is being found or reviewed. Start it from the terminal with: prowlet start'
-    actions = [activity()]
+    text = `Nothing is being found or reviewed. ${START_SERVICE}`
+    actions = [commandButton('status'), activity()]
   } else if (health.adminSwitchedOff) {
-    title = 'Claude is switched off for this account.'
     text = 'An administrator switched it off, so each review fails until it is switched back on.'
     actions = [activity()]
   } else if (health.breaker !== null) {
-    title = 'Reviews are held.'
     text = 'Reviews failed several times in a row, so PRowlet stopped starting new ones.'
     actions = [activity()]
   } else if (health.usageLimit !== null) {
-    title = 'Reviews are waiting for the Claude usage limit.'
-    text = `The limit ends ${absoluteTime(health.usageLimit.until, { withZoneName: true })}; the queue goes on after that.`
+    text = 'The limit ends then; the queue goes on after that.'
     actions = [usage(), health.paused === null ? null : resume()]
   } else if (health.paused !== null) {
-    title = 'Reviewing is paused.'
     text =
       health.paused.by === 'you'
         ? 'No review starts until you resume; requests are still found and queued.'
         : 'PRowlet paused reviewing because the usage limit kept coming back; requests are still found and queued.'
     actions = [resume(), health.paused.by === 'you' ? activity() : usage()]
   } else if (health.throttle !== null) {
-    title = 'Reviews are waiting out a rate limit.'
     text = 'Claude is limiting requests; reviews start again when the limit ends.'
     actions = [activity()]
   } else if (health.reserve !== null) {
-    title = 'Background checks are waiting for GitHub requests.'
     text = 'PRowlet keeps some of its GitHub requests back; checks start again when they return.'
+    actions = [activity()]
+  } else if ((health.dailyCap ?? null) !== null) {
+    text = 'Requests are still found and queued; reviews start again after midnight.'
+    actions = [usage(), activity()]
+  } else if ((health.quietHours ?? null) !== null) {
+    text = 'Requests are still found and queued; reviews start again when the quiet hours end.'
     actions = [activity()]
   } else if (inbox.home.growing !== null) {
     const g = inbox.home.growing
@@ -255,6 +261,7 @@ export function homeAlert(inbox) {
     text = `${plural(g.arrived, 'request', 'requests')} arrived and ${plural(g.reviewed, 'review', 'reviews')} ran in the last ${plural(g.hours, 'hour', 'hours')}; ${inbox.home.kpis.queue.queued} wait in the queue.`
     actions = [usage(), activity()]
   }
+  title ??= held
   if (title === null) return null
   return h(
     'section',
@@ -325,6 +332,20 @@ function groupMeta(group, now, owner) {
   return repos === '' ? oldest : `${repos} · ${oldest}`
 }
 
+/** The rows Home leaves out of a group, as a link to the group's own page, which lists them. */
+function moreInGroup(group, name) {
+  return h(
+    'p',
+    { class: 'grp-more' },
+    h(
+      'a',
+      { href: `#/needs-you/${group.key}`, 'data-key': `more-${group.key}` },
+      `${group.more} more in this group`,
+      h('span', { class: 'sr' }, `, ${name}`),
+    ),
+  )
+}
+
 function groupBlock(group, now, isOpen, owner, menu) {
   const name = GROUP_WORDS[group.key]
   const first = group.rows[0]
@@ -372,7 +393,7 @@ function groupBlock(group, now, isOpen, owner, menu) {
             { class: 'grp-rows', 'aria-label': name },
             group.rows.map((r) => groupRow(r, now, menu)),
           ),
-          group.more > 0 ? h('p', { class: 'grp-more' }, `${group.more} more in this group`) : null,
+          group.more > 0 ? moreInGroup(group, name) : null,
         )
       : null,
   )
@@ -519,13 +540,23 @@ function elapsed(verb, iso, now) {
 function reviewingPanel(inbox, now) {
   const home = inbox.home
   const running = home.reviewing
-  const held = inbox.health.paused !== null ? 'Reviews are paused.' : null
+  const held = holdWords(inbox.health)
+  // a stopped service reviews nothing: the job it was on is cut off, so it is not timed and not called "now"
+  const cut = !inbox.health.service.running && running.length > 0
+  // with the service out of reach, what was running may have ended since
+  const lost = isConnectionLost()
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'now-h' },
-    h('h2', { id: 'now-h', class: 'ph' }, 'Reviewing now'),
+    h('h2', { id: 'now-h', class: 'ph' }, runningWords('Reviewing now', !cut)),
     running.length === 0
-      ? h('p', { class: 'panel-text quiet' }, 'Nothing is being reviewed right now.')
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          lost
+            ? 'Nothing was being reviewed when last read.'
+            : 'Nothing is being reviewed right now.',
+        )
       : h(
           'ul',
           { class: 'now-rows' },
@@ -534,7 +565,7 @@ function reviewingPanel(inbox, now) {
               'li',
               { class: 'now-row' },
               pullName(j.repo, j.number, `now-${i}`),
-              elapsed('started', j.at, now),
+              cut || lost ? null : elapsed('started', j.at, now),
               h('span', { class: 'cut ttl', title: j.title }, j.title),
             ),
           ),
@@ -544,7 +575,9 @@ function reviewingPanel(inbox, now) {
       : h(
           'p',
           { class: 'panel-text quiet' },
-          'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
+          cut
+            ? `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`
+            : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
         ),
     home.next.length === 0
       ? null
@@ -572,9 +605,15 @@ function reviewingPanel(inbox, now) {
   )
 }
 
+/** A chart hour as the service labels it ("14:00", on the owner's clock) in the window's form of a time: "2:00 PM". */
+export function hourWords(label) {
+  const [hour, minute] = label.split(':').map(Number)
+  return clockTime(Date.UTC(2000, 0, 1, hour, minute), { zone: 'UTC' })
+}
+
 /** The words a screen reader gets for one hour of the chart. */
 export function chartWords(bucket) {
-  const words = `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${bucket.label}`
+  const words = `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${hourWords(bucket.label)}`
   return bucket.partial ? `${words}, hour still in progress` : words
 }
 
@@ -620,7 +659,7 @@ function chartPanel(inbox) {
                 h(
                   'span',
                   { class: 'hr', 'aria-hidden': 'true' },
-                  i % 2 === 0 ? b.label.replace(/:00$/, '') : '',
+                  i % 2 === 0 ? hourWords(b.label).replace(':00', '') : '',
                 ),
               ),
             ),

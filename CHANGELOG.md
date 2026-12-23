@@ -19,6 +19,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window shows every time of day in one form, the 12-hour one its lists use ("3:05 PM"), in the banner, the status
+  bar, Activity and Home's hourly chart too.
+- Opening the window's address at `localhost` now shows a short page saying to run `prowlet open`, instead of a bare
+  error. The request is still refused.
+- `prowlet inbox --json` says in `health` whether quiet hours or the daily cap hold reviews (`quietHours`, `dailyCap`).
 - Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
   files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers
   a review. To tell reviews something, put it in the repository's `REVIEW.md` or instruction files, or keep it with
@@ -34,6 +39,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- In the window, a screen that cannot be read now says so, with a Retry button, instead of leaving the screen before it
+  in place under the new address, or saying "Loading." for good.
+- When the window loses PRowlet (it does not answer, or answers with errors), nothing is left saying a review is running
+  now: the panel, the status bar and the tags say "when last read", and the banner says when the figures were read and
+  has a button that copies `prowlet status`. A review a stopped service cut off reads "Interrupted" wherever the window
+  still hears from it.
+- "Next in line", the Backlog and Home's alert name what holds reviews in the same words, the GitHub request reserve,
+  the daily cap and quiet hours included.
+- A confirmation or the command palette closes when you go to another screen or the session ends, so nothing is sent
+  from a screen you have left. A reason you typed is there when you open the dialog again. The signed-out screen lets you
+  copy `prowlet open`.
+- Back and Forward land where you were in a list, in a narrow window too; a click opens it at the top. "46 more in this
+  group" on Home is a link to them.
+- The Review again question says when to expect the same stop again (too big, a `REVIEW.md` hit, an unreadable tree,
+  the safety scan, a path outside the checkout, the review budget). An empty Backlog no longer claims reviews that never
+  happened.
 - The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
   repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
   reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to

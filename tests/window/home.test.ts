@@ -350,12 +350,12 @@ describe('the one alert', () => {
   it('names each hold in plain words, with what and why', () => {
     assert.match(
       textOf(alert({ service: { running: false, pid: null } })),
-      /PRowlet is not running\..*prowlet start/,
+      /PRowlet is not running\..*prowlet status/,
     )
     assert.match(textOf(alert({ adminSwitchedOff: true })), /switched off.*administrator/)
     assert.match(
       textOf(alert({ breaker: { until: null } })),
-      /Reviews are held\..*failed several times in a row/,
+      /Reviews are held after failing in a row\..*failed several times in a row/,
     )
     assert.match(
       textOf(alert({ usageLimit: { until: ago(-HOUR) } })),
@@ -395,7 +395,8 @@ describe('the one alert', () => {
         const ok =
           a.attrs['href'] === '#/activity' ||
           a.attrs['href'] === '#/usage' ||
-          (a.tag === 'button' && a.attrs['data-action'] === 'resume')
+          (a.tag === 'button' &&
+            (a.attrs['data-action'] === 'resume' || a.attrs['data-copy'] === 'status'))
         assert.ok(ok, JSON.stringify(a.attrs))
       }
     }
@@ -718,7 +719,7 @@ describe('Needs you, grouped by reason', () => {
     const rows = [row(1), row(2), row(3), row(4)]
     const view = render.homeView(inbox({}, { groups: [group('blockers', 9, rows)] }), NOW)
     assert.equal(byClass(view, 'grp-row').length, 4)
-    assert.deepEqual(byClass(view, 'grp-more').map(textOf), ['5 more in this group'])
+    assert.deepEqual(byClass(view, 'grp-more').map(textOf), ['5 more in this group, Blockers'])
     const exact = render.homeView(
       inbox({}, { groups: [group('blockers', 2, [row(1), row(2)])] }),
       NOW,
@@ -835,7 +836,7 @@ describe('what is being reviewed', () => {
     )
     const view = render.homeView(data, NOW)
     const text = words(view)
-    assert.match(text, /Next in line\. Reviews are paused\./)
+    assert.match(text, /Next in line\. Reviewing is paused\./)
     assert.match(text, /acme\/api#8found 30 m agoJob 8.*acme\/api#9found 10 m agoJob 9/)
     assert.match(text, /and 5 more queued/)
     assert.doesNotMatch(
@@ -856,13 +857,13 @@ describe('arrived against reviewed', () => {
     }))
 
   it('speaks each hour in words from its own counts', () => {
-    assert.equal(
+    assert.match(
       render.chartWords({ arrived: 3, reviewed: 2, label: '14:00', partial: false }),
-      'Arrived 3, reviewed 2 at 14:00',
+      /^Arrived 3, reviewed 2 at 2:00.PM$/,
     )
-    assert.equal(
+    assert.match(
       render.chartWords({ arrived: 1, reviewed: 0, label: '15:00', partial: true }),
-      'Arrived 1, reviewed 0 at 15:00, hour still in progress',
+      /^Arrived 1, reviewed 0 at 3:00.PM, hour still in progress$/,
     )
     const view = render.homeView(
       inbox(
@@ -885,8 +886,8 @@ describe('arrived against reviewed', () => {
       .filter((n) => n.attrs['class'] === 'sr' && /^Arrived/.test(textOf(n)))
       .map(textOf)
     assert.equal(spoken.length, 7)
-    assert.equal(spoken[0], 'Arrived 3, reviewed 2 at 08:00')
-    assert.equal(spoken[6], 'Arrived 5, reviewed 3 at 14:00, hour still in progress')
+    assert.match(spoken[0] ?? '', /^Arrived 3, reviewed 2 at 8:00.AM$/)
+    assert.match(spoken[6] ?? '', /^Arrived 5, reviewed 3 at 2:00.PM, hour still in progress$/)
   })
 
   it('labels the chart as a list, hides the bars from a screen reader and sets each bar by a step of the largest count', () => {
@@ -952,7 +953,15 @@ describe('arrived against reviewed', () => {
   it('labels every other hour, and marks the hour in progress', () => {
     const counts: [number, number][] = Array.from({ length: 7 }, () => [1, 1])
     const view = render.homeView(inbox({}, { chart: chart(counts) }), NOW)
-    assert.deepEqual(byClass(view, 'hr').map(textOf), ['08', '', '10', '', '12', '', '14'])
+    assert.deepEqual(byClass(view, 'hr').map(textOf), [
+      '8 AM',
+      '',
+      '10 AM',
+      '',
+      '12 PM',
+      '',
+      '2 PM',
+    ])
     assert.equal(byClass(view, 'col partial').length, 1)
   })
 
