@@ -81,6 +81,13 @@ const go = async (page: Page, to: string, until: string): Promise<void> => {
 }
 const title = (text: string): string =>
   `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+/** Nothing on the screen is wider than the window or runs out of its row. */
+const fits = async (page: Page): Promise<void> => {
+  const wide = await page.eval<string[]>(
+    `[document.documentElement, ...document.querySelectorAll('#screen .lrow, #screen .lgroup-h, #screen .chips, #screen .panel')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth).slice(0, 5)`,
+  )
+  assert.deepEqual(wide, [])
+}
 const confirmOpen = (page: Page): Promise<boolean> =>
   page.eval<boolean>("document.getElementById('confirm').open")
 const confirmAndWait = async (page: Page): Promise<void> => {
@@ -959,7 +966,8 @@ flow('messages', async ({ page }, step) => {
 flow('narrow window', async ({ page }, step) => {
   await page.viewport(700)
   await go(page, '#/', title('Home'))
-  for (const n of [101, 102, 104, 111])
+  // more than a 700 px strip holds, so the flow leans on no tab an earlier flow left open
+  for (const n of [101, 102, 103, 104, 105, 106, 111, 112])
     await go(page, `#/pull/acme/api/${n}`, `location.hash.endsWith('/${n}')`)
   await go(page, '#/', title('Home'))
   await step(
@@ -2597,9 +2605,8 @@ flow('window sizes', async ({ page }, step) => {
         legend: number
         firstRepo: number
       }>(`(() => {
-        const side = document.getElementById('side')
-        side.scrollTop = side.scrollHeight
         const lists = document.getElementById('side-lists')
+        lists.scrollTop = lists.scrollHeight
         const last = lists.lastElementChild.getBoundingClientRect()
         const legend = lists.querySelector('.side-legend').getBoundingClientRect()
         const repo = lists.querySelector('[data-key^="side-repo-"]').getBoundingClientRect()
@@ -3052,6 +3059,585 @@ flow('requests for changes', async ({ page, server }, step) => {
   })
 })
 
+// What is wrong with the screen on show at this size, one line each; empty when nothing is.
+const LAYOUT_PROBLEMS = `(() => {
+  const out = []
+  const doc = document.documentElement
+  if (doc.scrollHeight > innerHeight) out.push('the page scrolls down: ' + doc.scrollHeight + ' in ' + innerHeight)
+  if (doc.scrollWidth > innerWidth) out.push('the page scrolls sideways: ' + doc.scrollWidth + ' in ' + innerWidth)
+  const screen = document.getElementById('screen')
+  if (screen.scrollWidth > screen.clientWidth) out.push('the screen scrolls sideways: ' + screen.scrollWidth + ' in ' + screen.clientWidth)
+  const toggle = document.getElementById('lists-toggle').getClientRects().length > 0
+  if (toggle !== innerWidth < 900) out.push('the Lists button is ' + (toggle ? 'shown' : 'missing'))
+  for (const t of document.querySelectorAll('#screen :is(.lrow, .grp-row, .recent-row) .ttl')) {
+    const w = t.getBoundingClientRect().width
+    if (t.getClientRects().length > 0 && w < 120) out.push('a title has ' + Math.round(w) + ' px: ' + t.textContent)
+  }
+  const bar = document.getElementById('tabbar').getBoundingClientRect()
+  const tabs = [...document.querySelectorAll('#tabbar .tab')]
+  for (const tab of tabs.filter((t) => !t.hidden)) {
+    const num = tab.querySelector('.rnum')
+    const edge = num ? num.getBoundingClientRect().right : tab.getBoundingClientRect().right
+    const label = num ? num.closest('.label').getBoundingClientRect().right : bar.right
+    if (edge > bar.right + 1 || edge > label + 1) out.push('a tab is cut: ' + tab.textContent)
+  }
+  const hidden = tabs.filter((t) => t.hidden).length
+  const more = document.querySelector('#tabbar .tab-more')
+  if ((more ? more.textContent : '') !== (hidden === 0 ? '' : hidden + ' more')) out.push('hidden tabs are not counted')
+  if (more && more.getBoundingClientRect().right > bar.right + 1) out.push('the more button is cut')
+  for (const a of document.querySelectorAll('#side nav a')) {
+    const r = a.getBoundingClientRect()
+    if (r.height === 0 || r.top < 0 || r.bottom > innerHeight || r.right > innerWidth) out.push('out of view: ' + a.textContent)
+  }
+  return out
+})()`
+
+flow('window layout', async ({ page }, step) => {
+  const LONG_PULL = `#/pull/${LONG_REPO}/151`
+  const screens = [
+    '#/',
+    '#/needs-you',
+    '#/needs-you/blockers',
+    '#/backlog',
+    '#/people',
+    '#/bots',
+    '#/posted/approved',
+    '#/pull/acme/api/101',
+    '#/activity',
+    '#/usage',
+    '#/memory',
+    '#/settings',
+  ]
+  // waits for the screen's own heading, not the one the screen before left, so a slow read is never measured early
+  const show = async (to: string): Promise<void> => {
+    if ((await hash(page)) === to) return
+    await page.eval("document.getElementById('title')?.setAttribute('data-stale', '')")
+    await go(page, to, "!!document.querySelector('#title:not([data-stale])')")
+  }
+  for (const n of ['#/pull/acme/api/102', '#/pull/acme/api/104', LONG_PULL]) await show(n)
+  for (const width of [420, 560, 700, 860, 1024, 1200, 1280, 1366, 1440, 1920]) {
+    await step(`${width}: every screen fits, titles and tabs stay readable`, async () => {
+      const problems: string[] = []
+      for (const height of [600, 800]) {
+        await page.viewport(width, height)
+        for (const to of [LONG_PULL, ...screens]) {
+          await show(to)
+          const found = await page.eval<string[]>(LAYOUT_PROBLEMS)
+          problems.push(...found.map((p) => `${height} ${to}: ${p}`))
+          if (width === 420 && to === '#/settings') await page.shot(`layout-420-${height}-settings`)
+        }
+        await show('#/')
+        await page.click('button[data-key="list-changes"]')
+        const found = await page.eval<string[]>(LAYOUT_PROBLEMS)
+        problems.push(...found.map((p) => `${height} Commented: ${p}`))
+        await page.click('#screen button[data-list]')
+      }
+      assert.deepEqual(problems.slice(0, 6), [])
+    })
+  }
+
+  const listsOpen = (): Promise<boolean> =>
+    page.eval<boolean>("document.getElementById('side-lists').getClientRects().length > 0")
+  const focusedOn = (): Promise<string> =>
+    page.eval<string>(
+      "document.activeElement.id || (document.getElementById('side-lists').contains(document.activeElement) ? 'in-lists' : document.activeElement.tagName)",
+    )
+  await step('a narrow window has one row of screens and the lists behind a button', async () => {
+    await page.viewport(420, 600)
+    await show('#/')
+    const row = await page.eval<{ tops: number; side: number }>(
+      `({ tops: new Set([...document.querySelectorAll('#side nav a, #lists-toggle')].map((e) => Math.round(e.getBoundingClientRect().top))).size, side: document.getElementById('side').getBoundingClientRect().height })`,
+    )
+    assert.deepEqual(row.tops, 1, 'the screens and the button are not on one row')
+    assert.ok(row.side < 50, `the row is ${row.side} px high`)
+    assert.equal(await listsOpen(), false)
+    const needs = await page.eval<string>(
+      'document.querySelector(\'#side-lists [data-key="side-needs"] .n\').textContent',
+    )
+    assert.equal(await page.text('#lists-count'), needs)
+    assert.ok(
+      (await page.eval<string>("document.getElementById('lists-toggle').textContent")).includes(
+        `${needs} need you`,
+      ),
+    )
+  })
+  await step('the button says "1 needs you" for one pull request', async () => {
+    await page.eval(`(() => {
+      window.realFetch = window.fetch
+      window.fetch = async (...args) => {
+        const reply = await window.realFetch(...args)
+        if (!String(args[0]).includes('/inbox')) return reply
+        const inbox = await reply.json()
+        return new Response(JSON.stringify({ ...inbox, truncated: false, needsYou: inbox.needsYou.slice(0, 1) }), reply)
+      }
+    })()`)
+    await page.click('#refresh')
+    await page.waitFor(
+      "document.getElementById('lists-count').textContent === '1'",
+      'one to need you',
+    )
+    assert.equal(
+      await page.eval("document.getElementById('lists-count-words').textContent"),
+      ', 1 needs you',
+    )
+    await page.eval('window.fetch = window.realFetch')
+    await page.click('#refresh')
+    await page.waitFor(
+      "document.getElementById('lists-count').textContent !== '1'",
+      'the real count',
+    )
+  })
+  await step('the search button keeps its name when only the shortcut shows', async () => {
+    assert.equal(
+      await page.eval("document.querySelector('#search span').getClientRects().length"),
+      0,
+    )
+    assert.equal(
+      await page.eval("document.getElementById('search').getAttribute('aria-label')"),
+      'Jump to a pull request or run a command',
+    )
+  })
+  await step('on a narrow window the author of a Home row sits under its title', async () => {
+    await page.viewport(700, 800)
+    await show('#/')
+    const off = await page.eval<number>(
+      `(() => { const row = document.querySelector('#screen .grp-row'); return Math.round(row.children[2].getBoundingClientRect().left - row.children[1].getBoundingClientRect().left) })()`,
+    )
+    assert.equal(off, 0)
+    await page.viewport(420, 600)
+  })
+  await step('the button opens the lists and focus goes in; Escape gives it back', async () => {
+    await page.eval("document.getElementById('lists-toggle').focus()")
+    await page.press('Enter')
+    assert.equal(await listsOpen(), true)
+    assert.equal(await focusedOn(), 'in-lists')
+    assert.equal(
+      await page.eval("document.getElementById('lists-toggle').getAttribute('aria-expanded')"),
+      'true',
+    )
+    assert.ok(
+      await page.eval<boolean>(
+        "document.getElementById('side-lists').getBoundingClientRect().bottom <= innerHeight",
+      ),
+      'the lists run past the window',
+    )
+    await page.shot('layout-420-lists-open')
+    await page.press('Escape')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  await step('a click outside closes them, and a choice closes them', async () => {
+    await page.click('#lists-toggle')
+    await page.click('#statusbar')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'lists-toggle')
+    await page.click('#lists-toggle')
+    await page.click('#side-lists [data-key="side-backlog"]')
+    await page.waitFor(title('Backlog'), 'the Backlog')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'title')
+    await page.click('#lists-toggle')
+    await page.click('#side-lists [data-key="side-backlog"]')
+    assert.equal(await listsOpen(), false)
+    assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  // open or shut as the button says it, since a wide window shows the lists either way
+  const expanded = (): Promise<string> =>
+    page.eval<string>("document.getElementById('lists-toggle').getAttribute('aria-expanded')")
+  const openLists = async (): Promise<void> => {
+    await page.viewport(420, 600)
+    await show('#/')
+    await page.click('#lists-toggle')
+    assert.equal(await listsOpen(), true)
+  }
+  await step('tabbing past the last link closes the lists', async () => {
+    await openLists()
+    await page.eval("[...document.querySelectorAll('#side-lists a')].at(-1).focus()")
+    assert.equal(await listsOpen(), true)
+    await page.press('Tab')
+    assert.equal(await listsOpen(), false)
+  })
+  await step('going back while the lists are open closes them', async () => {
+    await show('#/backlog')
+    await openLists()
+    // focus is nowhere, as after a press on the row itself, so only the change of address can close them
+    await page.eval('document.activeElement.blur()')
+    assert.equal(await listsOpen(), true)
+    await page.eval('history.back()')
+    await page.waitFor(title('Backlog'), 'the Backlog')
+    assert.equal(await listsOpen(), false)
+  })
+  await step(
+    'widening the window shuts the lists, so they are shut when it narrows again',
+    async () => {
+      await openLists()
+      await page.viewport(1280, 800)
+      assert.equal(await expanded(), 'false')
+      await page.viewport(420, 600)
+      assert.equal(await listsOpen(), false)
+    },
+  )
+  await step('narrowing while a list link has focus leaves focus on the button', async () => {
+    await page.viewport(1280, 800)
+    await show('#/')
+    await page.eval("document.querySelector('#side-lists a').focus()")
+    await page.viewport(420, 600)
+    assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  await step('under a banner and a notice the open lists end above the status bar', async () => {
+    await openLists()
+    await page.eval(`(() => {
+      for (const [id, words] of [['banner', 'Could not reach PRowlet. What is shown was read a while ago.'], ['notice', 'Refreshed.']]) {
+        const el = document.getElementById(id)
+        el.textContent = words
+        el.hidden = false
+      }
+    })()`)
+    const box = await page.eval<{ under: number; over: number }>(`(() => {
+      const lists = document.getElementById('side-lists').getBoundingClientRect()
+      return {
+        under: Math.round(lists.top - document.getElementById('side').getBoundingClientRect().bottom),
+        over: Math.round(lists.bottom - document.getElementById('statusbar').getBoundingClientRect().top),
+      }
+    })()`)
+    await page.shot('layout-420-lists-banner')
+    assert.ok(Math.abs(box.under) <= 1, `the lists start ${box.under} px from the row`)
+    assert.ok(box.over <= 0, `the lists cover ${box.over} px of the status bar`)
+    await page.eval(
+      "for (const id of ['banner', 'notice']) document.getElementById(id).hidden = true",
+    )
+    await page.press('Escape')
+  })
+  await step('a short sidebar keeps the screens in view and scrolls only the lists', async () => {
+    await page.viewport(1280, 600)
+    await show('#/pull/acme/api/101')
+    await page.eval("document.getElementById('side-lists').scrollTop = 9999")
+    const seen = await page.eval<{ scrolled: number; home: number; page: number }>(
+      `({ scrolled: document.getElementById('side-lists').scrollTop, home: document.querySelector('#side nav a').getBoundingClientRect().top, page: document.documentElement.scrollTop })`,
+    )
+    assert.ok(seen.scrolled > 0, 'the lists do not scroll')
+    assert.ok(seen.home >= 0 && seen.page === 0, `Home is at ${seen.home}`)
+  })
+  await step(
+    'a stacked group row is the reference line, the title, the finding and the counts',
+    async () => {
+      await page.viewport(1280, 800)
+      await show('#/needs-you/blockers')
+      const lines = await page.eval<Record<string, number>>(`(() => {
+      const row = document.querySelector('#screen .lrow.grow-row')
+      const box = (s) => row.querySelector(s).getBoundingClientRect()
+      const mid = (s) => Math.round(box(s).top + box(s).height / 2)
+      return { ref: mid('.repo'), when: mid('.when'), menu: mid('summary'), title: mid('.ttl'), counts: mid('.sevs'), who: mid('.who'), height: Math.round(row.getBoundingClientRect().height) }
+    })()`)
+      const near = (a: number, b: number): boolean => Math.abs(a - b) <= 2
+      assert.ok(
+        near(lines['ref']!, lines['when']!) && near(lines['ref']!, lines['menu']!),
+        JSON.stringify(lines),
+      )
+      assert.ok(near(lines['counts']!, lines['who']!), JSON.stringify(lines))
+      assert.ok(
+        lines['title']! > lines['ref']! && lines['counts']! > lines['title']!,
+        JSON.stringify(lines),
+      )
+      assert.ok(lines['height']! <= 115, `a row is ${lines['height']} px high`)
+    },
+  )
+  await step('View all stays on the first line of the list tabs, five tabs or six', async () => {
+    for (const width of [1200, 1280, 1366, 1440, 1920]) {
+      await page.viewport(width, 800)
+      await show('#/')
+      for (const six of [false, true]) {
+        const seen = await page.eval<{ lines: number; off: number; right: number }>(`(() => {
+          const strip = document.querySelector('.list-tabs-in')
+          const own = strip.querySelector('[data-list="requested"]')
+          const counts = [...strip.querySelectorAll('.ltab-n')]
+          const before = counts.map((c) => c.textContent)
+          let added = null
+          if (${six} && !own) {
+            added = strip.lastElementChild.cloneNode(true)
+            added.querySelector('.ltab-name').textContent = 'Requested changes'
+            strip.append(added)
+          }
+          if (!${six} && own) own.style.display = 'none'
+          const tabs = [...strip.querySelectorAll('.ltab')].filter((t) => t.getClientRects().length > 0)
+          for (const t of tabs) t.querySelector('.ltab-n').textContent = '88'
+          const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top))
+          const link = document.querySelector('.view-all').getBoundingClientRect()
+          const first = tabs[0].getBoundingClientRect()
+          const panel = strip.parentElement.getBoundingClientRect()
+          const out = {
+            lines: new Set(tops).size,
+            off: link.top < first.bottom && link.bottom > first.top ? 0 : Math.round(link.top - first.top),
+            right: Math.round(panel.right - link.right),
+          }
+          added?.remove()
+          if (own) own.style.display = ''
+          counts.forEach((c, i) => (c.textContent = before[i]))
+          return out
+        })()`)
+        const at = `${width}, ${six ? 'six' : 'five'} tabs: ${JSON.stringify(seen)}`
+        assert.equal(seen.off, 0, at)
+        // an inline-block inside a link takes no underline, so the short link is one run of text
+        assert.equal(
+          await page.eval("getComputedStyle(document.querySelector('.view-all-all')).display"),
+          'inline',
+          at,
+        )
+        assert.ok(seen.right <= 17, at)
+        assert.ok(seen.lines <= (six && width < 1920 ? 2 : 1), at)
+      }
+    }
+  })
+  await step('a severity heading has room above the line under it', async () => {
+    await show('#/pull/acme/api/101')
+    const pad = await page.eval<{ top: string; bottom: string }>(
+      `(() => { const s = getComputedStyle(document.querySelector('.sev-group > .group-head')); return { top: s.paddingTop, bottom: s.paddingBottom } })()`,
+    )
+    assert.deepEqual(pad, { top: '10px', bottom: '10px' })
+    await page.eval("document.querySelector('.sev-group').scrollIntoView({ block: 'center' })")
+  })
+  await step('the palette tells its pull requests apart at 420', async () => {
+    await page.viewport(420, 800)
+    await show('#/')
+    await page.click('#search')
+    await page.waitFor('document.getElementById("palette").open', 'the palette')
+    const bad = await page.eval<string[]>(
+      `[...document.querySelectorAll('#palette-list .palette-item .mono ~ .palette-title')].filter((t) => t.getBoundingClientRect().width < 120 || t.scrollWidth > t.clientWidth + 1).map((t) => t.textContent)`,
+    )
+    assert.deepEqual(bad, [])
+  })
+  await step('the state words beside the owl show whole', async () => {
+    await page.press('Escape')
+    const words = [
+      'Usage limit until 15:05 PST',
+      'PRowlet cannot be reached',
+      'Switched off by an administrator',
+    ]
+    const bad: string[] = []
+    for (const width of [420, 560, 700, 1024, 1440]) {
+      await page.viewport(width, 800)
+      for (const word of words) {
+        const fits = await page.eval<boolean>(`(() => {
+          const el = document.getElementById('owl-word')
+          const before = el.textContent
+          el.textContent = ${JSON.stringify(word)}
+          const bar = document.querySelector('.brand').getBoundingClientRect()
+          const r = el.getBoundingClientRect()
+          const ok = el.scrollWidth <= el.clientWidth + 1 && r.top >= bar.top && r.bottom <= bar.bottom && document.getElementById('refresh').getBoundingClientRect().right <= innerWidth
+          if (!${width === 420 && word === words[0]}) el.textContent = before
+          return ok
+        })()`)
+        if (!fits) bad.push(`${width}: ${word}`)
+        if (width === 420 && word === words[0]) {
+          await page.shot('layout-420-owl-words')
+          await page.eval("document.getElementById('owl-word').textContent = ''")
+        }
+      }
+    }
+    assert.deepEqual(bad, [])
+    await page.viewport(1280)
+  })
+})
+
+// The last flows before the session ends: they add rows of their own and leave the store changed.
+
+flow('bots', async ({ page, server }, step) => {
+  await step('opens from the sidebar, and says so when no bot has asked', async () => {
+    await go(page, '#/', title('Home'))
+    await page.clickText('#side-lists a', 'Bots')
+    await page.waitFor(title('Bots'), 'the Bots screen')
+    assert.equal(await hash(page), '#/bots')
+    await has(page, 'No pull request from a bot in the repositories PRowlet watches')
+  })
+  await step('lists the pull requests from bots with their links', async () => {
+    const now = Date.now()
+    const skipped = (repo: string, number: number, age: number): void => {
+      server.store.saveCheck({
+        repo,
+        number,
+        seenUpdatedAt: new Date(now - age).toISOString(),
+        verdict: 'skipped',
+        reason: 'bot_author',
+        baseline: false,
+        checkedAt: now - age,
+        fingerprint: null,
+        detail: null,
+      })
+    }
+    skipped('acme/api', 901, 5 * MIN)
+    skipped('acme/web', 902, 90 * MIN)
+    skipped(LONG_REPO, 903, 3000 * MIN)
+    await page.click('#refresh')
+    await page.waitFor('document.querySelectorAll("#screen li.botrow").length === 3', 'the rows')
+    await has(page, 'PRowlet does not review these')
+    await has(page, 'a bot opened it')
+    assert.equal(
+      await page.eval('document.querySelector("#screen li.botrow a").href'),
+      'https://github.com/acme/api/pull/901',
+    )
+  })
+  for (const width of [700, 1024, 1440, 1920]) {
+    await step(`${width}: the list fits`, async () => {
+      await page.viewport(width, 900)
+      await sleep(150)
+      await fits(page)
+    })
+  }
+})
+
+flow('people', async ({ page, server }, step) => {
+  const groups = (): Promise<string[]> =>
+    page.eval<string[]>(
+      '[...document.querySelectorAll("#screen .agroup .lgroup-name")].map((e) => e.textContent)',
+    )
+  await step('opens from the sidebar with a group per author, the old address too', async () => {
+    await go(page, '#/', title('Home'))
+    await page.clickText('#side-lists a', 'People')
+    await page.waitFor(title('People'), 'the People screen')
+    assert.equal(await hash(page), '#/people')
+    assert.ok((await groups()).includes('sam-r'))
+    await go(page, '#/next/people', title('People'))
+    await page.waitFor('document.querySelector("#screen .agroup") !== null', 'the groups')
+    assert.equal(
+      await page.eval('document.querySelector("#side-lists [data-key=side-people]").ariaCurrent'),
+      'page',
+    )
+  })
+  await step('a chip shows one author', async () => {
+    await page.click('button[data-key="chip-author:sam-r"]')
+    assert.deepEqual(await groups(), ['sam-r'])
+    await page.click('button[data-key="show-all"]')
+    assert.ok((await groups()).length > 1)
+    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
+    await go(page, '#/needs-you', title('Needs you'))
+    await page.click('button[data-key="chip-repo:acme/web"]')
+    await page.click('button[data-key="show-all"]')
+    assert.equal(await page.eval('document.activeElement.id'), 'title', 'focus is not lost')
+    await go(page, '#/people', title('People'))
+  })
+  await step('a row menu dismisses its pull request after asking', async () => {
+    const rows = (): Promise<number> => page.count('#screen .agroup li.lrow')
+    const before = await rows()
+    await page.click('#screen .agroup li.lrow details.row-menu summary')
+    await page.click('#screen .agroup li.lrow details[open] button[data-action="dismiss"]')
+    await confirmAndWait(page)
+    await page.waitFor(
+      `document.querySelectorAll('#screen .agroup li.lrow').length === ${before - 1}`,
+      'the row to leave',
+    )
+  })
+
+  await step('a long name, 100 pull requests of one author and 100 authors', async () => {
+    const now = Date.now()
+    const waiting = (number: number, author: string, title: string): void => {
+      server.store.saveCheck(
+        {
+          repo: 'acme/api',
+          number,
+          seenUpdatedAt: null,
+          verdict: 'accepted',
+          reason: null,
+          baseline: false,
+          checkedAt: now - 60 * MIN,
+          fingerprint: null,
+          detail: null,
+        },
+        {
+          repo: 'acme/api',
+          number,
+          headSha: headOf(number),
+          baseSha: headOf(1),
+          baseRef: 'main',
+          title,
+          author,
+          via: 'user',
+          state: 'backlog',
+          source: 'notification',
+        },
+      )
+      const id = server.store.raiseNotification({
+        kind: 'needs_you',
+        jobId: null,
+        repo: 'acme/api',
+        number,
+        headSha: headOf(number),
+        title,
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now - number * MIN,
+      })
+      assert.notEqual(id, null)
+      server.store.markSent(id as number, now - number * MIN)
+    }
+    for (let i = 0; i < 100; i++) waiting(2000 + i, 'prolific-dev', `Change number ${i}`)
+    for (let i = 0; i < 100; i++) waiting(3000 + i, `dev-${i}`, `One change by author ${i}`)
+    const long = 'an-author-with-a-very-long-login-name-of-39'
+    for (let i = 0; i < 101; i++)
+      waiting(4000 + i, long, i === 0 ? '' : `Long ${'word '.repeat(30)}`)
+    await page.click('#refresh')
+    await page.waitFor('document.querySelectorAll("#screen .agroup").length > 100', 'the groups')
+    assert.deepEqual((await groups()).slice(0, 2), [long, 'prolific-dev'])
+  })
+  for (const width of [700, 1024, 1440, 1920]) {
+    await step(`${width}: the list fits`, async () => {
+      await page.viewport(width, 900)
+      await page.eval('document.querySelector("main").scrollTo(0, 0); window.scrollTo(0, 0)')
+      await sleep(200)
+      await fits(page)
+    })
+  }
+  await step('a list cut at 1000 says so', async () => {
+    const now = Date.now()
+    for (let i = 0; i < 1000; i++) {
+      const id = server.store.raiseNotification({
+        kind: 'needs_you',
+        jobId: null,
+        repo: 'acme/web',
+        number: 5000 + i,
+        headSha: headOf(5000 + i),
+        title: `Older change ${i}`,
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: now - 60 * MIN,
+      })
+      server.store.markSent(id as number, now - 60 * MIN)
+    }
+    await page.viewport(1440, 900)
+    await page.click('#refresh')
+    await page.waitFor(
+      'document.getElementById("screen").innerText.includes("only the newest 1000")',
+      'the cut notice',
+    )
+    await has(page, 'Only the 500 that have waited longest are listed')
+    await fits(page)
+  })
+  await step('nothing waiting says so, and leads to Bots', async () => {
+    const now = Date.now()
+    for (let pass = 0; pass < 5; pass++)
+      for (const n of server.store.listInboxCandidates(1000)) {
+        if (n.notifiedAt === null) server.store.markHandled(n.id, now)
+        server.store.markTouched(n.id, now)
+      }
+    await page.viewport(1280)
+    await page.click('#refresh')
+    await page.waitFor(
+      'document.getElementById("screen").innerText.includes("Nothing needs you right now")',
+      'the empty list',
+    )
+    await page.shot('people-empty')
+    await page.click('#screen a[data-key="to-bots"]')
+    await page.waitFor(title('Bots'), 'the Bots screen')
+  })
+})
+
 /** A check and a job for a pull request a flow adds by itself. */
 const checkFor = (n: number, now: number): Parameters<WatchStore['saveCheck']>[0] => ({
   repo: 'acme/api',
@@ -3265,7 +3851,10 @@ flow(
         )
         const left = await page.eval<number>(where)
         assert.ok(left > 1000, `the list did not scroll: ${left}`)
-        await page.eval(`document.querySelectorAll('#screen .lrow a[href^="#/pull/"]')[40].click()`)
+        // one of the rows added here: other flows leave rows of their own in the Backlog
+        await page.eval(
+          `[...document.querySelectorAll('#screen .lrow')].filter((r) => r.innerText.includes('Backlog entry number'))[40].querySelector('a[href^="#/pull/"]').click()`,
+        )
         await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
         await page.waitFor(title('Backlog entry number'), 'the pull request page')
         await sleep(300)

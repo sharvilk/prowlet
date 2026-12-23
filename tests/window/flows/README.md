@@ -112,6 +112,10 @@ of a long name is on screen in the sidebar, the lists and Home); two backlog job
 notification found later; a routine-check history (six, one that queued, three, each a `found:` row) and a "Dropped" row for a review
 the owner asked for.
 
+The last flows before the session ends add rows of their own: `bots` (the empty list, then three skipped pull requests,
+at 700, 1024, 1440 and 1920) and `people` (groups, a chip, Dismiss from a row, then 100 pull requests of one author, 100
+authors and a 39-character name at the four widths, the list cut at 1000, and the empty list).
+
 Flows for them: `backlog` (Home's Queue figure opens the list, the sidebar marks it, Review now asks first and moves
 the job to the queue); `activity checks` (the hidden checks and how many, the dropped row's reason, Show them with a
 count and times, Hide them, the Checks chip, each step ending with the row it names scrolled into view for its
@@ -142,7 +146,8 @@ and the sidebar the same); `tabs at 1024` checks a tab that does not fit is coun
 three widths` takes the Home, repository, Usage, dismissed-finding and stale status bar screens at each width. The
 seed's started counter is set from the reviews that ended today, so the counts on a screen agree.
 
-Limits: it needs Chrome at the usual macOS or Linux path; one window size (1280 by 800, and 700 for the narrow flow);
+Limits: it needs Chrome at the usual macOS or Linux path; flows run at 1280 by 800 unless one sets a size (`window layout`
+takes every screen at ten widths from 420 to 1920 and at 600 and 800 high);
 the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the
 same event the page uses when it comes back to the front); screenshots are for a person to look at, nothing compares
 pixels; headless Chrome does not show the operating system's own focus or notification surfaces.

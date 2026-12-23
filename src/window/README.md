@@ -52,9 +52,52 @@ references turn ligatures off.
 +--------------+------------------------------------------------------------------------------+
 | Running  1 reviewing  2 queued  0 backlog  0 failed  Usage limit: clear           $1.50 today |
 +---------------------------------------------------------------------------------------------+
-  232 px sidebar; below 900 px the sidebar sits above the content (at most 40% of the height)
-  and tables scroll sideways
+  232 px sidebar. The five screen links stay put; only the lists under them scroll.
 ```
+
+```
+  below 900 px                                        below 720 px the tabs get their own row
++---------------------------------------------+     +---------------------------+
+| owl PRowlet | tabs          | ⌘K  Refresh   |     | owl PRowlet    ⌘K Refresh |
++---------------------------------------------+     | Home | acme/api#412 x     |
+| Home Activity Usage Memory Settings [Lists 3]|     +---------------------------+
++-------------------------------+-------------+
+|   the screen                  | the lists,  |   open over the page from the
+|                               | when open   |   "Lists" button
++-------------------------------+-------------+
+| status bar                                  |
++---------------------------------------------+
+```
+
+The page itself never scrolls: `main` and the sidebar's lists scroll inside the frame at every width. Both are
+positioned, so the text kept for screen readers inside them (`.sr`, placed absolutely) scrolls with them instead of
+stretching the document.
+
+**The lists on a narrow window** (below 900 px). The side menu is one row: the five screen links and a "Lists" button
+carrying the number of pull requests that need you (amber, with "N need you" for a screen reader, "1 needs you" for one;
+nothing when the number is zero). The button opens the rest of the side menu over the page and focus goes to its first
+link. The open lists take at most the room under the side menu's row, down to the status bar, whatever banner or notice
+is showing, and scroll inside it. A choice, a click outside, tabbing out, Escape, a change of screen or widening the
+window closes them. After Escape, a click on a part that takes no focus (the status bar), or a choice of the screen
+already shown, focus is back on the button; a click in the content leaves focus on the content; after a choice of
+another screen it is on that screen's heading. Narrowing the window while a list link has focus moves focus to the
+button, since the link is then hidden. `setLists` and the listeners beside it are in `app.js`.
+
+**What gives way when room is short**, each by the room the part really has:
+
+| Part | When | What happens |
+|---|---|---|
+| Home's Needs you rows | the list panel is 740 px or narrower, or the window below 900 px | the author goes under the title (and the repository column is 150 px at 900 px and wider) |
+| A group page's rows | the column beside the preview is 880 px or narrower | the row stacks: reference with the age and menu at its end, then title, first finding, then the counts with the author after them |
+| The other lists' rows | window below 1200 px | stacked the same way; a finished row's last line holds its counts, "Now" and the author |
+| Home's list tabs | the list panel is 720 px or narrower (window 900 px or wider) | tabs drawn closer and "View all 14" shows as "All 14" (a screen reader still reads "View all"); six tabs ("Requested changes" is there only when one finished) take two lines, the link at the end of the first |
+| The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
+| The search button | Home, the open tab and "N more" do not fit the tab strip, or the window is below 900 px | only its shortcut shows (its name for a screen reader stays "Jump to a pull request or run a command") |
+| A setting's row | window 560 px or narrower | the value and its key go under the name, and a long key wraps |
+| The open tab | still wider than the strip | it shrinks, cutting the repository's name, never the number |
+| Tabs | window below 720 px | a row of their own under the controls |
+| The palette's pull requests | window 560 px or narrower | reference, then title, then tag, each on its own lines |
+| The owl's state word | always | wraps beside the wordmark, never cut; at 560 px or narrower it takes the wordmark's place (which a screen reader still reads) |
 
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
 opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
@@ -83,7 +126,8 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | Your call | `needsYou` items of kind `needs_you` | Needs you, with the Your call chip chosen (`#/needs-you/your-call`) |
 | Approved, Commented, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
 | Requested changes (a tab, a sidebar row and an "Ended today" row, each only when it is above zero) | `home.outcomes24h.requested`, `home.endedToday.requested`: the posted reviews that are requests for changes, counted apart from Commented, never in it and never as approvals | `#/posted/requested` |
-| People, Bots (by author) | no count: the inbox does not say who wrote a pull request | a plain page that says it comes in a later version |
+| People (under "By author") | the items in `needsYou`, the same number as Needs you, because it is the same pull requests grouped another way | People (`#/people`; `#/next/people` still opens it) |
+| Bots (under "By author") | no count: nothing from a bot ever waits on you | Bots (`#/bots`; `#/next/bots` still opens it) |
 | Each repository | "waiting · finished": its items waiting now and its reviews finished in the last 24 hours; a repository with only finished items shows 0 waiting; at most 12 are listed, the rest in one line | the repository's Needs you list (`#/needs-you/repo/<owner>/<name>`) |
 
 The sidebar's repository legend ("Repositories, further down, show: waiting on you now · finished in the last 24 hours") is one line at the
@@ -154,7 +198,7 @@ not move at all; a pause's closed eyes are a still pose, not an animation.
 `.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
 technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
 Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
-session is signed out. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
+session is signed out, whose heading is the size of a list screen's title. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
 stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
@@ -166,7 +210,7 @@ with `font-src 'self'`: the page never asks another host for a font or anything 
 latin1 string and sent as its bytes (`binary` in the response); the package gate does not read the font files as text but
 still reads their licences.
 
-**Not here yet.** The author split (People and Bots). A repository row in the sidebar opens that repository's Needs you list, and the command palette is in.
+**Also here.** A repository row in the sidebar opens that repository's Needs you list, and the command palette is in.
 
 ## When something cannot be said
 
@@ -350,7 +394,7 @@ request is queued again or being reviewed again carries a small tag ("Queued aga
 
 ## The list screens
 
-Six screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
+Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
 screens"). They share a header (a focusable title with the true count, the one the frame moves focus to), a sentence
 under it and, where it helps, chips. Every figure is from PRowlet's own records; a column the records cannot fill is
 not drawn.
@@ -370,6 +414,8 @@ not drawn.
 | Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
 | A group's page | the rows of one group with their severities and the same Actions menu as every other list, under a breadcrumb above the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
 | Backlog | the pull requests the first start held back, oldest first: reference (number always whole), title, **Why it is here** ("Open at the first start" when the first search listed it, "Found later, but already open before the first start" when a notification brought it), author, how long it has waited, and a menu whose action is **Review now**, which is the existing review-again action (`POST /api/review-again/...`, the same as `prowlet review`; its confirmation says the pull request was never reviewed, in the words of the row's own reason: held back at the first start, or found later when it was already open before it; the button carries which, as `data-from` `backlog` or `backlog-later`). A title that does not fit wraps to two lines like the reason. Below 1200 px a row stacks and the menu sits beside it. "Showing the oldest N of M" when cut at 200. Linked from the Queue figure on Home ("N in the backlog") and from the sidebar's "Not reviewed yet" group | `/api/lists/backlog` | none | what the backlog is and that nothing waits there |
+| People | what needs you, a group per author: the most waiting first, then the oldest item first; the pull requests with no recorded author are last, under "Author not recorded". Each group's heading has the author, the count and the oldest age; its rows are Needs you's rows without the author column, oldest first, with the same Actions menu. A chip per author for the first 30 (and the chosen one) shows that author alone. At most the 500 longest waiting rows are carried, so the reply stays under its size limit: each author keeps the true count, a group with rows left out says "N more, shown as the ones above are dealt with." (no list in the window holds them all), and the page says so once; "Older items are not shown" when the inbox cut its waiting list | `/api/lists/people` | none, as on Needs you | "Nothing needs you right now.", and a link to Bots |
+| Bots | the pull requests from bots that asked for your review and were last read in the past 14 days (`BOT_DAYS`), newest read first: reference (a link to GitHub, because PRowlet has no review to show), "Not reviewed: a bot opened it" and when PRowlet last read it. "Asked" means the review-requested search found it or a notification said your review was requested. PRowlet keeps only the repository, number and time of a pull request it leaves alone, so there is no title or author, and one may be merged or closed since. "Showing the newest N of M" past 200 | `/api/lists/bots` | none | says that no bot in the watched repositories has asked in the past 14 days, and to review one on GitHub |
 | Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Every list has column headings above its rows (hidden below 1200 px, where each cell names itself instead); a row's reason wraps to three lines instead of being cut. Commented and Approved add a **Now** column (below) and Approved adds four tiles over its rows and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
 | Requested changes | the posted reviews that are requests for changes, newest first, last 24 hours: reference, title, "Requested changes" with the findings by severity, the request's own words (`Requested changes: 1 blocker.`) and, from the request ledger, whether the request **stands** or was **taken back** and why; a Now cell as for Commented. It is a list of its own, so a request is never counted or listed as a Comment; its tab shows only when it has rows or is the list on show | `/api/lists/requested` (`outcomes24h.requested`, `request` on each row) | as the other lists | "Nothing finished here in the last 24 hours." |
 
@@ -438,8 +484,7 @@ not drawn.
   - the per-group "N more" expander: each group shows all its rows of the first 300 and folds as a whole, so a partial
     expander would hide rows the cap already limits;
   - the sort control: the order (oldest first in a group) is the one the documents are made in;
-  - the People and Bots chips and the "Needs you, by author" sidebar rows: nothing records whether an author is a bot, so
-    they stay "comes next" pages;
+  - People and Bots chips on Needs you: the author split has its own screens, People and Bots, in the sidebar;
   - "Open first" on a group's page: it would only select the first row, which is already selected;
   - Approved's summary tiles and "Now" column: they need what happened since the approval (merged, closed, taken back),
     which is not recorded;
@@ -770,7 +815,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
 draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
 palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, the message of an action while the next one runs or on another screen, a lost connection, an error
-reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
+reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window, keyboard-only use, and every screen at ten widths from 420 to 1920 px and at 600 and 800 px high: no page scroll, no title column under 120 px, no tab cut), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 
@@ -785,8 +830,7 @@ Where the window differs from the design it was built from, each a decision chec
 - The command palette lists views, pull requests and the actions that exist for the selected pull request (Open in
   GitHub and the confirmed actions); it has no per-action key hints and no "Copy link" action. Copy link stays on the
   pull request page.
-- The Ask tab is marked "next version", "Needs you, by author" and the People and Bots lists say they come in a later
-  version, and Copy as Markdown is not offered.
+- The Ask tab is marked "next version", and Copy as Markdown is not offered.
 - A keyboard focus ring (a 2 px accent outline) shows on the palette's search box.
 
 ## Known gaps

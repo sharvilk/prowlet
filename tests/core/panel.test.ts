@@ -4143,6 +4143,42 @@ describe('runPanel: the tie-break pass', () => {
     assert.equal(model(named.tiebreaks()[0]), 'opus[1m]')
   })
 
+  it('starts every kind of pass with an effort: the trace and the tie-break with their own', async () => {
+    const TRACE_START = 'You are the first pass of a review'
+    const effort = (call: { args: readonly string[] }): string | undefined =>
+      call.args[call.args.indexOf('--effort') + 1]
+    const cases = [
+      { set: {}, ordinary: 'medium', trace: 'xhigh', tiebreak: 'xhigh' },
+      {
+        set: { effort: 'low', traceEffort: 'max', tiebreakEffort: 'high' },
+        ordinary: 'low',
+        trace: 'max',
+        tiebreak: 'high',
+      },
+    ] as const
+    for (const want of cases) {
+      const r = run({ ...split, judge: settledAs('minor') })
+      const traced: { args: readonly string[] }[] = []
+      const inner = r.deps.processes.run.bind(r.deps.processes)
+      r.deps.processes = {
+        async run(file, args, options) {
+          if (!(options.stdin ?? '').startsWith(TRACE_START)) return inner(file, args, options)
+          traced.push({ args })
+          return ranOf(built('{"findings":[]}', 0.1, ['src/a.ts', 'src/b.ts']))
+        },
+      }
+      await runPanel(r.deps, request, { ...tiebreakOn, trace: true, ...want.set })
+      assert.deepEqual(traced.map(effort), [want.trace])
+      assert.deepEqual(r.tiebreaks().map(effort), [want.tiebreak])
+      const others = r.calls.filter((c) => !c.prompt.startsWith(TIEBREAK_START))
+      assert.ok(others.length >= 4, 'the lenses, the cross-examination and the refuter')
+      assert.deepEqual(
+        others.map(effort),
+        others.map(() => want.ordinary),
+      )
+    }
+  })
+
   it('gives the pass the time limit of tiebreak_minutes, and its weight of the budget', async () => {
     const r = run({ ...split, judge: settledAs('minor') })
     let timeout: number | undefined

@@ -44,7 +44,7 @@ import type { ReviewDeps } from './runner.js'
 import type { StreamRun } from './streamRun.js'
 import { outsideTouches } from './tripwire.js'
 import { NO_USAGE, readUsage, sumUsage } from './usage.js'
-import type { RunUsage } from './usage.js'
+import type { Effort, RunUsage } from './usage.js'
 import { readUsagePause, resolveReset } from './usageLimit.js'
 import type { ResetClause } from './usageLimit.js'
 import { localParts } from './zonedTime.js'
@@ -63,6 +63,8 @@ export type AskDeps = Omit<AskContextDeps, 'store'> &
     clock: Clock
     /** The model to run on (the ask model, else the review model); null leaves the owner's default. */
     model: string | null
+    /** `[review] effort`: how hard the model works on an answer. */
+    effort: Effort
     /** What one answer may spend in dollars; null for no budget. */
     budgetUsd: number | null
     /** The longest one answer may take, over both tries. */
@@ -338,6 +340,7 @@ async function converseInner(
         budgetUsd,
         timeoutMs: left,
         model: deps.model,
+        effort: deps.effort,
       },
       {
         ...(realRoot === undefined ? {} : { realRoot }),

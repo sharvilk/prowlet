@@ -64,6 +64,14 @@ export function gitSafetyEnv(): Record<string, string> {
 // is chosen for a person's session with breaks in it. A Claude Code older than 2.1.242 ignores it.
 const PASS_CACHE_TTL = { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } as const
 
+// A pass is told what PRowlet tells it, not what the owner tells their own sessions: without these, Claude Code puts
+// the owner's `CLAUDE.md` files and its auto memory into every prompt. The repository's instruction files do not come
+// through this: PRowlet puts them into the prompt itself (prompts.ts).
+const NO_PERSONAL_CONTEXT = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+} as const
+
 export function engineEnv(
   source: Readonly<Record<string, string | undefined>>,
   allow: readonly string[] = ENGINE_ENV_ALLOW,
@@ -80,5 +88,5 @@ export function engineEnv(
     }
     out[name] = value
   }
-  return { ...out, ...PASS_CACHE_TTL, ...gitSafetyEnv() }
+  return { ...out, ...PASS_CACHE_TTL, ...NO_PERSONAL_CONTEXT, ...gitSafetyEnv() }
 }

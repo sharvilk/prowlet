@@ -907,7 +907,7 @@ describe('the palette results', () => {
   it('shows pull requests, then the views, with nothing typed', () => {
     const r = screens.paletteResults(ctx(), '')
     assert.deepEqual(titles(r), ['Pull requests', 'Go to'])
-    assert.equal(labels(r, 'Go to').length, 13)
+    assert.equal(labels(r, 'Go to').length, 15)
     assert.deepEqual(labels(r, 'Pull requests').slice(0, 2), [
       'pull:acme/api#301',
       'pull:acme/web#302',

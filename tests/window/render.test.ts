@@ -142,7 +142,6 @@ type Render = {
   owlState(inbox: unknown): string
   owlWords(inbox: unknown, unreachable?: boolean): string
   messageView(title: string, text: string): Node[]
-  comesNextView(route: unknown): Node[]
   loadedScreen(route: unknown, data: unknown, hash: string): unknown
   tabAfterLoad(last: unknown, hash: string, tab: string): string
   canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
@@ -703,6 +702,10 @@ describe('words, not glyphs', () => {
     assert.equal(render.findingWords({}), null)
     assert.equal(render.findingWords(null), null)
     assert.equal(render.findingWords({ question: 1 }), '1 finding (1 question)')
+    assert.equal(
+      render.findingWords({ blocker: 8, major: 1, minor: 2, nit: 3, question: 2 }),
+      '16 findings (8 blockers, 1 major, 2 minors, 3 nits, 2 questions)',
+    )
   })
 })
 
@@ -942,7 +945,7 @@ describe('the page file', () => {
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
     assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
-    assert.match(css, /\.side\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\n#side-lists\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
     assert.match(css, /@media \(max-width: 899px\)/)
@@ -998,10 +1001,9 @@ describe('which screen an address names', () => {
       number: 7,
     })
     assert.deepEqual(render.parseRoute('#/next/bots'), {
-      name: 'next',
+      name: 'bots',
       title: 'Bots',
-      api: '/api/inbox',
-      what: 'bots',
+      api: '/api/lists/bots',
     })
     assert.equal(render.parseRoute('#/activity').api, '/api/activity')
     assert.equal(render.parseRoute('#/usage').api, '/api/usage')
@@ -2279,7 +2281,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           'Waiting on you',
           'Not reviewed yet',
           'Finished, last 24 hours',
-          'Needs you, by author',
+          'By author',
           'Repositories',
         ],
       )
@@ -2362,8 +2364,8 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           changes: '#/posted/comments',
           none: '#/posted/no-findings',
           failed: '#/posted/failed',
-          people: '#/next/people',
-          bots: '#/next/bots',
+          people: '#/people',
+          bots: '#/bots',
         },
       )
       assert.deepEqual(
@@ -2371,11 +2373,6 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           .filter((l) => String(l.attrs['data-key']).startsWith('side-repo-'))
           .map((e) => e.attrs['href']),
         ['#/needs-you/repo/acme/api', '#/needs-you/repo/acme/web', '#/needs-you/repo/acme/docs'],
-      )
-      const people = links.find((e) => e.attrs['href'] === '#/next/people')
-      assert.equal(
-        people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n'),
-        false,
       )
       assert.equal(
         links.filter((e) => e.attrs['aria-current'] !== undefined).length,
@@ -2416,7 +2413,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.ok(cut.includes('42') && !cut.includes('42+'), 'the last-day counts are true counts')
       const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }))).texts
       assert.ok(empty.includes('No repository has anything yet.'))
-      assert.equal(empty.filter((t) => t === '0').length, 9)
+      assert.equal(empty.filter((t) => t === '0').length, 10)
     })
 
     it('lists at most the cap of repositories and names the rest in one line; a notice about PRowlet itself is no repository', () => {
@@ -2462,7 +2459,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('opens a tab only for a pull request screen', () => {
       assert.deepEqual(render.tabRef(render.parseRoute('#/pull/acme/api/7')), ref(7))
-      for (const hash of ['#/', '#/usage', '#/next/people']) {
+      for (const hash of ['#/', '#/usage', '#/people']) {
         assert.equal(render.tabRef(render.parseRoute(hash)), null, hash)
       }
     })
@@ -2708,14 +2705,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
     assert.equal(mascot?.attrs['aria-hidden'], 'true')
     assert.ok(texts.includes('Open PRowlet again'))
-  })
-
-  it('draws a plain page for an author list that is not built yet, with the heading that takes focus', () => {
-    const view = render.comesNextView(render.parseRoute('#/next/bots'))
-    const { elements, texts } = build(view)
-    assert.equal(elements.find((e) => e.name === 'h1')?.attrs['id'], 'title')
-    assert.ok(texts.some((t) => t.includes('comes in a later version')))
-    assert.deepEqual(render.unkeyedFocusables(view), [])
+    assert.equal(elements.find((e) => e.name === 'h1')?.attrs['class'], 'lh')
   })
 })
 
@@ -3299,7 +3289,7 @@ describe('the frame as built', () => {
       home: homeFor(waiting),
     }).texts
     for (const count of ['2+', '1+']) assert.ok(texts.includes(count), count)
-    assert.equal(texts.filter((t) => t === '2+').length, 1, 'Needs you')
+    assert.equal(texts.filter((t) => t === '2+').length, 2, 'Needs you, and People')
     assert.ok(texts.includes('2+ · 0'), 'the repository: waiting (cut) and finished (a true count)')
     assert.equal(texts.filter((t) => t === '1+').length, 3, 'Drafts ready, Blockers, Your call')
     assert.equal(
@@ -3419,9 +3409,17 @@ describe('the frame as built', () => {
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })
 
-    it('stacks the sidebar above the content below 900 px, capped in height, and keeps the usage limit and the cost', () => {
-      assert.match(media, /\.shell \{\s*flex-direction: column;/)
-      assert.match(media, /\.side \{[^}]*max-height: 40vh;/)
+    it('puts the sidebar above the content as one row below 900 px, its lists behind a button, and keeps the usage limit and the cost', () => {
+      // one column, the side menu's row and then the content in the room left
+      assert.match(
+        media,
+        /\.shell \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);\s*grid-template-rows: auto minmax\(0, 1fr\);/,
+      )
+      assert.match(media, /\.side \{[^}]*flex-direction: row;/)
+      assert.match(media, /#side-lists \{\s*display: none;/)
+      assert.match(media, /\.side\.lists-open #side-lists \{[^}]*position: absolute;/)
+      // the frame stays the height of the window: the page itself never scrolls
+      assert.doesNotMatch(media, /height: auto;\s*min-height: 100vh;/)
       assert.match(media, /\.sb-seg\.q \{\s*display: none;/)
       assert.match(media, /\.statusbar \{\s*flex-wrap: wrap;/)
       assert.equal(/\.sb-cost|\.sb-usage/.test(media), false)

@@ -12,6 +12,7 @@ import {
   FINISHED_ROUTES,
   findingWords,
   githubLink,
+  githubUrl,
   GROUP_TITLES,
   h,
   HOME_GROUPS,
@@ -25,6 +26,7 @@ import {
   pullHref,
   pullLabel,
   pullName,
+  repoName,
   SEVERITY_MARKER,
   severityParts,
   shownKind,
@@ -75,6 +77,8 @@ export function newListsUi(route) {
   return {
     group: preset ?? 'all',
     repo,
+    // the author chosen on People; null for all
+    author: null,
     pinned: repo !== null,
     selected: null,
     menu: null,
@@ -86,8 +90,8 @@ const isGroupChip = (value) =>
   value === 'all' || value === 'draft' || value === 'call' || HOME_GROUPS.includes(value)
 
 /**
- * The state after a chip is pressed. `value` is `group:<chip>` or `repo:<owner/name>`; a repository the page does not list,
- * or anything else, changes nothing. Pressing the repository already chosen chooses all again.
+ * The state after a chip is pressed. `value` is `group:<chip>`, `repo:<owner/name>` or `author:<login>`; a repository or
+ * author the page does not list, or anything else, changes nothing. Pressing the one already chosen chooses all again.
  */
 export function chooseChip(ui, value, doc) {
   if (typeof value !== 'string') return ui
@@ -96,6 +100,11 @@ export function chooseChip(ui, value, doc) {
   const name = value.slice(at + 1)
   if (kind === 'group' && isGroupChip(name)) return ui.group === name ? ui : { ...ui, group: name }
   if (kind === 'repo' && name === '') return ui.repo === null ? ui : { ...ui, repo: null }
+  if (kind === 'author') {
+    if (name !== '' && !doc.authors.some((a) => a.author === name)) return ui
+    const author = name === '' || ui.author === name ? null : name
+    return author === ui.author ? ui : { ...ui, author }
+  }
   if (kind === 'repo' && doc.repos.some((r) => r.repo === name))
     return { ...ui, repo: ui.repo === name ? null : name }
   return ui
@@ -106,6 +115,10 @@ export function chooseChip(ui, value, doc) {
  * chip would otherwise be gone and the list empty with no way to see why. Finished lists have no chips; `ui` stays.
  */
 export function settleUi(ui, doc) {
+  if (Array.isArray(doc.authors))
+    return ui.author !== null && !doc.authors.some((a) => a.author === ui.author)
+      ? { ...ui, author: null }
+      : ui
   if (!Array.isArray(doc.repos)) return ui
   const repo =
     ui.repo !== null && ui.pinned !== true && !doc.repos.some((r) => r.repo === ui.repo)
@@ -227,12 +240,13 @@ const heading = (text, count, tone) =>
     h('span', { class: `lh-n ${tone}` }, count),
   )
 
-function chip(label, count, value, on) {
+function chip(label, count, value, on, kind = null) {
   return h(
     'button',
     {
       type: 'button',
-      class: on ? 'chip on' : 'chip',
+      class: ['chip', kind, on ? 'on' : null].filter((c) => c !== null).join(' '),
+      title: kind === null ? null : label,
       'data-chip': value,
       'data-key': `chip-${value}`,
       'aria-pressed': on ? 'true' : 'false',
@@ -277,7 +291,8 @@ function subLine(row) {
   return text === null ? null : h('span', { class: 'sub cut', title: text }, text)
 }
 
-function waitingRow(row, now, ui) {
+/** One waiting pull request; `byAuthor` leaves the author out of a row already listed under it. */
+function waitingRow(row, now, ui, byAuthor = false) {
   const age = Date.parse(row.at)
   return h(
     'li',
@@ -290,7 +305,7 @@ function waitingRow(row, now, ui) {
       subLine(row),
       againTag(row.review),
     ),
-    h('span', { class: 'who cut' }, row.author ?? ''),
+    byAuthor ? null : h('span', { class: 'who cut' }, row.author ?? ''),
     h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
     rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
   )
@@ -1017,6 +1032,208 @@ export function backlogView(doc, now, ui = newListsUi(null), health = null) {
             )
           : null,
       ),
+    ),
+  ]
+}
+
+/** The most authors with a chip of their own; every author keeps a group below. */
+const AUTHOR_CHIPS = 30
+
+const authorName = (author) => author ?? 'Author not recorded'
+
+const botsLink = () => h('a', { href: LIST_HREF.bots, 'data-key': 'to-bots' }, 'Bots')
+
+function authorSection(group, at, now, ui) {
+  const name = authorName(group.author)
+  const oldest = group.rows[0]
+  return h(
+    'section',
+    { class: 'lgroup agroup', 'aria-labelledby': `la-${at}` },
+    h(
+      'div',
+      { class: 'lgroup-h' },
+      h('h2', { id: `la-${at}`, class: 'lgroup-name cut', title: name }, name),
+      h('span', { class: 'grp-n' }, number(group.count)),
+      oldest === undefined
+        ? null
+        : h(
+            'span',
+            { class: 'grp-meta cut' },
+            `oldest ${compactDuration(now - Date.parse(oldest.at))}`,
+          ),
+    ),
+    h(
+      'ul',
+      { class: 'lrows', 'aria-label': name },
+      group.rows.map((r) => waitingRow(r, now, ui, true)),
+    ),
+    group.count > group.rows.length
+      ? h(
+          'p',
+          { class: 'panel-text quiet agroup-more' },
+          `${number(group.count - group.rows.length)} more, shown as the ones above are dealt with.`,
+        )
+      : null,
+  )
+}
+
+function authorChips(doc, ui) {
+  const named = doc.authors.filter((a) => a.author !== null)
+  const shown = named.filter((a, i) => i < AUTHOR_CHIPS || a.author === ui.author)
+  if (shown.length === 0) return null
+  return h(
+    'div',
+    { class: 'chips', role: 'group', 'aria-label': 'Filter by author' },
+    chip('All authors', doc.total, 'author:', ui.author === null),
+    shown.map((a) =>
+      chip(a.author, a.count, `author:${a.author}`, ui.author === a.author, 'chip-author'),
+    ),
+    named.length > shown.length
+      ? h('span', { class: 'quiet' }, `and ${number(named.length - shown.length)} more below`)
+      : null,
+  )
+}
+
+/** The People screen from `/api/lists/people`: what needs you, a group per author. */
+export function peopleView(doc, now, ui = newListsUi(null)) {
+  const chosen = doc.authors.find((a) => a.author !== null && a.author === ui.author)
+  const groups = chosen === undefined ? doc.authors : [chosen]
+  const total = chosen === undefined ? doc.total : chosen.count
+  const listed = doc.authors.reduce((sum, a) => sum + a.rows.length, 0)
+  return compact([
+    heading('People', `${number(total)}${doc.truncated ? '+' : ''}`, 'amber'),
+    chosen === undefined
+      ? null
+      : h(
+          'p',
+          { class: 'showing' },
+          `Showing ${chosen.author} · `,
+          h(
+            'button',
+            { type: 'button', class: 'btn small', 'data-chip': 'author:', 'data-key': 'show-all' },
+            'Show all',
+          ),
+        ),
+    h(
+      'div',
+      { class: 'lists-screen' },
+      doc.total === 0
+        ? [
+            mascot('watching'),
+            h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.'),
+            h(
+              'p',
+              { class: 'panel-text quiet' },
+              'A pull request that needs you is listed here under its author. PRowlet does not review pull requests opened by bots: see ',
+              botsLink(),
+              '.',
+            ),
+          ]
+        : [
+            h(
+              'p',
+              { class: 'lintro' },
+              'The pull requests that need you, by who wrote them: the most waiting first. Pull requests from bots are not reviewed, so none are here: see ',
+              botsLink(),
+              '.',
+            ),
+            authorChips(doc, ui),
+            listed < doc.total
+              ? h(
+                  'p',
+                  { class: 'panel-text quiet' },
+                  `Only the ${number(listed)} that have waited longest are listed. The counts are of all of them.`,
+                )
+              : null,
+            h(
+              'section',
+              { class: 'panel lpanel', 'aria-label': 'Pull requests by author' },
+              groups.map((group, at) => authorSection(group, at, now, ui)),
+            ),
+            doc.truncated
+              ? h(
+                  'p',
+                  { class: 'panel-text quiet' },
+                  'Older items are not shown: only the newest 1000 are looked at.',
+                )
+              : null,
+          ],
+    ),
+  ])
+}
+
+/** A pull request PRowlet has no page for, so its name goes to GitHub. */
+function githubName(repo, num) {
+  const label = `${repo}#${num}`
+  return h(
+    'a',
+    {
+      class: 'repo',
+      href: githubUrl(repo, num),
+      target: '_blank',
+      title: `${label} (opens GitHub in a new window)`,
+      'data-key': `bot-${label}`,
+      'data-keep': label.length - label.indexOf('/'),
+    },
+    repoName(repo),
+    h('span', { class: 'rnum' }, `#${num}`),
+  )
+}
+
+function botRow(row, now) {
+  return h(
+    'li',
+    { class: 'lrow botrow' },
+    githubName(row.repo, row.number),
+    h('span', { class: 'quiet bot-why' }, `Not reviewed: ${row.why}`),
+    h(
+      'time',
+      { class: 'when', datetime: row.at, title: `Last read ${absoluteTime(row.at)}` },
+      h('span', { class: 'sr' }, 'Last read '),
+      rowAge(now - Date.parse(row.at)),
+    ),
+  )
+}
+
+/** The Bots screen from `/api/lists/bots`: the pull requests from bots that asked for your review. */
+export function botsView(doc, now) {
+  const days = `the past ${plural(doc.days, 'day', 'days')}`
+  return [
+    heading('Bots', number(doc.total), 'grey'),
+    h(
+      'div',
+      { class: 'lists-screen' },
+      h(
+        'p',
+        { class: 'lintro' },
+        `Pull requests from bots that asked for your review and that PRowlet last read in ${days}. Some may be merged or closed by now. PRowlet does not review these.`,
+      ),
+      doc.total === 0
+        ? [
+            h(
+              'p',
+              { class: 'panel-text quiet' },
+              `No pull request from a bot in the repositories PRowlet watches has asked for your review in ${days}. One that does is listed here; review it on GitHub.`,
+            ),
+          ]
+        : [
+            h(
+              'section',
+              { class: 'panel lpanel', 'aria-label': 'Bots' },
+              h(
+                'ul',
+                { class: 'lrows' },
+                doc.rows.map((r) => botRow(r, now)),
+              ),
+              doc.truncated
+                ? h(
+                    'p',
+                    { class: 'panel-text quiet' },
+                    `Showing the newest ${number(doc.rows.length)} of ${number(doc.total)}.`,
+                  )
+                : null,
+            ),
+          ],
     ),
   ]
 }
