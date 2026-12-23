@@ -168,6 +168,31 @@ describe('prowlet findings', () => {
     assert.equal((await run('findings', 'acme/api#412')).out, out, 'the ids stay the same')
   })
 
+  it('says what a large review did not reach and only skimmed', async () => {
+    enqueue(412)
+    store.saveReviewRecord(
+      record({
+        coverage: {
+          readInFull: ['src/a.ts'],
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+          big: {
+            groups: 2,
+            notReached: ['src/c.ts'],
+            notReachedCount: 3,
+            skimmed: ['tests/fixtures/d.json'],
+            skimmedCount: 1,
+          },
+        },
+      }),
+    )
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(out, /a large pull request, reviewed in parts: 2 groups of code ran/)
+    assert.match(out, /not reached \(3\):\n {2}src\/c\.ts\n {2}and 2 more/)
+    assert.match(out, /only skimmed \(1\):\n {2}tests\/fixtures\/d\.json/)
+  })
+
   it('shows a finding a note set aside as set aside by that note, and does not count it as holding', async () => {
     enqueue(412)
     store.saveReviewRecord(

@@ -203,6 +203,17 @@ describe('the money of a big pull request', () => {
   })
 })
 
+describe('a second review of the same commit', () => {
+  it('starts with what the first did not reach', async () => {
+    const options: PanelOptions = {
+      ...BIG_OPTIONS,
+      big: { ...BIG_OPTIONS.big!, first: ['web/b.ts'] },
+    }
+    const { calls } = await review(TWO, options)
+    assert.ok(isWeb(calls[1]!.prompt))
+  })
+})
+
 describe('the groups', () => {
   it('are never many more than folders would give, however the diagnosis cuts them', () => {
     const paths = Array.from({ length: 90 }, (_, i) => `src/f${i}.ts`)

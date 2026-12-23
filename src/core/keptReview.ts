@@ -17,6 +17,7 @@ import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
 import { sumUsage } from './usage.js'
 import type {
+  KeptBig,
   KeptCoverage,
   KeptFinding,
   KeptLens,
@@ -133,6 +134,25 @@ function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
   return keys.length === 0 ? {} : { answeredFixed: keys }
 }
 
+/** The most paths of each list of a big review that are kept. */
+export const BIG_PATHS_KEPT = 200
+
+function bigOf(panel: PanelResult): { big?: KeptBig } {
+  if (panel.big === undefined) return {}
+  const kept = (paths: readonly string[]): string[] =>
+    paths.slice(0, BIG_PATHS_KEPT).map(cleanForRecord)
+  const { groups, notReached, skimmed } = panel.big
+  return {
+    big: {
+      groups,
+      notReached: kept(notReached),
+      notReachedCount: notReached.length,
+      skimmed: kept(skimmed),
+      skimmedCount: skimmed.length,
+    },
+  }
+}
+
 function coverageOf(
   panel: PanelResult,
   foldDuplicates: boolean | undefined,
@@ -155,6 +175,7 @@ function coverageOf(
     ...(Object.keys(panel.signals.redactionKinds).length === 0
       ? {}
       : { redactionKinds: { ...panel.signals.redactionKinds } }),
+    ...bigOf(panel),
     ...refusedCoverage(panel),
     ...scanOf(scan),
     ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),

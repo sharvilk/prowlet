@@ -242,6 +242,18 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       diffOnly: ['src/c.ts'],
       deleted: [],
       binary: [],
+      // One pull request was large enough to be reviewed in parts.
+      ...(spec.n === 101
+        ? {
+            big: {
+              groups: 2,
+              notReached: ['src/export/totals.ts'],
+              notReachedCount: 1,
+              skimmed: ['tests/fixtures/orders.json'],
+              skimmedCount: 1,
+            },
+          }
+        : {}),
     },
     lenses: [
       { lens: 'trace', ran: true, findings: findings.length, why: null },
@@ -304,6 +316,15 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       },
     )
     store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(spec.n), 0.37))
+    if (spec.n !== 101) return
+    const passes: PassUsage[] = (
+      ['diagnosis', 'trace', 'correctness', 'lighter', 'skimmed', 'across'] as const
+    ).map((pass) => ({ pass, usage: { ...NO_USAGE, costUsd: 0.05, durationMs: 41_000 } }))
+    store.recordUsage(
+      { jobId: id, repo: 'acme/api', number: spec.n, outcome: 'done' },
+      passes,
+      now - spec.ageMin * MIN,
+    )
   }
   const needsYou = (spec: Spec, summary: string, findings: KeptFinding[] = []): void => {
     enqueue(spec)

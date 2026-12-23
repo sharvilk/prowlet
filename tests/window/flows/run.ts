@@ -412,6 +412,23 @@ flow(
       ])
         await has(page, text)
     })
+    await step('a large review names its passes and what it left out', async () => {
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      await page.click('#passes-h')
+      await page.click('#files-h')
+      for (const text of [
+        'Diagnosis',
+        'Tests and documents',
+        'Skimmed files',
+        'Across the groups',
+        '1 not reached, 1 only skimmed',
+        'src/export/totals.ts',
+        'reviewed in parts: 2 groups of code ran',
+      ])
+        await has(page, text)
+      await page.shotOf('big-review-files', '.files-fold')
+      await page.shotOf('big-review-passes', '.passes')
+    })
     await step('Review again asks first, runs, and says what happened', async () => {
       await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
       await page.click('button[data-key="review-pull"]')

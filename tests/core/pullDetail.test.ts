@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { DETAIL_FINDINGS, pullDetail, waitingDraft } from '../../src/core/pullDetail.js'
+import { DETAIL_FINDINGS, PASS_ORDER, pullDetail, waitingDraft } from '../../src/core/pullDetail.js'
 import type { KeptFinding, NewReviewRecord, StoredOutcome } from '../../src/core/watch-ports.js'
 import type { StoredPassUsage } from '../../src/core/watch-types.js'
 
@@ -217,6 +217,30 @@ describe('pullDetail', () => {
     assert.deepEqual(detail?.filesOpenedOnly, ['docs/a.md'])
     const plain = pullDetail({ record: record(), usage: [] })
     assert.deepEqual(plain?.filesOpenedOnly, [])
+  })
+
+  it('lists a big review’s passes in order and what it left out', () => {
+    const big = {
+      groups: 2,
+      notReached: Array.from({ length: 60 }, (_, i) => `a${i}.ts`),
+      notReachedCount: 60,
+      skimmed: ['tests/fixtures/d.json'],
+      skimmedCount: 1,
+    }
+    const made = record()
+    const detail = pullDetail({
+      record: { ...made, coverage: { ...made.coverage, big } },
+      usage: [],
+    })
+    assert.equal(detail?.big?.notReached.length, 40)
+    assert.equal(detail?.big?.notReachedCount, 60)
+    assert.equal(pullDetail({ record: made, usage: [] })?.big, null)
+    const order = ['diagnosis', 'trace', 'lighter', 'skimmed', 'across', 'cross'] as const
+    assert.deepEqual(
+      order.map((pass) => PASS_ORDER.indexOf(pass)),
+      order.map((pass) => PASS_ORDER.indexOf(pass)).sort((a, b) => a - b),
+    )
+    assert.ok(order.every((pass) => PASS_ORDER.includes(pass)))
   })
 
   it('lists the files read, cut at a limit', () => {

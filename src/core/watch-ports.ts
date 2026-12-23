@@ -190,6 +190,17 @@ export type KeptCoverage = {
   openedOnly?: string[]
   deleted: string[]
   binary: string[]
+  /** How a big pull request was read; absent for an ordinary one, and on a record made before this was kept. */
+  big?: KeptBig
+}
+
+/** The groups that ran of a big review, and the files it left out: at most 200 paths of each, with the whole count. */
+export type KeptBig = {
+  groups: number
+  notReached: string[]
+  notReachedCount: number
+  skimmed: string[]
+  skimmedCount: number
 }
 
 export type KeptLens = { lens: string; ran: boolean; findings: number | null; why: string | null }

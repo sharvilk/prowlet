@@ -973,8 +973,12 @@ export async function claimAndReview(
       { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
     ]),
   )
+  const before = store.getLatestReviewRecord(target.repo, job.number)
+  // A second review of the same commit starts with what the first did not reach.
+  const unreached = before?.headSha === job.headSha ? before.coverage.big?.notReached : undefined
+  const panelOptions = scheduling.panelOptions()
   const split = splitDismissedEarlier(
-    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
+    earlierFindingsOf(before, {
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
     }),
@@ -1003,7 +1007,10 @@ export async function claimAndReview(
   const result = await app.reviewer(config)(
     job,
     {
-      ...scheduling.panelOptions(),
+      ...panelOptions,
+      ...(unreached === undefined || unreached.length === 0 || panelOptions.big === undefined
+        ? {}
+        : { big: { ...panelOptions.big, first: unreached } }),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
       ...(notes.length === 0

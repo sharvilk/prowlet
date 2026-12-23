@@ -88,6 +88,24 @@ describe('the record of a finished review', () => {
     assert.equal(rec.costPartial, false)
   })
 
+  it('keeps how a big pull request was read, with the paths cut and counted', () => {
+    const { panel } = panelRun({ kept: [finding('f1')] })
+    panel.big = {
+      lines: [],
+      hold: 'big_not_reached',
+      partial: 1,
+      outOfMoney: true,
+      groups: 3,
+      notReached: Array.from({ length: 250 }, (_, i) => `a${i}.ts`),
+      skimmed: ['tests/fixtures/d.json'],
+    }
+    const { big } = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 }).coverage
+    assert.deepEqual(
+      [big?.groups, big?.notReached.length, big?.notReachedCount, big?.skimmed],
+      [3, 200, 250, ['tests/fixtures/d.json']],
+    )
+  })
+
   it('keeps a diagram apart, marks a dismissed finding, and keeps the fold setting it was written with', () => {
     const { panel } = panelRun({ kept: [finding('f1', { diagram: 'a \\/ b' })] })
     const first = panel.blocking[0]

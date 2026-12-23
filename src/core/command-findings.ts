@@ -48,7 +48,7 @@ import { shortSha } from './history.js'
 import { FROM_MAX_CHARS, SENTENCES, checkFact, isoSeconds } from './memory.js'
 import { cleanLine } from './notifyEvent.js'
 import { plainTitle } from './views.js'
-import type { WatchStore } from './watch-ports.js'
+import type { KeptBig, WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
 
@@ -146,9 +146,30 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
         lines.push(`      dismissed by you ${at(entry.at)}: ${entry.reason}`)
       }
     }
+    const record = store.getLatestReviewRecord(ref.repo, ref.number)
+    lines.push(...bigLines(record?.coverage.big))
     say(context.io, lines)
     return EXIT_OK
   })
+}
+
+/** The most files a big review's lists name here. */
+const BIG_NAMED = 20
+
+/** What a big review left out, when the newest review was one; the paths are the author's, so each is one plain line. */
+function bigLines(big: KeptBig | undefined): string[] {
+  if (big === undefined) return []
+  const list = (what: string, paths: readonly string[], count: number): string[] => {
+    if (count === 0) return []
+    const named = paths.slice(0, BIG_NAMED).map((path) => `  ${cleanLine(path, 200)}`)
+    const more = count - named.length
+    return [`${what} (${count}):`, ...named, ...(more > 0 ? [`  and ${more} more`] : [])]
+  }
+  return [
+    `a large pull request, reviewed in parts: ${big.groups} group${big.groups === 1 ? '' : 's'} of code ran`,
+    ...list('not reached', big.notReached, big.notReachedCount),
+    ...list('only skimmed', big.skimmed, big.skimmedCount),
+  ]
 }
 
 type Entry = { kind: 'holding'; finding: HoldingFinding } | { kind: 'gone'; entry: GoneDismissal }

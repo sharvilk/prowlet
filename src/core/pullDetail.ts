@@ -15,6 +15,7 @@ import { authorMarkdown } from './authorText.js'
 import { keyOfKept } from './earlierFindings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import type {
+  KeptBig,
   KeptFinding,
   StoredDismissal,
   StoredOutcome,
@@ -36,12 +37,16 @@ export const DETAIL_FILES = 40
 
 /** The passes in the order a review runs them. */
 export const PASS_ORDER: readonly PassName[] = [
+  'diagnosis',
   'trace',
   'correctness',
   'intent',
   'security',
   'scrutiny',
   'top-up',
+  'lighter',
+  'skimmed',
+  'across',
   'followup',
   'cross',
   'verifier',
@@ -122,6 +127,8 @@ export type PullDetail = {
   /** The files in `filesDiffOnly` that the reading pass opened without the review reading them: the page says "opened, not reviewed". */
   filesOpenedOnly: string[]
   filesCut: boolean
+  /** How a big pull request was read; null for an ordinary one. */
+  big: KeptBig | null
   /** Where the pre-trust scan hit when it stopped this review; null when it did not, and on a record made before the places were kept. */
   scan: ScanStops | null
   /** The findings the author would be told, as Markdown to paste to them; null when the review wrote nothing for the author to be told or has none to tell. */
@@ -292,6 +299,16 @@ function passesOf(record: StoredReviewRecord, usage: readonly StoredPassUsage[])
   return { attempt, passes }
 }
 
+/** The stored big-review facts, cut to what the page lists. */
+const bigView = (big: KeptBig | undefined): KeptBig | null =>
+  big === undefined
+    ? null
+    : {
+        ...big,
+        notReached: big.notReached.slice(0, DETAIL_FILES),
+        skimmed: big.skimmed.slice(0, DETAIL_FILES),
+      }
+
 /** The page's account of the newest review; null when nothing was kept of one. */
 export function pullDetail(input: DetailInput): PullDetail | null {
   const { record } = input
@@ -342,6 +359,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     filesInFull: inFull.slice(0, DETAIL_FILES),
     filesDiffOnly: diffOnly.slice(0, DETAIL_FILES),
     filesOpenedOnly: (record.coverage.openedOnly ?? []).slice(0, DETAIL_FILES),
+    big: bigView(record.coverage.big),
     filesCut: inFull.length > DETAIL_FILES || diffOnly.length > DETAIL_FILES,
     scan: readScan(record.coverage.scan),
     forAuthor:
