@@ -194,6 +194,8 @@ function rig() {
   const checkBudgets: (number | null)[] = []
   /** The model each `clearCheck` was asked for, in order. */
   const checkModels: (string | null)[] = []
+  /** The effort each `clearCheck` was asked for, in order. */
+  const checkEfforts: string[] = []
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     history: noHistory,
@@ -201,7 +203,8 @@ function rig() {
       return state.profile
     },
     askIo: () => state.askIo(),
-    clearCheck: (budget, model) => {
+    clearCheck: (budget, model, effort) => {
+      checkEfforts.push(effort)
       checkBudgets.push(budget)
       checkModels.push(model)
       return state.clearCheck
@@ -350,6 +353,7 @@ function rig() {
     sweepFault,
     checkBudgets,
     checkModels,
+    checkEfforts,
     sent,
     sentWith,
     listeners: () => subscribers.size,
@@ -521,6 +525,42 @@ describe('prowlet start', () => {
     stopOnSleep(without, 1)
     await without.run('start')
     assert.deepEqual(without.checkModels, [null])
+  })
+
+  it('gives the usage-limit check `[review] effort`, medium unless set', async () => {
+    const set = rig()
+    set.state.config = `${CONFIG}[review]\neffort = "low"\n`
+    stopOnSleep(set, 1)
+    await set.run('start')
+    assert.deepEqual(set.checkEfforts, ['low'])
+
+    const unset = rig()
+    stopOnSleep(unset, 1)
+    await unset.run('start')
+    assert.deepEqual(unset.checkEfforts, ['medium'])
+  })
+
+  it('takes an effort edited in config.toml on its next turn', async () => {
+    const r = rig()
+    const efforts: unknown[] = []
+    r.state.reviewer = (_job, options) => {
+      efforts.push([options.effort, options.traceEffort, options.tiebreakEffort])
+      return Promise.resolve(ok(0))
+    }
+    enqueue(1)
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        r.state.config = `${CONFIG}[review]\neffort = "high"\ntrace_effort = "max"\ntiebreak_effort = "low"\n`
+        enqueue(2)
+      }
+      if (n === 2) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.deepEqual(efforts, [
+      ['medium', 'xhigh', 'xhigh'],
+      ['high', 'max', 'low'],
+    ])
+    assert.equal(r.checkEfforts.at(-1), 'high')
   })
 
   it('a daily cap that ends far past the next poll sleeps to the poll and reviews nothing', async () => {
@@ -3789,6 +3829,9 @@ describe('the review panel in the run loop', () => {
       traceModel: 'opus',
       traceTimeoutMs: 20 * MIN,
       tiebreakModel: 'opus',
+      effort: 'medium',
+      traceEffort: 'xhigh',
+      tiebreakEffort: 'xhigh',
       lensesDisagree: 'tiebreak',
       tiebreakTimeoutMs: 10 * MIN,
     } as const
@@ -6277,7 +6320,7 @@ describe('the chat worker inside prowlet start', () => {
     r.state.deadlines = hand.sleeper
     r.state.onSleep = async (call) => {
       if (call !== 1) return
-      r.state.config = `${CONFIG}ask_model = "sonnet"\n`
+      r.state.config = `${CONFIG}ask_model = "sonnet"\n[review]\neffort = "high"\n`
       store.enqueueTurn(question())
       await until(hand, () => turnRow()?.state === 'answered', 'the question is answered')
       r.send('SIGTERM')
@@ -6286,6 +6329,7 @@ describe('the chat worker inside prowlet start', () => {
     assert.equal(code, 143)
     const args = a.runs[0]?.args ?? []
     assert.equal(args[args.indexOf('--model') + 1], 'sonnet')
+    assert.equal(args[args.indexOf('--effort') + 1], 'high', 'and at the effort set then')
   })
 
   it('times a question by the ask_minutes its own answer read, not the copy the review loop last read', async () => {

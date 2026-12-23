@@ -18,7 +18,8 @@
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass, and what bounds a chat question (asks_per_day, ask_*); every key is off until set, except prompt_repo_memory_chars (24,000) (limits.ts)
 //   [timeouts]   how long a pass, a git step or one chat answer (ask_minutes) may take; [retries] how many tries before giving up (giveUp.ts)
-//   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
+//   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass; effort, trace_effort,
+//                tiebreak_effort: how hard each pass works (reviewSettings.ts)
 //   [needs_you]  lenses_disagree: a tie-break pass, or none, when the lenses split on the nit line; a split never stops the review (reviewSettings.ts)
 //   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
 //   [publishing] fold_nits (a posted review lists every nit in one closed section at the end, never inline; true) (publishingSettings.ts)

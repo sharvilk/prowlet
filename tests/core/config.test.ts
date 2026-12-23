@@ -624,6 +624,9 @@ const DEFAULT_REVIEW = {
   trace: true,
   traceModel: 'opus',
   tiebreakModel: 'opus',
+  effort: 'medium',
+  traceEffort: 'xhigh',
+  tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
 }
 
@@ -663,6 +666,33 @@ describe('the [review] table', () => {
     assert.deepEqual(problems('[review]\ndepth = 3\n'), ["line 2: 'review.depth': unknown setting"])
     assert.deepEqual(problems('review = 5\n'), ["line 1: 'review': 'review' must be a table"])
   })
+})
+
+describe('the effort settings', () => {
+  for (const [key, setting] of [
+    ['effort', 'effort'],
+    ['trace_effort', 'traceEffort'],
+    ['tiebreak_effort', 'tiebreakEffort'],
+  ] as const) {
+    it(`reads ${key} at every level, on its own, and describes what differs`, () => {
+      for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
+        const config = load(`[review]\n${key} = "${level}"\n`)
+        assert.deepEqual(config.review, { ...DEFAULT_REVIEW, [setting]: level })
+        assert.deepEqual(
+          describeSettings(config),
+          DEFAULT_REVIEW[setting] === level ? [] : [`review.${key} = "${level}"`],
+        )
+      }
+    })
+
+    it(`refuses a ${key} that is not a level`, () => {
+      for (const bad of ['""', '"ultra"', '"Medium"', '3', 'true']) {
+        assert.deepEqual(problems(`[review]\n${key} = ${bad}\n`), [
+          `line 2: 'review.${key}': must be one of "low", "medium", "high", "xhigh", "max"`,
+        ])
+      }
+    })
+  }
 })
 
 describe('the tie-break settings', () => {
