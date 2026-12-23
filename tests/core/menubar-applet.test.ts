@@ -20,9 +20,15 @@ import {
   isOurAgent,
   plistEdits,
 } from '../../src/core/menubar-applet.js'
-import { ICON_STATES, MENU_MODEL_VERSION, unreachableModel } from '../../src/core/menubar-model.js'
+import {
+  ICON_STATES,
+  MENU_MODEL_VERSION,
+  buildMenuModel,
+  unreachableModel,
+} from '../../src/core/menubar-model.js'
 import { nodeAppletFiles } from '../../src/ports/menubar.js'
 import { nodeProcesses } from '../../src/ports/process.js'
+import { inbox, waiting } from '../menubarFixtures.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const INPUT = { nodePath: '/opt/node/bin/node', cliPath: '/opt/prowlet/bin/prowlet.mjs' }
@@ -408,3 +414,89 @@ describe('a real osacompile', { skip: process.platform !== 'darwin' }, () => {
     }
   })
 })
+
+describe(
+  "the applet's own handlers, run by osascript",
+  { skip: process.platform !== 'darwin' },
+  () => {
+    // The applet's source with its `run` renamed, so that nothing is put in the menu bar and no command is started:
+    // the test's `run` reads a model, fills a menu that is never shown and prints each row.
+    const harness = `${appletSource(INPUT)
+      .replace('on run\n', 'on startApplet()\n')
+      .replace('end run\n', 'end startApplet\n')}
+on run argv
+\tset theData to current application's NSData's dataWithContentsOfFile:(item 1 of argv)
+\tset theModel to my parseModel(theData)
+\tif theModel is missing value then return "refused"
+\tset aMenu to current application's NSMenu's alloc()'s initWithTitle:"test"
+\taMenu's setAutoenablesItems:false
+\tmy fillMenu(aMenu, theModel's objectForKey:"rows")
+\tset out to ""
+\trepeat with i from 0 to ((aMenu's numberOfItems()) - 1)
+\t\tset theItem to (aMenu's itemAtIndex:i)
+\t\tif (theItem's isSeparatorItem()) as boolean then
+\t\t\tset out to out & "---" & linefeed
+\t\telse
+\t\t\tset out to out & ((theItem's title()) as text) & tab & ((theItem's isEnabled()) as boolean) & tab & ((theItem's keyEquivalent()) as text) & tab & ((theItem's accessibilityLabel()) as text) & linefeed
+\t\tend if
+\tend repeat
+\treturn out
+end run
+`
+
+    const draw = async (model: string): Promise<string> => {
+      const folder = mkdtempSync(join(tmpdir(), 'prowlet-applet-run-'))
+      try {
+        writeFileSync(join(folder, 'harness.applescript'), harness)
+        writeFileSync(join(folder, 'model.json'), model)
+        const ran = await nodeProcesses.run(
+          '/usr/bin/osascript',
+          [join(folder, 'harness.applescript'), join(folder, 'model.json')],
+          { cwd: folder, env: { PATH: '/usr/bin:/bin' }, timeoutMs: 60_000 },
+        )
+        assert.equal(ran.exit.code, 0, ran.stderr)
+        return ran.stdout.trimEnd()
+      } finally {
+        rmSync(folder, { recursive: true, force: true })
+      }
+    }
+
+    it('draws every row of a paused menu: titles whole, only rows with an action enabled, the spoken text', async () => {
+      const model = buildMenuModel({
+        inbox: inbox({
+          needsYou: waiting(2),
+          health: {
+            paused: { by: 'you', since: '2026-12-03T10:00:00.000Z' },
+            queue: { reviewing: 0, queued: 26, backlog: 0, failed: 0 },
+          },
+        }),
+        windowEnabled: true,
+        dailyCap: 10,
+        drawCount: false,
+      })
+      const lines = (await draw(JSON.stringify(model))).split('\n').map((l) => l.split('\t'))
+      assert.deepEqual(
+        lines.map((l) => l[0]),
+        model.rows.map((r) => (r.kind === 'separator' ? '---' : r.title)),
+      )
+      for (const [i, row] of model.rows.entries()) {
+        if (row.kind === 'separator') continue
+        const [, enabled, key, spoken] = lines[i] as string[]
+        assert.equal(enabled, String(row.kind === 'item' && row.action !== undefined), row.title)
+        assert.equal(key, row.kind === 'item' ? (row.key ?? '') : '', row.title)
+        assert.equal(spoken, row.spoken)
+      }
+      assert.equal(lines[0]?.[0], 'Paused 6 d ago · 26 waiting')
+      assert.equal(lines[1]?.[0], 'Resume reviewing')
+    })
+
+    it('draws the fallback menu, and refuses what is not the model', async () => {
+      const drawn = await draw(JSON.stringify(unreachableModel()))
+      assert.ok(drawn.startsWith("Can't reach PRowlet\tfalse"), drawn)
+      assert.ok(drawn.includes('Run prowlet doctor in Terminal\tfalse'), drawn)
+      for (const bad of ['', 'not json', '[1]', '{"version":99,"rows":[]}']) {
+        assert.equal(await draw(bad), 'refused', bad)
+      }
+    })
+  },
+)

@@ -6,15 +6,16 @@
 //
 //   icon      one of the 15 tile states; the count is drawn in only where `drawCount` says so (macOS writes the
 //             count as text beside the icon, so it asks for the plain `needs` tile)
-//   rows      a status line, "Needs you" rows (at most five, then "See all"), "Recent" (at most three), then the
-//             fixed actions; an action is one of open, link, pause, resume, quit; a row is at most 50 characters
+//   rows      a status line (then Resume while paused, or what to run when no row can help), "Needs you" rows (at most
+//             five, then "See all"), "Recent" (at most three), then the fixed actions; an action is one of open, link,
+//             pause, resume, quit; a row is at most 50 characters and a reason in it is never cut
 //   attention what the applet announces to VoiceOver when it changes: none, needs (something waits) or problem
 //   link      only `https://github.com/<owner>/<repo>/pull/<n>`; any other address makes the row open the window
 
 import type { InboxDocument } from './views.js'
 import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
-import { headline, cleanLine, isRequestSummary } from './notifyEvent.js'
+import { cleanLine, isRequestSummary } from './notifyEvent.js'
 import type { NotifyKind } from './notifyEvent.js'
 import { isPullPageUrl } from './openLinks.js'
 import type { FailureKind } from './watch-types.js'
@@ -89,19 +90,22 @@ export type MenuInput = {
   reviewing?: readonly { repo: string; number: number }[]
   /** Why the last watch pass failed, when it did (the inbox document does not carry it). */
   githubFailure?: FailureKind | null
+  /** True when config.toml allows no repository, so no review can ever start. */
+  noRepos?: boolean
 }
 
 /** At most this many "Needs you" rows; the rest are one row that opens the window. */
 export const NEEDS_ROWS_MAX = 5
 /** At most this many "Recent" rows. */
 export const RECENT_ROWS_MAX = 3
-/** The length a row aims for, and the longest it may be: a reason is shortened only to reach the first, never past the second. */
-export const ROW_TARGET = 44
+/** The longest a row may be. */
 export const ROW_HARD_MAX = 50
-/** A reason shorter than this is never cut to reach ROW_TARGET; it may run on to ROW_HARD_MAX instead. */
-const REASON_FLOOR = 25
-const DRAFT_MARKER = ' · draft ready'
-const REASON_MAX = 36
+/** The longest a reason's short phrase may be, so that it fits a row beside a pull request and a wait. */
+export const REASON_MAX = 25
+/** What says a private draft is ready, longest first: a row takes the longest that leaves the repository's name readable. */
+const DRAFT_MARKERS = [' · draft ready', ' · draft', ''] as const
+/** How much of a repository's name (with its number) a row keeps before the draft marker gives way. */
+const NAME_FLOOR = 14
 const COUNT_TEXT_MAX = 99
 
 export const OPEN_LABEL = 'Open PRowlet'
@@ -109,63 +113,134 @@ export const PAUSE_LABEL = 'Pause reviewing'
 export const RESUME_LABEL = 'Resume reviewing'
 export const QUIT_LABEL = 'Quit (reviews keep running)'
 
-/** The needs-you reasons in the words of a menu row: the reason alone, with no "so it needs your own review". */
+/** The needs-you reasons in the words of a menu row: the reason alone, understandable on its own. */
 export const SHORT_REASONS: Record<NeedsYouReason, string> = {
-  malformed_facts: "Couldn't read the PR details",
+  malformed_facts: "Couldn't read PR details",
   no_lenses: "Review didn't run",
   files_unknown: 'Changed files unknown',
   malformed_verdict: 'Review result unreadable',
   unknown_gate: 'Review result unreadable',
   unknown_author: 'Author unknown',
-  unknown_viewer: "Couldn't confirm your account",
+  unknown_viewer: 'Your account is unknown',
   untrusted_author: "Author isn't on the repo",
   fork: 'From a fork',
-  teams_not_listable: "Can't tell if it asks your team",
-  repository_mismatch: 'Approval not enabled for this repo',
+  teams_not_listable: 'Team request unconfirmed',
+  repository_mismatch: "Repo doesn't match opt-in",
   head_moved: 'Changed after the review',
-  pretrust_hit: 'Hidden text aimed at the reviewer',
+  pretrust_hit: 'Hidden text aimed at AI',
   too_big: 'Too big to review in full',
-  gate_reasons: "Review didn't cover everything",
-  inconsistent_verdict: 'Passed, but with blocking findings',
+  gate_reasons: "Review wasn't complete",
+  inconsistent_verdict: 'Passed but has blockers',
   gate_stop: 'Serious concern found',
-  steered_tool_call: 'Review may have been steered',
+  steered_tool_call: 'Review may be steered',
   sensitive_files: 'Touches sensitive files',
   files_not_ordinary: 'Touches unusual files',
-  note_set_aside: 'A note set a finding aside',
+  note_set_aside: 'Note set a finding aside',
 }
 
-/** The reasons that can come with a private draft, in the shorter words a row with " · draft ready" needs. */
+const CHECK_APPROVAL = 'Check if it was approved'
+const CHECK_REQUEST = 'Check requested changes'
+
+/**
+ * PRowlet's other sentences for an item that waits, by how each begins (a sentence may have more after it): the
+ * publisher's, the head-move and request passes', and the reviews that could not run.
+ */
+const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
+  ['There was nothing PRowlet could read', 'No readable files'],
+  ['PRowlet could not decide what to post', 'What to post is unclear'],
+  ['The review could not be written', "Couldn't post the review"],
+  ['PRowlet could not post this review', "Couldn't post the review"],
+  ['PRowlet could not leave this review', "Couldn't save the draft"],
+  ['The review is too long to post', 'Review too long to post'],
+  ['GitHub refused PRowlet access', 'GitHub refused access'],
+  ['An earlier PRowlet draft', 'Earlier draft is pending'],
+  ["PRowlet could not check the pull request's pending", "Couldn't check drafts"],
+  ["PRowlet could not read the pull request's full commit", "Couldn't read all commits"],
+  ['PRowlet could not find the pending review', 'Pending review not found'],
+  ['The approval may have been posted', CHECK_APPROVAL],
+  ['PRowlet recorded an approval', CHECK_APPROVAL],
+  ['PRowlet stopped while approving', CHECK_APPROVAL],
+  ['PRowlet may have approved', CHECK_APPROVAL],
+  ['PRowlet may already have approved', CHECK_APPROVAL],
+  ['PRowlet approved this pull request but could not record', 'Approved but not recorded'],
+  ['The approval could not be posted', "Approval didn't post"],
+  ['PRowlet could not post its approval', "Approval didn't post"],
+  ['PRowlet could not take back its approval', 'Approval not taken back'],
+  ['PRowlet cannot confirm its earlier approval', 'Check the old approval'],
+  ['PRowlet may have requested changes', CHECK_REQUEST],
+  ['PRowlet recorded a request for changes', CHECK_REQUEST],
+  ['PRowlet stopped while requesting changes', CHECK_REQUEST],
+  ['PRowlet cannot confirm its earlier request', CHECK_REQUEST],
+  ['PRowlet could not read all the reviews', CHECK_REQUEST],
+  ['PRowlet could not find the request for changes', CHECK_REQUEST],
+  ['PRowlet could not take back its request', 'Change request stuck'],
+  ["PRowlet's request for changes did land", 'Change request landed'],
+  ['The request for changes could not be posted', 'Change request not posted'],
+  ['The Comment may have been posted', 'Check if comment posted'],
+  ['A pending review that PRowlet did not make', 'Another draft is pending'],
+  ['PRowlet could not post the draft', "Couldn't post the draft"],
+  ['A private draft of this review is pending', 'Send the draft yourself'],
+  ['PRowlet was paused before', 'Paused before posting'],
+  ['The repository no longer posts reviews', 'Repo stopped posting'],
+  ['The pull request or its author is now on a skip list', 'Now on your skip list'],
+  ['You are no longer a requested reviewer', 'Review no longer asked'],
+  ['The check right before posting', 'Pre-post check failed'],
+  ['You reviewed the pull request yourself', 'You reviewed it yourself'],
+  ['A record PRowlet kept', 'Saved record unreadable'],
+  ['PRowlet could not tell what changed', 'Changes unclear'],
+  ['This pull request is no longer in the repository', 'PR moved repositories'],
+  ['the pull request is too big for one review', SHORT_REASONS.too_big],
+  ['the pull request was too large to send', SHORT_REASONS.too_big],
+  ["the repository's REVIEW.md", 'REVIEW.md has hidden text'],
+  ['the checkout could not be made safe', 'Unsafe to check out'],
+  ["the pull request's files cannot be checked out", "Can't check out the files"],
+  ['a review pass opened a path outside', 'Review left its checkout'],
+  // notices about PRowlet itself, which have no pull request
+  ['Reviews failed in a row', 'Reviews keep failing'],
+  ['The Claude usage limit keeps coming back', 'Usage limit keeps hitting'],
+  ['Claude reviews are switched off', 'Claude is switched off'],
+  ['GitHub answered as another account', 'GitHub is another account'],
+]
+
+/** The title of the notice whose sentence varies with what is wrong with the account. */
+const ACCOUNT_NOTICE_TITLE = 'PRowlet cannot use its GitHub account'
+
+/** Shorter words for the reasons that can come with a private draft, so " · draft ready" fits beside them. */
 const DRAFT_REASONS: Partial<Record<NeedsYouReason, string>> = {
   gate_reasons: 'Partial review',
   gate_stop: 'Serious concern',
   sensitive_files: 'Sensitive files',
 }
 
-const DRAFT_BY_SENTENCE = new Map<string, string>(
-  (Object.keys(DRAFT_REASONS) as NeedsYouReason[]).map((reason) => [
-    NEEDS_YOU_SUMMARIES[reason],
-    DRAFT_REASONS[reason] as string,
-  ]),
-)
+/** The policy's sentences by how each begins: all but the last character, which more text may replace. */
+const POLICY_OPENINGS = (Object.keys(NEEDS_YOU_SUMMARIES) as NeedsYouReason[]).map((reason) => ({
+  reason,
+  opening: NEEDS_YOU_SUMMARIES[reason].slice(0, -1),
+}))
 
-const SHORT_BY_SENTENCE = new Map<string, string>(
-  (Object.keys(NEEDS_YOU_SUMMARIES) as NeedsYouReason[]).map((reason) => [
-    NEEDS_YOU_SUMMARIES[reason],
-    SHORT_REASONS[reason],
-  ]),
-)
+const policyReason = (sentence: string): NeedsYouReason | undefined =>
+  isUnlistedExtensionSentence(sentence)
+    ? 'files_not_ordinary'
+    : POLICY_OPENINGS.find(({ opening }) => sentence.startsWith(opening))?.reason
+
+/** The short phrase of a sentence PRowlet wrote; undefined for one with none. */
+export function knownReason(sentence: string): string | undefined {
+  const reason = policyReason(sentence)
+  if (reason !== undefined) return SHORT_REASONS[reason]
+  return SHORT_BY_OPENING.find(([opening]) => sentence.startsWith(opening))?.[1]
+}
 
 const TAIL = /, so (?:it needs your own review|it needs a fresh look)\.?$/
+/** Said for a sentence that has no short phrase and is too long to show whole. */
+const UNKNOWN_REASON = 'Needs your own review'
 
-/** A reason sentence as a short row phrase: the table's words for PRowlet's own sentences, else the sentence without its tail. */
+/** A reason sentence as a short row phrase, never cut: its known words, else the sentence without its tail if that is short. */
 export function shortReason(sentence: string): string {
-  const known = isUnlistedExtensionSentence(sentence)
-    ? SHORT_REASONS.files_not_ordinary
-    : SHORT_BY_SENTENCE.get(sentence)
+  const known = knownReason(sentence)
   if (known !== undefined) return known
-  const bare = sentence.replace(TAIL, '').replace(/\.$/, '')
-  const first = bare.charAt(0).toUpperCase() + bare.slice(1)
-  return cleanLine(first, REASON_MAX)
+  const bare = cleanLine(sentence.replace(TAIL, '').replace(/\.$/, ''), 400)
+  if (bare === '' || Array.from(bare).length > REASON_MAX) return UNKNOWN_REASON
+  return bare.charAt(0).toUpperCase() + bare.slice(1)
 }
 
 /** The length of a wait as a menu row writes it: `now`, `12 min`, `2 h`, `yesterday`, `3 d`, `2 wk`. */
@@ -202,42 +277,47 @@ const findingTotal = (item: Item): number =>
     0,
   )
 
-/** Why an item waits, in a few words, and the marker that says a private draft is ready (empty when none is). */
-function reasonOf(item: Item): { reason: string; marker: string } {
+/** Why an item waits, in a few words, and whether a private draft is ready. */
+function reasonOf(item: Item): { reason: string; draft: boolean } {
   const sentence = item.why ?? ''
   if (item.kind === 'draft_ready') {
-    if (sentence !== '') {
-      return {
-        reason: DRAFT_BY_SENTENCE.get(sentence) ?? shortReason(sentence),
-        marker: DRAFT_MARKER,
-      }
-    }
+    const policy = policyReason(sentence)
+    const known =
+      (policy === undefined ? undefined : DRAFT_REASONS[policy]) ?? knownReason(sentence)
+    if (known !== undefined) return { reason: known, draft: true }
+    // a draft's other sentences are about the review (what changed since the last one), not why it waits
     const total = findingTotal(item)
     return total > 0
-      ? { reason: plural(total, 'finding', 'findings'), marker: DRAFT_MARKER }
-      : { reason: 'Draft ready', marker: '' }
+      ? { reason: plural(total, 'finding', 'findings'), draft: true }
+      : { reason: 'Draft ready', draft: false }
   }
-  if (sentence !== '') return { reason: shortReason(sentence), marker: '' }
+  if (sentence !== '') return { reason: shortReason(sentence), draft: false }
   return {
-    reason: item.kind === 'failed' ? 'Review failed' : headline(item.kind, item.why),
-    marker: '',
+    reason: item.kind === 'failed' ? 'Review failed' : UNKNOWN_REASON,
+    draft: false,
   }
 }
 
+const length = (text: string): number => Array.from(text).length
+
 /**
- * A row as one line: the pull request, the reason, the draft marker if any, the wait. The row aims for ROW_TARGET and
- * may not pass ROW_HARD_MAX. Only the reason gives way: it is cut to reach ROW_TARGET when that leaves it at least
- * REASON_FLOOR characters (or all of it, if it is shorter), else it may run on to ROW_HARD_MAX, and when even that
- * leaves it no room it is left out, so the name, the draft marker and the wait always show.
+ * A row as one line: the pull request, the reason, the draft marker if any, the wait. The reason, the number and the
+ * wait are always whole. When the row is too long the repository's owner goes first, then the draft marker is
+ * shortened and left out, then the start of the repository's name goes.
  */
-function needsLine(name: string, reason: string, marker: string, age: string): string {
-  const fixed = name.length + ' · '.length + marker.length + ' · '.length + age.length
-  const length = Array.from(reason).length
-  let room = ROW_TARGET - fixed
-  if (room < Math.min(REASON_FLOOR, length)) room = ROW_HARD_MAX - fixed
-  const shown = length <= room ? reason : room >= 4 ? cleanLine(reason, room) : ''
-  const middle = shown === '' ? '' : ` · ${shown}`
-  return cleanLine(`${name}${middle}${marker} · ${age}`, ROW_HARD_MAX)
+function needsLine(
+  repo: string,
+  number: number,
+  reason: string,
+  draft: boolean,
+  age: string,
+): string {
+  const short = cleanLine(repo, 400).replace(/^[^/]*\//, '')
+  const needed = Math.min(length(`${short} #${number}`), NAME_FLOOR)
+  const room = (marker: string): number => ROW_HARD_MAX - length(` · ${reason}${marker} · ${age}`)
+  const markers = draft ? DRAFT_MARKERS : ([''] as const)
+  const marker = markers.find((m) => room(m) >= needed) ?? ''
+  return `${fitPull(repo, number, room(marker))} · ${reason}${marker} · ${age}`
 }
 
 const RECENT_WORDS: Record<NotifyKind, string> = {
@@ -251,8 +331,8 @@ const RECENT_WORDS: Record<NotifyKind, string> = {
 }
 
 /**
- * `owner/repo #412` within `max` characters. A long repository gives way and the number never does: the owner stays
- * when there is room for it and a few characters of the repository's end after it, else the repository's end alone.
+ * `owner/repo #412` within `max` characters. The number never gives way. The owner goes first: `repo #412`. A
+ * repository too long even alone keeps its end, after the owner when there is room for both.
  */
 export function fitPull(repo: string, number: number, max: number): string {
   const suffix = ` #${number}`
@@ -262,6 +342,8 @@ export function fitPull(repo: string, number: number, max: number): string {
   if (chars.length <= room) return `${full}${suffix}`
   const slash = full.indexOf('/')
   if (slash > 0) {
+    const short = full.slice(slash + 1)
+    if (Array.from(short).length <= room) return `${short}${suffix}`
     const owner = full.slice(0, slash + 1)
     const rest = Array.from(full.slice(slash + 1))
     const left = room - Array.from(owner).length
@@ -276,9 +358,10 @@ function pullName(item: Item, max: number): string | null {
   return fitPull(item.repo, item.number, max)
 }
 
+/** The pull request for speech, whole: GitHub allows 100 characters each for the owner and the repository. */
 function pullSpoken(item: Item): string | null {
   if (item.repo === null || item.number === null) return null
-  return `${cleanLine(item.repo, 80)}, pull request ${item.number}`
+  return `${cleanLine(item.repo, 201)}, pull request ${item.number}`
 }
 
 /** What a click on a pull request's row does: open that pull request, only when its address is exactly a GitHub pull request page. */
@@ -287,18 +370,32 @@ function pullAction(item: Item, windowEnabled: boolean): MenuAction | undefined 
   return windowEnabled ? { type: 'open' } : undefined
 }
 
+/** A notice about PRowlet itself: what is wrong, in a phrase. */
+function noticeReason(item: Item): string {
+  if (item.title === ACCOUNT_NOTICE_TITLE) {
+    return knownReason(item.why ?? '') ?? 'GitHub account unusable'
+  }
+  return knownReason(item.why ?? '') ?? shortReason(item.title)
+}
+
 function needsRow(item: Item, windowEnabled: boolean): MenuRow {
-  const { reason, marker } = reasonOf(item)
   const age = ageShort(item.ageMs)
-  // Without its reason a row is the name, the draft marker and the wait: the name never takes more than what is left.
-  const nameMax = ROW_HARD_MAX - marker.length - ' · '.length - age.length
-  const name = pullName(item, nameMax) ?? cleanLine(item.title, nameMax)
-  const spokenName = pullSpoken(item) ?? cleanLine(item.title, 40)
   const action = pullAction(item, windowEnabled)
+  const spokenName = pullSpoken(item)
+  let title: string
+  let said: string
+  if (item.repo === null || item.number === null) {
+    said = noticeReason(item)
+    title = `${said} · ${age}`
+  } else {
+    const { reason, draft } = reasonOf(item)
+    title = needsLine(item.repo, item.number, reason, draft, age)
+    said = `${spokenName}, ${reason}${draft ? ', draft ready' : ''}`
+  }
   return {
     kind: 'item',
-    title: needsLine(name, reason, marker, age),
-    spoken: `Needs you: ${spokenName}, ${reason}${marker === '' ? '' : ', draft ready'}, waiting ${ageSpoken(item.ageMs)}`,
+    title,
+    spoken: `Needs you: ${said}, waiting ${ageSpoken(item.ageMs)}`,
     ...(action === undefined ? {} : { action }),
   }
 }
@@ -310,7 +407,7 @@ function recentRow(item: Item, windowEnabled: boolean): MenuRow {
       : RECENT_WORDS[item.kind]
   const nameMax = ROW_HARD_MAX - word.length - 2 * ' · '.length - ageShort(item.ageMs).length
   const name = pullName(item, nameMax) ?? cleanLine(item.title, nameMax)
-  const spokenName = pullSpoken(item) ?? cleanLine(item.title, 40)
+  const spokenName = pullSpoken(item) ?? cleanLine(item.title, 200)
   const action = pullAction(item, windowEnabled)
   return {
     kind: 'item',
@@ -330,9 +427,11 @@ type Condition = {
   spoken: string
   /** The label of the row that opens the window while this stands. */
   open: string
+  /** The status row's spoken text, when the line is too terse to read aloud. */
+  said?: string
 }
 
-const SIGN_IN_OPEN = 'Open PRowlet to sign in'
+const WHY_OPEN = 'Open PRowlet to see why'
 
 /** What the last watch pass's failure says about GitHub; null for a failure that is not about the account or the connection. */
 function githubCondition(failure: FailureKind | null | undefined): Condition | null {
@@ -344,14 +443,14 @@ function githubCondition(failure: FailureKind | null | undefined): Condition | n
         kind: 'problem',
         line: 'GitHub sign-in expired',
         spoken: 'problem: GitHub sign-in expired',
-        open: SIGN_IN_OPEN,
+        open: WHY_OPEN,
       }
     case 'account_mismatch':
       return {
         kind: 'problem',
         line: 'GitHub is another account',
         spoken: 'problem: GitHub is answering as another account',
-        open: 'Open PRowlet to see why',
+        open: WHY_OPEN,
       }
     case 'network':
     case 'server':
@@ -373,6 +472,34 @@ function githubCondition(failure: FailureKind | null | undefined): Condition | n
   }
 }
 
+/** A pause: how long ago it started and how many queued reviews wait for it to end. */
+function pausedCondition(
+  inbox: InboxDocument,
+  paused: NonNullable<InboxDocument['health']['paused']>,
+): Condition {
+  const ms = paused.since === null ? null : Date.parse(inbox.generatedAt) - Date.parse(paused.since)
+  const ago =
+    ms === null
+      ? ''
+      : ms < 60_000
+        ? ' just now'
+        : ageShort(ms) === 'yesterday'
+          ? ' yesterday'
+          : ` ${ageShort(ms)} ago`
+  const { queued } = inbox.health.queue
+  const limit = paused.by === 'you' ? '' : ' · usage limit'
+  const waiting = queued > 0 ? `${queued} waiting` : 'reviews wait'
+  const saidAgo = ms === null ? '' : ` ${ageSpoken(ms)} ago`
+  const saidWaiting = queued > 0 ? `${plural(queued, 'review', 'reviews')} waiting` : 'reviews wait'
+  return {
+    kind: 'paused',
+    line: `Paused${ago}${limit} · ${waiting}`,
+    spoken: paused.by === 'you' ? 'paused by you' : 'paused, usage limit reached',
+    said: `Paused${paused.by === 'you' ? ' by you' : ' for the usage limit'}${saidAgo}, ${saidWaiting}`,
+    open: OPEN_LABEL,
+  }
+}
+
 function conditionOf(
   inbox: InboxDocument,
   failure: FailureKind | null | undefined,
@@ -383,7 +510,7 @@ function conditionOf(
       kind: 'problem',
       line: "PRowlet isn't running",
       spoken: 'problem: service is not running',
-      open: 'Open PRowlet to fix it',
+      open: OPEN_LABEL,
     }
   }
   if (health.adminSwitchedOff) {
@@ -404,25 +531,31 @@ function conditionOf(
   }
   const github = githubCondition(failure)
   if (github !== null && github.kind === 'problem') return github
-  if (health.paused !== null) {
-    return health.paused.by === 'you'
-      ? { kind: 'paused', line: 'Paused by you', spoken: 'paused by you', open: OPEN_LABEL }
-      : {
-          kind: 'paused',
-          line: 'Paused · usage limit keeps coming back',
-          spoken: 'paused, usage limit reached',
-          open: OPEN_LABEL,
-        }
-  }
+  if (health.paused !== null) return pausedCondition(inbox, health.paused)
   if (health.usageLimit !== null) {
+    const left = Date.parse(health.usageLimit.until) - Date.parse(inbox.generatedAt)
     return {
       kind: 'paused',
-      line: 'Paused · Claude usage limit',
+      line:
+        left >= 60_000
+          ? `Paused · usage limit · resumes in ${ageShort(left)}`
+          : 'Paused · Claude usage limit',
       spoken: 'paused, usage limit reached',
       open: OPEN_LABEL,
+      ...(left >= 60_000
+        ? { said: `Paused, Claude usage limit, resumes in ${ageSpoken(left)}` }
+        : {}),
     }
   }
   if (github !== null) return github
+  if (health.throttle !== null) {
+    return {
+      kind: 'notice',
+      line: 'Claude is rate-limiting · retrying',
+      spoken: 'Claude is rate-limiting, retrying',
+      open: OPEN_LABEL,
+    }
+  }
   if (health.reserve !== null) {
     return {
       kind: 'notice',
@@ -481,6 +614,7 @@ type StatusFacts = {
   reviewing: readonly { repo: string; number: number }[]
   reviewingNow: boolean
   firstRun: boolean
+  noRepos: boolean
 }
 
 /** The line at the top of the menu: never more than ROW_HARD_MAX characters, however long a repository's name is. */
@@ -492,13 +626,6 @@ function statusText(facts: StatusFacts): string {
   const { inbox, condition, windowEnabled, dailyCap } = facts
   if (condition !== null) return condition.line
   const done = inbox.health.today.reviews
-  if (!windowEnabled) {
-    const today =
-      dailyCap === null
-        ? `${plural(done, 'review', 'reviews')} today`
-        : `${done} of ${dailyCap} reviews today`
-    return `Window is off · ${today}`
-  }
   if (dailyCap !== null && done >= dailyCap) return `Daily limit reached (${done} of ${dailyCap})`
   if (facts.reviewingNow) {
     const [first] = facts.reviewing
@@ -509,13 +636,39 @@ function statusText(facts: StatusFacts): string {
       ? `Reviewing ${facts.reviewing.length} pull requests`
       : 'Reviewing'
   }
+  if (facts.noRepos) return NO_REPOS_LINE
+  if (!windowEnabled) {
+    const today =
+      dailyCap === null
+        ? `${plural(done, 'review', 'reviews')} today`
+        : `${done} of ${dailyCap} reviews today`
+    return `Window is off · ${today}`
+  }
   if (facts.firstRun) return 'Running · no reviews yet'
   return dailyCap === null
     ? `Running · ${plural(done, 'review', 'reviews')} today`
     : `Running · ${done} of ${dailyCap} reviews today`
 }
 
+/** What to type when no row of the menu can help. */
+function hintFor(
+  condition: Condition | null,
+  running: boolean,
+  windowEnabled: boolean,
+  noRepos: boolean,
+): string | null {
+  if (!running) return SERVICE_HINT
+  if (condition?.kind === 'problem') return windowEnabled ? null : DOCTOR_HINT
+  return noRepos && condition === null ? NO_REPOS_HINT : null
+}
+
+const info = (title: string): MenuRow => ({ kind: 'item', title, spoken: title })
+
 export const FIRST_RUN_ROW = 'Reviews start with new pull requests'
+export const NO_REPOS_LINE = 'No repositories set up'
+export const NO_REPOS_HINT = 'Set them up: run prowlet init'
+export const SERVICE_HINT = 'Run prowlet service install in Terminal'
+export const DOCTOR_HINT = 'Run prowlet doctor in Terminal'
 
 export function buildMenuModel(input: MenuInput): MenuModel {
   const { inbox, windowEnabled, dailyCap } = input
@@ -532,6 +685,10 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     inbox.health.today.attempts === 0 &&
     total === 0 &&
     recent.length === 0
+  const noRepos = input.noRepos === true
+  const running = inbox.health.service.running
+  // The window is served by the service: with either off, no row can open it.
+  const canOpen = windowEnabled && running
 
   const status = statusLine({
     inbox,
@@ -541,54 +698,64 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     reviewing: input.reviewing ?? [],
     reviewingNow: reviewing,
     firstRun,
+    noRepos,
   })
+  const paused = inbox.health.paused !== null
   const rows: MenuRow[] = [
     {
       kind: 'item',
       title: status,
-      spoken: status,
-      ...(windowEnabled ? { action: { type: 'open' } as const } : {}),
+      spoken: condition?.said ?? status,
+      ...(canOpen ? { action: { type: 'open' } as const } : {}),
     },
-    { kind: 'separator' },
   ]
+  if (paused) {
+    rows.push({
+      kind: 'item',
+      title: RESUME_LABEL,
+      spoken: RESUME_LABEL,
+      action: { type: 'resume' },
+    })
+  }
+  const hint = hintFor(condition, running, windowEnabled, noRepos)
+  if (hint !== null) rows.push(info(hint))
+  rows.push({ kind: 'separator' })
 
   if (total === 0) {
     rows.push({ kind: 'item', title: 'Nothing needs you', spoken: 'Nothing needs you' })
-    if (firstRun) rows.push({ kind: 'item', title: FIRST_RUN_ROW, spoken: FIRST_RUN_ROW })
+    if (firstRun && !noRepos) rows.push(info(FIRST_RUN_ROW))
   } else {
     rows.push({ kind: 'heading', title: `Needs you (${total})`, spoken: `Needs you, ${total}` })
-    for (const item of needs.slice(0, NEEDS_ROWS_MAX)) rows.push(needsRow(item, windowEnabled))
-    if (total > NEEDS_ROWS_MAX && windowEnabled) {
-      rows.push({
-        kind: 'item',
-        title: `See all ${total} in PRowlet`,
-        spoken: `See all ${total} in PRowlet`,
-        action: { type: 'open' },
-      })
+    const shown = needs.slice(0, NEEDS_ROWS_MAX)
+    for (const item of shown) rows.push(needsRow(item, canOpen))
+    const more = total - shown.length
+    if (more > 0) {
+      rows.push(
+        canOpen
+          ? {
+              kind: 'item',
+              title: `See all ${total} in PRowlet`,
+              spoken: `See all ${total} in PRowlet`,
+              action: { type: 'open' },
+            }
+          : info(`${more} more: run prowlet inbox in Terminal`),
+      )
     }
   }
 
   if (recent.length > 0) {
     rows.push({ kind: 'heading', title: 'Recent', spoken: 'Recent' })
-    for (const item of recent) rows.push(recentRow(item, windowEnabled))
+    for (const item of recent) rows.push(recentRow(item, canOpen))
   }
 
   rows.push({ kind: 'separator' })
-  const paused = inbox.health.paused !== null
-  if (windowEnabled) {
+  if (canOpen) {
     const label = condition?.open ?? OPEN_LABEL
     rows.push({ kind: 'item', title: label, spoken: label, action: { type: 'open' }, key: 'o' })
   }
-  rows.push(
-    paused
-      ? {
-          kind: 'item',
-          title: RESUME_LABEL,
-          spoken: RESUME_LABEL,
-          action: { type: 'resume' },
-        }
-      : { kind: 'item', title: PAUSE_LABEL, spoken: PAUSE_LABEL, action: { type: 'pause' } },
-  )
+  if (!paused) {
+    rows.push({ kind: 'item', title: PAUSE_LABEL, spoken: PAUSE_LABEL, action: { type: 'pause' } })
+  }
   rows.push({ kind: 'item', title: QUIT_LABEL, spoken: QUIT_LABEL, action: { type: 'quit' } })
 
   return {
@@ -612,6 +779,7 @@ export function unreachableModel(): MenuModel {
     spoken: `PRowlet, problem: ${line.toLowerCase()}`,
     rows: [
       { kind: 'item', title: line, spoken: line },
+      info(DOCTOR_HINT),
       { kind: 'separator' },
       { kind: 'item', title: QUIT_LABEL, spoken: QUIT_LABEL, action: { type: 'quit' } },
     ],

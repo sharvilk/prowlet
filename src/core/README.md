@@ -7141,29 +7141,37 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   Recent row says how long ago in words ("12 minutes ago").
 - *Attention:* `attention` is `problem`, `needs` (something waits, even while paused) or `none`. The applet announces to
   VoiceOver only when it changes into `needs` or `problem`.
-- *Status line* (the first row, which opens the window), the first that applies: "PRowlet isn't running", "Paused ·
-  Claude is off for this account", "Paused · reviews keep failing", "GitHub sign-in expired" (token or account
-  unavailable, or a refused token), "GitHub is another account", "Paused by you", "Paused · usage limit keeps coming
-  back", "Paused · Claude usage limit", "GitHub unreachable · retrying" (network or server error), "GitHub is
-  rate-limiting · retrying" (a rate limit, or the request reserve holding), then, with the window on, "Daily limit
-  reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is known),
-  "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of 10 reviews today".
-  With the window off it reads "Window is off · 7 of 10 reviews today". The sign-in and account lines are problems
-  (problem icon, a row "Open PRowlet to sign in" or "Open PRowlet to see why"); the two GitHub "retrying" lines are
-  notices: they change only this line, never the icon or the spoken name, because they clear by themselves.
-- *Rows:* the status line, "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then
-  "See all N in PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause
-  reviewing" or "Resume reviewing", and "Quit (reviews keep running)". With nothing waiting it says "Nothing needs you",
-  and on a first run also "Reviews start with new pull requests". A reason is PRowlet's own sentence shortened to its
-  phrase (`SHORT_REASONS`; a sentence it does not know loses only its "so it needs your own review" tail). A row with a
-  private draft keeps its reason and adds " · draft ready" ("acme/web #58 · Sensitive files · draft ready · 2 h"; the
-  three reasons that can carry a draft have shorter words for it: "Sensitive files", "Partial review", "Serious
-  concern"); with no reason it shows the finding count ("1 finding · draft ready"). A row is at most 50 characters
-  (`ROW_HARD_MAX`) and aims for 44 (`ROW_TARGET`): the reason is cut first, down to 25 characters, then it may run to 50, and
-  past that it is left out. When the pull request's own name is still too long for the room left, the repository part is
-  shortened (`fitPull`): the owner stays when there is room for it and a few characters of the repository's end after it,
-  else only the repository's end; the `#<number>`, the draft marker and the wait always show. The status line is cut to 50 too. Pull request titles are the
-  author's text and are not shown in a row.
+- *Status line* (the first row, which opens the window while the window is on and the service runs), the first that
+  applies: "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
+  sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
+  ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
+  usage limit · resumes in 3 h", "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
+  retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "No
+  repositories set up" (`watch.allow` is `list` and no repository is named), "Daily limit reached (10 of 10)",
+  "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is known), "Window is off · 7 of
+  10 reviews today", "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of
+  10 reviews today". The sign-in and account lines are problems (problem icon, a row "Open PRowlet to see why"); the
+  "retrying" lines are notices: they change only this line, never the icon or the spoken name, because they clear by
+  themselves. The ages of a pause and the time to a usage limit's end are counted from the inbox document's time.
+- *Under the status line:* "Resume reviewing" while paused. Then, when no row can help, what to run: "Run prowlet
+  service install in Terminal" while the service is stopped, "Run prowlet doctor in Terminal" for a problem with the
+  window off (and in the fixed "Can't reach PRowlet" menu), and "Set them up: run prowlet init" with no repository.
+- *Rows:* "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then "See all N in
+  PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause reviewing" (when not
+  paused) and "Quit (reviews keep running)". The window is served by the service, so with the window off or the service
+  stopped no row opens it, and the items past five are one row that names `prowlet inbox`. With nothing waiting it says
+  "Nothing needs you", and on a first run also "Reviews start with new pull requests".
+- *Reasons:* each of PRowlet's sentences has a phrase of at most 25 characters (`REASON_MAX`), found by how the sentence
+  begins, so what is added after it does not matter (`SHORT_REASONS` for the policy's reasons; `knownReason` for all).
+  `tests/core/menubar-reasons.test.ts` reads the sentences from the source and fails when one has no phrase. A sentence
+  with none is shown whole if it is that short, else as "Needs your own review". A notice about PRowlet itself is its
+  phrase and the wait. A row with a private draft adds " · draft ready" (the three reasons that can carry a draft have
+  shorter words for it: "Sensitive files", "Partial review", "Serious concern"); with no reason it shows the finding
+  count ("1 finding · draft ready").
+- *Length:* a row is at most 50 characters (`ROW_HARD_MAX`), and the reason, the `#<number>` and the wait are always
+  whole. A long row gives up the repository's owner first, then the draft marker (" · draft", then nothing; the spoken
+  text keeps "draft ready"), then the start of the repository's name (`fitPull`). Spoken text is never cut. Pull request
+  titles are the author's text and are not shown in a row.
 - *Clicks:* an action is `open`, `link`, `pause`, `resume` or `quit`. A `link` exists only for an address that is exactly
   `https://github.com/<owner>/<repo>/pull/<n>` (`isPullPageUrl`); for anything else the row opens the window instead and
   the address appears nowhere in the model.
@@ -7172,9 +7180,7 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
 
 *Not built yet* (wording that PRowlet's data cannot support, or that waits for another surface): "Claude
 sign-in expired" (a failed review does not tell a sign-in from another cause); a Recent row "Withdrew approval" (the inbox
-keeps approved, commented, no findings and failed only); phrases for the job-level reasons (too big for one
-review, REVIEW.md hidden text, files that cannot be checked out, a review that opened a path outside its checkout), which
-today show their own sentence cut to 36 characters; "Read the diff only, not the repo" (nothing produces it); "Review
+keeps approved, commented, no findings and failed only); "Read the diff only, not the repo" (nothing produces it); "Review
 text was redacted" (not a needs-you reason in the code); greyed last-known rows while the poll fails (the owl says "Can't
 reach PRowlet" instead); times recomputed at every open (rows show the age as of the last poll, at most 30 seconds old);
 dates ("Dec 4") for waits of two weeks or more (they read "2 wk"); and the Windows and Linux wording ("Exit owl", "tray").
@@ -7275,7 +7281,7 @@ that file aside, not to run `install` (which would refuse it).
 | `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
 | `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
 | The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
-| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
+| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet", "Run prowlet doctor in Terminal" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
 | A click's command fails (for example `prowlet open` while no service runs) | nothing visible changes; run the same command in a terminal for its sentence |
 | The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
 

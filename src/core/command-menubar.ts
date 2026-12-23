@@ -85,6 +85,7 @@ async function model(context: CommandContext): Promise<number> {
         .listJobs(['reviewing'])
         .map((job) => ({ repo: job.repo, number: job.number })),
       githubFailure: store.getState().lastFailure?.kind ?? null,
+      noRepos: config.watch.allow === 'list' && config.watch.repos.length === 0,
     })
     context.io.out(`${JSON.stringify(menu)}\n`)
     return EXIT_OK

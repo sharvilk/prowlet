@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
+  repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
+  reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to
+  run; it also says so when no repository is set up or it cannot read PRowlet.
+
 ## [0.1.0-beta.17] - 2026-12-22
 
 ### Changed

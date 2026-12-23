@@ -1508,6 +1508,12 @@ or a movement alone: the plain face when nothing needs you, a dot when something
 it), narrowed eyes while a review runs, closed eyes while reviewing is paused, and crossed eyes when something is wrong.
 Its spoken name, for VoiceOver, says the same in words ("PRowlet, 2 pull requests need you").
 
+A row's reason is a short phrase shown whole ("From a fork", "Review no longer asked"); when a row is long, the
+repository's owner is left out first. While reviewing is paused the first row says since when and how many reviews wait
+("Paused 6 d ago · 26 waiting"), with "Resume reviewing" directly under it. When nothing in the menu can help, a row says
+what to run: `prowlet service install` while the service is stopped, `prowlet doctor` when the menu cannot be read, and
+`prowlet init` when no repository is set up.
+
 ```bash
 prowlet menubar install
 prowlet menubar status
@@ -1530,9 +1536,9 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   first time. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
   `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
-- **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;
-  the rest of the menu works. Quit ends only the owl until the next login.
-- **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl and still offers Quit. Run
+- **Your settings apply.** With `[window] enabled = false` the status line says the window is off (unless a review is
+  running or the daily limit is reached) and no row opens it; the rest of the menu works. Quit ends only the owl until the next login.
+- **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl, names `prowlet doctor` and still offers Quit. Run
   `prowlet doctor` (it reports the menu bar) or `prowlet menubar status`.
 - **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing
   is changed. Planned for later versions.
