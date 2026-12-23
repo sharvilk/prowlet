@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.17] - 2026-12-22
+
 ### Changed
 
 - Reviews cost less. Each pass now asks Claude for the 5-minute prompt cache instead of the 1-hour one Claude Code uses on
