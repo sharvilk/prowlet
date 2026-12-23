@@ -82,6 +82,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
   reviewed at once. `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
 
+### Fixed
+
+- Editing `[review]` (`trace`, `trace_model`, `tiebreak_model`) or `[needs_you] lenses_disagree` in `config.toml` while
+  the service runs now takes effect on the next review. Before, those edits waited for a restart, although the
+  schedule, limits, timeouts and retries already applied within a turn.
+
 ## [0.1.0-beta.15] - 2026-12-21
 
 ### Added
