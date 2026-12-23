@@ -629,11 +629,14 @@ whole review back in the queue, as when an earlier pass meets one, and nothing o
 the same. If approval becomes possible only while a review is running (you switch approvals on, say), that review did
 not run the second reading: it says so, and asking again runs it. No second trace runs where nothing could be approved
 (no `approve = true`, `publish` not `"post"`, `prowlet approvals off`), or where `trace_effort` is already at or above
-`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. No approval goes out without a trace that
-finished: when there is no first one (`trace = false`) or it did not finish, a review that would be approved is traced
-at `approval_trace_effort` before, whatever `trace_effort` says. To ask whether a review would be approved, a repository that approves and posts has the pull request, its commit
-messages and its state read from GitHub once more for each review (twice while PRowlet's own request stands), on top of
-the reads that publishing makes; a read that fails there runs the second trace rather than skipping it.
+`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. An approval always rests on a trace that
+finished. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
+it, and `trace_effort` does not matter then.
+
+Before the second reading PRowlet looks whether an approval is possible at all. That costs a repository that approves and
+posts a few more GitHub reads for each review: the pull request, its commit messages and its state, once more (twice
+while PRowlet's own request stands), on top of the reads that publishing makes. When one of them fails, the second
+reading runs rather than being skipped.
 `prowlet usage` and the pull request's page list it as "deep-trace" and "Deep trace", with its cost.
 
 Most of a review's cost is putting its prompts in Claude's cache. PRowlet asks for the 5-minute cache, the cheaper of the
