@@ -3,7 +3,7 @@
 // with a job is looked up here; a reason this table does not know is shown as a generic sentence,
 // never as the stored text.
 
-import type { FailureKind as EngineFailureKind } from './engineTypes.js'
+import type { FailureKind as EngineFailureKind, BigBudget } from './engineTypes.js'
 import type { PassReport, WatchEvent } from './watcher.js'
 import type { FailureKind, HistoryEvent, SkipReason } from './watch-types.js'
 
@@ -92,6 +92,20 @@ export function budgetReason(budgetUsd: number | null): string {
 
 const BUDGET_DOLLARS = /^\d+(\.\d+)?$/
 
+/**
+ * The reason stored on a large pull request whose every part ran out of money:
+ * `engine:big-budget:<setting>:<value>:<a part's money>:<what to set it to>`. It is never queued again by itself.
+ */
+export function bigBudgetReason(big: BigBudget): string {
+  return `engine:big-budget:${big.setting}:${big.budgetUsd}:${big.partUsd}:${big.needUsd}`
+}
+
+const BIG_BUDGET_REASON =
+  /^engine:big-budget:((?:big_)?review_budget_usd):(\d+(?:\.\d+)?):(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/
+
+/** How the sentence of such a failure starts. */
+export const BIG_BUDGET_START = 'every part of this large pull request ran out of money'
+
 /** What `prowlet queue` says for a job's stored reason (a skip reason or an engine failure). */
 export function failureSentence(stored: string | null): string {
   if (stored === null) return GENERIC
@@ -100,6 +114,11 @@ export function failureSentence(stored: string | null): string {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
+  const big = BIG_BUDGET_REASON.exec(stored)
+  if (big !== null) {
+    const [, setting, now, part, need] = big
+    return `${BIG_BUDGET_START} before it finished: each had at most $${part}. Raise \`${setting}\` (now $${now}) to about $${need}, then run \`prowlet review\`, or review it yourself`
+  }
   const budget = budgetSentence(stored)
   if (budget !== null) return budget
   if (stored.startsWith(ENGINE_REASON)) {

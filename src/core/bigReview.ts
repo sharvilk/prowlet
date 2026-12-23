@@ -8,12 +8,15 @@
 //   ─► one pass across the groups
 //
 // Money: the whole review has `big_review_budget_usd` and a quarter of it is kept for the pass across and the
-// checks. Each part has its own cap: what is left for the parts divided by the parts still to run, at least $2
-// and at most `review_budget_usd`; what a part leaves rolls to the next. A pass that hits its share ends that
-// pass only. A part ends when its money is gone, and no part after the first starts with less than $2 left. The
-// glance needs only $0.30, taken from what is kept aside when the parts used up theirs.
+// checks. Each part has its own cap: what is left for the parts divided by the parts still to run, at least $6
+// (or `review_budget_usd` when that is lower) and at most `review_budget_usd`; what a part leaves rolls to the
+// next. So a few parts are read properly rather than many badly. A pass that hits its share ends that pass only.
+// A part ends when its money is gone, and no part after the first starts with less than its least share left. The
+// glance needs only $0.30, taken from what is kept aside when the parts used up theirs. The trace of a part runs
+// at medium effort.
 // Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
-// which no finder of any part finished. Three failed passes in a row that are not about money also end it while
+// which no finder of any part finished. When every one of those ran out of money the failure is `budget`, which
+// is not retried and names the setting to raise. Three failed passes in a row that are not about money also end it while
 // nothing has been read; after that, no more parts start, and what was read is posted and never approved.
 
 import { bigFacts, isBig } from './bigFacts.js'
@@ -33,7 +36,7 @@ import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
-import type { EngineFailure, FailureKind } from './engineTypes.js'
+import type { BigBudget, EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import type { Finding, TextSignals } from './findings.js'
 import type { BigHold } from './approvalGates.js'
@@ -50,6 +53,7 @@ import {
 import type { IntentInput, PromptNote, TopUpTarget } from './prompts.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
+import { EFFORT_LEVELS } from './usage.js'
 import type { Effort } from './usage.js'
 import type { ReviewMd } from './watch-types.js'
 
@@ -62,8 +66,12 @@ export type BigOptions = BigBar & {
 
 /** The share of the money kept for the pass across the groups and the checks of the findings. */
 export const BIG_RESERVE_SHARE = 0.25
-/** A part's least share, and the least money left for one more part to start. */
-export const GROUP_LEAST_USD = 2
+/** A part's least share, and the least money left for one more part to start: about what one real review costs. */
+export const PART_LEAST_USD = 6
+/** The effort the trace of one part runs at, unless `trace_effort` is lower. */
+export const PART_TRACE_EFFORT: Effort = 'medium'
+/** The least a part is said to need when every part ran out of money. */
+const PART_WANTS_USD = 10
 /** The least the glance over the skimmed files is started with, from what is kept aside if need be. */
 export const GLANCE_LEAST_USD = 0.3
 /** This many failed passes in a row, none about money: the machine or the sign-in is at fault. */
@@ -245,6 +253,31 @@ function partsOf(plan: BigPlan, trace: boolean, first: ReadonlySet<string>): Par
   ]
 }
 
+const lowerEffort = (one: Effort, other: Effort): Effort =>
+  EFFORT_LEVELS.indexOf(one) <= EFFORT_LEVELS.indexOf(other) ? one : other
+
+const cents = (usd: number): number => Math.round(usd * 100) / 100
+
+/** What to raise, and to about what, when `parts` parts could spend `cap` each and none finished a pass. */
+function wanted(big: BigRun, cap: number, parts: number): BigBudget {
+  const want = Math.max(PART_WANTS_USD, Math.ceil(cap * 2))
+  if (big.totalUsd === null || (big.groupUsd !== null && big.groupUsd <= cap)) {
+    return {
+      setting: 'review_budget_usd',
+      budgetUsd: big.groupUsd ?? cap,
+      partUsd: cents(cap),
+      needUsd: want,
+    }
+  }
+  const each = Math.min(want, big.groupUsd ?? want)
+  return {
+    setting: 'big_review_budget_usd',
+    budgetUsd: big.totalUsd,
+    partUsd: cents(cap),
+    needUsd: Math.ceil((each * parts) / (1 - BIG_RESERVE_SHARE) + DIAGNOSIS_MOST_USD),
+  }
+}
+
 const lensOf = (pass: PassName): LensName =>
   pass === 'lighter' || pass === 'skimmed' || pass === 'across' ? 'correctness' : (pass as LensName)
 
@@ -256,6 +289,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let inARow = 0
   let stopped = false
   let last = null as { failure: EngineFailure; stage: PassName } | null
+  /** The last failure of a part's pass that was not about money: then money is not why nothing was read. */
+  let other = null as { failure: EngineFailure; stage: PassName } | null
 
   const tally = (lens: LensName): Tally => {
     const known = tallies.get(lens) ?? { findings: 0, costUsd: 0, readCalls: 0, ran: 0 }
@@ -289,6 +324,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
       last = { failure: ran.failure, stage: pass }
+      if (ran.failure.kind !== 'budget' && pass !== 'skimmed') other = last
       missed()
       inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
       if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') {
@@ -302,6 +338,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens })
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
+      if (pass !== 'skimmed') other = last
       missed()
       return false
     }
@@ -362,11 +399,12 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   function startPart(left: number, first: boolean): boolean {
     const spent = ctx.spentUsd()
     const forParts = big.totalUsd === null ? null : big.totalUsd * (1 - BIG_RESERVE_SHARE) - spent
-    if (!first && forParts !== null && forParts < GROUP_LEAST_USD) return false
+    const least = Math.min(PART_LEAST_USD, big.groupUsd ?? PART_LEAST_USD)
+    if (!first && forParts !== null && forParts < least) return false
     const share =
       forParts === null
         ? null
-        : Math.min(Math.max(GROUP_LEAST_USD, forParts / left), Math.max(forParts, 0.01))
+        : Math.min(Math.max(least, forParts / left), Math.max(forParts, 0.01))
     const caps = [big.groupUsd, share].filter((cap): cap is number => cap !== null)
     big.scope = caps.length === 0 ? null : { totalUsd: Math.min(...caps), startSpent: spent }
     return true
@@ -406,6 +444,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let groupsRan = 0
   let partsRan = 0
   let skimmedSeen = false
+  /** The most one part could spend, for the message when none finished a pass within it. */
+  let partCap = 0
 
   for (const [index, part] of parts.entries()) {
     const hide = (): void => {
@@ -425,6 +465,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       continue
     }
     started++
+    if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)
     const diff = diffOf(part.files)
     const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
     const input = { title: author.title, diff }
@@ -462,7 +503,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         prompt,
         part.passes.slice(at),
         pass === 'trace'
-          ? { model: ctx.models.trace, effort: ctx.efforts.trace, timeoutMs: ctx.timeouts.traceMs }
+          ? {
+              model: ctx.models.trace,
+              effort: lowerEffort(PART_TRACE_EFFORT, ctx.efforts.trace),
+              timeoutMs: ctx.timeouts.traceMs,
+            }
           : pass === 'skimmed'
             ? { noTools: true }
             : {},
@@ -483,15 +528,17 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
 
   // Nothing of the change was read: a failed review, to be tried again, not a review to post.
   if (partsRan === 0 && parts.some((part) => part.kind !== 'skimmed')) {
-    if (last !== null && last.failure.kind !== 'budget') return { stop: last }
-    const { failure } = fail(
-      'engine-error',
-      'no part of the large pull request was reviewed within its share of the money',
-    )
+    if (other !== null) return { stop: other }
+    const { failure } = fail('budget', 'every part of the large pull request ran out of money')
     const spent = ctx.spentUsd()
+    const code = parts.filter((part) => part.kind !== 'skimmed').length
     return {
       stop: {
-        failure: spent > 0 ? { ...failure, spentUsd: spent } : failure,
+        failure: {
+          ...failure,
+          ...(partCap > 0 ? { big: wanted(big, partCap, code) } : {}),
+          ...(spent > 0 ? { spentUsd: spent } : {}),
+        },
         stage: last?.stage ?? 'correctness',
       },
     }

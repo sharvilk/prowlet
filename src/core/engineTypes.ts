@@ -57,10 +57,24 @@ export type FailureKind =
  * recognised (and of a recognised usage limit, so its raw wording can be seen), kept only in the
  * local state database for the owner (never in `detail`, a history row or a notification). `disagree` says the structured signal and the text did not agree.
  */
+/** What a large pull request whose every part ran out of money would have needed. */
+export type BigBudget = {
+  /** The setting that held each part to `partUsd`. */
+  setting: 'big_review_budget_usd' | 'review_budget_usd'
+  /** That setting's value now. */
+  budgetUsd: number
+  /** The most one part could spend. */
+  partUsd: number
+  /** About what to set it to. */
+  needUsd: number
+}
+
 export type EngineFailure = {
   kind: FailureKind
   detail: string
   limit?: UsageLimitHit
+  /** Set on a `budget` failure of a large pull request. */
+  big?: BigBudget
   tail?: FailureTail
   disagree?: 'signal-without-limit' | 'limit-without-signal'
   /**

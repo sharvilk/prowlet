@@ -6,7 +6,7 @@
 //        └─► PullStory { head, state, review, happened, next }
 
 import type { PullDetail } from './pullDetail.js'
-import { shortSha } from './history.js'
+import { shortSha, BIG_BUDGET_START } from './history.js'
 import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
@@ -168,6 +168,8 @@ const UNLESS_REVIEW_MD = `${SAME_STOP}, unless REVIEW.md was fixed or PRowlet wa
 const UNLESS_INSIDE = `${SAME_STOP}, unless the review no longer tries to open that path.`
 const UNLESS_BUDGET = `${SAME_STOP}, unless review_budget_usd was raised since.`
 
+const UNLESS_BIG_BUDGET = `${SAME_STOP}, unless big_review_budget_usd or review_budget_usd was raised since.`
+
 /** How a budget stop's sentence starts, with or without the dollars it names. */
 const BUDGET_STOP = failureSentence(engineReason('budget')).split(' (')[0] ?? ''
 
@@ -184,6 +186,7 @@ const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
 /** What would have to differ for a review that failed with this sentence; null when another try may get further. */
 function fixedFailure(sentence: string): string | null {
   if (sentence.startsWith(BUDGET_STOP)) return UNLESS_BUDGET
+  if (sentence.startsWith(BIG_BUDGET_START)) return UNLESS_BIG_BUDGET
   return FIXED_FAILURES.get(sentence) ?? null
 }
 

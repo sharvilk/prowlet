@@ -32,6 +32,7 @@ import { GithubError, TokenUnavailableError } from './github-errors.js'
 import {
   APPROVAL_UNRECORDED_REASON,
   APPROVAL_UNTOLD_REASON,
+  bigBudgetReason,
   budgetReason,
   engineReason,
   failureSentence,
@@ -1354,8 +1355,12 @@ export async function claimAndReview(
     // the breaker (for failures that hit every review) never hears of it. A new push, a changed
     // `review_budget_usd` (the next start queues it again) or `prowlet review` tries again.
     const budgetUsd = config.schedule.reviewBudgetUsd
-    const reason = budgetReason(budgetUsd)
-    store.releaseClaim(job.jobId, now, reason, 1, budgetNotification(notified, budgetUsd, now, dry))
+    // A large pull request says which setting held its parts; nothing queues it again but the owner.
+    const reason = failure.big ? bigBudgetReason(failure.big) : budgetReason(budgetUsd)
+    store.releaseClaim(job.jobId, now, reason, 1, {
+      ...budgetNotification(notified, budgetUsd, now, dry),
+      summary: failureSentence(reason),
+    })
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failureSentence(reason)}` })
     say(`${prefix}; review: ${label} failed: ${failureSentence(reason)}`)
     return { code: EXIT_FAILED, ran: true }

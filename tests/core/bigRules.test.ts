@@ -163,26 +163,26 @@ describe('the money of a big pull request', () => {
     )
   })
 
-  it('divides what is left over the parts still to run, with at least $2 each', async () => {
+  it('divides what is left over the parts still to run, with at least $6 each', async () => {
     const { calls } = await review(many(20), {
       ...BIG_OPTIONS,
       totalBudgetUsd: null,
       big: { ...BIG_OPTIONS.big!, budgetUsd: 30 },
     })
     const traces = calls.filter((c) => passOf(c.prompt) === 'trace')
-    // $22.50 is for the parts; a twentieth is under the least share, so the trace has its weight of $2.
-    assert.equal(budgetOf(traces[0]!), 0.73)
+    // $22.50 is for the parts; a twentieth is under the least share, so the trace has its weight of $6.
+    assert.equal(budgetOf(traces[0]!), 2.18)
   })
 
-  it('starts no new group with less than $2 left, and says why in the posted review', async () => {
+  it('starts no new group with less than $6 left, and says why in the posted review', async () => {
     const { result } = await review(many(30), BIG_OPTIONS, (pass) =>
       pass === 'trace' ? { cost: 4.5 } : {},
     )
     const panel = panelOf(result)
     assert.equal(panel.big?.outOfMoney, true)
     assert.equal(panel.big?.hold, 'big_not_reached')
-    // Five groups at $4.50 leave nothing for a sixth.
-    assert.equal(panel.big?.notReached.length, 25)
+    // Four groups at $4.50 leave less than $6 for a fifth.
+    assert.equal(panel.big?.notReached.length, 26)
     assert.ok(result.ok)
     const t = build({
       publish: 'post',
@@ -190,7 +190,7 @@ describe('the money of a big pull request', () => {
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.match(body, /money set by `big_review_budget_usd` ran out \(25\): .* and 5 more\./)
+    assert.match(body, /money set by `big_review_budget_usd` ran out \(26\): .* and 6 more\./)
   })
 
   it('gives the glance $0.30 from what is set aside when the parts used up theirs', async () => {
@@ -223,14 +223,14 @@ describe('the money of a big pull request', () => {
     assert.match(t.w.commented()[0]?.body ?? '', /money set by `big_review_budget_usd` ran out/)
   })
 
-  it('tries again, and does not give up for money, when no part finished', async () => {
+  it('is a budget failure when no part finished for lack of money', async () => {
     const { result } = await review([...TWO, ['tests/fixtures/d.json', 3]], BIG_OPTIONS, (pass) =>
       pass === 'diagnosis' || pass === 'skimmed' || pass === 'across'
         ? {}
         : { subtype: 'error_max_budget_usd', reads: [] },
     )
     assert.ok(!result.ok)
-    assert.equal(result.failure.kind, 'engine-error')
+    assert.equal(result.failure.kind, 'budget')
   })
 })
 
