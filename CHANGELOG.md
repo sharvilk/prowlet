@@ -10,6 +10,24 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- Reviews cost less. Each pass now asks Claude for the 5-minute prompt cache instead of the 1-hour one Claude Code uses on
+  a subscription, because a pass reads its prompt again within seconds. Writing to the 5-minute cache costs 1.25 times the
+  input price instead of 2 times, and that is most of what a review costs: over the maintainer's last 64 reviews it would
+  have taken 29% off the API-equivalent cost. Nothing a review reads, asks or decides changes. It needs Claude Code
+  2.1.242 or later (an older one ignores it), and changes nothing if you pay by API key, where five minutes was already
+  the default.
+
+### Fixed
+
+- In the window, the message of one action no longer stays on the screen while the next action runs; it goes when the
+  next one starts. And when you go to another screen while an action runs, its answer says which pull request or
+  repository it is about ("acme/api#12: Could not do that: ..."), instead of reading as if it were about the screen you
+  are on, and the keyboard focus stays where you put it.
+
+## [0.1.0-beta.16] - 2026-12-22
+
 ### Added
 
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
@@ -32,12 +50,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- Reviews cost less. Each pass now asks Claude for the 5-minute prompt cache instead of the 1-hour one Claude Code uses on
-  a subscription, because a pass reads its prompt again within seconds. Writing to the 5-minute cache costs 1.25 times the
-  input price instead of 2 times, and that is most of what a review costs: over the maintainer's last 64 reviews it would
-  have taken 29% off the API-equivalent cost. Nothing a review reads, asks or decides changes. It needs Claude Code
-  2.1.242 or later (an older one ignores it), and changes nothing if you pay by API key, where five minutes was already
-  the default.
 - A review that nobody asked for by hand now stops when its pull request gets a new commit. Before each pass after the
   first, PRowlet asks GitHub once (a free "not modified" answer while nothing changed) whether the head is still the one
   under review; if it moved and the review has spent less than half of its budget (`review_budget_usd`, or, with none

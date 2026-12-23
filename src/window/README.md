@@ -672,7 +672,9 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Dismiss finding              | another finding has the same title in the same file | the dialog names it and needs its box ticked; without it the command's own refusal is shown | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued | the flow `dismiss a finding` |
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
-| Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the screen will show it shortly."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
+| Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the change shows once it is done."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
+| Any action                   | the next action starts | the message of the action before goes at once, not when the next answer arrives | `takes the last message away when the next action starts, before anything is sent`; the flow `messages` |
+| Any action                   | the owner went to another screen while its dialog was open or while it ran | the answer shows there with the pull request or repository it is about in front ("acme/api#101: Could not do that: ..."), unless its sentence already names it; focus stays where it is | `names what an answer is about when the owner went to another screen while the action ran`; the flow `messages` |
 | Any action                   | the session is gone (403)                       | "Open PRowlet again"                                                                                                                     | `shows the command sentence on success and a lead in words on failure; a refused session signs out` |
 
 ### Post as a Comment review
@@ -747,7 +749,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 `pnpm window:flows` drives the real page in headless Chrome against the real local API over a seeded store and a fake
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
 draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
-palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, a lost connection, an error
+palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, the message of an action while the next one runs or on another screen, a lost connection, an error
 reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window and keyboard-only use), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
