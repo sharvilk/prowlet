@@ -66,6 +66,7 @@ import {
   parseClose,
   parseRoute,
   parseTab,
+  reasonKey,
   PULSE_MS,
   PULSE_TIMEOUT_MS,
   pulseFailed,
@@ -728,8 +729,6 @@ const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
 // Reasons typed and not yet accepted, by finding: a refusal or a change of address does not lose them.
 const keptReasons = new Map()
-/** What a kept reason belongs to: one finding of one pull request, never another one with the same number. */
-const reasonKey = (action) => `${action.repo}#${action.number}:${action.id}`
 
 /** Keeps what is typed in the open reason dialog before it is closed from outside; an emptied field forgets the reason. */
 function keepReason() {
@@ -818,6 +817,8 @@ document.getElementById('confirm-no').addEventListener('click', () => dialog.clo
 // refresh may have drawn the screen again meanwhile.
 dialog.addEventListener('close', () => {
   const { action, key, answers, at } = asked ?? {}
+  // a restored reason that was emptied before Cancel is not put back next time
+  if (asked !== null && reasonField.value.trim() === '') keepReason()
   asked = null
   if (action === undefined) return
   if (dialog.returnValue === 'confirm') perform(withAnswers(action, answers), key, at)

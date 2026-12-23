@@ -1885,11 +1885,17 @@ export function mascot(name) {
 /** The command that gives a signed-out window a new link. */
 export const OPEN_COMMAND = 'prowlet open'
 
+/**
+ * What a reason kept in the page belongs to: one finding, by its fingerprint. A finding's number is not enough: a newer
+ * review gives the same number to another finding.
+ */
+export const reasonKey = (action) => `${action.repo}#${action.number}:${action.ref}`
+
 /** The command that says whether PRowlet runs, and on a machine that can have a background service, how to set it up. */
 export const STATUS_COMMAND = 'prowlet status'
 
 /** What every sentence about a stopped service says to do. */
-export const START_SERVICE = `If PRowlet has stopped, ${STATUS_COMMAND} in a terminal says how to start it.`
+export const START_SERVICE = `If it does not come back, run ${STATUS_COMMAND} in a terminal.`
 
 /** The commands a button can copy, by the value of its `data-copy`. */
 export const COMMANDS = { command: OPEN_COMMAND, status: STATUS_COMMAND }

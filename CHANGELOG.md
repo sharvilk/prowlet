@@ -16,6 +16,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   bar, Activity and Home's hourly chart too.
 - Opening the window's address at `localhost` now shows a short page saying to run `prowlet open`, instead of a bare
   error. The request is still refused.
+- `prowlet inbox --json` says in `health` whether quiet hours or the daily cap hold reviews (`quietHours`, `dailyCap`).
 
 ### Fixed
 

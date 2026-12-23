@@ -31,6 +31,7 @@ type Render = {
   statusBarView(health: Health, fresh?: Record<string, unknown>): Node[]
   confirmView(action: unknown, doc: unknown): { text: string }
   bannerText(state: Record<string, unknown>, zone?: string): string | null
+  reasonKey(action: Record<string, unknown>): string
   refreshFailed(
     state: Record<string, unknown>,
     now: number,
@@ -84,6 +85,16 @@ const health = (over: Health = {}): Health => ({
   ...over,
 })
 const stopped = { service: { running: false }, interrupted: true }
+
+describe('a kept reason', () => {
+  it('belongs to one finding by its fingerprint, not by its number, which a newer review gives to another', () => {
+    const first = { repo: 'acme/api', number: 12, id: 'F1', ref: 'a'.repeat(16) }
+    assert.equal(render.reasonKey(first), render.reasonKey({ ...first, id: 'F3' }))
+    assert.notEqual(render.reasonKey(first), render.reasonKey({ ...first, ref: 'b'.repeat(16) }))
+    assert.notEqual(render.reasonKey(first), render.reasonKey({ ...first, number: 13 }))
+    assert.notEqual(render.reasonKey(first), render.reasonKey({ ...first, repo: 'acme/web' }))
+  })
+})
 
 describe('a time of day', () => {
   it('has one form, the one the dates in the lists have', () => {
@@ -184,7 +195,7 @@ describe('a service that cannot be reached', () => {
     }).state
     assert.match(
       render.bannerText(lost, 'UTC') ?? '',
-      /since 3:05.PM\. The figures shown are from before that, read at 3:04.PM\. If PRowlet has stopped, prowlet status in a terminal says how to start it\.$/,
+      /since 3:05.PM\. The figures shown are from before that, read at 3:04.PM\. If it does not come back, run prowlet status in a terminal\.$/,
     )
   })
 })
@@ -293,10 +304,7 @@ describe('a review under way when the service stops', () => {
 
   it('is told with the one command, and a button that copies it', () => {
     const alert = render.homeAlert({ health: health(stopped) })
-    assert.match(
-      textOf(alert),
-      /If PRowlet has stopped, prowlet status in a terminal says how to start it\./,
-    )
+    assert.match(textOf(alert), /If it does not come back, run prowlet status in a terminal\./)
     assert.equal(find([alert], (n) => n.attrs['data-copy'] === 'status').length, 1)
   })
 })

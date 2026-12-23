@@ -3117,7 +3117,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     const lost = render.refreshFailed(render.newRefreshState(), T0)
     assert.match(
       render.bannerText(lost.state, 'UTC') ?? '',
-      /^Could not reach PRowlet since 3:05.PM\. If PRowlet has stopped, prowlet status /,
+      /^Could not reach PRowlet since 3:05.PM\. If it does not come back, run prowlet status in a terminal\.$/,
     )
     const answered = render.refreshFailed(render.newRefreshState(), T0, { answered: true })
     assert.match(

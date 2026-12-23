@@ -179,7 +179,7 @@ The page says nothing it cannot back up, and no click leads nowhere.
 | The banner, when nothing was ever read | says nothing about figures shown |
 | The service cannot be reached, or answers with errors, with a screen already drawn. This is what a real stop looks like: the window is served by the service's own process | the screen is drawn again from what was last read, in the past form (`setConnectionLost`): Home heads its panel "Reviewing when last read" with no running time, the status bar says "1 reviewing when last read", and the pull request page and list row tags say the same; the banner says since when, when the figures shown were read, what to run, and has a **Copy command** button |
 | The service says it is stopped while it still answers (rare: the lock is free but something serves the page) | Home heads its panel "Interrupted" with no running time, the status bar says "0 reviewing, 1 interrupted", and the pull request page and list row tags say "Interrupted" for a review still recorded as running (`runningWords`) |
-| What to do about a stopped service | every sentence says "If PRowlet has stopped, prowlet status in a terminal says how to start it." (`STATUS_COMMAND`, `START_SERVICE`), with a **Copy command** button in the banner, on Home's alert and on the pull request page. It does not name `prowlet service install`: that is not the answer on a machine with no background service, or for someone running `--no-service` or `--dry` |
+| What to do about a stopped service | every sentence says "If it does not come back, run prowlet status in a terminal." (`STATUS_COMMAND`, `START_SERVICE`), with a **Copy command** button in the banner, on Home's alert and on the pull request page. It does not name `prowlet service install`: that is not the answer on a machine with no background service, or for someone running `--no-service` or `--dry` |
 | A hold on reviews: the service stopped, switched off by an administrator, failing in a row, the usage limit, a pause, a rate limit, the GitHub request reserve, the daily cap, quiet hours | "Next in line", the Backlog's intro and the heading of Home's alert are one sentence (`holdWords`); the first that holds, in that order, is named |
 | The address changes, or the session ends, with the confirmation or the palette open | the dialog closes and nothing is sent |
 | The session ended | the message gives `prowlet open` with a **Copy command** button, and the top bar says nothing about the service's state |
@@ -594,7 +594,8 @@ commands are the other way. The list of repositories has no control (a note belo
   record of this repository." (a pull request is not what it does not know). When the command refuses
   before it dismisses anything (the findings changed since the page was drawn), nothing is dismissed and the reason the
   owner typed is put back in the dialog the next time the same button opens it for the same finding of the same pull
-  request (`app.js` keys it by repository, number and finding, and clears it when the owner goes to another screen).
+  request (kept in the page by the finding's fingerprint, `reasonKey`, so a newer review's finding with the same number does not
+  get it; it goes once the dismissal is accepted, or when the field is emptied).
 
 - `#/memory`: what a note does (told to every review of its repository; it may set a finding aside, but never one about
   security, which includes findings on security-sensitive files and in any file where the same review found a security

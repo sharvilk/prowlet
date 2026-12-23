@@ -3151,7 +3151,7 @@ flow(
       // the job PRowlet was stopped in has no running time; only the queued rows below say how long ago
       assert.equal(await page.count('section[aria-labelledby="now-h"] > ul .when'), 0)
       await screenSays('Next in line. PRowlet is not running.')
-      await screenSays('If PRowlet has stopped, prowlet status in a terminal says how to start it')
+      await screenSays('If it does not come back, run prowlet status in a terminal')
       assert.doesNotMatch(await page.text('#screen'), /prowlet start/)
       await page.shot('truth-stopped-home')
       await page.click('button[data-key="copy-status"]')
@@ -3183,7 +3183,7 @@ flow(
           30_000,
         )
       }
-      const sentence = 'If PRowlet has stopped, prowlet status in a terminal says how to start it.'
+      const sentence = 'If it does not come back, run prowlet status in a terminal.'
       await gone()
       assert.match(await bar(), /Not reachable/)
       assert.match(await bar(), /1 reviewing when last read/)
