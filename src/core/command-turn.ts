@@ -702,6 +702,7 @@ export async function postSettingsNow(
       loweredHoldsApproval: settings.loweredHoldsApproval,
       noteAsideHoldsApproval: settings.noteAsideHoldsApproval,
       refutedHoldsApproval: settings.refutedHoldsApproval,
+      approvalMode: settings.approvalMode,
       requestChanges: settings.requestChanges,
       requestLevels: settings.requestLevels,
       skipLabels: watch.skipLabels,

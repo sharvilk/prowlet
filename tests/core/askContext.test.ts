@@ -139,6 +139,7 @@ const store = (
       heldAt: Date.parse('2026-12-01T10:06:00Z'),
       nextCheckAt: 0,
       unread: true,
+      minors: null,
       reviewId: null,
     },
   ],

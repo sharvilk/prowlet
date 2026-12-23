@@ -1504,7 +1504,9 @@ above a nit are minors.
                                    │ no ─► comment `findings` (or draft), as before
                                    ▼ yes
                            every approval gate of row 25 holds?
-                                   │ no ─► comment `findings` with `notApproved` = that gate, no hold for the head-move pass
+                                   │ no ─► comment `findings` with `notApproved` = that gate; a hold for the head-move pass
+                                   │       only when that gate is `state` and the only blocking state note is "the checks are
+                                   │       still running" (see "A hold that waits for running checks" below)
                                    ▼ yes
                            approve `approved_with_comments`
 ```
@@ -1557,8 +1559,57 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 An approval with comments writes the same approval record as a clean one, before the request, and a later push takes it
 back the same way. A review held back from an approval with comments, at the decision or at the last look before the write, gets no hold of
 its own and its Comment names the gate that stopped it, so the head-move pass never turns it into an approval later (a
-clean review held back by the pull request's state alone still does, rows 23 and 25a). Whatever the mode, the gate before a write looks at the live pull request again; when it no longer agrees
-the review goes out as the Comment that lists the findings.
+clean review held back by the pull request's state alone still does, rows 23 and 25a), with one exception: checks that
+are still running (next paragraph). Whatever the mode, the gate before a write looks at the live pull request again;
+when it no longer agrees the review goes out as the Comment that lists the findings.
+
+**A hold that waits for running checks.** A review that lists minors the mode would approve with comments, and that only
+checks still running stopped (the gate is `state`, and the blocking state notes are exactly "the checks are still
+running": a conflict, a draft, a behind branch or an unreadable check beside them means no hold), leaves a hold of its
+own beside the Comment it posts. The publisher says so from the blocking notes themselves (`onlyChecksRunning`: exactly
+one, and it is the running checks; the sentence would not do, since it names only the first note about the pull
+request). The publish step records it in `posted` (`minorsHeldByChecks`): the outcome is
+`holdsApproval` plus `heldMinors`: the review's verdict and the fingerprints of the findings it counted (the listed
+entries, the ones folded into them and its minor questions), as JSON in the `minors` column of `approval_holds`, at
+most `HELD_MINORS_MAX_CHARS` characters in all. The verdict's file lists (`riskFiles`, `notOpened`) are not stored,
+because the minors rule never reads them, so the limit applies to the minors and their fingerprints: a review with a
+great many minors may be too large to hold. A review whose verdict and keys do not fit is not held and stays the
+Comment it posted. A PASS whose only findings are minor questions is not held either: that decision carries no reason
+for the Comment, so nothing says checks were what stopped it. Nothing is held for a sensitive
+change, a review the owner asked for again, a major, a security or intent finding, a minor the mode would not approve,
+or another reviewer's standing request for changes. The owner's notification adds "and an approval with these comments
+waits for them to pass".
+
+```text
+ Comment posted (minors listed, checks running)        hold row: kind held, minors = verdict, held_at
+        │
+        ▼ every due pass, as for any held approval (local gates first, then one read of the pull request)
+ head moved / closed / merged                             ─► settled: "the held approval ended: ..."        (nothing written)
+ older than `CHECKS_HOLD_MAX_MS` (6 hours)               ─► settled as expired, before any gate is read: never approved
+ author or head repository no longer qualifies, or the owner is no longer asked
+                                                         ─► settled: "the held approval ended: ..."        (nothing written)
+ the verdict no longer passes `approvesWithMinors` under the settings now (mode strict, a lowered nit that holds, ...),
+   is unreadable, names another commit, or any finding stands that the review did not count (compared by fingerprint, so
+   swapping one dismissal for another still ends it), or a lowered or refuted finding stands at all (the verdict
+   counts only minors, so an undone dismissal of a nit that shares a counted minor's fingerprint ends it)
+                                                         ─► settled                                      (nothing written)
+ note set a finding aside and the note is gone / the repository holds an approval for it ─► settled as for any hold
+ a gate fails (switch, pause, request standing, ...)   ─► waits
+ checks failing                                          ─► settled: "the checks failed ..."             (nothing written)
+ checks still running                                    ─► waits                                        (nothing written)
+ every gate holds                                        ─► approve with comments: `postHeldApproval(withComments)`
+```
+
+The approval it writes opens with `Approved. A few things worth a look:`, says that what held the approval back has
+cleared (true whichever gate cleared last) and that the comments are in PRowlet's earlier review of the commit, carries
+no inline comments (they are already on the Comment) and has the head's marker, so a later push withdraws it like any
+other approval. Where the hold ends without an approval, the Comment that was already posted stands and nothing else is
+written to GitHub. The bound is checked first, on every look, right after the head and state: a hold older than it
+never approves, so a pass after the machine slept all night cannot approve an evening's review. The hold is one row
+with a bound, no timer lives in memory, a restart finds it in the database, and the retention sweep removes the row
+with every other `approval_holds` row once its pull request has been closed for a month. `prowlet status`, the window
+and the finished list show it through the Comment's notification (the reason and the waiting clause); the ask prompt
+names it as an approval that comes with the review's comments once the checks pass.
 
 **A severity split is a minor, never a hand-over.** A finding whose own lens and the examiner rated it on both sides of
 the nit line, or a group of overlapping findings of different lenses rated on both sides, no longer makes the gate STOP.
@@ -3296,6 +3347,9 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                 no gate is decided again ─► the approval looked for ─► found: recorded as the approval; not found: unconfirmed + notice;
                 the review list unreadable: left as it is for the next pass
    held:        closed, merged, head moved, author not a member/owner/collaborator or head in a fork ─► settled (ends)
+                (a hold with `minors`, waiting for running checks, is decided on its verdict instead of the record's holding
+                 findings, ends when the checks fail or once it is older than `CHECKS_HOLD_MAX_MS`, checked before any
+                 gate so a late look never approves, and approves with comments)
                 owner not in the requested list ─► their reviews read: latest is PRowlet's Comment for this head ─► goes on;
                   a review of their own newer than the hold ─► settled + notice; otherwise ─► settled (ends)
                 local gates ─► the state, read once (a rate limit stops the pass) ─► approvalBlock over the pull request, settings and state

@@ -68,6 +68,7 @@ import { locateSignals, scanPreTrust } from './pretrust.js'
 import type { HiddenInCode, PreTrustResult, ScanStops } from './pretrust.js'
 import {
   NOT_APPROVED_SENTENCES,
+  CHECKS_WAIT_CLAUSE,
   REQUEST_STANDING_WAIT_CLAUSE,
   approvalBlock,
   approvalFactsNow,
@@ -81,6 +82,7 @@ import type {
   Decision,
   PolicyInput,
   PullFacts as PolicyFacts,
+  ReviewVerdict,
   SensitiveKind,
 } from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
@@ -114,6 +116,8 @@ import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFa
 import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
+import { HELD_MINORS_MAX_CHARS } from './watch-ports.js'
+import type { HeldMinors } from './watch-ports.js'
 import type { GithubHttp, NewOutcome, StoredChangeRequest, StoredDismissal } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
 import type {
@@ -523,6 +527,8 @@ type Plan = {
   /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
   redactions: number
   redactionKinds: RedactionKinds
+  /** The review's verdict, which a hold that waits for running checks keeps to decide the minors rule again. */
+  verdict?: ReviewVerdict
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
@@ -737,6 +743,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     openedOnly: verdict.openedNotReviewed,
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
+    verdict: verdict.verdict,
     redactions: verdict.verdict.redactions,
     redactionKinds: verdict.verdict.redactionKinds ?? {},
     repositoryId: details.approval.baseRepositoryId,
@@ -833,7 +840,12 @@ function outcomeFor(
   p: Plan,
   kind: NewOutcome['kind'],
   reviewId: number | null,
-  flags: { holdsApproval?: true; heldUnread?: true; unconfirmedApproval?: true } = {},
+  flags: {
+    holdsApproval?: true
+    heldUnread?: true
+    heldMinors?: HeldMinors
+    unconfirmedApproval?: true
+  } = {},
 ): { outcome?: NewOutcome } {
   return p.repositoryId === null
     ? {}
@@ -1335,6 +1347,38 @@ export async function requestLook(
   return still ? null : 'dismissed'
 }
 
+/**
+ * The verdict a hold keeps when the Comment lists minors that the mode would approve with comments and the only thing
+ * that held the approval back is checks still running; null for every other review. The decision gives `findings` with a
+ * reason, or `approved_with_comments`, only for a review the minors rule lets approve, so a review the mode refuses
+ * never reaches a hold.
+ */
+function minorsHeldByChecks(
+  input: PublishStepInput,
+  p: Plan,
+  notApprovedWhy: NotApprovedWhy | undefined,
+  checksRunningOnly: boolean,
+): HeldMinors | null {
+  const { decision } = p
+  const listsMinors =
+    decision.reason === 'approved_with_comments' ||
+    (decision.kind === 'comment' && decision.reason === 'findings')
+  const why = notApprovedWhy ?? (decision.kind === 'comment' ? decision.notApproved : undefined)
+  if (!listsMinors || why !== 'state' || !checksRunningOnly) return null
+  if (p.verdict === undefined) return null
+  // the findings the verdict counted, by the fingerprint the review record gives them
+  const listed = [
+    ...p.findings.blocking,
+    ...Object.values(p.findings.folded ?? {}).flat(),
+    ...p.findings.questions,
+  ]
+  const keys = [...new Set(listed.map((f) => fingerprintOf(f.path, f.category, f.title)))]
+  // the minors rule never reads the file lists, so they are not stored: the limit applies to the minors alone
+  const held: HeldMinors = { verdict: { ...p.verdict, notOpened: [], riskFiles: [] }, keys }
+  // a review whose verdict and keys do not fit is not held: it stays the Comment it posted
+  return JSON.stringify(held).length > HELD_MINORS_MAX_CHARS ? null : held
+}
+
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
 function posted(
   input: PublishStepInput,
@@ -1344,6 +1388,7 @@ function posted(
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
   notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
+  checksRunningOnly = false,
 ): PublishStepResult {
   // A clean Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
@@ -1355,12 +1400,16 @@ function posted(
   const listsMinors =
     decision.reason === 'approved_with_comments' ||
     (decision.kind === 'comment' && decision.reason === 'findings')
+  // The exception is a review whose minors the mode would approve with comments and that only checks still running
+  // held back: it keeps a hold of its own that approves with those comments once the checks pass and every gate holds.
+  const heldMinors = minorsHeldByChecks(input, p, notApprovedWhy, checksRunningOnly)
   const holds =
     p.sensitiveKind === null &&
     input.job.asked === 0 &&
-    !listsMinors &&
-    (liftsByItself(notApprovedWhy) ||
-      (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
+    (heldMinors !== null ||
+      (!listsMinors &&
+        (liftsByItself(notApprovedWhy) ||
+          (decision.kind === 'comment' && liftsByItself(decision.notApproved)))))
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
   const told = withRedactionClause(
@@ -1380,7 +1429,7 @@ function posted(
                 ? standsSummary(input, p)
                 : notApprovedText === undefined
                   ? undefined
-                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
+                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
   )
   return {
@@ -1394,7 +1443,13 @@ function posted(
       p,
       'posted',
       reviewId,
-      holds ? { holdsApproval: true, ...(p.notOpened.length > 0 ? { heldUnread: true } : {}) } : {},
+      holds
+        ? {
+            holdsApproval: true,
+            ...(p.notOpened.length > 0 ? { heldUnread: true } : {}),
+            ...(heldMinors === null ? {} : { heldMinors }),
+          }
+        : {},
     ),
     note: `${note} as review ${reviewId}`,
     events: [],
@@ -1844,6 +1899,7 @@ async function liveEffect(
         result.notApproved,
         result.notApprovedSentence,
         result.notRequested,
+        result.checksRunningOnly === true,
       )
     case 'approval_failed': {
       // The record exists, so there is no second attempt: the review is a private draft and an approval that may exist is reconciled later.

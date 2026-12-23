@@ -472,6 +472,7 @@ export function build(over: Setup = {}) {
               noteAsideHoldsApproval:
                 over.noteAsideHoldsApprovalLater ?? over.noteAsideHoldsApproval ?? true,
               refutedHoldsApproval: 'lens',
+              approvalMode: over.approvalMode ?? 'balanced',
               requestChanges: over.requestChanges ?? false,
               requestLevels:
                 over.requestLevelsLater ?? over.requestLevels ?? DEFAULT_REQUEST_LEVELS,

@@ -127,6 +127,7 @@ describe('every other row of a closed pull request goes a month after the close'
       dismissal: true,
       request: 'cleared',
       hold: 'settled',
+      holdMinors: true,
     })
     seedPull(db, { number: 2, state: 'merged', stateDaysAgo: 29, record: true, dismissal: true })
     store.sweepRetention(NOW, 7)
@@ -174,6 +175,10 @@ describe('what a live rule needs is never removed', () => {
     ['an outcome still being watched', { number: 1, outcomeWatched: true }],
     ['a request for changes still standing', { number: 1, request: 'standing' }],
     ['an approval hold not settled', { number: 1, hold: 'open' }],
+    [
+      'a hold that waits for running checks, not settled',
+      { number: 1, hold: 'open', holdMinors: true },
+    ],
     ['a question waiting', { number: 1, turn: 'asked' }],
     ['a check still pending', { number: 1, check: 'pending' }],
   ]

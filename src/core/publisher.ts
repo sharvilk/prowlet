@@ -30,6 +30,7 @@ import {
   APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_WHY,
   notApprovedSentence,
+  onlyChecksRunning,
   publicNotApprovedSentence,
   publicStateLines,
 } from './approvalGates.js'
@@ -391,6 +392,8 @@ export type PublishOutcome =
       notApproved?: NotApprovedWhy
       /** The exact sentence for `notApproved` (for `state`, the first blocking note's clause), for the owner's notification. */
       notApprovedSentence?: string
+      /** With `notApproved` `state`: the checks still running are the only note that blocks (a hold may wait for them). */
+      checksRunningOnly?: true
       /** Set on a Comment that a decided request for changes became, and why: the request's own reasons only (the Comment's own last look says its own). */
       notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>
     }
@@ -1931,6 +1934,9 @@ export async function publish(
       : {
           notApproved: notApprovedNow,
           notApprovedSentence: notApprovedSentence(notApprovedNow, shown.stateNotes),
+          ...(notApprovedNow === 'state' && onlyChecksRunning(shown.stateNotes)
+            ? { checksRunningOnly: true as const }
+            : {}),
         }
   // Why a decided request went out as a Comment: the request's own reasons; the Comment's own look speaks for itself.
   const notRequestedNow =

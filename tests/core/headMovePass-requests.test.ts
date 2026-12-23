@@ -62,6 +62,7 @@ const SETTINGS: PostSettings = {
   loweredHoldsApproval: false,
   noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
+  approvalMode: 'balanced',
   requestChanges: true,
   requestLevels: DEFAULT_REQUEST_LEVELS,
   skipLabels: ['no-ai-review'],

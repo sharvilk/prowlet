@@ -26,6 +26,7 @@ import type {
   TurnStage,
 } from './chatTurns.js'
 import type { Severity } from './findings.js'
+import type { ReviewVerdict } from './publication-types.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
@@ -116,6 +117,11 @@ export type NewOutcome = {
   holdsApproval?: true
   /** With `holdsApproval`: the review left required files unread, so the held approval is re-checked against `approve_requires_full_read`. */
   heldUnread?: true
+  /**
+   * With `holdsApproval`: the review listed minors the mode would approve with comments, and only checks that were still
+   * running held the approval back. The verdict is what the minors rule is decided on again when the checks finish.
+   */
+  heldMinors?: HeldMinors
   /** A `needs_you` outcome whose approval may have been posted without being confirmed: the head-move pass reconciles it. */
   unconfirmedApproval?: true
 }
@@ -269,9 +275,25 @@ export type StoredApprovalHold = {
   nextCheckAt: number
   /** The held review left required files unread (read from the diff only). */
   unread: boolean
+  /**
+   * Set on a hold that waits for running checks and approves with the comments the review listed: the verdict the minors
+   * rule is decided on again, or `unreadable` when the stored text cannot be read (such a hold never approves). Null on
+   * every other hold.
+   */
+  minors: HeldMinors | 'unreadable' | null
   /** The review the job's outcome names: the Comment, or the private draft kept after an ambiguous approval. Never the approval itself. */
   reviewId: number | null
 }
+
+/**
+ * What a hold that waits for running checks keeps: the review's verdict, and the fingerprints of the findings the
+ * verdict counted as minors (every entry the review listed, the ones folded into them, and its minor questions). A
+ * finding that is not among the keys was not counted when the review decided, so if it stands later the hold ends.
+ */
+export type HeldMinors = { verdict: ReviewVerdict; keys: string[] }
+
+/** The most characters of a held verdict that are stored; a review with a longer one is not held. */
+export const HELD_MINORS_MAX_CHARS = 4_000
 
 /** Where a request for changes of PRowlet's own is in its life: `writing` (logged before the write), `standing`, then `cleared` or `lost` (nothing was found on GitHub). */
 export type ChangeRequestState = 'writing' | 'standing' | 'cleared' | 'lost'
@@ -343,7 +365,7 @@ export type PullSince = {
 
 export type StoredOutcome = Omit<
   NewOutcome,
-  'holdsApproval' | 'unconfirmedApproval' | 'heldUnread'
+  'holdsApproval' | 'unconfirmedApproval' | 'heldUnread' | 'heldMinors'
 > & {
   jobId: number
   repo: string

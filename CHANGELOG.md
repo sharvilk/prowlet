@@ -65,6 +65,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
   listed as written. Everything from the intent check, and every
   major or blocker about the description, still holds an approval, and nothing changes for security findings, sensitive
   files, `strict` mode, an open question about the description, or when PRowlet asks for changes.
+- A review that lists only minors your approval mode would approve with comments, and that was stopped only because
+  checks on the pull request were still running, now keeps an approval waiting instead of being left as a Comment. When
+  the checks finish and every gate holds again (the switch, the pause, your approval mode and its minors limit,
+  lowered findings, notes, sensitive files, the stale-approval rule, another reviewer's request for changes, and the
+  pull request still open and asking for you), PRowlet approves the same commit with a short approval that says the
+  comments are in its earlier review. If the checks fail, the commit changes, the pull request closes or the mode no
+  longer approves those minors, the wait ends and the Comment stands, with a history line, and nothing new is written.
+  A wait never outlasts 6 hours: a pass that first looks at it after 6 hours ends it without approving, even if every
+  gate now holds. Nothing else loosens: a major, a security or intent finding, a conflict, a draft or a branch that
+  must be brought up to date beside the running checks, another reviewer's request for changes and a change to
+  sensitive files never wait this way. Of the maintainer's 42 recorded reviews, 1 would have waited and would have
+  been approved with its comments once its checks passed. A review whose only findings are minor questions is not
+  held this way; it stays a Comment.
 - `CONVENTIONS.md` (Aider's conventions file) and every file under a `memory-bank/` folder (Cline's memory bank) are
   now treated like `AGENTS.md`: a change to one needs your own approval, and the extra pass that opens unread
   documentation files never counts them as plain documentation. The names match in any letter case, and a

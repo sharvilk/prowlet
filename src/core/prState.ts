@@ -279,13 +279,13 @@ const CONFLICT_NOTES: Readonly<Record<Exclude<Conflicts, 'clean'>, StateNote>> =
   ),
 }
 
+/** The clause of the note for checks that are still running; a Comment whose only blocking note says exactly this waits for them. */
+export const CHECKS_RUNNING_CLAUSE = 'the checks are still running'
+
 const CHECK_NOTES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_required'>, StateNote>> =
   {
     failing: note('Not approvable until the checks pass.', 'the checks have not passed'),
-    pending: note(
-      'Checks are still running; approval waits for them.',
-      'the checks are still running',
-    ),
+    pending: note('Checks are still running; approval waits for them.', CHECKS_RUNNING_CLAUSE),
     not_reported: note(
       'Not approvable: a required check has not reported.',
       'a required check has not reported',

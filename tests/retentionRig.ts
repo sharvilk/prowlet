@@ -64,6 +64,8 @@ export type PullSeed = {
   baseline?: boolean
   request?: 'standing' | 'cleared'
   hold?: 'open' | 'settled'
+  /** The hold waits for running checks and keeps the verdict it approves with comments on. */
+  holdMinors?: boolean
   notification?: boolean
   /** The pull request was read closed but no sweep has stamped it yet (an upgraded database). */
   unstamped?: boolean
@@ -172,9 +174,18 @@ export function seedPull(db: DatabaseSync, seed: PullSeed): number {
   }
   if (seed.hold !== undefined) {
     db.prepare(
-      `INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, settled_at)
-       VALUES (?, 'held', ?, ?, ?, 'main', '5001', ?, ?, ?)`,
-    ).run(jobId, repo, n, HEAD, at - 2_500, at, seed.hold === 'settled' ? at : null)
+      `INSERT INTO approval_holds (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, settled_at, minors)
+       VALUES (?, 'held', ?, ?, ?, 'main', '5001', ?, ?, ?, ?)`,
+    ).run(
+      jobId,
+      repo,
+      n,
+      HEAD,
+      at - 2_500,
+      at,
+      seed.hold === 'settled' ? at : null,
+      seed.holdMinors === true ? '{"gate":"REVISE"}' : null,
+    )
   }
   db.prepare(
     `INSERT INTO events (at, kind, repo, number, detail) VALUES (?, 'review_done', ?, ?, 'done')`,
