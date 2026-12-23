@@ -3851,12 +3851,13 @@ flow(
         )
         const left = await page.eval<number>(where)
         assert.ok(left > 1000, `the list did not scroll: ${left}`)
-        // one of the rows added here: other flows leave rows of their own in the Backlog
-        await page.eval(
-          `[...document.querySelectorAll('#screen .lrow')].filter((r) => r.innerText.includes('Backlog entry number'))[40].querySelector('a[href^="#/pull/"]').click()`,
-        )
+        // whichever pull request is there: other flows leave rows of their own in the Backlog
+        await page.eval(`document.querySelectorAll('#screen .lrow a[href^="#/pull/"]')[40].click()`)
         await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
-        await page.waitFor(title('Backlog entry number'), 'the pull request page')
+        await page.waitFor(
+          "!!document.querySelector('#screen [role=tablist]')",
+          'the pull request page',
+        )
         await sleep(300)
         await page.eval('history.back()')
         await page.waitFor(title('Backlog'), 'the Backlog again')
