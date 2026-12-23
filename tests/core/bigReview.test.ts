@@ -189,14 +189,14 @@ describe('a big pull request', () => {
     ['times out', { over: { timedOut: true } }],
   ]
   for (const [how, answer] of gone) {
-    it(`is a failed review, to be tried again, when three passes in a row ${how}`, async () => {
-      const { result, calls } = await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) =>
-        pass !== 'diagnosis' && /\+\+\+ b\/web\/b\.ts/.test(prompt) ? answer : planned(pass),
+    it(`is a failed review, to be tried again, when three passes in a row ${how} before any group finished`, async () => {
+      const { result, calls } = await review(TWO_GROUPS, BIG_OPTIONS, (pass) =>
+        pass === 'diagnosis' ? planned(pass) : answer,
       )
       assert.ok(!result.ok)
       assert.notEqual(result.failure.kind, 'budget')
-      // The group before it finished; the fourth pass of the failing one is never paid for.
-      assert.equal(calls.length, 1 + 4 + 3)
+      // The fourth pass of the failing group is never paid for.
+      assert.equal(calls.length, 1 + 3)
     })
   }
 

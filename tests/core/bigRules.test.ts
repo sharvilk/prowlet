@@ -193,11 +193,24 @@ describe('the money of a big pull request', () => {
     assert.match(body, /money set by `big_review_budget_usd` ran out \(25\): .* and 5 more\./)
   })
 
+  it('gives the glance $0.30 from what is set aside when the parts used up theirs', async () => {
+    const { calls, result } = await review(
+      [...TWO, ['tests/fixtures/d.json', 3]],
+      BIG_OPTIONS,
+      (pass) => (pass === 'trace' ? { cost: 25 } : {}),
+    )
+    const glance = calls.find((c) => passOf(c.prompt) === 'skimmed')
+    assert.ok(glance, passes(calls).join(' '))
+    assert.equal(budgetOf(glance), 0.3)
+    // Only the glance may: the group that had no money is still not started.
+    assert.deepEqual(panelOf(result).big?.notReached, ['web/b.ts'])
+  })
+
   it('says the money ran out when it was only the glance that could not run', async () => {
     const { result } = await review(
       [...TWO, ['tests/fixtures/d.json', 3]],
       BIG_OPTIONS,
-      (pass, prompt) => (pass === 'trace' && isWeb(prompt) ? { cost: 25 } : {}),
+      (pass, prompt) => (pass === 'trace' && isWeb(prompt) ? { cost: 29.8 } : {}),
     )
     const panel = panelOf(result)
     assert.deepEqual(panel.big?.notReached, [])
@@ -241,6 +254,59 @@ describe('a second review of the same commit', () => {
     }
     const { calls } = await review(TWO, options)
     assert.ok(isWeb(calls[1]!.prompt))
+  })
+})
+
+describe('when Claude stops answering part way through', () => {
+  const THREE: Sized[] = [...TWO, ['zed/c.ts', 1600, WIDE], ['tests/fixtures/d.json', 3]]
+  const dead: Answer = { over: { exit: { code: 1, signal: null } } }
+  const stops = (pass: string, prompt: string): Answer =>
+    pass !== 'across' && pass !== 'diagnosis' && isWeb(prompt) ? dead : {}
+
+  it('keeps what was read, runs the pass across and the checks, and never approves', async () => {
+    const { calls, result } = await review(THREE, BIG_OPTIONS, (pass, prompt) =>
+      pass === 'across' ? found : stops(pass, prompt),
+    )
+    const panel = panelOf(result)
+    // One group of four, three failed passes, and no part or glance started after them.
+    assert.deepEqual(passes(calls).slice(0, 8), [
+      'diagnosis',
+      'trace',
+      'correctness',
+      'intent',
+      'security',
+      'trace',
+      'correctness',
+      'intent',
+    ])
+    assert.deepEqual(passes(calls).slice(8, 10), ['across', 'cross'])
+    assert.equal(panel.big?.hold, 'big_stopped')
+    assert.deepEqual(panel.big?.notReached, ['web/b.ts', 'zed/c.ts'])
+    assert.equal(panel.big?.outOfMoney, false)
+    assert.match(panel.big!.lines.join(' '), /Claude stopped answering part way/)
+    assert.ok(result.ok)
+    const t = build({
+      publish: 'post',
+      approve: true,
+      outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
+    })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.match(body, /Claude stopped answering part way/)
+    assert.match(body, /Not reached \(2\): `web\/b\.ts`, `zed\/c\.ts`\./)
+  })
+
+  it('still ends the review for a usage limit', async () => {
+    const limit: Answer = {
+      over: { exit: { code: 1, signal: null } },
+      subtype: 'error_during_execution',
+      text: 'Claude AI usage limit reached|1900000000',
+    }
+    const { result } = await review(THREE, BIG_OPTIONS, (pass, prompt) =>
+      pass !== 'diagnosis' && isWeb(prompt) ? limit : {},
+    )
+    assert.ok(!result.ok)
+    assert.equal(result.failure.kind, 'usage-limit')
   })
 })
 

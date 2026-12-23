@@ -2984,6 +2984,35 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
     assert.equal(undone.dismissed, undefined)
   })
 
+  const unreached = (head: string): NewReviewRecord => ({
+    ...record(),
+    headSha: head,
+    coverage: {
+      ...record().coverage,
+      big: {
+        groups: 1,
+        notReached: ['web/b.ts'],
+        notReachedCount: 1,
+        skimmed: [],
+        skimmedCount: 0,
+      },
+    },
+  })
+
+  it('hands a second review of the same commit what the first did not reach', async () => {
+    enqueue(1)
+    store.saveReviewRecord(unreached(sha(0xa1)))
+    assert.deepEqual((await optionsOfReview()).big?.first, ['web/b.ts'])
+  })
+
+  it('hands on nothing that was not reached of another commit', async () => {
+    enqueue(1)
+    store.saveReviewRecord(unreached(sha(0xa9)))
+    const { big } = await optionsOfReview()
+    assert.ok(big)
+    assert.equal(big.first, undefined)
+  })
+
   it('a dismissal on another pull request is not applied to this one', async () => {
     enqueue(1)
     store.saveReviewRecord(record())

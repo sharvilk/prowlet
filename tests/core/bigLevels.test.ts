@@ -16,6 +16,9 @@ describe('what may be skimmed', () => {
       'spec/a.txt',
       'fixture/a.xml',
       'fixtures/a.html',
+      'src/__fixtures__/a.json',
+      'test-data/a.csv',
+      'tests/fixtures/run.jsonl',
       'testdata/a.har',
       'src/__snapshots__/a.snap',
       'cassettes/a.json',
@@ -59,7 +62,11 @@ describe('what may be skimmed', () => {
       'tests/tsconfig.base.json',
       'node_modules/a/package.json',
       'src/test/resources/application.yml',
-      'tests/fixtures/run.jsonl',
+      'mocks/a.json',
+      'tests/fixtures/a.tsv',
+      'tests/fixtures/a.log',
+      'config/__fixtures__/a.json',
+      'deploy/test-data/a.jsonl',
     ]) {
       assert.notEqual(levelOf(path), 'skimmed', path)
     }

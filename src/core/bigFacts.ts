@@ -53,12 +53,14 @@ const DATA_FOLDERS = new Set([
   'spec',
   'fixture',
   'fixtures',
+  '__fixtures__',
   'testdata',
+  'test-data',
   '__snapshots__',
   'cassettes',
   'recordings',
 ])
-const DATA_FILE = /\.(json|ndjson|csv|txt|snap|har|xml|html)$/
+const DATA_FILE = /\.(json|jsonl|ndjson|csv|txt|snap|har|xml|html)$/
 /** Recordings git calls binary. */
 const BINARY_RECORDING = /\.(har|snap|pcap|pcapng)$/
 /** Folders whose content runs, configures or is served, whatever it looks like. */

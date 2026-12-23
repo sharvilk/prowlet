@@ -18,7 +18,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   is bounded by money, not size: `big_review_budget_usd` (30, 0 for none), shared over the parts with at least $2 and
   at most `review_budget_usd` each. The review says how it was read, names what it did not reach, approves only when
   everything was read, and waits while ordinary reviews are queued (at most 6 hours, not at all when you ask for it).
-  A second review of the same commit starts with what the first did not reach.
+  A second review of the same commit starts with what the first did not reach. If Claude
+  stops answering part way, what was read by then is posted and never approved.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

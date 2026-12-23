@@ -10,9 +10,11 @@
 // Money: the whole review has `big_review_budget_usd` and a quarter of it is kept for the pass across and the
 // checks. Each part has its own cap: what is left for the parts divided by the parts still to run, at least $2
 // and at most `review_budget_usd`; what a part leaves rolls to the next. A pass that hits its share ends that
-// pass only. A part ends when its money is gone, and no part after the first starts with less than $2 left.
-// Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), three failed
-// passes in a row that are not about money, and a run in which no finder of any part finished.
+// pass only. A part ends when its money is gone, and no part after the first starts with less than $2 left. The
+// glance needs only $0.30, taken from what is kept aside when the parts used up theirs.
+// Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
+// which no finder of any part finished. Three failed passes in a row that are not about money also end it while
+// nothing has been read; after that, no more parts start, and what was read is posted and never approved.
 
 import { bigFacts, isBig } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
@@ -62,7 +64,9 @@ export type BigOptions = BigBar & {
 export const BIG_RESERVE_SHARE = 0.25
 /** A part's least share, and the least money left for one more part to start. */
 export const GROUP_LEAST_USD = 2
-/** This many failed passes in a row, none about money, end the review: the machine or the sign-in is at fault. */
+/** The least the glance over the skimmed files is started with, from what is kept aside if need be. */
+export const GLANCE_LEAST_USD = 0.3
+/** This many failed passes in a row, none about money: the machine or the sign-in is at fault. */
 const FAILURES_IN_A_ROW = 3
 /** A part whose money is within this of spent has none left for another pass. */
 const SPENT_USD = 0.005
@@ -182,6 +186,8 @@ export type BigDone = {
   groupsRan: number
   /** Some pass of a part did not finish. */
   unfinished: boolean
+  /** Claude stopped answering after something was read, so no more parts were started. */
+  stopped: boolean
   skimmedSeen: boolean
   acrossDone: boolean
   traceOff: boolean
@@ -248,6 +254,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let unfinished = false
   let finished = 0
   let inARow = 0
+  let stopped = false
   let last = null as { failure: EngineFailure; stage: PassName } | null
 
   const tally = (lens: LensName): Tally => {
@@ -284,7 +291,10 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       last = { failure: ran.failure, stage: pass }
       missed()
       inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
-      if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') return { stop: last }
+      if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') {
+        if (finished === 0) return { stop: last }
+        stopped = true
+      }
       return false
     }
     inARow = 0
@@ -312,7 +322,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
 
   /** Opens what the part's passes left unread of its files, as the ordinary review's top-up does. */
   async function topUp(files: readonly BigFile[], diff: string): Promise<BigStop | null> {
-    if (!ctx.topUp || partSpent()) return null
+    if (!ctx.topUp || stopped || partSpent()) return null
     const own = new Set(files.map((f) => comparablePath(f.path)))
     const targets: TopUpTarget[] = ctx
       .coverage()
@@ -331,6 +341,21 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       { timeoutMs: ctx.timeouts.topupMs },
     )
     return typeof ran === 'object' ? ran : null
+  }
+
+  /** The glance: what is left for the parts, or its least from what is kept aside. It costs little. */
+  function startGlance(first: boolean): boolean {
+    const spent = ctx.spentUsd()
+    let share: number | null = null
+    if (big.totalUsd !== null) {
+      const forParts = big.totalUsd * (1 - BIG_RESERVE_SHARE) - spent
+      if (forParts >= GLANCE_LEAST_USD) share = forParts
+      else if (first || big.totalUsd - spent >= GLANCE_LEAST_USD) share = GLANCE_LEAST_USD
+      else return false
+    }
+    const caps = [big.groupUsd, share].filter((cap): cap is number => cap !== null)
+    big.scope = caps.length === 0 ? null : { totalUsd: Math.min(...caps), startSpent: spent }
+    return true
   }
 
   /** Sets the money of the next part, of `left` still to run, and says whether there is enough to start it. */
@@ -386,7 +411,15 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const hide = (): void => {
       if (part.kind !== 'skimmed') for (const file of part.files) unshown.add(file.path)
     }
-    if (!startPart(parts.length - index, started === 0)) {
+    if (stopped) {
+      hide()
+      continue
+    }
+    const ready =
+      part.kind === 'skimmed'
+        ? startGlance(started === 0)
+        : startPart(parts.length - index, started === 0)
+    if (!ready) {
       outOfMoney = true
       hide()
       continue
@@ -399,7 +432,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
     let read = 0
     for (const [at, pass] of part.passes.entries()) {
-      if (at > 0 && partSpent()) {
+      if (stopped || (at > 0 && partSpent())) {
         unfinished = true
         break
       }
@@ -499,6 +532,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     outOfMoney,
     groupsRan,
     unfinished,
+    stopped,
     skimmedSeen,
     acrossDone,
     traceOff: !ctx.trace,
@@ -557,6 +591,9 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
   ].filter((part) => part !== '')
   const lines = [
     `A large pull request, reviewed in parts: ${said.join(', ')}.`,
+    ...(done.stopped
+      ? ['Claude stopped answering part way through, so no more of it was reviewed.']
+      : []),
     ...(done.linesNotShown.length > 0
       ? ['Some changed lines of it were not shown to any pass.']
       : []),
@@ -567,6 +604,7 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
   ]
   const nothingClose = files.size === 0
   const holds: [boolean, BigHold][] = [
+    [done.stopped, 'big_stopped'],
     [done.notReached.length > 0, 'big_not_reached'],
     [done.linesNotShown.length > 0, 'big_lines'],
     [unopened > 0, 'big_unopened'],

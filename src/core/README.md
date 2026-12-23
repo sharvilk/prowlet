@@ -1187,9 +1187,10 @@ list but a lockfile, an executable and a link are `full`. A test or document is 
 
 **Money.** The diagnosis takes at most $2 (5%). `BIG_RESERVE_SHARE` (a quarter) is kept for the pass across and the
 checks. Before each part its cap is `min(review_budget_usd, max($2, left for parts / parts still to run))`, never more
-than what is left; after the first part, none starts with less than $2. Inside a part the passes share its cap by
-weight (`budget.ts`); a pass that hits its share ends alone, the part ends when its cap is spent, and a pass with no
-reported cost is charged its share. Coverage leaves the skimmed files out, so they are not "unread".
+than what is left; after the first part, none starts with less than $2. The glance is the exception: it takes what is
+left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`) while the whole review still has that. Inside a
+part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends when its cap
+is spent, and a pass with no reported cost is charged its share. Coverage leaves the skimmed files out, so they are not "unread".
 
 **The result** carries `big = { lines, hold, partial, outOfMoney, groups, notReached, skimmed }`. `lines` and the
 counts in them come from what was opened. `hold` is the first reason it may not be approved, each with its own owner
@@ -1197,6 +1198,7 @@ sentence in `approvalGates.ts`:
 
 | `hold` | When |
 | --- | --- |
+| `big_stopped` | Claude stopped answering after something was read, so no more parts were started |
 | `big_not_reached` | a file no pass was shown (money, or a part that never finished) |
 | `big_lines` | a changed line in no finished pass (a failed piece of a long file, or one line longer than a pass) |
 | `big_unopened` | a file no Read covered |
@@ -1216,7 +1218,8 @@ counts) for `prowlet findings` and the window; older versions ignore it. A secon
 | --- | --- |
 | The diagnosis fails or answers nonsense | grouped by folder |
 | A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
-| Three failed passes in a row, none about money | a failed review, tried again |
+| Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
+| The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
 | No part finished (also when only money stopped each pass) | a failed review, tried again, never final after one attempt |
 | Cross-examination or verifier fails | findings stay unverified; not approved |
 | A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |

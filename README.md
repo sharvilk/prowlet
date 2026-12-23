@@ -241,7 +241,7 @@ size off, and both at 0 turn this off.
 
 | Skimmed | |
 | --- | --- |
-| Recorded data | `.json`, `.ndjson`, `.csv`, `.txt`, `.snap`, `.har`, `.xml`, `.html` files, and `.har`, `.snap`, `.pcap`, `.pcapng` files git calls binary, inside a folder named `test`, `tests`, `__tests__`, `spec`, `fixture`, `fixtures`, `testdata`, `__snapshots__`, `cassettes` or `recordings` |
+| Recorded data | `.json`, `.jsonl`, `.ndjson`, `.csv`, `.txt`, `.snap`, `.har`, `.xml`, `.html` files, and `.har`, `.snap`, `.pcap`, `.pcapng` files git calls binary, inside a folder named `test`, `tests`, `__tests__`, `spec`, `fixture`, `fixtures`, `__fixtures__`, `testdata`, `test-data`, `__snapshots__`, `cassettes` or `recordings` |
 | Lockfiles and installed packages | a lockfile; anything under `node_modules` |
 
 Never skimmed, whatever folder it is in: anything under `db/`, `config/`, `deploy/`, `public/`, `static/`, `infra*/`,
@@ -259,9 +259,10 @@ cut into pieces over several groups, so its removed lines are read too. Small gr
 **Money, not size.** `[review] big_review_budget_usd` (30; 0 for none) bounds the whole review, and a quarter of it is
 kept for the pass across and the checks. What is left is shared over the parts still to run: each gets at least $2 and
 at most `[schedule] review_budget_usd`, and what a part does not spend rolls on. A pass that spends its share ends only
-itself; a part ends when its money is gone; no part after the first starts with less than $2 left. The posted review
-then says that the money set by `big_review_budget_usd` ran out and names the files not reached (the first 20, then a
-count). Asking for a review of the same commit again (`prowlet review`) starts with those files.
+itself; a part ends when its money is gone; no part after the first starts with less than $2 left. The one glance at the
+skimmed files needs only $0.30, taken from what is kept aside when the parts used up theirs. The posted review then says
+that the money set by `big_review_budget_usd` ran out and names the files not reached (the first 20, then a count).
+Asking for a review of the same commit again (`prowlet review`) starts with those files.
 
 ```text
  $30 ─┬─ $7.50 kept: the pass across, cross-examination, verifier, tie-break
@@ -270,12 +271,15 @@ count). Asking for a review of the same commit again (`prowlet review`) starts w
 ```
 
 **When passes fail.** A part that fails leaves the others standing. Three failed passes in a row that are not about
-money (a sign-out, no network, the Mac asleep), or no part finishing at all, fail the review, which is tried again;
-nothing is posted.
+money (a sign-out, no network, the Mac asleep) mean Claude stopped answering. If nothing was read by then, or if no part
+finishes at all, the review fails and is tried again, with nothing posted. If something was read, no more parts are
+started: the pass across and the checks still run, and what was read is posted, saying that Claude stopped answering
+part way and naming the files not reached. It is never approved. A usage limit, a stop and a new commit end the review
+as they end any other.
 
 **Approval.** Only when every file that is not skimmed was opened, every changed line was in some prompt, every pass of
 every part, the trace, the pass across and the checks finished, and every ordinary approval rule holds. Otherwise it is
-a Comment, and PRowlet tells you the first of these that was missing: files not reached, lines not shown, files not
+a Comment, and PRowlet tells you the first of these that applies: Claude stopped answering part way, files not reached, lines not shown, files not
 opened, a part that did not finish, the trace turned off (`trace = false`), the pass across, the checks, the recorded
 data not looked at, or nothing but skimmed files to read. A review that did not read everything never says it found
 nothing blocking in the pull request, only in what it read.
