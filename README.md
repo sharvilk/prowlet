@@ -589,6 +589,11 @@ new commits can be reviewed again, so a busy repository costs more. There is no 
 `config.toml`, under `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and
 `max_reviews_per_day` caps the reviews in a day. `prowlet pause` stops starting reviews at any time.
 
+Most of a review's cost is putting its prompts in Claude's cache. PRowlet asks for the 5-minute cache, the cheaper of the
+two, because a pass reads its prompt again within seconds; on a subscription Claude Code would otherwise use the 1-hour
+one. The dollars `prowlet usage` shows are API prices, so they fall with this; your plan may count cached tokens against
+its limits in its own way.
+
 ## Limits, timeouts and tries
 
 PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off

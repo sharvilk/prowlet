@@ -378,6 +378,23 @@ With no budget set (the default), no pass gets `--max-budget-usd`; each pass sti
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
 run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
+
+Every pass asks Claude Code for the 5-minute prompt cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, set in `engineEnv.ts` on top
+of the allow-list). On a subscription Claude Code would ask for the 1-hour cache, and writing to that costs 2 times the
+input price against 1.25 times. Most of a review's cost is writing its prompts to the cache:
+
+```
+one pass    turn 1            turn 2            turn 3 ...
+            write the prompt  read it back      read it back        seconds between turns, minutes in all
+1-hour      2.00 x input      the same price    the same price      55 minutes of the hour are never used
+5-minute    1.25 x input      the same price    the same price
+```
+
+It changes no prompt, no model and no answer. Each read starts the five minutes again, so only a single turn longer than
+that would write its prompt a second time. The owner's own `promptCacheTtl` setting does not apply to a pass, and a
+`CLAUDE_CODE_PROMPT_CACHE_TTL` in the shell the service starts from never reaches it. With an API key, or past the plan's
+included usage, Claude Code already uses five minutes, so nothing changes there.
+
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
