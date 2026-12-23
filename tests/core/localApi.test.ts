@@ -1856,6 +1856,102 @@ describe('the list cache', () => {
   })
 })
 
+describe('the People and Bots lists', () => {
+  const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
+  const written = (n: number, author: string): void => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 5 * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      // the head the default notification names, so the draft still waits
+      { ...job(n), headSha: 'a'.repeat(40), author },
+    )
+  }
+  const bot = (n: number, checkedAt: number, seenUpdatedAt: string | null): void => {
+    store.saveCheck({
+      repo: 'acme/api',
+      number: n,
+      seenUpdatedAt,
+      verdict: 'skipped',
+      reason: 'bot_author',
+      baseline: false,
+      checkedAt,
+      fingerprint: null,
+      detail: null,
+    })
+  }
+
+  it('groups what needs you by author: most waiting first, then the oldest first', async () => {
+    const r = rig()
+    const waiting = [
+      [601, 'kai', 5 * HOUR],
+      [602, 'sam', 2 * HOUR],
+      [603, 'sam', 3 * HOUR],
+      [604, 'lee', 4 * HOUR],
+    ] as const
+    for (const [n, author, age] of waiting) {
+      written(n, author)
+      sent({ number: n }, T0 - age)
+    }
+    sent({ number: 605 })
+    const reply = await get(r, '/api/lists/people')
+    assert.equal(reply.status, 200)
+    const doc = JSON.parse(reply.body) as {
+      total: number
+      truncated: boolean
+      authors: { author: string | null; count: number; rows: { number: number }[] }[]
+    }
+    assert.equal(doc.total, 5)
+    assert.equal(doc.truncated, false)
+    assert.deepEqual(
+      doc.authors.map((a) => [a.author, a.count, a.rows.map((x) => x.number)]),
+      [
+        ['sam', 2, [603, 602]],
+        ['kai', 1, [601]],
+        ['lee', 1, [604]],
+        [null, 1, [605]],
+      ],
+    )
+    assert.equal((await get(r, '/api/lists/people/sam')).status, 404)
+  })
+
+  it('lists the pull requests from bots that asked for your review, newest first', async () => {
+    const r = rig()
+    bot(701, T0 - 3 * HOUR, '2026-12-01T00:00:00Z')
+    bot(702, T0 - HOUR, '2026-12-01T00:00:00Z')
+    // read only because something happened on it: the review was never asked
+    bot(703, T0, null)
+    const reply = await get(r, '/api/lists/bots')
+    assert.equal(reply.status, 200)
+    const doc = JSON.parse(reply.body) as {
+      total: number
+      truncated: boolean
+      rows: { repo: string; number: number; why: string; at: string }[]
+    }
+    assert.equal(doc.total, 2)
+    assert.equal(doc.truncated, false)
+    assert.deepEqual(
+      doc.rows.map((x) => x.number),
+      [702, 701],
+    )
+    assert.equal(doc.rows[0]?.why, 'a bot opened it')
+    assert.equal(doc.rows[0]?.at, new Date(T0 - HOUR).toISOString())
+    assert.equal((await get(r, '/api/lists/bots/x')).status, 404)
+    assert.equal(
+      (await r.handle(request({ target: '/api/lists/bots', cookie: undefined }))).status,
+      403,
+    )
+  })
+})
+
 describe('one number, one meaning: both sides of each pair come from one seeded store', () => {
   const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
   type Home = {

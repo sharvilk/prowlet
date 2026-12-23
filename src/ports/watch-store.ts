@@ -75,6 +75,7 @@ import type {
   QueuedJob,
   RepoKey,
   Source,
+  SkipReason,
   StoredCheck,
   StoredEvent,
   StoredPassUsage,
@@ -1629,6 +1630,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     getCheck(repo, number) {
       const row = get('SELECT * FROM pr_checks WHERE repo = ? AND number = ?', repo, number)
       return row === undefined ? undefined : toCheck(row)
+    },
+
+    listSkippedRequests(reason: SkipReason, limit: number) {
+      const where = `FROM pr_checks WHERE verdict = 'skipped' AND reason = ?
+         AND (seen_updated_at IS NOT NULL OR request_at IS NOT NULL)`
+      return {
+        total: (get(`SELECT COUNT(*) AS n ${where}`, reason)?.['n'] as number | undefined) ?? 0,
+        rows: all(
+          `SELECT repo, number, checked_at ${where} ORDER BY checked_at DESC, repo, number DESC LIMIT ?`,
+          reason,
+          Math.max(0, Math.floor(limit)),
+        ).map((r) => ({
+          repo: r['repo'] as string,
+          number: r['number'] as number,
+          checkedAt: r['checked_at'] as number,
+        })),
+      }
     },
 
     saveCheck(check: StoredCheck, job?: NewJob, alsoUnder?: string): SaveResult {

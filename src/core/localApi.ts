@@ -71,6 +71,9 @@ import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { WatchState } from './watch-types.js'
 import {
+  BOT_ROWS,
+  botsDocument,
+  peopleDocument,
   backlogDocument,
   FINISHED_LISTS,
   FINISHED_ROWS,
@@ -359,6 +362,7 @@ export type ApiStore = Pick<
   | 'getLatestRepoMemory'
   | 'knowsRepo'
   | 'listKnownRepos'
+  | 'listSkippedRequests'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
@@ -453,7 +457,7 @@ const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
 const PAUSE_PATH = '/api/pause'
 const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
-  /^\/api\/lists\/(needs-you|changes|requested|approved|no-findings|failed|backlog)(?:\/([a-z_]{1,20}))?$/
+  /^\/api\/lists\/(needs-you|changes|requested|approved|no-findings|failed|backlog|people|bots)(?:\/([a-z_]{1,20}))?$/
 const MEMORY_PATH = /^\/api\/memory(?:\/([^/]+)\/([^/]+))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
 const FINDING_PATHS: ReadonlySet<string> = new Set([
@@ -863,6 +867,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (name === 'backlog') {
       if (group !== undefined) return answer(404, NOT_FOUND)
       return json(backlogDocument(store.listJobs(['backlog']), now))
+    }
+    if (name === 'people') {
+      if (group !== undefined) return answer(404, NOT_FOUND)
+      const { view } = await inbox(store, zone, now, config)
+      return json(peopleDocument(view.needsYou, view.truncated, listDeps, now))
+    }
+    if (name === 'bots') {
+      if (group !== undefined) return answer(404, NOT_FOUND)
+      return json(botsDocument(store.listSkippedRequests('bot_author', BOT_ROWS), now))
     }
     if (group !== undefined || !isFinishedName(name)) return answer(404, NOT_FOUND)
     const since = now - HOME_WINDOW_MS

@@ -1236,8 +1236,8 @@ from another host), and shows what the terminal's `prowlet inbox`, `prowlet tui`
 holds the PRowlet owl, a Home tab and one closable tab for each pull request you open (up to 8), a search button that is
 the place the command palette will go (⌘K), and Pause or Resume. A sidebar on the left holds the screens (Home,
 Activity, Usage, Settings) and counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call), what
-PRowlet **finished** in the last 24 hours (Approved, Commented, No findings, Failed) and the repositories, every count
-read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
+PRowlet **finished** in the last 24 hours (Approved, Commented, No findings, Failed), **People** and **Bots** under "By
+author", and the repositories, every count read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
 by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl blinks when idle, scans while
 a review runs, pulses when something needs you, closes its eyes when paused and is still for a problem; with "reduce
 motion" set in the system nothing moves, and the state is always in words too. The top bar, the sidebar and the status
@@ -1257,6 +1257,9 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   nothing usable says anything the cell has a dash, which is most Commented rows unless `[rereview] on_new_commits` is
   on. Approved also has four tiles over its pull requests, each counted once by its newest row: Standing (with how old
   the oldest read behind it is), Merged, Withdrawn and Kept from approval.
+- **People** and **Bots**: People is what needs you, grouped by who wrote it, the author with the most waiting first.
+  Bots is the pull requests from bots that asked for your review: PRowlet does not review them, so review them on GitHub.
+  It goes by what PRowlet last read, so one may have been merged or closed since.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
