@@ -431,9 +431,11 @@ same file, the two are posted as one and count once towards the minors an approv
 with any security weight either had. A new finding takes in one earlier finding at most; any other keeps its own entry.
 With `fold_duplicates = false`, linked findings are listed and counted apart.
 
-A file counts as opened only when the pass read it; finding text in it by search does not count. When the pass answers
-"fixed" for a file it did not open, it is asked once more, for those findings alone, within the same budget. If that
-second try fails or still opens nothing, the finding stays. The review's record and its line in `prowlet log` say how
+A file counts as opened only when the pass read it; finding text in it by search does not count. A "fixed" also has to
+cite a file the pass opened: by its full path, or by the end of its path or its name alone when only one file among
+those the change touches and the pass opened fits. When either is missing, the pass is asked once more, for those
+findings alone, within the same budget. If that second try fails or falls short again, the finding stays. An answer for
+a finding that was not asked about is ignored, and a finding given two different answers stays. The review's record and its line in `prowlet log` say how
 many "fixed" answers there were, how many stood, and why the others were thrown away (counts only).
 
 ```text
