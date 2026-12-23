@@ -259,15 +259,15 @@ describe('the page from a stored review', () => {
     assert.equal(headings.includes('Why it needs you'), true)
   })
 
-  it('leaves the Ask tab as it was: one line, no Detail', () => {
+  it('draws the conversation on the Ask tab, and no Detail', () => {
     const text = allText(view({}, 'ask'))
-    assert.ok(text.includes('Asking about this pull request comes in the next version.'))
+    assert.ok(text.includes('Uses your Claude seat'))
     assert.equal(text.includes('The draft review'), false)
   })
 
-  it('shows "next version" on the Ask tab label and nothing the document does not carry', () => {
+  it('labels the tabs plainly and draws nothing the document does not carry', () => {
     const tabs = nodesOf(view(), (n) => n.attrs['role'] === 'tab').map(textOf)
-    assert.deepEqual(tabs, ['Detail', 'Asknext version'])
+    assert.deepEqual(tabs, ['Detail', 'Ask'])
     const text = allText(
       view({ author: null, detail: detail({ costUsd: null, outputTokens: null, attempt: null }) }),
     )

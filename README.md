@@ -1271,8 +1271,18 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   **Findings holding the approval** lists, below the review, each finding of the newest review that stops PRowlet
   approving, with **Dismiss finding** (a dialog asks why, and names any findings with the same title in the same file that
   the dismissal would also reach, which you must tick) and, once dismissed, the reason and **Undo dismissal**.
-  **Ask** says that asking about a pull request comes in the next version. The tabs are a
+  **Ask** is the chat about this pull request (below). The tabs are a
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
+- **A pull request's Ask tab**: your earlier questions, oldest first under a line for each day, each with its answer, its
+  sources, its cost and time, and **Show earlier questions** for the page before. The input at the bottom takes Enter to send
+  and Shift+Enter for a new line. While a question is pending it shows the stage and a counter, and **Cancel**; you can
+  type the next question but not send it. A failed or cancelled question says why in the same sentence `prowlet ask`
+  prints, with **Ask again**, which puts it back in the input. One quiet line says that asking uses your Claude seat and
+  what the last answer cost. A source that is a finding goes to it on **Detail**; a file and line opens at the reviewed
+  commit on GitHub, and a comment opens there. A pull request with no review has no input: it says a review must exist
+  first, with **Review again**. The tab also says when the pull request is closed, or has commits newer than the review the
+  answers are about. A question you typed and did not send stays for that pull request until you send it or close the
+  window (a reload of the page loses it).
 - **Activity**: everything PRowlet did, newest first, with filter chips by kind (reviews, posts, approvals, holds, failures,
   notices) and by repository; holds and failures are marked.
 - **Usage**: what reviews used of your Claude (dollars at API prices, not a bill): today, 7 days and 30 days, a bar chart
@@ -1283,7 +1293,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   Undo dismissal) for a finding that has keyboard focus. Each action asks the same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly ten things. Nine are the very command the terminal runs, with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
+**What the window can do** is exactly twelve things. Eleven are the very command the terminal runs (or, for a question, the half of it that stores it), with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
@@ -1294,9 +1304,11 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | **Remember this** | each finding that holds the approval and is not dismissed, beside Dismiss finding | `prowlet dismiss-finding --remember` | "The finding is dismissed and your reason is kept as note m-... for acme/api", or, when the dismissal worked and the note could not be kept (50 notes, a notes file that cannot be used), both facts and the command's reason. The dialog says what happens in plain words, starts with an empty reason, shows its 300-character limit, and for a security finding says before the click that a note can never set a security finding aside |
 | **Keep this note** | a repository's Memory page, under a field that shows its 500-character limit | `prowlet remember <owner/repo> "<fact>"` | "Kept note m-.... The next review of a pull request in acme/api is told it.", or the command's own sentence whole (a line break, a hidden or look-alike character, 50 notes already, a repository not on the allow-list); what you typed stays in the field |
 | **Remove note** | on the note's row on the Memory page, after a confirmation that shows the note | `prowlet memory remove <id>` | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." |
+| **Send** | the input of a pull request's Ask tab | `prowlet ask` | the question and, when it is answered, the answer; a refusal (one already pending, not on the allow-list, no review, your daily limit) is one sentence under the input, and the question stays there |
+| **Cancel** | beside a pending question | Ctrl-C on `prowlet ask` | the question shows "Cancelled." |
 | **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none (the window only) | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
 
-**Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
+**Copy link** and the two tabs themselves are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
 address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
 read-only box, already selected, to copy by hand, and says so. **Open in GitHub** is a plain link.
 
@@ -1466,7 +1478,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   dismissals the newest review no longer shows.
   Two more writes, `POST /api/ask/<owner>/<repo>/<number>` with `{ "question": "..." }` and its `/cancel` with `{}`,
   store a question for the service to answer, as `prowlet ask` does, and cancel it; a `GET` on the first address lists
-  the questions and answers. The window has no screen for them yet.
+  the questions and answers. The window's Ask tab uses these three.
   The two findings paths and the note-keeping path take a body of up to 8 KiB (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters, which JSON writes as six bytes each, can exceed it and gets `413`); a question up to 16 KiB; every
   other POST is limited to 1 KiB, and a larger body is `413`. `GET /api/lists/changes` and `/api/lists/approved` gain `since` on each row (what happened since PRowlet spoke, with the time of the read it rests on),
   and Approved gains `tiles`.

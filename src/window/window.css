@@ -2243,11 +2243,6 @@ main > .pull-screen {
   color: var(--text-2);
   font-size: 13px;
 }
-.ptab .soon {
-  margin-left: var(--space-8);
-  font-size: 11px;
-  color: var(--text-3);
-}
 .pull-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
@@ -3471,6 +3466,138 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   display: block;
   color: var(--mut);
   font-size: 12px;
+}
+
+/* The pull request's Ask tab: the transcript scrolls, so the header, the tabs and the input stay in view. */
+main:has(.ask) {
+  display: flex;
+  flex-direction: column;
+}
+main:has(.ask) > .pull-screen,
+.pull-screen:has(.ask) > #tabpanel,
+.ask {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+main:has(.ask) .ptabs {
+  position: static;
+  flex: none;
+}
+.ask > * {
+  flex: none;
+}
+.ask > .ask-log {
+  flex: 1 0 140px;
+  height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.ask-notice {
+  margin: 0 0 var(--space-6);
+  color: var(--amber);
+  font-size: 12.5px;
+}
+.ask-day {
+  margin: var(--space-10) 0;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+  border-bottom: 1px solid var(--line-row);
+}
+.ask-turn {
+  margin: 0 0 var(--space-16);
+}
+.ask-turn p {
+  margin: 0 0 var(--space-6);
+}
+.ask-q,
+.ask-a,
+.ask-end {
+  white-space: pre-wrap;
+}
+.ask-q {
+  padding: var(--space-6) var(--space-10);
+  border-left: 2px solid var(--accent);
+  background: var(--panel-active);
+  color: var(--text-strong);
+}
+.ask-door,
+.ask-meta,
+.ask-note,
+.ask-cost {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ask-stage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  color: var(--text-2);
+}
+.ask-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ask-sources > a,
+.ask-sources > .ask-src {
+  font: 12px var(--font-mono);
+}
+.ask-sources .btn {
+  white-space: normal;
+  text-align: left;
+}
+.ask-earlier {
+  text-align: center;
+  margin-bottom: var(--space-10);
+}
+.ask-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+}
+.ask-starters > p {
+  width: 100%;
+}
+.ask-box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-6);
+  margin-top: var(--space-10);
+}
+.ask-box textarea {
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  max-height: 120px;
+  resize: none;
+  padding: var(--space-6) var(--space-10);
+  font: 13px/1.45 var(--font-sans);
+  color: var(--text);
+  background: var(--control-bg);
+  border: 1px solid var(--line-control);
+  border-radius: var(--r);
+}
+.ask-box .btn {
+  padding: var(--space-6) var(--space-14);
+}
+.ask-box .btn[aria-disabled='true'] {
+  cursor: default;
+  color: var(--text-3);
+  background: var(--panel);
+}
+.ask-status > p {
+  margin: var(--space-6) 0 0;
+}
+.ask-problem {
+  color: var(--coral);
+  font-size: 12.5px;
 }
 
 @media (prefers-reduced-motion: reduce) {

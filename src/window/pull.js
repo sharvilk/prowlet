@@ -1,8 +1,8 @@
 // The pull request screen: why it needs you, the review PRowlet kept (its findings as cards, with the one button that
 // posts a draft), the pass-by-pass panel, and PRowlet's own records of the pull request. Pure functions from the
 // `/api/pull/...` document to nodes, like the other screens; every text from outside is only ever a text node.
+import { askPanel } from './ask.js'
 import {
-  ASK_SOON,
   TABS,
   TAB_WORDS,
   actionButton,
@@ -762,7 +762,6 @@ function tabRow(selected) {
           'data-key': `tab-${name}`,
         },
         TAB_WORDS[name],
-        name === 'ask' ? h('span', { class: 'soon' }, 'next version') : null,
       ),
     ),
   )
@@ -1145,7 +1144,7 @@ function stateTag(doc) {
  * The pull request screen from `/api/pull/<owner>/<name>/<number>`: the title and the buttons (Open in GitHub, Copy
  * link, Review again, Dismiss), the facts line, then the tab row, then the tab that is `tab`.
  */
-export function pullView(doc, now, tab = 'detail') {
+export function pullView(doc, now, tab = 'detail', ask = undefined) {
   const name = `${doc.repo} #${doc.number}`
   const title = doc.title || name
   const empty =
@@ -1178,12 +1177,12 @@ export function pullView(doc, now, tab = 'detail') {
     h(
       'div',
       { class: 'pull-screen' },
-      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine),
+      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine, ask),
     ),
   ]
 }
 
-function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine) {
+function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine, ask) {
   return compact([
     h(
       'p',
@@ -1217,9 +1216,7 @@ function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags,
     h(
       'div',
       { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
-      selected === 'ask'
-        ? panel('ask-h', 'Ask', null, h('p', { class: 'panel-text' }, ASK_SOON))
-        : detailPanels(doc, now, empty, waiting),
+      selected === 'ask' ? askPanel(doc, now, ask) : detailPanels(doc, now, empty, waiting),
     ),
   ])
 }

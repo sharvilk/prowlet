@@ -5787,7 +5787,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET`, `POST /api/ask/<owner>/<repo>/<number>`, `POST .../cancel` | a pull request's questions, a new one, and a cancel: see "Asking from the window" |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>`, `POST /api/post-draft/<owner>/<repo>/<number>` | the command's answer (below).  The same session, `Sec-Fetch-Site: same-origin`, JSON content type and `{}` body guards apply to all three, and a refusal of any of them is logged as one of the fixed refusal lines. The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
-| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/ask.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
 | any other path outside `/api` | `404 {"error":"not found"}` |
 | a read that throws | `500 {"error":"the service could not answer"}`, never the error |
 | a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
@@ -5960,7 +5960,7 @@ interrupt a synchronous read; it limits a handler that waits.
 ### The window page and how it gets a session
 
 The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`,
-`render.js`, `home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, the two mascot pictures
+`render.js`, `home.js`, `lists.js`, `pull.js`, `ask.js` and `screens.js`, `favicon.svg`, the two mascot pictures
 `mascot-watching.svg` and `mascot-problem.svg`, and the bundled fonts with their two licences under `fonts/`): plain
 HTML, CSS and
 JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`

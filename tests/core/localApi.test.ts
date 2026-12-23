@@ -986,6 +986,7 @@ describe('the page', () => {
       ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
       ['/lists.js', 'lists.js', 'text/javascript; charset=utf-8'],
       ['/pull.js', 'pull.js', 'text/javascript; charset=utf-8'],
+      ['/ask.js', 'ask.js', 'text/javascript; charset=utf-8'],
       ['/screens.js', 'screens.js', 'text/javascript; charset=utf-8'],
       ['/memory.js', 'memory.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],

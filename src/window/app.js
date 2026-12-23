@@ -7,8 +7,9 @@
 // nothing by itself: the only writes are the buttons (pause, resume, review again, dismiss, post the draft, dismiss a
 // finding with or without keeping its reason as a note, undo a dismissal, remove a note, and the Memory page's one
 // field that keeps a note), each behind a confirmation dialog that names what will happen (the field that keeps a note
-// is its own confirmation), each one request to the service's own endpoint, built from the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
-// clipboard and redraw the screen.
+// is its own confirmation), each one request to the service's own endpoint, built from the button's checked data. Copy link and the pull request's tabs write nothing: they only use the
+// clipboard and redraw the screen. The Ask tab (its own block below) also asks and cancels a question, without a
+// dialog: a question only writes a row in PRowlet's own database.
 //
 // Signing in: `prowlet open` starts the browser on a launcher file that posts the one-time code to /open, and the
 // service answers with the session cookie and a redirect to this page, so a window opened that way never sees the
@@ -108,6 +109,27 @@ import {
   toggleFold,
   visibleRows,
 } from './lists.js'
+import {
+  ASK_POLL_MS,
+  POLL_FAILED,
+  STARTERS,
+  announcements,
+  askAgainDraft,
+  askApiPath,
+  askPanel,
+  askRefusal,
+  askRefused,
+  askRequest,
+  askSent,
+  canSend,
+  cancelRefusal,
+  cancelRequest,
+  findingCardIndex,
+  mergeTurns,
+  newAskState,
+  pendingTurn,
+  readAskReply,
+} from './ask.js'
 
 const NEEDS_OPEN =
   'This window needs a new link. Run "prowlet open" in a terminal to open it again.'
@@ -121,7 +143,7 @@ const VIEWS = {
   memory: (doc, now, route) =>
     route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now, { noteDraft }),
   next: (_doc, _now, route) => comesNextView(route),
-  pull: (doc, now) => pullView(doc, now, tab),
+  pull: (doc, now) => pullView(doc, now, tab, askStates.get(askKey(doc.repo, doc.number))),
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
@@ -277,7 +299,9 @@ function show(nodes, { moveFocus }) {
   const inside = focused instanceof HTMLElement && screen.contains(focused)
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
+  const scrolled = askScroll()
   screen.replaceChildren(...nodes.map((node) => toDom(document, node)))
+  placeAskScroll(scrolled)
   markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
@@ -482,6 +506,7 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     drawStatus(now)
     if (!quiet) say(result.say)
     showBanner()
+    if (onAskTab() && askState().pollError === null) loadAsk()
   } catch (error) {
     if (!requests.isCurrent(id)) return
     if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
@@ -743,6 +768,10 @@ function selectTab(name) {
   const now = Date.now()
   show(VIEWS.pull(last.data, now), { moveFocus: false })
   shown = `${signatureOf(last.data, now)}|${tab}`
+  if (tab === 'ask') {
+    setAsk(currentAskKey(), (s) => ({ ...s, pollError: null }))
+    loadAsk()
+  }
   return true
 }
 
@@ -1021,6 +1050,8 @@ screen.addEventListener('keydown', (event) => {
 })
 screen.addEventListener('click', (event) => {
   const target = event.target instanceof HTMLElement ? event.target : null
+  const askControl = target?.closest('button[data-ask]')
+  if (askControl instanceof HTMLElement) return askPressed(askControl.dataset.ask)
   const tabButton = target?.closest('button[data-tab]')
   if (tabButton instanceof HTMLElement) return selectTab(parseTab(tabButton.dataset.tab))
   const listButton = target?.closest('button[data-list]')
@@ -1077,6 +1108,299 @@ function askFor(button) {
     )
   } else ask(action, button.dataset.key)
 }
+// ---------------------------------------------------------------------------------------------
+// The Ask tab: the requests, the 500 ms poll while a question is pending and the DOM. Decisions and words are in ask.js.
+// The screen's full redraw builds the tab from the remembered state; a poll only patches the tab's own parts, so the
+// input is never rebuilt while the owner types in it.
+
+// One conversation for each pull request opened, with the question typed and not sent; kept for the life of the page.
+const askStates = new Map()
+// Where the owner was in each transcript.
+const askPlaces = new Map()
+const askLoads = newRequestCounter()
+let askTimer
+
+function askKey(repo, number) {
+  return `${repo.toLowerCase()}#${number}`
+}
+
+function currentAskKey() {
+  const route = parseRoute(location.hash)
+  return route.name === 'pull' ? askKey(route.repo, route.number) : null
+}
+
+const askState = (key = currentAskKey()) => askStates.get(key) ?? newAskState()
+const setAsk = (key, change) => askStates.set(key, change(askState(key)))
+const onAskTab = () =>
+  signedIn && tab === 'ask' && last?.route.name === 'pull' && last.hash === location.hash
+
+/** The transcript on screen and where its reader is; null when there is none. */
+function askScroll() {
+  const log = screen.querySelector('.ask-log')
+  if (log === null) return null
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24
+  return { key: log.dataset.pull, atBottom, top: log.scrollTop }
+}
+
+/** After the transcript was drawn: the reader stays where they were, or at the newest when they were there. */
+function placeAskScroll(before) {
+  if (before !== null) askPlaces.set(before.key, before)
+  const log = screen.querySelector('.ask-log')
+  const key = currentAskKey()
+  if (log === null || key === null) return
+  log.dataset.pull = key
+  const place = askPlaces.get(key)
+  log.scrollTop = place === undefined || place.atBottom ? log.scrollHeight : place.top
+}
+
+/** Makes `have` like `want`, keeping the elements that are still right, so focus, selection and a press survive. */
+function morph(have, want) {
+  if (have.nodeType === window.Node.TEXT_NODE) {
+    if (have.data !== want.data) have.data = want.data
+    return
+  }
+  for (const { name } of [...have.attributes])
+    if (!want.hasAttribute(name) && name !== 'data-pull') have.removeAttribute(name)
+  for (const { name, value } of [...want.attributes])
+    if (have.getAttribute(name) !== value) have.setAttribute(name, value)
+  const wanted = [...want.childNodes]
+  wanted.forEach((next, i) => {
+    const key = next.dataset?.key
+    let old = have.childNodes[i]
+    if (key !== undefined && old?.dataset?.key !== key) {
+      const moved = [...have.childNodes].find((c) => c.dataset?.key === key)
+      if (moved !== undefined) old = have.insertBefore(moved, old ?? null)
+    }
+    if (old !== undefined && old.nodeName === next.nodeName && old.dataset?.key === key)
+      morph(old, next)
+    else have.insertBefore(next, old ?? null)
+  })
+  while (have.childNodes.length > wanted.length) have.lastChild.remove()
+}
+
+/** Draws what changed of the Ask tab. `fromBottom` keeps the reader's place when older questions went in above. */
+function paintAsk({ fromBottom = null } = {}) {
+  if (!onAskTab()) return
+  const now = Date.now()
+  const state = askState()
+  const panelNow = screen.querySelector('section.ask')
+  if (panelNow === null) return
+  const next = toDom(document, askPanel(last.data, now, state))
+  const input = panelNow.querySelector('#ask-input')
+  if ((input === null) !== (next.querySelector('#ask-input') === null)) {
+    show(VIEWS.pull(last.data, now), { moveFocus: false })
+    return
+  }
+  const focusedKey = panelNow.contains(document.activeElement)
+    ? document.activeElement.dataset.key
+    : undefined
+  const before = askScroll()
+  for (const part of ['.ask-notes', '.ask-log', '.ask-starters', '.ask-status']) {
+    const have = panelNow.querySelector(part)
+    const want = next.querySelector(part)
+    if (have !== null && want !== null) morph(have, want)
+  }
+  if (input !== null) {
+    if (input.value !== state.draft) input.value = state.draft
+    panelNow
+      .querySelector('[data-ask="send"]')
+      .setAttribute('aria-disabled', canSend(state) ? 'false' : 'true')
+  }
+  const log = panelNow.querySelector('.ask-log')
+  if (log !== null && before !== null) {
+    if (fromBottom !== null) log.scrollTop = log.scrollHeight - fromBottom
+    else if (before.atBottom) log.scrollTop = log.scrollHeight
+  }
+  // a control that went away (Cancel, when the answer came) gives its focus to the input
+  if (focusedKey !== undefined && !panelNow.contains(document.activeElement))
+    (input ?? log)?.focus()
+}
+
+/** Reads the conversation; an error stops the poll until Retry. */
+async function loadAsk() {
+  clearTimeout(askTimer)
+  if (!onAskTab()) return
+  const key = currentAskKey()
+  const { repo, number } = last.route
+  const id = askLoads.next()
+  let reply
+  try {
+    reply = readAskReply(await api(askApiPath(repo, number)))
+    if (reply === null) throw new Error('not a conversation')
+  } catch (error) {
+    if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
+    if (!askLoads.isCurrent(id)) return
+    setAsk(key, (s) => ({ ...s, pollError: POLL_FAILED }))
+    paintAsk()
+    return
+  }
+  if (!askLoads.isCurrent(id)) return
+  const state = askState(key)
+  const merged = mergeTurns(state, reply)
+  askStates.set(key, merged)
+  say(announcements(state, merged.turns).say)
+  paintAsk()
+  scheduleAsk()
+}
+
+/** The next read, only while a question is pending, the tab is on screen and the window is visible. */
+function scheduleAsk() {
+  clearTimeout(askTimer)
+  const state = askState()
+  if (!onAskTab() || document.visibilityState !== 'visible' || state.pollError !== null) return
+  if (state.running || pendingTurn(state) !== null) askTimer = setTimeout(loadAsk, ASK_POLL_MS)
+}
+
+async function loadEarlier() {
+  const key = currentAskKey()
+  const state = askState(key)
+  if (state.earlierBusy || state.before === null) return
+  const { repo, number } = last.route
+  setAsk(key, (s) => ({ ...s, earlierBusy: true, refusal: null }))
+  let reply = null
+  try {
+    reply = readAskReply(await api(askApiPath(repo, number, state.before)))
+  } catch (error) {
+    if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
+  }
+  if (reply === null) {
+    setAsk(key, (s) => ({ ...s, earlierBusy: false, refusal: POLL_FAILED }))
+    return paintAsk()
+  }
+  setAsk(key, (s) => mergeTurns(s, reply, { earlier: true }))
+  if (currentAskKey() !== key) return
+  const log = screen.querySelector('.ask-log')
+  paintAsk({ fromBottom: log === null ? null : log.scrollHeight - log.scrollTop })
+}
+
+async function sendAsk() {
+  if (!onAskTab()) return
+  const key = currentAskKey()
+  const state = askState(key)
+  // marked before the first wait, so two fast presses of Enter send once
+  if (!canSend(state)) return
+  const sent = state.draft
+  setAsk(key, (s) => ({ ...s, sending: true, refusal: null }))
+  paintAsk()
+  const request = askRequest(last.route.repo, last.route.number, sent)
+  let reply
+  try {
+    reply = await post(request.path, request.body)
+  } catch {
+    reply = { status: 0, body: null }
+  }
+  if (reply.status === 202) {
+    setAsk(key, (s) => askSent(s, sent, reply.body?.turn))
+    askPlaces.delete(key)
+  } else {
+    const refused = askRefusal(reply.status, reply.body)
+    if (refused.signedOut) return stop(NEEDS_OPEN)
+    setAsk(key, (s) => askRefused(s, refused.say))
+  }
+  if (currentAskKey() !== key) return
+  paintAsk()
+  if (reply.status === 202) {
+    const log = screen.querySelector('.ask-log')
+    if (log !== null) log.scrollTop = log.scrollHeight
+  }
+  // after a refusal too: a question asked from somewhere else then shows, with who asked it
+  await loadAsk()
+}
+
+async function cancelAsk(turn) {
+  const key = currentAskKey()
+  const request = cancelRequest(last.route.repo, last.route.number, turn)
+  let status = 0
+  try {
+    status = (await post(request.path, request.body)).status
+  } catch {
+    // no answer at all
+  }
+  const outcome = cancelRefusal(status)
+  if (outcome.signedOut) return stop(NEEDS_OPEN)
+  setAsk(key, (s) => ({ ...s, refusal: outcome.say }))
+  if (currentAskKey() !== key) return
+  paintAsk()
+  await loadAsk()
+}
+
+/** Puts words in the input, with the caret at their end; nothing is sent. */
+function fillAsk(change) {
+  setAsk(currentAskKey(), (s) => ({ ...s, draft: change(s.draft), refusal: null }))
+  paintAsk()
+  const input = screen.querySelector('#ask-input')
+  input?.focus()
+  input?.setSelectionRange(input.value.length, input.value.length)
+}
+
+/** Goes to what a source cites on the Detail tab: the finding's card, else the review. */
+function showSource(source) {
+  if (!selectTab('detail')) return
+  const cards = [...screen.querySelectorAll('article.finding')]
+  const at =
+    source.kind === 'finding'
+      ? findingCardIndex(
+          cards.map((card) => ({
+            id: card.dataset.findingCard ?? null,
+            title: card.querySelector('.finding-title')?.textContent,
+            where: card.querySelector('code.where')?.textContent,
+          })),
+          source,
+        )
+      : -1
+  const target =
+    cards[at] ?? screen.querySelector('.review-block') ?? screen.querySelector('#title')
+  if (target === null) return
+  for (
+    let fold = target.closest('details');
+    fold !== null;
+    fold = fold.parentElement.closest('details')
+  )
+    fold.open = true
+  target.setAttribute('tabindex', '-1')
+  target.scrollIntoView({ block: 'center' })
+  target.focus({ preventScroll: true })
+  if (source.kind === 'finding' && at < 0)
+    showNotice('That finding is not among the findings shown now.')
+}
+
+/** A control of the tab: `send`, `retry`, `earlier`, `starter:<n>`, `again:<turn>`, `cancel:<turn>` or `source:<turn>:<n>`. */
+function askPressed(pressed) {
+  if (!onAskTab()) return
+  const [verb, first, second] = pressed.split(':')
+  const turn = askState().turns.find((t) => t.id === Number(first))
+  if (verb === 'send') {
+    screen.querySelector('#ask-input')?.focus()
+    sendAsk()
+  } else if (verb === 'retry') {
+    setAsk(currentAskKey(), (s) => ({ ...s, pollError: null }))
+    paintAsk()
+    loadAsk()
+  } else if (verb === 'earlier') loadEarlier()
+  else if (verb === 'starter') fillAsk(() => STARTERS[Number(first)])
+  else if (verb === 'again' && turn !== undefined)
+    fillAsk((draft) => askAgainDraft(draft, turn.question))
+  else if (verb === 'cancel') cancelAsk(Number(first))
+  else if (verb === 'source') {
+    const source = turn?.sources?.[Number(second)]
+    if (source !== undefined) showSource(source)
+  }
+}
+
+screen.addEventListener('input', (event) => {
+  const field = event.target
+  if (!(field instanceof window.HTMLTextAreaElement) || field.id !== 'ask-input') return
+  setAsk(currentAskKey(), (s) => ({ ...s, draft: field.value }))
+  paintAsk()
+})
+// Enter sends; Shift+Enter makes a line; a key that only ends an input method's composition does neither.
+screen.addEventListener('keydown', (event) => {
+  if (event.target?.id !== 'ask-input' || event.key !== 'Enter' || event.isComposing) return
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+  event.preventDefault()
+  if (!event.repeat) sendAsk()
+})
+
 // What is typed in the Memory page's field is kept in `noteDraft`, so a redraw puts it back; the count under it follows.
 screen.addEventListener('input', (event) => {
   const field = event.target
@@ -1113,6 +1437,7 @@ document.addEventListener('visibilitychange', async () => {
     schedule()
   } else {
     clearTimeout(timer)
+    clearTimeout(askTimer)
   }
 })
 
