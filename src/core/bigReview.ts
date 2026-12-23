@@ -273,12 +273,16 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       how.noTools,
     )
     const lens = lensOf(pass)
+    // The pass across and the glance are told apart from a part: each has its own reason.
+    const missed = (): void => {
+      if (pass !== 'across' && pass !== 'skimmed') unfinished = true
+    }
     const entry = tally(lens)
     if (!ran.ok) {
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
       last = { failure: ran.failure, stage: pass }
-      unfinished = true
+      missed()
       inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
       if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') return { stop: last }
       return false
@@ -288,7 +292,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens })
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
-      unfinished = true
+      missed()
       return false
     }
     ctx.addSignals(answer.value.signals)
