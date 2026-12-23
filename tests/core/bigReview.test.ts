@@ -145,6 +145,17 @@ describe('a big pull request', () => {
     })
   }
 
+  it('is not approved when one pass of a group failed, though every file was read', async () => {
+    const { result } = await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) =>
+      pass === 'security' && /\+\+\+ b\/web\/b\.ts/.test(prompt)
+        ? { over: { timedOut: true } }
+        : planned(pass),
+    )
+    const panel = panelOf(result)
+    assert.deepEqual(panel.big?.notReached, [])
+    assert.equal(panel.big?.incomplete, true)
+  })
+
   it('starts no group once the money is spent, and still runs the pass across', async () => {
     const { calls, result } = await review(TWO_GROUPS, BIG_OPTIONS, (pass) =>
       pass === 'trace' ? { cost: 25 } : planned(pass),
