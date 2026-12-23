@@ -14,8 +14,6 @@ describe('what may be skimmed', () => {
       'tests/a.ndjson',
       'src/__tests__/a.csv',
       'spec/a.txt',
-      'fixture/a.xml',
-      'fixtures/a.html',
       'src/__fixtures__/a.json',
       'test-data/a.csv',
       'tests/fixtures/run.jsonl',
@@ -89,5 +87,69 @@ describe('what may be skimmed', () => {
       )[0]!.level
     assert.equal(binary('tests/fixtures/a.har'), 'skimmed')
     assert.equal(binary('tests/fixtures/a.jar'), 'full')
+  })
+})
+
+describe('markup and folders that can be a feature', () => {
+  it('skims markup only where it can be nothing but recorded test material', () => {
+    for (const path of [
+      '__snapshots__/a.html',
+      'lib/cassettes/a.xml',
+      'x/testdata/a.html',
+      'x/test-data/a.xml',
+      'test/pages/a.html',
+      'tests/a.xml',
+      'packages/core/test/a.html',
+      'apps/web/tests/a.xml',
+    ]) {
+      assert.equal(levelOf(path), 'skimmed', path)
+    }
+    for (const path of [
+      'fixtures/a.html',
+      'spec/a.xml',
+      'recordings/a.html',
+      'lib/feature/test/a.html',
+      'src/test/a.html',
+      'app/__snapshots__/a.html',
+      'views/testdata/a.html',
+      'templates/cassettes/a.xml',
+      'public/test/a.html',
+    ]) {
+      assert.notEqual(levelOf(path), 'skimmed', path)
+    }
+  })
+
+  it('under src/ or app/, skims only data types in fixtures, recordings and spec folders', () => {
+    for (const path of [
+      'src/fixtures/a.json',
+      'app/spec/a.jsonl',
+      'src/recordings/a.har',
+      'src/x/fixture/a.ndjson',
+      'src/spec/a.snap',
+      'fixtures/a.csv',
+    ]) {
+      assert.equal(levelOf(path), 'skimmed', path)
+    }
+    for (const path of ['src/fixtures/a.csv', 'app/recordings/a.txt', 'src/spec/a.xml']) {
+      assert.notEqual(levelOf(path), 'skimmed', path)
+    }
+  })
+
+  it('reads such data when a source file of the change names it', () => {
+    const paths = ['src/plans.ts', 'src/fixtures/plans.json', 'src/fixtures/other.json']
+    const diff = [
+      added('src/plans.ts', 1, "import plans from './fixtures/plans.json' // "),
+      added('src/fixtures/plans.json', 2),
+      added('src/fixtures/other.json', 2),
+    ].join('\n')
+    assert.deepEqual(
+      bigFacts(`${diff}\n`, paths).map((f) => f.level),
+      ['full', 'full', 'skimmed'],
+    )
+  })
+
+  it('reads installed packages that lie inside src/ as code', () => {
+    assert.equal(levelOf('src/node_modules/acme/index.js'), 'full')
+    assert.equal(levelOf('web/node_modules/acme/index.js'), 'skimmed')
   })
 })

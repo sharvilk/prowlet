@@ -8,6 +8,12 @@
 //   skimmed  lockfiles, installed packages (node_modules) and recorded data inside a test or fixture folder:
 //            the model sees names, sizes and a few samples, while the pre-trust scan still reads every line
 //
+// Markup (.html, .xml) can be the product itself, so it is skimmed only under __snapshots__, cassettes, testdata
+// or test-data, or a test or tests folder that is the first of the path or directly under a package root, and never
+// below src, app, views, templates or public. Below src or app a fixtures, recordings or spec folder can be a
+// feature: there only .json, .jsonl, .ndjson, .snap and .har are skimmed, and not when a source file of the change
+// names the file. node_modules below src is code.
+//
 // Never skimmed, whatever folder it is in: anything under db/, config/, deploy/, public/, static/, infra*/, k8s/
 // or helm/, a configuration file (YAML, TOML, INI, .env, package.json, tsconfig, CMakeLists.txt), and anything on
 // the risk list but a lockfile. When unsure a file is read: an executable, a link, a binary that is no recording.
@@ -61,6 +67,16 @@ const DATA_FOLDERS = new Set([
   'recordings',
 ])
 const DATA_FILE = /\.(json|jsonl|ndjson|csv|txt|snap|har|xml|html)$/
+const MARKUP_FILE = /\.(xml|html)$/
+/** Where markup is nothing but recorded test material. */
+const MARKUP_FOLDERS = new Set(['__snapshots__', 'cassettes', 'testdata', 'test-data'])
+/** Folders whose markup is served or built into the product. */
+const PRODUCT_FOLDERS = new Set(['src', 'app', 'views', 'templates', 'public'])
+/** Folders that hold a repository's packages, so `<one of these>/<name>` is a package root. */
+const WORKSPACE_FOLDERS = new Set(['packages', 'apps', 'libs', 'services', 'crates', 'modules'])
+/** Data folders that, below src or app, can as well be a feature of that name. */
+const FEATURE_FOLDERS = new Set(['fixture', 'fixtures', 'recordings', 'spec'])
+const FEATURE_DATA_FILE = /\.(json|jsonl|ndjson|snap|har)$/
 /** Recordings git calls binary. */
 const BINARY_RECORDING = /\.(har|snap|pcap|pcapng)$/
 /** Folders whose content runs, configures or is served, whatever it looks like. */
@@ -94,6 +110,31 @@ export function diffSections(diff: string): Map<string, string> {
   return out
 }
 
+function skimsMarkup(folders: readonly string[]): boolean {
+  if (folders.some((folder) => PRODUCT_FOLDERS.has(folder))) return false
+  return folders.some(
+    (folder, at) =>
+      MARKUP_FOLDERS.has(folder) ||
+      ((folder === 'test' || folder === 'tests') &&
+        (at === 0 || (at === 2 && WORKSPACE_FOLDERS.has(folders[0] ?? '')))),
+  )
+}
+
+/** Whether what makes a folder a data folder here is one that can be a feature, below src or app. */
+function inFeatureFolder(folders: readonly string[]): boolean {
+  const from = folders.findIndex((folder) => folder === 'src' || folder === 'app')
+  if (from < 0) return false
+  const data = folders.filter((folder) => DATA_FOLDERS.has(folder))
+  return data.length > 0 && data.every((folder) => FEATURE_FOLDERS.has(folder))
+}
+
+function isRecordedData(folders: readonly string[], name: string, binary: boolean): boolean {
+  if (!(binary ? BINARY_RECORDING : DATA_FILE).test(name)) return false
+  if (MARKUP_FILE.test(name)) return skimsMarkup(folders)
+  if (inFeatureFolder(folders)) return FEATURE_DATA_FILE.test(name)
+  return folders.some((folder) => DATA_FOLDERS.has(folder))
+}
+
 function kindOfOne(path: string, binary: boolean, chartRoots: string[]): [BigKind, ReadLevel] {
   const parts = path.toLowerCase().split('/')
   const name = parts.pop() ?? ''
@@ -105,9 +146,11 @@ function kindOfOne(path: string, binary: boolean, chartRoots: string[]): [BigKin
   if (lockfile) return ['lockfile', 'skimmed']
   if (risks.length > 0) return ['sensitive', 'full']
   if (!CONFIG_NAME.test(name)) {
-    if (parts.includes('node_modules')) return ['vendored', 'skimmed']
-    const recorded = binary ? BINARY_RECORDING.test(name) : DATA_FILE.test(name)
-    if (recorded && parts.some((folder) => DATA_FOLDERS.has(folder))) {
+    const installed = parts.indexOf('node_modules')
+    if (installed >= 0 && !parts.slice(0, installed).includes('src')) {
+      return ['vendored', 'skimmed']
+    }
+    if (isRecordedData(parts, name, binary)) {
       return [name.endsWith('.snap') ? 'snapshot' : 'data', 'skimmed']
     }
   }
@@ -153,7 +196,7 @@ export function bigFacts(diff: string, changedPaths: readonly string[]): BigFile
   const parsed = new Map(parseDiff(diff).files.map((file) => [file.path, file]))
   const sections = diffSections(diff)
   const chartRoots = chartRootsOf(changed)
-  return changedPaths.map((path): BigFile => {
+  const files = changedPaths.map((path): BigFile => {
     const file = byPath.get(path)
     const shown = parsed.get(path)
     const section = sections.get(path) ?? ''
@@ -183,6 +226,24 @@ export function bigFacts(diff: string, changedPaths: readonly string[]): BigFile
         ? { generatedLarge: true }
         : {}),
     }
+  })
+  return readNamedData(files)
+}
+
+/** Data below src or app that a source file of the change names is part of the program: it is read in full. */
+function readNamedData(files: BigFile[]): BigFile[] {
+  const source = files
+    .filter((file) => file.kind === 'source' || file.kind === 'sensitive')
+    .map((file) => file.section)
+    .join('\n')
+  return files.map((file): BigFile => {
+    if (file.level !== 'skimmed' || (file.kind !== 'data' && file.kind !== 'snapshot')) return file
+    const folders = file.path.toLowerCase().split('/')
+    const name = file.path.slice(file.path.lastIndexOf('/') + 1)
+    folders.pop()
+    return inFeatureFolder(folders) && source.includes(name)
+      ? { ...file, kind: 'source', level: 'full' }
+      : file
   })
 }
 
