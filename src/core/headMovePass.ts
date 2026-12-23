@@ -165,6 +165,8 @@ export type HeadMovePassDeps = {
     dry: string
     wait: string
     removed?: Set<string>
+    /** When each pull request's timeline could last not be read, by `repo#number`. */
+    timelineUnread?: Map<string, number>
   }
 }
 
@@ -342,10 +344,22 @@ function stillAsked(c: PullContext): boolean {
   return stillRequested(c.pull, { login: c.login, teamIds: c.deps.store.getState().teamIds }, true)
 }
 
+/** A timeline that could not be read is not asked for again for this long. */
+const TIMELINE_RETRY_MS = 60 * 60_000
+
 /** Whether the owner was taken off by hand; null when the timeline cannot say. Read only when it decides something. */
-function removedByHand(c: PullContext): Promise<boolean | null> {
+async function removedByHand(c: PullContext): Promise<boolean | null> {
+  const key = `${c.repo}#${c.number}`
+  const memory = c.deps.memory
+  const failed = memory?.timelineUnread?.get(key)
+  if (failed !== undefined && c.deps.clock.now() - failed < TIMELINE_RETRY_MS) return null
   const owner = { login: c.login, teamIds: c.deps.store.getState().teamIds }
-  return requestRemovedByHand(c.deps.http, c.repo, c.number, owner)
+  const removed = await requestRemovedByHand(c.deps.http, c.repo, c.number, owner)
+  if (removed === null && memory !== undefined) {
+    memory.timelineUnread ??= new Map()
+    memory.timelineUnread.set(key, c.deps.clock.now())
+  }
+  return removed
 }
 
 /**

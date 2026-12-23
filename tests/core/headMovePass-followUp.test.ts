@@ -1099,10 +1099,15 @@ describe('a push after a Comment, by how the request went away', () => {
       assert.deepEqual([t.queued(), taken().length, t.reads()], [0, 1, 1])
     })
 
-    it(`after a ${kind} outcome: an unreadable timeline queues nothing this pass and is read at the next`, async () => {
+    it(`after a ${kind} outcome: an unreadable timeline queues nothing and is tried again after an hour`, async () => {
       const t = await pushed(500, kind)
       assert.deepEqual([t.queued(), t.report.unread], [0, 1])
+      const reads = t.reads()
       timelines[60] = [requestedTeam, reviewed('team-mate')]
+      t.r.clock.set(T0 + 59 * MIN)
+      await t.pass()
+      assert.deepEqual([t.queued(), t.reads()], [0, reads])
+      t.r.clock.set(T0 + 60 * MIN)
       await t.pass()
       assert.equal(t.queued(), 1)
     })
