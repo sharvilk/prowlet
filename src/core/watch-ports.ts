@@ -644,6 +644,14 @@ export type WatchStore = NotificationStore & {
    * checked (a repo, a positive number, a 40-hex head, a non-empty question, a known door, a time), else a `StoreError`.
    */
   enqueueTurn(turn: NewChatTurn): number | null
+  /**
+   * `enqueueTurn` under a daily limit: returns 'day_full', and stores nothing, when `max` turns (of any pull request,
+   * in any state) were already asked at `since` or later. The count and the insert are one transaction.
+   */
+  enqueueTurnWithin(
+    turn: NewChatTurn,
+    day: { max: number; since: number },
+  ): number | null | 'day_full'
   /** The oldest `asked` turn, made `running` at stage `gathering` and returned; null when none waits. */
   claimNextTurn(): ChatTurn | null
   /** Sets the stage of a turn that is still `running`; false (nothing written) when it is not running. */

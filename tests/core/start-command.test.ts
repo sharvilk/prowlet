@@ -1,6 +1,9 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import type { UsagePause } from '../../src/core/usageLimit.js'
+import { runClearCheck } from '../../src/core/runner.js'
+import { ranWith } from '../fixtures/usageLimit.js'
 import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -410,6 +413,24 @@ const stopOnSleep = (r: Rig, call: number, signal: StopSignal = 'SIGTERM'): void
   }
 }
 
+/** A queued job behind a wait that just ended, so the loop's first turn runs a check. */
+const endedWait = (number: number) => {
+  enqueue(number)
+  store.patchState({
+    usageLimit: {
+      until: T0 - 1,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: T0 - 3_600_000,
+      scope: '',
+      source: 'reset',
+      resetText: null,
+    },
+  })
+}
+
 describe('prowlet start', () => {
   it('rejects arguments it does not know with the usage line', async () => {
     const r = rig()
@@ -500,7 +521,9 @@ describe('prowlet start', () => {
 
   it('gives the usage-limit check the reviewer pass’s share of the review budget, or none', async () => {
     const withBudget = rig()
-    withBudget.state.config = `${CONFIG}review_budget_usd = 1\n`
+    withBudget.state.config = `${CONFIG}review_budget_usd = 1\n[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`
+    endedWait(5)
+    withBudget.state.reviewer = () => Promise.resolve(ok(0))
     stopOnSleep(withBudget, 1)
     await withBudget.run('start')
     assert.deepEqual(withBudget.checkBudgets, [
@@ -509,6 +532,9 @@ describe('prowlet start', () => {
     assert.notEqual(withBudget.checkBudgets[0], null)
 
     const without = rig()
+    without.state.config = `${CONFIG}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`
+    endedWait(6)
+    without.state.reviewer = () => Promise.resolve(ok(0))
     stopOnSleep(without, 1)
     await without.run('start')
     assert.deepEqual(without.checkBudgets, [null])
@@ -516,12 +542,17 @@ describe('prowlet start', () => {
 
   it('gives the usage-limit check the review model, or none', async () => {
     const withModel = rig()
-    withModel.state.config = `${CONFIG}review_model = "opus"\n`
+    withModel.state.config = `${CONFIG}review_model = "sonnet"\n[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`
+    endedWait(1)
+    withModel.state.reviewer = () => Promise.resolve(ok(0))
     stopOnSleep(withModel, 1)
     await withModel.run('start')
-    assert.deepEqual(withModel.checkModels, ['opus'])
+    assert.deepEqual(withModel.checkModels, ['sonnet'])
 
     const without = rig()
+    without.state.config = `${CONFIG}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`
+    endedWait(2)
+    without.state.reviewer = () => Promise.resolve(ok(0))
     stopOnSleep(without, 1)
     await without.run('start')
     assert.deepEqual(without.checkModels, [null])
@@ -530,14 +561,18 @@ describe('prowlet start', () => {
   it('gives the usage-limit check `[review] effort`, medium unless set', async () => {
     const set = rig()
     set.state.config = `${CONFIG}[review]\neffort = "low"\n`
+    endedWait(3)
+    set.state.reviewer = () => Promise.resolve(ok(0))
     stopOnSleep(set, 1)
     await set.run('start')
-    assert.deepEqual(set.checkEfforts, ['low'])
+    assert.deepEqual(set.checkEfforts, ['low', 'low'])
 
     const unset = rig()
+    endedWait(4)
+    unset.state.reviewer = () => Promise.resolve(ok(0))
     stopOnSleep(unset, 1)
     await unset.run('start')
-    assert.deepEqual(unset.checkEfforts, ['medium'])
+    assert.deepEqual(unset.checkEfforts, ['medium', 'medium'])
   })
 
   it('takes an effort edited in config.toml on its next turn', async () => {
@@ -552,6 +587,19 @@ describe('prowlet start', () => {
       if (n === 1) {
         r.state.config = `${CONFIG}[review]\neffort = "high"\ntrace_effort = "max"\ntiebreak_effort = "low"\n`
         enqueue(2)
+        store.patchState({
+          usageLimit: {
+            until: r.clock.now() - 1,
+            hits: 1,
+            relimits: 0,
+            cleared: false,
+            failedChecks: 0,
+            at: r.clock.now() - 3_600_000,
+            scope: '',
+            source: 'reset',
+            resetText: null,
+          },
+        })
       }
       if (n === 2) r.send('SIGTERM')
     }
@@ -1002,6 +1050,13 @@ describe('prowlet start re-reads config.toml every turn', () => {
           failure: { kind: 'usage-limit', detail: 'limit', limit: { scope: '', reset: null } },
         }) as PanelReviewResult
       const pausedAfter: boolean[] = []
+      // no answer while the wait is in force, so the limits that follow are ordinary ones
+      r.state.clearCheck = () =>
+        Promise.resolve(
+          r.clock.now() < (store.getState().usageLimit?.until ?? 0)
+            ? { kind: 'failed' as const }
+            : { kind: 'answered' as const },
+        )
       r.state.reviewer = () => {
         pausedAfter.push(store.getState().paused)
         if (pausedAfter.length === 1) {
@@ -3161,7 +3216,7 @@ describe('usage limits through a review turn', () => {
     })
     r.state.reviewer = () => Promise.resolve(ok(0))
     await r.run('run', '--once')
-    assert.equal(checks, 1)
+    assert.equal(checks, 2, 'one check, of both models')
     assert.deepEqual(r.reviewed, ['acme/api#1'])
     assert.ok(
       details().some((d) => d.includes('the check after the usage-limit wait was answered')),
@@ -6384,5 +6439,164 @@ describe('the chat worker inside prowlet start', () => {
       hand.lengths.includes(7 * MIN + ASK_DEADLINE_GRACE_MS),
       `the deadline armed when claude started uses 7 minutes: ${hand.lengths.filter((ms) => ms > ASK_POLL_MS).join(', ')}`,
     )
+  })
+})
+
+describe('a usage-limit wait through the service loop', () => {
+  const HOUR = 3_600_000
+  const line = (result: string, isError: boolean): string =>
+    `${JSON.stringify({ type: 'result', subtype: 'success', is_error: isError, result })}\n`
+
+  it('asks the stand-in claude while it waits, goes on when refused, and reviews once it answers', async () => {
+    const r = rig()
+    enqueue(1)
+    const printed = [
+      ranWith({
+        code: 1,
+        stdout: line("You've hit your weekly limit · resets Nov 28 at 11am", true),
+      }),
+      ranWith({ code: 0, stdout: line('ok', false) }),
+    ]
+    const asked: number[] = []
+    r.state.clearCheck = () =>
+      runClearCheck(
+        {
+          processes: {
+            run: () => {
+              asked.push(r.clock.now())
+              return Promise.resolve(printed.shift() as Ran)
+            },
+          },
+          env: { PATH: '/usr/bin', HOME: '/home/x' },
+          programs: { find: () => Promise.resolve('/usr/bin/claude') },
+        },
+        '/s',
+      )
+    store.patchState({
+      usageLimit: {
+        until: T0 + 71 * HOUR,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0,
+        scope: 'weekly',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11:00am',
+      },
+    })
+    r.state.config = `${CONFIG}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    r.state.onSleep = () => {
+      if (r.reviewed.length > 0 || r.clock.now() > T0 + HOUR) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.equal(asked.length, 2)
+    assert.ok((asked[0] as number) - T0 >= 15 * MIN)
+    assert.ok((asked[1] as number) - (asked[0] as number) >= 15 * MIN)
+    assert.ok((asked[1] as number) - T0 < HOUR)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    const limitLines = store
+      .listEvents(100)
+      .filter((e) => e.kind === 'usage_limit')
+      .map((e) => e.detail)
+    assert.deepEqual(limitLines, [
+      'Claude answers again before the stated reset: reviews start again',
+    ])
+  })
+})
+
+describe('checks that answer while every review is refused, for 12 hours of the service loop', () => {
+  it('never pauses PRowlet, and starts six reviews, the gap between them doubling', async () => {
+    const r = rig()
+    enqueue(1)
+    enqueue(2)
+    enqueue(3)
+    const started: number[] = []
+    r.state.reviewer = () => {
+      started.push(Math.round((r.clock.now() - T0) / MIN))
+      return Promise.resolve({
+        ok: false,
+        stage: 'correctness',
+        failure: {
+          kind: 'usage-limit',
+          detail: 'x',
+          limit: { scope: 'opus', reset: null },
+        },
+      } as PanelReviewResult)
+    }
+    store.patchState({
+      usageLimit: {
+        until: T0 + 71 * 3_600_000,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0,
+        scope: 'opus',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11:00am',
+      },
+    })
+    r.state.onSleep = () => {
+      if (r.clock.now() >= T0 + 12 * 3_600_000 || store.getState().paused) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.equal(store.getState().paused, false)
+    assert.equal(started.length, 6, started.join(', '))
+    const gaps = started.map((m, i) => m - (started[i - 1] ?? 0))
+    for (const [i, gap] of [15, 30, 60, 120, 240, 240].entries()) {
+      assert.ok(Math.abs((gaps[i] as number) - gap) <= 2, started.join(', '))
+    }
+  })
+})
+
+describe('a limit on one model that is not the trace’s', () => {
+  it('starts no review in 12 hours of the loop, though the other models answer', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.config = `${CONFIG}review_model = "sonnet"\n`
+    const hit = { scope: '', reset: null }
+    r.state.clearCheck = () =>
+      Promise.resolve(
+        r.checkModels.at(-1) === 'sonnet'
+          ? { kind: 'limited' as const, hit }
+          : { kind: 'answered' as const },
+      )
+    store.patchState({
+      usageLimit: {
+        until: T0 + 71 * 3_600_000,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0,
+        scope: '',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11:00am',
+      },
+    })
+    r.state.onSleep = () => {
+      if (r.clock.now() >= T0 + 12 * 3_600_000) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.deepEqual(r.reviewed, [])
+    assert.equal(store.getState().paused, false)
+  })
+
+  it('says nothing about checking when the check after a wait pauses PRowlet', async () => {
+    const r = rig()
+    enqueue(1)
+    endedWait(1)
+    store.patchState({
+      usageLimit: { ...(store.getState().usageLimit as UsagePause), relimits: 4 },
+    })
+    r.state.clearCheck = () =>
+      Promise.resolve({ kind: 'limited' as const, hit: { scope: '', reset: null } })
+    await r.run('run', '--once')
+    assert.equal(store.getState().paused, true)
+    const line = store.listEvents(20).find((e) => e.detail.includes('hit the limit again'))
+    assert.match(line?.detail ?? '', /hit the limit again/)
+    assert.doesNotMatch(line?.detail ?? '', /keeps checking/)
   })
 })

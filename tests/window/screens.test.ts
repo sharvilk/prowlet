@@ -356,7 +356,7 @@ describe('Activity: checks and dropped reviews', () => {
     assert.equal(screens.hiddenChecks(mixed, ui), 0)
     const text = said(screens.activityView(doc(), NOW, ui))
     assert.match(text, /Showing the 4 routine checks that found nothing new\. Hide them/)
-    assert.match(text, /found: 1 skipped · 3 times, 11:57 to 11:59/)
+    assert.match(text, /found: 1 skipped · 3 times, 11:57.AM to 11:59.AM/)
     assert.equal(screens.chooseActivityChip(ui, 'checks:hide', doc()).checks, false)
     assert.equal(screens.chooseActivityChip(ui, 'checks:later', doc()), ui)
   })
@@ -607,7 +607,7 @@ describe('Usage', () => {
     const held = inboxFor({ health: { usageLimit: { until: '2026-12-07T15:00:00.000Z' } } })
     assert.match(
       byClass(screens.usageView(usageDoc(), NOW, held), 'limit').map(textOf)[2] ?? '',
-      /Claude usage limituntil \d\d:\d\d/,
+      /Claude usage limituntil Dec \d, \d{1,2}:\d\d.[AP]M .* or sooner/,
     )
   })
 

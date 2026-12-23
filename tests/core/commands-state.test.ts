@@ -305,6 +305,24 @@ const failResult = (kind: EngineFailure['kind'], detail: string, limit?: EngineF
     failure: { kind, detail, ...(limit === undefined ? {} : { limit }) },
   }) as PanelReviewResult
 
+/** A queued job behind a wait that just ended, so a run makes its check. */
+const endedWait = (number: number) => {
+  enqueue(number)
+  store.patchState({
+    usageLimit: {
+      until: T0 - 1,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: T0 - 3_600_000,
+      scope: '',
+      source: 'reset',
+      resetText: null,
+    },
+  })
+}
+
 describe('every stateful command', () => {
   it('turns a bad configuration into one line per problem, exit 1, and touches nothing', async () => {
     const h = harness({ kind: 'text', text: '[notify]\nmacos = "true"\nbogus = 1\n' })
@@ -418,7 +436,7 @@ describe('prowlet status', () => {
         '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
-        '  ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
+        '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
         '  clones       0 B, no size limit',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
@@ -755,7 +773,7 @@ describe('prowlet status', () => {
         '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
-        '  ask limits   none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
+        '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
         '  clones       0 B, no size limit',
         '  next         ready to review the next pull request',
         '  version      0 (a PRowlet is running; whether it is the background service could not be told, so its version is not compared)',
@@ -1477,6 +1495,64 @@ describe('prowlet review', () => {
 })
 
 describe('prowlet pause and resume', () => {
+  const wait = (over: Record<string, unknown> = {}): void =>
+    store.patchState({
+      usageLimit: {
+        until: T0 + 71 * 3_600_000,
+        hits: 1,
+        relimits: 2,
+        cleared: false,
+        failedChecks: 0,
+        at: T0 - 20 * MIN,
+        scope: 'weekly',
+        source: 'reset',
+        resetText: 'resets Nov 28 at 11am',
+        ...over,
+      },
+    })
+  const THEN =
+    ' whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps checking\n'
+
+  it('during a usage-limit wait, asks for a check now and says when it happens', async () => {
+    const h = harness()
+    wait()
+    const off = await h.run('resume')
+    assert.equal(off.out, `the service is not running; when it starts, Claude is asked${THEN}`)
+    assert.equal(store.getState().usageLimit?.asked, true)
+    assert.equal(store.getState().usageLimit?.relimits, 2, 'nothing was paused')
+    assert.deepEqual(store.listEvents(9), [])
+  })
+
+  it('with a service, says Claude is asked now, or within a minute of the last check', async () => {
+    const h = harness()
+    h.setLock({ held: true, pid: 77 })
+    wait()
+    assert.equal((await h.run('resume')).out, `Claude is asked now${THEN}`)
+    wait({ checkedAt: T0 - 1000 })
+    assert.equal((await h.run('resume')).out, `within a minute, Claude is asked${THEN}`)
+  })
+
+  it('ends a pause and asks for a check when both hold', async () => {
+    const h = harness()
+    h.setLock({ held: true, pid: 77 })
+    wait()
+    store.patchState({ paused: true, pausedAt: T0, pausedFor: 'usage-limit' })
+    assert.equal((await h.run('resume')).out, `resumed: Claude is asked now${THEN}`)
+    assert.equal(store.getState().paused, false)
+    assert.deepEqual(
+      [store.getState().usageLimit?.relimits, store.getState().usageLimit?.asked],
+      [0, true],
+    )
+  })
+
+  it('says not paused once the wait is over', async () => {
+    const h = harness()
+    for (const over of [{ cleared: true }, { until: T0 - 1 }]) {
+      wait(over)
+      assert.equal((await h.run('resume')).out, 'not paused\n')
+    }
+  })
+
   it('keeps the switch in the database and records both changes', async () => {
     const h = harness()
     assert.equal((await h.run('resume')).out, 'not paused\n')
@@ -1941,24 +2017,43 @@ describe('prowlet run --once', () => {
   })
 
   it('gives the usage-limit check the reviewer pass’s share of the review budget, or none', async () => {
-    const withBudget = harness({ kind: 'text', text: `${WATCH_ALL}review_budget_usd = 1\n` })
+    const withBudget = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}review_budget_usd = 1\n[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
+    })
+    endedWait(1)
+    withBudget.setReviewer(() => Promise.resolve(okResult(0)))
     await withBudget.run('run', '--once')
     assert.deepEqual(withBudget.checkBudgets, [
       reviewOptionsFor({ reviewBudgetUsd: 1 }).reviewerBudgetUsd,
     ])
     assert.notEqual(withBudget.checkBudgets[0], null)
 
-    const without = harness()
+    const without = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
+    })
+    endedWait(2)
+    without.setReviewer(() => Promise.resolve(okResult(0)))
     await without.run('run', '--once')
     assert.deepEqual(without.checkBudgets, [null])
   })
 
   it('gives the usage-limit check the review model, or none', async () => {
-    const withModel = harness({ kind: 'text', text: `${WATCH_ALL}review_model = "opus"\n` })
+    const withModel = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}review_model = "sonnet"\n[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
+    })
+    endedWait(3)
+    withModel.setReviewer(() => Promise.resolve(okResult(0)))
     await withModel.run('run', '--once')
-    assert.deepEqual(withModel.checkModels, ['opus'])
+    assert.deepEqual(withModel.checkModels, ['sonnet'])
 
-    const without = harness()
+    const without = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
+    })
+    endedWait(4)
     await without.run('run', '--once')
     assert.deepEqual(without.checkModels, [null])
   })
@@ -2163,7 +2258,7 @@ describe('prowlet run --once', () => {
     assert.equal(code, 1)
     assert.match(
       out,
-      /^pass: nothing new; review: acme\/api#1 hit the Claude usage limit; the queue is paused until 2026-11-25 13:15\n$/,
+      /^pass: nothing new; review: acme\/api#1 hit the Claude usage limit; the queue is paused until 2026-11-25 13:15; PRowlet keeps checking, so it may be sooner\n$/,
     )
     const back = store.listJobs()[0]
     assert.deepEqual([back?.state, back?.attempts], ['queued', 0])
@@ -3345,7 +3440,7 @@ describe('chat questions in status and usage', () => {
     const plain = (await harness().run('status')).out
     assert.match(
       plain,
-      /\n {2}ask limits {3}none set; ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml\n/,
+      /\n {2}ask limits {3}asks_per_day is 50 until you set it \(0 for no limit\); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml\n/,
     )
     const set = harness({
       kind: 'text',
@@ -3354,6 +3449,8 @@ describe('chat questions in status and usage', () => {
     const shown = (await set.run('status')).out
     assert.doesNotMatch(shown, /ask limits/)
     assert.match(shown, /\n {2}limits {7}ask_diff_chars = 90000\n/)
+    const daily = harness({ kind: 'text', text: `${WATCH_ALL}[limits]\nasks_per_day = 5\n` })
+    assert.doesNotMatch((await daily.run('status')).out, /ask limits/)
   })
 
   it('usage prints an asks line of its own, with the dollars and the unreported count, and never adds it into the attempts', async () => {

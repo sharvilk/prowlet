@@ -336,7 +336,7 @@ a session is open, in this order, and returns the first that applies:
 | 1b | the owner paused reviewing (`prowlet pause`) | wait, `paused` | no time: until `prowlet resume` |
 | 1b | PRowlet paused itself because the usage limit kept coming back | wait, `paused-usage-limit` | no time: until `prowlet resume` |
 | 2 | nothing is `queued` and ready (a first review still waiting for its head to stand still is not ready) | `idle`, or wait, `first-review-wait` (minutes left) when one is waiting | the earliest time a waiting first review may start |
-| 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end |
+| 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end, or sooner (see "The checks during a wait") |
 | 3 | a rate-limit signal that was not a usage limit holds reviews (below) | wait, `throttle` | the hold's end |
 | 3 | the request reserve is holding the background reads (see "The request reserve" under "Rate limits"); `status` ignores a saved hold when the service is not running | wait, `request-reserve` | GitHub's hourly reset |
 | 3 | the circuit breaker is holding reviews (below) | wait, `circuit-breaker` | the hold's end |
@@ -530,13 +530,56 @@ The first one of an episode also raises one `needs_you` notification ("Claude re
 and a summary that an administrator did it); the state key `adminPause` marks the episode, and a review that works clears
 it. `prowlet status` shows a `condition` row while it is set.
 
+**The checks during a wait.** A limit can lift before its stated reset (the owner switches account), so while a pause
+is in force and not `cleared`, `nextAction` runs the same tiny check (below) `EARLY_CHECK_MS` (15 minutes) after the
+limit was seen or last checked, with or without a queued job (`earlyCheckDue`, `waitInForce`). It holds back while
+reviewing is paused (by the owner or by PRowlet), in quiet hours, and while a job is `reviewing`. It does not wait for an open Claude session: with `wait_for_interactive` on, the check still runs. The loop asks once per
+turn, so a check is at most one poll late, and a failing watch pass (GitHub unreachable) delays it until GitHub answers.
+
+```text
+ wait in force ── 15 min, or asked ──► store checkedAt, drop asked ──► check
+   answered ───────────────────────► cleared, until = now; history: "Claude answers again before the stated reset"
+   limited, another believed reset ► the wait takes it (until, resetText, scope, source, at); one history line
+   limited, same, none or disbelieved ► nothing; a history line only if the owner asked for this check
+   failed ─────────────────────────► nothing; a history line only if the owner asked
+   ended by a stop ────────────────► nothing
+```
+
+None of these touches `hits`, `relimits` or `failedChecks`' retry rule, so PRowlet never pauses itself because of them.
+
+**An answer that was wrong.** An answered check stores `early` (how many since a review worked or a reset passed) and
+`wasUntil`. A limit that reaches such a cleared pause before `wasUntil` is not a re-limit: `hits` and `relimits` stay,
+and the wait goes back to the stated reset (the new message's when it states a believed one). The next early check waits
+`EARLY_CHECK_MS * 2^early`: 30 minutes, 1, 2, then at most 4 hours (`EARLY_CHECK_MAX_MS`). A review that works clears
+the pause, and a limit after a passed reset starts a pause without `early`, so both are back to 15 minutes.
+
+```text
+ wait to T ─15m─► answered ─► review refused ─► wait to T ─30m─► answered ─► refused ─► wait to T ─1h─► ...
+```
+
+The stored pause carries `checkedAt` (written before the
+check starts, so a service that keeps dying does not check at every start) and `asked`. Both are optional: an older pause
+reads without them and is due 15 minutes after `at`; a `checkedAt` ahead of the clock or not a number is ignored. While
+the check at the end of a wait is being retried (`failedChecks` above 0), only that schedule runs, unless asked.
+
+`prowlet resume` during a wait sets `asked` (and ends a pause, if any). The service checks on its next turn, at most one
+check a minute (`ASKED_CHECK_GAP_MS`). It prints one of: `Claude is asked now`, `within a minute, Claude is asked`,
+`it is quiet hours; when they end, Claude is asked`, or `the service is not running; when it starts, Claude is asked`,
+each followed by `whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps
+checking`. With no pause and no wait it prints `not paused`. A check asked for that does not end the wait writes one
+history line: `you asked: Claude is still at its usage limit` (or `the check got no answer from Claude`)
+`; still waiting until <time>; PRowlet keeps checking, so it may be sooner`.
+
 **The check at the end of a wait.** When a usage-limit pause ends and a review is about to start (and an open Claude
 session, if `wait_for_interactive` is on, has not held it back), the scheduler runs one tiny check first. It starts
-`claude` the way a review pass starts it (the same arguments, including the review budget when one is configured, so the same model; the same environment and absolute program lookup), sends the prompt
-`Reply with the single word: ok` on standard input and allows 60 seconds. It uses the reviews' own model, never a cheaper
-one, because a limit can be specific to a model (the classifier has an `opus` scope, and a weekly limit was hit on an Opus
-request): a cheaper model could answer while reviews are still refused, and PRowlet would resume into the limit again
-and again. It runs in
+`claude` the way a review pass starts it (the same arguments, including the review budget when one is configured; the model below; the same environment and absolute program lookup), sends the prompt
+`Reply with the single word: ok` on standard input and allows 60 seconds. A limit can cover one model only, whatever its
+wording says, and a check on another model would answer while reviews are still refused. So a check (during and after a
+wait) asks each distinct model the reviews use, one after another (`checkModels` in `scheduling.ts`): the trace's when
+`[review] trace` is on, the tie-break's when `lenses_disagree = "tiebreak"`, and `[schedule] review_model` (Claude's
+default when unset). It stops at the first that is limited. The result is limited if any model is, answered if none is and
+at least one answered (so a plan without one of them is not stuck), and failed otherwise. One check is therefore at most
+three tiny calls; with the default settings it is two (`opus`, then the review model). Each call runs in
 a fresh empty folder made for that one check under the same private temporary root the review workspaces use (never the
 state folder, so nothing it can read is PRowlet's), and the folder is removed afterwards whatever the outcome (answered,
 limited, failed, timed out, aborted). A stop request aborts it and a check it ended records nothing. The process port
@@ -3523,7 +3566,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | link | id>`, the store only (below)
  command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
- localApi.ts         the local API (reads, plus the window's ten actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ localApi.ts         the local API (reads, plus the window's twelve actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
@@ -3697,6 +3740,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
+| `askEnqueue.ts`, `askView.ts` | `enqueueAsk` is the storing half of a question (allow-list, review record, cleaning, the one row), used by `prowlet ask` and the window's ask, and where `asks_per_day` is enforced (the store counts and inserts in one transaction); `askView.ts` turns a stored row into the `--json` record, the local API's turn and the failure's sentence. |
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
@@ -3763,7 +3807,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # enabled = true               # false: `start` starts no local API and opens no port; takes effect at the next start
 # port = 47615                 # 1024 to 65535; takes effect at the next start
 
-[limits]                       # limits.ts: every key off until set (except prompt_repo_memory_chars, 24000), 0 is none (a whole number)
+[limits]                       # limits.ts: off until set, except the four whose lines say a number; 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
 # max_verified_findings = 20   # the verifier checks at most this many findings, the most severe first
 # max_commits = 250    # more commits: not reviewed
@@ -3775,10 +3819,10 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # holds_per_pass = 10
 # confirmations_per_pass = 200
 # claim_sweep_jobs = 10
-# history_rows_kept = 20000   # rows of `prowlet log`; 0 keeps them all; a closed pull request's rows also go 30 days after the close
-# notifications_kept = 5000   # handled notifications; 0 keeps them all
+# history_rows_kept = 20000   # rows of `prowlet log`; 20000 until set, 0 keeps them all; a closed pull request's rows also go 30 days after the close
+# notifications_kept = 5000   # handled notifications; 5000 until set, 0 keeps them all
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
-# asks_per_day = 20            # chat questions a local day
+# asks_per_day = 50            # chat questions a local day; 50 until set, 0 for no limit
 # ask_diff_chars = 100000      # diff characters put in a chat question's prompt
 # ask_conversation_entries = 50   # conversation entries read for a chat question
 # ask_comment_chars = 2000     # characters of one comment put in a chat question's prompt
@@ -3837,8 +3881,9 @@ a `[github] account` that is not text or not a GitHub login (1 to 39 letters, di
 ### Chat settings
 
 Nine keys bound a chat question about a pull request. `prowlet ask` and the service's chat worker use `ask_model`,
-`ask_budget_usd`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` and `ask_minutes`; `asks_per_day`,
-`ask_stream` and `ask_scope = "whole_tree"` are read, checked and shown and nothing reads them yet. No key changes what a
+`ask_budget_usd`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` and `ask_minutes`; `enqueueAsk`, which
+stores a question from either door, enforces `asks_per_day`; `ask_stream` and `ask_scope = "whole_tree"` are read, checked
+and shown and nothing reads them yet. No key changes what a
 review does. Here "ask" is a chat question; it has
 nothing to do with asking for a review again. Each key sits in the table of the setting it resembles, so it travels
 through the structure that table already fills:
@@ -3857,7 +3902,7 @@ through the structure that table already fills:
 | `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
 | `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
 | `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
-| `[limits] asks_per_day` | questions asked a local day; `0` is no limit | no limit |
+| `[limits] asks_per_day` | questions asked a local day (the owner's time zone, `[schedule] time_zone`), every one stored that day in any state; `0` is no limit | 50 (`DEFAULT_ASKS_PER_DAY`) |
 | `[limits] ask_diff_chars` | diff characters put in the prompt; `0` is no limit | no limit |
 | `[limits] ask_conversation_entries` | conversation entries read; `0` is no limit | no limit |
 | `[limits] ask_comment_chars` | characters of one comment in the prompt; `0` is no limit | no limit |
@@ -4069,7 +4114,7 @@ in every place. None of them touches a review, a job, the queue, the usage-limit
 
 | Reason | When | What the owner reads |
 | --- | --- | --- |
-| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time) |
+| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time). Refused because PRowlet is waiting it out, it adds `It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.` (the `limit_lifts` note carries `waiting`; not added while reviewing is paused, when no check runs) |
 | `claude_unavailable` | `claude` was not found, did not start, was ended by a signal, exited with an error, was throttled or switched off by an administrator | `Claude did not answer; check `prowlet doctor`.` |
 | `github_unreadable` | the clone, the pull request and the comments were all unreadable, so only the record is left. This is stricter than answering from the record alone: with no files, no pull request and no conversation the model has nothing but PRowlet's own summary of its review to go on, so the question is refused rather than answered thinly. Any one of the three being readable still gets an answer, with a note | `GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.` |
 | `clone_unavailable` | there are no files to read and no empty folder could be made to answer in (the folder must be an absolute path that is neither the owner's home folder nor inside it) | `PRowlet could not make a folder to answer in; ask again.` |
@@ -4112,8 +4157,7 @@ question, and the answer is cleaned and its sources checked before anyone sees i
 The worker runs beside `runLoop` and is stopped by the same stop request; `start` awaits it after the loop. It has its own
 two-second timer (the deadline sleeper, never the loop's sleeper), so a question asked while a review runs starts within
 about two seconds and a review never waits for a question. It answers one question at a time: the next is claimed only when
-the last has ended, whichever pull request it is about. `kick()` ends the idle wait at once; nothing calls it yet (the
-window's ask action will). An idle look is one plain `SELECT` for an `asked` row; the write transaction of a claim is taken
+the last has ended, whichever pull request it is about. `kick()` ends the idle wait at once; the window's ask action calls it. An idle look is one plain `SELECT` for an `asked` row; the write transaction of a claim is taken
 only when there is one, so a write lock held by another process never stalls the service while it is idle.
 
 - **Its start.** Once, before the first claim: a `running` row an earlier service left becomes `failed` with `restart`
@@ -4163,7 +4207,11 @@ only when there is one, so a write lock held by another process never stalls the
     ▼
  the background service running (its own process holds the lock), on this version? ─ no ─► refused, exit 1, no row
     ▼
- question cleaned (hidden characters, secrets, carriage returns) ─► enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
+ question cleaned (hidden characters, carriage returns, then secrets)
+    ▼
+ `asks_per_day` (50 until set) already used up today? ─ yes ─► refused, exit 1, no row
+    ▼
+ enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
     ▼
  wait: read the row every second, up to ask_minutes + 1 minute
     ├─ answered ─► print the answer, its sources and its figures        exit 0
@@ -4209,6 +4257,7 @@ column, or a stored value that does not read as known notes, shows none. A usage
 | the service started on another or newer version | `the background service is version <its> and this command is version <this>; run prowlet restart` | 1 |
 | the service recorded a version that is not a version | `the background service recorded a version PRowlet cannot read; run prowlet restart` | 1 |
 | a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` | 1 |
+| `asks_per_day` questions were already asked today (exit 1; with `--json`, nothing on stdout) | `today's limit of 50 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (America/Los_Angeles)` | 1 |
 | the question failed | the reason's sentence from the failures table above (a code this version does not know: `PRowlet could not answer; ask again.`); with `--json` the record is on stdout as well | 1 |
 | the question was cancelled in another place | `cancelled` | 1 |
 | the question's row is gone while the command waits | `the question is no longer in the state database` | 1 |
@@ -4234,7 +4283,7 @@ again after 15:20.`, with the date added (`2026-12-14 09:00`) when it is not tod
   "cost_usd": 0.1, "model": "claude-opus-5-5", "seconds": 12.3, "failure": null, "notes": [ { "kind": "no_source" } ], "asked_at": "2026-12-02T17:00:00.000Z" }
 ```
 
-The record has ten fields. `state` is `asked`, `running`, `answered`, `failed` or `cancelled`; `failure` is the reason code (null unless failed); `notes` is a list, empty when there are none, of `{ "kind" }` objects from the closed list above (`sources_dropped` carries `count`, `limit_lifts` carries `lifts_at` as an ISO time);
+The record has ten fields (`askView.ts`, which the local API builds its turns from too). `state` is `asked`, `running`, `answered`, `failed` or `cancelled`; `failure` is the reason code (null unless failed); `notes` is a list, empty when there are none, of `{ "kind" }` objects from the closed list above (`sources_dropped` carries `count`, `limit_lifts` carries `lifts_at` as an ISO time);
 `cost_usd` is null when no run reported a cost, never 0; `sources` is null when there are none; `seconds` is null until the
 question has ended; `asked_at` is an ISO time. `answer` is plain text: show it as text, never as Markdown or HTML.
 
@@ -4248,9 +4297,10 @@ only records, for every exit code.
 **The read bound.** One question reads GitHub with GET requests only, at most 21: the pull request once, and at most five
 pages of 100 of each of the check runs, the conversation comments, the line comments and the reviews. A list that goes past
 five pages is read as far as that and the answer says it is partial. There is no setting for this bound and no spending cap
-by default. Four settings are optional, unset by default, and bound a question further when the owner sets them:
-`[limits] ask_conversation_entries`, `[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`.
-`prowlet status` says so while none of them is set, and lists the ones that are in its `limits` row.
+by default; `[limits] asks_per_day` bounds the questions of a day (50 until set). Four settings are optional, unset by
+default, and bound questions further when the owner sets them: `[limits] ask_conversation_entries`,
+`[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`. `prowlet status` says so while
+none of the five has been changed, and lists the ones that have in its `limits` row.
 
 **Cost lines.** `prowlet status` has an `asks today` row and `prowlet usage` an `asks: N, $X` line (only when a question ran in
 the window; `--json` always carries `asks: { count, costUsd, unreported }`). They count every question that ran to an end,
@@ -4261,8 +4311,8 @@ service ended while it ran has a duration and is counted. A question counts on t
 (`today`), in the last n days, or in all time. These figures are never added into a review attempt's totals.
 
 **Not built yet.** `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the changed files, a
-streamed answer (`ask_stream`) and `asks_per_day` are later changes, and the window's Ask tab and the terminal UI's ask line do
-not exist. A real run of this against a small pull request with a real
+streamed answer (`ask_stream`) is a later change, and the window's Ask tab (its routes exist, see
+"Asking from the window") and the terminal UI's ask line do not exist. A real run of this against a small pull request with a real
 `claude` has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
 
 ### `open_links_with` (`openLinks.ts`)
@@ -4307,7 +4357,7 @@ What each function decides, from the code:
 
 | Function | Decides |
 | --- | --- |
-| `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts, the owner's time zone (`zone`, `schedule.time_zone`: the window shows every time in it, so a time and "today" agree) and today's reviews and usage. |
+| `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), the end of quiet hours while they hold (`quietHours`), the daily cap once today's reviews reach it (`dailyCap`), an interrupted review (no service and a job `reviewing`), the queue counts, the owner's time zone (`zone`, `schedule.time_zone`: the window shows every time in it, so a time and "today" agree) and today's reviews and usage. |
 | `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most; `recentTruncated` is true when more than 10 fell in the window, and the window and the terminal say older entries are not shown. |
 | superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head). A condition raised twice shows once; its older row counts in `counts.superseded` but not in `counts.replaced`, the part a newer commit or a newer review replaced, which is what Home's quiet line shows. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (its join on repository and number can use the `notifications_by_pull (repo, number, id)` index of store version 17; the notifications table keeps every row unless `notifications_kept` is set; the timings measured before that index, about 1-2 ms for 50 candidate pull requests over 50,000 rows and about half a second for 1000 over 100,000, are an upper bound), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first, and `review`: `{ state: 'queued', place }` (with `held: 'paused'` or `'usage_limit'` while reviews are paused or the usage limit has not reset, which the screens show as "(reviews are paused)" or "(waiting for the usage limit to reset)") or `{ state: 'reviewing' }` while the pull request has a queued or running job, else null (`reviewNow`). The place is the job's turn in the claim order over every queued job (`PullInput.queue`; the local API passes `listJobs(['queued', 'reviewing'])`), so an asked-for job is ahead of the ones nobody asked for. Every `inboxView` item carries the same `review`. A waiting item is also hidden by a later `approved`, `no_findings` or `posted` notice of the same pull request, even for the same head: that is how a needs-you item settles when a review asked for again posts, while a newer needs-you or draft item replaces it. |
@@ -4425,7 +4475,7 @@ meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its
 - `readInbox` takes the daily cap as its last argument (`schedule.daily_cap`; null for none); `prowlet inbox --json` and
   the local API pass it.
 
-`readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
+`readHealth(store, lock, zone, now, schedule)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
 `status` and `inbox` build health the same way.
 
 A stored repository that is not a plain `owner/name` (the allowed characters, no `.` or `..` part) is cleaned like any
@@ -5662,6 +5712,7 @@ that the same server serves (below); the menu bar owl reads the same records thr
                                                                └─ every other /api path: a signed, unexpired session   403 (cookie)
                                                                ▼
                                           GET ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
+                                          POST /api/ask/… (and …/cancel) ─► see "Asking from the window"
                                           POST /api/pause | resume | review-again/… | dismiss/… | findings/dismiss | findings/undismiss
                                               │ Sec-Fetch-Site same-origin (absent is refused)       403 (site)
                                               │ Content-Type application/json                        403 (type)
@@ -5676,17 +5727,17 @@ that the same server serves (below); the menu bar owl reads the same records thr
 
 The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
 `listJobUsage`, `listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
-`changeMark`, `getLatestReviewRecord`, `listDismissals`, `listNoteUse`, `getLatestRepoMemory`, `knowsRepo`, `listKnownRepos`) and an `ApiNotes`: a `Pick` of the notes store's two reads (`list`, `repos`), built by `readOnlyNotes`, so
+`changeMark`, `getLatestReviewRecord`, `listDismissals`, `listNoteUse`, `getLatestRepoMemory`, `knowsRepo`, `listKnownRepos`, `listTurns`, `listPendingTurns`) and an `ApiNotes`: a `Pick` of the notes store's two reads (`list`, `repos`), built by `readOnlyNotes`, so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
-for it), and it holds no token source, so the GitHub token cannot reach a body. The only state it keeps is the one-time codes `POST /api/code` makes, in the handler's memory; a session is a signed cookie and is kept nowhere.
-The ten actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
-(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand`,
+for it), and it holds no token source, so the GitHub token cannot reach a body. The only state it keeps, in memory, is the one-time codes `POST /api/code` makes and, for the one-question-per-window rule, which cookie values are one window and the question each has pending; a session is a signed cookie and is kept nowhere.
+The twelve actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
+(`WindowActions`), which `command-window.ts` builds from `enqueueAsk` and the store's cancel (`ask`, `cancelAsk`; see "Asking from the window") and, for the other ten, `pauseCommand`, `resumeCommand`, `reviewCommand`,
 `dismissCommand`, `dismissFindingCommand`, `undismissFindingCommand`, `rememberCommand` and `memoryCommand` with `remove` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember` and `memory remove` and the terminal UI call) and
-`postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each
+`postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each of those ten
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. The one exception is a dismissal that also keeps
 a note (`--remember`): its last line is the note's, so when the line before it said no review could be queued, that
-refusal is added after the note's line as `; no review could be queued (<why>)` and the window words it. Nine of the ten never write to GitHub
+refusal is added after the note's line as `; no review could be queued (<why>)` and the window words it. Eleven of the twelve never write to GitHub
 (`dismiss`, `pause` and `resume` only write the state database; `review`, `dismiss-finding` and `undismiss-finding` also queue a job, and ask GitHub once, read only,
 whether PRowlet's own draft is still pending; the process that reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
 it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
@@ -5694,7 +5745,7 @@ running service's own; the service moves its pin only in `turn()`, at the next w
 `config.toml`, and clears the stored login, team ids and identity check in the same step. Moving the pin outside `turn()`
 would leave the new account's token with the old stored login until the next pass. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
 nothing: an action never changes the service's account, and it still runs when `config.toml` was edited to another
-account meanwhile, which is safe because those nine write nothing to GitHub, and the tenth refuses unless the stored login is
+account meanwhile, which is safe because those eleven write nothing to GitHub, and the twelfth (post the draft) refuses unless the stored login is
 the pinned account (a test records the pins).
 `dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,
 and it never calls GitHub, so a draft left on GitHub stays. The store is the service's own connection: every read is a synchronous call that runs
@@ -5705,13 +5756,13 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | # | Guard | Refused with | Why |
 | --- | --- | --- | --- |
 | 1 | The peer address is `127.0.0.1` (or `::ffff:127.0.0.1`); the server also binds `127.0.0.1` only | 403, kind `peer` | nothing but this Mac may talk to it, even if the bind were widened by mistake |
-| 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`, and a second header cannot hide the first |
+| 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`, and a second header cannot hide the first. One body differs: a browser's page request (`Sec-Fetch-Dest: document`, or none and an `Accept` with `text/html`) for a path outside `/api/` with `Host: localhost:<port>` is refused with the same 403 and reads a small page, with no script, link or redirect, that says to run `prowlet open` |
 | 3 | `Sec-Fetch-Site` is absent (a program), `same-origin` or `none` (a window the owner opened); any other value, `cross-site` and `same-site` included, is refused. One exception: the page itself, `GET /`, may be `cross-site` when it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`), because that is what the browser sends when it follows the redirect after a code was redeemed from the launcher file | 403, kind `site` | a browser says where a request came from. A page on another port of this machine is `same-site`, so the browser would send it the session cookie; this refusal is what stops it. The check runs on the page's files too. The page holds no data and cannot be framed, so letting it be navigated to exposes nothing; every other path, a frame (`Sec-Fetch-Dest: iframe`) and a script's request stay refused |
 | 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
-| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`, `/api/post-draft/...`, `/api/memory/remember`, `/api/memory/remove`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 8 | An action path (`/api/ask/...`, a `POST` to it or its `/cancel`, `/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`, `/api/post-draft/...`, `/api/memory/remember`, `/api/memory/remove`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
@@ -5720,16 +5771,21 @@ nothing. Guards 8 and 9 run after the session check, so a request without a sess
 **The session.** A session is a signed cookie; the service keeps no list of them. On a good code the handler sets
 
 ```text
- prowlet_session=v1.<issuedAtMs>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
-                      mac = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + issuedAtMs))     (32 bytes, 43 characters)
+ prowlet_session=v1.<times>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+                    times = <issuedAtMs>                   at sign-in
+                            <issuedAtMs>.<signedInAtMs>    in a renewed cookie: when its window signed in
+                    mac   = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + times))     (32 bytes, 43 characters)
 
- a request is signed in when      the value has exactly that shape (version v1, 1 to 15 digits with no leading zero, a 43-character MAC)
-                              and the MAC equals the one the token gives for that time (constant time)
+ a request is signed in when      the value has exactly that shape (version v1, one or two times of 1 to 15 digits with no leading zero, a 43-character MAC)
+                              and the MAC equals the one the token gives for those times (constant time)
                               and issuedAtMs is at most 60 s ahead of the clock (clock skew)
                               and now - issuedAtMs < 12 hours (SESSION_TTL_MS)
  the answer to a signed-in request older than 10 minutes (SESSION_SLIDE_MS) carries a fresh cookie, so a window in use
  never expires and an idle one ends 12 hours after its last refresh; the browser stores it without any script (HttpOnly)
 ```
+
+Every renewal keeps the sign-in time, so it tells one window from another however often a cookie was renewed, and with
+nothing kept in memory. It never makes a session last longer or end sooner. Two tabs of one browser are one window.
 
 What survives and what ends a session:
 
@@ -5806,8 +5862,8 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/lists/bots` | the checks skipped as `bot_author` whose review was asked of you (`pr_checks` rows with a search time or a review request), last read in the past 14 days: `{ version: 1, generatedAt, days, total, truncated, rows }`, at most 200 `rows`, newest read first, each `{ repo, number, why, at }`. No page under it (`404`) |
 | `GET /api/lists/changes`, `/api/lists/approved`, `/api/lists/no-findings`, `/api/lists/failed` | the notifications of that kind written in the last 24 hours (dry runs, reminders and notices about PRowlet left out): `{ version: 1, generatedAt, name, total, outcomes, truncated, rows }`; `total` is the true count, equal to `home.outcomes24h` of `/api/inbox`; `outcomes` has the four counts for the tabs; at most 200 `rows`, newest first, each `{ id, kind, repo, number, title, why, counts, author, at, url }`; `approved` also carries `held: { count, cut, reasons }`: how many of the newest 200 Comment reviews say "Not approved because ..." and their distinct sentences; `changes` and `approved` rows also carry `since: { word, asOf } | null` and `approved` carries `tiles: { standing, merged, withdrawn }` (see "The list screens") |
 | `GET /api/pulse` | `{ mark, generatedAt, health }`: the store's `changeMark()` and the health block (`healthDocument`), behind the same session guards as every read. It is what the window asks every 2 seconds; the window reads its heavy documents again only when `mark` differs from the one it last saw (or 10 seconds passed). The answer is reused for 5 seconds (`PULSE_CACHE_MS`) while the mark is unchanged: the health block moves with the clock only when a limit ends or a day turns |
-| `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, lastFailure, reviewingSince, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, zone, today }`, instants as ISO text |
-| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `author` (the newest job's author, cleaned; null when none), `detail` (`pullDetail`, `pullDetail.ts`: the newest review record's gate and reasons, findings with title, explanation, lenses that found each and the verifier's verdict, one row per pass of the job's newest attempt from the pass usage rows with the lens result, time and cost, the files read, the totals; null when no review was kept), `draft` (`{ reviewId, headSha, jobId }` when the newest outcome is a private draft with a GitHub review id, else null) and `story` (`pullStory`, `pullStory.ts`: the words the page draws, `{ head, state, review, happened, next, ended, endedAt, canReview, ... }`: the newest commit known (the head the head-move pass saw last, when it saw one after the newest job and outcome, else the newest job's; a push that queued no job still moves it); `ended` (`merged` or `closed` when the pass last read it that way, the same word the Approved and Commented lists give; when the outcome row was forgotten once the pull request ended, the newest job stands in for it, so the word is still found) with `endedAt` (when that read was made) and `canReview` (false while a review is queued or running and on a merged or closed pull request, where the window hides Review again); the header state with what to do next, from `stateWords.ts`, which `prowlet queue` shares for its headings and notes; the newest review's outcome in one line with the commit it read and whether the pull request moved on; what happened last and what comes next, shown when nothing waits: with no outcome row but a review kept (or a finished job) it says what the review did on which commit and, when known, that the pull request was then merged or closed; merged or closed says so, a newer head says a follow-up review comes after the quiet period when `[rereview] on_new_commits` is on and that PRowlet does not review it on its own when it is off) and `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, author, detail, story, draft, truncated }`; each job also carries `failure` (the sentence, for a failed or dropped one), `attempts`, `dry` (the review that finished it was a dry run), `findings` (how many findings the review that finished it kept, as the job row records it) and `source` (`search` or `notification`: how it was found, which decides the words of a backlog job), each notification its `commit` and `dry`, and `story.pending` says why there is no review to show (queued, reviewing, failed with its attempts, a dry run, never reviewed; a finished review whose record is gone says what the job row recorded: "Approved with 7 findings; the review itself is no longer kept", and that the approval still stands only when the pass last read the pull request open at the same commit); each finding in `detail` carries `holdId`, the `F` id it has among the findings that hold the approval (`keyOfKept` matches it by fingerprint), so the page puts Dismiss on that card; findings in `detail` come worst first (blocker, major, minor, question, nit, then file and line) with `counts` of the write-up (see "One count for a review"), and each carries `posted` (`listed`, `question`, `folded`, `refuted` or `dismissed`), `postedSeverity`, `foldedInto` and `alsoAt` (where the findings folded into it point); the text of a title and an explanation has GitHub's Markdown escaping undone (`unescapeMarkdown`) and is only ever drawn as text; a backlog job for another head does not make an earlier waiting item stale, a queued or running one does; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
+| `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, lastFailure, reviewingSince, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, quietHours, dailyCap, interrupted, queue, zone, today }`, instants as ISO text |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `author` (the newest job's author, cleaned; null when none), `detail` (`pullDetail`, `pullDetail.ts`: the newest review record's gate and reasons, findings with title, explanation, lenses that found each and the verifier's verdict, one row per pass of the job's newest attempt from the pass usage rows with the lens result, time and cost, the files read, the totals; null when no review was kept), `draft` (`{ reviewId, headSha, jobId }` when the newest outcome is a private draft with a GitHub review id, else null) and `story` (`pullStory`, `pullStory.ts`: the words the page draws, `{ head, state, review, happened, next, ended, endedAt, canReview, ... }`: the newest commit known (the head the head-move pass saw last, when it saw one after the newest job and outcome, else the newest job's; a push that queued no job still moves it); `ended` (`merged` or `closed` when the pass last read it that way, the same word the Approved and Commented lists give; when the outcome row was forgotten once the pull request ended, the newest job stands in for it, so the word is still found) with `endedAt` (when that read was made) and `canReview` (false while a review is queued or running and on a merged or closed pull request, where the window hides Review again); the header state with what to do next, from `stateWords.ts`, which `prowlet queue` shares for its headings and notes; the newest review's outcome in one line with the commit it read and whether the pull request moved on; what happened last and what comes next, shown when nothing waits: with no outcome row but a review kept (or a finished job) it says what the review did on which commit and, when known, that the pull request was then merged or closed; merged or closed says so, a newer head says a follow-up review comes after the quiet period when `[rereview] on_new_commits` is on and that PRowlet does not review it on its own when it is off) and `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, author, detail, story, draft, truncated }`; each job also carries `failure` (the sentence, for a failed or dropped one), `attempts`, `dry` (the review that finished it was a dry run), `findings` (how many findings the review that finished it kept, as the job row records it) and `source` (`search` or `notification`: how it was found, which decides the words of a backlog job), each notification its `commit` and `dry`, `story.sameStop` is the sentence the Review again confirmation adds when the newest commit's review ended for a cause a new one meets again (too big, prompt too large, unreadable tree, `REVIEW.md` hit, the safety scan, a checkout that could not be made safe, a path opened outside it, the review budget), each with what would have to differ, else null, and `story.pending` says why there is no review to show (queued, reviewing, failed with its attempts, a dry run, never reviewed; a finished review whose record is gone says what the job row recorded: "Approved with 7 findings; the review itself is no longer kept", and that the approval still stands only when the pass last read the pull request open at the same commit); each finding in `detail` carries `holdId`, the `F` id it has among the findings that hold the approval (`keyOfKept` matches it by fingerprint), so the page puts Dismiss on that card; findings in `detail` come worst first (blocker, major, minor, question, nit, then file and line) with `counts` of the write-up (see "One count for a review"), and each carries `posted` (`listed`, `question`, `folded`, `refuted` or `dismissed`), `postedSeverity`, `foldedInto` and `alsoAt` (where the findings folded into it point); the text of a title and an explanation has GitHub's Markdown escaping undone (`unescapeMarkdown`) and is only ever drawn as text; a backlog job for another head does not make an earlier waiting item stale, a queued or running one does; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
 | `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, zone, truncated, attempts, totals: { today, last7Days, last30Days }, reviews: { today, last7Days, last30Days }, daily, passes, reviewBudgetUsd }`; `reviews` counts the attempts that ran to their end; `daily` is `usageExtras`: 30 owner-local days, oldest first and today last, each `{ day, attempts, reviews, outputTokens, costUsd, partial }` (`partial` when a figure is missing or understated, and always for today); `passes` is the output tokens summed by pass name over the window, largest first, leaving out a pass that reported none; `reviewBudgetUsd` is `schedule.review_budget_usd`; `truncated` is true when more than 100 attempts fell in the window (the totals still count all of them); `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
 | `GET /api/memory` | `{ repositories: { repository, notes }[], problem }`: each repository that has a notes file, then each repository PRowlet has held a job or pin for (`listKnownRepos`) that the allow-list accepts and that has no file, with `notes` 0, by name; `notes` is null for a file that cannot be read as notes, and `problem` is a sentence when the notes folder cannot be listed (the list is then empty). Read from the notes files on every request (not cached), so a note added in the terminal shows at the window's next read |
 | `GET /api/memory/<owner>/<repo>` | `MemoryDocument` (`memoryView.ts`): the repository's notes in file order, each with `id`, `fact`, `from`, `knownOrigin`, `written`, `lastUsed` (the words `prowlet memory` prints), `lastUsedAt`, `reviews`, `setAside`, `categories`, `paths`, `broad` and `reachesReview`; `ignored` (line and reason); `reviewLimit` and `capped` (a hand-edited file may hold more notes than the newest 50 a review is given, and the older ones say so); `usageKnown` (false when the state store cannot say when notes were used); `unreadable` (a sentence, with no path and no error text, when the file cannot be read as notes) and `files`, what the repository's own files gave the newest review of the repository (names, outcome words and character counts from the review record, never a file's text; null when that review read none or the record predates it). A repository with no file is an empty list, not an error; a name that is not a plain owner and repository is 404 |
@@ -5815,6 +5871,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `POST /api/memory/remember` | the command's answer (below). Body exactly `{ "repository", "text" }`: no other key and none missing (else `400`), the repository a plain `owner/name` (lower-cased), the text a string of at most 2,000 characters (the command keeps 500 and refuses longer text in its own words); the repository must be one the store knows (a job or pin of PRowlet's, `knowsRepo`) or one that already has a notes file, else `404`; whether it is on the allow-list, and everything about the text (an empty one, a line break or a hidden or look-alike character, 50 notes already), is the command's, and its sentence comes back whole in a `422`. The body may be up to 8 KiB (`MAX_FINDING_BODY_BYTES`). Runs `prowlet remember` |
 | `POST /api/memory/remove` | the command's answer (below). Body exactly `{ "id" }`, a note id of `m-` and 8 lower-case hex digits (else `400`); a note that is already gone is the command's refusal in a `422`. Runs `prowlet memory remove` |
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
+| `GET`, `POST /api/ask/<owner>/<repo>/<number>`, `POST .../cancel` | a pull request's questions, a new one, and a cancel: see "Asking from the window" |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>`, `POST /api/post-draft/<owner>/<repo>/<number>` | the command's answer (below).  The same session, `Sec-Fetch-Site: same-origin`, JSON content type and `{}` body guards apply to all three, and a refusal of any of them is logged as one of the fixed refusal lines. The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
 | `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
@@ -5833,6 +5890,61 @@ the window and the terminal always say the same thing:
 | review again | `queued acme/api#412 (head abc1234): it is reviewed when the next review may start`; `acme/api#412 was already queued; it now goes ahead of every review you did not ask for`; `acme/api#412 is being reviewed now`; `queued acme/api#412 (head abc1234) to be reviewed again: it is reviewed when the next review may start`; `acme/api#412 was already reviewed at its current head (abc1234) and approved; a new commit queues it again`; `acme/api#412 already has an approval from PRowlet at its current head (abc1234), or one may be live; a new commit queues it again`; `acme/api#412 has a PRowlet draft waiting on GitHub at its current head (abc1234); submit or delete it there, then ask again.` (or `... at an earlier commit; ...`); `acme/api#412 may still have a PRowlet draft on GitHub at its current head (abc1234), and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.`; refused (422): `acme/api#412 has not been seen asking for your review, so there is nothing to queue`; `acme/api is not on the allow-list; add it under [repos] in config.toml first` |
 | post draft | `posted the draft on acme/api#412 as a Comment review (commit abc1234)`; refused (422), one fixed sentence each and nothing written: `there is no PRowlet draft waiting on this pull request`; `PRowlet is switched off for this repository; add it under [repos] in config.toml first`; `Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works`; `PRowlet is paused; resume it first`; `PRowlet has not signed in to GitHub yet, so it cannot tell whose draft this is`; `GitHub is answering as another account than the one PRowlet is pinned to`; `GitHub could not be asked just now; try again in a minute`; `the pull request no longer exists on GitHub`; `the pull request is closed or merged, so the draft is not posted`; `the pull request has a newer commit than the draft; review it again instead`; `the draft is no longer on GitHub (it was posted or deleted)`; `the pending review on GitHub is not the draft PRowlet left for this commit`; or the writer's own fixed sentence for a failed write (with `; look at the pull request on GitHub before trying again` when GitHub may have made the change) |
 | dismiss | `dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub` (with `(N waiting items, older ones included)` when several went); `nothing to dismiss for acme/api#412: no item of it is waiting on you`; `item N is a notice about PRowlet itself ...` cannot occur from the window (the path names a pull request) |
+
+### Asking from the window
+
+The window has no screen for this yet; these three routes are what one is built on. A question is stored by the same
+function `prowlet ask` uses (`enqueueAsk`, `askEnqueue.ts`) and answered by the same worker (see "Asking about a pull
+request").
+
+```text
+ POST /api/ask/:owner/:repo/:number  {"question"}
+   │ guards: peer ─ Host ─ site ─ Origin ─ cookie ─ Sec-Fetch-Site same-origin ─ JSON type          403
+   │ a plain path                                                                                  404
+   │ only now the body, up to 16 KiB                                                               413
+   │ exactly {"question": text of 1 to 4,000 characters}                                            400
+   │ the store knows the pull request                                                              404
+   │ this window has no question pending                                                           409
+   ▼ WindowActions.ask ─► enqueueAsk: allow-list 422 ─ a review record 422 ─ cleaned, not empty 400
+   │                                  ─ under `asks_per_day` today 429
+   │                                  ─ one pending question per pull request (a unique index) 409
+   ▼
+ one chat_turns row, `asked`, asked_from `window` ─► 202 {"turn": 17} ─► the worker is woken
+                                                                              │ one question at a time, oldest first
+ GET  /api/ask/...?before=<id>  ◄── the row: asked ─► running ─► answered | failed | cancelled
+ POST /api/ask/.../cancel  {} or {"turn"} ──► asked: `cancelled` at once; running: flagged, stopped within about 2 seconds
+```
+
+- **The question is data.** It is the only free text a request carries that goes to a model. Hidden and control
+  characters are taken out (line feeds and tabs stay), carriage returns too, and then secrets, before it is stored. It is
+  written to `chat_turns.question` and put in the prompt, and is never read as a repository, a number, a path, a command
+  or a setting: the pull request comes from the path and must be in the store.
+- **4,000 characters** are counted as code points. In UTF-8 they are at most 16,000 bytes, which is why this one route
+  reads 16 KiB. A client that writes characters as `\uXXXX` escapes can pass 16 KiB sooner and gets `413`.
+- **One at a time.** A pull request has at most one question `asked` or `running`, from any door. A window has at most one
+  too: a window is known by its sign-in time, which its session cookie carries through each renewal, and two tabs of one
+  browser are one window. That second rule is kept in memory, one entry for each window with a question, removed at the
+  next question from any window once its own has ended; a restart of the service forgets it. The worker answers one
+  question at a time; the others wait in the order asked.
+- **The daily limit.** A question is refused (`429`) once `[limits] asks_per_day` of them (50 until set, 0 for no limit)
+  were stored since the local day began, whatever became of them. Questions leave the database only with a pull request closed for
+  `[rereview] keep_review_days` (at least a day) or with `prowlet reset`, which starts the count again.
+- **It does not queue behind the other actions,** and it never waits for the answer.
+- **Not checked here:** the usage limit (the worker fails the question as `usage_limit` with the reset time and starts no
+  process), whether the pull request is closed or its head has moved (it is still answered, about the reviewed commit),
+  and whether a service is running (this API is served by it).
+
+| Request | Success | What it says when it refuses (each body is fixed) |
+| --- | --- | --- |
+| `POST /api/ask/<owner>/<repo>/<number>` | `202 {"turn": <id>}` | `400 {"error":"bad request"}`: another shape, a question that is empty, too long or only hidden characters; `404 {"error":"not found"}`: a path that is not plain, or a pull request not in the store; `409 {"error":"an ask is already running"}`; `413 {"error":"request too large"}`; `429 {"error":"the daily question limit is reached"}`; `422 {"error":"this repository is not on the allow-list"}`; `422` with `PRowlet has not reviewed this pull request yet, so there is nothing to answer from`; `500 {"error":"the service could not answer"}`: the settings or the state database could not be read |
+| `POST /api/ask/<owner>/<repo>/<number>/cancel` | `200 {"ok":true}` | The body is `{}` (the pending question) or `{"turn": <id>}` (only that one). `400`: any other body, or a `turn` that is not a positive safe integer; `404`: as above, or no question of the pull request is waiting or running, or the pending one is not `turn`; `413` over 1 KiB; `500` as above |
+| `GET /api/ask/<owner>/<repo>/<number>?before=<id>` | `200 {"turns", "running", "truncated", "before"}` | `400`: `before` is not one turn id of digits (`^[1-9][0-9]{0,15}$`, a safe integer); `404`: a path that is not plain. A pull request with no questions has an empty list |
+
+`turns` holds the newest 12 (older than `before` when given), the newest last, fewer when the page's JSON would pass
+900,000 characters (the oldest is left out and `truncated` is true). `before` is the id of the oldest one given, to ask
+for the next page. `running` says whether a question of this pull request is waiting or being answered. Each turn is the
+`prowlet ask --json` record plus `question`, `head_sha`, `stage`, `asked_from` and `failure_sentence` (the command's
+sentence for a failed one, else null).
 
 ### Post the draft
 
@@ -5925,7 +6037,7 @@ $ curl -s -X POST http://127.0.0.1:47615/api/dismiss/acme/api/412 -H 'Cookie: pr
 | Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
 | Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
 | Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
-| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); a finding's dismissal or undo and adding a note read up to 8 KiB (`MAX_FINDING_BODY_BYTES`), the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9); a finding's dismissal or undo and adding a note read up to 8 KiB (`MAX_FINDING_BODY_BYTES`), a question up to 16 KiB (`MAX_ASK_BODY_BYTES`): the limit the handler passes to `body(limit)` | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
@@ -7286,7 +7398,7 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   applies: "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
   sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
   ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
-  usage limit · resumes in 3 h", "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
+  usage limit · resumes in 3 h or sooner" (checks during the wait can end it early), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
   retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "Daily
   limit reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is
   known; spoken with the repository's whole name), "No repositories set up" (`watch.allow` is `list` and no repository
@@ -7295,7 +7407,8 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   10 reviews today". The sign-in and account lines are problems (problem icon, a row "Open PRowlet to see why"); the
   "retrying" lines are notices: they change only this line, never the icon or the spoken name, because they clear by
   themselves. The ages of a pause and the time to a usage limit's end are counted from the inbox document's time.
-- *Under the status line:* "Resume reviewing" while paused. Then, when no row can help, what to run: "Run prowlet
+- *Under the status line:* "Resume reviewing" while paused, else "Check now" (action `resume`) while a usage-limit
+  wait holds. Then, when no row can help, what to run: "Run prowlet
   service install in Terminal" while the service is stopped, "Run prowlet doctor in Terminal" for a problem with the
   window off (and in the fixed "Can't reach PRowlet" menu), and "Set them up: run prowlet init" with no repository.
 - *Rows:* "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then "See all N in

@@ -59,6 +59,7 @@ const ATTRIBUTES = new Set([
   'aria-expanded',
   'aria-pressed',
   'title',
+  'data-retry',
 ])
 
 /** A node: a tag, its attributes and its children (text or nodes). Falsy children are left out. */
@@ -82,8 +83,9 @@ export function toDom(doc, node) {
     if (name === 'type' && text !== 'button') continue
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
-    if (name === 'data-copy' && text !== 'link' && text !== 'findings') continue
-    if (name === 'data-from' && !BACKLOG_ORIGINS.includes(text)) continue
+    if (name === 'data-copy' && !['link', 'findings', ...Object.keys(COMMANDS)].includes(text))
+      continue
+    if (name === 'data-from' && ![...BACKLOG_ORIGINS, LIMIT_ORIGIN].includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
@@ -188,6 +190,23 @@ export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {
   const options = { ...look, ...(zone === undefined ? {} : { timeZone: zone }) }
   return new Date(iso).toLocaleString('en-US', options)
 }
+
+/** When the usage limit ends, with its day, since a weekly one ends days from now: "Dec 26, 12:02 AM PST". */
+export function limitEnd(iso, { zone = shownZone } = {}) {
+  if (typeof iso !== 'string' || !ISO.test(iso)) return ''
+  return new Date(iso).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    ...(zone === undefined ? {} : { timeZone: zone }),
+  })
+}
+
+/** The same, "or sooner" while PRowlet keeps asking whether Claude answers again: not while it is paused or stopped. */
+export const limitEndWords = (health) =>
+  `${limitEnd(health.usageLimit.until)}${(health.paused ?? null) === null && health.service?.running !== false ? ' or sooner' : ''}`
 
 /** A date alone, for people, in the page's zone: `Dec 16, 2026`. */
 export function absoluteDate(iso, { zone = shownZone } = {}) {
@@ -300,10 +319,44 @@ function stillHead(review) {
     : ''
 }
 
+// Whether the service runs, as the page last heard. A stopped service reviews nothing, whatever a record still says.
+let serviceRunning = true
+
+/** Keeps whether the service runs; true when that changed, so what is drawn must be drawn again. */
+export function setServiceRunning(running) {
+  if (typeof running !== 'boolean' || running === serviceRunning) return false
+  serviceRunning = running
+  return true
+}
+
+// Whether the page has lost the service: it does not answer, or answers with errors. What is drawn is then the past.
+let connectionLost = false
+
+/** Keeps whether contact is lost; true when that changed, so what is drawn must be drawn again. */
+export function setConnectionLost(lost) {
+  if (lost === connectionLost) return false
+  connectionLost = lost
+  return true
+}
+
+/** "Reviewing now" as it must be said once nothing newer can be read. */
+const lastReadWords = (words) => `${words.replace(/ now$/, '')} when last read`
+
+/**
+ * The words for a review said to be under way: themselves while the service runs and answers, "Interrupted" once it has
+ * stopped, and in the past form while it cannot be reached.
+ */
+export function runningWords(words, running = serviceRunning) {
+  if (!running) return 'Interrupted'
+  return connectionLost ? lastReadWords(words) : words
+}
+
+export const isConnectionLost = () => connectionLost
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
-  if (review.state === 'reviewing') return 'Reviewing now'
+  if (review.state === 'reviewing') return runningWords('Reviewing now')
   if (review.state === 'queued') {
     const held =
       review.held === 'paused'
@@ -323,7 +376,7 @@ export function reviewWords(review) {
 /** The same, for a pull request that already has a result: its next review is "again". */
 export function againWords(review) {
   if (review === null || review === undefined || typeof review !== 'object') return null
-  if (review.state === 'reviewing') return 'Reviewing again'
+  if (review.state === 'reviewing') return runningWords('Reviewing again')
   if (review.state !== 'queued') return null
   const held =
     review.held === 'paused'
@@ -446,6 +499,8 @@ export const BACKLOG_ORIGIN = 'backlog'
 /** The same, for a pull request a notification found after the first start that was already open before it. */
 export const BACKLOG_LATER_ORIGIN = 'backlog-later'
 const BACKLOG_ORIGINS = [BACKLOG_ORIGIN, BACKLOG_LATER_ORIGIN]
+/** What the Check now button carries: a resume asked for during a usage-limit wait, which its confirmation words. */
+const LIMIT_ORIGIN = 'limit'
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
 /** The two actions on a repository's notes. */
@@ -496,6 +551,20 @@ export function actionButton(kind, key, pull, fromBacklog = null) {
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
   )
 }
+
+/** During a usage-limit wait: the resume action, which asks Claude at once whether it answers again. */
+export const checkNowButton = (key) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': 'resume',
+      'data-from': LIMIT_ORIGIN,
+    },
+    'Check now',
+  )
 
 /** A button for an action on one finding: it carries the finding's id and `ref` and the head of the record they were read from. */
 export function findingButton(kind, key, pull, finding) {
@@ -581,6 +650,7 @@ export function parseAction(data) {
     if (typeof note !== 'string' || !NOTE_ID_TEXT.test(note)) return null
     return { kind, repo: home, id: note }
   }
+  if (kind === 'resume' && data['from'] === LIMIT_ORIGIN) return { kind, from: LIMIT_ORIGIN }
   if (!PULL_ACTIONS.includes(kind) && !FINDING_ACTIONS.includes(kind)) return { kind }
   const repo = data['repo']
   const text = data['number']
@@ -758,7 +828,11 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         }
       return {
         title: 'Review again?',
-        text: `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
+        // with a stop to expect, nothing is promised about what gets posted
+        text:
+          mine && (doc.story?.sameStop ?? null) !== null
+            ? `Review ${name} again? It costs one review. ${doc.story.sameStop}`
+            : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
         facts: facts([
           [
             'Latest commit',
@@ -828,6 +902,13 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         confirm: 'Pause',
       }
     default:
+      if (action.from === LIMIT_ORIGIN)
+        return {
+          title: 'Check now?',
+          text: 'Ask Claude now whether the usage limit is over? It is one tiny question to each model your reviews use. Reviews start if it answers.',
+          facts: [],
+          confirm: 'Check now',
+        }
       return {
         title: 'Resume?',
         text: 'Resume PRowlet? Reviews start again when the schedule allows.',
@@ -901,6 +982,15 @@ export const NOTICE_FADE_MS = 15000
  */
 const FINDINGS_CHANGED =
   'The findings of this pull request changed since you looked. They are shown again; choose the finding again.'
+/** When Claude is asked whether the usage limit is over, from the command's own words for it. */
+const askedWords = (when) => {
+  const then = 'Reviews start if it answers; if not, PRowlet goes on waiting and keeps checking.'
+  if (when === '') return `Claude is being asked now. ${then}`
+  if (when.startsWith('within a minute')) return `Claude is asked within a minute. ${then}`
+  if (when.startsWith('it is quiet hours'))
+    return 'It is quiet hours. When they end, Claude is asked whether the usage limit is over.'
+  return 'When the service starts, Claude is asked whether the usage limit is over.'
+}
 const WINDOW_SENTENCES = {
   pause: [
     [
@@ -910,6 +1000,10 @@ const WINDOW_SENTENCES = {
     [/^already paused/, 'Already paused. Resume when you want reviews to start again.'],
   ],
   resume: [
+    [
+      /^(resumed: )?(.*?)Claude is asked (?:now )?whether the usage limit is over/,
+      (_, [resumed, when]) => `${resumed === undefined ? '' : 'Resumed. '}${askedWords(when)}`,
+    ],
     [/^resumed: /, 'Resumed. Reviews start again when the schedule allows.'],
     [/^not paused$/, 'Not paused.'],
   ],
@@ -1081,7 +1175,7 @@ export function stateLine(health) {
   if (!health.service.running)
     return {
       word: 'Stopped',
-      note: "PRowlet isn't running. Start it from the terminal with: prowlet start",
+      note: `PRowlet isn't running. ${START_SERVICE}`,
       class: 'stopped',
     }
   if (health.paused !== null)
@@ -1551,15 +1645,38 @@ export function sidebarView(inbox, hash = '') {
   ].filter((n) => n !== null)
 }
 
-/** A time of day with its zone's short name, in the page's zone: "15:05 PST". */
-export function clockWithZone(ms) {
+/** A time of day, the one form the window uses everywhere, as the lists' dates have it: "3:05 PM", with the zone's short name when asked. */
+export function clockTime(ms, { zone = shownZone, withZoneName = false } = {}) {
   return new Date(ms).toLocaleTimeString('en-US', {
-    hour: '2-digit',
+    hour: 'numeric',
     minute: '2-digit',
-    hourCycle: 'h23',
-    timeZoneName: 'short',
-    ...(shownZone === undefined ? {} : { timeZone: shownZone }),
+    ...(withZoneName ? { timeZoneName: 'short' } : {}),
+    ...(zone === undefined ? {} : { timeZone: zone }),
   })
+}
+
+/** A time of day with its zone's short name, in the page's zone: "3:05 PM PST". */
+export const clockWithZone = (ms) => clockTime(ms, { withZoneName: true })
+
+/**
+ * Why no review is starting, in a sentence; null when reviews run. Home's alert is headed by the same sentence. The
+ * first that holds wins, so everything that says what comes next agrees.
+ */
+export function holdWords(health) {
+  if (!health.service.running) return 'PRowlet is not running.'
+  if (health.adminSwitchedOff) return 'Claude is switched off for this account.'
+  if (health.breaker !== null) return 'Reviews are held after failing in a row.'
+  if (health.usageLimit !== null)
+    return `Reviews are waiting for the Claude usage limit, until ${limitEndWords(health)}.`
+  if (health.paused !== null) return 'Reviewing is paused.'
+  if ((health.throttle ?? null) !== null) return 'Reviews are waiting out a rate limit.'
+  if ((health.reserve ?? null) !== null)
+    return 'Reviews and background checks are waiting for GitHub requests.'
+  if ((health.dailyCap ?? null) !== null)
+    return `Today's limit of ${plural(health.dailyCap.cap, 'review', 'reviews')} is reached.`
+  if ((health.quietHours ?? null) !== null)
+    return `Reviews are waiting for quiet hours to end, at ${clockWithZone(Date.parse(health.quietHours.until))}.`
+  return null
 }
 
 /** What the status bar's first word and colour are: the first thing that holds reviewing back, else Paused or Running. */
@@ -1570,12 +1687,24 @@ function barState(health, unreachable = false) {
   if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
   if (health.usageLimit !== null)
     return {
-      word: `Usage limit until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+      word: `Usage limit until ${limitEnd(health.usageLimit.until)}`,
       class: 'problem',
     }
   if (health.adminSwitchedOff) return { word: 'Switched off by an administrator', class: 'problem' }
   if (health.paused !== null) return { word: 'Paused', class: 'paused' }
   return { word: 'Running', class: 'running' }
+}
+
+/**
+ * The status bar's count of reviews under way. A service that stopped reviews nothing: what it was on was cut off. One
+ * that cannot be read gives only what was last read.
+ */
+function reviewingWords(health, fresh, since) {
+  const n = health.queue.reviewing
+  if (!health.service.running) return `0 reviewing${n > 0 ? `, ${n} interrupted` : ''}`
+  if (fresh !== null && (fresh.stale || fresh.readFailed === true))
+    return `${n} reviewing when last read`
+  return `${n} reviewing${n > 0 ? since : ''}`
 }
 
 /**
@@ -1620,7 +1749,7 @@ export function statusBarView(health, fresh = null) {
       h('span', { class: 'dot' }),
       h('span', {}, state.word),
     ),
-    seg(`${q.reviewing} reviewing${q.reviewing > 0 ? since : ''}`, 'sb-seg q'),
+    seg(reviewingWords(health, fresh, since), 'sb-seg q'),
     seg(`${q.queued} queued`, 'sb-seg q'),
     seg(`${q.backlog} backlog`, 'sb-seg q'),
     seg(
@@ -1632,7 +1761,7 @@ export function statusBarView(health, fresh = null) {
       ? seg(
           'Interrupted: the service stopped while a review was running',
           'sb-seg sb-warn',
-          'Start the service again; the review runs again.',
+          `${START_SERVICE} The review runs again.`,
         )
       : null,
     health.lastFailure === null || health.lastFailure === undefined
@@ -1664,7 +1793,7 @@ export function statusBarView(health, fresh = null) {
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
-        : `Usage limit: until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+        : `Usage limit: until ${limitEndWords(health)}`,
     ),
     cost === null
       ? null
@@ -1801,6 +1930,83 @@ export const MASCOTS = ['watching', 'problem']
 export function mascot(name) {
   return h('div', { class: `mascot mascot-${name}`, 'aria-hidden': 'true' })
 }
+
+/** The command that gives a signed-out window a new link. */
+export const OPEN_COMMAND = 'prowlet open'
+
+/**
+ * What a reason kept in the page belongs to: one finding, by its fingerprint. A finding's number is not enough: a newer
+ * review gives the same number to another finding.
+ */
+export const reasonKey = (action) => `${action.repo}#${action.number}:${action.ref}`
+
+/** The command that says whether PRowlet runs, and on a machine that can have a background service, how to set it up. */
+export const STATUS_COMMAND = 'prowlet status'
+
+/** What every sentence about a stopped service says to do. */
+export const START_SERVICE = `If it does not come back, run ${STATUS_COMMAND} in a terminal.`
+
+/** The commands a button can copy, by the value of its `data-copy`. */
+export const COMMANDS = { command: OPEN_COMMAND, status: STATUS_COMMAND }
+
+/** A button that copies one of `COMMANDS`. */
+export const commandButton = (kind) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': kind === 'command' ? 'copy-command' : `copy-${kind}`,
+      'data-copy': kind,
+    },
+    'Copy command',
+  )
+
+/** The screen of a window whose session ended: what to do, with the command to copy. */
+export function signedOutView() {
+  return [
+    ...messageView('Open PRowlet again', 'This window needs a new link. Run this in a terminal:'),
+    h('p', { class: 'big' }, h('code', {}, OPEN_COMMAND)),
+    h('p', {}, commandButton('command')),
+  ]
+}
+
+/** Whether a failed read has nothing of the address to show: the screen on the page belongs to another address. */
+export const nothingShown = (last, hash) => last === null || last.hash !== hash
+
+/**
+ * The screen of an address that could not be read: what could not be read, why as far as the page knows, and what to
+ * do. It takes the place of the screen before, which would otherwise stand under the new address.
+ */
+export function cannotReadView(title, answered) {
+  const why = answered
+    ? 'PRowlet answered with an error, so this screen could not be read. If this stays, run prowlet status in the terminal.'
+    : `PRowlet could not be reached, so this screen could not be read. ${START_SERVICE}`
+  return [
+    ...messageView(`Cannot read ${title}`, `${why} It tries again on its own.`),
+    h(
+      'p',
+      {},
+      h('button', { type: 'button', class: 'btn', 'data-key': 'retry', 'data-retry': '' }, 'Retry'),
+    ),
+  ]
+}
+
+/**
+ * How far down each screen was scrolled, by its address, kept for the life of the page: going back to a long list from
+ * a pull request lands where the list was left.
+ */
+export function newScrollMemory() {
+  const kept = new Map()
+  return {
+    leave: (hash, top) => kept.set(hash, top),
+    // an entry of the history the page has been on before is reached by Back or Forward; a click makes a new one
+    arrive: (hash, state) => (state?.seen === true ? (kept.get(hash) ?? 0) : 0),
+  }
+}
+
+/** What the page writes on a history entry it has shown. */
+export const SEEN_ENTRY = Object.freeze({ seen: true })
 
 /** A one-paragraph screen: a title and a sentence, with the problem mascot above them. */
 export function messageView(title, text) {
@@ -1944,28 +2150,33 @@ export function signatureOf(data, now) {
   )
 }
 
-/** A time of day for the banner and the live region: "15:05" in the zone given (the page's zone when absent). */
-export function clockWords(ms, zone = shownZone) {
-  return new Date(ms).toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(zone === undefined ? {} : { timeZone: zone }),
-  })
-}
+/** A time of day for the banner and the live region, in the zone given (the page's zone when absent). */
+export const clockWords = (ms, zone = shownZone) => clockTime(ms, { zone })
 
 /** What the page remembers between refreshes: when contact was lost, and the last Home figures it announced against. */
 export function newRefreshState() {
-  return { failedSince: null, failedAnswered: false, needs: null, service: null }
+  return { failedSince: null, failedAnswered: false, readAt: null, needs: null, service: null }
 }
 
 /** The text of the persistent banner while PRowlet cannot be reached; null when it can. */
 export function bannerText(state, zone) {
   if (state.failedSince === null) return null
   const since = clockWords(state.failedSince, zone)
-  return state.failedAnswered
-    ? `PRowlet answered with an error since ${since}. The figures shown are the last it gave.`
-    : `Could not reach PRowlet since ${since}`
+  return [
+    state.failedAnswered
+      ? `PRowlet answered with an error since ${since}.`
+      : `Could not reach PRowlet since ${since}.`,
+    state.readAt === null
+      ? null
+      : `The figures shown are from before that, read at ${clockWords(state.readAt, zone)}.`,
+    state.failedAnswered ? `If this stays, run ${STATUS_COMMAND} in a terminal.` : START_SERVICE,
+  ]
+    .filter((s) => s !== null)
+    .join(' ')
 }
+
+/** The banner's words and the button that copies the command they name. */
+export const bannerView = (text) => [h('span', {}, `${text} `), commandButton('status')]
 
 /** What a reply of Home says about the service itself: Running, Paused or Stopped. */
 const serviceWord = (inbox) => stateLine(inbox.health).word
@@ -1977,7 +2188,7 @@ const serviceWord = (inbox) => stateLine(inbox.health).word
  */
 export function refreshSucceeded(state, route, data, now, { manual, zone } = {}) {
   const say = []
-  const next = { ...state, failedSince: null, failedAnswered: false }
+  const next = { ...state, failedSince: null, failedAnswered: false, readAt: now }
   if (state.failedSince !== null) say.push('PRowlet is reachable again.')
   if (route.name === 'home') {
     const needs = data.needsYou.length
@@ -2120,8 +2331,8 @@ export function answeredBadly(error) {
 export function refreshFailed(state, now, { manual, answered = false } = {}) {
   const first = state.failedSince === null
   const words = answered
-    ? 'PRowlet answered with an error. Try Refresh again; if it stays, the terminal shows prowlet status.'
-    : 'Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.'
+    ? 'PRowlet answered with an error. Try Refresh again. If this stays, run prowlet status in the terminal.'
+    : `Could not reach PRowlet. ${START_SERVICE}`
   return {
     state: {
       ...state,

@@ -11,6 +11,7 @@ import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import { engineReason, failureSentence } from './history.js'
 import type { NeedsYouReason } from './publication-types.js'
 import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.js'
 import type { StopCard } from './stopCard.js'
@@ -33,6 +34,8 @@ export type PullStory = {
   } | null
   /** Why there is no review to show yet (queued, reviewing, failed, a dry run, never reviewed); null when a review was kept. */
   pending: string | null
+  /** The newest commit's review ended for a cause a new review of it meets again; the words for asking anyway, or null. */
+  sameStop: string | null
   /** Why the approval was held back, from the notice of the review's own commit (a posted Comment); null when none. */
   held: string | null
   /** What the "why it needs you" card adds about the review that stopped on this commit; null when no review was kept of it. */
@@ -158,6 +161,58 @@ const RAN_REASONS: readonly NeedsYouReason[] = [
   'head_moved',
 ]
 const RAN_SENTENCES: ReadonlySet<string> = new Set(RAN_REASONS.map((r) => NEEDS_YOU_SUMMARIES[r]))
+
+const SAME_STOP = 'A new review would read the same commit, so expect the same stop'
+const UNLESS_PROWLET = `${SAME_STOP}, unless PRowlet was updated since.`
+const UNLESS_REVIEW_MD = `${SAME_STOP}, unless REVIEW.md was fixed or PRowlet was updated since.`
+const UNLESS_INSIDE = `${SAME_STOP}, unless the review no longer tries to open that path.`
+const UNLESS_BUDGET = `${SAME_STOP}, unless review_budget_usd was raised since.`
+
+/** How a budget stop's sentence starts, with or without the dollars it names. */
+const BUDGET_STOP = failureSentence(engineReason('budget')).split(' (')[0] ?? ''
+
+/** The sentences of the failures no retry can change, to what would have to differ for the next review to get further. */
+const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
+  [failureSentence(engineReason('too-big')), UNLESS_PROWLET],
+  [failureSentence(engineReason('prompt-too-large')), UNLESS_PROWLET],
+  [failureSentence(engineReason('unreadable-tree')), UNLESS_PROWLET],
+  [failureSentence(engineReason('review-md-hit')), UNLESS_REVIEW_MD],
+  [failureSentence(engineReason('sanitize-failed')), UNLESS_PROWLET],
+  [failureSentence(engineReason('outside-read')), UNLESS_INSIDE],
+])
+
+/** What would have to differ for a review that failed with this sentence; null when another try may get further. */
+function fixedFailure(sentence: string): string | null {
+  if (sentence.startsWith(BUDGET_STOP)) return UNLESS_BUDGET
+  return FIXED_FAILURES.get(sentence) ?? null
+}
+
+/** The same for a review that ended with the pull request left to the owner before or after reading it. */
+const FIXED_STOPS: ReadonlySet<string> = new Set([
+  NEEDS_YOU_SUMMARIES.too_big,
+  NEEDS_YOU_SUMMARIES.pretrust_hit,
+])
+
+/**
+ * What a new review of the newest commit should expect: the same stop, when the review of that very commit failed or
+ * stopped for a cause it would meet again. Null when the head has moved on, or a review is waiting or running.
+ */
+function sameStopWords(view: PullView, head: string | null): string | null {
+  const job = view.jobs[0]
+  if (job === undefined || head === null || head.toLowerCase() !== job.headSha.toLowerCase())
+    return null
+  if (job.state === 'failed') return fixedFailure(job.failure ?? '')
+  if (job.state !== 'done') return null
+  const stopped = view.notifications.some(
+    (n) =>
+      !n.dry &&
+      n.kind === 'needs_you' &&
+      n.commit === job.headSha &&
+      n.why !== null &&
+      FIXED_STOPS.has(n.why),
+  )
+  return stopped ? UNLESS_PROWLET : null
+}
 
 /** What a review did, by what the record says it became. */
 const DID_OF_KIND: Record<string, string> = {
@@ -426,6 +481,7 @@ export function pullStory(
     head,
     state,
     pending,
+    sameStop: sameStopWords(view, head),
     held,
     notRun,
     stop: detail === null || stopNotice === undefined ? null : stopCardOf(view, detail, whyNothing),

@@ -81,6 +81,7 @@ import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
 import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
+import { MAY_BE_SOONER } from './usageLimit.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import { EXIT_FAILED, EXIT_OK, lockFailureSentence, stopCode, withState } from './command-common.js'
 import type { State } from './command-common.js'
@@ -597,12 +598,27 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
         `Claude reported a rate limit without a usage-limit message (${condition.streak} in a row): reviews held until ${formatLocal(condition.until, zone)}`,
       )
       return
+    case 'usage-limit-answered-early':
+      note(
+        `Claude answers again before the ${condition.stated ? 'stated reset' : 'wait ended'}: reviews start again`,
+      )
+      return
+    case 'usage-limit-reset-moved':
+      note(
+        `a check found another reset for the usage limit: paused until ${formatLocal(condition.until, zone)}; ${MAY_BE_SOONER}`,
+      )
+      return
+    case 'usage-limit-asked':
+      note(
+        `you asked: ${condition.result === 'limited' ? 'Claude is still at its usage limit' : 'the check got no answer from Claude'}; still waiting until ${formatLocal(condition.until, zone)}; ${MAY_BE_SOONER}`,
+      )
+      return
     case 'usage-limit-check': {
       const until = condition.until === null ? '' : formatLocal(condition.until, zone)
       note(
         {
           answered: 'the check after the usage-limit wait was answered: reviews start again',
-          limited: `the check after the usage-limit wait hit the limit again: paused until ${until}`,
+          limited: `the check after the usage-limit wait hit the limit again: paused until ${until}${condition.givesUp === true ? '' : `; ${MAY_BE_SOONER}`}`,
           failed: `the check after the usage-limit wait failed: trying again at ${until}`,
           'resumed-anyway':
             'the check after the usage-limit wait failed three times and the stated reset has passed: reviews start again',
@@ -1417,9 +1433,11 @@ export async function claimAndReview(
     log({
       kind: 'usage_limit',
       ...target,
-      detail: `the Claude usage limit was reached: queue paused${until}`,
+      detail: `the Claude usage limit was reached: queue paused${until}; ${MAY_BE_SOONER}`,
     })
-    say(`${prefix}; review: ${label} hit the Claude usage limit; the queue is paused${until}`)
+    say(
+      `${prefix}; review: ${label} hit the Claude usage limit; the queue is paused${until}; ${MAY_BE_SOONER}`,
+    )
     return { code: EXIT_FAILED, ran: true }
   }
   const reason = engineReason(failure.kind)

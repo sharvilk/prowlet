@@ -154,12 +154,14 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       review: inputs.review,
       retries: inputs.retries,
       rng,
-      // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, the review model and effort.
-      clearCheck: app.clearCheck(
-        reviewOptionsFor(inputs.schedule).reviewerBudgetUsd,
-        inputs.schedule.reviewModel ?? null,
-        inputs.review.effort,
-      ),
+      // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review
+      // effort; the scheduler picks its model.
+      clearCheck: (model) =>
+        app.clearCheck(
+          reviewOptionsFor(inputs.schedule).reviewerBudgetUsd,
+          model,
+          inputs.review.effort,
+        ),
       stop,
       onCondition: (condition) => raiseCondition(state, condition, dry),
     })
@@ -296,14 +298,6 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
   say(`prowlet: watching${dry ? ` (${DRY_NOTE}; no notifications sent)` : ''}; Ctrl-C stops it`)
-  // The local API reads the same store and settings as the loop; a port it cannot take costs nothing else.
-  const window = await openWindow({
-    context,
-    read: () => ({ config: state.config, store }),
-    record: (windowStatus) => store.patchState({ windowStatus }),
-    say,
-  })
-
   // The chat worker has its own stop: the service's stop request, or the loop ending for any other reason.
   const askStop = new AbortController()
   const onStop = (): void => askStop.abort()
@@ -346,6 +340,15 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       )
     },
   })
+  // The local API reads the same store and settings as the loop; a port it cannot take costs nothing else.
+  const window = await openWindow({
+    context,
+    read: () => ({ config: state.config, store }),
+    record: (windowStatus) => store.patchState({ windowStatus }),
+    say,
+    wakeAsks: () => asks.kick(),
+  })
+
   const answering = asks.run()
 
   await runLoop({

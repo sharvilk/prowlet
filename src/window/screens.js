@@ -4,7 +4,7 @@
 import {
   absoluteTime,
   ATTEMPT_WORDS,
-  clockWithZone,
+  limitEndWords,
   clockWords,
   compact,
   dollars,
@@ -501,7 +501,7 @@ function limitsPanel(doc, inbox) {
           ? limitRow('Claude usage limit', 'Clear', 'Reviews are not waiting for it.')
           : limitRow(
               'Claude usage limit',
-              `until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+              `until ${limitEndWords(health)}`,
               'Reviews wait until it ends.',
             ),
     ),

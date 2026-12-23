@@ -19,6 +19,8 @@ import {
   actionOutcome,
   actionRequest,
   answerElsewhere,
+  bannerView,
+  setConnectionLost,
   outcomeKind,
   bannerText,
   confirmView,
@@ -29,6 +31,7 @@ import {
   copyLink,
   copyTarget,
   canSelectTab,
+  cannotReadView,
   charCount,
   checkAnswers,
   closeTab,
@@ -38,16 +41,22 @@ import {
   fitTabs,
   frameErrorView,
   hashAction,
+  holdWords,
   loadedScreen,
   isPaletteKey,
   isPaletteShortcut,
-  messageView,
   newActionGate,
   newNavigationFocus,
   newPoll,
   newRefreshState,
   newRequestCounter,
+  newScrollMemory,
   nextTab,
+  nothingShown,
+  COMMANDS,
+  SEEN_ENTRY,
+  setServiceRunning,
+  signedOutView,
   openTab,
   owlState,
   owlWords,
@@ -56,6 +65,7 @@ import {
   parseClose,
   parseRoute,
   parseTab,
+  reasonKey,
   PULSE_MS,
   PULSE_TIMEOUT_MS,
   pulseFailed,
@@ -126,7 +136,7 @@ const VIEWS = {
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
-  backlog: (doc, now) => backlogView(doc, now, listsUi),
+  backlog: (doc, now) => backlogView(doc, now, listsUi, lastInbox?.health ?? null),
   people: (doc, now) => peopleView(doc, now, listsUi),
   bots: (doc, now) => botsView(doc, now),
 }
@@ -169,6 +179,12 @@ let last = null
 // cleared when the note is kept or the owner goes to another screen.
 let noteDraft = ''
 let state = newRefreshState()
+// Where each address was scrolled to, the address the screen on the page is for, and the scroll to restore at the first draw of the next one.
+const scrolls = newScrollMemory()
+let drawnHash = null
+let restore = null
+// the page puts the scroll back itself: the browser's own restoring would move the screen being left before it is noted
+history.scrollRestoration = 'manual'
 // What the cheap poll and the full reads have told the page: the store's change mark, when each last worked, and the health block the status bar shows.
 let poll = newPoll()
 let health = null
@@ -176,7 +192,7 @@ let statusShown = null
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
-  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
+  `${signatureOf(data, now)}|${lastInbox === null ? '' : holdWords(lastInbox.health)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body) {
@@ -505,10 +521,54 @@ function showNotice(text, lifetimeMs = null, warning = false) {
   }, 50)
 }
 
+let bannerShown = null
+
 function showBanner() {
   const text = bannerText(state)
   banner.hidden = text === null
-  banner.textContent = text ?? ''
+  if (text === bannerShown) return
+  bannerShown = text
+  redraw(banner, text === null ? [] : bannerView(text), () => document.getElementById('title'))
+}
+
+/** The element that scrolls the screen: the screen or one holding it, else the page. It is found, whatever the width. */
+function scroller() {
+  const candidates = [screen, ...screen.children]
+  for (let e = screen.parentElement; e !== null; e = e.parentElement) candidates.push(e)
+  const found = candidates.find(
+    (e) =>
+      e.scrollHeight > e.clientHeight && /auto|scroll/.test(window.getComputedStyle(e).overflowY),
+  )
+  return found ?? document.scrollingElement
+}
+
+/**
+ * Keeps what is drawn honest about contact: once the service stops answering (or answers with errors), the screen on
+ * the page and the owl are drawn again in the past form, from what was last read; and again when contact is back.
+ */
+function noteContact() {
+  if (!setConnectionLost(poll.pulseFailedSince !== null || state.failedSince !== null)) return
+  const lost = poll.pulseFailedSince !== null || state.failedSince !== null
+  frameShown = null
+  drawOwl(lost ? null : lastInbox, lost)
+  if (last === null || last.hash !== location.hash || drawnHash !== location.hash) return
+  const now = Date.now()
+  show(VIEWS[last.route.name](last.data, now, last.route), { moveFocus: false })
+  shown = screenSignature(last.data, now)
+}
+
+/** Closes the confirmation and the palette: neither belongs to a screen that is gone. Nothing is done or focused. */
+function closeOverlays() {
+  if (dialog.open) {
+    keepReason()
+    asked = null
+    dialog.close()
+  }
+  if (palette.open) {
+    paletteRun = null
+    paletteFrom = null
+    palette.close()
+  }
 }
 
 /** Signed out: only the message stays; the navigation and Refresh have nothing to do any more. */
@@ -516,10 +576,31 @@ function stop(message) {
   signedIn = false
   last = null
   clearTimeout(timer)
+  closeOverlays()
   document.body.dataset.signedOut = 'true'
   banner.hidden = true
-  show(messageView('Open PRowlet again', message), { moveFocus: true })
+  copyField.hidden = true
+  showNotice(null)
+  // the state of the service can no longer be read, so the top bar says nothing about it
+  drawOwl(null)
+  owlWord.textContent = ''
+  document.title = 'Open PRowlet again - PRowlet'
+  show(signedOutView(), { moveFocus: true })
   live.textContent = message
+}
+
+/** Puts the address's own screen up, saying it could not be read, when the page is still showing another address's. */
+function showCannotRead(route, hash, error, moveFocus) {
+  markNav(route.name)
+  document.title = `${route.title} - PRowlet`
+  const known = health
+  drawFrame(lastInbox, Date.now())
+  health = known ?? health
+  const signature = `cannot|${hash}|${answeredBadly(error)}`
+  if (!moveFocus && signature === shown) return
+  show(cannotReadView(route.title, answeredBadly(error)), { moveFocus })
+  shown = signature
+  drawnHash = null
 }
 
 /** The store's change mark from one cheap poll; null when it cannot be had (the read goes on without it). */
@@ -549,8 +630,10 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     tab = tabAfterLoad(last, hash, tab)
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     if (inbox !== null) lastInbox = inbox
-    // a change of zone moves every time on the page and the status bar
-    if (setShownZone(inbox?.health?.zone ?? data?.zone)) {
+    // a change of zone moves every time on the page and the status bar; a service that stopped or started, its words
+    const stoppedOrStarted = setServiceRunning(inbox?.health?.service.running)
+    const back = setConnectionLost(false)
+    if (setShownZone(inbox?.health?.zone ?? data?.zone) || stoppedOrStarted || back) {
       shown = null
       frameShown = null
     }
@@ -560,6 +643,10 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     if (moveFocus || signature !== shown) {
       show(VIEWS[route.name](data, now, route), { moveFocus })
       shown = signature
+      drawnHash = hash
+      // after the focus, which would scroll the screen to its title
+      if (restore !== null) scroller().scrollTop = restore
+      restore = null
     }
     last = loadedScreen(route, data, hash)
     const ref = tabRef(route)
@@ -581,11 +668,13 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     state = result.state
     say(result.say)
     showBanner()
+    if (nothingShown(last, hash)) showCannotRead(route, hash, error, moveFocus)
     // the owl says so too, and the frame is drawn again once a read works
     drawOwl(null, true)
     frameShown = null
     poll = readFailed(poll, Date.now())
     drawStatus(Date.now())
+    noteContact()
   }
 }
 
@@ -603,7 +692,8 @@ async function tick() {
     poll = step.poll
     reread = step.reread
     health = body.health
-    if (setShownZone(body.health.zone)) {
+    const stoppedOrStarted = setServiceRunning(body.health.service?.running)
+    if (setShownZone(body.health.zone) || stoppedOrStarted) {
       shown = null
       frameShown = null
     }
@@ -613,6 +703,7 @@ async function tick() {
     reread = poll.fullAt === null || Date.now() - poll.fullAt >= FULL_READ_MS
   }
   drawStatus(Date.now())
+  noteContact()
   if (reread) await render({ moveFocus: false, manual: false, mark: poll.mark })
 }
 
@@ -630,11 +721,16 @@ function schedule() {
 }
 
 async function navigate() {
+  closeOverlays()
+  if (drawnHash !== null) scrolls.leave(drawnHash, scroller().scrollTop)
+  drawnHash = null
+  // only Back and Forward bring a screen back where it was left; a click opens it at the top
+  restore = scrolls.arrive(location.hash, history.state)
+  history.replaceState(SEEN_ENTRY, '')
   shown = null
   last = null
   noteDraft = ''
   noteWasOver = false
-  keptReason = null
   listsUi = newListsUi(parseRoute(location.hash))
   activityUi = newActivityUi()
   copyField.hidden = true
@@ -648,6 +744,8 @@ async function navigate() {
  * button was on; the owner can leave it while the dialog is open or while the action runs.
  */
 async function perform(action, key, at = location.hash) {
+  // a typed reason is kept until it has been sent and accepted, for the next time a dialog for this finding opens
+  if (action.reason !== undefined) keptReasons.set(reasonKey(action), action.reason)
   if (!gate.start()) return
   // the message of the action before is not about this one, so it goes now and not when this one is answered
   showNotice(null)
@@ -670,11 +768,7 @@ async function perform(action, key, at = location.hash) {
     noteDraft = ''
     noteWasOver = false
   }
-  // the reason typed for "Remember this" is kept when the command refused it, for the next time that dialog opens
-  keptReason =
-    action.remember === true && !outcome.ok
-      ? { key: reasonKey(action), reason: action.reason }
-      : null
+  if (action.reason !== undefined && outcome.ok) keptReasons.delete(reasonKey(action))
   const moved = () => location.hash !== at
   showNotice(
     moved() ? answerElsewhere(action, outcome.say) : outcome.say,
@@ -722,10 +816,16 @@ const includeBox = document.getElementById('confirm-include-box')
 const includeField = document.getElementById('confirm-include')
 const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
-// The reason the owner typed in "Remember this" that the command then refused; the dialog for the same button opens with it again.
-let keptReason = null
-/** What a kept reason belongs to: one finding of one pull request, never another one with the same number. */
-const reasonKey = (action) => `${action.repo}#${action.number}:${action.id}`
+// Reasons typed and not yet accepted, by finding: a refusal or a change of address does not lose them.
+const keptReasons = new Map()
+
+/** Keeps what is typed in the open reason dialog before it is closed from outside; an emptied field forgets the reason. */
+function keepReason() {
+  if (asked === null || asked.view.reason === undefined) return
+  const key = reasonKey(asked.action)
+  if (reasonField.value.trim() === '') keptReasons.delete(key)
+  else keptReasons.set(key, reasonField.value)
+}
 
 // Whether each counted field is over its limit, so the page announces the crossing once and not on every key.
 let reasonWasOver = false
@@ -776,9 +876,7 @@ function ask(action, key) {
   document.getElementById('confirm-text').textContent = view.text
   showFacts(view.facts)
   showFields(view)
-  if (action.remember === true && keptReason?.key === reasonKey(action)) {
-    reasonField.value = keptReason.reason
-  }
+  if (view.reason !== undefined) reasonField.value = keptReasons.get(reasonKey(action)) ?? ''
   countReason()
   document.getElementById('confirm-yes').textContent = view.confirm
   dialog.returnValue = ''
@@ -808,6 +906,8 @@ document.getElementById('confirm-no').addEventListener('click', () => dialog.clo
 // refresh may have drawn the screen again meanwhile.
 dialog.addEventListener('close', () => {
   const { action, key, answers, at } = asked ?? {}
+  // a restored reason that was emptied before Cancel is not put back next time
+  if (asked !== null && reasonField.value.trim() === '') keepReason()
   asked = null
   if (action === undefined) return
   if (dialog.returnValue === 'confirm') perform(withAnswers(action, answers), key, at)
@@ -875,6 +975,19 @@ function changeActivity(change) {
 
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
+  const command = COMMANDS[button.dataset.copy]
+  if (command !== undefined) {
+    const clipboard = window.navigator.clipboard
+    const result = await copyLink(
+      command,
+      clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
+    )
+    showNotice(
+      result.copied ? result.say : `Could not copy. Type ${command} in a terminal.`,
+      result.copied ? COPIED_LIFETIME_MS : null,
+    )
+    return
+  }
   if (button.dataset.copy === 'findings') {
     const at = location.hash
     const clipboard = window.navigator.clipboard
@@ -1108,8 +1221,14 @@ screen.addEventListener('keydown', (event) => {
   event.preventDefault()
   if (selectTab(next)) focusKey(`tab-${next}`)
 })
+banner.addEventListener('click', (event) => {
+  const button =
+    event.target instanceof window.Element ? event.target.closest('button[data-copy]') : null
+  if (button instanceof HTMLElement) copy(button)
+})
 screen.addEventListener('click', (event) => {
   const target = event.target instanceof HTMLElement ? event.target : null
+  if (target?.closest('button[data-retry]')) return render({ moveFocus: true, manual: true })
   const tabButton = target?.closest('button[data-tab]')
   if (tabButton instanceof HTMLElement) return selectTab(parseTab(tabButton.dataset.tab))
   const listButton = target?.closest('button[data-list]')

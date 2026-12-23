@@ -27,6 +27,8 @@ import { MAX_SUMMARY_CHARS, pullRequestUrl } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import { readStoredReserve } from './reserve.js'
 import type { StoredReserve } from './reserve.js'
+import { quietUntil } from './scheduler.js'
+import type { QuietHours } from './scheduler.js'
 import { conditionKey, conditionStands } from './touched.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
@@ -153,6 +155,8 @@ export type HealthInput = {
   usage: readonly StoredPassUsage[]
   zone: string
   now: number
+  /** The settings that hold reviews by the clock or the day's count; absent means neither is set. */
+  schedule?: { quietHours: QuietHours | null; dailyCap: number | null }
 }
 
 export type HealthView = {
@@ -175,6 +179,10 @@ export type HealthView = {
   throttle: { until: number } | null
   /** Background checks wait for GitHub requests to come back; only while a service is running. */
   reserve: StoredReserve | null
+  /** No review starts until the quiet hours end. */
+  quietHours: { until: number } | null
+  /** Today's reviews reached `max_reviews_per_day`; the next one starts after midnight. */
+  dailyCap: { cap: number } | null
   /** The service stopped while a review was running. */
   interrupted: boolean
   queue: { reviewing: number; queued: number; backlog: number; failed: number }
@@ -206,6 +214,8 @@ export function healthView(input: HealthInput): HealthView {
     backlog: countState(jobs, 'backlog'),
     failed: countState(jobs, 'failed'),
   }
+  const cap = input.schedule?.dailyCap ?? null
+  const quietEnd = quietUntil(now, input.schedule?.quietHours ?? null, input.zone)
   return {
     service: { running: lock.held, pid: lock.held ? lock.pid : null },
     zone: input.zone,
@@ -234,6 +244,8 @@ export function healthView(input: HealthInput): HealthView {
         ? { until: state.throttle.until }
         : null,
     reserve: lock.held ? readStoredReserve(state.requestReserve, now) : null,
+    quietHours: quietEnd === null ? null : { until: quietEnd },
+    dailyCap: cap !== null && input.reviewsToday >= cap ? { cap } : null,
     interrupted: !lock.held && queue.reviewing > 0,
     queue,
     today: {
@@ -255,6 +267,7 @@ export function readHealth(
   lock: HealthInput['lock'],
   zone: string,
   now: number,
+  schedule?: HealthInput['schedule'],
 ): HealthView {
   return healthView({
     state: store.getState(),
@@ -264,6 +277,7 @@ export function readHealth(
     usage: store.listUsage(now - 2 * DAY_MS),
     zone,
     now,
+    ...(schedule === undefined ? {} : { schedule }),
   })
 }
 
@@ -693,8 +707,10 @@ export function readInbox(
   watched: readonly string[] = [],
   /** The queued first reviews still waiting for their head to stand still (`firstReviewWaits`), by job id. */
   firstWaits?: ReadonlyMap<number, number>,
+  /** `schedule.quiet_hours`, so the health block says when they hold reviews. */
+  quietHours: QuietHours | null = null,
 ): InboxView {
-  const health = readHealth(store, lock, zone, now)
+  const health = readHealth(store, lock, zone, now, { quietHours, dailyCap })
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
   const state = store.getState()
   const dayStart = startOfLocalDay(now, zone)
@@ -766,6 +782,7 @@ export type HealthDocument = Omit<
   | 'usageLimit'
   | 'throttle'
   | 'reserve'
+  | 'quietHours'
 > & {
   lastCheckAt: string | null
   lastFailure: { sentence: string; at: string } | null
@@ -775,6 +792,7 @@ export type HealthDocument = Omit<
   usageLimit: { until: string } | null
   throttle: { until: string } | null
   reserve: (Omit<StoredReserve, 'until'> & { until: string }) | null
+  quietHours: { until: string } | null
 }
 
 export function healthDocument(health: HealthView): HealthDocument {
@@ -793,6 +811,7 @@ export function healthDocument(health: HealthView): HealthDocument {
     throttle: health.throttle === null ? null : { until: iso(health.throttle.until) },
     reserve:
       health.reserve === null ? null : { ...health.reserve, until: iso(health.reserve.until) },
+    quietHours: health.quietHours === null ? null : { until: iso(health.quietHours.until) },
   }
 }
 

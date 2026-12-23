@@ -11,6 +11,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { engineReason } from '../../../src/core/history.js'
+import { tooBigNotification } from '../../../src/core/notifications.js'
+import type { WatchStore } from '../../../src/core/watch-ports.js'
+
 import { startChrome } from './chrome.js'
 import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js'
 import type { CopyFolder } from './leftovers.js'
@@ -77,6 +81,8 @@ const go = async (page: Page, to: string, until: string): Promise<void> => {
 }
 const title = (text: string): string =>
   `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+/** A pull request's own page is drawn, whichever one: a list's first rows depend on what earlier flows left in it. */
+const ON_A_PULL = "!!document.querySelector('#screen [role=tablist]')"
 /** Nothing on the screen is wider than the window or runs out of its row. */
 const fits = async (page: Page): Promise<void> => {
   const wide = await page.eval<string[]>(
@@ -873,7 +879,7 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
   })
 })
 
-flow('pause and resume', async ({ page }, step) => {
+flow('pause and resume', async ({ page, server }, step) => {
   await go(page, '#/', title('Home'))
   await step('Pause asks first, then the strip and the owl change', async () => {
     await page.click('#top-actions button')
@@ -902,6 +908,44 @@ flow('pause and resume', async ({ page }, step) => {
       'the owl to wake',
     )
     assert.ok((await page.text('#statusbar')).includes('Running'))
+  })
+  await step('a usage limit says its day, and Check now asks Claude at once', async () => {
+    const now = Date.now()
+    const limit = {
+      until: now + 3 * 86_400_000,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: now,
+      scope: 'weekly',
+      source: 'reset' as const,
+      resetText: null,
+    }
+    server.store.patchState({ usageLimit: limit })
+    try {
+      await page.click('#refresh')
+      await has(page, 'Reviews are waiting for the Claude usage limit, until')
+      assert.match(await page.text('#statusbar'), /Usage limit until [A-Z][a-z]{2} \d{1,2}, /)
+      await page.shot('usage-limit-home')
+      await page.clickText('#screen button', 'Check now')
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      assert.match(await page.text('#confirm'), /Ask Claude now whether the usage limit is over/)
+      await page.shot('usage-limit-check-now')
+      await confirmAndWait(page)
+      await page.waitFor(
+        "document.body.innerText.includes('Claude is being asked now.')",
+        'the answer in words',
+      )
+      assert.equal(server.store.getState().usageLimit?.asked, true)
+    } finally {
+      server.store.patchState({ usageLimit: null })
+      await page.click('#refresh')
+    }
+    await page.waitFor(
+      "document.getElementById('statusbar').innerText.includes('Running')",
+      'the wait to be over',
+    )
   })
 })
 
@@ -948,16 +992,14 @@ flow('messages', async ({ page }, step) => {
     await sleep(300)
     assert.equal(await page.eval('document.activeElement?.id'), 'refresh')
   })
-  await step('leaving with the dialog open counts as another screen too', async () => {
+  await step('leaving with the dialog open closes it, and nothing is sent', async () => {
     await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
     await page.click('button[data-key="review-pull"]')
     await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
     await go(page, '#/needs-you', title('Needs you'))
-    await confirmAndWait(page)
-    await page.waitFor('window.__held.length === 1', 'the action to be sent')
-    await answerHeld(page, 422, 'the draft is gone')
-    const said = await waitNotice(page, 'the draft is gone')
-    assert.match(said, /^acme\/api#101: Could not do that: the draft is gone/)
+    assert.equal(await page.eval("document.getElementById('confirm').open"), false)
+    await sleep(300)
+    assert.equal(await page.eval('window.__held.length'), 0)
   })
 })
 
@@ -1923,15 +1965,17 @@ flow(
         assert.equal(await page.text('#confirm-reason-count'), '0 of 300 characters')
         await page.press('Escape')
         await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
-        // back on the first one, the dialog starts empty again and the reason is typed once more
+        // back on the first one, the reason is still there: leaving the screen does not lose it
         await go(page, `#/pull/acme/api/${N}`, title(`Own pull request ${N}`))
         await page.waitFor(
           `document.querySelector('${card(ordinary)}')?.dataset.head === '${headOf(998)}'`,
           'the card to be drawn again',
         )
         await open(remember(ordinary))
-        assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
-        await page.type('Bounded by the caller, which checks the size first')
+        assert.equal(
+          await page.eval<string>("document.getElementById('confirm-reason').value"),
+          'Bounded by the caller, which checks the size first',
+        )
       },
     )
     await step(
@@ -2500,8 +2544,8 @@ flow('activity checks', async ({ page }, step) => {
       )
       assert.equal(await actRows(), shownByDefault + 2)
       const text = await page.text('#screen')
-      assert.match(text, /found: 1 skipped · 6 times, \d\d:\d\d to \d\d:\d\d/)
-      assert.match(text, /found: 1 skipped · 3 times, \d\d:\d\d to \d\d:\d\d/)
+      assert.match(text, /found: 1 skipped · 6 times, \d{1,2}:\d\d.[AP]M to \d{1,2}:\d\d.[AP]M/)
+      assert.match(text, /found: 1 skipped · 3 times, \d{1,2}:\d\d.[AP]M to \d{1,2}:\d\d.[AP]M/)
       await has(page, 'Hide them')
       await showRow(page, '6 times,')
     },
@@ -3405,7 +3449,7 @@ flow('window layout', async ({ page }, step) => {
   await step('the state words beside the owl show whole', async () => {
     await page.press('Escape')
     const words = [
-      'Usage limit until 15:05 PST',
+      'Usage limit until Dec 26, 12:02 AM GMT+5:30',
       'PRowlet cannot be reached',
       'Switched off by an administrator',
     ]
@@ -3634,6 +3678,393 @@ flow('people', async ({ page, server }, step) => {
   })
 })
 
+/** A check and a job for a pull request a flow adds by itself. */
+const checkFor = (n: number, now: number): Parameters<WatchStore['saveCheck']>[0] => ({
+  repo: 'acme/api',
+  number: n,
+  seenUpdatedAt: null,
+  verdict: 'accepted',
+  reason: null,
+  baseline: false,
+  checkedAt: now,
+  fingerprint: null,
+  detail: null,
+})
+const jobFor = (
+  n: number,
+  state: 'queued' | 'backlog',
+  title: string,
+): NonNullable<Parameters<WatchStore['saveCheck']>[1]> => ({
+  repo: 'acme/api',
+  number: n,
+  headSha: headOf(n),
+  baseSha: headOf(1),
+  baseRef: 'main',
+  title,
+  author: 'sam-r',
+  via: 'user',
+  state,
+  source: 'notification',
+})
+
+// Runs late: it adds a long Backlog and a failed job, which no other flow's counts expect.
+flow(
+  'window truth',
+  async ({ page, server }, step) => {
+    const bar = (): Promise<string> => page.text('#statusbar')
+    const banner = (): Promise<string> =>
+      page.eval<string>(
+        "document.getElementById('banner').hidden ? '' : document.getElementById('banner').innerText",
+      )
+    const screenSays = async (words: string): Promise<void> => {
+      await page.waitFor(
+        `document.getElementById('screen').innerText.toLowerCase().includes(${JSON.stringify(words.toLowerCase())})`,
+        `the screen to say ${words}`,
+        20_000,
+      )
+    }
+    const dialogShut = (): Promise<boolean> =>
+      page.eval<boolean>(
+        "!document.getElementById('confirm').open && !document.getElementById('palette').open",
+      )
+    // each step starts from a service that answers and a page freshly loaded, so one that fails leaves the next alone
+    const fresh = async (): Promise<void> => {
+      server.failWith(null)
+      server.stopService(false)
+      await server.stopListening()
+      await server.startListening()
+      await page.goto('about:blank')
+      await page.goto(`${server.url}/`)
+      await page.waitFor(title('Home'), 'Home')
+    }
+    /** A pull request left to the owner because it was too big: a fixed cause, so a new review ends the same way. */
+    const tooBig = (n: number, name: string): void => {
+      const now = Date.now()
+      server.store.saveCheck(checkFor(n, now), jobFor(n, 'queued', name))
+      const others: number[] = []
+      let claimed = server.store.claimNext(now)
+      while (claimed !== undefined && claimed.number !== n) {
+        others.push(claimed.id)
+        claimed = server.store.claimNext(now)
+      }
+      assert.ok(claimed, 'the job was not claimed')
+      server.store.releaseClaim(
+        claimed.id,
+        now,
+        engineReason('too-big'),
+        1,
+        tooBigNotification({ ...claimed, jobId: claimed.id }, now, false),
+      )
+      for (const id of others) server.store.requeue(id, now)
+    }
+    await go(page, '#/', title('Home'))
+
+    await step('a stopped service: nothing is said to be reviewing', async () => {
+      server.stopService(true)
+      await page.waitFor(
+        "document.getElementById('statusbar').innerText.includes('Stopped')",
+        'the stopped word',
+        20_000,
+      )
+      await page.click('#refresh')
+      await screenSays('PRowlet is not running')
+      assert.match(await bar(), /0 reviewing, 1 interrupted/)
+      assert.doesNotMatch(await bar(), /reviewing since/)
+      await page.waitFor(
+        `document.getElementById('now-h')?.innerText.toLowerCase() === 'interrupted'`,
+        'the Interrupted panel',
+      )
+      // the job PRowlet was stopped in has no running time; only the queued rows below say how long ago
+      assert.equal(await page.count('section[aria-labelledby="now-h"] > ul .when'), 0)
+      await screenSays('Next in line. PRowlet is not running.')
+      await screenSays('If it does not come back, run prowlet status in a terminal')
+      assert.doesNotMatch(await page.text('#screen'), /prowlet start/)
+      await page.shot('truth-stopped-home')
+      await page.click('button[data-key="copy-status"]')
+      await page.waitFor(
+        "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
+        'the answer of the copy button',
+      )
+      await go(page, '#/pull/acme/web/131', title('Add a dark theme'))
+      await screenSays('Interrupted')
+      assert.doesNotMatch(await page.text('#screen'), /reviewing now/i)
+      await page.shot('truth-stopped-pull')
+      await go(page, '#/backlog', title('Backlog'))
+      await screenSays('nothing starts until')
+      server.stopService(false)
+      await page.waitFor(
+        "document.getElementById('statusbar').innerText.includes('Running')",
+        'the running word',
+        20_000,
+      )
+    })
+
+    await step('a service that stops answering: nothing is said to be under way now', async () => {
+      await fresh()
+      const gone = async (): Promise<void> => {
+        await server.stopListening()
+        await page.waitFor(
+          "!document.getElementById('banner').hidden",
+          'the banner of a lost service',
+          30_000,
+        )
+      }
+      const sentence = 'If it does not come back, run prowlet status in a terminal.'
+      await gone()
+      assert.match(await bar(), /Not reachable/)
+      assert.match(await bar(), /1 reviewing when last read/)
+      assert.doesNotMatch(await bar(), /reviewing since/)
+      assert.equal(
+        (await page.text('#now-h')).toLowerCase(),
+        'reviewing when last read',
+        'the panel still says now',
+      )
+      assert.equal(await page.count('section[aria-labelledby="now-h"] > ul .when'), 0)
+      assert.match(await banner(), /figures shown are from before that, read at \d/)
+      assert.ok((await banner()).includes(sentence), await banner())
+      await page.shot('truth-unreachable-home')
+      await page.click('#banner button[data-copy="status"]')
+      await page.waitFor(
+        "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
+        'the answer of the copy button',
+      )
+      await server.startListening()
+      await page.waitFor("document.getElementById('banner').hidden", 'contact again', 30_000)
+      await page.waitFor(
+        "document.getElementById('now-h')?.innerText.toLowerCase() === 'reviewing now'",
+        'the panel after contact',
+        20_000,
+      )
+      await go(page, '#/pull/acme/web/131', title('Add a dark theme'))
+      await gone()
+      await screenSays('Reviewing when last read')
+      assert.doesNotMatch(await page.text('#screen'), /reviewing now/i)
+      await page.shot('truth-unreachable-pull')
+      await server.startListening()
+    })
+
+    await step('a typed reason is kept when the address changes', async () => {
+      await fresh()
+      await go(page, '#/', title('Home'))
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      const reason = 'a long typed reason'
+      for (const action of ['dismiss-finding', 'remember']) {
+        const button =
+          action === 'remember'
+            ? 'button[data-remember]'
+            : 'button[data-action="dismiss-finding"]:not([data-remember])'
+        await page.click(button)
+        await page.waitFor("document.getElementById('confirm').open", 'the reason dialog')
+        await page.eval(`document.getElementById('confirm-reason').value = '${reason} ${action}'`)
+        await page.eval('history.back()')
+        await page.waitFor(title('Home'), 'Home')
+        await page.eval('history.forward()')
+        await page.waitFor(title('Add retry to the uploader'), 'the pull request again')
+        await page.click(button)
+        await page.waitFor("document.getElementById('confirm').open", 'the reason dialog again')
+        assert.equal(
+          await page.eval("document.getElementById('confirm-reason').value"),
+          `${reason} ${action}`,
+        )
+        await page.shot(`truth-kept-reason-${action}`)
+        await page.click('#confirm-no')
+      }
+    })
+
+    await step('at 700 wide, Back keeps the place in a long list', async () => {
+      await fresh()
+      const now = Date.now()
+      for (let n = 1000; n < 1150; n++)
+        server.store.saveCheck(checkFor(n, now), jobFor(n, 'backlog', `Backlog entry number ${n}`))
+      await page.viewport(700)
+      try {
+        const where =
+          'Math.round(document.scrollingElement.scrollTop + document.getElementById("screen").scrollTop)'
+        await go(page, '#/backlog', title('Backlog'))
+        await page.click('#refresh')
+        await page.waitFor(
+          "document.querySelectorAll('#screen .lrow').length > 150",
+          'the long list',
+        )
+        await page.eval(
+          "document.getElementById('screen').scrollTop = 1500; document.scrollingElement.scrollTop = 1500",
+        )
+        const left = await page.eval<number>(where)
+        assert.ok(left > 1000, `the list did not scroll: ${left}`)
+        // whichever pull request is there: other flows leave rows of their own in the Backlog
+        await page.eval(`document.querySelectorAll('#screen .lrow a[href^="#/pull/"]')[40].click()`)
+        await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
+        await page.waitFor(ON_A_PULL, 'the pull request page')
+        await sleep(300)
+        await page.eval('history.back()')
+        await page.waitFor(title('Backlog'), 'the Backlog again')
+        await sleep(300)
+        assert.equal(await page.eval(where), left)
+        await page.shot('truth-narrow-back')
+      } finally {
+        await page.viewport(1280)
+      }
+    })
+
+    await step('"N more in this group" is a link to the group', async () => {
+      await fresh()
+      for (let n = 1500; n < 1506; n++) tooBig(n, `Rewrite every module, part ${n}`)
+      await page.click('#refresh')
+      await screenSays('too big to review in full')
+      const groups = await page.eval<string[]>(
+        `[...document.querySelectorAll('button[data-group]')].map((b) => b.dataset.group)`,
+      )
+      let href: string | null = null
+      for (const key of groups) {
+        const open = await page.eval<boolean>(
+          `document.querySelector('button[data-group="${key}"]').getAttribute('aria-expanded') === 'true'`,
+        )
+        if (!open) await page.click(`button[data-group="${key}"]`)
+        href = await page.eval<string | null>(
+          `document.querySelector('#grp-${key} .grp-more a')?.getAttribute('href') ?? null`,
+        )
+        if (href !== null) {
+          assert.equal(href, `#/needs-you/${key}`)
+          await page.shot('truth-more-in-group')
+          await page.click(`#grp-${key} .grp-more a`)
+          break
+        }
+      }
+      assert.ok(href, 'no group has a link for the rows it does not show')
+      await page.waitFor(`location.hash === ${JSON.stringify(href)}`, 'the group page')
+    })
+
+    await step(
+      'a click while unreachable says what could not be read, and Retry reads it',
+      async () => {
+        await fresh()
+        await go(page, '#/', title('Home'))
+        await server.stopListening()
+        await page.click('a[data-key="nav-usage"]')
+        await page.waitFor(title('Cannot read Usage'), 'the cannot-read screen')
+        assert.equal(await page.eval('document.title'), 'Usage - PRowlet')
+        assert.equal(
+          await page.eval(
+            'document.querySelector("#side nav a[aria-current=page]").dataset.screen',
+          ),
+          'usage',
+        )
+        await screenSays('could not be reached')
+        assert.match(await banner(), /Could not reach PRowlet since \d{1,2}:\d\d\s?[AP]M\./)
+        await page.shot('truth-unreachable-usage')
+        await go(page, '#/pull/acme/api/101', title('Cannot read acme/api #101'))
+        await server.startListening()
+        await page.click('button[data-key="retry"]')
+        await page.waitFor(title('Add retry to the uploader'), 'the pull request after Retry')
+      },
+    )
+
+    await step('an error on the first load does not stay on Loading', async () => {
+      await fresh()
+      await go(page, '#/', title('Home'))
+      server.failWith(500)
+      await page.eval('location.reload()')
+      await page.waitFor(title('Cannot read Home'), 'the cannot-read screen on first load')
+      assert.match(await banner(), /answered with an error/)
+      assert.doesNotMatch(await banner(), /figures/)
+      await screenSays('If this stays, run prowlet status in the terminal.')
+      assert.doesNotMatch(await page.text('#screen'), /Loading/)
+      await page.shot('truth-first-load-error')
+      server.failWith(null)
+      await page.click('button[data-key="retry"]')
+      await page.waitFor(title('Home'), 'Home after Retry')
+      await screenSays('Ended today')
+    })
+
+    await step('Back from a pull request keeps the place in a 150-row list', async () => {
+      await fresh()
+      const now = Date.now()
+      for (let n = 1000; n < 1150; n++)
+        server.store.saveCheck(checkFor(n, now), jobFor(n, 'backlog', `Backlog entry number ${n}`))
+      await go(page, '#/backlog', title('Backlog'))
+      await page.click('#refresh')
+      await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
+      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.eval(
+        `[...document.querySelectorAll('#screen a.repo, #screen .lrow a[href^="#/pull/"]')].find((a) => a.getBoundingClientRect().top > 200).click()`,
+      )
+      await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
+      await page.waitFor(ON_A_PULL, 'the pull request page')
+      await sleep(300)
+      await page.eval('history.back()')
+      await page.waitFor(title('Backlog'), 'the Backlog again')
+      await sleep(300)
+      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 1500)
+    })
+
+    await step('a click opens a list at the top, though it was left further down', async () => {
+      await fresh()
+      await go(page, '#/backlog', title('Backlog'))
+      await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
+      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.click('a[data-key="nav-home"]')
+      await page.waitFor(title('Home'), 'Home')
+      await page.eval(`document.querySelector('a[href="#/backlog"]').click()`)
+      await page.waitFor(title('Backlog'), 'the Backlog again')
+      await sleep(300)
+      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 0)
+      // and Back then Forward bring back where each was
+      await page.eval("document.getElementById('screen').scrollTop = 700")
+      await page.eval('history.back()')
+      await page.waitFor(title('Home'), 'Home by Back')
+      await page.eval('history.forward()')
+      await page.waitFor(title('Backlog'), 'the Backlog by Forward')
+      await sleep(300)
+      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 700)
+    })
+
+    await step('a dialog or the palette closes when the address changes', async () => {
+      await fresh()
+      await go(page, '#/', title('Home'))
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      await page.click('button[data-key="review-pull"]')
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      await page.eval('history.back()')
+      await page.waitFor(title('Home'), 'Home')
+      assert.ok(await dialogShut(), 'the confirmation stayed over another page')
+      await page.click('#search')
+      await page.eval("location.hash = '#/usage'")
+      await page.waitFor(title('Usage'), 'Usage')
+      assert.ok(await dialogShut(), 'the palette stayed over another page')
+    })
+
+    await step(
+      'Review again after a stop with a fixed cause says to expect the same stop',
+      async () => {
+        await fresh()
+        const n = 1510
+        tooBig(n, 'Rewrite every module')
+        await go(page, `#/pull/acme/api/${n}`, title('Rewrite every module'))
+        await screenSays('expect the same stop')
+        assert.doesNotMatch(await page.text('#screen'), /tries it again/)
+        await page.click('button[data-key="review-pull"]')
+        await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+        assert.match(await page.text('#confirm'), /expect the same stop, unless/)
+        await page.shot('truth-review-again-same-stop')
+        await page.click('#confirm-no')
+      },
+    )
+
+    await step('localhost answers a page that says to run prowlet open', async () => {
+      await fresh()
+      const home = `${server.url}/`
+      await page.goto(`http://localhost:${server.port}/`)
+      await page.waitFor("document.body.innerText.includes('prowlet open')", 'the words', 8000)
+      assert.equal(await page.count('script'), 0)
+      assert.ok(!(await page.text('body')).includes('{'), 'bare JSON')
+      await page.shot('truth-localhost')
+      await page.goto(home)
+      await page.waitFor("document.getElementById('statusbar')?.innerText.length > 5", 'the window')
+    })
+  },
+  true,
+)
+
 flow(
   'connection and session',
   async ({ page, server }, step) => {
@@ -3668,14 +4099,24 @@ flow(
     await step(
       'the session ending shows "Open PRowlet again" with the problem mascot',
       async () => {
+        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+        await page.click('button[data-key="review-pull"]')
+        await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
         await server.signOut()
-        await page.click('#refresh')
         await page.waitFor(
           "document.body.innerText.includes('Open PRowlet again')",
           'the signed-out message',
         )
         await has(page, 'prowlet open')
         assert.equal(await page.count('#screen .mascot-problem'), 1)
+        assert.equal(await page.eval("document.getElementById('confirm').open"), false)
+        assert.equal((await page.text('#owl-word')).trim(), '')
+        await page.shot('truth-signed-out')
+        await page.click('button[data-key="copy-command"]')
+        await page.waitFor(
+          "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
+          'the answer of the copy button',
+        )
       },
     )
   },

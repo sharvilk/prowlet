@@ -83,7 +83,7 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from ten actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, post a waiting draft as a Comment, keep a note, remove a note, and dismiss a finding while keeping its reason as a note), for the window and the menu bar
+`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from twelve actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, post a waiting draft as a Comment, keep a note, remove a note, dismiss a finding while keeping its reason as a note, ask a question about a reviewed pull request, and cancel one), for the window and the menu bar
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
@@ -93,7 +93,7 @@ that comes next. Its threat model:
   first checks belongs to the user with no group or other permission bit (if the state folder is a symlink it follows it and checks the folder the
   link leads to; it reads the token with the service's own reader, which opens the file once without following links or waiting on a pipe, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
-  the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the issue time keyed by the token>`, kept
+  the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the time keyed by the token>`; a renewed one also carries, signed, when its window signed in; kept
   nowhere, valid 12 hours, renewed while the window is in use) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie.
   Every `/api` request needs a session whose MAC matches, compared in constant time. A restart ends every code but no
   session. The old swap of the token itself for a session was removed: nothing needs it any more.
@@ -167,10 +167,10 @@ that comes next. Its threat model:
   it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
   the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
-  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and ten writes:
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and twelve writes:
   pause, resume, ask for a fresh review of a pull request PRowlet has a record of, dismiss one from "needs you" on this
   Mac, dismiss one finding of a pull request or undo that, post a waiting draft, keep a note for a repository on the
-  allow-list that PRowlet knows, remove a note, and dismiss a finding while keeping the reason as a note. A session can therefore stop
+  allow-list that PRowlet knows, remove a note, dismiss a finding while keeping the reason as a note, ask a question and cancel one. A session can therefore stop
   reviewing until someone resumes, queue a review that spends one review of the owner's Claude allowance, hide an item
   from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the item is not deleted), mark a
   finding as dismissed so it no longer holds that pull request's approval at the next review (the dismissal is kept
@@ -194,9 +194,15 @@ that comes next. Its threat model:
   cannot change a setting,
   the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command or a
   path (it can name a repository only when PRowlet knows it, or, for a new note, when the repository already has a notes
-  file; the handler's reads are read methods only, and the ten actions are
-  fixed functions that run the terminal's own commands, with the account pin of the running service left alone), and
+  file; the handler's reads are read methods only, and the twelve actions are
+  fixed functions that run the terminal's own commands or their storing half, with the account pin of the running service left alone), and
   it never serves the GitHub token or any credential.
+  A session can also read a pull request's chat questions and answers, ask a question about a pull request PRowlet
+  has reviewed (at most 4,000 characters) and cancel a pending one. Each question spends your Claude usage. What bounds
+  that: one question runs at a time, at most one is pending for each pull request and for each window, each may take
+  `ask_minutes` (10), and a local day takes 50 questions unless you set `[limits] asks_per_day` (0 removes that bound). A
+  cancelled question may already have spent some. The question is treated as text only: it goes to Claude
+  through your own `claude` with read-only tools, and is never read as a repository, a path, a command or a setting.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a
   cross-site form, a script on another site or a page on another port of this machine fails at least four of them:
   the `prowlet_session` cookie (`SameSite=Strict`, so a browser does not send it with a request another site starts);

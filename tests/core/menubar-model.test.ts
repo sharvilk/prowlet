@@ -445,7 +445,7 @@ describe('the status line', () => {
     )
     assert.equal(
       status({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }),
-      'Paused · usage limit · resumes in 10 h',
+      'Paused · usage limit · resumes in 10 h or sooner',
     )
     assert.equal(
       status({ health: { service: { running: false, pid: null } } }),
@@ -820,7 +820,8 @@ describe('a pause', () => {
 
   it('says when a usage limit lifts', () => {
     const m = model({ health: { usageLimit: { until: '2026-12-09T13:00:00.000Z' } } })
-    assert.equal(titles(m)[0], 'Paused · usage limit · resumes in 3 h')
+    assert.equal(titles(m)[0], 'Paused · usage limit · resumes in 3 h or sooner')
+    assert.equal(titles(m)[1], 'Check now')
   })
 })
 
@@ -985,5 +986,22 @@ describe('a long owner or repository name', () => {
       assert.ok([...line].length <= ROW_HARD_MAX, line)
       assert.ok(line.startsWith('Reviewing ') && line.endsWith(' #4821'), line)
     }
+  })
+})
+
+describe('the row that asks Claude during a usage-limit wait', () => {
+  const usageLimit = { until: '2026-12-09T20:00:00.000Z' }
+  const row = (health: Parameters<typeof inbox>[0]) =>
+    model(health).rows.find((r) => r.kind === 'item' && r.title === 'Check now')
+
+  it('runs resume, only while the wait holds and reviews are not paused', () => {
+    assert.deepEqual(row({ health: { usageLimit } }), {
+      kind: 'item',
+      title: 'Check now',
+      spoken: 'Check now',
+      action: { type: 'resume' },
+    })
+    assert.equal(row({}), undefined)
+    assert.equal(row({ health: { usageLimit, paused: { by: 'you', since: null } } }), undefined)
   })
 })
