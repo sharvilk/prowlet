@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.16] - 2026-12-22
+
 ### Added
 
 - An approval is no longer held back only because nobody opened a documentation or test file. When every changed file
