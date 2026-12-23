@@ -17,6 +17,27 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - In the window, **Bots** lists the pull requests opened by bots that asked for your review, which PRowlet does not
   review, each with its link and when PRowlet last read it, for the past 14 days. Both replace the "comes in a later version" page.
 
+### Changed
+
+- Your own Claude Code instructions and effort level no longer reach a review. A review does not read your `CLAUDE.md`
+  files, one your organisation manages, or Claude Code's auto memory, so each pass is smaller, and nothing in them steers
+  a review. To tell reviews something, put it in the repository's `REVIEW.md` or instruction files, or keep it with
+  `prowlet remember`. Reviews now run at `medium` effort, and the trace and the tie-break at `xhigh`, whatever level you
+  use yourself. To choose others, set `effort`, `trace_effort` and `tiebreak_effort` under `[review]` in `config.toml`
+  (`"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`); chat answers and the usage-limit check follow `effort`. The rest
+  of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
+  and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so
+  when it does not.
+
+### Fixed
+
+- The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
+  repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
+  reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to
+  run; it also says so when no repository is set up or it cannot read PRowlet.
+- A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
+  installed gets this with `prowlet menubar install`.
+
 ## [0.1.0-beta.17] - 2026-12-22
 
 ### Changed

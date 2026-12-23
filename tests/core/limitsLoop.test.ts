@@ -314,8 +314,12 @@ describe('an administrator switch-off in a run', () => {
 
 describe('the engine arguments for the check', () => {
   it('are the review pass arguments, with no model option', () => {
-    assert.ok(!buildClaudeArgs({ maxBudgetUsd: 1, readDeny: [] }).includes('--model'))
-    assert.ok(!buildClaudeArgs({ maxBudgetUsd: null, readDeny: [] }).includes('--model'))
+    assert.ok(
+      !buildClaudeArgs({ effort: 'medium', maxBudgetUsd: 1, readDeny: [] }).includes('--model'),
+    )
+    assert.ok(
+      !buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, readDeny: [] }).includes('--model'),
+    )
   })
 })
 
@@ -353,12 +357,12 @@ describe('the clear check', () => {
     assert.equal(calls.length, 1)
     const call = calls[0] as Call
     assert.equal(call.file, '/usr/bin/claude')
-    assert.deepEqual(call.args, buildClaudeArgs({ maxBudgetUsd: null, readDeny }))
+    assert.deepEqual(call.args, buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, readDeny }))
     const budgeted = make(success)
     await runClearCheck(budgeted.deps, '/state', undefined, 0.5)
     assert.deepEqual(
       (budgeted.calls[0] as Call).args,
-      buildClaudeArgs({ maxBudgetUsd: 0.5, readDeny }),
+      buildClaudeArgs({ effort: 'medium', maxBudgetUsd: 0.5, readDeny }),
     )
     assert.ok((budgeted.calls[0] as Call).args.includes('--max-budget-usd'))
     assert.ok(!call.args.includes('--max-budget-usd'), 'no budget configured: none passed')
@@ -367,7 +371,7 @@ describe('the clear check', () => {
     await runClearCheck(modelled.deps, '/state', undefined, null, 'opus[1m]')
     assert.deepEqual(
       (modelled.calls[0] as Call).args,
-      buildClaudeArgs({ maxBudgetUsd: null, model: 'opus[1m]', readDeny }),
+      buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, model: 'opus[1m]', readDeny }),
     )
     const args = (modelled.calls[0] as Call).args
     assert.equal(args[args.indexOf('--model') + 1], 'opus[1m]')

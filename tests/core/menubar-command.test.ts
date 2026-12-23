@@ -15,7 +15,8 @@ import { fakeLinks, fakePorts, fixedClock } from '../fakes.js'
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
 const HOUR = 60 * MIN
-const PIN = '[github]\naccount = "octo-owner"\n'
+const NO_REPOS = '[github]\naccount = "octo-owner"\n'
+const PIN = `${NO_REPOS}[repos."acme/api"]\n`
 
 let store: WatchStore
 beforeEach(async () => {
@@ -180,6 +181,11 @@ describe('prowlet menubar model --json', () => {
     assert.equal(model.icon, 'reviewing')
     assert.equal(model.rows[0]?.kind === 'item' && model.rows[0].title, 'Reviewing acme/api #412')
     assert.equal(model.spoken, 'PRowlet, reviewing a pull request')
+  })
+
+  it('says no repository is set up when the settings allow none', async () => {
+    assert.equal(await firstRow(NO_REPOS), 'No repositories set up')
+    assert.equal(await firstRow(`${NO_REPOS}[watch]\nallow = "all"\n`), 'Running · no reviews yet')
   })
 
   it('says what the last watch pass could not do with GitHub', async () => {

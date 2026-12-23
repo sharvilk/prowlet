@@ -60,36 +60,53 @@ const envelope = (over: Record<string, unknown> = {}) =>
 
 describe('engine argument vector', () => {
   it('is the measured flag set, one inline settings argument, then the stream output format, and nothing else', () => {
-    assert.deepEqual(buildClaudeArgs({ maxBudgetUsd: 1, readDeny: ['Read(~/.ssh/**)'] }), [
-      '-p',
-      '--setting-sources',
-      'user',
-      '--settings',
-      '{"permissions":{"deny":["Read(~/.ssh/**)"]}}',
-      '--strict-mcp-config',
-      '--mcp-config',
-      '{"mcpServers":{}}',
-      '--tools',
-      'Read,Grep,Glob',
-      '--permission-mode',
-      'dontAsk',
-      '--max-budget-usd',
-      '1',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-    ])
+    assert.deepEqual(
+      buildClaudeArgs({ effort: 'medium', maxBudgetUsd: 1, readDeny: ['Read(~/.ssh/**)'] }),
+      [
+        '-p',
+        '--setting-sources',
+        'user',
+        '--settings',
+        '{"permissions":{"deny":["Read(~/.ssh/**)"]}}',
+        '--strict-mcp-config',
+        '--mcp-config',
+        '{"mcpServers":{}}',
+        '--tools',
+        'Read,Grep,Glob',
+        '--permission-mode',
+        'dontAsk',
+        '--max-budget-usd',
+        '1',
+        '--effort',
+        'medium',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+      ],
+    )
+  })
+
+  it('passes each effort level as it is, and refuses anything else', () => {
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
+      const args = buildClaudeArgs({ effort, maxBudgetUsd: null, readDeny: [] })
+      assert.equal(args[args.indexOf('--effort') + 1], effort)
+    }
+    for (const effort of ['', 'ultra', '--verbose', undefined]) {
+      assert.throws(() =>
+        buildClaudeArgs({ effort: effort as 'low', maxBudgetUsd: null, readDeny: [] }),
+      )
+    }
   })
 
   it('leaves the budget flag out when there is no budget', () => {
-    const args = buildClaudeArgs({ maxBudgetUsd: null, readDeny: [] })
+    const args = buildClaudeArgs({ effort: 'medium', maxBudgetUsd: null, readDeny: [] })
     assert.ok(!args.includes('--max-budget-usd'))
     assert.deepEqual(args.slice(-3), ['--output-format', 'stream-json', '--verbose'])
   })
 
   it('refuses a non-positive or non-finite budget', () => {
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      assert.throws(() => buildClaudeArgs({ maxBudgetUsd: bad, readDeny: [] }))
+      assert.throws(() => buildClaudeArgs({ effort: 'medium', maxBudgetUsd: bad, readDeny: [] }))
     }
   })
 })
@@ -115,7 +132,15 @@ describe('engine environment', () => {
     const out = engineEnv(source)
     assert.deepEqual(
       Object.keys(out).filter((n) => !n.startsWith('GIT_CONFIG_')),
-      ['HOME', 'PATH', 'USER', 'LANG', 'CLAUDE_CODE_PROMPT_CACHE_TTL'],
+      [
+        'HOME',
+        'PATH',
+        'USER',
+        'LANG',
+        'CLAUDE_CODE_PROMPT_CACHE_TTL',
+        'CLAUDE_CODE_DISABLE_CLAUDE_MDS',
+        'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+      ],
     )
     assert.equal(out.PATH, '/usr/bin')
   })
@@ -132,7 +157,15 @@ describe('engine environment', () => {
       Object.keys(out)
         .filter((n) => !n.startsWith('GIT_CONFIG_'))
         .sort(),
-      ['CLAUDE_CODE_PROMPT_CACHE_TTL', 'HOME', 'LANG', 'PATH', 'USER'],
+      [
+        'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+        'CLAUDE_CODE_DISABLE_CLAUDE_MDS',
+        'CLAUDE_CODE_PROMPT_CACHE_TTL',
+        'HOME',
+        'LANG',
+        'PATH',
+        'USER',
+      ],
     )
   })
 
@@ -162,6 +195,18 @@ describe('engine environment', () => {
     assert.equal(out.CLAUDE_CODE_PROMPT_CACHE_TTL, '5m')
     assert.equal(out.ENABLE_PROMPT_CACHING_1H, undefined)
     assert.equal(out.FORCE_PROMPT_CACHING_5M, undefined)
+  })
+
+  it("keeps the owner's CLAUDE.md files and auto memory out of a pass, whatever the shell says", () => {
+    for (const source of [
+      {},
+      { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '0', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' },
+    ]) {
+      const out = engineEnv(source, [...ENGINE_ENV_ALLOW, ...Object.keys(source)])
+      assert.equal(out.CLAUDE_CODE_DISABLE_CLAUDE_MDS, '1')
+      assert.equal(out.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1')
+    }
+    assert.equal(engineEnv({ CLAUDE_CODE_EFFORT_LEVEL: 'low' }).CLAUDE_CODE_EFFORT_LEVEL, undefined)
   })
 
   it('leaves out a listed name that is unset', () => {

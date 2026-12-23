@@ -287,6 +287,7 @@ export type RigOptions = {
   env?: Record<string, string>
   budgetUsd?: number | null
   model?: string | null
+  effort?: AskDeps['effort']
   timeoutMs?: number
   lineCounts?: Record<string, number>
   emptyFolder?: 'ok' | 'none'
@@ -380,6 +381,7 @@ export function rig(options: RigOptions = {}): Rig {
     },
     clock,
     model: options.model === undefined ? null : options.model,
+    effort: options.effort ?? 'medium',
     budgetUsd: options.budgetUsd === undefined ? null : options.budgetUsd,
     timeoutMs: options.timeoutMs ?? 600_000,
     timeZone: 'America/Los_Angeles',
