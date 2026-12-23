@@ -116,6 +116,8 @@ export type SchedulingCondition =
       kind: 'usage-limit-check'
       outcome: 'answered' | 'limited' | 'failed' | 'resumed-anyway'
       until: number | null
+      /** PRowlet pauses itself right after, so no further check runs. */
+      givesUp?: boolean
     }
 
 /** Which local day a started review was counted on, so a limit can take exactly that count back. */
@@ -249,35 +251,32 @@ export function createScheduling(deps: {
     })
   }
 
-  /**
-   * The check must ask a model the limit covers, or it answers while reviews are refused: the model the
-   * limit names, else the one the most demanding pass runs on (the trace, else the tie-break).
-   */
-  const checkModels = (pause: UsagePause): (string | null)[] => {
-    if (pause.scope === 'opus') return ['opus']
+  /** The distinct models a review runs a pass on: the trace's, the tie-break's and the lenses'. */
+  const checkModels = (): (string | null)[] => {
     const review = deps.review ?? DEFAULT_REVIEW_SETTINGS
-    const judge = review.trace
-      ? review.traceModel
-      : review.lensesDisagree === 'tiebreak'
-        ? review.tiebreakModel
-        : null
-    const demanding = judge ?? config.reviewModel
-    // a plan without the demanding model still runs reviews, so its failed check is asked again on theirs
-    return demanding === config.reviewModel ? [demanding] : [demanding, config.reviewModel]
+    const trace = review.trace ? [review.traceModel ?? config.reviewModel] : []
+    const tiebreak =
+      review.lensesDisagree === 'tiebreak' ? [review.tiebreakModel ?? config.reviewModel] : []
+    return [...new Set([...trace, ...tiebreak, config.reviewModel])]
   }
 
-  /** Runs the check; a failure to run it is a failed check. */
-  const ask = async (pause: UsagePause): Promise<ClearCheck> => {
-    let result: ClearCheck = { kind: 'failed' }
-    for (const model of checkModels(pause)) {
+  /**
+   * A limit can cover one model only, whatever its wording says, so each model the reviews use is
+   * asked in turn: limited as soon as one is, answered when none is and at least one answered.
+   */
+  const ask = async (): Promise<ClearCheck> => {
+    let answered = false
+    for (const model of checkModels()) {
+      let result: ClearCheck = { kind: 'failed' }
       try {
         result = (await deps.clearCheck?.(model)(deps.stop)) ?? result
       } catch {
-        result = { kind: 'failed' }
+        // a check that could not be run is a failed one
       }
-      if (result.kind !== 'failed' || deps.stop?.aborted === true) break
+      if (result.kind === 'limited' || deps.stop?.aborted === true) return result
+      answered ||= result.kind === 'answered'
     }
-    return result
+    return { kind: answered ? 'answered' : 'failed' }
   }
 
   /**
@@ -294,11 +293,11 @@ export function createScheduling(deps: {
     if (config.quietHours !== null && inQuietHours(started, config.quietHours, config.timeZone))
       return
     store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started } })
-    const result = await ask(pause)
+    const result = await ask()
     if (deps.stop?.aborted === true) return
-    // Read again: `resume` may have written while Claude was asked, and another limit is not this one.
+    // Read again: `resume` may have written while Claude was asked.
     const current = storedPause()
-    if (current === null || current.at !== pause.at || current.cleared) return
+    if (current === null) return
     const now = clock.now()
     const askedAndStill = (found: 'limited' | 'failed'): void => {
       if (pause.asked !== true) return
@@ -349,12 +348,12 @@ export function createScheduling(deps: {
 
   /** What the check at the end of a wait found, applied to the stored pause. */
   const settleCheck = async (pause: UsagePause): Promise<void> => {
-    const result = await ask(pause)
+    const result = await ask()
     // A stop request ended the check: it says nothing about the seat, so nothing is recorded.
     if (deps.stop?.aborted === true) return
     const now = clock.now()
     if (result.kind === 'answered') {
-      store.patchState({ usageLimit: { ...pause, cleared: true, failedChecks: 0 } })
+      store.patchState({ usageLimit: { ...withoutAsk(pause), cleared: true, failedChecks: 0 } })
       deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'answered', until: null })
     } else if (result.kind === 'limited') {
       const again = pauseAfterLimit({
@@ -365,18 +364,32 @@ export function createScheduling(deps: {
         rng,
       })
       store.patchState({ usageLimit: again })
-      deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'limited', until: again.until })
-      if (again.relimits >= deps.retries.usageLimitRepeats) giveUpNow(again, now)
+      const givesUp = again.relimits >= deps.retries.usageLimitRepeats
+      deps.onCondition?.({
+        kind: 'usage-limit-check',
+        outcome: 'limited',
+        until: again.until,
+        ...(givesUp ? { givesUp } : {}),
+      })
+      if (givesUp) giveUpNow(again, now)
     } else {
       const next = afterCheckFailed(pause, now)
       if (next.resume) {
         store.patchState({
-          usageLimit: { ...pause, cleared: true, failedChecks: pause.failedChecks + 1 },
+          usageLimit: {
+            ...withoutAsk(pause),
+            cleared: true,
+            failedChecks: pause.failedChecks + 1,
+          },
         })
         deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'resumed-anyway', until: null })
       } else {
         store.patchState({
-          usageLimit: { ...pause, until: next.until, failedChecks: next.failedChecks },
+          usageLimit: {
+            ...withoutAsk(pause),
+            until: next.until,
+            failedChecks: next.failedChecks,
+          },
         })
         deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'failed', until: next.until })
       }

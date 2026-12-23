@@ -532,7 +532,7 @@ it. `prowlet status` shows a `condition` row while it is set.
 **The checks during a wait.** A limit can lift before its stated reset (the owner switches account), so while a pause
 is in force and not `cleared`, `nextAction` runs the same tiny check (below) `EARLY_CHECK_MS` (15 minutes) after the
 limit was seen or last checked, with or without a queued job (`earlyCheckDue`, `waitInForce`). It holds back while
-reviewing is paused (by the owner or by PRowlet), in quiet hours, and while a job is `reviewing`. The loop asks once per
+reviewing is paused (by the owner or by PRowlet), in quiet hours, and while a job is `reviewing`. It does not wait for an open Claude session: with `wait_for_interactive` on, the check still runs. The loop asks once per
 turn, so a check is at most one poll late, and a failing watch pass (GitHub unreachable) delays it until GitHub answers.
 
 ```text
@@ -572,19 +572,13 @@ history line: `you asked: Claude is still at its usage limit` (or `the check got
 **The check at the end of a wait.** When a usage-limit pause ends and a review is about to start (and an open Claude
 session, if `wait_for_interactive` is on, has not held it back), the scheduler runs one tiny check first. It starts
 `claude` the way a review pass starts it (the same arguments, including the review budget when one is configured; the model below; the same environment and absolute program lookup), sends the prompt
-`Reply with the single word: ok` on standard input and allows 60 seconds. A limit can cover one model only, and a check
-on another model would answer while reviews are still refused, so both checks (during and after a wait) pick the model
-(`checkModels` in `scheduling.ts`):
-
-| The stored pause and settings | Model asked | If that check fails (not limited) |
-| --- | --- | --- |
-| `scope` is `opus` | `opus` | nothing more |
-| otherwise, `[review] trace` on | `trace_model` (default `opus`) | then `[schedule] review_model` |
-| trace off, `lenses_disagree = "tiebreak"` | `tiebreak_model` | then `review_model` |
-| trace off and no tie-break, or the pass set to `"review_model"` | `review_model`, else Claude's default | nothing more |
-
-The second try is for a plan that cannot use the demanding model: reviews still run without it, so the check must not
-fail for ever. It runs in
+`Reply with the single word: ok` on standard input and allows 60 seconds. A limit can cover one model only, whatever its
+wording says, and a check on another model would answer while reviews are still refused. So a check (during and after a
+wait) asks each distinct model the reviews use, one after another (`checkModels` in `scheduling.ts`): the trace's when
+`[review] trace` is on, the tie-break's when `lenses_disagree = "tiebreak"`, and `[schedule] review_model` (Claude's
+default when unset). It stops at the first that is limited. The result is limited if any model is, answered if none is and
+at least one answered (so a plan without one of them is not stuck), and failed otherwise. One check is therefore at most
+three tiny calls; with the default settings it is two (`opus`, then the review model). Each call runs in
 a fresh empty folder made for that one check under the same private temporary root the review workspaces use (never the
 state folder, so nothing it can read is PRowlet's), and the folder is removed afterwards whatever the outcome (answered,
 limited, failed, timed out, aborted). A stop request aborts it and a check it ended records nothing. The process port
@@ -4116,7 +4110,7 @@ in every place. None of them touches a review, a job, the queue, the usage-limit
 
 | Reason | When | What the owner reads |
 | --- | --- | --- |
-| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time). Refused because PRowlet is waiting it out, it adds `It may be sooner: PRowlet checks every 15 minutes, and `prowlet resume` checks now.` (the `limit_lifts` note carries `waiting`) |
+| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time). Refused because PRowlet is waiting it out, it adds `It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.` (the `limit_lifts` note carries `waiting`; not added while reviewing is paused, when no check runs) |
 | `claude_unavailable` | `claude` was not found, did not start, was ended by a signal, exited with an error, was throttled or switched off by an administrator | `Claude did not answer; check `prowlet doctor`.` |
 | `github_unreadable` | the clone, the pull request and the comments were all unreadable, so only the record is left. This is stricter than answering from the record alone: with no files, no pull request and no conversation the model has nothing but PRowlet's own summary of its review to go on, so the question is refused rather than answered thinly. Any one of the three being readable still gets an answer, with a note | `GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.` |
 | `clone_unavailable` | there are no files to read and no empty folder could be made to answer in (the folder must be an absolute path that is neither the owner's home folder nor inside it) | `PRowlet could not make a folder to answer in; ask again.` |

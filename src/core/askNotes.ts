@@ -23,8 +23,10 @@ export type AnswerNote =
   | { kind: 'answer_cut' }
   /** The model was not given all of the pull request: a read failed or a cut was made. */
   | { kind: 'left_out' }
-  /** The usage limit that stopped the question lifts at this instant (ms). */
-  /** `waiting`: PRowlet itself was waiting out the limit, so it checks for an earlier end. */
+  /**
+   * The usage limit that stopped the question lifts at this instant (ms). `waiting`: PRowlet itself
+   * was waiting out the limit, so it checks for an earlier end.
+   */
   | { kind: 'limit_lifts'; at: number; waiting?: boolean }
 
 const WHOLE = (value: unknown): value is number =>

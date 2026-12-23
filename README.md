@@ -758,12 +758,14 @@ was seen, and every 15 minutes after that, whether or not a review is queued:
   takes that one. These checks never count towards PRowlet pausing itself.
 - Anything else (no network, for one): nothing changes, and it asks again 15 minutes later.
 
-The question goes to the model the limit names, else to the model of your reviews' most demanding pass (the trace, on
-`opus` unless you changed it), and to the review model when that one gives no answer.
+A limit can cover one model only, so PRowlet asks each model your reviews use (the trace's, the tie-break's and the
+review model), one after another, and goes on waiting if any of them is limited. One check is at most three tiny calls,
+two with the default settings.
 
 `prowlet resume` asks at once (at most once a minute), and ends your pause too if you made one. If Claude is still
 limited, `prowlet log` says so. In the menu bar it is
-**Check now**. No check runs while reviews are paused, in quiet hours or while a review runs.
+**Check now**. No check runs while reviews are paused, in quiet hours or while a review runs. A check does run while a Claude Code session of yours is
+open, even with `wait_for_interactive` on.
 
 ## The inbox and its JSON
 

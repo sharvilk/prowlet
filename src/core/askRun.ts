@@ -566,7 +566,8 @@ export async function answerTurn(
       // The limit's own wording only when the pause came from a stated reset; a back-off has no such time.
       return failed('usage_limit', {
         liftsAt: pause.until,
-        waiting: true,
+        // no check runs while reviews are paused
+        waiting: !deps.store.getState().paused,
         resetAt:
           pause.source === 'reset' && pause.resetText !== null
             ? whenOf(pause.resetText)

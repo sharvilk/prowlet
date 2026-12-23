@@ -486,6 +486,17 @@ describe('a failed question that was stopped by a usage limit keeps when it lift
 })
 
 describe('the usage limit', () => {
+  it('says nothing about checking while reviews are paused, when no check runs', async () => {
+    const world = rig({
+      state: { usageLimit: pausedUntil(Date.parse('2026-12-02T15:00:00Z')), paused: true },
+    })
+    const done = failed(await answerTurn(world.deps, TURN), 'usage_limit')
+    assert.equal(
+      done.sentence,
+      "Claude's usage limit is reached; try again after 3pm (America/Los_Angeles).",
+    )
+  })
+
   it('fails at once with the reset time and starts nothing when a stored limit is in force', async () => {
     const world = rig({ state: { usageLimit: pausedUntil(Date.parse('2026-12-02T15:00:00Z')) } })
     const result = await answerTurn(world.deps, TURN)

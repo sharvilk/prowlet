@@ -2008,7 +2008,7 @@ describe('prowlet run --once', () => {
   it('gives the usage-limit check the reviewer pass’s share of the review budget, or none', async () => {
     const withBudget = harness({
       kind: 'text',
-      text: `${WATCH_ALL}review_budget_usd = 1\n[review]\ntrace_model = "review_model"\n`,
+      text: `${WATCH_ALL}review_budget_usd = 1\n[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
     })
     endedWait(1)
     withBudget.setReviewer(() => Promise.resolve(okResult(0)))
@@ -2020,7 +2020,7 @@ describe('prowlet run --once', () => {
 
     const without = harness({
       kind: 'text',
-      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\n`,
+      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
     })
     endedWait(2)
     without.setReviewer(() => Promise.resolve(okResult(0)))
@@ -2031,7 +2031,7 @@ describe('prowlet run --once', () => {
   it('gives the usage-limit check the review model, or none', async () => {
     const withModel = harness({
       kind: 'text',
-      text: `${WATCH_ALL}review_model = "sonnet"\n[review]\ntrace_model = "review_model"\n`,
+      text: `${WATCH_ALL}review_model = "sonnet"\n[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
     })
     endedWait(3)
     withModel.setReviewer(() => Promise.resolve(okResult(0)))
@@ -2040,7 +2040,7 @@ describe('prowlet run --once', () => {
 
     const without = harness({
       kind: 'text',
-      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\n`,
+      text: `${WATCH_ALL}[review]\ntrace_model = "review_model"\ntiebreak_model = "review_model"\n`,
     })
     endedWait(4)
     await without.run('run', '--once')

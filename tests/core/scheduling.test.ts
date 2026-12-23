@@ -73,7 +73,9 @@ const enqueue = (number: number): void => {
 }
 
 /** One model for every pass, so a failed check is asked once. */
-const ONE_MODEL = { review: { ...DEFAULT_REVIEW_SETTINGS, traceModel: null } }
+const ONE_MODEL = {
+  review: { ...DEFAULT_REVIEW_SETTINGS, traceModel: null, tiebreakModel: null },
+}
 
 /** Waiting for open sessions is off by default; these tests turn it on unless they say otherwise. */
 function setup(
@@ -110,7 +112,7 @@ function setup(
     timeouts: tune.timeouts ?? DEFAULT_TIMEOUTS,
     retries: tune.retries ?? DEFAULT_RETRIES,
     rng: { next: () => 0 },
-    ...(tune.review === undefined ? {} : { review: tune.review }),
+    review: tune.review ?? ONE_MODEL.review,
     clearCheck: (model) => async () => {
       checks.calls++
       checks.models.push(model)
@@ -250,7 +252,9 @@ describe('scheduling', () => {
   })
 
   it('hands the panel no budget when none is configured', () => {
-    const { scheduling } = setup({ reviewBudgetUsd: null })
+    const { scheduling } = setup({ reviewBudgetUsd: null }, undefined, {
+      review: DEFAULT_REVIEW_SETTINGS,
+    })
     assert.equal(scheduling.panelOptions().totalBudgetUsd, null)
     assert.deepEqual(scheduling.panelOptions(), {
       ...DEFAULT_PANEL_OPTIONS,
@@ -1198,46 +1202,76 @@ describe('early checks that answer while reviews are still refused', () => {
     await r.scheduling.nextAction()
   }
 
-  it('asks with the model the limit names, else the most demanding pass’s model', async () => {
-    const review = (over: Partial<ReviewSettings>): ReviewSettings => ({
-      ...DEFAULT_REVIEW_SETTINGS,
-      ...over,
-    })
-    const cases: [string, ReviewSettings, string | null][] = [
-      ['opus', review({ traceModel: 'haiku' }), 'opus'],
-      ['', review({}), 'opus'],
-      ['weekly', review({ traceModel: 'haiku' }), 'haiku'],
-      ['', review({ trace: false, tiebreakModel: 'haiku' }), 'haiku'],
-      ['', review({ traceModel: null }), 'sonnet'],
-      ['', review({ trace: false, lensesDisagree: 'hold' }), 'sonnet'],
+  const review = (over: Partial<ReviewSettings>): ReviewSettings => ({
+    ...DEFAULT_REVIEW_SETTINGS,
+    ...over,
+  })
+  const found = (): ClearCheck => {
+    const hit = classifyUsageLimit("You've hit your Sonnet limit")
+    assert.ok(hit)
+    return { kind: 'limited', hit }
+  }
+  const answered: ClearCheck = { kind: 'answered' }
+  const failed: ClearCheck = { kind: 'failed' }
+
+  it('asks each model the reviews use once, and nothing else', async () => {
+    const cases: [ReviewSettings, (string | null)[]][] = [
+      [review({}), ['opus', 'sonnet']],
+      [review({ traceModel: 'haiku' }), ['haiku', 'opus', 'sonnet']],
+      [review({ trace: false, traceModel: 'haiku' }), ['opus', 'sonnet']],
+      [review({ traceModel: 'haiku', lensesDisagree: 'hold' }), ['haiku', 'sonnet']],
+      [review({ traceModel: null, tiebreakModel: null }), ['sonnet']],
     ]
-    for (const [scope, settings, model] of cases) {
+    for (const [settings, models] of cases) {
       const r = setup({ reviewModel: 'sonnet' }, undefined, { review: settings })
-      waiting({ scope })
+      waiting({ scope: 'opus' })
       await firstCheck(r)
-      assert.deepEqual(r.checks.models, [model], JSON.stringify([scope, settings]))
+      assert.deepEqual(r.checks.models, models, JSON.stringify(settings))
     }
   })
 
-  it('asks with the same model after a passed reset', async () => {
+  it('is limited if any model is, answered if none is and one answered, else failed', async () => {
+    const cases: [ClearCheck[], number, boolean][] = [
+      [[answered, found()], 2, false],
+      [[found()], 1, false],
+      [[failed, found()], 2, false],
+      [[failed, answered], 2, true],
+      [[answered, failed], 2, true],
+      [[failed, failed], 2, false],
+    ]
+    for (const [script, calls, cleared] of cases) {
+      const r = setup({ reviewModel: 'sonnet' }, undefined, { review: DEFAULT_REVIEW_SETTINGS })
+      waiting()
+      r.checks.script = [...script]
+      await firstCheck(r)
+      const label = script.map((c) => c.kind).join(', ')
+      assert.deepEqual([r.checks.calls, stored().cleared], [calls, cleared], label)
+    }
+  })
+
+  it('asks every model after a passed reset too, and waits when one is limited', async () => {
     const r = setup({ reviewModel: 'sonnet' }, undefined, { review: DEFAULT_REVIEW_SETTINGS })
+    r.checks.script = [answered, found()]
     waiting({ until: NOON - 1, at: NOON - HOUR })
     enqueue(1)
-    await r.scheduling.nextAction()
-    assert.deepEqual(r.checks.models, ['opus'])
+    assert.equal((await r.scheduling.nextAction()).action, 'wait')
+    assert.deepEqual(r.checks.models, ['opus', 'sonnet'])
   })
 
-  it('asks the reviews’ model when the demanding one gives no answer, but not for a limit that names it', async () => {
-    for (const [scope, models] of [
-      ['', ['opus', 'sonnet']],
-      ['opus', ['opus']],
-    ] as const) {
-      const r = setup({ reviewModel: 'sonnet' }, undefined, { review: DEFAULT_REVIEW_SETTINGS })
-      r.checks.script = [{ kind: 'failed' }]
-      waiting({ scope })
-      await firstCheck(r)
-      assert.deepEqual(r.checks.models, models)
-    }
+  it('spends the owner’s ask on the check after a passed reset', async () => {
+    const r = setup()
+    r.checks.script = [failed]
+    waiting({ until: NOON - 1, at: NOON - HOUR, asked: true })
+    enqueue(1)
+    await r.scheduling.nextAction()
+    assert.equal(stored().asked, undefined)
+    r.clock.set(NOON + MIN + 1)
+    await r.scheduling.nextAction()
+    assert.equal(r.checks.calls, 1)
+    assert.deepEqual(
+      r.conditions.map((c) => c.kind),
+      ['usage-limit-check'],
+    )
   })
 
   it('does not count the limit that follows, goes back to the stated reset and doubles the gap up to 4 hours', async () => {

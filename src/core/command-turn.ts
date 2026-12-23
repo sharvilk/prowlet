@@ -607,7 +607,7 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
       note(
         {
           answered: 'the check after the usage-limit wait was answered: reviews start again',
-          limited: `the check after the usage-limit wait hit the limit again: paused until ${until}; ${MAY_BE_SOONER}`,
+          limited: `the check after the usage-limit wait hit the limit again: paused until ${until}${condition.givesUp === true ? '' : `; ${MAY_BE_SOONER}`}`,
           failed: `the check after the usage-limit wait failed: trying again at ${until}`,
           'resumed-anyway':
             'the check after the usage-limit wait failed three times and the stated reset has passed: reviews start again',
