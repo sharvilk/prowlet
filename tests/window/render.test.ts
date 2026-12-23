@@ -30,6 +30,7 @@ type Render = {
   durationWords(ms: number): string
   agoWords(iso: unknown, now: number): string
   absoluteTime(iso: unknown, options?: { zone?: string; withZoneName?: boolean }): string
+  limitEnd(iso: unknown, options?: { zone?: string }): string
   findingWords(counts: unknown): string | null
   homeView(inbox: unknown, now: number, ui?: unknown): Node[]
   kindTag(kind: string, counts: unknown, why?: string | null): Node
@@ -1705,6 +1706,13 @@ describe('what an action asks and says', () => {
   it('builds the one path from the checked parts, with a fixed empty body', () => {
     assert.deepEqual(render.actionRequest({ kind: 'pause' }), { path: '/api/pause', body: '{}' })
     assert.deepEqual(render.actionRequest({ kind: 'resume' }), { path: '/api/resume', body: '{}' })
+    const checkNow = render.parseAction({ action: 'resume', from: 'limit' })
+    assert.match(
+      render.confirmView(checkNow).text,
+      /^Ask Claude now whether the usage limit is over\?/,
+    )
+    assert.deepEqual(render.actionRequest(checkNow), { path: '/api/resume', body: '{}' })
+    assert.deepEqual(render.parseAction({ action: 'pause', from: 'limit' }), { kind: 'pause' })
     assert.deepEqual(render.actionRequest({ kind: 'dismiss', repo: 'acme/api', number: 412 }), {
       path: '/api/dismiss/acme/api/412',
       body: '{}',
@@ -1757,6 +1765,25 @@ describe('what an action asks and says', () => {
       'Resumed. Reviews start again when the schedule allows.',
     )
     assert.equal(say('resume', 'not paused'), 'Not paused.')
+    const asked = (when: string): string | undefined =>
+      say(
+        'resume',
+        `${when} whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps checking`,
+      )
+    const then = 'Reviews start if it answers; if not, PRowlet goes on waiting and keeps checking.'
+    assert.equal(asked('Claude is asked now'), `Claude is being asked now. ${then}`)
+    assert.equal(
+      asked('resumed: Claude is asked now'),
+      `Resumed. Claude is being asked now. ${then}`,
+    )
+    assert.equal(
+      asked('within a minute, Claude is asked'),
+      `Claude is asked within a minute. ${then}`,
+    )
+    assert.equal(
+      asked('resumed: it is quiet hours; when they end, Claude is asked'),
+      'Resumed. It is quiet hours. When they end, Claude is asked whether the usage limit is over.',
+    )
     assert.equal(
       say('dismiss', 'dismissed acme/api#412 from your inbox on this Mac only'),
       'dismissed acme/api#412 from your inbox on this Mac only',
@@ -2612,13 +2639,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         'sb-state problem',
       ])
       const limit = first({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limit[0], /^Usage limit until \d{1,2}:\d\d.[AP]M [A-Z]/)
+      assert.match(limit[0], /^Usage limit until Dec \d, \d{1,2}:\d\d.[AP]M [A-Z]/)
       assert.equal(limit[1], 'sb-state problem')
     })
 
     it('shows the usage limit in the bar too, GitHub requests left only while the record holds them, and no cost when there is none', () => {
       const limited = words({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
-      assert.match(limited, /Usage limit: until \d{1,2}:\d\d.[AP]M [A-Z]/)
+      assert.match(limited, /Usage limit: until Dec \d, \d{1,2}:\d\d.[AP]M [A-Z].* or sooner/)
       assert.equal(words({}).includes('GitHub requests'), false)
       const held = words({
         reserve: {
@@ -2988,7 +3015,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     const ordered: [string, string][] = [
       ['adminSwitchedOff', 'Claude is switched off for this account.'],
       ['breaker', 'Reviews failed several times in a row'],
-      ['usageLimit', render.absoluteTime(until, { withZoneName: true })],
+      ['usageLimit', render.limitEnd(until)],
       ['paused', 'Reviewing is paused.'],
       ['throttle', 'Reviews are waiting out a rate limit.'],
       ['reserve', 'Reviews and background checks are waiting for GitHub requests.'],

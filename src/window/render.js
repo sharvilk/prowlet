@@ -85,7 +85,7 @@ export function toDom(doc, node) {
     if (name === 'data-tab' && !TABS.includes(text)) continue
     if (name === 'data-copy' && !['link', 'findings', ...Object.keys(COMMANDS)].includes(text))
       continue
-    if (name === 'data-from' && !BACKLOG_ORIGINS.includes(text)) continue
+    if (name === 'data-from' && ![...BACKLOG_ORIGINS, LIMIT_ORIGIN].includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
@@ -190,6 +190,23 @@ export function absoluteTime(iso, { zone = shownZone, withZoneName = false } = {
   const options = { ...look, ...(zone === undefined ? {} : { timeZone: zone }) }
   return new Date(iso).toLocaleString('en-US', options)
 }
+
+/** When the usage limit ends, with its day, since a weekly one ends days from now: "Dec 26, 12:02 AM PST". */
+export function limitEnd(iso, { zone = shownZone } = {}) {
+  if (typeof iso !== 'string' || !ISO.test(iso)) return ''
+  return new Date(iso).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    ...(zone === undefined ? {} : { timeZone: zone }),
+  })
+}
+
+/** The same, "or sooner" while PRowlet keeps asking whether Claude answers again, which it does not do while paused. */
+export const limitEndWords = (health) =>
+  `${limitEnd(health.usageLimit.until)}${(health.paused ?? null) === null ? ' or sooner' : ''}`
 
 /** A date alone, for people, in the page's zone: `Dec 16, 2026`. */
 export function absoluteDate(iso, { zone = shownZone } = {}) {
@@ -482,6 +499,8 @@ export const BACKLOG_ORIGIN = 'backlog'
 /** The same, for a pull request a notification found after the first start that was already open before it. */
 export const BACKLOG_LATER_ORIGIN = 'backlog-later'
 const BACKLOG_ORIGINS = [BACKLOG_ORIGIN, BACKLOG_LATER_ORIGIN]
+/** What the Check now button carries: a resume asked for during a usage-limit wait, which its confirmation words. */
+const LIMIT_ORIGIN = 'limit'
 /** The two actions on one finding of a pull request. */
 export const FINDING_ACTIONS = ['dismiss-finding', 'undismiss-finding']
 /** The two actions on a repository's notes. */
@@ -532,6 +551,20 @@ export function actionButton(kind, key, pull, fromBacklog = null) {
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
   )
 }
+
+/** During a usage-limit wait: the resume action, which asks Claude at once whether it answers again. */
+export const checkNowButton = (key) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': 'resume',
+      'data-from': LIMIT_ORIGIN,
+    },
+    'Check now',
+  )
 
 /** A button for an action on one finding: it carries the finding's id and `ref` and the head of the record they were read from. */
 export function findingButton(kind, key, pull, finding) {
@@ -617,6 +650,7 @@ export function parseAction(data) {
     if (typeof note !== 'string' || !NOTE_ID_TEXT.test(note)) return null
     return { kind, repo: home, id: note }
   }
+  if (kind === 'resume' && data['from'] === LIMIT_ORIGIN) return { kind, from: LIMIT_ORIGIN }
   if (!PULL_ACTIONS.includes(kind) && !FINDING_ACTIONS.includes(kind)) return { kind }
   const repo = data['repo']
   const text = data['number']
@@ -868,6 +902,13 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         confirm: 'Pause',
       }
     default:
+      if (action.from === LIMIT_ORIGIN)
+        return {
+          title: 'Check now?',
+          text: 'Ask Claude now whether the usage limit is over? It is one tiny question to each model your reviews use. Reviews start if it answers.',
+          facts: [],
+          confirm: 'Check now',
+        }
       return {
         title: 'Resume?',
         text: 'Resume PRowlet? Reviews start again when the schedule allows.',
@@ -941,6 +982,15 @@ export const NOTICE_FADE_MS = 15000
  */
 const FINDINGS_CHANGED =
   'The findings of this pull request changed since you looked. They are shown again; choose the finding again.'
+/** When Claude is asked whether the usage limit is over, from the command's own words for it. */
+const askedWords = (when) => {
+  const then = 'Reviews start if it answers; if not, PRowlet goes on waiting and keeps checking.'
+  if (when === '') return `Claude is being asked now. ${then}`
+  if (when.startsWith('within a minute')) return `Claude is asked within a minute. ${then}`
+  if (when.startsWith('it is quiet hours'))
+    return 'It is quiet hours. When they end, Claude is asked whether the usage limit is over.'
+  return 'When the service starts, Claude is asked whether the usage limit is over.'
+}
 const WINDOW_SENTENCES = {
   pause: [
     [
@@ -950,6 +1000,10 @@ const WINDOW_SENTENCES = {
     [/^already paused/, 'Already paused. Resume when you want reviews to start again.'],
   ],
   resume: [
+    [
+      /^(resumed: )?(.*?)Claude is asked (?:now )?whether the usage limit is over/,
+      (_, [resumed, when]) => `${resumed === undefined ? '' : 'Resumed. '}${askedWords(when)}`,
+    ],
     [/^resumed: /, 'Resumed. Reviews start again when the schedule allows.'],
     [/^not paused$/, 'Not paused.'],
   ],
@@ -1613,7 +1667,7 @@ export function holdWords(health) {
   if (health.adminSwitchedOff) return 'Claude is switched off for this account.'
   if (health.breaker !== null) return 'Reviews are held after failing in a row.'
   if (health.usageLimit !== null)
-    return `Reviews are waiting for the Claude usage limit, until ${absoluteTime(health.usageLimit.until, { withZoneName: true })}.`
+    return `Reviews are waiting for the Claude usage limit, until ${limitEndWords(health)}.`
   if (health.paused !== null) return 'Reviewing is paused.'
   if ((health.throttle ?? null) !== null) return 'Reviews are waiting out a rate limit.'
   if ((health.reserve ?? null) !== null)
@@ -1633,7 +1687,7 @@ function barState(health, unreachable = false) {
   if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
   if (health.usageLimit !== null)
     return {
-      word: `Usage limit until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+      word: `Usage limit until ${limitEnd(health.usageLimit.until)}`,
       class: 'problem',
     }
   if (health.adminSwitchedOff) return { word: 'Switched off by an administrator', class: 'problem' }
@@ -1739,7 +1793,7 @@ export function statusBarView(health, fresh = null) {
     seg(
       health.usageLimit === null
         ? 'Usage limit: clear'
-        : `Usage limit: until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+        : `Usage limit: until ${limitEndWords(health)}`,
     ),
     cost === null
       ? null

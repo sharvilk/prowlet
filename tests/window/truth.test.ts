@@ -118,8 +118,10 @@ describe('why no review is starting', () => {
     )
     assert.match(
       render.holdWords(health({ paused, usageLimit: limit })) ?? '',
-      /usage limit, until .*[AP]M/,
+      /usage limit, until Dec \d, .*[AP]M [A-Z+\d:]+\.$/,
+      'paused, nothing keeps checking',
     )
+    assert.match(render.holdWords(health({ usageLimit: limit })) ?? '', /until .* or sooner\.$/)
     assert.equal(render.holdWords(health({ paused })), 'Reviewing is paused.')
     assert.match(render.holdWords(health({ breaker: { until: null } })) ?? '', /in a row/)
     assert.match(render.holdWords(health({ adminSwitchedOff: true })) ?? '', /switched off/)
