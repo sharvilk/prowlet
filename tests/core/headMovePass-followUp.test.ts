@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import { requestRemovedByHand } from '../../src/core/publishFacts.js'
 import { claimReviewJob, prepareReviewJob } from '../../src/core/watcher.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
@@ -1132,6 +1133,52 @@ describe('a push after a Comment, by how the request went away', () => {
       followUps().map((j) => j.state),
       ['dropped'],
     )
+  })
+
+  const REMOVED_SINCE = [requestedTeam, removedTeam]
+
+  it('a follow-up the owner asked for is not dropped for a removal', async () => {
+    const t = await pushed(TEAMMATE)
+    const [job] = followUps()
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 60,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job!, state: 'queued', rereview: true, asked: 1 },
+    )
+    timelines[60] = REMOVED_SINCE
+    assert.equal((await claimReviewJob(claimDeps(t.r.gh, t.r.clock)))?.number, 60)
+  })
+
+  it('the follow-up of a request for changes that stands is not dropped for a removal', async () => {
+    const t = await pushed(TEAMMATE)
+    const [job] = followUps()
+    store.logChangeRequest({
+      jobId: job!.id,
+      repo: 'acme/api',
+      number: 60,
+      headSha: job!.headSha,
+      repositoryId: '5001',
+      now: T0,
+      findingKeys: ['a|b|c'],
+    })
+    timelines[60] = REMOVED_SINCE
+    assert.equal((await claimReviewJob(claimDeps(t.r.gh, t.r.clock)))?.number, 60)
+  })
+
+  it('a team taken off while the owner’s teams cannot be listed is no answer, not "not removed"', async () => {
+    const r = rig()
+    timelines[62] = REMOVED_SINCE
+    const owner = { login: OWNER, teamIds: null }
+    assert.equal(await requestRemovedByHand(r.gh, 'acme/api', 62, owner), null)
   })
 
   it('a follow-up still waiting runs when a review used the request up', async () => {
