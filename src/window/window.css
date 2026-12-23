@@ -255,14 +255,17 @@ dialog:focus-visible,
 .owl-word {
   font-weight: 500;
   font-size: 12px;
+  line-height: 1.1;
   color: var(--amber);
-  white-space: nowrap;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .owl-word:empty {
   display: none;
+}
+/* A state word takes some of the brand's own spacing, so the longest one fits in three lines at most. */
+.brand:has(.owl-word:not(:empty)) {
+  gap: var(--space-8);
+  padding-right: var(--space-8);
 }
 .owl {
   flex: none;
@@ -449,6 +452,13 @@ a.tab {
   font: 11px var(--font-mono);
   color: var(--text-3);
 }
+/* Set by the tab strip when the open tab has no room beside the search button's words. */
+.topbar.tight .search {
+  min-width: 0;
+}
+.topbar.tight .search span {
+  display: none;
+}
 .top-actions {
   flex: none;
   display: flex;
@@ -476,17 +486,33 @@ a.tab {
   display: flex;
 }
 .side {
+  position: relative;
   flex: none;
+  display: flex;
+  flex-direction: column;
   width: var(--sidebar-width);
-  overflow-y: auto;
-  padding: var(--space-8) 0 var(--space-14);
+  min-height: 0;
+  padding-top: var(--space-8);
   background: var(--sidebar);
   border-right: 1px solid var(--line);
 }
 .side nav {
+  flex: none;
   display: flex;
   flex-direction: column;
   margin-bottom: var(--space-8);
+}
+/* Positioned, so the text kept for screen readers inside it scrolls with it and never makes the page itself scroll. */
+#side-lists {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--space-14);
+}
+/* Stronger than the button style, which comes later and would show it on a wide window. */
+.btn.lists-toggle {
+  display: none;
 }
 .side nav a,
 .side-row {
@@ -1064,23 +1090,69 @@ dialog p {
   flex-wrap: wrap;
 }
 
-/* Narrower than designed (1440 px): the sidebar sits above the content and tables scroll sideways */
+/* Narrower than designed (1440 px): the sidebar becomes one row above the content, with its lists behind a button that
+   opens them over the page, and tables scroll sideways */
 @media (max-width: 899px) {
-  body {
-    height: auto;
-    min-height: 100vh;
-  }
+  /* a grid, so the open lists can be bounded by the row under the side menu, whatever stands above the shell */
   .shell {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    position: relative;
   }
   .side {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4);
     width: auto;
-    max-height: 40vh;
+    padding: var(--space-4) var(--space-8);
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
+  .side nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin: 0;
+  }
+  .side nav a {
+    margin: 0;
+    min-height: 30px;
+    padding: var(--space-4) var(--space-8);
+    font-size: 13px;
+  }
+  .btn.lists-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 30px;
+    margin-left: auto;
+  }
+  .lists-toggle .count {
+    color: var(--amber);
+  }
+  .lists-toggle .count:empty {
+    display: none;
+  }
+  #side-lists {
+    display: none;
+  }
+  .side.lists-open #side-lists {
+    display: block;
+    position: absolute;
+    z-index: 20;
+    grid-area: 2 / 1;
+    top: 0;
+    right: 0;
+    width: min(320px, 100%);
+    max-height: 100%;
+    background: var(--sidebar);
+    border: 1px solid var(--line-control);
+    border-top: 0;
+    box-shadow: var(--shadow-dialog);
+  }
   main {
-    overflow-y: visible;
     padding: 12px 14px 20px;
   }
   .search {
@@ -1121,6 +1193,45 @@ dialog p {
   }
   .sb-seg.q {
     display: none;
+  }
+}
+
+/* Too narrow for the tabs beside the controls: they get a row of their own. */
+@media (max-width: 719px) {
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding-right: var(--space-8);
+  }
+  .brand {
+    height: var(--topbar-height);
+    gap: var(--space-6);
+    padding: 0 var(--space-8);
+  }
+  .owl-word {
+    max-width: 100px;
+  }
+  .search {
+    margin: 0 var(--space-6) 0 auto;
+  }
+  .topbar .tabbar {
+    order: 1;
+    flex: 1 0 100%;
+    height: 34px;
+    border-top: 1px solid var(--line);
+  }
+}
+/* The smallest widths: a state word takes the product name's place, which a screen reader still hears. */
+@media (max-width: 560px) {
+  .brand:has(.owl-word:not(:empty)) .brand-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .brand {
+    position: relative;
   }
 }
 
@@ -1245,16 +1356,17 @@ main > .home {
 }
 .list-tabs {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: var(--space-8) var(--space-16);
   padding: 0 var(--space-16);
   border-bottom: 1px solid var(--line);
 }
+/* The tabs wrap among themselves, so "View all" stays at the end of their first line. */
 .list-tabs-in {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   gap: 0 var(--space-18);
 }
 .ltab {
@@ -1283,6 +1395,7 @@ main > .home {
   font-variant-numeric: tabular-nums;
 }
 .view-all {
+  flex: none;
   font-size: 12px;
 }
 .groups,
@@ -1721,6 +1834,64 @@ main > .home {
 .fill.w20 {
   width: 100%;
 }
+.home-grid > :first-child {
+  container: home-list / inline-size;
+}
+/* A narrow list panel draws its tabs closer and says "All 14", so the link stays on their line; "View" is still read. */
+@media (min-width: 900px) {
+  @container home-list (max-width: 720px) {
+    .list-tabs {
+      gap: var(--space-8);
+      padding: 0 var(--space-12);
+    }
+    .list-tabs-in {
+      gap: 0 var(--space-8);
+    }
+    .ltab {
+      gap: var(--space-4);
+      font-size: 12.5px;
+    }
+    .view-all {
+      position: relative;
+    }
+    .view-all-view {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+    .view-all-all {
+      text-transform: capitalize;
+    }
+  }
+}
+@media (min-width: 900px) {
+  @container home-list (max-width: 740px) {
+    .grp-row {
+      grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 48px auto;
+      grid-template-areas:
+        'ref ttl when menu'
+        '. who when menu';
+      row-gap: var(--space-2);
+    }
+    .grp-row > :nth-child(1) {
+      grid-area: ref;
+    }
+    .grp-row > :nth-child(2) {
+      grid-area: ttl;
+    }
+    .grp-row > :nth-child(3) {
+      grid-area: who;
+    }
+    .grp-row > :nth-child(4) {
+      grid-area: when;
+    }
+    .grp-row > :nth-child(5) {
+      grid-area: menu;
+    }
+  }
+}
 @media (max-width: 1099px) {
   .home-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1739,7 +1910,7 @@ main > .home {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-areas:
       'ref ttl when menu'
-      'who who who who';
+      '. who when menu';
     gap: var(--space-2) var(--space-12);
   }
   .grp-row > :nth-child(1) {
@@ -2134,25 +2305,6 @@ h1.lh {
     position: static;
   }
 }
-@media (max-width: 1199px) {
-  .lrow,
-  .lrow.grow-row,
-  .lrow.frow,
-  .lrow.frow.plain,
-  .lrow.frow.with-now,
-  .lrow.frow.plain.with-now {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2) var(--space-12);
-  }
-  .lrow > .when {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .lrow > :not(.repo):not(.when) {
-    grid-column: 1 / -1;
-  }
-}
-
 /* The owl's motion lives on named parts of the face: a blink now and then at idle (the open eyes), the pupils scanning
    while a review runs, a soft pulse of the dot when something needs you, nothing for a pause or a problem. Each
    animation is one rule, so a livelier owl is a change here and nowhere else. */
@@ -2737,6 +2889,22 @@ h1.lh + p.quiet + .kpis {
 .set-val .set-key {
   white-space: nowrap;
 }
+/* The smallest widths: a setting's value goes under its name, and a long key wraps. */
+@media (max-width: 560px) {
+  .set-row {
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .set-val {
+    max-width: 100%;
+    align-items: flex-start;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .set-val .set-key {
+    white-space: normal;
+  }
+}
 .set-status {
   font-size: 12px;
   color: var(--text-3);
@@ -2830,8 +2998,33 @@ dialog.palette .palette-keys {
   font-size: 12px;
 }
 .palette-item .mono {
+  min-width: 0;
   color: var(--text-2);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+.palette-item .mono ~ .palette-title {
+  min-width: 120px;
+}
+.palette-item .tag {
+  flex: none;
+}
+@media (max-width: 560px) {
+  .palette-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+  }
+  .palette-item > * {
+    max-width: 100%;
+  }
+  .palette-item .mono ~ .palette-title {
+    flex: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .palette-item .tag {
+    white-space: normal;
+  }
 }
 
 @media (max-width: 899px) {
@@ -3042,7 +3235,7 @@ dialog.palette .palette-keys {
 }
 .pull-screen .sev-group > .group-head {
   margin: 0;
-  padding: var(--space-10) var(--space-16) 0;
+  padding: var(--space-10) var(--space-16);
   line-height: 1.2;
   font: 600 12.5px var(--font-sans);
   color: var(--text-2);
@@ -3179,6 +3372,9 @@ details[open] > summary::before {
 .tab[hidden] {
   display: none;
 }
+.tab.shrink {
+  flex-shrink: 1;
+}
 .tab-more {
   flex: none;
   align-self: center;
@@ -3230,7 +3426,7 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
 .set-grid {
   columns: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
   gap: var(--space-16);
   align-items: start;
 }
@@ -3321,9 +3517,51 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
     40px auto;
   gap: var(--space-10);
 }
-@media (max-width: 1199px) {
-  .lrow.grow-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+/* Just wide enough for columns, the repository gives room to the title. */
+@media (min-width: 1200px) and (max-width: 1365px) {
+  .lists-screen {
+    --repo-col: 170px;
+  }
+}
+
+/* Beside the preview a group's list is narrow well past the widths that stack it: its rows stack by the room they have,
+   so a title keeps a column of its own. */
+.split > :first-child {
+  container-type: inline-size;
+}
+/* A stacked row: the reference with the age and the menu at its end, then the title, then what was found, and the counts
+   with the author after them. */
+@container (max-width: 880px) {
+  .split .lrow.grow-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-8);
+    padding: var(--space-6) var(--space-16);
+  }
+  .split .lrow.grow-row > * {
+    order: 2;
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .split .lrow.grow-row > .repo {
+    order: 0;
+    flex: 1 1 0;
+  }
+  .split .lrow.grow-row > :is(.when, .row-menu) {
+    order: 1;
+    flex: none;
+  }
+  .split .lrow.grow-row > .sevs {
+    order: 3;
+    flex: 0 1 auto;
+  }
+  .split .lrow.grow-row > .who {
+    order: 3;
+    flex: 1 1 60px;
+  }
+  .split .lrow.grow-row > :empty {
+    display: none;
   }
 }
 
@@ -3379,16 +3617,45 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   overflow: hidden;
 }
 @media (max-width: 1199px) {
-  .lrow.brow {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .lrow:not(.grow-row) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-8);
+    padding: var(--space-6) var(--space-16);
   }
-  .lrow.brow > :not(.repo):not(.when):not(.row-menu) {
-    grid-column: 1;
+  .lrow:not(.grow-row) > *,
+  .lrow.frow .lmain > * {
+    order: 2;
+    flex: 1 0 100%;
+    min-width: 0;
   }
-  .lrow.brow > .row-menu {
-    grid-column: 2;
-    grid-row: 2 / span 3;
-    align-self: center;
+  .lrow:not(.grow-row) > .repo {
+    order: 0;
+    flex: 1 1 0;
+  }
+  .lrow:not(.grow-row) > :is(.when, .row-menu) {
+    order: 1;
+    flex: none;
+  }
+  .lrow:not(.grow-row) > .who {
+    order: 3;
+    flex: 1 1 60px;
+  }
+  /* a finished row's counts share the last line with what happened since and the author */
+  .lrow.frow .lmain {
+    display: contents;
+  }
+  .lrow.frow .lmain > .cut:first-child {
+    order: 3;
+    flex: 0 1 auto;
+  }
+  .lrow.frow .lmain > :empty {
+    display: none;
+  }
+  .lrow.frow > .now {
+    order: 3;
+    flex: none;
   }
   .lrow.brow .bwhy .sr,
   .lrow.brow .who .sr,
@@ -3643,6 +3910,25 @@ main:has(.ask) .ptabs {
 .ask-problem {
   color: var(--coral);
   font-size: 12.5px;
+}
+
+/* A narrow and short window has no room for both: the breadcrumb and the facts stay on the Detail tab, so the title,
+   the tabs and the input stay in view with the banner up too. */
+@media (max-width: 899px) and (max-height: 700px) {
+  main:has(.ask) {
+    padding-top: var(--space-8);
+    padding-bottom: var(--space-8);
+  }
+  main:has(.ask) :is(.crumb, .meta) {
+    display: none;
+  }
+  main:has(.ask) .ptabs {
+    margin-bottom: var(--space-6);
+    padding-top: var(--space-4);
+  }
+  .ask > .ask-log {
+    flex-basis: 100px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

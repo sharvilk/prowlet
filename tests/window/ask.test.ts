@@ -54,7 +54,11 @@ type Ask = {
   askNotices(doc: unknown): string[]
   askPanel(doc: unknown, now: number, state?: State): Node
 }
-type Render = { safeHref(text: string): boolean }
+type Render = {
+  safeHref(text: string): boolean
+  setConnectionLost(lost: boolean): boolean
+  setServiceRunning(running: boolean): boolean
+}
 
 let ask: Ask
 let render: Render
@@ -410,6 +414,34 @@ describe('the panel', () => {
       asks(draw(loaded([turn(3)]))).some((a) => a.startsWith('cancel')),
       false,
     )
+  })
+
+  it('claims nothing is under way once PRowlet is out of reach, stopped, or unread', () => {
+    const state = loaded([turn(3, { state: 'running', stage: 'reading', answer: null })], {
+      running: true,
+    })
+    const said = (s: State): [string, boolean] => {
+      const node = draw(s)
+      const stage = find(node, (n) => n.attrs['class'] === 'ask-stage')[0] as Node
+      return [textOf(stage.children[0] as Node), asks(node).includes('cancel:3')]
+    }
+    assert.deepEqual(said(state), ['Claude is reading · 1 min 0 s', true])
+    render.setConnectionLost(true)
+    try {
+      assert.deepEqual(said(state), ['Claude is reading when last read', false])
+    } finally {
+      render.setConnectionLost(false)
+    }
+    render.setServiceRunning(false)
+    try {
+      assert.deepEqual(said(state), ['Interrupted', false])
+    } finally {
+      render.setServiceRunning(true)
+    }
+    assert.deepEqual(said({ ...state, pollError: 'Could not read.' }), [
+      'Claude is reading when last read',
+      true,
+    ])
   })
 
   it('gives every end its sentence, in the reply’s own words, with Ask again', () => {

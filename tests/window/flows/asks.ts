@@ -4,7 +4,7 @@
 //   window ─POST─► store row `asked` ─kick─► createAskWorker ─► answerTurn ─► this script ─► row answered | failed
 //                                                                  └─ "slowly": parts of the answer, shown as they come
 //
-//   "slowly"       the answer arrives in parts over a few seconds
+//   "slowly"       parts over a few seconds, laid over the running question (the service itself stores an answer once)
 //   "break"        the run fails
 //   "wait forever" the run never ends; only a cancel stops it
 //   anything else  answered at once, with a finding, a file and a comment as sources

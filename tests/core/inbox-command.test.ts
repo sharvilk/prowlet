@@ -159,6 +159,8 @@ describe('prowlet inbox', () => {
       usageLimit: null,
       throttle: null,
       reserve: null,
+      quietHours: null,
+      dailyCap: null,
       interrupted: false,
       queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 },
       today: { reviews: 0, attempts: 0, outputTokens: null, costUsd: null, partial: false },

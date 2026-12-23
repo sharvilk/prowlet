@@ -20,6 +20,23 @@ const INPUT = '#ask-input'
  * included.
  */
 const STILL = "((m) => m.scrollHeight <= m.clientHeight)(document.querySelector('main'))"
+/**
+ * The Ask tab, which is one screenful: the title, the tabs, the input and Send in view, and only the transcript
+ * scrolling, with room left to read in it.
+ */
+export const ASK_PROBLEMS = `(() => {
+  const out = []
+  for (const s of ['#title', '#tab-ask', '#ask-input', '[data-ask="send"]']) {
+    const r = document.querySelector(s).getBoundingClientRect()
+    if (r.top < 0 || r.bottom > document.getElementById('screen').getBoundingClientRect().bottom + 1 || r.right > innerWidth) out.push('out of view: ' + s)
+  }
+  const screen = document.getElementById('screen')
+  if (screen.scrollHeight > screen.clientHeight) out.push('the screen around the transcript scrolls by ' + (screen.scrollHeight - screen.clientHeight))
+  const log = document.querySelector('.ask-log')
+  if (log.clientHeight < 100) out.push('the transcript has ' + log.clientHeight + ' px')
+  return out
+})()`
+
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 
 const logText = (page: Page): Promise<string> => page.text('.ask-log')
@@ -245,6 +262,54 @@ export function askFlows(flow: Register): void {
           'the end',
         )
       })
+    },
+    true,
+  )
+
+  flow(
+    'ask: out of reach',
+    async ({ page, server }, step) => {
+      await signIn(page, server)
+      await page.viewport(1280)
+      await step('nothing is said to be under way while PRowlet cannot be reached', async () => {
+        await openAsk(page, 102)
+        await send(page, 'Out of reach, wait forever')
+        await waitLog(page, 'Claude is reading')
+        await page.click(INPUT)
+        await page.type('typed while offline')
+        await server.stopListening()
+        await page.waitFor("!document.getElementById('banner').hidden", 'the banner', 20_000)
+        await waitLog(page, 'when last read')
+        assert.ok((await page.text('#banner')).includes('Could not reach PRowlet'))
+        assert.doesNotMatch(await logText(page), /reading · /)
+        assert.equal(await page.count('[data-key="ask-cancel"]'), 0)
+        assert.equal(await value(page), 'typed while offline')
+      })
+      for (const width of [420, 700, 899, 900, 1280, 1920]) {
+        await step(`${width} with the banner: the title, tabs and input stay in view`, async () => {
+          await page.viewport(width, 600)
+          assert.deepEqual(await page.eval<string[]>(ASK_PROBLEMS), [])
+        })
+      }
+      await step(
+        'the typed question survives another address and the service returning',
+        async () => {
+          await page.viewport(1280)
+          await page.eval("location.hash = '#/usage'")
+          await sleep(400)
+          await server.startListening()
+          await page.click('#refresh')
+          await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
+          await openAsk(page, 102)
+          assert.equal(await value(page), 'typed while offline')
+          await waitLog(page, 'Claude is reading ·')
+          await page.click('[data-key="ask-cancel"]')
+          await page.waitFor(
+            'document.querySelector(\'[data-key="ask-cancel"]\') === null',
+            'the end',
+          )
+        },
+      )
     },
     true,
   )

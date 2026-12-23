@@ -5,7 +5,16 @@
 //   GET /api/ask/o/r/n ─► readAskReply ─► mergeTurns ─► askState ─► askPanel(doc, now, state) ─► nodes
 //   typed text ─► state.draft ─► canSend ─► askRequest ─► POST ─► askSent | askRefused
 
-import { absoluteDate, actionButton, charCount, dollars, githubUrl, h } from './render.js'
+import {
+  absoluteDate,
+  actionButton,
+  charCount,
+  dollars,
+  githubUrl,
+  h,
+  isConnectionLost,
+  runningWords,
+} from './render.js'
 
 /** How often the tab reads again while a question is waiting or being answered. */
 export const ASK_POLL_MS = 500
@@ -410,26 +419,36 @@ function sourcesLine(doc, turn) {
     : h('p', { class: 'ask-sources' }, h('span', {}, 'Sources'), items)
 }
 
-function turnBody(doc, turn, now) {
+/**
+ * The stage of a pending question and its counter. Once nothing newer can be read (PRowlet out of reach or stopped, or
+ * the conversation unread) it is said as the past, with no counter, and Cancel goes where it could reach nothing.
+ */
+function stageLine(turn, now, unread) {
+  const words = stageWords(turn)
+  const under = runningWords(words)
+  const said = under === words && unread ? `${words} when last read` : under
+  const asked = Date.parse(turn.asked_at)
+  const counter =
+    said === words && !Number.isNaN(asked) ? ` · ${seconds((now - asked) / 1000)}` : ''
+  return h(
+    'p',
+    { class: 'ask-stage' },
+    h('span', {}, `${said}${counter}`),
+    under === words && !isConnectionLost()
+      ? askButton(`cancel:${turn.id}`, 'ask-cancel', 'Cancel', ' this question')
+      : null,
+  )
+}
+
+function turnBody(doc, turn, now, unread) {
   const answer = typeof turn.answer === 'string' && turn.answer !== '' ? turn.answer : null
   const spent = h('p', { class: 'ask-meta' }, spentWords(turn))
   const again = () => askButton(`again:${turn.id}`, `ask-again-${turn.id}`, 'Ask again')
-  if (isPending(turn)) {
-    const asked = Date.parse(turn.asked_at)
+  if (isPending(turn))
     return [
-      h(
-        'p',
-        { class: 'ask-stage' },
-        h(
-          'span',
-          {},
-          `${stageWords(turn)}${Number.isNaN(asked) ? '' : ` · ${seconds((now - asked) / 1000)}`}`,
-        ),
-        askButton(`cancel:${turn.id}`, 'ask-cancel', 'Cancel', ' this question'),
-      ),
+      stageLine(turn, now, unread),
       answer === null ? null : h('p', { class: 'ask-a' }, answer),
     ]
-  }
   if (turn.state === 'failed')
     return [
       h(
@@ -503,7 +522,7 @@ export function askRows(doc, now, state) {
           turn.question,
           about === '' ? null : h('span', { class: 'ask-door' }, ` (${about})`),
         ),
-        turnBody(doc, turn, now),
+        turnBody(doc, turn, now, state.pollError !== null),
       ),
     )
   }

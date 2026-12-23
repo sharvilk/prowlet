@@ -53,6 +53,8 @@ export type Server = {
   token: string
   /** Makes the API answer every `/api/*` read with this status until `null`. */
   failWith(status: number | null): void
+  /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
+  stopService(stopped: boolean): void
   /** Stops listening and starts again on the same port (the connection was lost, then came back). */
   stopListening(): Promise<void>
   startListening(): Promise<void>
@@ -139,6 +141,7 @@ async function startIn(folder: string): Promise<Server> {
   )
 
   let failing: number | null = null
+  let stopped = false
   const raw: LocalApiHandle = createLocalApi({
     notes: readOnlyNotes(profile),
     token,
@@ -151,7 +154,8 @@ async function startIn(folder: string): Promise<Server> {
     pages,
     read: () => ({ config: resolved.config, store: asks.store }),
     lock: {
-      inspect: () => Promise.resolve({ held: true as const, pid: 4123 }),
+      inspect: () =>
+        Promise.resolve(stopped ? { held: false as const } : { held: true as const, pid: 4123 }),
       acquire: () => Promise.reject(new Error('the API never takes the lock')),
     },
     actions,
@@ -205,6 +209,9 @@ async function startIn(folder: string): Promise<Server> {
     token,
     failWith: (status) => {
       failing = status
+    },
+    stopService: (value) => {
+      stopped = value
     },
     stopListening: async () => {
       await listening?.close()

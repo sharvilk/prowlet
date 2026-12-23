@@ -225,6 +225,7 @@ function describe(request: IncomingMessage): LocalApiRequest {
     secFetchMode: one(headers['sec-fetch-mode']),
     secFetchDest: one(headers['sec-fetch-dest']),
     contentType: headers['content-type'],
+    accept: headers.accept,
     fetchMetadata: Object.keys(headers).some((name) => name.startsWith('sec-fetch-')),
     authorization: headers.authorization,
     body: (limit) => readBody(request, limit),

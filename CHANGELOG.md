@@ -32,6 +32,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
   and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so
   when it does not.
+- In a window narrower than 900 px the side menu is one row (Home, Activity, Usage, Memory and Settings) with the rest
+  behind a "Lists" button that shows how many pull requests need you. It used to take almost half the screen.
+- In a narrow window the open pages have a row of their own, and the list of open tabs is no longer squeezed to a sliver.
+- The window shows every time of day in one form, the 12-hour one its lists use ("3:05 PM"), in the banner, the status
+  bar, Activity and Home's hourly chart too.
+- Opening the window's address at `localhost` now shows a short page saying to run `prowlet open`, instead of a bare
+  error. The request is still refused.
+- `prowlet inbox --json` says in `health` whether quiet hours or the daily cap hold reviews (`quietHours`, `dailyCap`).
 - A local day now takes 50 questions about pull requests, from `prowlet ask` and the window together, cancelled and
   failed ones included; the next is refused until the day turns. Set your own number with `asks_per_day` under `[limits]`
   in `config.toml`, or 0 for no limit. The setting existed but did nothing until now.
@@ -44,6 +52,30 @@ release. This file is not part of the npm package; each GitHub release quotes it
   run; it also says so when no repository is set up or it cannot read PRowlet.
 - A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
   installed gets this with `prowlet menubar install`.
+- In the window, pull request titles no longer vanish from a group's list (Blockers and the others) beside the preview,
+  and are no longer cut short on Home, in the finished lists or in the command palette when there is room to show them.
+- The window's page no longer scrolls as a whole, which pushed the top bar off and left a blank band at the bottom. In
+  a short window Home to Settings stay in view and only the lists under them scroll.
+- The words beside the owl ("Usage limit until ...", "PRowlet cannot be reached") are shown whole, the "Open PRowlet
+  again" screen has a full-size heading, a review's finding counts are pluralised ("8 blockers"), and the severity
+  headings on a pull request's page have room above the line under them.
+- In a narrow window Settings no longer scrolls sideways with its values cut off.
+- In the window, a screen that cannot be read now says so, with a Retry button, instead of leaving the screen before it
+  in place under the new address, or saying "Loading." for good.
+- When the window loses PRowlet (it does not answer, or answers with errors), nothing is left saying a review is running
+  now: the panel, the status bar and the tags say "when last read", and the banner says when the figures were read and
+  has a button that copies `prowlet status`. A review a stopped service cut off reads "Interrupted" wherever the window
+  still hears from it.
+- "Next in line", the Backlog and Home's alert name what holds reviews in the same words, the GitHub request reserve,
+  the daily cap and quiet hours included.
+- A confirmation or the command palette closes when you go to another screen or the session ends, so nothing is sent
+  from a screen you have left. A reason you typed is there when you open the dialog again. The signed-out screen lets you
+  copy `prowlet open`.
+- Back and Forward land where you were in a list, in a narrow window too; a click opens it at the top. "46 more in this
+  group" on Home is a link to them.
+- The Review again question says when to expect the same stop again (too big, a `REVIEW.md` hit, an unreadable tree,
+  the safety scan, a path outside the checkout, the review budget). An empty Backlog no longer claims reviews that never
+  happened.
 - Any program on this computer could stop the service with one malformed request to the window's address; a web page
   could not; the installed service (launchd, or systemd) started it again.
 - A secret pasted into a question is now removed even when a carriage return splits it.
