@@ -5,6 +5,7 @@ import {
   mascot,
   absoluteTime,
   actionButton,
+  checkNowButton,
   clockTime,
   commandButton,
   runningWords,
@@ -235,8 +236,13 @@ export function homeAlert(inbox) {
     text = 'Reviews failed several times in a row, so PRowlet stopped starting new ones.'
     actions = [activity()]
   } else if (health.usageLimit !== null) {
-    text = 'The limit ends then; the queue goes on after that.'
-    actions = [usage(), health.paused === null ? null : resume()]
+    // paused, PRowlet does not ask Claude in between, and the end of the limit starts nothing by itself
+    const keepsChecking =
+      (health.quietHours ?? null) === null
+        ? 'PRowlet keeps checking whether Claude answers again, for example after you switch accounts.'
+        : 'When quiet hours end, PRowlet checks again whether Claude answers.'
+    text = health.paused === null ? keepsChecking : 'No review starts after that until you resume.'
+    actions = [health.paused === null ? checkNowButton(ALERT_BUTTON_KEY) : resume(), usage()]
   } else if (health.paused !== null) {
     text =
       health.paused.by === 'you'

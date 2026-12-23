@@ -336,7 +336,7 @@ a session is open, in this order, and returns the first that applies:
 | 1b | the owner paused reviewing (`prowlet pause`) | wait, `paused` | no time: until `prowlet resume` |
 | 1b | PRowlet paused itself because the usage limit kept coming back | wait, `paused-usage-limit` | no time: until `prowlet resume` |
 | 2 | nothing is `queued` and ready (a first review still waiting for its head to stand still is not ready) | `idle`, or wait, `first-review-wait` (minutes left) when one is waiting | the earliest time a waiting first review may start |
-| 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end |
+| 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end, or sooner (see "The checks during a wait") |
 | 3 | a rate-limit signal that was not a usage limit holds reviews (below) | wait, `throttle` | the hold's end |
 | 3 | the request reserve is holding the background reads (see "The request reserve" under "Rate limits"); `status` ignores a saved hold when the service is not running | wait, `request-reserve` | GitHub's hourly reset |
 | 3 | the circuit breaker is holding reviews (below) | wait, `circuit-breaker` | the hold's end |
@@ -529,13 +529,56 @@ The first one of an episode also raises one `needs_you` notification ("Claude re
 and a summary that an administrator did it); the state key `adminPause` marks the episode, and a review that works clears
 it. `prowlet status` shows a `condition` row while it is set.
 
+**The checks during a wait.** A limit can lift before its stated reset (the owner switches account), so while a pause
+is in force and not `cleared`, `nextAction` runs the same tiny check (below) `EARLY_CHECK_MS` (15 minutes) after the
+limit was seen or last checked, with or without a queued job (`earlyCheckDue`, `waitInForce`). It holds back while
+reviewing is paused (by the owner or by PRowlet), in quiet hours, and while a job is `reviewing`. It does not wait for an open Claude session: with `wait_for_interactive` on, the check still runs. The loop asks once per
+turn, so a check is at most one poll late, and a failing watch pass (GitHub unreachable) delays it until GitHub answers.
+
+```text
+ wait in force ── 15 min, or asked ──► store checkedAt, drop asked ──► check
+   answered ───────────────────────► cleared, until = now; history: "Claude answers again before the stated reset"
+   limited, another believed reset ► the wait takes it (until, resetText, scope, source, at); one history line
+   limited, same, none or disbelieved ► nothing; a history line only if the owner asked for this check
+   failed ─────────────────────────► nothing; a history line only if the owner asked
+   ended by a stop ────────────────► nothing
+```
+
+None of these touches `hits`, `relimits` or `failedChecks`' retry rule, so PRowlet never pauses itself because of them.
+
+**An answer that was wrong.** An answered check stores `early` (how many since a review worked or a reset passed) and
+`wasUntil`. A limit that reaches such a cleared pause before `wasUntil` is not a re-limit: `hits` and `relimits` stay,
+and the wait goes back to the stated reset (the new message's when it states a believed one). The next early check waits
+`EARLY_CHECK_MS * 2^early`: 30 minutes, 1, 2, then at most 4 hours (`EARLY_CHECK_MAX_MS`). A review that works clears
+the pause, and a limit after a passed reset starts a pause without `early`, so both are back to 15 minutes.
+
+```text
+ wait to T ─15m─► answered ─► review refused ─► wait to T ─30m─► answered ─► refused ─► wait to T ─1h─► ...
+```
+
+The stored pause carries `checkedAt` (written before the
+check starts, so a service that keeps dying does not check at every start) and `asked`. Both are optional: an older pause
+reads without them and is due 15 minutes after `at`; a `checkedAt` ahead of the clock or not a number is ignored. While
+the check at the end of a wait is being retried (`failedChecks` above 0), only that schedule runs, unless asked.
+
+`prowlet resume` during a wait sets `asked` (and ends a pause, if any). The service checks on its next turn, at most one
+check a minute (`ASKED_CHECK_GAP_MS`). It prints one of: `Claude is asked now`, `within a minute, Claude is asked`,
+`it is quiet hours; when they end, Claude is asked`, or `the service is not running; when it starts, Claude is asked`,
+each followed by `whether the usage limit is over: reviews start if it answers; if not, PRowlet goes on waiting and keeps
+checking`. With no pause and no wait it prints `not paused`. A check asked for that does not end the wait writes one
+history line: `you asked: Claude is still at its usage limit` (or `the check got no answer from Claude`)
+`; still waiting until <time>; PRowlet keeps checking, so it may be sooner`.
+
 **The check at the end of a wait.** When a usage-limit pause ends and a review is about to start (and an open Claude
 session, if `wait_for_interactive` is on, has not held it back), the scheduler runs one tiny check first. It starts
-`claude` the way a review pass starts it (the same arguments, including the review budget when one is configured, so the same model; the same environment and absolute program lookup), sends the prompt
-`Reply with the single word: ok` on standard input and allows 60 seconds. It uses the reviews' own model, never a cheaper
-one, because a limit can be specific to a model (the classifier has an `opus` scope, and a weekly limit was hit on an Opus
-request): a cheaper model could answer while reviews are still refused, and PRowlet would resume into the limit again
-and again. It runs in
+`claude` the way a review pass starts it (the same arguments, including the review budget when one is configured; the model below; the same environment and absolute program lookup), sends the prompt
+`Reply with the single word: ok` on standard input and allows 60 seconds. A limit can cover one model only, whatever its
+wording says, and a check on another model would answer while reviews are still refused. So a check (during and after a
+wait) asks each distinct model the reviews use, one after another (`checkModels` in `scheduling.ts`): the trace's when
+`[review] trace` is on, the tie-break's when `lenses_disagree = "tiebreak"`, and `[schedule] review_model` (Claude's
+default when unset). It stops at the first that is limited. The result is limited if any model is, answered if none is and
+at least one answered (so a plan without one of them is not stuck), and failed otherwise. One check is therefore at most
+three tiny calls; with the default settings it is two (`opus`, then the review model). Each call runs in
 a fresh empty folder made for that one check under the same private temporary root the review workspaces use (never the
 state folder, so nothing it can read is PRowlet's), and the folder is removed afterwards whatever the outcome (answered,
 limited, failed, timed out, aborted). A stop request aborts it and a check it ended records nothing. The process port
@@ -4069,7 +4112,7 @@ in every place. None of them touches a review, a job, the queue, the usage-limit
 
 | Reason | When | What the owner reads |
 | --- | --- | --- |
-| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time) |
+| `usage_limit` | a stored limit's reset is still ahead (nothing is started), or a limit was met during the run | `Claude's usage limit is reached; try again after <time>.` (the reset wording when there is one, else the stored reset in the owner's zone; `try again later.` when the wording gave no time). Refused because PRowlet is waiting it out, it adds `It may be sooner: PRowlet keeps checking, and `prowlet resume` checks now.` (the `limit_lifts` note carries `waiting`; not added while reviewing is paused, when no check runs) |
 | `claude_unavailable` | `claude` was not found, did not start, was ended by a signal, exited with an error, was throttled or switched off by an administrator | `Claude did not answer; check `prowlet doctor`.` |
 | `github_unreadable` | the clone, the pull request and the comments were all unreadable, so only the record is left. This is stricter than answering from the record alone: with no files, no pull request and no conversation the model has nothing but PRowlet's own summary of its review to go on, so the question is refused rather than answered thinly. Any one of the three being readable still gets an answer, with a note | `GitHub could not be read, and the files at the reviewed commit are not available either, so there is nothing to answer from.` |
 | `clone_unavailable` | there are no files to read and no empty folder could be made to answer in (the folder must be an absolute path that is neither the owner's home folder nor inside it) | `PRowlet could not make a folder to answer in; ask again.` |
@@ -7245,7 +7288,7 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   applies: "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
   sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
   ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
-  usage limit · resumes in 3 h", "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
+  usage limit · resumes in 3 h or sooner" (checks during the wait can end it early), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
   retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "Daily
   limit reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is
   known; spoken with the repository's whole name), "No repositories set up" (`watch.allow` is `list` and no repository
@@ -7254,7 +7297,8 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   10 reviews today". The sign-in and account lines are problems (problem icon, a row "Open PRowlet to see why"); the
   "retrying" lines are notices: they change only this line, never the icon or the spoken name, because they clear by
   themselves. The ages of a pause and the time to a usage limit's end are counted from the inbox document's time.
-- *Under the status line:* "Resume reviewing" while paused. Then, when no row can help, what to run: "Run prowlet
+- *Under the status line:* "Resume reviewing" while paused, else "Check now" (action `resume`) while a usage-limit
+  wait holds. Then, when no row can help, what to run: "Run prowlet
   service install in Terminal" while the service is stopped, "Run prowlet doctor in Terminal" for a problem with the
   window off (and in the fixed "Can't reach PRowlet" menu), and "Set them up: run prowlet init" with no repository.
 - *Rows:* "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then "See all N in

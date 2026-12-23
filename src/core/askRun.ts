@@ -547,7 +547,13 @@ export async function answerTurn(
       // A usage limit is kept with the question as the instant it lifts, so it can be told later without asking the service.
       notes: writeNotes(
         reason === 'usage_limit' && detail.liftsAt != null
-          ? [{ kind: 'limit_lifts', at: detail.liftsAt }]
+          ? [
+              {
+                kind: 'limit_lifts',
+                at: detail.liftsAt,
+                ...(detail.waiting === true ? { waiting: true } : {}),
+              },
+            ]
           : [],
       ),
     }),
@@ -563,6 +569,8 @@ export async function answerTurn(
       // The limit's own wording only when the pause came from a stated reset; a back-off has no such time.
       return failed('usage_limit', {
         liftsAt: pause.until,
+        // no check runs while reviews are paused
+        waiting: !deps.store.getState().paused,
         resetAt:
           pause.source === 'reset' && pause.resetText !== null
             ? whenOf(pause.resetText)

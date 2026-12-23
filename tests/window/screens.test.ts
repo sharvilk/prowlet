@@ -607,7 +607,7 @@ describe('Usage', () => {
     const held = inboxFor({ health: { usageLimit: { until: '2026-12-07T15:00:00.000Z' } } })
     assert.match(
       byClass(screens.usageView(usageDoc(), NOW, held), 'limit').map(textOf)[2] ?? '',
-      /Claude usage limituntil \d{1,2}:\d\d.[AP]M/,
+      /Claude usage limituntil Dec \d, \d{1,2}:\d\d.[AP]M .* or sooner/,
     )
   })
 

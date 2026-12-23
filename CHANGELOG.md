@@ -19,6 +19,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   waiting first, with a chip to show one author. Its sidebar row counts the pull requests, as Needs you does.
 - In the window, **Bots** lists the pull requests opened by bots that asked for your review, which PRowlet does not
   review, each with its link and when PRowlet last read it, for the past 14 days. Both replace the "comes in a later version" page.
+- While PRowlet waits for the Claude usage limit, it now keeps asking Claude whether it answers again: every 15 minutes,
+  less often when reviews are still refused. If you switch to another Claude account, or the limit is lifted early,
+  reviews start again within that time instead of at the stated reset. `prowlet resume`, or **Check now** in the window
+  and the menu bar, asks at once. The window, `status`, `inbox` and the log say the wait may end sooner, and the window
+  gives its day, not only its hour.
 
 ### Changed
 
