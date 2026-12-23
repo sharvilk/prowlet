@@ -25,6 +25,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The words beside the owl ("Usage limit until ...", "PRowlet cannot be reached") are shown whole, the "Open PRowlet
   again" screen has a full-size heading, a review's finding counts are pluralised ("8 blockers"), and the severity
   headings on a pull request's page have room above the line under them.
+- In a narrow window Settings no longer scrolls sideways with its values cut off.
 
 ## [0.1.0-beta.17] - 2026-12-22
 

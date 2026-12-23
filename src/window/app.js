@@ -364,8 +364,9 @@ function drawListsCount(inbox) {
   const count = inbox === null ? 0 : sideCounts(inbox).needsYou
   const words = count === 0 ? '' : `${count}${inbox.truncated ? '+' : ''}`
   document.getElementById('lists-count').textContent = words
+  const verb = words === '1' ? 'needs' : 'need'
   document.getElementById('lists-count-words').textContent =
-    words === '' ? '' : `, ${words} need you`
+    words === '' ? '' : `, ${words} ${verb} you`
 }
 
 listsToggle.addEventListener('click', () => {
@@ -401,7 +402,17 @@ side.addEventListener('focusout', (event) => {
   setLists(false)
 })
 window.addEventListener('hashchange', () => setLists(false))
-narrow.addEventListener('change', () => setLists(false))
+// the browser may drop focus from a list link a narrow window hides before the change is told, so it is remembered
+let lastFocused = null
+document.addEventListener('focusin', (event) => {
+  lastFocused = event.target
+})
+narrow.addEventListener('change', () => {
+  setLists(false)
+  const lost =
+    document.activeElement === document.body || sideLists.contains(document.activeElement)
+  if (narrow.matches && lost && sideLists.contains(lastFocused)) listsToggle.focus()
+})
 
 /** The owl's state and, for a state that holds reviewing back, its words beside it. */
 function drawOwl(inbox, unreachable = false) {

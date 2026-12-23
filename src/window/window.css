@@ -1093,10 +1093,15 @@ dialog p {
 /* Narrower than designed (1440 px): the sidebar becomes one row above the content, with its lists behind a button that
    opens them over the page, and tables scroll sideways */
 @media (max-width: 899px) {
+  /* a grid, so the open lists can be bounded by the row under the side menu, whatever stands above the shell */
   .shell {
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    position: relative;
   }
   .side {
+    position: static;
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
@@ -1137,10 +1142,11 @@ dialog p {
     display: block;
     position: absolute;
     z-index: 20;
-    top: 100%;
+    grid-area: 2 / 1;
+    top: 0;
     right: 0;
     width: min(320px, 100%);
-    max-height: calc(100vh - 190px);
+    max-height: 100%;
     background: var(--sidebar);
     border: 1px solid var(--line-control);
     border-top: 0;
@@ -1856,10 +1862,7 @@ main > .home {
       clip: rect(0 0 0 0);
     }
     .view-all-all {
-      display: inline-block;
-    }
-    .view-all-all::first-letter {
-      text-transform: uppercase;
+      text-transform: capitalize;
     }
   }
 }
@@ -2891,6 +2894,22 @@ h1.lh + p.quiet + .kpis {
 .set-val .set-key {
   white-space: nowrap;
 }
+/* The smallest widths: a setting's value goes under its name, and a long key wraps. */
+@media (max-width: 560px) {
+  .set-row {
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .set-val {
+    max-width: 100%;
+    align-items: flex-start;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .set-val .set-key {
+    white-space: normal;
+  }
+}
 .set-status {
   font-size: 12px;
   color: var(--text-3);
@@ -3412,7 +3431,7 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
 .set-grid {
   columns: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
   gap: var(--space-16);
   align-items: start;
 }

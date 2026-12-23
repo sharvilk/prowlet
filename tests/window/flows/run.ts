@@ -957,7 +957,8 @@ flow('messages', async ({ page }, step) => {
 flow('narrow window', async ({ page }, step) => {
   await page.viewport(700)
   await go(page, '#/', title('Home'))
-  for (const n of [101, 102, 104, 111])
+  // more than a 700 px strip holds, so the flow leans on no tab an earlier flow left open
+  for (const n of [101, 102, 103, 104, 105, 106, 111, 112])
     await go(page, `#/pull/acme/api/${n}`, `location.hash.endsWith('/${n}')`)
   await go(page, '#/', title('Home'))
   await step(
@@ -3053,6 +3054,8 @@ const LAYOUT_PROBLEMS = `(() => {
   const doc = document.documentElement
   if (doc.scrollHeight > innerHeight) out.push('the page scrolls down: ' + doc.scrollHeight + ' in ' + innerHeight)
   if (doc.scrollWidth > innerWidth) out.push('the page scrolls sideways: ' + doc.scrollWidth + ' in ' + innerWidth)
+  const screen = document.getElementById('screen')
+  if (screen.scrollWidth > screen.clientWidth) out.push('the screen scrolls sideways: ' + screen.scrollWidth + ' in ' + screen.clientWidth)
   const toggle = document.getElementById('lists-toggle').getClientRects().length > 0
   if (toggle !== innerWidth < 900) out.push('the Lists button is ' + (toggle ? 'shown' : 'missing'))
   for (const t of document.querySelectorAll('#screen :is(.lrow, .grp-row, .recent-row) .ttl')) {
@@ -3108,6 +3111,7 @@ flow('window layout', async ({ page }, step) => {
           await show(to)
           const found = await page.eval<string[]>(LAYOUT_PROBLEMS)
           problems.push(...found.map((p) => `${height} ${to}: ${p}`))
+          if (width === 420 && to === '#/settings') await page.shot(`layout-420-${height}-settings`)
         }
         await show('#/')
         await page.click('button[data-key="list-changes"]')
@@ -3142,6 +3146,42 @@ flow('window layout', async ({ page }, step) => {
       (await page.eval<string>("document.getElementById('lists-toggle').textContent")).includes(
         `${needs} need you`,
       ),
+    )
+  })
+  await step('the button says "1 needs you" for one pull request', async () => {
+    await page.eval(`(() => {
+      window.realFetch = window.fetch
+      window.fetch = async (...args) => {
+        const reply = await window.realFetch(...args)
+        if (!String(args[0]).includes('/inbox')) return reply
+        const inbox = await reply.json()
+        return new Response(JSON.stringify({ ...inbox, truncated: false, needsYou: inbox.needsYou.slice(0, 1) }), reply)
+      }
+    })()`)
+    await page.click('#refresh')
+    await page.waitFor(
+      "document.getElementById('lists-count').textContent === '1'",
+      'one to need you',
+    )
+    assert.equal(
+      await page.eval("document.getElementById('lists-count-words').textContent"),
+      ', 1 needs you',
+    )
+    await page.eval('window.fetch = window.realFetch')
+    await page.click('#refresh')
+    await page.waitFor(
+      "document.getElementById('lists-count').textContent !== '1'",
+      'the real count',
+    )
+  })
+  await step('the search button keeps its name when only the shortcut shows', async () => {
+    assert.equal(
+      await page.eval("document.querySelector('#search span').getClientRects().length"),
+      0,
+    )
+    assert.equal(
+      await page.eval("document.getElementById('search').getAttribute('aria-label')"),
+      'Jump to a pull request or run a command',
     )
   })
   await step('on a narrow window the author of a Home row sits under its title', async () => {
@@ -3187,6 +3227,73 @@ flow('window layout', async ({ page }, step) => {
     await page.click('#side-lists [data-key="side-backlog"]')
     assert.equal(await listsOpen(), false)
     assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  // open or shut as the button says it, since a wide window shows the lists either way
+  const expanded = (): Promise<string> =>
+    page.eval<string>("document.getElementById('lists-toggle').getAttribute('aria-expanded')")
+  const openLists = async (): Promise<void> => {
+    await page.viewport(420, 600)
+    await show('#/')
+    await page.click('#lists-toggle')
+    assert.equal(await listsOpen(), true)
+  }
+  await step('tabbing past the last link closes the lists', async () => {
+    await openLists()
+    await page.eval("[...document.querySelectorAll('#side-lists a')].at(-1).focus()")
+    assert.equal(await listsOpen(), true)
+    await page.press('Tab')
+    assert.equal(await listsOpen(), false)
+  })
+  await step('going back while the lists are open closes them', async () => {
+    await show('#/backlog')
+    await openLists()
+    // focus is nowhere, as after a press on the row itself, so only the change of address can close them
+    await page.eval('document.activeElement.blur()')
+    assert.equal(await listsOpen(), true)
+    await page.eval('history.back()')
+    await page.waitFor(title('Backlog'), 'the Backlog')
+    assert.equal(await listsOpen(), false)
+  })
+  await step(
+    'widening the window shuts the lists, so they are shut when it narrows again',
+    async () => {
+      await openLists()
+      await page.viewport(1280, 800)
+      assert.equal(await expanded(), 'false')
+      await page.viewport(420, 600)
+      assert.equal(await listsOpen(), false)
+    },
+  )
+  await step('narrowing while a list link has focus leaves focus on the button', async () => {
+    await page.viewport(1280, 800)
+    await show('#/')
+    await page.eval("document.querySelector('#side-lists a').focus()")
+    await page.viewport(420, 600)
+    assert.equal(await focusedOn(), 'lists-toggle')
+  })
+  await step('under a banner and a notice the open lists end above the status bar', async () => {
+    await openLists()
+    await page.eval(`(() => {
+      for (const [id, words] of [['banner', 'Could not reach PRowlet. What is shown was read a while ago.'], ['notice', 'Refreshed.']]) {
+        const el = document.getElementById(id)
+        el.textContent = words
+        el.hidden = false
+      }
+    })()`)
+    const box = await page.eval<{ under: number; over: number }>(`(() => {
+      const lists = document.getElementById('side-lists').getBoundingClientRect()
+      return {
+        under: Math.round(lists.top - document.getElementById('side').getBoundingClientRect().bottom),
+        over: Math.round(lists.bottom - document.getElementById('statusbar').getBoundingClientRect().top),
+      }
+    })()`)
+    await page.shot('layout-420-lists-banner')
+    assert.ok(Math.abs(box.under) <= 1, `the lists start ${box.under} px from the row`)
+    assert.ok(box.over <= 0, `the lists cover ${box.over} px of the status bar`)
+    await page.eval(
+      "for (const id of ['banner', 'notice']) document.getElementById(id).hidden = true",
+    )
+    await page.press('Escape')
   })
   await step('a short sidebar keeps the screens in view and scrolls only the lists', async () => {
     await page.viewport(1280, 600)
@@ -3257,6 +3364,12 @@ flow('window layout', async ({ page }, step) => {
         })()`)
         const at = `${width}, ${six ? 'six' : 'five'} tabs: ${JSON.stringify(seen)}`
         assert.equal(seen.off, 0, at)
+        // an inline-block inside a link takes no underline, so the short link is one run of text
+        assert.equal(
+          await page.eval("getComputedStyle(document.querySelector('.view-all-all')).display"),
+          'inline',
+          at,
+        )
         assert.ok(seen.right <= 17, at)
         assert.ok(seen.lines <= (six && width < 1920 ? 2 : 1), at)
       }

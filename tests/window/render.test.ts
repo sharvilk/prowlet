@@ -3422,7 +3422,11 @@ describe('the frame as built', () => {
     })
 
     it('puts the sidebar above the content as one row below 900 px, its lists behind a button, and keeps the usage limit and the cost', () => {
-      assert.match(media, /\.shell \{\s*flex-direction: column;/)
+      // one column, the side menu's row and then the content in the room left
+      assert.match(
+        media,
+        /\.shell \{\s*display: grid;\s*grid-template-columns: minmax\(0, 1fr\);\s*grid-template-rows: auto minmax\(0, 1fr\);/,
+      )
       assert.match(media, /\.side \{[^}]*flex-direction: row;/)
       assert.match(media, /#side-lists \{\s*display: none;/)
       assert.match(media, /\.side\.lists-open #side-lists \{[^}]*position: absolute;/)

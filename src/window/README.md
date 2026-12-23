@@ -74,11 +74,14 @@ positioned, so the text kept for screen readers inside them (`.sr`, placed absol
 stretching the document.
 
 **The lists on a narrow window** (below 900 px). The side menu is one row: the five screen links and a "Lists" button
-carrying the number of pull requests that need you (amber, with "N need you" for a screen reader; nothing when the
-number is zero). The button opens the rest of the side menu over the page and focus goes to its first link. A choice, a
-click outside, tabbing out, Escape, a change of screen or widening the window closes it; after Escape, an outside click
-on nothing focusable, or a choice of the screen already shown, focus is back on the button, and after a choice of
-another screen it is on that screen's heading. `setLists` and the listeners beside it are in `app.js`.
+carrying the number of pull requests that need you (amber, with "N need you" for a screen reader, "1 needs you" for one;
+nothing when the number is zero). The button opens the rest of the side menu over the page and focus goes to its first
+link. The open lists take at most the room under the side menu's row, down to the status bar, whatever banner or notice
+is showing, and scroll inside it. A choice, a click outside, tabbing out, Escape, a change of screen or widening the
+window closes them. After Escape, a click on a part that takes no focus (the status bar), or a choice of the screen
+already shown, focus is back on the button; a click in the content leaves focus on the content; after a choice of
+another screen it is on that screen's heading. Narrowing the window while a list link has focus moves focus to the
+button, since the link is then hidden. `setLists` and the listeners beside it are in `app.js`.
 
 **What gives way when room is short**, each by the room the part really has:
 
@@ -89,7 +92,8 @@ another screen it is on that screen's heading. `setLists` and the listeners besi
 | The other lists' rows | window below 1200 px | stacked the same way; a finished row's last line holds its counts, "Now" and the author |
 | Home's list tabs | the list panel is 720 px or narrower (window 900 px or wider) | tabs drawn closer and "View all 14" shows as "All 14" (a screen reader still reads "View all"); six tabs ("Requested changes" is there only when one finished) take two lines, the link at the end of the first |
 | The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
-| The search button | Home, the open tab and "N more" do not fit the tab strip | only its shortcut shows |
+| The search button | Home, the open tab and "N more" do not fit the tab strip, or the window is below 900 px | only its shortcut shows (its name for a screen reader stays "Jump to a pull request or run a command") |
+| A setting's row | window 560 px or narrower | the value and its key go under the name, and a long key wraps |
 | The open tab | still wider than the strip | it shrinks, cutting the repository's name, never the number |
 | Tabs | window below 720 px | a row of their own under the controls |
 | The palette's pull requests | window 560 px or narrower | reference, then title, then tag, each on its own lines |
