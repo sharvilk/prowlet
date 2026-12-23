@@ -887,7 +887,11 @@ const MAX_NOT_REACHED_NAMED = 20
 function howReadLines(read: NonNullable<Shared['howRead']>): string[] {
   const named = read.notReached.slice(0, MAX_NOT_REACHED_NAMED).map((path) => shown(path))
   const more = read.notReached.length - named.length
-  if (named.length === 0) return [...read.lines]
+  if (named.length === 0) {
+    return read.outOfMoney
+      ? [...read.lines, 'The money set by `big_review_budget_usd` ran out before all of it ran.']
+      : [...read.lines]
+  }
   const why = read.outOfMoney ? ', because the money set by `big_review_budget_usd` ran out' : ''
   return [
     ...read.lines,

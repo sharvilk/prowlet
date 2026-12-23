@@ -193,6 +193,23 @@ describe('the money of a big pull request', () => {
     assert.match(body, /money set by `big_review_budget_usd` ran out \(25\): .* and 5 more\./)
   })
 
+  it('says the money ran out when it was only the glance that could not run', async () => {
+    const { result } = await review(
+      [...TWO, ['tests/fixtures/d.json', 3]],
+      BIG_OPTIONS,
+      (pass, prompt) => (pass === 'trace' && isWeb(prompt) ? { cost: 25 } : {}),
+    )
+    const panel = panelOf(result)
+    assert.deepEqual(panel.big?.notReached, [])
+    assert.ok(result.ok)
+    const t = build({
+      publish: 'post',
+      outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
+    })
+    await t.step()
+    assert.match(t.w.commented()[0]?.body ?? '', /money set by `big_review_budget_usd` ran out/)
+  })
+
   it('tries again, and does not give up for money, when no part finished', async () => {
     const { result } = await review([...TWO, ['tests/fixtures/d.json', 3]], BIG_OPTIONS, (pass) =>
       pass === 'diagnosis' || pass === 'skimmed' || pass === 'across'
