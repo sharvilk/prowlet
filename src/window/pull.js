@@ -1141,7 +1141,10 @@ function stateOf(doc) {
   const state = doc.story?.state ?? null
   if (state === null) return null
   const reviewing = (doc.review?.state ?? doc.jobs[0]?.state) === 'reviewing'
-  if (reviewing && runningWords(state.label) !== state.label)
+  const label = runningWords(state.label)
+  if (reviewing && label !== state.label && label !== 'Interrupted')
+    return { label, next: 'This is what PRowlet said when it was last read.' }
+  if (reviewing && label !== state.label)
     return {
       label: runningWords(state.label),
       next: `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`,
@@ -1157,7 +1160,7 @@ function stateTag(doc) {
     return [
       h('span', { class: 'tag t-neu review-now' }, state.label),
       h('span', { class: 'state-next quiet' }, ` ${state.next}`),
-      ...(state.stopped === true ? [' ', commandButton('service')] : []),
+      ...(state.stopped === true ? [' ', commandButton('status')] : []),
     ]
   }
   const words = reviewWords(doc.review)
@@ -1202,7 +1205,7 @@ export function pullView(doc, now, tab = 'detail') {
       ? null
       : [
           `${state.label}. ${state.next}`,
-          ...(state.stopped === true ? [' ', commandButton('service')] : []),
+          ...(state.stopped === true ? [' ', commandButton('status')] : []),
         ]
   return [
     h(

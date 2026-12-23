@@ -18,6 +18,7 @@ import {
   HOME_GROUPS,
   HOME_LISTS,
   holdWords,
+  isConnectionLost,
   kindTag,
   LIST_HREF,
   marker,
@@ -223,36 +224,36 @@ export function homeAlert(inbox) {
   const resume = () => actionButton('resume', ALERT_BUTTON_KEY)
   const activity = () => alertLink('#/activity', 'Open Activity', 'alert-activity')
   const usage = () => alertLink('#/usage', 'Open Usage', 'alert-usage')
+  const held = holdWords(health)
   if (!health.service.running) {
-    title = 'PRowlet is not running.'
     text = `Nothing is being found or reviewed. ${START_SERVICE}`
-    actions = [commandButton('service'), activity()]
+    actions = [commandButton('status'), activity()]
   } else if (health.adminSwitchedOff) {
-    title = 'Claude is switched off for this account.'
     text = 'An administrator switched it off, so each review fails until it is switched back on.'
     actions = [activity()]
   } else if (health.breaker !== null) {
-    title = 'Reviews are held.'
     text = 'Reviews failed several times in a row, so PRowlet stopped starting new ones.'
     actions = [activity()]
   } else if (health.usageLimit !== null) {
-    title = 'Reviews are waiting for the Claude usage limit.'
-    text = `The limit ends ${absoluteTime(health.usageLimit.until, { withZoneName: true })}; the queue goes on after that.`
+    text = 'The limit ends then; the queue goes on after that.'
     actions = [usage(), health.paused === null ? null : resume()]
   } else if (health.paused !== null) {
-    title = 'Reviewing is paused.'
     text =
       health.paused.by === 'you'
         ? 'No review starts until you resume; requests are still found and queued.'
         : 'PRowlet paused reviewing because the usage limit kept coming back; requests are still found and queued.'
     actions = [resume(), health.paused.by === 'you' ? activity() : usage()]
   } else if (health.throttle !== null) {
-    title = 'Reviews are waiting out a rate limit.'
     text = 'Claude is limiting requests; reviews start again when the limit ends.'
     actions = [activity()]
   } else if (health.reserve !== null) {
-    title = 'Background checks are waiting for GitHub requests.'
     text = 'PRowlet keeps some of its GitHub requests back; checks start again when they return.'
+    actions = [activity()]
+  } else if ((health.dailyCap ?? null) !== null) {
+    text = 'Requests are still found and queued; reviews start again after midnight.'
+    actions = [usage(), activity()]
+  } else if ((health.quietHours ?? null) !== null) {
+    text = 'Requests are still found and queued; reviews start again when the quiet hours end.'
     actions = [activity()]
   } else if (inbox.home.growing !== null) {
     const g = inbox.home.growing
@@ -260,6 +261,7 @@ export function homeAlert(inbox) {
     text = `${plural(g.arrived, 'request', 'requests')} arrived and ${plural(g.reviewed, 'review', 'reviews')} ran in the last ${plural(g.hours, 'hour', 'hours')}; ${inbox.home.kpis.queue.queued} wait in the queue.`
     actions = [usage(), activity()]
   }
+  title ??= held
   if (title === null) return null
   return h(
     'section',
@@ -539,12 +541,20 @@ function reviewingPanel(inbox, now) {
   const held = holdWords(inbox.health)
   // a stopped service reviews nothing: the job it was on is cut off, so it is not timed and not called "now"
   const cut = !inbox.health.service.running && running.length > 0
+  // with the service out of reach, what was running may have ended since
+  const lost = isConnectionLost()
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'now-h' },
     h('h2', { id: 'now-h', class: 'ph' }, runningWords('Reviewing now', !cut)),
     running.length === 0
-      ? h('p', { class: 'panel-text quiet' }, 'Nothing is being reviewed right now.')
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          lost
+            ? 'Nothing was being reviewed when last read.'
+            : 'Nothing is being reviewed right now.',
+        )
       : h(
           'ul',
           { class: 'now-rows' },
@@ -553,7 +563,7 @@ function reviewingPanel(inbox, now) {
               'li',
               { class: 'now-row' },
               pullName(j.repo, j.number, `now-${i}`),
-              cut ? null : elapsed('started', j.at, now),
+              cut || lost ? null : elapsed('started', j.at, now),
               h('span', { class: 'cut ttl', title: j.title }, j.title),
             ),
           ),

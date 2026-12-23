@@ -1917,15 +1917,17 @@ flow(
         assert.equal(await page.text('#confirm-reason-count'), '0 of 300 characters')
         await page.press('Escape')
         await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
-        // back on the first one, the dialog starts empty again and the reason is typed once more
+        // back on the first one, the reason is still there: leaving the screen does not lose it
         await go(page, `#/pull/acme/api/${N}`, title(`Own pull request ${N}`))
         await page.waitFor(
           `document.querySelector('${card(ordinary)}')?.dataset.head === '${headOf(998)}'`,
           'the card to be drawn again',
         )
         await open(remember(ordinary))
-        assert.equal(await page.eval<string>("document.getElementById('confirm-reason').value"), '')
-        await page.type('Bounded by the caller, which checks the size first')
+        assert.equal(
+          await page.eval<string>("document.getElementById('confirm-reason').value"),
+          'Bounded by the caller, which checks the size first',
+        )
       },
     )
     await step(
@@ -3149,10 +3151,10 @@ flow(
       // the job PRowlet was stopped in has no running time; only the queued rows below say how long ago
       assert.equal(await page.count('section[aria-labelledby="now-h"] > ul .when'), 0)
       await screenSays('Next in line. PRowlet is not running.')
-      await screenSays('Run prowlet service install in a terminal')
+      await screenSays('If PRowlet has stopped, prowlet status in a terminal says how to start it')
       assert.doesNotMatch(await page.text('#screen'), /prowlet start/)
       await page.shot('truth-stopped-home')
-      await page.click('button[data-key="copy-service"]')
+      await page.click('button[data-key="copy-status"]')
       await page.waitFor(
         "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
         'the answer of the copy button',
@@ -3169,6 +3171,112 @@ flow(
         'the running word',
         20_000,
       )
+    })
+
+    await step('a service that stops answering: nothing is said to be under way now', async () => {
+      await fresh()
+      const gone = async (): Promise<void> => {
+        await server.stopListening()
+        await page.waitFor(
+          "!document.getElementById('banner').hidden",
+          'the banner of a lost service',
+          30_000,
+        )
+      }
+      const sentence = 'If PRowlet has stopped, prowlet status in a terminal says how to start it.'
+      await gone()
+      assert.match(await bar(), /Not reachable/)
+      assert.match(await bar(), /1 reviewing when last read/)
+      assert.doesNotMatch(await bar(), /reviewing since/)
+      assert.equal(
+        (await page.text('#now-h')).toLowerCase(),
+        'reviewing when last read',
+        'the panel still says now',
+      )
+      assert.equal(await page.count('section[aria-labelledby="now-h"] > ul .when'), 0)
+      assert.match(await banner(), /figures shown are from before that, read at \d/)
+      assert.ok((await banner()).includes(sentence), await banner())
+      await page.shot('truth-unreachable-home')
+      await page.click('#banner button[data-copy="status"]')
+      await page.waitFor(
+        "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
+        'the answer of the copy button',
+      )
+      await server.startListening()
+      await page.waitFor("document.getElementById('banner').hidden", 'contact again', 30_000)
+      await page.waitFor(
+        "document.getElementById('now-h')?.innerText.toLowerCase() === 'reviewing now'",
+        'the panel after contact',
+        20_000,
+      )
+      await go(page, '#/pull/acme/web/131', title('Add a dark theme'))
+      await gone()
+      await screenSays('Reviewing when last read')
+      assert.doesNotMatch(await page.text('#screen'), /reviewing now/i)
+      await page.shot('truth-unreachable-pull')
+      await server.startListening()
+    })
+
+    await step('a typed reason is kept when the address changes', async () => {
+      await fresh()
+      await go(page, '#/', title('Home'))
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      const reason = 'a long typed reason'
+      for (const action of ['dismiss-finding', 'remember']) {
+        const button =
+          action === 'remember'
+            ? 'button[data-remember]'
+            : 'button[data-action="dismiss-finding"]:not([data-remember])'
+        await page.click(button)
+        await page.waitFor("document.getElementById('confirm').open", 'the reason dialog')
+        await page.eval(`document.getElementById('confirm-reason').value = '${reason} ${action}'`)
+        await page.eval('history.back()')
+        await page.waitFor(title('Home'), 'Home')
+        await page.eval('history.forward()')
+        await page.waitFor(title('Add retry to the uploader'), 'the pull request again')
+        await page.click(button)
+        await page.waitFor("document.getElementById('confirm').open", 'the reason dialog again')
+        assert.equal(
+          await page.eval("document.getElementById('confirm-reason').value"),
+          `${reason} ${action}`,
+        )
+        await page.shot(`truth-kept-reason-${action}`)
+        await page.click('#confirm-no')
+      }
+    })
+
+    await step('at 700 wide, Back keeps the place in a long list', async () => {
+      await fresh()
+      const now = Date.now()
+      for (let n = 1000; n < 1150; n++)
+        server.store.saveCheck(checkFor(n, now), jobFor(n, 'backlog', `Backlog entry number ${n}`))
+      await page.viewport(700)
+      try {
+        const where =
+          'Math.round(document.scrollingElement.scrollTop + document.getElementById("screen").scrollTop)'
+        await go(page, '#/backlog', title('Backlog'))
+        await page.click('#refresh')
+        await page.waitFor(
+          "document.querySelectorAll('#screen .lrow').length > 150",
+          'the long list',
+        )
+        await page.eval(
+          "document.getElementById('screen').scrollTop = 1500; document.scrollingElement.scrollTop = 1500",
+        )
+        const left = await page.eval<number>(where)
+        assert.ok(left > 1000, `the list did not scroll: ${left}`)
+        await page.eval(`document.querySelectorAll('#screen .lrow a[href^="#/pull/"]')[40].click()`)
+        await page.waitFor("location.hash.startsWith('#/pull/')", 'the pull request')
+        await page.waitFor(title('Backlog entry number'), 'the pull request page')
+        await sleep(300)
+        await page.eval('history.back()')
+        await page.waitFor(title('Backlog'), 'the Backlog again')
+        await sleep(300)
+        assert.equal(await page.eval(where), left)
+        await page.shot('truth-narrow-back')
+      } finally {
+        await page.viewport(1280)
+      }
     })
 
     await step('"N more in this group" is a link to the group', async () => {
@@ -3215,7 +3323,7 @@ flow(
           'usage',
         )
         await screenSays('could not be reached')
-        assert.match(await banner(), /Could not reach PRowlet since \d{1,2}:\d\d\s?[AP]M$/)
+        assert.match(await banner(), /Could not reach PRowlet since \d{1,2}:\d\d\s?[AP]M\./)
         await page.shot('truth-unreachable-usage')
         await go(page, '#/pull/acme/api/101', title('Cannot read acme/api #101'))
         await server.startListening()

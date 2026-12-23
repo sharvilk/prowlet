@@ -350,12 +350,12 @@ describe('the one alert', () => {
   it('names each hold in plain words, with what and why', () => {
     assert.match(
       textOf(alert({ service: { running: false, pid: null } })),
-      /PRowlet is not running\..*prowlet service install/,
+      /PRowlet is not running\..*prowlet status/,
     )
     assert.match(textOf(alert({ adminSwitchedOff: true })), /switched off.*administrator/)
     assert.match(
       textOf(alert({ breaker: { until: null } })),
-      /Reviews are held\..*failed several times in a row/,
+      /Reviews are held after failing in a row\..*failed several times in a row/,
     )
     assert.match(
       textOf(alert({ usageLimit: { until: ago(-HOUR) } })),
@@ -396,7 +396,7 @@ describe('the one alert', () => {
           a.attrs['href'] === '#/activity' ||
           a.attrs['href'] === '#/usage' ||
           (a.tag === 'button' &&
-            (a.attrs['data-action'] === 'resume' || a.attrs['data-copy'] === 'service'))
+            (a.attrs['data-action'] === 'resume' || a.attrs['data-copy'] === 'status'))
         assert.ok(ok, JSON.stringify(a.attrs))
       }
     }
@@ -836,7 +836,7 @@ describe('what is being reviewed', () => {
     )
     const view = render.homeView(data, NOW)
     const text = words(view)
-    assert.match(text, /Next in line\. Reviews are paused\./)
+    assert.match(text, /Next in line\. Reviewing is paused\./)
     assert.match(text, /acme\/api#8found 30 m agoJob 8.*acme\/api#9found 10 m agoJob 9/)
     assert.match(text, /and 5 more queued/)
     assert.doesNotMatch(

@@ -737,7 +737,7 @@ describe('the screens', () => {
     )
     const stopped = text({ health: { ...health, service: { running: false, pid: null } } })
     assert.match(stopped, /PRowlet is not running\./)
-    assert.match(stopped, /prowlet service install/)
+    assert.match(stopped, /prowlet status/)
     assert.match(stopped, /Nothing needs you right now\./)
     const paused = text({
       health: { ...health, paused: { by: 'you', since: null }, adminSwitchedOff: true },
@@ -1084,14 +1084,14 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.equal(render.bannerText(state), null)
     const failed = render.refreshFailed(state, T)
     state = failed.state
-    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM$/)
+    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM\. /)
     const again = render.refreshFailed(state, T + 60_000)
     assert.equal(
       again.state.failedSince,
       T,
       'the time is when contact was lost, not the latest try',
     )
-    assert.match(render.bannerText(again.state, 'UTC') ?? '', /since 3:05.PM$/)
+    assert.match(render.bannerText(again.state, 'UTC') ?? '', /since 3:05.PM\. /)
     const back = render.refreshSucceeded(again.state, route, home(1), T + 120_000)
     assert.equal(render.bannerText(back.state), null)
   })
@@ -1116,7 +1116,7 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.ok(refused instanceof render.Unreachable && !(refused instanceof render.NeedsOpen))
     let state = render.newRefreshState()
     for (const at of [T, T + 10_000, T + 20_000]) state = render.refreshFailed(state, at).state
-    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM$/)
+    assert.match(render.bannerText(state, 'UTC') ?? '', /since 3:05.PM\. /)
     const back = render.refreshSucceeded(state, route, home(0), T + 30_000)
     assert.equal(render.bannerText(back.state), null)
     assert.deepEqual(back.say, ['PRowlet is reachable again.'])
@@ -3001,7 +3001,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
       ['usageLimit', render.absoluteTime(until, { withZoneName: true })],
       ['paused', 'Reviewing is paused.'],
       ['throttle', 'Reviews are waiting out a rate limit.'],
-      ['reserve', 'Background checks are waiting for GitHub requests.'],
+      ['reserve', 'Reviews and background checks are waiting for GitHub requests.'],
     ]
     let remaining: Record<string, unknown> = { ...all }
     for (const [key, words] of ordered) {
@@ -3117,7 +3117,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     const lost = render.refreshFailed(render.newRefreshState(), T0)
     assert.match(
       render.bannerText(lost.state, 'UTC') ?? '',
-      /^Could not reach PRowlet since 3:05.PM$/,
+      /^Could not reach PRowlet since 3:05.PM\. If PRowlet has stopped, prowlet status /,
     )
     const answered = render.refreshFailed(render.newRefreshState(), T0, { answered: true })
     assert.match(

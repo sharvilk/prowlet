@@ -23,11 +23,12 @@ type Render = {
     arrive(hash: string, state: unknown): number
   }
   setServiceRunning(running: unknown): boolean
+  setConnectionLost(lost: boolean): boolean
   reviewWords(review: unknown): string | null
   againWords(review: unknown): string | null
   pullView(doc: unknown, now: number): Node[]
   homeAlert(inbox: unknown): Node
-  statusBarView(health: Health): Node[]
+  statusBarView(health: Health, fresh?: Record<string, unknown>): Node[]
   confirmView(action: unknown, doc: unknown): { text: string }
   bannerText(state: Record<string, unknown>, zone?: string): string | null
   refreshFailed(
@@ -108,16 +109,41 @@ describe('why no review is starting', () => {
       render.holdWords(health({ paused, usageLimit: limit })) ?? '',
       /usage limit, until .*[AP]M/,
     )
-    assert.equal(render.holdWords(health({ paused })), 'Reviews are paused.')
+    assert.equal(render.holdWords(health({ paused })), 'Reviewing is paused.')
     assert.match(render.holdWords(health({ breaker: { until: null } })) ?? '', /in a row/)
     assert.match(render.holdWords(health({ adminSwitchedOff: true })) ?? '', /switched off/)
     assert.match(render.holdWords(health({ throttle: limit })) ?? '', /rate limit/)
   })
 
+  it('names the request reserve, the daily cap and quiet hours too', () => {
+    const until = '2026-12-07T15:05:00.000Z'
+    assert.match(render.holdWords(health({ reserve: { until, remaining: 3 } })) ?? '', /GitHub/)
+    assert.match(render.holdWords(health({ dailyCap: { cap: 40 } })) ?? '', /limit of 40 reviews/)
+    assert.match(render.holdWords(health({ quietHours: { until } })) ?? '', /quiet hours/)
+  })
+
+  it("is said by Home's alert in the same words", () => {
+    const until = '2026-12-07T15:05:00.000Z'
+    for (const over of [
+      stopped,
+      { adminSwitchedOff: true },
+      { breaker: { until: null } },
+      { usageLimit: { until } },
+      { paused: { by: 'you' } },
+      { throttle: { until } },
+      { reserve: { until, remaining: 3 } },
+      { dailyCap: { cap: 40 } },
+      { quietHours: { until } },
+    ]) {
+      const words = render.holdWords(health(over)) ?? 'nothing'
+      assert.ok(textOf(render.homeAlert({ health: health(over) })).includes(words), words)
+    }
+  })
+
   it('is said by the Backlog, which otherwise only says what Review now does', () => {
     const doc = { total: 0, rows: [], truncated: false }
     const held = words(render.backlogView(doc, 0, undefined, health({ paused: { by: 'you' } })))
-    assert.match(held, /Reviews are paused\. Nothing starts until that changes\./)
+    assert.match(held, /Reviewing is paused\. Nothing starts until that changes\./)
     assert.doesNotMatch(words(render.backlogView(doc, 0, undefined, health())), /until that/)
     assert.doesNotMatch(held, /has been reviewed/)
   })
@@ -129,6 +155,37 @@ describe('a stopped service', () => {
     assert.match(bar, /0 reviewing, 1 interrupted/)
     assert.doesNotMatch(bar, /since/)
     assert.match(words(render.statusBarView(health())), /1 reviewing since/)
+  })
+})
+
+describe('a service that cannot be reached', () => {
+  it('leaves nothing said to be under way now', () => {
+    assert.equal(render.setConnectionLost(true), true)
+    assert.equal(render.reviewWords({ state: 'reviewing' }), 'Reviewing when last read')
+    assert.equal(render.againWords({ state: 'reviewing' }), 'Reviewing again when last read')
+    assert.equal(render.setConnectionLost(false), true)
+    for (const fresh of [{ stale: true }, { readFailed: true }]) {
+      const bar = words(
+        render.statusBarView(health(), { now: 0, readAt: 0, fullReadAt: 0, ...fresh }),
+      )
+      assert.match(bar, /1 reviewing when last read/)
+      assert.doesNotMatch(bar, /since/)
+    }
+  })
+
+  it('says when the figures were read, and how to find out how to start it', () => {
+    const read = Date.parse('2026-12-07T15:04:00.000Z')
+    const state = render.refreshSucceeded(render.newRefreshState(), { name: 'usage' }, {}, read, {
+      manual: false,
+    }).state
+    const lost = render.refreshFailed(state, read + 60_000, {
+      manual: false,
+      answered: false,
+    }).state
+    assert.match(
+      render.bannerText(lost, 'UTC') ?? '',
+      /since 3:05.PM\. The figures shown are from before that, read at 3:04.PM\. If PRowlet has stopped, prowlet status in a terminal says how to start it\.$/,
+    )
   })
 })
 
@@ -153,7 +210,10 @@ describe('a screen that could not be read', () => {
     assert.doesNotMatch(render.bannerText(first, 'UTC') ?? '', /figures/)
     const read = render.refreshSucceeded(first, { name: 'usage' }, {}, at, { manual: false }).state
     const later = render.refreshFailed(read, at, options).state
-    assert.match(render.bannerText(later, 'UTC') ?? '', /The figures shown are the last it gave\./)
+    assert.match(
+      render.bannerText(later, 'UTC') ?? '',
+      /The figures shown are from before that, read at/,
+    )
   })
 })
 
@@ -210,7 +270,7 @@ describe('a review under way when the service stops', () => {
     assert.equal(render.reviewWords({ state: 'reviewing' }), 'Interrupted')
     assert.equal(render.againWords({ state: 'reviewing' }), 'Interrupted')
     const page = words(render.pullView(doc, 0))
-    assert.match(page, /Interrupted.*prowlet service install.*Copy command/)
+    assert.match(page, /Interrupted.*prowlet status.*Copy command/)
     assert.doesNotMatch(page, /Reviewing now/)
     assert.equal(render.setServiceRunning(true), true)
     assert.match(words(render.pullView(doc, 0)), /Reviewing now/)
@@ -233,8 +293,11 @@ describe('a review under way when the service stops', () => {
 
   it('is told with the one command, and a button that copies it', () => {
     const alert = render.homeAlert({ health: health(stopped) })
-    assert.match(textOf(alert), /Run prowlet service install in a terminal\./)
-    assert.equal(find([alert], (n) => n.attrs['data-copy'] === 'service').length, 1)
+    assert.match(
+      textOf(alert),
+      /If PRowlet has stopped, prowlet status in a terminal says how to start it\./,
+    )
+    assert.equal(find([alert], (n) => n.attrs['data-copy'] === 'status').length, 1)
   })
 })
 

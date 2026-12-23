@@ -162,9 +162,14 @@ const RAN_REASONS: readonly NeedsYouReason[] = [
 ]
 const RAN_SENTENCES: ReadonlySet<string> = new Set(RAN_REASONS.map((r) => NEEDS_YOU_SUMMARIES[r]))
 
-const SAME_STOP = 'The new review reads the same commit, so expect the same stop'
+const SAME_STOP = 'A new review would read the same commit, so expect the same stop'
 const UNLESS_PROWLET = `${SAME_STOP}, unless PRowlet was updated since.`
 const UNLESS_REVIEW_MD = `${SAME_STOP}, unless REVIEW.md was fixed or PRowlet was updated since.`
+const UNLESS_INSIDE = `${SAME_STOP}, unless the review no longer tries to open that path.`
+const UNLESS_BUDGET = `${SAME_STOP}, unless review_budget_usd was raised since.`
+
+/** How a budget stop's sentence starts, with or without the dollars it names. */
+const BUDGET_STOP = failureSentence(engineReason('budget')).split(' (')[0] ?? ''
 
 /** The sentences of the failures no retry can change, to what would have to differ for the next review to get further. */
 const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
@@ -172,7 +177,15 @@ const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
   [failureSentence(engineReason('prompt-too-large')), UNLESS_PROWLET],
   [failureSentence(engineReason('unreadable-tree')), UNLESS_PROWLET],
   [failureSentence(engineReason('review-md-hit')), UNLESS_REVIEW_MD],
+  [failureSentence(engineReason('sanitize-failed')), UNLESS_PROWLET],
+  [failureSentence(engineReason('outside-read')), UNLESS_INSIDE],
 ])
+
+/** What would have to differ for a review that failed with this sentence; null when another try may get further. */
+function fixedFailure(sentence: string): string | null {
+  if (sentence.startsWith(BUDGET_STOP)) return UNLESS_BUDGET
+  return FIXED_FAILURES.get(sentence) ?? null
+}
 
 /** The same for a review that ended with the pull request left to the owner before or after reading it. */
 const FIXED_STOPS: ReadonlySet<string> = new Set([
@@ -188,7 +201,7 @@ function sameStopWords(view: PullView, head: string | null): string | null {
   const job = view.jobs[0]
   if (job === undefined || head === null || head.toLowerCase() !== job.headSha.toLowerCase())
     return null
-  if (job.state === 'failed') return FIXED_FAILURES.get(job.failure ?? '') ?? null
+  if (job.state === 'failed') return fixedFailure(job.failure ?? '')
   if (job.state !== 'done') return null
   const stopped = view.notifications.some(
     (n) =>

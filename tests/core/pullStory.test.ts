@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { keyOfKept } from '../../src/core/earlierFindings.js'
-import { engineReason, failureSentence } from '../../src/core/history.js'
+import { budgetReason, engineReason, failureSentence } from '../../src/core/history.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
 import { pullStory, reviewLine, seenOf } from '../../src/core/pullStory.js'
@@ -1177,6 +1177,21 @@ describe('what a new review of the newest commit should expect', () => {
     for (const kind of ['too-big', 'prompt-too-large', 'unreadable-tree'] as const)
       assert.match(words(failed(kind)) ?? '', /expect the same stop, unless PRowlet/, kind)
     assert.match(words(failed('review-md-hit')) ?? '', /unless REVIEW\.md was fixed/)
+  })
+
+  it('says what would have to differ after the scan, a path outside the checkout or a budget stop', () => {
+    assert.match(words(failed('sanitize-failed')) ?? '', /unless PRowlet was updated/)
+    assert.match(words(failed('outside-read')) ?? '', /unless the review no longer tries/)
+    for (const failure of [budgetReason(3), budgetReason(null)])
+      assert.match(
+        words([job({ state: 'failed', failure })]) ?? '',
+        /unless review_budget_usd was raised/,
+        failure,
+      )
+  })
+
+  it('does not speak of a new review that nobody has asked for yet as given', () => {
+    assert.match(words(failed('too-big')) ?? '', /^A new review would read the same commit/)
   })
 
   it('says it for a commit left to the owner as too big', () => {

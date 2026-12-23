@@ -822,6 +822,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       undefined,
       watchedRepos(config),
       firstReviewWaits(store, config.watch, now).until,
+      config.schedule.quietHours,
     )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
@@ -832,7 +833,12 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
    * The window's cheap poll: the store's change mark and the health block. The window reads the heavy documents again
    * only when the mark differs from the one it last saw. Kept for `PULSE_CACHE_MS` while the mark is unchanged.
    */
-  const pulse = async (store: ApiStore, zone: string, now: number): Promise<LocalApiResponse> => {
+  const pulse = async (
+    store: ApiStore,
+    zone: string,
+    now: number,
+    schedule: ProwletConfig['schedule'],
+  ): Promise<LocalApiResponse> => {
     const mark = store.changeMark()
     const cached = pulseCache
     if (
@@ -845,7 +851,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     ) {
       return cached.body
     }
-    const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now))
+    const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now, schedule))
     const body = json({ mark, generatedAt: new Date(now).toISOString(), health })
     pulseCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
     return body
@@ -947,9 +953,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       case '/api/inbox':
         return (await inbox(store, zone, now, config)).body
       case '/api/health':
-        return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
+        return json(
+          healthDocument(readHealth(store, await deps.lock.inspect(), zone, now, config.schedule)),
+        )
       case '/api/pulse':
-        return pulse(store, zone, now)
+        return pulse(store, zone, now, config.schedule)
       case '/api/usage': {
         const since = usageChartStart(now, zone)
         const rows = attemptsStartingFrom(store.listUsage(since - DAY_MS), since)

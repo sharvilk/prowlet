@@ -21,15 +21,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - In the window, a screen that cannot be read now says so, with a Retry button, instead of leaving the screen before it
   in place under the new address, or saying "Loading." for good.
-- With the service stopped, the window no longer says a review is running: Home says "Interrupted" and the status bar
-  "0 reviewing, 1 interrupted". "Next in line" and the Backlog name every reason no review is starting.
+- When the window loses PRowlet (it does not answer, or answers with errors), nothing is left saying a review is running
+  now: the panel, the status bar and the tags say "when last read", and the banner says when the figures were read and
+  has a button that copies `prowlet status`. A review a stopped service cut off reads "Interrupted" wherever the window
+  still hears from it.
+- "Next in line", the Backlog and Home's alert name what holds reviews in the same words, the GitHub request reserve,
+  the daily cap and quiet hours included.
 - A confirmation or the command palette closes when you go to another screen or the session ends, so nothing is sent
-  from a screen you have left. The signed-out screen lets you copy `prowlet open`.
-- A stopped service is told with one command everywhere, `prowlet service install`, with a button that copies it, and a
-  review it cut off reads "Interrupted" on the pull request page and in the lists too.
-- Back and Forward land where you were in a list; a click opens it at the top. "46 more in this group" on Home is a link to them.
+  from a screen you have left. A reason you typed is there when you open the dialog again. The signed-out screen lets you
+  copy `prowlet open`.
+- Back and Forward land where you were in a list, in a narrow window too; a click opens it at the top. "46 more in this
+  group" on Home is a link to them.
 - The Review again question says when to expect the same stop again (too big, a `REVIEW.md` hit, an unreadable tree,
-  the safety scan). An empty Backlog no longer claims reviews that never happened.
+  the safety scan, a path outside the checkout, the review budget). An empty Backlog no longer claims reviews that never
+  happened.
 
 ## [0.1.0-beta.17] - 2026-12-22
 
