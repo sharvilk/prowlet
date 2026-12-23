@@ -3899,12 +3899,13 @@ main:has(.ask) .ptabs {
 .ask-box .btn {
   padding: var(--space-6) var(--space-14);
 }
-.ask-box .btn[aria-disabled='true'] {
+.ask-box .btn[aria-disabled='true'],
+.ask-stage .btn[aria-disabled='true'] {
   cursor: default;
   color: var(--text-3);
   background: var(--panel);
 }
-.ask-status > p {
+.ask-status p {
   margin: var(--space-6) 0 0;
 }
 .ask-problem {
@@ -3928,6 +3929,10 @@ main:has(.ask) .ptabs {
   }
   .ask > .ask-log {
     flex-basis: 100px;
+  }
+  /* a refusal takes the room of the starters' sentence, so the cost line under it stays whole */
+  .ask:has(.ask-problems > p) .ask-starters > p {
+    display: none;
   }
 }
 

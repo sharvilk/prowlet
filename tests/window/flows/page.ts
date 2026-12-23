@@ -76,6 +76,15 @@ export class Page {
     return page
   }
 
+  /** Another tab of the same browser, so the same sign-in; close it with `close`. */
+  async newTab(): Promise<Page> {
+    return Page.open(this.cdp, this.shots)
+  }
+
+  async close(): Promise<void> {
+    await this.send('Page.close')
+  }
+
   send(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     return this.cdp.send(method, params, this.session)
   }

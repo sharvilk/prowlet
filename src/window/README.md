@@ -709,11 +709,32 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 - **Never sent twice.** The state is marked as sending before the request starts, a pending turn blocks sending, and the
   service refuses a second question of a pull request or of a window (`409`). A question asked from the terminal or with
   `prowlet ask` says so beside it.
-- **Drawing.** The full redraw of the screen builds the tab from the state. A poll patches only the transcript, the
-  notes and the line under the input, keyed by turn, so the input is never rebuilt while the owner types and a control
-  does not move under a click. The transcript follows the newest only when the reader was at the bottom.
+- **A send with no answer.** A send or a cancel is given up after 8 seconds (`FETCH_TIMEOUT_MS`). The service may have
+  taken the question all the same, so the conversation is read before anything is said, with Send still off: a question
+  newer than the ones shown that carries the typed words was taken, and the box is cleared. When the read fails too, the
+  tab says the question may have been taken, and the next read that works settles it.
+
+  ```
+  POST ─► no answer ─► GET ─┬─ the question is there ─► clear the box, say nothing
+                            ├─ it is not ─────────────► "was not sent", keep the text
+                            └─ the read fails ────────► "may have been taken", settle on a later read
+  ```
+
+- **Drawing.** A poll patches the transcript, the notes and the lines under the input. A redraw of the whole screen (the
+  minute, a change in the service) patches the tab in place too while it stays on the same pull request: nodes are
+  matched by key, id or class, so the input is never rebuilt, and focus, a selection, the undo history, an input
+  method's composition and a finished question stay. Changing tab or pull request draws it anew from the state. The
+  transcript follows the newest only when the reader was at the bottom.
+- **A refusal ends** when the owner types. "There is nothing to cancel" and "could not cancel" also go once a later read
+  shows nothing pending, and "already being answered" once this pull request's question was seen pending and has ended.
+  When it was about another pull request, only typing ends it. The other refusals are still true and stay.
+- **Recovering.** A failed read stops the 500 ms poll, and every full read of the screen (at most 10 seconds apart)
+  reads the conversation again, so the tab comes back by itself. Retry does it at once.
 - **Read by a screen reader.** The transcript is a log with `aria-live` off, because a poll changes it twice a second;
-  a finished answer (or why it failed) is announced once through the page's own live region.
+  a finished answer (or why it failed) is announced once through the page's own live region. A failed read and a refusal
+  are new lines in a polite live region under the input, so each is read once; the over-length line changes with every
+  key, so the page announces it once, as the text crosses the limit. After Show earlier questions is pressed from the
+  keyboard, focus is on the first question just loaded.
 - **Fitting.** The screen is one screenful and only the transcript scrolls. Below 900 px wide and 700 px high the
   breadcrumb and the facts under the title are left out on this tab (they are on Detail); where even that is not enough,
   the screen scrolls, never the page.
@@ -726,18 +747,21 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | What happens | What the tab shows |
 | --- | --- |
 | No review record | "PRowlet has not reviewed this pull request yet. A review must exist before you can ask about it.", Review again, no input |
-| No questions | three starters that fill the input and send nothing |
+| No questions | three starters that add their question to the input, under anything typed, and send nothing |
 | Pending | the stage in words, a counter, Cancel; Send is off |
+| Cancel pressed | the button says "Cancelling..." until the question ends or the cancel fails |
 | Pending, PRowlet out of reach or the conversation unread | the stage "when last read", no counter; out of reach, no Cancel |
 | Pending, PRowlet stopped | "Interrupted", no counter, no Cancel |
-| Failed | the reply's `failure_sentence` (timed out, usage limit, restarted and the rest), Ask again |
+| Failed | the reply's `failure_sentence` (timed out, restarted and the rest), Ask again. For a usage limit the page words the time itself, from the turn's `limit_lifts` note: "3:05 PM", with the date when it is not today |
 | Cancelled | "Cancelled.", Ask again |
 | `409` on send | that a question is already being answered (this pull request's, or this window's about another), and the running question if it is this one's |
 | `422` allow-list / no review | one sentence each; the question stays |
 | `429` (the daily limit, `asks_per_day`) | that the limit is reached and where it is set; nothing is retried |
-| `404`, `400`, `413`, `500`, no answer | one sentence each; the question stays |
+| `404`, `400`, `413`, `500` | one sentence each; the question stays |
+| No answer to a send | see "A send with no answer" above |
+| No answer to a cancel | "PRowlet could not cancel the question. Try again." |
 | `404` on Cancel | "There is nothing to cancel: that question has already ended." |
-| A read fails | "Could not read the conversation from PRowlet." and Retry; the poll stops until then |
+| A read fails | "Could not read the conversation from PRowlet." and Retry; the 500 ms poll stops until a read works |
 | `403` | the window's "needs a new link" message |
 
 No alert watches the tab: it runs in the owner's browser, and the service logs its own refusals.

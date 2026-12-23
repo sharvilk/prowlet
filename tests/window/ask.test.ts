@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { askFailureSentence } from '../../src/core/askFailures.js'
 import { noteSentence } from '../../src/core/askNotes.js'
 import type { AnswerNote } from '../../src/core/askNotes.js'
 
@@ -25,6 +26,9 @@ type State = {
   draft: string
   sending: boolean
   refusal: string | null
+  refusalEnds: string | null
+  unsure: { question: string; after: number | null; at: number } | null
+  cancelling: number | null
   pollError: string | null
   awaiting: number[]
 }
@@ -41,7 +45,9 @@ type Ask = {
   announcements(state: State, turns: Turn[]): { say: string[]; awaiting: number[] }
   canSend(state: State): boolean
   askSent(state: State, sent: string, turn: number): State
-  askRefused(state: State, say: string): State
+  askRefused(state: State, say: string | null, ends?: string | null): State
+  settleSend(state: State, reply: Reply): State
+  overWords(draft: string): string | null
   askAgainDraft(draft: string, question: string): string
   askRefusal(status: number, body: unknown): Said
   cancelRefusal(status: number): Said
@@ -58,6 +64,7 @@ type Render = {
   safeHref(text: string): boolean
   setConnectionLost(lost: boolean): boolean
   setServiceRunning(running: boolean): boolean
+  setShownZone(zone: string): boolean
 }
 
 let ask: Ask
@@ -164,6 +171,40 @@ describe('a typed question', () => {
     assert.equal(ask.askAgainDraft('', 'Why?'), 'Why?')
     assert.equal(ask.askAgainDraft('Why?', 'Why?'), 'Why?')
     assert.equal(ask.askAgainDraft('Half a thought', 'Why?'), 'Half a thought\nWhy?')
+    assert.equal(ask.askAgainDraft('Half a thought\nWhy?', 'Why?'), 'Half a thought\nWhy?')
+  })
+})
+
+describe('a send that got no answer', () => {
+  const lost = (over: Partial<State> = {}): State =>
+    loaded([turn(3)], {
+      draft: 'Why?\r\n',
+      sending: true,
+      unsure: { question: 'Why?\r\n', after: 3, at: NOW },
+      ...over,
+    })
+
+  it('was taken when a newer turn carries the question: the box is cleared and nothing refused', () => {
+    const settled = ask.settleSend(lost(), reply([turn(3), turn(4, { question: 'Why?' })]))
+    assert.deepEqual(
+      [settled.draft, settled.refusal, settled.sending, settled.unsure, settled.awaiting],
+      ['', null, false, null, [4]],
+    )
+    const redacted = turn(4, { question: 'Is REDACTED-token safe?' })
+    assert.equal(ask.settleSend(lost(), reply([redacted])).draft, '')
+  })
+
+  it('was not sent when only an older turn says the same: the text stays', () => {
+    const settled = ask.settleSend(lost(), reply([turn(3, { question: 'Why?' })]))
+    assert.match(settled.refusal ?? '', /was not sent.*still in the box/)
+    assert.deepEqual([settled.draft, settled.sending, settled.unsure], ['Why?\r\n', false, null])
+    const typedPast = lost({ sending: false, refusal: null })
+    assert.equal(ask.settleSend(typedPast, reply([turn(3)])).refusal, null)
+  })
+
+  it('leaves a state with nothing to settle alone', () => {
+    const state = loaded([turn(3)], { draft: 'next' })
+    assert.equal(ask.settleSend(state, reply([turn(3)])), state)
   })
 })
 
@@ -196,6 +237,21 @@ describe('a refused question', () => {
     assert.match(ask.cancelRefusal(404).say ?? '', /nothing to cancel/)
     assert.match(ask.cancelRefusal(400).say ?? '', /could not cancel/)
     assert.equal(ask.cancelRefusal(403).signedOut, true)
+  })
+
+  it('goes when it stops being true', () => {
+    const pending = reply([turn(4, { state: 'running' })], { running: true })
+    const idle = reply([turn(4)])
+    const after = (ends: string | null, ...reads: Reply[]): (string | null)[] => {
+      let state = ask.askRefused(loaded([]), 'No.', ends)
+      return reads.map((read) => (state = ask.mergeTurns(state, read)).refusal)
+    }
+    assert.deepEqual(after('idle', pending, idle), ['No.', null])
+    assert.deepEqual(after('next-read', idle, idle), ['No.', null])
+    // busy about another pull request: this one's reads never show it, so they cannot end it
+    assert.deepEqual(after('pending', idle, idle), ['No.', 'No.'])
+    assert.deepEqual(after('pending', pending, idle), ['No.', null])
+    assert.deepEqual(after(null, pending, idle), ['No.', 'No.'])
   })
 })
 
@@ -397,23 +453,46 @@ describe('the panel', () => {
     assert.ok(asks(draw({ ...state, more: true })).includes('earlier'))
   })
 
-  it('shows the stage, the counter, the answer so far and Cancel only while pending', () => {
-    const state = loaded(
-      [turn(3, { state: 'running', stage: 'reading', answer: 'So far', cost_usd: null })],
-      { running: true, draft: 'next' },
-    )
+  it('shows the stage, the counter and Cancel only while pending, and that a cancel was taken', () => {
+    const state = loaded([turn(3, { state: 'running', stage: 'reading', answer: null })], {
+      running: true,
+      draft: 'next',
+    })
     const node = draw(state)
     assert.match(textOf(node), /Claude is reading · 1 min 0 s/)
-    assert.ok(textOf(node).includes('So far'))
     assert.ok(asks(node).includes('cancel:3'))
-    assert.equal(
-      find(node, (n) => n.attrs['data-ask'] === 'send')[0]?.attrs['aria-disabled'],
-      'true',
-    )
+    const off = (n: Node, name: string): unknown =>
+      find(n, (e) => e.attrs['data-ask'] === name)[0]?.attrs['aria-disabled']
+    assert.equal(off(node, 'send'), 'true')
+    assert.equal(off(node, 'cancel:3'), 'false')
+    const pressed = draw({ ...state, cancelling: 3 })
+    assert.equal(off(pressed, 'cancel:3'), 'true')
+    assert.ok(textOf(pressed).includes('Cancelling...'))
     assert.equal(
       asks(draw(loaded([turn(3)]))).some((a) => a.startsWith('cancel')),
       false,
     )
+  })
+
+  it('says when a usage limit lifts as the window says times, with the day when it is not today', () => {
+    const said = (lifts: string): string =>
+      textOf(
+        draw(
+          loaded([
+            turn(4, {
+              state: 'failed',
+              answer: null,
+              failure: 'usage_limit',
+              failure_sentence: "Claude's usage limit is reached; try again after 14:00.",
+              notes: [{ kind: 'limit_lifts', lifts_at: lifts }],
+            }),
+          ]),
+        ),
+      )
+    render.setShownZone('UTC')
+    const words = (when: string): string => askFailureSentence('usage_limit', { resetAt: when })
+    assert.ok(said('2026-11-25T23:05:00.000Z').includes(words('11:05 PM')))
+    assert.match(said('2026-11-26T15:05:00.000Z'), /try again after Nov 26, 2026, 3:05 PM\./)
   })
 
   it('claims nothing is under way once PRowlet is out of reach, stopped, or unread', () => {
@@ -491,14 +570,20 @@ describe('the panel', () => {
     assert.deepEqual(hrefs, [`https://github.com/acme/api/blob/${HEAD}/%3Cscript%3E.ts#L1`])
   })
 
-  it('shows a failed read with Retry and a refusal under the input', () => {
-    const node = draw(loaded([], { pollError: 'Could not read.', refusal: 'Refused.' }))
+  it('shows a failed read with Retry and a refusal as new lines of one live region', () => {
+    const problems = (state: State): Node =>
+      find(draw(state), (n) => n.attrs['class'] === 'ask-problems')[0] as Node
+    const none = problems(loaded([]))
+    assert.equal(none.attrs['aria-live'], 'polite')
+    assert.equal(textOf(none), '')
+    const node = problems(loaded([], { pollError: 'Could not read.', refusal: 'Refused.' }))
     assert.ok(asks(node).includes('retry'))
-    assert.equal(
-      find(node, (n) => n.attrs['role'] === 'alert')
-        .map(textOf)
-        .join(),
-      'Refused.',
-    )
+    assert.ok(textOf(node).includes('Refused.'))
+    assert.equal(find(node, (n) => n.attrs['role'] === 'alert').length, 0)
+  })
+
+  it('words the over-length line only past the limit', () => {
+    assert.equal(ask.overWords('a'.repeat(4000)), null)
+    assert.match(ask.overWords('a'.repeat(4002)) ?? '', /2 characters over the limit of 4000/)
   })
 })

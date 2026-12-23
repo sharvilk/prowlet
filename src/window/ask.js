@@ -7,8 +7,10 @@
 
 import {
   absoluteDate,
+  absoluteTime,
   actionButton,
   charCount,
+  clockTime,
   dollars,
   githubUrl,
   h,
@@ -65,6 +67,15 @@ export function newAskState() {
     sending: false,
     /** Why the last question or cancel was refused, shown under the input. */
     refusal: null,
+    /**
+     * When a read ends the refusal: null never (typing does), 'idle' once nothing is pending, 'pending' once a question
+     * was seen pending and then ended, 'next-read' as 'idle' but not the read that follows at once.
+     */
+    refusalEnds: null,
+    /** A question sent and not answered for, `{ question, after, at }`, until a read says whether it was taken. */
+    unsure: null,
+    /** The turn whose Cancel was pressed. */
+    cancelling: null,
     pollError: null,
     earlierBusy: false,
     /** Turns whose end has not been said yet. */
@@ -132,6 +143,7 @@ export function mergeTurns(state, reply, { earlier = false } = {}) {
   const turns = gap ? reply.turns : byId(state.turns, reply.turns)
   return {
     ...state,
+    ...refusalAfterRead(state, reply.running || turns.some(isPending)),
     turns,
     loaded: true,
     pollError: null,
@@ -140,6 +152,13 @@ export function mergeTurns(state, reply, { earlier = false } = {}) {
     more: holdsOlder ? state.more : reply.more,
     awaiting: announcements(state, turns).awaiting,
   }
+}
+
+function refusalAfterRead(state, pending) {
+  const { refusal, refusalEnds } = state
+  if (refusal === null || refusalEnds === null) return {}
+  if (refusalEnds === 'next-read' || pending) return { refusalEnds: 'idle' }
+  return refusalEnds === 'idle' ? { refusal: null, refusalEnds: null } : {}
 }
 
 /** Whether the typed question may be sent now. */
@@ -166,11 +185,49 @@ export function askSent(state, sent, turn) {
   }
 }
 
-export const askRefused = (state, say) => ({ ...state, sending: false, refusal: say })
+export const askRefused = (state, say, ends = null) => ({
+  ...state,
+  sending: false,
+  refusal: say,
+  refusalEnds: ends,
+})
 
-/** "Ask again" puts the question back; text already typed is kept above it. */
-export const askAgainDraft = (draft, question) =>
-  draft.trim() === '' || draft === question ? question : `${draft}\n${question}`
+const KEPT = ' Your question is still in the box.'
+const NOT_SENT = `PRowlet did not answer, and your question was not sent. Try again.${KEPT}`
+export const MAY_BE_TAKEN = `PRowlet did not answer, so your question may have been taken. Look for it above before you send it again.${KEPT}`
+
+/** A question as the service stores it: hidden characters and carriage returns gone, a secret replaced. */
+const stored = (text) => text.replace(/[\r\p{Cf}]/gu, '').trim()
+
+/**
+ * Settles a send that got no answer, from a read made since: a turn newer than the ones shown then, carrying the
+ * question, means it was taken.
+ */
+export function settleSend(state, reply) {
+  if (state.unsure === null) return state
+  const { question, after, at } = state.unsure
+  const newer = (turn) =>
+    after === null ? Date.parse(turn.asked_at) >= at - 5000 : turn.id > after
+  const taken = reply.turns.find(
+    (turn) =>
+      newer(turn) &&
+      (stored(turn.question) === stored(question) ||
+        (turn.asked_from === 'window' && turn.question.includes('REDACTED-'))),
+  )
+  if (taken !== undefined) return { ...askSent(state, question, taken.id), unsure: null }
+  // words the owner has typed past are not put back
+  const said = state.sending || state.refusal !== null
+  return { ...askRefused(state, said ? NOT_SENT : null), unsure: null }
+}
+
+/**
+ * "Ask again" and a starter put a question in the box; text already typed is kept above it, and a question already on a
+ * line of its own is not added twice.
+ */
+export function askAgainDraft(draft, question) {
+  if (draft.trim() === '') return question
+  return draft.split('\n').includes(question) ? draft : `${draft}\n${question}`
+}
 
 const PLAIN = 200
 
@@ -184,7 +241,8 @@ const sentence = (error) => {
 export function askRefusal(status, body) {
   const error = typeof body?.error === 'string' ? body.error : ''
   if (status === 403) return { signedOut: true, say: null }
-  const kept = ' Your question is still in the box.'
+  if (status === 0) return { signedOut: false, say: NOT_SENT }
+  const kept = KEPT
   if (status === 409)
     return {
       signedOut: false,
@@ -218,7 +276,7 @@ export function askRefusal(status, body) {
     }
   return {
     signedOut: false,
-    say: `${status === 0 ? 'PRowlet did not answer.' : 'PRowlet could not take the question.'} Try again.${kept}`,
+    say: `PRowlet could not take the question. Try again.${kept}`,
   }
 }
 
@@ -423,7 +481,7 @@ function sourcesLine(doc, turn) {
  * The stage of a pending question and its counter. Once nothing newer can be read (PRowlet out of reach or stopped, or
  * the conversation unread) it is said as the past, with no counter, and Cancel goes where it could reach nothing.
  */
-function stageLine(turn, now, unread) {
+function stageLine(turn, now, unread, cancelling) {
   const words = stageWords(turn)
   const under = runningWords(words)
   const said = under === words && unread ? `${words} when last read` : under
@@ -434,30 +492,47 @@ function stageLine(turn, now, unread) {
     'p',
     { class: 'ask-stage' },
     h('span', {}, `${said}${counter}`),
-    under === words && !isConnectionLost()
-      ? askButton(`cancel:${turn.id}`, 'ask-cancel', 'Cancel', ' this question')
-      : null,
+    under === words && !isConnectionLost() ? cancelButton(turn, cancelling) : null,
   )
 }
 
-function turnBody(doc, turn, now, unread) {
+const cancelButton = (turn, cancelling) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-ask': `cancel:${turn.id}`,
+      'data-key': 'ask-cancel',
+      'aria-disabled': cancelling ? 'true' : 'false',
+    },
+    cancelling ? 'Cancelling...' : 'Cancel',
+    h('span', { class: 'sr' }, ' this question'),
+  )
+
+/**
+ * Why a question failed. A usage limit's time is said the window's way, from the instant the turn kept: the reply's own
+ * sentence has the form the command prints.
+ */
+function failureWords(turn, now) {
+  const note = Array.isArray(turn.notes)
+    ? turn.notes.find((n) => n?.kind === 'limit_lifts')
+    : undefined
+  const lifts = turn.failure === 'usage_limit' ? absoluteDate(note?.lifts_at) : ''
+  if (lifts === '') return turn.failure_sentence ?? 'PRowlet could not answer.'
+  const today = lifts === absoluteDate(new Date(now).toISOString())
+  const when = today ? clockTime(Date.parse(note.lifts_at)) : absoluteTime(note.lifts_at)
+  return `Claude's usage limit is reached; try again after ${when}.`
+}
+
+function turnBody(doc, turn, now, unread, cancelling) {
   const answer = typeof turn.answer === 'string' && turn.answer !== '' ? turn.answer : null
   const spent = h('p', { class: 'ask-meta' }, spentWords(turn))
   const again = () => askButton(`again:${turn.id}`, `ask-again-${turn.id}`, 'Ask again')
-  if (isPending(turn))
-    return [
-      stageLine(turn, now, unread),
-      answer === null ? null : h('p', { class: 'ask-a' }, answer),
-    ]
+  if (isPending(turn)) return [stageLine(turn, now, unread, cancelling)]
   if (turn.state === 'failed')
     return [
-      h(
-        'p',
-        { class: 'ask-end' },
-        turn.failure_sentence ?? 'PRowlet could not answer.',
-        ' ',
-        again(),
-      ),
+      h('p', { class: 'ask-end' }, failureWords(turn, now), ' ', again()),
       typeof turn.cost_usd === 'number' ? spent : null,
     ]
   if (turn.state === 'cancelled')
@@ -514,7 +589,8 @@ export function askRows(doc, now, state) {
     rows.push(
       h(
         'div',
-        { class: 'ask-turn', 'data-key': `ask-turn-${turn.id}` },
+        // focusable, so the keyboard can be put on a question just loaded
+        { class: 'ask-turn', tabindex: '-1', 'data-key': `ask-turn-${turn.id}` },
         h(
           'p',
           { class: 'ask-q' },
@@ -522,34 +598,43 @@ export function askRows(doc, now, state) {
           turn.question,
           about === '' ? null : h('span', { class: 'ask-door' }, ` (${about})`),
         ),
-        turnBody(doc, turn, now, state.pollError !== null),
+        turnBody(doc, turn, now, state.pollError !== null, state.cancelling === turn.id),
       ),
     )
   }
   return rows
 }
 
-/** The line under the input: a refusal, a failed read, or what asking costs. */
+/** What the box says once the typed question is too long; null while it fits. */
+export function overWords(draft) {
+  const over = charCount(draft) - ASK_MAX_CHARS
+  return over > 0 ? `The question is ${over} characters over the limit of ${ASK_MAX_CHARS}.` : null
+}
+
+/**
+ * The lines under the input: a failed read and a refusal, then the length and what asking costs. The first two are new
+ * nodes in a live region, so each is read out once; the length changes with every key, so the page says it once itself.
+ */
 export function askStatus(state) {
-  const over = charCount(state.draft) - ASK_MAX_CHARS
+  const over = overWords(state.draft)
   return [
-    state.pollError === null
-      ? null
-      : h(
-          'p',
-          { class: 'ask-problem' },
-          `${state.pollError} `,
-          askButton('retry', 'ask-retry', 'Retry'),
-        ),
-    state.refusal === null ? null : h('p', { class: 'ask-problem', role: 'alert' }, state.refusal),
-    over > 0
-      ? h(
-          'p',
-          { class: 'ask-problem' },
-          `The question is ${over} characters over the limit of ${ASK_MAX_CHARS}.`,
-        )
-      : null,
-    h('p', { class: 'ask-cost' }, costLine(state.turns)),
+    h(
+      'div',
+      { class: 'ask-problems', 'aria-live': 'polite', 'data-key': 'ask-problems' },
+      state.pollError === null
+        ? null
+        : h(
+            'p',
+            { class: 'ask-problem', 'data-key': 'ask-unread' },
+            `${state.pollError} `,
+            askButton('retry', 'ask-retry', 'Retry'),
+          ),
+      state.refusal === null
+        ? null
+        : h('p', { class: 'ask-problem', 'data-key': 'ask-refusal' }, state.refusal),
+    ),
+    over === null ? null : h('p', { class: 'ask-problem', 'data-key': 'ask-over' }, over),
+    h('p', { class: 'ask-cost', 'data-key': 'ask-cost' }, costLine(state.turns)),
   ].filter(Boolean)
 }
 

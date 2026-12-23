@@ -2,9 +2,8 @@
 // with `claude` replaced by a script chosen by words in the question. No program is ever started.
 //
 //   window ─POST─► store row `asked` ─kick─► createAskWorker ─► answerTurn ─► this script ─► row answered | failed
-//                                                                  └─ "slowly": parts of the answer, shown as they come
 //
-//   "slowly"       parts over a few seconds, laid over the running question (the service itself stores an answer once)
+//   "slowly"       answered after a few seconds
 //   "break"        the run fails
 //   "wait forever" the run never ends; only a cancel stops it
 //   anything else  answered at once, with a finding, a file and a comment as sources
@@ -19,17 +18,11 @@ import { json } from '../../fake-github.js'
 import type { FakeGithub } from '../../fake-github.js'
 import { headOf } from './seed.js'
 
-export const SLOW_PARTS = [
-  'You are a code owner of src/queue/. ',
-  'The blocker stands: the retry loop never stops on a 4xx reply, ',
-  'so one bad request is sent for ever. ',
-  'The limit is also checked after the insert.',
-]
 export const QUICK_ANSWER =
   'You are a code owner of src/queue/, and the blocker stands: the retry loop never stops.\n\nStart with src/queue/retry.ts.'
 export const COMMENT_URL = 'https://github.com/acme/api/pull/101#issuecomment-4401'
 
-const PART_MS = 900
+const SLOW_MS = 3000
 const CHANGED = ['src/queue/retry.ts', 'src/queue/limit.ts', 'src/queue/names.ts']
 const SOURCES = [
   { kind: 'finding', id: 'F1' },
@@ -49,14 +42,11 @@ const ran = (over: Partial<Ran>): Ran => ({
 })
 
 export type Asks = {
-  /** The store as the API reads it: a running question carries the part of the answer written so far. */
-  store: WatchStore
   kick(): void
   stop(): Promise<void>
 }
 
 export function startAsks(store: WatchStore, github: FakeGithub, timeZone: string): Asks {
-  let soFar: string | null = null
   github.on('/repos/acme/api/commits/', json(200, { total_count: 0, check_runs: [], statuses: [] }))
   github.on(
     '/repos/acme/api/issues/101/comments',
@@ -96,20 +86,9 @@ export function startAsks(store: WatchStore, github: FakeGithub, timeZone: strin
         while (signal?.aborted !== true) await pause(60_000)
         return stopped
       }
-      let text = QUICK_ANSWER
-      if (prompt.includes('slowly')) {
-        text = SLOW_PARTS.join('')
-        soFar = ''
-        for (const part of SLOW_PARTS) {
-          await pause(PART_MS)
-          if (signal?.aborted === true) break
-          soFar += part
-        }
-        await pause(PART_MS)
-        soFar = null
-        if (signal?.aborted === true) return stopped
-      } else await pause(300)
-      return ran({ stdout: stream(answerText(text, SOURCES)) })
+      await pause(prompt.includes('slowly') ? SLOW_MS : 300)
+      if (signal?.aborted === true) return stopped
+      return ran({ stdout: stream(answerText(QUICK_ANSWER, SOURCES)) })
     },
   }
 
@@ -157,18 +136,6 @@ export function startAsks(store: WatchStore, github: FakeGithub, timeZone: strin
   const running = worker.run()
 
   return {
-    store: {
-      ...store,
-      listTurns: (...args) => {
-        const page = store.listTurns(...args)
-        const text = soFar
-        if (text === null) return page
-        return {
-          ...page,
-          turns: page.turns.map((t) => (t.state === 'running' ? { ...t, answer: text } : t)),
-        }
-      },
-    },
     kick: () => worker.kick(),
     stop: async () => {
       stop.abort()
@@ -188,6 +155,7 @@ export function storedTurn(
     askedAt: number
     state?: 'answered' | 'failed'
     failure?: string
+    notes?: unknown[]
   },
 ): void {
   const id = store.enqueueTurn({
@@ -216,6 +184,7 @@ export function storedTurn(
       cacheWriteTokens: null,
       durationMs: 6000,
       redactions: null,
+      notes: turn.notes === undefined ? null : JSON.stringify(turn.notes),
     },
     turn.askedAt + 6000,
   )

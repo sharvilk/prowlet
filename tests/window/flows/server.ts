@@ -51,6 +51,8 @@ export type Server = {
   /** The owner's notes folder, written the way the terminal's commands write it. */
   profile: ProfilePort
   token: string
+  /** `[limits] asks_per_day` as the next question finds it; null takes the limit away. */
+  askLimit(perDay: number | null): void
   /** Makes the API answer every `/api/*` read with this status until `null`. */
   failWith(status: number | null): void
   /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
@@ -91,6 +93,8 @@ async function startIn(folder: string): Promise<Server> {
   const configText =
     `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +
     `[schedule]\nmax_reviews_per_day = 40\nreview_budget_usd = 3\n`
+  // what a flow adds to config.toml, read by the actions each time
+  let limits = ''
   const resolved = resolveConfig(configText, harnessZone(now))
   if (!resolved.ok) throw new Error('the harness config did not resolve')
 
@@ -126,7 +130,7 @@ async function startIn(folder: string): Promise<Server> {
     ...base,
     app: {
       ...base.app,
-      readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText }),
+      readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText + limits }),
       profile,
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       github: () => github,
@@ -152,7 +156,7 @@ async function startIn(folder: string): Promise<Server> {
     randomId: window.randomId,
     hmac: window.hmac,
     pages,
-    read: () => ({ config: resolved.config, store: asks.store }),
+    read: () => ({ config: resolved.config, store }),
     lock: {
       inspect: () =>
         Promise.resolve(stopped ? { held: false as const } : { held: true as const, pid: 4123 }),
@@ -207,6 +211,9 @@ async function startIn(folder: string): Promise<Server> {
     github,
     profile,
     token,
+    askLimit: (perDay) => {
+      limits = perDay === null ? '' : `[limits]\nasks_per_day = ${perDay}\n`
+    },
     failWith: (status) => {
       failing = status
     },
