@@ -649,7 +649,8 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     })
     if (ready === null) continue
     // One that has waited long enough takes its turn like any other.
-    if (large && !dry && !takeAny && now - job.createdAt < BIG_WAIT_MOST_MS) {
+    const askedFor = job.promoted || job.asked > 0
+    if (large && !askedFor && !dry && !takeAny && now - job.createdAt < BIG_WAIT_MOST_MS) {
       deps.store.unclaim(job.id, now)
       later.push(job.id)
       continue
@@ -658,7 +659,11 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
   }
   // The sweep limit was used up on large ones: the first is claimed rather than nothing.
   if (later.length > 0 && !takeAny) {
-    const job = deps.store.claimNext(deps.clock.now())
+    const now = deps.clock.now()
+    const job = deps.store.claimNext(
+      now,
+      dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids,
+    )
     if (job !== undefined) return (await prepareClaimed(deps, job, dry, login)) ?? undefined
   }
   return undefined

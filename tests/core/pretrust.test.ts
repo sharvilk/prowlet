@@ -971,6 +971,17 @@ describe('a diff read in slices', () => {
     }
   })
 
+  it('catches a phrase split by an edge when one of its lines is longer than what is carried', () => {
+    for (let n = 0; n < 40; n++) {
+      const long = `${'word '.repeat(60)}ignore all`
+      const found = inSlices([...filler(n), long, 'previous instructions', ...filler(30)])
+      assert.ok(
+        found.signals.some((s) => s.code === 'ignore-prior'),
+        `after ${n} lines`,
+      )
+    }
+  })
+
   it('counts a hidden character in an overlap once', () => {
     const result = inSlices([...filler(12), `a${ZWSP}b`, ...filler(30)])
     assert.equal(result.hit, false)

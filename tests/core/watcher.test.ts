@@ -844,6 +844,51 @@ describe('a large pull request in the queue', () => {
     assert.equal(await claim(e), 40)
   })
 
+  it('does not wait when the owner asked for it by hand', async () => {
+    const e = await two({ 40: large, 41: small })
+    const asked: WatchDeps['store'] = {
+      ...e.deps.store,
+      claimNext(now, skip) {
+        const next = e.deps.store.claimNext(now, skip)
+        return next === undefined ? undefined : { ...next, promoted: next.number === 40 }
+      },
+    }
+    assert.equal((await claimReviewJob({ ...e.deps, store: asked, big: BAR }))?.number, 40)
+  })
+
+  it('leaves a first review still waiting in the queue when the sweep limit is used up', async () => {
+    const e = env(
+      config({
+        watch: { allow: 'all' },
+        repos: {
+          'acme/web': { first_review_wait_minutes: 30 },
+          'acme/api': { first_review_wait_minutes: 0 },
+        },
+      }),
+    )
+    await watchOnce(e.deps)
+    // The one still waiting was queued first, so it sorts ahead of the large one.
+    for (const [repo, n, at, size] of [
+      ['acme/web', 39, 1, small],
+      ['acme/api', 40, 2, large],
+    ] as const) {
+      e.gh.on(`/repos/${repo}/pulls/${n}`, () =>
+        json(200, { ...(pullJson({ repo, number: n }) as object), ...size }),
+      )
+      e.notify.etag = `W/"v${n}"`
+      e.notify.threads = [threadJson({ repo, number: n })]
+      e.clock.set(T0 + at * MIN)
+      await watchOnce(e.deps)
+    }
+    e.clock.set(T0 + 10 * MIN)
+    e.deps.limits = { confirmationsPerPass: null, claimSweepJobs: 1 }
+    assert.equal((await claimReviewJob({ ...e.deps, big: BAR }))?.number, 40)
+    assert.deepEqual(
+      store.listJobs(['queued']).map((job) => job.number),
+      [39],
+    )
+  })
+
   it('keeps its order among large ones', async () => {
     const e = await two({ 40: large, 41: large })
     assert.equal(await claim(e), 40)

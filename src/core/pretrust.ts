@@ -2464,13 +2464,20 @@ function scanDiff(c: Collector, diff: string, slices?: Slices): void {
     pendingChars += line.text.length + 1
     if (slices === undefined || pendingChars < slices.chars) return
     read()
+    // The last characters are carried over: whole lines, then the end of the line the edge falls in.
     let from = pending.length
     let kept = 0
-    const most = Math.min(SLICE_OVERLAP_CHARS, slices.chars / 2)
+    const most = Math.min(SLICE_OVERLAP_CHARS, Math.floor(slices.chars / 2))
     while (from > 0 && kept + pending[from - 1]!.text.length + 1 <= most) {
       kept += pending[--from]!.text.length + 1
     }
-    pending = pending.slice(from)
+    const carried = pending.slice(from)
+    if (from > 0 && kept + 1 < most) {
+      const edge = pending[from - 1]!
+      carried.unshift({ ...edge, text: edge.text.slice(-(most - kept - 1)) })
+      kept = most
+    }
+    pending = carried
     seenLines = pending.length
     pendingChars = kept
   }
