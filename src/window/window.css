@@ -3473,6 +3473,49 @@ main > :is(.kpis, .usage-grid, .set-grid, .panel, .chips) {
   font-size: 12px;
 }
 
+/* People: a group per author. Its rows leave the author out, and a long name is cut in the heading and the chip. */
+.agroup .lgroup-name {
+  flex: 0 1 auto;
+  text-transform: none;
+}
+.agroup .lrow {
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) 48px auto;
+}
+.chip-author {
+  max-width: 100%;
+}
+.chip-author .chip-l {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agroup:first-child .lgroup-h {
+  border-top: 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+}
+
+.agroup-more {
+  margin: 0;
+  border-top: 1px solid var(--line-row);
+}
+
+/* Bots: the pull request, why it was left alone, and when it was last read. */
+.lrow.botrow {
+  grid-template-columns: minmax(0, var(--repo-col)) minmax(0, 1fr) 48px;
+}
+.lrow.botrow:first-child {
+  border-top: 0;
+}
+
+@media (max-width: 1199px) {
+  .agroup .lrow,
+  .lrow.botrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

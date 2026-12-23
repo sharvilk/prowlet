@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- In the window, **People** lists the pull requests that need you grouped by who wrote them, the author with the most
+  waiting first, with a chip to show one author. Its sidebar row counts the pull requests, as Needs you does.
+- In the window, **Bots** lists the pull requests opened by bots that asked for your review, which PRowlet does not
+  review, each with its link and when PRowlet last read it, for the past 14 days. Both replace the "comes in a later version" page.
 - While PRowlet waits for the Claude usage limit, it now keeps asking Claude whether it answers again (every 15 minutes, less often when reviews are still refused), and
   reviews start as soon as it does, so switching to another Claude account no longer leaves it waiting for the old
   reset. `prowlet resume`, or **Check now** in the menu bar, asks at once. `status`, `inbox`, the log and a refused
@@ -28,6 +32,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   of your Claude settings file still applies, so a `CLAUDE_CODE_EFFORT_LEVEL` in its `env` block replaces these levels
   and a `maxEffortLevel` caps them. Your Claude Code must know the `--effort` option; `prowlet doctor` fails and says so
   when it does not.
+
+### Fixed
+
+- The menu bar menu never cuts a reason short: each has a short phrase of its own, and a long row leaves out the
+  repository's owner first. While paused, the first row says since when and how many reviews wait, with "Resume
+  reviewing" under it. While the service is stopped no row offers a window that cannot open, and the menu says what to
+  run; it also says so when no repository is set up or it cannot read PRowlet.
+- A menu bar click that fails now shows why in a small alert instead of doing nothing. An owl that is already
+  installed gets this with `prowlet menubar install`.
 
 ## [0.1.0-beta.17] - 2026-12-22
 
