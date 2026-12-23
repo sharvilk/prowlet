@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A follow-up review notices a fix. Its check is now told to open every file a finding names, and when it answers
+  "fixed" for a file it did not open it is asked once more before the finding is kept. The review record and `prowlet
+  log` count the "fixed" answers that stood and the ones thrown away.
+- A follow-up review counts one problem once. Findings an earlier review marked as the same problem stay one, and a new
+  finding that repeats an earlier one in new words is posted with it as a single entry, so it no longer adds to the
+  minors that stand between a pull request and an approval.
+
 ## [0.1.0-beta.18] - 2026-12-23
 
 ### Added

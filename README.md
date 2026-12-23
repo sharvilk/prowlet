@@ -191,8 +191,8 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
    ▼
  top-up            only when an approval could follow and a changed file is still unread
    ▼
- follow-up         only when an earlier review of this pull request left findings: each one is checked at this
-   │               commit and is fixed (with the code that fixes it quoted) or still there
+ follow-up         only when an earlier review of this pull request left findings: each problem is checked at
+   │               this commit and is fixed (with the code that fixes it quoted) or still there
    ▼
  cross-examination every finding, shuffled and anonymous: agree or dispute, its own severity, and which findings
    │               share one root cause, in any file
@@ -424,9 +424,21 @@ reviewed and answers each one: **fixed**, with the line or the change that fixes
 gone), **still** there, with where, or **unsure**. The pull request's own text saying a finding is fixed is never
 evidence: only code the pass has read clears a finding.
 
+One problem is checked once. Findings the earlier review marked as the same problem are one earlier finding, whatever
+their titles, and one that spans several files is fixed only when every one of those files was opened. The pass is also
+shown the new review's findings, and when it says an earlier one still there has the same cause as one of them, the two
+are posted as one and count once towards the minors an approval allows, at the higher severity and with any security
+weight either had.
+
+A file counts as opened only when the pass read it; finding text in it by search does not count. When the pass answers
+"fixed" for a file it did not open, it is asked once more, for those findings alone, within the same budget. If that
+second try fails or still opens nothing, the finding stays. The review's record and its line in `prowlet log` say how
+many "fixed" answers there were, how many stood, and why the others were thrown away (counts only).
+
 ```text
  earlier review ─► its findings above a nit + its questions
                         │   at the commit now reviewed, the follow-up pass answers each one
+                        │   (one question for each problem, however many findings describe it)
                         ▼
    fixed, citing a file it opened, in a file it opened (or a deleted file) ─► cleared, listed as fixed
    still · unsure · no answer · fixed with no citation ─► stays: still = a finding at its earlier severity,
@@ -435,8 +447,7 @@ evidence: only code the pass has read clears a finding.
  the review's own findings + the ones that stayed ─► the gate and the approval mode decide as for any review
 ```
 
-A finding that stays is counted like any other finding (a security finding, an intent-lens finding or an unmet-claim major or blocker keeps that weight), and one
-that reports the same problem as a new finding of the review is one entry at the higher severity. So an earlier finding
+A finding that stays is counted like any other finding (a security finding, an intent-lens finding or an unmet-claim major or blocker keeps that weight). So an earlier finding
 is cleared only by a cited fix and otherwise carried: it is listed again. Two different problems under one title in one
 file are two earlier findings, each with its own cited fix. A nit from a record written before PRowlet kept whether a nit
 was lowered counts as lowered unless `lowered_holds_approval` is false. The Comment or approval says so under
