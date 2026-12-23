@@ -3760,7 +3760,10 @@ describe('the review panel in the run loop', () => {
       r.state.config = config
       enqueue(1)
       r.state.reviewer = (_job, options) => {
-        seen.push(options)
+        // the head check is the run loop's own, not a setting: it is handed over on every review nobody asked for
+        const { headMoved, ...settings } = options
+        assert.equal(typeof headMoved, 'function')
+        seen.push(settings)
         return Promise.resolve(panelReview())
       }
       if (command === 'start') stopOnSleep(r, 1)

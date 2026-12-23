@@ -32,6 +32,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A review that nobody asked for by hand now stops when its pull request gets a new commit. Before each pass after the
+  first, PRowlet asks GitHub once (a free "not modified" answer while nothing changed) whether the head is still the one
+  under review; if it moved and the review has spent less than half of its budget (`review_budget_usd`, or, with none
+  set, less than half of its expected work), the review ends there, posts nothing, keeps its cost in `prowlet usage`,
+  and the new commit is reviewed instead. Before, such a review ran every pass and was thrown away at the end. The log
+  shows one line, `stopped: the head moved to <commit> during the review`. A review you asked for (`prowlet review`,
+  Review now, asking again) and a dry run are never stopped this way, a review past half its budget finishes as before,
+  and a check that cannot reach GitHub never stops a review.
+
 - A finding the verifier or the tie-break lowered to a nit now holds an approval by default, in every repository that
   does not set `lowered_holds_approval`. Such a review is posted as a Comment, or kept as a private draft where the
   repository does not post, instead of an approval. The posted Comment says only that approving is left to the

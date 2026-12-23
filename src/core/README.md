@@ -891,6 +891,75 @@ When a read fails the error is thrown and the job leaves the claim:
   prepare the pull request; the job is given up` (never GitHub's text). `dry` (the `--dry` run) marks that row as a
   dry run's, so it is recorded but never sent.
 
+## A review stops when its head moved (`headWatch.ts`, `panel.ts`, `budget.ts`)
+
+A review that nobody asked for by hand checks, before each pass after the first, whether its pull request's head is
+still the commit under review. When the head moved and the review has spent less than half of its budget, the review
+stops there and its pull request goes to the new head; the passes that would have followed are never paid for. Before
+this a review whose head moved ran every pass and was thrown away at the publish step.
+
+```text
+ pass 1 ─► [spent less than half?] ─ no ─► pass 2 ─► ... (as always; the publish step still looks at the head)
+                 │ yes
+                 ▼
+          GET the pull request (conditional) ─ same head, 304, any failure ─► pass 2 ─► ...
+                 │ another head
+                 ▼
+          the panel returns `head-moved` (spend so far kept) ─► the job ends `superseded`, nothing is posted,
+          one history line, the pull request is marked pending ─► the next pass queues the new head
+```
+
+- **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
+  request reserve applies, with its own 5-second timeout (`HEAD_CHECK_TIMEOUT_MS`, timed on the `deadlines` port, kept
+  apart from the loop's pacing sleeper; when it elapses, the request and the timer are ended): with GitHub hanging, ten
+  boundaries cost about 50 seconds in all, not ten 30-second reads. PRowlet holds no newer head of its own while a
+  review runs (the poll and the review take turns in one process), so a local source would always say "not moved". The
+  question sends the ETag of its last answer, so a pull request nobody touched is answered with a free 304. At most one
+  request goes out per pass boundary, and none once half the budget is spent.
+- **A failed read never stops a review.** A thrown error, a read past its timeout, a status other than 200 or 304,
+  the request reserve refusing (it refuses without sending anything and throws `rate_limited`), or a body whose
+  `head.sha` is not a 40-digit or 64-digit commit id (the two the claim accepts) counts as "not moved".
+- **The half-budget guard.** With `review_budget_usd` set, the review is past half when the dollars it has spent are at
+  least half of the budget. With no budget, the guard uses the passes' weights from `budget.ts`: the weight of the passes
+  that ran against the weight of those that ran plus those still to come (`halfSpent`; the passes still to come always
+  count the cross-examination and the verifier, and the tie-break while `lenses_disagree` is `tiebreak`). Worked for the
+  trace, the three always-on lenses, the cross-examination and the verifier, with `lenses_disagree = "hold"` (weights
+  4, 3, 2, 2, 1.5, 2: 14.5 in all): at the boundary after the trace that is 4 of 14.5, so a review is stopped there;
+  at the boundary before the intent lens, after the trace and the correctness lens, it is 7 of 14.5 and the review is
+  still stopped; before the security lens, after the trace, the correctness lens and the intent lens, it is 9 of 14.5
+  and the review finishes. With the tie-break on (weight 2) or the risk lens (weight 2) the total is larger and the
+  guard stops a review a little later. The guard is what keeps a pull request that is pushed to every few minutes from
+  starving: a review that has done most of its work finishes and posts, and the publish step still refuses a moved head.
+- **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` flag
+  or its ask count above 0, carried to the claimed job as `ownerAsked`: a row saved again after a refusal was lifted
+  keeps its ask count but is not always promoted, and the ask must not be lost) and a dry run are never stopped by this
+  rule; they run as before.
+- **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
+  returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed
+  and the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the
+  passes that ran (outcome `stopped`), the job is retired `superseded` (not a failure, never counted by the circuit
+  breaker, no attempt), the pull request is marked pending, and the run ends with exit 0 and the line
+  `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count (`max_reviews_per_day`) is kept for a
+  stopped review, unlike an abort, which gives it back: the review used the owner's Claude seat, so it counts as a
+  review started, and the new head's review counts again.
+  `prowlet status`, `queue` and the window show it like any superseded review. A stop is not a success: it does not
+  reset the breaker's failure streak, the usage-limit repeat count or the throttle streak, which a review that ran to
+  its end resets.
+  If the owner stops PRowlet just as the answer arrives, the owner's stop wins: the job goes back as for any stop, and
+  the run exits as stopped.
+- **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
+  (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.
+- **Errors.** None reaches a person: a read that fails is silent by design. The new engine failure kind is `head-moved`
+  (`the pull request moved on during the review, so the review was stopped`); it exists only between the panel and the
+  run loop and is never stored as a job's failure.
+- **What the new head waits for.** Nothing new: the next pass reads the pull request, queues the new head, and the head
+  follows the usual rules for a first review or a follow-up (`quiet_minutes` for a follow-up).
+- **Known limit.** A GitHub replica that briefly answers with an older head than the one under review is a head that
+  "moved", so such an answer can stop a review for nothing; the new head's job is then queued and reviewed again.
+- **Resource impact.** One timer and one controller per question, both given back when it ends (the deadline's timer is
+  ended by aborting the question's controller), and one ETag string for the length of one review. A pull request that
+  stays in the way is bounded by the guard above.
+
 ## A killed service's leftovers (`passRecovery.ts`)
 
 `start` and `run --once` call `reclaimKilledPasses` (`command-turn.ts`) under the lock, before `releaseInterruptedReviews`:
@@ -6633,7 +6702,8 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
-| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
+| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |
+| `headWatch.ts` | `headWatch`: the conditional read of a pull request's head that a running review makes between its passes |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |

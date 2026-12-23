@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { passBudgetUsd } from '../../src/core/budget.js'
+import { halfSpent, passBudgetUsd } from '../../src/core/budget.js'
 import type { PassName } from '../../src/core/budget.js'
 
 describe('passBudgetUsd', () => {
@@ -84,5 +84,37 @@ describe('passBudgetUsd', () => {
 
   it('refuses an empty list of passes', () => {
     assert.throws(() => passBudgetUsd({ totalUsd: 1, spentUsd: 0, ahead: [] }))
+  })
+})
+
+describe('halfSpent', () => {
+  it('with a budget, is the dollars spent against half of the total', () => {
+    const ahead: PassName[] = ['intent']
+    assert.equal(halfSpent({ totalUsd: 1, spentUsd: 0.49, ran: ['correctness'], ahead }), false)
+    assert.equal(halfSpent({ totalUsd: 1, spentUsd: 0.5, ran: ['correctness'], ahead }), true)
+    assert.equal(halfSpent({ totalUsd: 1, spentUsd: 0.9, ran: ['correctness'], ahead }), true)
+  })
+
+  it('with no budget, is the weight of the passes that ran against all the passes that ran or can run', () => {
+    const rest: PassName[] = ['intent', 'security', 'cross', 'verifier'] // 7.5
+    // 3 of 10.5 and 7 of 14.5 are under half; 9 of 14.5 and 3 of 3 are over it
+    assert.equal(
+      halfSpent({ totalUsd: null, spentUsd: 0, ran: ['correctness'], ahead: rest }),
+      false,
+    )
+    assert.equal(
+      halfSpent({ totalUsd: null, spentUsd: 0, ran: ['trace', 'correctness'], ahead: rest }),
+      false,
+    )
+    assert.equal(
+      halfSpent({
+        totalUsd: null,
+        spentUsd: 0,
+        ran: ['trace', 'correctness', 'intent'],
+        ahead: ['security', 'cross', 'verifier'],
+      }),
+      true,
+    )
+    assert.equal(halfSpent({ totalUsd: null, spentUsd: 0, ran: ['verifier'], ahead: [] }), true)
   })
 })
