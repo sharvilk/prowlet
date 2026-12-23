@@ -52,7 +52,7 @@ describe('workspace: the checkout names its real path', () => {
     const fixture = await hostileRepo(join(dir, 'real-path'))
     const real = await realpath(dir)
     const direct = await nodeWorkspace(nodeProcesses, env, real).checkout(
-      fixture.repo,
+      join(fixture.repo, '.git'),
       fixture.head,
     )
     assert.ok(direct.ok)
@@ -63,7 +63,7 @@ describe('workspace: the checkout names its real path', () => {
     await mkdir(join(real, 'target'))
     await symlink(join(real, 'target'), join(real, 'via-link'))
     const linked = await nodeWorkspace(nodeProcesses, env, join(real, 'via-link')).checkout(
-      fixture.repo,
+      join(fixture.repo, '.git'),
       fixture.head,
     )
     assert.ok(linked.ok)
@@ -78,7 +78,7 @@ describe('workspace: the hostile fixture', () => {
   it('leaves no instruction file, no outside link and no .git after sanitizing, and runs nothing from the pull request', async () => {
     const fixture = await hostileRepo(join(dir, 'hostile'))
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    const checkout = await ws.checkout(fixture.repo, fixture.head)
+    const checkout = await ws.checkout(join(fixture.repo, '.git'), fixture.head)
     assert.ok(checkout.ok)
     if (!checkout.ok) return
     const { root } = checkout.value
@@ -156,7 +156,7 @@ describe('workspace: the hostile fixture', () => {
   it('fails closed on a commit the repository does not have, and leaves no folder behind', async () => {
     const fixture = await hostileRepo(join(dir, 'missing'))
     const ws = nodeWorkspace(nodeProcesses, env, join(dir, 'missing-temp'))
-    const r = await ws.checkout(fixture.repo, 'c'.repeat(40))
+    const r = await ws.checkout(join(fixture.repo, '.git'), 'c'.repeat(40))
     assert.ok(!r.ok && r.failure.kind === 'checkout-failed')
     assert.match(r.failure.detail, /^git [a-z-]+ exited with code \d+$/)
     assert.deepEqual(await readdir(join(dir, 'missing-temp', WORKSPACE_FOLDER)), [])
@@ -203,7 +203,7 @@ describe('workspace: a tree git cannot write out', () => {
     ] as const) {
       const { repo, head } = await commitWith(`long-${label}`, [file])
       const temp = join(dir, `long-${label}-temp`)
-      const r = await nodeWorkspace(nodeProcesses, env, temp).checkout(repo, head)
+      const r = await nodeWorkspace(nodeProcesses, env, temp).checkout(join(repo, '.git'), head)
       assert.ok(!r.ok && r.failure.kind === 'unreadable-tree', `${label}: ${JSON.stringify(r)}`)
       assert.match(r.failure.detail, /^git checkout-index exited with code \d+$/)
       assert.deepEqual(await readdir(join(temp, WORKSPACE_FOLDER)), [])
@@ -213,17 +213,17 @@ describe('workspace: a tree git cannot write out', () => {
   it('a missing commit, a missing tree and a missing file are checkout-failed, not the pull request', async () => {
     const ok = await commitWith('missing-parts', ['a.txt', 'b.txt'])
     const ws = nodeWorkspace(nodeProcesses, env, join(dir, 'missing-parts-temp'))
-    const noCommit = await ws.checkout(ok.repo, 'c'.repeat(40))
+    const noCommit = await ws.checkout(join(ok.repo, '.git'), 'c'.repeat(40))
     assert.ok(!noCommit.ok && noCommit.failure.kind === 'checkout-failed')
     assert.match(noCommit.failure.detail, /^git cat-file exited with code \d+$/)
 
     await rm(loose(ok.repo, ok.blobs[1] as string))
-    const noBlob = await ws.checkout(ok.repo, ok.head)
+    const noBlob = await ws.checkout(join(ok.repo, '.git'), ok.head)
     assert.ok(!noBlob.ok && noBlob.failure.kind === 'checkout-failed', JSON.stringify(noBlob))
     assert.match(noBlob.failure.detail, /^git checkout-index exited with code \d+$/)
 
     await rm(loose(ok.repo, ok.tree))
-    const noTree = await ws.checkout(ok.repo, ok.head)
+    const noTree = await ws.checkout(join(ok.repo, '.git'), ok.head)
     assert.ok(!noTree.ok && noTree.failure.kind === 'checkout-failed', JSON.stringify(noTree))
     assert.match(noTree.failure.detail, /^git read-tree exited with code \d+$/)
   })
@@ -247,7 +247,10 @@ describe('workspace: a tree git cannot write out', () => {
       },
     }
     const temp = join(dir, 'write-fails-temp')
-    const r = await nodeWorkspace(full as typeof nodeProcesses, env, temp).checkout(repo, head)
+    const r = await nodeWorkspace(full as typeof nodeProcesses, env, temp).checkout(
+      join(repo, '.git'),
+      head,
+    )
     assert.ok(!r.ok && r.failure.kind === 'checkout-failed', JSON.stringify(r))
     assert.equal(r.failure.detail, 'git checkout-index exited with code 1')
     assert.deepEqual(await readdir(join(temp, WORKSPACE_FOLDER)), [])
@@ -316,7 +319,10 @@ describe('workspace: telling the pull request apart from the machine', () => {
   it('a failing index write on a tree with ordinary names is checkout-failed, a name git reserves is unreadable-tree', async () => {
     const { repo, head } = await commitPaths('index-write', ['a.txt', 'dir/b.txt'])
     const temp = join(dir, 'index-write-temp')
-    const full = await nodeWorkspace(failing(indexWrite), env, temp).checkout(repo, head)
+    const full = await nodeWorkspace(failing(indexWrite), env, temp).checkout(
+      join(repo, '.git'),
+      head,
+    )
     assert.ok(!full.ok && full.failure.kind === 'checkout-failed', JSON.stringify(full))
     assert.equal(full.failure.detail, 'git read-tree exited with code 1')
 
@@ -328,7 +334,10 @@ describe('workspace: telling the pull request apart from the machine', () => {
       )
       const top = await gitIn(repo, `040000 tree ${sub}\t${name}\n`, 'mktree')
       const commit = await gitIn(repo, undefined, ...AUTHOR, 'commit-tree', top, '-m', name)
-      const refused = await nodeWorkspace(nodeProcesses, env, temp).checkout(repo, commit)
+      const refused = await nodeWorkspace(nodeProcesses, env, temp).checkout(
+        join(repo, '.git'),
+        commit,
+      )
       assert.ok(
         !refused.ok && refused.failure.kind === 'unreadable-tree',
         `${name}: ${JSON.stringify(refused)}`,
@@ -342,18 +351,21 @@ describe('workspace: telling the pull request apart from the machine', () => {
     const room = refusedAt - lead(temp)
     const over = await commitPaths('abs-over', [pathOf(room), 'ok.txt'])
     const refused = await nodeWorkspace(failing(checkoutIndex), env, temp).checkout(
-      over.repo,
+      join(over.repo, '.git'),
       over.head,
     )
     assert.ok(!refused.ok && refused.failure.kind === 'unreadable-tree', JSON.stringify(refused))
 
     const under = await commitPaths('abs-under', [pathOf(room - 1), 'ok.txt'])
     const other = await nodeWorkspace(failing(checkoutIndex), env, temp).checkout(
-      under.repo,
+      join(under.repo, '.git'),
       under.head,
     )
     assert.ok(!other.ok && other.failure.kind === 'checkout-failed', JSON.stringify(other))
-    const real = await nodeWorkspace(nodeProcesses, env, temp).checkout(under.repo, under.head)
+    const real = await nodeWorkspace(nodeProcesses, env, temp).checkout(
+      join(under.repo, '.git'),
+      under.head,
+    )
     assert.ok(real.ok, JSON.stringify(real))
     if (real.ok) await nodeWorkspace(nodeProcesses, env, temp).dispose(real.value.root)
   })
@@ -367,19 +379,19 @@ describe('workspace: telling the pull request apart from the machine', () => {
     assert.ok(resolvedLead > lead(link), 'the link is shorter than what it points to')
     const refused = await commitPaths('link-over', [pathOf(refusedAt - resolvedLead), 'ok.txt'])
     const over = await nodeWorkspace(failing(checkoutIndex), env, link).checkout(
-      refused.repo,
+      join(refused.repo, '.git'),
       refused.head,
     )
     assert.ok(!over.ok && over.failure.kind === 'unreadable-tree', JSON.stringify(over))
 
     const fine = await commitPaths('link-under', [pathOf(refusedAt - 1 - resolvedLead), 'ok.txt'])
     const under = await nodeWorkspace(failing(checkoutIndex), env, link).checkout(
-      fine.repo,
+      join(fine.repo, '.git'),
       fine.head,
     )
     assert.ok(!under.ok && under.failure.kind === 'checkout-failed', JSON.stringify(under))
     const ws = nodeWorkspace(nodeProcesses, env, link)
-    const real2 = await ws.checkout(fine.repo, fine.head)
+    const real2 = await ws.checkout(join(fine.repo, '.git'), fine.head)
     assert.ok(real2.ok, JSON.stringify(real2))
     if (real2.ok) await ws.dispose(real2.value.root)
   })
@@ -404,9 +416,15 @@ describe('workspace: telling the pull request apart from the machine', () => {
           return { ...ran, exit: { code: 128, signal: null } }
         },
       }) as typeof nodeProcesses
-    const names = await nodeWorkspace(withFilesBlocked(false), env, temp).checkout(repo, head)
+    const names = await nodeWorkspace(withFilesBlocked(false), env, temp).checkout(
+      join(repo, '.git'),
+      head,
+    )
     assert.ok(!names.ok && names.failure.kind === 'unreadable-tree', JSON.stringify(names))
-    const machine = await nodeWorkspace(withFilesBlocked(true), env, temp).checkout(repo, head)
+    const machine = await nodeWorkspace(withFilesBlocked(true), env, temp).checkout(
+      join(repo, '.git'),
+      head,
+    )
     assert.ok(!machine.ok && machine.failure.kind === 'checkout-failed', JSON.stringify(machine))
     assert.deepEqual(await readdir(join(temp, WORKSPACE_FOLDER)), [])
   })
@@ -420,7 +438,7 @@ describe('workspace: telling the pull request apart from the machine', () => {
     assert.ok(many.join('\0').length > 1024 * 1024)
     const { repo, head } = await commitPaths('big-list', [...many, 'a'.repeat(256)])
     const r = await nodeWorkspace(failing(checkoutIndex), env, join(dir, 'big-list-temp')).checkout(
-      repo,
+      join(repo, '.git'),
       head,
     )
     assert.ok(!r.ok && r.failure.kind === 'unreadable-tree', JSON.stringify(r))
@@ -432,7 +450,7 @@ describe('workspace: telling the pull request apart from the machine', () => {
       failing(checkoutIndex),
       env,
       join(dir, 'lead-space-temp'),
-    ).checkout(repo, head)
+    ).checkout(join(repo, '.git'), head)
     assert.ok(!r.ok && r.failure.kind === 'unreadable-tree', JSON.stringify(r))
   })
 })
@@ -465,7 +483,7 @@ describe('workspace: checkout safety', () => {
     const head = await git(repo, 'rev-parse', 'HEAD')
 
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    const r = await ws.checkout(repo, head)
+    const r = await ws.checkout(join(repo, '.git'), head)
     assert.ok(r.ok)
     if (!r.ok) return
     const paths = (await ws.list(r.value.root)).map((e) => e.path)
@@ -501,7 +519,7 @@ describe('workspace: checkout safety', () => {
     await git(repo, 'config', 'core.fsmonitor', `touch ${marks}/fsmonitor`)
 
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    const r = await ws.checkout(repo, head)
+    const r = await ws.checkout(join(repo, '.git'), head)
     assert.ok(r.ok, JSON.stringify(r))
     if (!r.ok) return
     assert.deepEqual(await readdir(marks), [], 'no filter or monitor ran')
@@ -517,7 +535,7 @@ describe('workspace: checkout safety', () => {
     const linked = join(dir, 'shapes', 'linked')
     await git(fixture.repo, 'worktree', 'add', '-q', '--detach', linked, fixture.head)
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    for (const source of [bare, linked]) {
+    for (const source of [bare, join(fixture.repo, '.git', 'worktrees', 'linked')]) {
       const r = await ws.checkout(source, fixture.head)
       assert.ok(r.ok, `${source}: ${JSON.stringify(r)}`)
       if (!r.ok) continue
@@ -531,7 +549,7 @@ describe('workspace: checkout safety', () => {
     const clone = join(dir, 'colon', 'src:clone')
     await git(dir, 'clone', '-q', fixture.repo, clone)
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    const r = await ws.checkout(clone, fixture.head)
+    const r = await ws.checkout(join(clone, '.git'), fixture.head)
     assert.ok(r.ok, JSON.stringify(r))
     if (!r.ok) return
     assert.ok((await ws.list(r.value.root)).some((e) => e.path === 'src/app.js'))
@@ -541,7 +559,7 @@ describe('workspace: checkout safety', () => {
   it('does not follow a link in the checkout when listing it', async () => {
     const ws = nodeWorkspace(nodeProcesses, env, dir)
     const fixture = await hostileRepo(join(dir, 'links'))
-    const r = await ws.checkout(fixture.repo, fixture.head)
+    const r = await ws.checkout(join(fixture.repo, '.git'), fixture.head)
     assert.ok(r.ok)
     if (!r.ok) return
     await symlink('/', join(r.value.root, 'rootlink'))
@@ -675,7 +693,7 @@ describe('workspace: the shared temp root', () => {
     const fixture = await hostileRepo(join(dir, 'root-again-repo'))
     const ws = nodeWorkspace(nodeProcesses, env, parent)
     for (let n = 0; n < 2; n++) {
-      const r = await ws.checkout(fixture.repo, fixture.head)
+      const r = await ws.checkout(join(fixture.repo, '.git'), fixture.head)
       assert.ok(r.ok, JSON.stringify(r))
       if (r.ok) await ws.dispose(r.value.root)
     }
@@ -832,7 +850,7 @@ describe('workspace: treePaths', () => {
     const head = await git(repo, 'rev-parse', 'HEAD')
 
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    const checkout = await ws.checkout(repo, head)
+    const checkout = await ws.checkout(join(repo, '.git'), head)
     assert.ok(checkout.ok)
     if (!checkout.ok) return
     const paths = await ws.treePaths(checkout.value.root)
@@ -876,7 +894,7 @@ describe('workspace: treePaths', () => {
       'x',
     )
     const head = await git(repo, 'rev-parse', 'HEAD')
-    const checkout = await nodeWorkspace(nodeProcesses, env, dir).checkout(repo, head)
+    const checkout = await nodeWorkspace(nodeProcesses, env, dir).checkout(join(repo, '.git'), head)
     assert.ok(checkout.ok)
     if (!checkout.ok) return
     const fine: Ran = {

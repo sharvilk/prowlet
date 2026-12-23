@@ -25,6 +25,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
@@ -171,8 +172,6 @@ export type RepoAccess = RepoReader & {
       timeoutMs?: number
       stdoutCap?: number
       stdin?: string
-      /** Name the clone with `--git-dir` instead of `-C`, so git never searches the folders above it for a repository. */
-      bare?: boolean
     },
   ): Promise<Git>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
@@ -180,6 +179,10 @@ export type RepoAccess = RepoReader & {
 }
 
 export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
+  // `stateFolder` refuses a relative state or home folder before the service starts, so this never fires in a
+  // running service; it keeps a caller that builds the access with some other folder from running git in it.
+  if (!isAbsolute(deps.clonesDir))
+    throw new Error(`the clones folder must be an absolute path: ${deps.clonesDir}`)
   const env = gitEnvFor(deps.env)
   const remote = deps.remote ?? 'origin'
   const remoteUrl =
@@ -191,9 +194,23 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   })
   const cancelled = { ok: false as const, failure: { kind: 'aborted' as const } }
 
-  /** `dir` is where git runs (`-C`), or null for a command that names its own target (clone). */
+  /**
+   * `dir` is the clone's git directory, named with `--git-dir` and never `-C`: with `-C`, a clone folder that
+   * exists but is not a repository makes git walk up the folders above it and run in whatever repository it
+   * finds there. Null is for a command that names its own target (clone), the only one that may run without a
+   * git directory or be given a `cwd`: with neither, any other command would run in the working folder and find
+   * whatever repository lies above it. The returned promise rejects for a relative `dir`, for a null `dir` on
+   * any command but clone, and for a `cwd` on any command but clone.
+   */
   const git: RepoAccess['git'] = async (dir, args, options = {}) => {
-    const where = dir === null ? [] : options.bare === true ? ['--git-dir', dir] : ['-C', dir]
+    // git runs with the clone as its working folder, so a relative `--git-dir` would be read from inside it.
+    if (dir !== null && !isAbsolute(dir))
+      throw new Error(`the clone's git directory must be absolute: ${dir}`)
+    if ((dir === null || options.cwd !== undefined) && args[0] !== 'clone')
+      throw new Error(
+        `only git clone may run without a git directory or with a working folder, not git ${args[0] ?? ''}`,
+      )
+    const where = dir === null ? [] : ['--git-dir', dir]
     try {
       const ran = await deps.processes.run(
         'git',
@@ -306,7 +323,6 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
   ): Promise<{ ok: false; failure: RepoFailure } | null> => {
     claim.refs.push(ref)
     const held = await git(dir, ['update-ref', ref, commit], {
-      bare: true,
       ...(signal ? { signal } : {}),
     })
     if (held.aborted || signal?.aborted) return cancelled
@@ -373,9 +389,8 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
       if (!made) return refuse('the repository could not be cloned')
     }
 
-    const checked = await git(null, ['--git-dir', dir, 'rev-parse', '--is-bare-repository'], {
+    const checked = await git(dir, ['rev-parse', '--is-bare-repository'], {
       ...(signal ? { signal } : {}),
-      cwd: deps.clonesDir,
     })
     if (checked.aborted || signal?.aborted) return cancelled
     if (checked.code === null) return refuse('git could not check the local clone')
@@ -467,7 +482,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
 
   const giveBack = async (claim: Claim): Promise<void> => {
     for (const ref of claim.refs) {
-      await git(claim.dir, ['update-ref', '-d', ref], { bare: true }).catch(() => undefined)
+      await git(claim.dir, ['update-ref', '-d', ref]).catch(() => undefined)
     }
     leave(claim.dir, () => tidy(claim.dir))
   }
@@ -490,10 +505,10 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     if (backedOff(dir, Date.now())) return
     const limit = deps.tidyTimeoutMs ?? TIDY_TIMEOUT_MS
     const deadline = Date.now() + limit
-    const step = (): { timeoutMs: number; bare: true } => {
+    const step = (): { timeoutMs: number } => {
       const timeoutMs = deadline - Date.now()
       if (timeoutMs <= 0) throw new TidyTimeout()
-      return { timeoutMs, bare: true }
+      return { timeoutMs }
     }
     try {
       // A clone folder that is a link to a repository elsewhere is not PRowlet's to tidy.

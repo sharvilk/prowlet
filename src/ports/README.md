@@ -1190,6 +1190,30 @@ commits uses the same rules. The review runner is its first caller and behaves a
 succeed has already released for itself. `release` never rejects. The review runner releases in a `finally`; a question's context
 carries its own `release`, which `answerTurn` calls in a `finally` (and `buildAskContext` calls itself when it ends with no context).
 
+**Every git call on a clone names the clone's git directory.** `git(dir, ...)` runs `git --git-dir <dir> <args>`, never
+`git -C <dir>`, and so do the checkout's first call (`workspace.ts`, which asks the clone where its objects are) and the tidy.
+The reason is what `-C` does when the clone folder exists but is not a repository: git looks for a repository in that folder, and when it
+finds none it walks up the folders above and runs in the first repository it finds. A clone folder inside a home folder kept
+in git would then be fetched into, written to by `update-ref`, or read for a diff as if it were the clone. `--git-dir` takes the
+folder as the repository or fails (`not a git repository`), so every clone operation on a folder that is not a repository fails and nothing outside the
+clone is touched. A missing folder fails earlier for `git(dir, ...)` calls, because the process is started with the clone as its working folder and
+the start itself fails (no git output at all, a failed call); only the checkout's first call, which runs from the caller's folder, gets git's own
+`not a git repository`. The clone's path is always absolute: the state folder is `$PROWLET_HOME`, which must be
+absolute, or the home folder's `.prowlet`, and `stateFolder` refuses a relative home folder (a relative `HOME`) the same way it refuses a
+relative `PROWLET_HOME`: one stderr line, exit code 2, before the service or any command starts. Git runs with the clone as its working
+folder and would read a relative `--git-dir` from inside it; `createRepoAccess` throws for a clones folder that is not absolute (a defence:
+`stateFolder` guarantees it, so it never fires in a running service), and `git(dir, ...)` rejects when `dir` is not
+absolute. `git(...)` also rejects a null `dir` on any command but `clone`, and a `cwd` option on any command but `clone`: with no git directory,
+the command would run in the working folder (the clones folder, or the `cwd` given) and find whatever repository lies above it. The only calls without it name their own target: `git clone --bare` (the new folder) and
+`git init` (the checkout's private scratch repository). The checkout's other commands run in that scratch repository, which
+they name through `GIT_DIR` in their environment, with the clone attached as an alternate object store, so none of them
+searches upward either. Clones are bare, so a work tree is never needed on one; the only work tree is the checkout's own
+scratch folder, written by `checkout-index --prefix`. `nodeWorkspace.checkout(repoDir, ...)` therefore takes the clone's git
+directory (for PRowlet's bare clones, the clone folder itself; for an ordinary repository, its `.git` folder). Two gates keep
+this true: `tests/lint/clone-git-dir.test.ts` fails on a `-C` in the source or on a new file that starts git, and
+`tests/ports/cloneGitDir.test.ts` records every git call of prepare, diff, changed files, release with its tidy and checkout against real git, and runs
+the same operations on a damaged clone folder inside another repository, comparing that repository's refs and files before and after.
+
 Every step answers `{ ok: true, value }` or `{ ok: false, failure }`. A failure is `aborted` (a stop request landed during a git
 call, never a refusal), `moved` (the pull ref now names another commit than the one asked for), `diff-past-limit`,
 `too-many-files`, or `refused` with the sentence to show. The review shows each as its failure kind with that sentence; a question's
@@ -1266,7 +1290,8 @@ otherwise check a description it never saw; the failure is an ordinary one (an a
 
 ### A checkout of some files only (`workspace.ts`)
 
-`nodeWorkspace.checkout(repoDir, commit, signal, { only })` writes just the named paths when `only` is given. After `read-tree`
+`nodeWorkspace.checkout(repoDir, commit, signal, { only })` takes `repoDir` as the clone's git directory and names it with `--git-dir` (see "Every git
+call on a clone names the clone's git directory" above); it writes just the named paths when `only` is given. After `read-tree`
 fills the private index, `git ls-files -z` lists it, the list is narrowed to the paths the commit really has (git fails on one it
 has not, such as a file the pull request deleted), and `git checkout-index --force -z --stdin` writes them; the paths go on
 standard input, NUL separated, so none is read as a pattern or an option. An empty narrowed list writes nothing and the tree is
@@ -1504,6 +1529,12 @@ $ PROWLET_HOME=state prowlet status; echo $?
 prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one
 2
 ```
+
+The home folder gets the same check, whatever `PROWLET_HOME` says: a relative home folder (`os.homedir()` returns a
+relative `HOME` unchecked) is refused with `prowlet: the home folder must be an absolute path; HOME is set to a relative
+one` and exit code 2. Without `PROWLET_HOME` the state folder hangs from it; with one, the service file, the review
+process's `HOME` and `gh`'s working folder still come from it. So the service never starts with a relative clones
+folder or a relative home for those.
 
 ## profile.ts: the owner's notes folder
 

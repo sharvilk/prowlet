@@ -324,6 +324,15 @@ describe('where PRowlet keeps its files', () => {
     assert.equal(stateFolder({ PROWLET_HOME: '' }, '/home/me'), '/home/me/.prowlet')
   })
 
+  it('refuses a relative home folder, whatever PROWLET_HOME says', () => {
+    for (const env of [{}, { PROWLET_HOME: '' }, { PROWLET_HOME: '/srv/p' }]) {
+      assert.throws(() => stateFolder(env, 'relative/home'), {
+        name: 'StateHomeError',
+        message: 'the home folder must be an absolute path; HOME is set to a relative one',
+      })
+    }
+  })
+
   it('reads the configuration, or says it is missing or cannot be read', async () => {
     const a = app()
     assert.deepEqual(await a.readConfig(), { kind: 'missing' })

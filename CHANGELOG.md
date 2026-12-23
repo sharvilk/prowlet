@@ -94,9 +94,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `prowlet status` and the window show a waiting pull request as "waiting for the head to stand still (N min left)".
   The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
   reviewed at once. `first_review_wait_minutes` in a repository's entry sets the wait (0 to 30, `0` starts at once as before).
+- A relative `HOME` is refused the way a relative `PROWLET_HOME` is, whether or not `PROWLET_HOME` is set: one line
+  on the error stream and exit code 2, before anything starts, instead of PRowlet working in a folder that depends on
+  where it was started.
 
 ### Fixed
 
+- Every git command PRowlet runs on one of its clones now names the clone's git directory explicitly (`git --git-dir`)
+  instead of running `git -C <folder>`. Before, a clone folder that exists but is not a repository, and sat inside
+  another git repository (a home folder kept in git, for example) could make git walk up the folders, find that repository and
+  fetch into it, write references in it or read a diff from it. Now such a folder makes the command fail, and nothing
+  outside the clone is touched. Clone handling works as it did for an intact clone.
 - Editing `[review]` (`trace`, `trace_model`, `tiebreak_model`) or `[needs_you] lenses_disagree` in `config.toml` while
   the service runs now takes effect on the next review. Before, those edits waited for a restart, although the
   schedule, limits, timeouts and retries already applied within a turn.
