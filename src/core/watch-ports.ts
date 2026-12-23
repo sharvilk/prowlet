@@ -11,11 +11,15 @@ import type {
   HistoryEvent,
   QueueState,
   QueuedJob,
+  SkipReason,
   StoredCheck,
   StoredEvent,
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+
+/** A pull request a check left alone: which one, and when it was read. */
+export type SkippedCheck = { repo: string; number: number; checkedAt: number }
 import type {
   AskUsageRow,
   CancelResult,
@@ -476,6 +480,17 @@ export type WatchStore = NotificationStore & {
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined
+  /**
+   * The pull requests left alone for `reason` whose review was asked of the owner (found by the review-requested search,
+   * or named by a review request notification) and that were last read at `since` or later: the newest read first, at
+   * most `limit`, with the count of all of them. One being read again is pending until that read ends, so for that
+   * moment it is not listed.
+   */
+  listSkippedRequests(
+    reason: SkipReason,
+    since: number,
+    limit: number,
+  ): { total: number; rows: SkippedCheck[] }
   /**
    * Saves what was decided about one pull request and, when it is to be reviewed, its job, in one
    * transaction. A job for a head the pull request already has is a duplicate and changes nothing.

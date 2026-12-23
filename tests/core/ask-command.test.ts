@@ -1272,12 +1272,16 @@ describe('prowlet ask: the daily limit', () => {
     assert.match(refused.err, /again at 2026-12-03 00:00 \(America\/Los_Angeles\)/)
   })
 
-  it('has no limit when the setting is 0 or absent', async () => {
-    for (let i = 0; i < 3; i += 1) ended('answered')
-    for (const config of [limited(0), CONFIG]) {
-      const r = rig({ config })
-      serve(r, outcome())
-      assert.equal((await r.run('ask', REF, 'again')).code, 0)
-    }
+  it('takes 50 a day when the setting is absent, and has no limit when it is 0', async () => {
+    for (let i = 0; i < 49; i += 1) ended('answered')
+    const plain = rig({ config: CONFIG })
+    serve(plain, outcome())
+    assert.equal((await plain.run('ask', REF, 'the fiftieth')).code, 0)
+    const refused = await rig({ config: CONFIG }).run('ask', REF, 'one more')
+    assert.equal(refused.code, 1)
+    assert.match(refused.err, /today's limit of 50 questions is used up/)
+    const open = rig({ config: limited(0) })
+    serve(open, outcome())
+    assert.equal((await open.run('ask', REF, 'one more')).code, 0)
   })
 })

@@ -10,6 +10,7 @@ import type { OpenLinksWith } from './openLinks.js'
 import type { ReclaimReport } from './passRecovery.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
+import type { Effort } from './usage.js'
 import type { AttemptGate } from './stopGate.js'
 import type {
   ApprovalWriter,
@@ -328,6 +329,7 @@ export type AppPorts = {
   clearCheck(
     maxBudgetUsd: number | null,
     model: string | null,
+    effort: Effort,
   ): (signal?: AbortSignal) => Promise<ClearCheck>
 }
 

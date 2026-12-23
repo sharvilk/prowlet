@@ -19,9 +19,10 @@
 //                                    only as a top-level form navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
 //                                    document, Origin `null`, from the launcher file or from this page's own form)
 //   GET  /api/*        the cookie must be a signed session that is not expired ─► the view as JSON  else 403 (cookie)
-//                      (`v1.<issued ms>.<HMAC-SHA256 of the issue time keyed by the token>`: nothing is kept in
-//                      memory, so a restart of the service does not end a session, and the answer to a request
-//                      older than 10 minutes carries a fresh cookie, so a window in use does not expire)
+//                      (`v1.<issued ms>[.<signed in ms>].<HMAC-SHA256 of the times keyed by the token>`: nothing is
+//                      kept in memory, so a restart of the service does not end a session, and the answer to a
+//                      request older than 10 minutes carries a fresh cookie, so a window in use does not expire; a
+//                      fresh cookie keeps the time its window signed in, which tells one window from another)
 //   POST /api/pause, /api/resume, /api/review-again/:o/:r/:n, /api/dismiss/:o/:r/:n, /api/post-draft/:o/:r/:n
 //                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
@@ -64,7 +65,6 @@
 
 import { NOT_REVIEWED } from './askEnqueue.js'
 import { apiTurn } from './askView.js'
-import { AskWindows } from './askWindows.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
@@ -86,6 +86,10 @@ import type { WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { WatchState } from './watch-types.js'
 import {
+  BOT_ROWS,
+  botsDocument,
+  botsSince,
+  peopleDocument,
   backlogDocument,
   FINISHED_LISTS,
   FINISHED_ROWS,
@@ -172,10 +176,13 @@ const NOTICE_UNREADABLE =
   'window: the token file could not be read just now; keeping the current token and trying again'
 /** The service looks in the token file again at most this often, so a token replaced by `prowlet window sign-out` is picked up. */
 export const TOKEN_RECHECK_MS = 1000
-/** What the session MAC is computed over, in front of the issue time. */
+/** What the session MAC is computed over, in front of the cookie's times. */
 export const SESSION_LABEL = 'prowlet-session:v1:'
-/** A session cookie's value: the version, the issue time in milliseconds (no leading zero, so one time has one spelling) and a 32-byte MAC as base64url. */
-const SESSION_VALUE = /^v1\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
+/**
+ * A session cookie's value: the version, the issue time in milliseconds, in a renewed cookie the time its window signed
+ * in, and a 32-byte MAC of those times as base64url. A time has no leading zero, so it has one spelling.
+ */
+const SESSION_VALUE = /^v1\.(([1-9][0-9]{0,14})(?:\.([1-9][0-9]{0,14}))?)\.([A-Za-z0-9_-]{43})$/
 /** `/api/inbox`, `/api/pulse`, each list document and each pull request document are read again at most this often unless the store changed. */
 export const INBOX_CACHE_MS = 1500
 /** The most connections open at once; one more is dropped without an answer. */
@@ -382,6 +389,7 @@ export type ApiStore = Pick<
   | 'listKnownRepos'
   | 'listTurns'
   | 'listPendingTurns'
+  | 'listSkippedRequests'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
@@ -470,8 +478,6 @@ export type LocalApiDeps = {
   /** Carries out the actions the window may ask for. */
   actions: WindowActions
   clock: Clock
-  /** Which windows have a question pending; a test passes its own to see what is held. */
-  askWindows?: AskWindows
   /** Told of each refusal; the service logs it. */
   refused(kind: RefusalKind): void
   /** Told of each code the moment it is spent or found expired (never of an unknown code), with the token in force; the service removes that code's launcher file. Must not throw. */
@@ -496,7 +502,7 @@ const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
 const PAUSE_PATH = '/api/pause'
 const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
-  /^\/api\/lists\/(needs-you|changes|requested|approved|no-findings|failed|backlog)(?:\/([a-z_]{1,20}))?$/
+  /^\/api\/lists\/(needs-you|changes|requested|approved|no-findings|failed|backlog|people|bots)(?:\/([a-z_]{1,20}))?$/
 const MEMORY_PATH = /^\/api\/memory(?:\/([^/]+)\/([^/]+))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
 const FINDING_PATHS: ReadonlySet<string> = new Set([
@@ -693,11 +699,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return token
   }
 
-  const sessionMac = (key: string, issuedAt: number): string =>
-    deps.sessionMac(key, `${SESSION_LABEL}${issuedAt}`)
+  const signedSession = (key: string, times: string): string =>
+    `v1.${times}.${deps.sessionMac(key, `${SESSION_LABEL}${times}`)}`
 
-  /** A new cookie value, issued now. */
-  const mintSession = (key: string, now: number): string => `v1.${now}.${sessionMac(key, now)}`
+  /**
+   * When the window of a cookie signed in: the one thing every renewal of its cookie keeps, so it is what tells one
+   * window from another. The cookie has passed `sessionIssuedAt`.
+   */
+  const signedInAt = (cookie: string): number => {
+    const [, , issuedAt, signedIn] = SESSION_VALUE.exec(cookie) as RegExpExecArray
+    return Number(signedIn ?? issuedAt)
+  }
 
   /** The cookie's `Set-Cookie` value. */
   const sessionHeader = (value: string): string =>
@@ -710,9 +722,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const sessionIssuedAt = (cookie: string, key: string, now: number): number | null => {
     const parts = SESSION_VALUE.exec(cookie)
     if (parts === null) return null
-    const issuedAt = Number(parts[1])
-    const given = parts[2] as string
-    const expected = sessionMac(key, issuedAt)
+    const issuedAt = Number(parts[2])
+    const given = parts[4] as string
+    const expected = deps.sessionMac(key, `${SESSION_LABEL}${parts[1]}`)
     if (given.length !== expected.length || !deps.safeEqual(given, expected)) return null
     if (!Number.isSafeInteger(issuedAt)) return null
     if (issuedAt - now > SESSION_SKEW_MS) return null
@@ -786,7 +798,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         headers: PAGE_HEADERS,
       }
     }
-    const value = mintSession(await currentToken(), now)
+    const value = signedSession(await currentToken(), `${now}`)
     return {
       status: 303,
       body: '',
@@ -912,6 +924,16 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (name === 'backlog') {
       if (group !== undefined) return answer(404, NOT_FOUND)
       return json(backlogDocument(store.listJobs(['backlog']), now))
+    }
+    if (name === 'people') {
+      if (group !== undefined) return answer(404, NOT_FOUND)
+      const { view } = await inbox(store, zone, now, config)
+      return json(peopleDocument(view.needsYou, view.truncated, listDeps, now))
+    }
+    if (name === 'bots') {
+      if (group !== undefined) return answer(404, NOT_FOUND)
+      const skipped = store.listSkippedRequests('bot_author', botsSince(now), BOT_ROWS)
+      return json(botsDocument(skipped, now))
     }
     if (group !== undefined || !isFinishedName(name)) return answer(404, NOT_FOUND)
     const since = now - HOME_WINDOW_MS
@@ -1231,9 +1253,16 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return turn
   }
 
-  const asks = deps.askWindows ?? new AskWindows()
-  const forgetEndedAsks = (now: number): void =>
-    asks.prune(now, SESSION_TTL_MS, () => deps.read().store.listPendingTurns())
+  // Each window's question that has not ended, by when the window signed in: its turn id, or null while it is being
+  // stored. Kept in memory: a restart forgets it, and the store's rule of one question for each pull request still holds.
+  const pendingAsks = new Map<number, number | null>()
+  const forgetEndedAsks = (store: ApiStore): void => {
+    if (pendingAsks.size === 0) return
+    const live = new Set(store.listPendingTurns().map((turn) => turn.id))
+    for (const [window, turn] of pendingAsks) {
+      if (turn !== null && !live.has(turn)) pendingAsks.delete(window)
+    }
+  }
 
   /** The pull request a path names, as the store keys it; null when the path is not a plain one. */
   const pullOf = (match: RegExpExecArray): { repo: string; number: number } | null => {
@@ -1267,24 +1296,23 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     }
     const { store } = deps.read()
     if (!knownPull(store, pull.repo, pull.number)) return answer(404, NOT_FOUND)
-    const cookie = sessionCookie(request.cookie) as string
-    const now = deps.clock.now()
-    forgetEndedAsks(now)
-    if (asks.has(cookie)) return answer(409, ASK_BUSY)
+    const window = signedInAt(sessionCookie(request.cookie) as string)
+    forgetEndedAsks(store)
+    if (pendingAsks.has(window)) return answer(409, ASK_BUSY)
     // Held before the first wait, so two requests of one window cannot both pass.
-    const asking = asks.start(cookie, Number(SESSION_VALUE.exec(cookie)?.[1]))
+    pendingAsks.set(window, null)
     let result: AskActionResult
     try {
       result = await deps.actions.ask(pull.repo, pull.number, question)
     } catch (error) {
-      asks.drop(asking)
+      pendingAsks.delete(window)
       throw error
     }
     if (result.kind === 'asked') {
-      asking.turn = result.turn
+      pendingAsks.set(window, result.turn)
       return answer(202, JSON.stringify({ turn: result.turn }))
     }
-    asks.drop(asking)
+    pendingAsks.delete(window)
     switch (result.kind) {
       case 'busy':
         return answer(409, ASK_BUSY)
@@ -1537,12 +1565,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
               : await read(path)
       // A window in use renews its cookie; the browser stores it without any script.
       if (now - issuedAt <= SESSION_SLIDE_MS) return result
-      try {
-        forgetEndedAsks(now)
-      } catch {
-        // The answer is already made; what is held is looked at again next time.
-      }
-      const renewed = asks.renew(cookie as string, now, () => mintSession(key, now))
+      const renewed = signedSession(key, `${now}.${signedInAt(cookie as string)}`)
       return { ...result, setCookie: sessionHeader(renewed) }
     } catch {
       return answer(500, FAILED)

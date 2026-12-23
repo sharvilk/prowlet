@@ -141,7 +141,6 @@ type Render = {
   owlState(inbox: unknown): string
   owlWords(inbox: unknown, unreachable?: boolean): string
   messageView(title: string, text: string): Node[]
-  comesNextView(route: unknown): Node[]
   loadedScreen(route: unknown, data: unknown, hash: string): unknown
   tabAfterLoad(last: unknown, hash: string, tab: string): string
   canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
@@ -997,10 +996,9 @@ describe('which screen an address names', () => {
       number: 7,
     })
     assert.deepEqual(render.parseRoute('#/next/bots'), {
-      name: 'next',
+      name: 'bots',
       title: 'Bots',
-      api: '/api/inbox',
-      what: 'bots',
+      api: '/api/lists/bots',
     })
     assert.equal(render.parseRoute('#/activity').api, '/api/activity')
     assert.equal(render.parseRoute('#/usage').api, '/api/usage')
@@ -2276,7 +2274,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           'Waiting on you',
           'Not reviewed yet',
           'Finished, last 24 hours',
-          'Needs you, by author',
+          'By author',
           'Repositories',
         ],
       )
@@ -2359,8 +2357,8 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           changes: '#/posted/comments',
           none: '#/posted/no-findings',
           failed: '#/posted/failed',
-          people: '#/next/people',
-          bots: '#/next/bots',
+          people: '#/people',
+          bots: '#/bots',
         },
       )
       assert.deepEqual(
@@ -2368,11 +2366,6 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           .filter((l) => String(l.attrs['data-key']).startsWith('side-repo-'))
           .map((e) => e.attrs['href']),
         ['#/needs-you/repo/acme/api', '#/needs-you/repo/acme/web', '#/needs-you/repo/acme/docs'],
-      )
-      const people = links.find((e) => e.attrs['href'] === '#/next/people')
-      assert.equal(
-        people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n'),
-        false,
       )
       assert.equal(
         links.filter((e) => e.attrs['aria-current'] !== undefined).length,
@@ -2413,7 +2406,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.ok(cut.includes('42') && !cut.includes('42+'), 'the last-day counts are true counts')
       const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }))).texts
       assert.ok(empty.includes('No repository has anything yet.'))
-      assert.equal(empty.filter((t) => t === '0').length, 9)
+      assert.equal(empty.filter((t) => t === '0').length, 10)
     })
 
     it('lists at most the cap of repositories and names the rest in one line; a notice about PRowlet itself is no repository', () => {
@@ -2459,7 +2452,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('opens a tab only for a pull request screen', () => {
       assert.deepEqual(render.tabRef(render.parseRoute('#/pull/acme/api/7')), ref(7))
-      for (const hash of ['#/', '#/usage', '#/next/people']) {
+      for (const hash of ['#/', '#/usage', '#/people']) {
         assert.equal(render.tabRef(render.parseRoute(hash)), null, hash)
       }
     })
@@ -2705,14 +2698,6 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
     assert.equal(mascot?.attrs['aria-hidden'], 'true')
     assert.ok(texts.includes('Open PRowlet again'))
-  })
-
-  it('draws a plain page for an author list that is not built yet, with the heading that takes focus', () => {
-    const view = render.comesNextView(render.parseRoute('#/next/bots'))
-    const { elements, texts } = build(view)
-    assert.equal(elements.find((e) => e.name === 'h1')?.attrs['id'], 'title')
-    assert.ok(texts.some((t) => t.includes('comes in a later version')))
-    assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 })
 
@@ -3293,7 +3278,7 @@ describe('the frame as built', () => {
       home: homeFor(waiting),
     }).texts
     for (const count of ['2+', '1+']) assert.ok(texts.includes(count), count)
-    assert.equal(texts.filter((t) => t === '2+').length, 1, 'Needs you')
+    assert.equal(texts.filter((t) => t === '2+').length, 2, 'Needs you, and People')
     assert.ok(texts.includes('2+ · 0'), 'the repository: waiting (cut) and finished (a true count)')
     assert.equal(texts.filter((t) => t === '1+').length, 3, 'Drafts ready, Blockers, Your call')
     assert.equal(

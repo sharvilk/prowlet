@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { MAX_TURNS_JSON_CHARS } from '../../src/core/chatTurns.js'
 import type { ChatTurn, TurnOutcome } from '../../src/core/chatTurns.js'
-import { AskWindows } from '../../src/core/askWindows.js'
 import { openWindow, windowActions } from '../../src/core/command-window.js'
 import { resolveConfig } from '../../src/core/config.js'
 import {
@@ -109,9 +108,7 @@ function rig(options: { toml?: string; actions?: Partial<WindowActions> } = {}) 
   const wakes: number[] = []
   const refusals: RefusalKind[] = []
   const context = { args: [], io: { out: () => undefined, err: () => undefined }, ports }
-  const held = new AskWindows()
   const handle = createLocalApi({
-    askWindows: held,
     notes: NO_NOTES,
     token: TOKEN,
     safeEqual,
@@ -128,7 +125,7 @@ function rig(options: { toml?: string; actions?: Partial<WindowActions> } = {}) 
     clock,
     refused: (kind) => refusals.push(kind),
   })
-  return { handle, clock, wakes, refusals, ran, held }
+  return { handle, clock, wakes, refusals, ran }
 }
 
 /** A request the page's own fetch sends; each test breaks one thing. */
@@ -599,64 +596,45 @@ const renewedOf = (answer: LocalApiResponse): string => {
   return cookie
 }
 
-describe('what the window keeps in memory', () => {
-  const MIN = 60_000
-
-  it('keeps nothing for a window that never asked, however often its cookie is renewed or replayed', async () => {
-    const r = rig()
-    for (let i = 1; i <= 50; i += 1) {
+describe('a window followed through the renewals of its cookie', () => {
+  /** What `n` requests with one old cookie are given: each a cookie of its own. */
+  const renewals = async (r: ReturnType<typeof rig>, n: number): Promise<string[]> => {
+    const given: string[] = []
+    for (let i = 1; i <= n; i += 1) {
       r.clock.set(T0 + SESSION_SLIDE_MS + i)
-      assert.ok((await r.handle(get(ASK))).setCookie)
+      given.push(renewedOf(await r.handle(get(ASK))))
     }
-    assert.equal(r.held.size, 0)
+    assert.equal(new Set(given).size, n)
+    return given
+  }
+
+  it('is one window for every cookie renewed from it before it asked', async () => {
+    const r = rig()
+    const [first, second, third] = (await renewals(r, 3)) as [string, string, string]
+    assert.equal((await r.handle(ask('q', ASK, { cookie: first }))).status, 202)
+    assert.equal((await r.handle(ask('q', OTHER, { cookie: second }))).status, 409)
+    assert.equal((await r.handle(ask('q', OTHER, { cookie: third }))).status, 409)
+    assert.equal((await r.handle(ask('q', OTHER))).status, 409, 'and the cookie they came from')
   })
 
-  it('gives one renewed cookie a minute to a window with a question, so replays do not grow it', async () => {
+  it('is one window through a renewal of a renewal, past the life of the first cookie', async () => {
     const r = rig()
     assert.equal((await r.handle(ask())).status, 202)
-    assert.equal(r.held.size, 1)
-    const seen = new Set<string>()
-    for (let i = 1; i <= 200; i += 1) {
-      r.clock.set(T0 + SESSION_SLIDE_MS + i)
-      seen.add(renewedOf(await r.handle(get(ASK))))
+    let cookie = cookieOf(T0)
+    for (let at = T0 + SESSION_TTL_MS / 2; at < T0 + 3 * SESSION_TTL_MS; at += SESSION_TTL_MS / 2) {
+      r.clock.set(at)
+      cookie = renewedOf(await r.handle(get(ASK, { cookie })))
     }
-    assert.equal(seen.size, 1)
-    assert.equal(r.held.size, 2)
-    r.clock.set(T0 + SESSION_SLIDE_MS + 1 + MIN)
-    const later = renewedOf(await r.handle(get(ASK)))
-    assert.ok(!seen.has(later))
-    assert.equal(r.held.size, 3)
-    for (const cookie of [cookieOf(T0), ...seen, later]) {
-      assert.equal((await r.handle(ask('next', OTHER, { cookie }))).status, 409)
-    }
-  })
-
-  it('forgets a question that has ended at the next renewal, with no unknown cookie needed', async () => {
-    const r = rig()
-    await r.handle(ask())
-    r.clock.set(T0 + SESSION_SLIDE_MS + 1)
-    await r.handle(get(ASK))
+    assert.equal((await r.handle(ask('next', OTHER, { cookie }))).status, 409)
     finishOldest()
-    await r.handle(get(ASK))
-    assert.equal(r.held.size, 0)
+    assert.equal((await r.handle(ask('next', OTHER, { cookie }))).status, 202)
   })
 
-  it('forgets a question that has ended when the same window asks again, and an expired cookie', async () => {
+  it('takes a question from each of two windows, renewed or not', async () => {
     const r = rig()
-    await r.handle(ask())
-    finishOldest()
-    assert.equal((await r.handle(ask('again'))).status, 202)
-    assert.equal(r.held.size, 1)
-    r.clock.set(T0 + SESSION_TTL_MS)
-    const late = cookieOf(T0 + SESSION_TTL_MS - SESSION_SLIDE_MS - 1)
-    await r.handle(get(ASK, { cookie: late }))
-    assert.equal(r.held.size, 0)
-  })
-
-  it('keeps nothing for a question that was not stored', async () => {
-    const r = rig()
-    assert.equal((await r.handle(ask('q', '/api/ask/acme/api/9'))).status, 422)
-    assert.equal(r.held.size, 0)
+    const [renewed] = (await renewals(r, 1)) as [string]
+    assert.equal((await r.handle(ask('q', ASK, { cookie: renewed }))).status, 202)
+    assert.equal((await r.handle(ask('q', OTHER, { cookie: cookieOf(T0 + 1) }))).status, 202)
   })
 })
 
@@ -671,7 +649,6 @@ describe('the daily limit from the window', () => {
       [429, '{"error":"the daily question limit is reached"}'],
     )
     assert.equal((await r.handle(ask('other', OTHER))).status, 429)
-    assert.equal(r.held.size, 0)
     r.clock.set(Date.parse('2026-12-03T00:00:00Z'))
     const next = cookieOf(Date.parse('2026-12-03T00:00:00Z'))
     assert.equal((await r.handle(ask('tomorrow', ASK, { cookie: next }))).status, 202)

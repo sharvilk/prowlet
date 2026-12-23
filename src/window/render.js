@@ -1444,22 +1444,25 @@ export const LIST_HREF = {
   none: '#/posted/no-findings',
   failed: '#/posted/failed',
   backlog: '#/backlog',
+  people: '#/people',
+  bots: '#/bots',
 }
 
-/** The route of a list that has no screen yet; its page says so. */
-export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
+/** The addresses People and Bots had before they had screens; each still opens its screen. */
+const OLD_HREF = { '#/next/people': LIST_HREF.people, '#/next/bots': LIST_HREF.bots }
 
 /**
- * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
- * built yet), and the repositories, each with what waits there now and what finished there in the last day. Each list
+ * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the waiting items by author beside the
+ * bots' pull requests (which are never reviewed, so none waits), and the repositories, each with what waits there now and what finished there in the last day. Each list
  * opens its own screen; a repository opens what waits on you in it.
  * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
  * inbox returns, so a waiting count whose list was cut shows a plus.
  */
 export function sidebarView(inbox, hash = '') {
   const c = sideCounts(inbox)
+  const current = Object.hasOwn(OLD_HREF, hash) ? OLD_HREF[hash] : hash
   const row = (key, href, words, count, level, options = {}) =>
-    sideRow(key, href, words, count, level, { ...options, hash })
+    sideRow(key, href, words, count, level, { ...options, hash: current })
   const waitCut = inbox.truncated ? '+' : ''
   const group = (id, title, ...rows) => [
     h('h2', { id, class: 'sh' }, title),
@@ -1518,9 +1521,15 @@ export function sidebarView(inbox, hash = '') {
     ),
     ...group(
       'side-author-h',
-      'Needs you, by author',
-      row('side-people', NEXT_HREF.people, 'People', null, 0, { marker: 'blue' }),
-      row('side-bots', NEXT_HREF.bots, 'Bots', null, 0, { marker: 'grey' }),
+      'By author',
+      row('side-people', LIST_HREF.people, 'People', `${c.needsYou}${waitCut}`, 0, {
+        marker: 'blue',
+        title: 'The pull requests that need you, grouped by who wrote them.',
+      }),
+      row('side-bots', LIST_HREF.bots, 'Bots', null, 0, {
+        marker: 'grey',
+        title: 'Pull requests from bots that asked for your review. PRowlet does not review them.',
+      }),
     ),
     h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
     shown.length === 0
@@ -1549,20 +1558,6 @@ export function sidebarView(inbox, hash = '') {
         ),
     more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
   ].filter((n) => n !== null)
-}
-
-/** The page a list without a screen opens: one plain sentence, and where the same items are today. */
-export function comesNextView(route) {
-  const what = route.what === 'bots' ? 'Bots' : 'People'
-  return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, what),
-    h(
-      'p',
-      { class: 'big' },
-      `Waiting pull requests grouped by author, ${what.toLowerCase()} first, comes in a later version.`,
-    ),
-    h('p', { class: 'quiet' }, 'Home lists every pull request that needs you today.'),
-  ]
 }
 
 /** A time of day with its zone's short name, in the page's zone: "15:05 PST". */
@@ -1927,13 +1922,10 @@ export function parseRoute(hash) {
       number: Number(num),
     }
   }
-  if (hash === '#/next/people' || hash === '#/next/bots')
-    return {
-      name: 'next',
-      title: hash === '#/next/bots' ? 'Bots' : 'People',
-      api: '/api/inbox',
-      what: hash === '#/next/bots' ? 'bots' : 'people',
-    }
+  const address = Object.hasOwn(OLD_HREF, hash) ? OLD_HREF[hash] : hash
+  if (address === LIST_HREF.people)
+    return { name: 'people', title: 'People', api: '/api/lists/people' }
+  if (address === LIST_HREF.bots) return { name: 'bots', title: 'Bots', api: '/api/lists/bots' }
   const list = listRoute(hash)
   if (list !== null) return list
   if (hash === BACKLOG_HASH) return { name: 'backlog', title: 'Backlog', api: '/api/lists/backlog' }

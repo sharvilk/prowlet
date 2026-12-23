@@ -396,6 +396,29 @@ that would write its prompt a second time. The owner's own `promptCacheTtl` sett
 owner's Claude settings does: Claude Code puts that block over the environment it was started with. With an API key, or past the plan's
 included usage, Claude Code already uses five minutes, so nothing changes there.
 
+**What a pass is given.** The instructions and the effort level of your own Claude Code sessions do not reach a review; the
+rest of your Claude settings file does:
+
+```
+claude -p, one pass
+  given       the prompt: the pass's instructions, the pull request's text and diff as untrusted data, and, for the
+              trace, correctness and intent passes, the repository's own instruction files (prompts.ts puts them there)
+              --model (when set)   --effort (always)   --settings (the deny list)
+              CLAUDE_CODE_PROMPT_CACHE_TTL=5m
+  not given   CLAUDE.md files, yours or managed    CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+              Claude Code's auto memory            CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+              your effort level                    --effort
+  still read  your own Claude settings file (--setting-sources user). Its `env` block is put over the environment
+              above and can change it: `CLAUDE_CODE_EFFORT_LEVEL` there wins over --effort, and a
+              `maxEffortLevel` caps it
+```
+
+The repository's instruction files never depended on Claude Code loading them: the checkout renames them
+(`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
+
+The effort is `[review] effort` for every pass but the trace (`trace_effort`) and the tie-break (`tiebreak_effort`),
+and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
+
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -3673,7 +3696,6 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
-| `askWindows.ts` | Which window has a question that has not ended, followed through each renewal of its cookie (see "Asking from the window"). |
 | `askEnqueue.ts`, `askView.ts` | `enqueueAsk` is the storing half of a question (allow-list, review record, cleaning, the one row), used by `prowlet ask` and the window's ask, and where `asks_per_day` is enforced (the store counts and inserts in one transaction); `askView.ts` turns a stored row into the `--json` record, the local API's turn and the failure's sentence. |
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
@@ -3741,7 +3763,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # enabled = true               # false: `start` starts no local API and opens no port; takes effect at the next start
 # port = 47615                 # 1024 to 65535; takes effect at the next start
 
-[limits]                       # limits.ts: every key off until set (except prompt_repo_memory_chars, 24000), 0 is none (a whole number)
+[limits]                       # limits.ts: off until set, except the four whose lines say a number; 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
 # max_verified_findings = 20   # the verifier checks at most this many findings, the most severe first
 # max_commits = 250    # more commits: not reviewed
@@ -3753,10 +3775,10 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # holds_per_pass = 10
 # confirmations_per_pass = 200
 # claim_sweep_jobs = 10
-# history_rows_kept = 20000   # rows of `prowlet log`; 0 keeps them all; a closed pull request's rows also go 30 days after the close
-# notifications_kept = 5000   # handled notifications; 0 keeps them all
+# history_rows_kept = 20000   # rows of `prowlet log`; 20000 until set, 0 keeps them all; a closed pull request's rows also go 30 days after the close
+# notifications_kept = 5000   # handled notifications; 5000 until set, 0 keeps them all
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
-# asks_per_day = 20            # chat questions a local day
+# asks_per_day = 50            # chat questions a local day; 50 until set, 0 for no limit
 # ask_diff_chars = 100000      # diff characters put in a chat question's prompt
 # ask_conversation_entries = 50   # conversation entries read for a chat question
 # ask_comment_chars = 2000     # characters of one comment put in a chat question's prompt
@@ -3777,6 +3799,9 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # trace = true                 # the trace pass that runs first on every review
 # trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 # tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
+# effort = "medium"            # "low" "medium" "high" "xhigh" "max": every pass but the next two, chat answers, the clear check
+# trace_effort = "xhigh"       # the trace pass
+# tiebreak_effort = "xhigh"    # the tie-break pass
 
 [needs_you]                    # reviewSettings.ts
 # lenses_disagree = "tiebreak" # "tiebreak": a judge pass settles findings the lenses rated on both sides of the nit line; "hold": no pass (a split counts at its higher severity either way)
@@ -3832,7 +3857,7 @@ through the structure that table already fills:
 | `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
 | `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
 | `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
-| `[limits] asks_per_day` | questions asked a local day (the owner's time zone, `[schedule] time_zone`), every one stored that day in any state; `0` is no limit | no limit |
+| `[limits] asks_per_day` | questions asked a local day (the owner's time zone, `[schedule] time_zone`), every one stored that day in any state; `0` is no limit | 50 (`DEFAULT_ASKS_PER_DAY`) |
 | `[limits] ask_diff_chars` | diff characters put in the prompt; `0` is no limit | no limit |
 | `[limits] ask_conversation_entries` | conversation entries read; `0` is no limit | no limit |
 | `[limits] ask_comment_chars` | characters of one comment in the prompt; `0` is no limit | no limit |
@@ -4139,7 +4164,7 @@ only when there is one, so a write lock held by another process never stalls the
     ▼
  question cleaned (hidden characters, carriage returns, then secrets)
     ▼
- `asks_per_day` set and already used up today? ─ yes ─► refused, exit 1, no row
+ `asks_per_day` (50 until set) already used up today? ─ yes ─► refused, exit 1, no row
     ▼
  enqueueTurn(asked_from = 'command') ─ null ─► busy, exit 1, no row
     ▼
@@ -4186,8 +4211,8 @@ column, or a stored value that does not read as known notes, shows none. A usage
 | the service started on an older version than this command | `the background service is an older version (<its>; this command is <this>); run prowlet restart` | 1 |
 | the service started on another or newer version | `the background service is version <its> and this command is version <this>; run prowlet restart` | 1 |
 | the service recorded a version that is not a version | `the background service recorded a version PRowlet cannot read; run prowlet restart` | 1 |
-| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` |
-| `asks_per_day` questions were already asked today (exit 1; with `--json`, nothing on stdout) | `today's limit of 20 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (America/Los_Angeles)` | 1 |
+| a question is already `asked` or `running` for the pull request | `an ask is already running for this pull request; wait for it or see prowlet ask <owner/repo#N> --history` | 1 |
+| `asks_per_day` questions were already asked today (exit 1; with `--json`, nothing on stdout) | `today's limit of 50 questions is used up (asks_per_day under [limits] in config.toml); the count starts again at 2026-12-03 00:00 (America/Los_Angeles)` | 1 |
 | the question failed | the reason's sentence from the failures table above (a code this version does not know: `PRowlet could not answer; ask again.`); with `--json` the record is on stdout as well | 1 |
 | the question was cancelled in another place | `cancelled` | 1 |
 | the question's row is gone while the command waits | `the question is no longer in the state database` | 1 |
@@ -4227,9 +4252,10 @@ only records, for every exit code.
 **The read bound.** One question reads GitHub with GET requests only, at most 21: the pull request once, and at most five
 pages of 100 of each of the check runs, the conversation comments, the line comments and the reviews. A list that goes past
 five pages is read as far as that and the answer says it is partial. There is no setting for this bound and no spending cap
-by default. Five settings are optional, unset by default, and bound questions further when the owner sets them:
-`[limits] asks_per_day`, `[limits] ask_conversation_entries`, `[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`.
-`prowlet status` says so while none of them is set, and lists the ones that are in its `limits` row.
+by default; `[limits] asks_per_day` bounds the questions of a day (50 until set). Four settings are optional, unset by
+default, and bound questions further when the owner sets them: `[limits] ask_conversation_entries`,
+`[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`. `prowlet status` says so while
+none of the five has been changed, and lists the ones that have in its `limits` row.
 
 **Cost lines.** `prowlet status` has an `asks today` row and `prowlet usage` an `asks: N, $X` line (only when a question ran in
 the window; `--json` always carries `asks: { count, costUsd, unreported }`). They count every question that ran to an end,
@@ -4428,6 +4454,8 @@ reads (`localApi.ts`, `lists`):
                                                                            └─► groupPageDocument     /api/lists/needs-you/<group>
  getLatestRecordFindings(repo, number) ─► kept findings, worst first ───────────► top (a draft's row), preview (a group page)
  countNotificationsSince(since) + listNotificationsOfKindSince(kind, since, 200) ─► finishedDocument  /api/lists/<name>
+ needsYou items + each one's author ─────────────────────────────────────────────► peopleDocument     /api/lists/people
+ listSkippedRequests('bot_author', 14 days ago, 200) ─────────────────────────────────────────► botsDocument       /api/lists/bots
 ```
 
 - **One group mapping.** `groupOf` and `GROUP_ORDER` of `homeView.ts` decide a waiting item's group for Home, the sidebar's
@@ -5698,16 +5726,21 @@ nothing. Guards 8 and 9 run after the session check, so a request without a sess
 **The session.** A session is a signed cookie; the service keeps no list of them. On a good code the handler sets
 
 ```text
- prowlet_session=v1.<issuedAtMs>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
-                      mac = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + issuedAtMs))     (32 bytes, 43 characters)
+ prowlet_session=v1.<times>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+                    times = <issuedAtMs>                   at sign-in
+                            <issuedAtMs>.<signedInAtMs>    in a renewed cookie: when its window signed in
+                    mac   = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + times))     (32 bytes, 43 characters)
 
- a request is signed in when      the value has exactly that shape (version v1, 1 to 15 digits with no leading zero, a 43-character MAC)
-                              and the MAC equals the one the token gives for that time (constant time)
+ a request is signed in when      the value has exactly that shape (version v1, one or two times of 1 to 15 digits with no leading zero, a 43-character MAC)
+                              and the MAC equals the one the token gives for those times (constant time)
                               and issuedAtMs is at most 60 s ahead of the clock (clock skew)
                               and now - issuedAtMs < 12 hours (SESSION_TTL_MS)
  the answer to a signed-in request older than 10 minutes (SESSION_SLIDE_MS) carries a fresh cookie, so a window in use
  never expires and an idle one ends 12 hours after its last refresh; the browser stores it without any script (HttpOnly)
 ```
+
+Every renewal keeps the sign-in time, so it tells one window from another however often a cookie was renewed, and with
+nothing kept in memory. It never makes a session last longer or end sooner. Two tabs of one browser are one window.
 
 What survives and what ends a session:
 
@@ -5780,6 +5813,8 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/lists/needs-you` | `{ version: 1, generatedAt, truncated, total, drafts, yourCall, groups, repos, rows }`: every waiting item counted (`total`, `drafts`, `yourCall`, `groups` with `key`, `part` and `count`, `repos`), and at most 300 `rows` in group order, oldest first in a group, each `{ id, group, part, repo, number, title, why, counts, author, top, at, url }`; `top` is a draft's worst kept finding (`severity`, `title`, `file`, `line`) from its newest review record, else null; `author` is the pull request's newest job's author, else null. The waiting items are the ones `/api/inbox` lists (the same cached read), so `total` equals `counts.needsYou` |
 | `GET /api/lists/needs-you/<group>` | one group (`blockers`, `majors`, `minors`, `unrated`, `sensitive`, `too_big`, `disagreed`, `forks`, `other`; any other name is `404`): `{ version: 1, generatedAt, truncated, group, part, total, repos, rows }` with at most 50 rows, oldest first, each a row as above plus `preview: { findings, more }`: the newest review record's kept findings, worst first, at most 8, each `{ severity, title, file, line, lens }`, and how many were not listed |
 | `GET /api/lists/backlog` | the jobs in state `backlog`: `{ version: 1, generatedAt, total, truncated, rows }`; `total` is every one (equal to `home.kpis.queue.backlog`), at most 200 `rows`, oldest first, each `{ id, repo, number, title, author, why, at }`; `why` is one of two fixed phrases by how the job was found (`source` `search`: open at the first start; `notification`: found later, already open before it), `at` is when the job was created. No page under it (`404`) |
+| `GET /api/lists/people` | the waiting items grouped by author: `{ version: 1, generatedAt, truncated, total, authors }`, each of `authors` `{ author, count, rows }` with rows as in `needs-you`, oldest first; most waiting first, then the oldest first, the `null` author last. `rows` carry at most 500 items in all, the longest waiting first, so the reply stays under its size limit, while `count` and `total` are true counts; a review record is read only for a carried draft. No page under it (`404`) |
+| `GET /api/lists/bots` | the checks skipped as `bot_author` whose review was asked of you (`pr_checks` rows with a search time or a review request), last read in the past 14 days: `{ version: 1, generatedAt, days, total, truncated, rows }`, at most 200 `rows`, newest read first, each `{ repo, number, why, at }`. No page under it (`404`) |
 | `GET /api/lists/changes`, `/api/lists/approved`, `/api/lists/no-findings`, `/api/lists/failed` | the notifications of that kind written in the last 24 hours (dry runs, reminders and notices about PRowlet left out): `{ version: 1, generatedAt, name, total, outcomes, truncated, rows }`; `total` is the true count, equal to `home.outcomes24h` of `/api/inbox`; `outcomes` has the four counts for the tabs; at most 200 `rows`, newest first, each `{ id, kind, repo, number, title, why, counts, author, at, url }`; `approved` also carries `held: { count, cut, reasons }`: how many of the newest 200 Comment reviews say "Not approved because ..." and their distinct sentences; `changes` and `approved` rows also carry `since: { word, asOf } | null` and `approved` carries `tiles: { standing, merged, withdrawn }` (see "The list screens") |
 | `GET /api/pulse` | `{ mark, generatedAt, health }`: the store's `changeMark()` and the health block (`healthDocument`), behind the same session guards as every read. It is what the window asks every 2 seconds; the window reads its heavy documents again only when `mark` differs from the one it last saw (or 10 seconds passed). The answer is reused for 5 seconds (`PULSE_CACHE_MS`) while the mark is unchanged: the health block moves with the clock only when a limit ends or a day turns |
 | `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, lastFailure, reviewingSince, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, zone, today }`, instants as ISO text |
@@ -5813,7 +5848,7 @@ the window and the terminal always say the same thing:
 
 ### Asking from the window
 
-The window has no screen for this yet; these three routes are what one is built on. A question is stored by the same
+The window's Ask tab (`src/window/README.md`) is built on these three routes. A question is stored by the same
 function `prowlet ask` uses (`enqueueAsk`, `askEnqueue.ts`) and answered by the same worker (see "Asking about a pull
 request").
 
@@ -5842,17 +5877,12 @@ request").
 - **4,000 characters** are counted as code points. In UTF-8 they are at most 16,000 bytes, which is why this one route
   reads 16 KiB. A client that writes characters as `\uXXXX` escapes can pass 16 KiB sooner and gets `413`.
 - **One at a time.** A pull request has at most one question `asked` or `running`, from any door. A window has at most one
-  too: a window is its session cookie, followed through each renewal, and two tabs of one browser are one window. That
-  second rule is kept in memory (`askWindows.ts`), so a restart of the service forgets it. The worker answers one
+  too: a window is known by its sign-in time, which its session cookie carries through each renewal, and two tabs of one
+  browser are one window. That second rule is kept in memory, one entry for each window with a question, removed at the
+  next question from any window once its own has ended; a restart of the service forgets it. The worker answers one
   question at a time; the others wait in the order asked.
-- **What is kept, and for how long.** Only a window with a question that has not ended has an entry: its cookie value,
-  and each value it is renewed to. Ended questions and expired cookies are removed at the next question or renewal from
-  any window. While a question is held, a renewal gives the value made for that window under a minute ago, if there is
-  one, so a question gains at most one cookie a minute however often an old cookie is sent again. A window with no
-  question has no entry and gets a new value at each renewal. The rules that end a session are
-  unchanged; a value given again was issued under a minute earlier, so it expires that much sooner than a new one would.
-- **The daily limit.** With `[limits] asks_per_day` set, a question is refused (`429`) once that many were stored since
-  the local day began, whatever became of them. Questions leave the database only with a pull request closed for
+- **The daily limit.** A question is refused (`429`) once `[limits] asks_per_day` of them (50 until set, 0 for no limit)
+  were stored since the local day began, whatever became of them. Questions leave the database only with a pull request closed for
   `[rereview] keep_review_days` (at least a day) or with `prowlet reset`, which starts the count again.
 - **It does not queue behind the other actions,** and it never waits for the answer.
 - **Not checked here:** the usage limit (the worker fails the question as `usage_limit` with the reset time and starts no
@@ -6061,7 +6091,7 @@ address; `app.js` only calls them.
 `nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
 nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
-and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. Ask shows `ASK_SOON`.
+and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. The Ask tab is `ask.js`.
 
 *The card of a review that ran and left the pull request to its owner* (`stopCard.ts`, `authorText.ts`, `pullStory.ts`). When the
 needs-you notice of the newest review's own commit exists, `story.stop` is `{ stopped, author, approval, todo, again, copy }`, which the
@@ -6444,6 +6474,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
 | `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass; a split that stays split is counted at the higher of the two severities it was given (a nit against a minor is a minor) and never stops the review or comes to you, in either value. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
 | `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
+| `[review] effort`, `trace_effort`, `tiebreak_effort` | `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
 `review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
@@ -7210,29 +7241,38 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   Recent row says how long ago in words ("12 minutes ago").
 - *Attention:* `attention` is `problem`, `needs` (something waits, even while paused) or `none`. The applet announces to
   VoiceOver only when it changes into `needs` or `problem`.
-- *Status line* (the first row, which opens the window), the first that applies: "PRowlet isn't running", "Paused ·
-  Claude is off for this account", "Paused · reviews keep failing", "GitHub sign-in expired" (token or account
-  unavailable, or a refused token), "GitHub is another account", "Paused by you", "Paused · usage limit keeps coming
-  back", "Paused · Claude usage limit", "GitHub unreachable · retrying" (network or server error), "GitHub is
-  rate-limiting · retrying" (a rate limit, or the request reserve holding), then, with the window on, "Daily limit
-  reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is known),
-  "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of 10 reviews today".
-  With the window off it reads "Window is off · 7 of 10 reviews today". The sign-in and account lines are problems
-  (problem icon, a row "Open PRowlet to sign in" or "Open PRowlet to see why"); the two GitHub "retrying" lines are
-  notices: they change only this line, never the icon or the spoken name, because they clear by themselves.
-- *Rows:* the status line, "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then
-  "See all N in PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause
-  reviewing" or "Resume reviewing", and "Quit (reviews keep running)". With nothing waiting it says "Nothing needs you",
-  and on a first run also "Reviews start with new pull requests". A reason is PRowlet's own sentence shortened to its
-  phrase (`SHORT_REASONS`; a sentence it does not know loses only its "so it needs your own review" tail). A row with a
-  private draft keeps its reason and adds " · draft ready" ("acme/web #58 · Sensitive files · draft ready · 2 h"; the
-  three reasons that can carry a draft have shorter words for it: "Sensitive files", "Partial review", "Serious
-  concern"); with no reason it shows the finding count ("1 finding · draft ready"). A row is at most 50 characters
-  (`ROW_HARD_MAX`) and aims for 44 (`ROW_TARGET`): the reason is cut first, down to 25 characters, then it may run to 50, and
-  past that it is left out. When the pull request's own name is still too long for the room left, the repository part is
-  shortened (`fitPull`): the owner stays when there is room for it and a few characters of the repository's end after it,
-  else only the repository's end; the `#<number>`, the draft marker and the wait always show. The status line is cut to 50 too. Pull request titles are the
-  author's text and are not shown in a row.
+- *Status line* (the first row, which opens the window while the window is on and the service runs), the first that
+  applies: "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
+  sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
+  ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
+  usage limit · resumes in 3 h", "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
+  retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "Daily
+  limit reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is
+  known; spoken with the repository's whole name), "No repositories set up" (`watch.allow` is `list` and no repository
+  is named), "Window is off · 7 of
+  10 reviews today", "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of
+  10 reviews today". The sign-in and account lines are problems (problem icon, a row "Open PRowlet to see why"); the
+  "retrying" lines are notices: they change only this line, never the icon or the spoken name, because they clear by
+  themselves. The ages of a pause and the time to a usage limit's end are counted from the inbox document's time.
+- *Under the status line:* "Resume reviewing" while paused. Then, when no row can help, what to run: "Run prowlet
+  service install in Terminal" while the service is stopped, "Run prowlet doctor in Terminal" for a problem with the
+  window off (and in the fixed "Can't reach PRowlet" menu), and "Set them up: run prowlet init" with no repository.
+- *Rows:* "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then "See all N in
+  PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause reviewing" (when not
+  paused) and "Quit (reviews keep running)". The window is served by the service, so with the window off or the service
+  stopped no row opens it, and the items past five are one row that names `prowlet inbox`. With nothing waiting it says
+  "Nothing needs you", and on a first run also "Reviews start with new pull requests".
+- *Reasons:* each of PRowlet's sentences has a phrase of at most 25 characters (`REASON_MAX`), found by how the sentence
+  begins, so what is added after it does not matter (`SHORT_REASONS` for the policy's reasons; `knownReason` for all).
+  `tests/core/menubar-reasons.test.ts` reads the sentences from the source and fails when one has no phrase. A sentence
+  with none is shown whole if it is that short, else as "Needs your own review". A notice about PRowlet itself is its
+  phrase and the wait. Only a `draft_ready` item adds " · draft ready", with its finding count as the reason ("1
+  finding · draft ready"). An item held for a reason is stored as needs-you, and the menu's data does not say whether it
+  left a private draft, so its row gives the reason alone.
+- *Length:* a row is at most 50 characters (`ROW_HARD_MAX`), and the reason, the `#<number>` and the wait are always
+  whole. A long row gives up the repository's owner first, then the draft marker (" · draft", then nothing; the spoken
+  text keeps "draft ready"), then the start of the repository's name (`fitPull`). Spoken text is never cut. Pull request
+  titles are the author's text and are not shown in a row.
 - *Clicks:* an action is `open`, `link`, `pause`, `resume` or `quit`. A `link` exists only for an address that is exactly
   `https://github.com/<owner>/<repo>/pull/<n>` (`isPullPageUrl`); for anything else the row opens the window instead and
   the address appears nowhere in the model.
@@ -7241,9 +7281,7 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
 
 *Not built yet* (wording that PRowlet's data cannot support, or that waits for another surface): "Claude
 sign-in expired" (a failed review does not tell a sign-in from another cause); a Recent row "Withdrew approval" (the inbox
-keeps approved, commented, no findings and failed only); phrases for the job-level reasons (too big for one
-review, REVIEW.md hidden text, files that cannot be checked out, a review that opened a path outside its checkout), which
-today show their own sentence cut to 36 characters; "Read the diff only, not the repo" (nothing produces it); "Review
+keeps approved, commented, no findings and failed only); "Read the diff only, not the repo" (nothing produces it); "Review
 text was redacted" (not a needs-you reason in the code); greyed last-known rows while the poll fails (the owl says "Can't
 reach PRowlet" instead); times recomputed at every open (rows show the age as of the last poll, at most 30 seconds old);
 dates ("Dec 4") for waits of two weeks or more (they read "2 wk"); and the Windows and Linux wording ("Exit owl", "tray").
@@ -7259,7 +7297,9 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
         finished in time, status 0 ─► parse ─► icon, count, spoken name ─► store the model ─► announce if attention moved
         failed, or still running after 10 s (ended) ─► the fixed fallback model, the same way
  menu about to open ─► menuNeedsUpdate: empties the menu and fills it from the stored model (or the fallback)
- a click ─► start `prowlet open | pause | resume | menubar link <url>` (output to nowhere); when it ends, ask again
+ a click ─► start `prowlet open | pause | resume | menubar link <url>` (output to nowhere, error stream read)
+        ended with a non-zero code ─► `osascript` shows the line that starts "prowlet: " in an alert
+        ended, either way ─► ask again;  still running after 60 s (`CLICK_SECONDS`) ─► ended, no alert
 ```
 
 - *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
@@ -7267,9 +7307,19 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
   drops VoiceOver's place in an open menu.
 - *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
   loop (a nested handler gets its own copy of the variables). A `prowlet` command that has not finished in 10 seconds
-  (`COMMAND_SECONDS`) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
+  (`COMMAND_SECONDS`, for the poll) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
   next one. So a hung `prowlet` delays only the next refresh: it cannot freeze the menu or the interface, and the open
   menu keeps the last stored rows.
+- *A failed click.* The message is the first line of the error stream that starts "prowlet: ", with a home folder
+  written as `~` and cut to 240 characters. A command ended by a signal the applet did not send says the same as a
+  crash. A failure without such a line (a crash) says "That
+  did not work. Run prowlet doctor in Terminal.", and a command that cannot be started says "PRowlet could not be
+  started. Run prowlet menubar install in Terminal." The alert is a separate `osascript` given the message as an
+  argument, never as script text, so the applet's timer and poll go on while it shows; a later failure is dropped while
+  one is up, and it gives up after 60 seconds (one still running 10 seconds later is ended at the next failure). Quit ends whatever command or alert is still running.
+- *Updates.* The menu's words come from the installed `prowlet`, so an owl built by an earlier version shows them at
+  its next poll. The applet itself is rebuilt only by `prowlet menubar install` (or `prowlet init`); `service install`
+  and `restart` leave it, and `menubar status` and `doctor` report a source that differs.
 - *The pipe is drained.* The model's output is read to its end in the background while the command runs
   (`readToEndOfFileInBackgroundAndNotify`), so a large output cannot fill the pipe and block `prowlet`. The only bound is
   the 10 seconds above.
@@ -7344,8 +7394,8 @@ that file aside, not to run `install` (which would refuse it).
 | `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
 | `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
 | The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
-| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
-| A click's command fails (for example `prowlet open` while no service runs) | nothing visible changes; run the same command in a terminal for its sentence |
+| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet", "Run prowlet doctor in Terminal" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
+| A click's command fails (for example `prowlet open` while no service runs) | an alert with the command's sentence (see "A failed click" above) |
 | The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
 
 **Alerts:** none; the owl is not a service. A stale one shows in `prowlet doctor`.

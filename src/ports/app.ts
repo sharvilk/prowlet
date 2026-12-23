@@ -277,7 +277,7 @@ export function nodeApp(deps: {
       emptyFolder: () => makeCheckFolder(),
     }),
 
-    clearCheck: (maxBudgetUsd, model) => async (signal) => {
+    clearCheck: (maxBudgetUsd, model, effort) => async (signal) => {
       const folder = await makeCheckFolder()
       if (folder === null) return { kind: 'failed' }
       try {
@@ -294,6 +294,7 @@ export function nodeApp(deps: {
           signal,
           maxBudgetUsd,
           model,
+          effort,
         )
       } finally {
         await folder.remove()

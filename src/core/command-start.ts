@@ -154,10 +154,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       review: inputs.review,
       retries: inputs.retries,
       rng,
-      // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.
+      // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, the review model and effort.
       clearCheck: app.clearCheck(
         reviewOptionsFor(inputs.schedule).reviewerBudgetUsd,
         inputs.schedule.reviewModel ?? null,
+        inputs.review.effort,
       ),
       stop,
       onCondition: (condition) => raiseCondition(state, condition, dry),
@@ -326,6 +327,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           holdSettings: holdSettingsOf(config, turn.repo),
           clock,
           model: config.schedule.askModel ?? config.schedule.reviewModel ?? null,
+          effort: config.review.effort,
           budgetUsd: config.schedule.askBudgetUsd,
           timeoutMs: config.timeouts.askMs,
           timeZone: config.schedule.timeZone,

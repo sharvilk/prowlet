@@ -33,7 +33,6 @@ import {
   charCount,
   checkAnswers,
   closeTab,
-  comesNextView,
   FULL_READ_MS,
   fetchJson,
   findingsToCopy,
@@ -98,9 +97,11 @@ import {
   clickedRowId,
   finishedView,
   backlogView,
+  botsView,
   groupPageView,
   keyAction,
   needsYouView,
+  peopleView,
   newListsUi,
   selectedRow,
   selectionWords,
@@ -142,14 +143,15 @@ const VIEWS = {
   settings: (doc) => settingsView(doc),
   memory: (doc, now, route) =>
     route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now, { noteDraft }),
-  next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab, askStates.get(askKey(doc.repo, doc.number))),
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
   backlog: (doc, now) => backlogView(doc, now, listsUi),
+  people: (doc, now) => peopleView(doc, now, listsUi),
+  bots: (doc, now) => botsView(doc, now),
 }
-const LIST_SCREENS = ['needs', 'group', 'finished', 'backlog']
+const LIST_SCREENS = ['needs', 'group', 'finished', 'backlog', 'people', 'bots']
 
 const screen = document.getElementById('screen')
 const live = document.getElementById('live')
@@ -307,7 +309,8 @@ function show(nodes, { moveFocus }) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined) {
     const again = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
-    again?.focus()
+    // a button that redraws itself away (Show all) hands focus to the heading, not to the page's body
+    ;(again ?? document.getElementById('title'))?.focus()
     placeField(again, place)
   }
 }
