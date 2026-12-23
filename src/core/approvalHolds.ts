@@ -727,6 +727,11 @@ export async function reDecideHold(
     defer()
     return 'done'
   }
+  // a later review of this commit matched the safety scan and said so: the commit is never approved
+  if (reviewed.scanHeld) {
+    settle(env, hold, SETTLED_LINES.hit)
+    return 'done'
+  }
   if (reviewed.byHandSince) {
     settle(env, hold, SETTLED_LINES.newer)
     notice(env, hold, pull.title, NEWER_REVIEW_SENTENCE)

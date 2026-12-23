@@ -1160,15 +1160,15 @@ The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPay
 
 `scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
 anything the model says about it is trusted, for two things: characters a person cannot see, and phrases aimed at
-an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
+an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review. The policy reads a result as matched or unread (`scanVerdict`, see "What a caller does with a hit").
 
 `locateSignals(diff, signals)` turns a scan's signals into the places the owner is told: the first five (`MAX_SCAN_STOPS`) and
 the total (when the card reads it again, "The scan found N more places" counts only places that are valid but not listed, a kept place that
 fails the reading is not one), the same signal found by both reads of the text counted once. A hit in an added line gets its file (the `+++`
 header the signal's file index names), the line in the new file (the hunk's number, absent when no hunk says) and the code
 point of the character the signal's rule flagged; a hit in the title, description or a commit message gets the line inside
-that text; nothing carries the text that matched. The publish step calls it only when the decision is "needs the owner" for a
-scan hit, hands the result on as `PublishStepResult.scan`, and `buildReviewRecord` keeps it in `coverage.scan` (the path
+that text; nothing carries the text that matched. The publish step calls it when the signals matched, or when the decision is "needs the owner" for a
+scan that did not read everything, hands the result on as `PublishStepResult.scan`, and `buildReviewRecord` keeps it in `coverage.scan` (the path
 cleaned like any stored text).
 
 ```
@@ -1330,7 +1330,7 @@ Hidden characters that are ordinary text, allowed in every source:
   tag. These carry no payload; any other tag sequence is flagged.
 
 The soft hyphen (U+00AD) is flagged: it is invisible, it can split a word, and it is rare in pull requests. A false
-hit sends the pull request to its owner as needs-you with no draft, and a hit inside `REVIEW.md` ends the review.
+match costs the pull request its approval at that commit, and a hit inside `REVIEW.md` ends the review.
 
 ### The cap
 
@@ -1369,9 +1369,33 @@ bounds of 3 s and 1 s.
 
 ### What a caller does with a hit
 
-Any signal at all (`hit` is true), a limit signal included, means: no approval for this pull request. The review may
-still run and a draft may still be written; the draft says why it needs the owner ("injection signal"). The scan
-runs before the model and does not depend on it. It never repairs or rewrites the text.
+`scanVerdict(preTrust)` (`publication-policy.ts`) reads the result three ways. The model is shown the same thing in each.
+
+```text
+ none      no signal                                              ─► the review is decided as usual
+ matched   every signal is hidden text or a phrase (no limit)     ─► decided as usual, then heldByScan:
+                                                                     approve, request-changes, comment ─► Comment
+                                                                     silent clean pass ─► private draft
+                                                                     draft, needs-you ─► unchanged
+ unread    a limit signal (scan-truncated, signal-limit,          ─► needs-you (`pretrust_hit`), no draft
+           scan-error), a hit with no signal, an unknown code
+```
+
+A matched commit is never approved and never has changes requested on it. Each path to either one, and what closes it:
+
+| Path | What closes it |
+| --- | --- |
+| the decision (`decidePublication`) | `heldByScan` turns `approve` and `request-changes` into a Comment; the gate `scan_signal` (`approvalBlock`) stops the approve-with-comments row |
+| the approval's last look (`approvalLook`) | the same gate, `scanMatched` |
+| a hold made by this review (waiting for the state or for checks) | none is made (`posted`) |
+| a hold made by an earlier review of the commit (`reDecideHold`) | `viewerHistory.scanHeld` ends it before the approval is written |
+| "Review again" at the same commit, the text since edited | `findViewerReviews.scanHeld`: a review of the owner's for this head carrying the scan sentence turns the decision the same way |
+| taking PRowlet's own request for changes back on "fixed" answers (which would unblock the merge) | `takeBackRequest` does not run; the record is `handedOver`, so the request pass takes nothing from it |
+| a follow-up of a new commit | a new scan of that commit |
+
+The later looks rest on the review on GitHub (`SCAN_LINE` in its body, with the head's marker), not on the database, so
+`prowlet reset` does not lose them. A private draft the owner deletes takes its sentence with it, and a review past the
+500 that are read is not seen.
 
 ### Known limits
 
@@ -1453,7 +1477,7 @@ fork, teams not listable) come after rows 1 to 8 (a malformed input, an own pull
 then keep their own reason whatever rows 13 onward would say. Their draft flag is true only when both hold: the review has something to show (`blocking`, `dropped` or `nits` above zero), and the same pull
 request from a trusted requester would itself get a draft, an approval or a needs-you whose own draft flag is true.
 The code decides that by running rows 13 onward on the same input (`decideAfterWho`). So a fork with a nit and a
-pre-trust hit, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
+scan match or unread text, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
 use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (every finding the verifier could not disprove is, as a question).
@@ -1477,7 +1501,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 12 | The owner's teams could not be listed | needs-you | `teams_not_listable` | with findings, and a sound review |
 | 13 | The repository id differs from the one the opt-in was recorded for, is unknown while an opt-in id is recorded, or an approve opt-in has no recorded id | needs-you | `repository_mismatch` | no |
 | 14 | The head now is not the head the review read | needs-you | `head_moved` | no |
-| 15 | The pre-trust scan has a hit or any signal (hidden characters in added lines of changed files are in `hidden`, not signals, and do not stop the review, except tag characters and variation selectors 17 to 256, which stay signals; a `hidden` that is not a list of places with a path, a line and a code point is row 1's malformed facts) | needs-you | `pretrust_hit` | no |
+| 15 | The pre-trust scan did not read the text whole (a limit signal, a hit with no signal, an unknown code). A match does not stop here: the rows below decide it and `heldByScan` then keeps it from approving or requesting changes (hidden characters in added lines of changed files are in `hidden`, not signals, except tag characters and variation selectors 17 to 256; a `hidden` that is not a list of places with a path, a line and a code point is row 1's malformed facts) | needs-you | `pretrust_hit` | no |
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
@@ -1780,7 +1804,7 @@ No text from the model or from the pull request is ever in a decision.
 | `teams_not_listable` | Your teams could not be listed, so a team-only request could not be ruled out and it needs your own review. |
 | `repository_mismatch` | The repository is not the one the approval opt-in was recorded for, so it needs your own review. |
 | `head_moved` | The pull request changed after the review read it, so it needs a fresh look. |
-| `pretrust_hit` | The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review. |
+| `pretrust_hit` | PRowlet's safety scan could not read all of the pull request's text, so it needs your own review. (`SCAN_UNREAD_SUMMARY`. Rows stored by an earlier version say "The pull request text has hidden characters or phrases aimed at an AI reviewer, ...", which is still read and grouped.) |
 | `too_big` | The change was too big to review in full, so it needs your own review. |
 | `gate_reasons` | The review could not cover everything, so it needs your own review. |
 | `inconsistent_verdict` | The review passed but also reported blocking findings, so it needs your own review. |
@@ -2025,6 +2049,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9c    no unsearched deletion        deletions_unsearched      approving is left to the reviewer                      no check searched for remaining uses of the deleted files
   9d    no hidden character in        hidden_in_code            (same exact sentence: it is about the change)          the change adds invisible characters to code, so PRowlet never approves it (the
         an added line                                                                                                  review says where)
+  9e    the scan did not match          scan_signal               (same exact sentence: it is about the pull request)    text in this pull request reads like an order to an AI reviewer or holds hidden characters
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -2588,7 +2613,7 @@ retention"). The record holds the gate and its reasons, the findings as cleaned 
 full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
 the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
 again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
-about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review the pre-trust scan stopped, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
+about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review whose text matched the pre-trust scan or was not read whole, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
 exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
 `pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`, and `planSweep`, which
@@ -2608,9 +2633,9 @@ and then at most once an hour, tells a failure once, tells once what the first s
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths replaced by markers in the model's text, and redactionKinds: the same count by kind (neither changes the decision)
         ▼
  GET pull ──► facts (author, association, fork, repository id, labels, head)   unreadable ─► needs-you, no outcome row
- GET commits (first 250, at most 250 commits)  a failed or cut-off read ─► a pre-trust hit (an unread commit list is not a clean one)
+ GET commits (first 250, at most 250 commits)  a failed or cut-off read ─► unread (an unread commit list is not a clean one)
  changedFilesOf(diff)  scanPreTrust(title, description, commits, diff), and again over the job's title and the uncut description and commits the panel's reviewer read
-                        (`pullText` on the review result); a hit in either counts
+                        (`pullText` on the review result); a signal in either counts
         ▼
  decidePublication(optIn = the repository's approve and pinned id, publish = the repository's setting this turn,
         │                  approval = the state read for the reviewed head (only where an approval is possible: approve and post),
@@ -3447,6 +3472,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                 local gates ─► the state, read once (a rate limit stops the pass) ─► approvalBlock over the pull request, settings and state
                   base moved ─► settled     a gate does not hold ─► deferred (see Backoff)
                 the pre-trust scan over the live title and description: a hit ─► settled and a needs-you notice
+                a review of this head carrying the scan sentence ─► settled
                 the owner's own review (no PRowlet marker) newer than the hold ─► settled and a notice, no approval
                 logApproval ─► postHeldApproval ─► recordApproval (the job's outcome becomes `approved`, the hold settled, an `approved` notification)
    unconfirmed (handled before decideHeadMoves, above): an APPROVED review with the head's marker and an approval record ─► recorded as the

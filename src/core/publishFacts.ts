@@ -14,7 +14,7 @@ import { linkAfter, rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
-import { isOwnApprovalBody } from './approvalGates.js'
+import { isOwnApprovalBody, isScanHeldBody } from './approvalGates.js'
 import { asciiLower, readMarker, readMarkerFull } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -309,6 +309,8 @@ export type ViewerReviews = {
    * hand); null when none. The only review PRowlet may claim as its approval.
    */
   approvedForHead: number | null
+  /** A review of the viewer for this head, posted or pending, says the safety scan matched: the head is never approved. */
+  scanHeld: boolean
 }
 
 /**
@@ -329,7 +331,13 @@ export async function findViewerReviews(
   again: number | null = null,
 ): Promise<ViewerReviews> {
   const entries = await readReviews(http, repo, number)
-  const none = { submitted: false, postedForHead: null, postedState: null, approvedForHead: null }
+  const none = {
+    submitted: false,
+    postedForHead: null,
+    postedState: null,
+    approvedForHead: null,
+    scanHeld: false,
+  }
   if (entries === null) return { pending: { kind: 'unreadable' }, ...none }
   let seen: 'earlier' | 'foreign' | 'none' = 'none'
   let own: number | null = null
@@ -337,10 +345,12 @@ export async function findViewerReviews(
   let postedForHead: number | null = null
   let postedState: string | null = null
   let approvedForHead: number | null = null
+  let scanHeld = false
   for (const entry of entries) {
     if (!isViewer(entry, viewer)) continue
     const read = entry.body === null ? null : readMarkerFull(entry.body, entry.login, viewer)
     const marked = read?.head ?? null
+    if (marked === head && isScanHeldBody(entry.body ?? '')) scanHeld = true
     if (entry.state !== 'PENDING') {
       submitted = true
       if (marked === head && (again === null || read?.again === again) && entry.id !== null) {
@@ -361,7 +371,7 @@ export async function findViewerReviews(
     else if (marked === null && seen !== 'earlier') seen = 'foreign'
   }
   const pending: PendingFound = own !== null ? { kind: 'own', id: own } : { kind: seen }
-  return { pending, submitted, postedForHead, postedState, approvedForHead }
+  return { pending, submitted, postedForHead, postedState, approvedForHead, scanHeld }
 }
 
 /** Every review in the shape the head-move rules read: id, author, state and body. Null when a page could not be read. */
@@ -419,6 +429,8 @@ export type ViewerHistory =
       latestIsProwletComment: boolean
       /** The latest submitted review is one of PRowlet's own (its marker, any head): a Comment, an approval, a request for changes or a dismissed one. */
       latestIsProwletReview: boolean
+      /** A review of the viewer for this head says the safety scan matched. */
+      scanHeld: boolean
     }
 
 export async function viewerHistory(
@@ -432,10 +444,13 @@ export async function viewerHistory(
   const entries = await readReviews(http, repo, number)
   if (entries === null) return { kind: 'unreadable' }
   let byHandSince = false
+  let scanHeld = false
   let latest: { at: number; prowletComment: boolean; prowlet: boolean } | null = null
   for (const entry of entries) {
-    if (!isViewer(entry, viewer) || entry.state === 'PENDING') continue
+    if (!isViewer(entry, viewer)) continue
     const marked = entry.body === null ? null : readMarker(entry.body, entry.login, viewer)
+    if (marked === head && isScanHeldBody(entry.body ?? '')) scanHeld = true
+    if (entry.state === 'PENDING') continue
     // a review whose time cannot be read counts as newer: the approval does not go over it
     if (marked === null && (entry.submittedAt === null || entry.submittedAt > sinceMs)) {
       byHandSince = true
@@ -454,6 +469,7 @@ export async function viewerHistory(
     byHandSince,
     latestIsProwletComment: latest?.prowletComment ?? false,
     latestIsProwletReview: latest?.prowlet ?? false,
+    scanHeld,
   }
 }
 

@@ -3,6 +3,7 @@
 // the pull request's state alone, or by another reviewer's request, once every gate holds over facts read fresh. A real in-memory state
 // database, a scripted GitHub and a recording writer; the switch in code is the real constant, on; a test overrides it off.
 
+import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -592,6 +593,27 @@ describe('re-deciding a review held back by the state alone', () => {
     r.gh.clear()
     await headMovePass(r.deps)
     assert.equal(r.w.approved().length, 1, 'not approved again')
+  })
+
+  it('never approves a commit a later review said the safety scan matched, posted or still a draft', async () => {
+    for (const state of ['COMMENTED', 'PENDING']) {
+      const r = rig()
+      hold()
+      r.mutable.state = clearState(OLD)
+      const said = `No blocking findings.\n\n${SCAN_LINE}\n\n${markerFor(OLD)}`
+      r.reviews.set(2, [
+        { id: 3131, state: 'COMMENTED', user: { login: OWNER }, body: `ok\n\n${markerFor(OLD)}` },
+        { id: 3132, state, user: { login: OWNER }, body: said },
+      ])
+      const done = await headMovePass(r.deps)
+      assert.deepEqual([done.approved, r.w.approved().length], [0, 0], state)
+      // beside a pending draft the hold only waits; beside the posted review it ends
+      const left = store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length
+      assert.equal(left, state === 'PENDING' ? 1 : 0, state)
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+    }
   })
 
   it('a review asked for again settles the hold: once the state clears the pass approves nothing on the earlier review', async () => {

@@ -7,7 +7,11 @@
 //   notification counts ─► tab counts (last 24 hours) and "Done today" (the owner's calendar day)
 
 import { engineReason, failureSentence } from './history.js'
-import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
+import {
+  NEEDS_YOU_SUMMARIES,
+  SCAN_UNREAD_SUMMARY,
+  isUnlistedExtensionSentence,
+} from './publication-policy.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { NeedsYouReason } from './publication-types.js'
 import type { ReviewNow } from './views.js'
@@ -136,6 +140,7 @@ const SENTENCE_GROUP: ReadonlyMap<string, HomeGroupKey> = new Map([
   ...(Object.entries(REASON_GROUP) as [NeedsYouReason, HomeGroupKey][]).map(
     ([reason, group]): [string, HomeGroupKey] => [NEEDS_YOU_SUMMARIES[reason], group],
   ),
+  [SCAN_UNREAD_SUMMARY, REASON_GROUP.pretrust_hit],
   ...ENGINE_GROUP.map(([kind, group]): [string, HomeGroupKey] => [
     failureSentence(engineReason(kind)),
     group,

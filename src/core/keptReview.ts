@@ -206,6 +206,8 @@ export type BuildRecordInput = {
     outcome?: NewOutcome
     draftText?: string
     scan?: ScanStops
+    /** The pre-trust scan matched this commit's text. */
+    scanHeld?: true
     notification?: Pick<NewNotification, 'kind'>
     /** The review written was a request for changes. */
     requested?: true
@@ -230,7 +232,13 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel, input.foldDuplicates, step.scan, handedToOwner(step)),
+    // a review whose text matched the safety scan is no evidence either: the text may have steered what it says
+    coverage: coverageOf(
+      panel,
+      input.foldDuplicates,
+      step.scan,
+      handedToOwner(step) || step.scanHeld === true,
+    ),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),
     reviewId: step.outcome?.reviewId ?? null,

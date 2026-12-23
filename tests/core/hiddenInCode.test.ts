@@ -435,7 +435,7 @@ describe('the decision for a pull request with hidden characters in added lines'
     })
   })
 
-  it('a hit anywhere still hands the pull request to its owner with nothing posted', () => {
+  it('a match anywhere else is decided as a scan match, never an approval', () => {
     const d = decide(
       policy({
         preTrust: {
@@ -445,8 +445,10 @@ describe('the decision for a pull request with hidden characters in added lines'
         },
       }),
     )
-    assert.equal(d.kind, 'needs-you')
-    assert.equal(d.reason, 'pretrust_hit')
+    assert.notEqual(d.kind, 'approve')
+    assert.ok(
+      d.reason === 'scan_signal' || (d.kind === 'comment' && d.notApproved === 'scan_signal'),
+    )
   })
 
   it('a hidden field of the wrong shape is a malformed fact, never a pass', () => {
@@ -480,6 +482,7 @@ describe('the decision for a pull request with hidden characters in added lines'
       sensitiveKind: null,
       deletionsUnsearched: false,
       hiddenInCode: true,
+      scanMatched: false,
       closed: false,
       reviewedBaseRef: 'main',
       reviewedHead: HEAD,

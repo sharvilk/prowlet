@@ -158,6 +158,8 @@ const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['An earlier PRowlet draft', 'Earlier draft is pending'],
   ["PRowlet could not check the pull request's pending", "Couldn't check drafts"],
   ["PRowlet could not read the pull request's full commit", "Couldn't read all commits"],
+  ["PRowlet's safety scan could not read all", 'Text not scanned in full'],
+  ['The safety scan matched text in this pull request', 'Scan match: not approved'],
   ['PRowlet could not find the pending review', 'Pending review not found'],
   ['The approval may have been posted', CHECK_APPROVAL],
   ['PRowlet recorded an approval', CHECK_APPROVAL],

@@ -16,6 +16,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   taken off the requested reviewers while it reads, no longer leaves it as a private draft. Once you or your team are
   taken off by hand, new commits bring no follow-up until you are asked again; a request used up by a review does not
   count as that.
+- A match of the safety scan no longer keeps the finished review from its author. It is posted as a Comment (a private
+  draft where the repository does not post), says that PRowlet does not approve the commit and where to look, and is
+  never an approval or a request for changes, then or later at the same commit. A fork, an author who is not a member,
+  and text the scan could not read whole still go to you.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

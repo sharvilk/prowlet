@@ -72,6 +72,7 @@ export const NOT_APPROVED_WHY = [
   'sensitive_files',
   'deletions_unsearched',
   'hidden_in_code',
+  'scan_signal',
   'closed',
   'base_moved',
   'head_moved',
@@ -90,6 +91,18 @@ export const NOT_APPROVED_WHY = [
 ] as const
 
 export type NotApprovedWhy = (typeof NOT_APPROVED_WHY)[number]
+
+/** What the safety scan matching means, in words that accuse nobody: most matches are ordinary words. */
+export const SCAN_REASON =
+  'text in this pull request reads like an order to an AI reviewer or holds hidden characters'
+
+/**
+ * The opening of the sentence a review carries when the scan matched. It is also how a later look at the same commit
+ * knows that it did (`isScanHeldBody`), so it never turns into an approval there.
+ */
+export const SCAN_LINE = `PRowlet does not approve this commit: ${SCAN_REASON}.`
+
+export const isScanHeldBody = (body: string): boolean => body.includes(SCAN_LINE)
 
 /** The short Comment's reason for each; `state` is worded from the state notes (see `stateReason`). */
 export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = {
@@ -112,6 +125,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     'the pull request now targets another base branch than the one it was reviewed against',
   head_moved: 'the pull request changed after it was reviewed',
   unreadable: "the pull request's state could not be read",
+  scan_signal: SCAN_REASON,
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
   request_standing: "PRowlet's own request for changes on this pull request still stands",
@@ -169,6 +183,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
   hidden_in_code: 'author',
+  scan_signal: 'author',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -203,6 +218,8 @@ export type ApprovalGateFacts = {
   deletionsUnsearched: boolean
   /** The pre-trust scan found hidden characters in lines the change adds: such a change is never approved, whatever any setting says. */
   hiddenInCode: boolean
+  /** The pre-trust scan matched in the pull request's text: such a commit is never approved, whatever any setting says. */
+  scanMatched: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -248,6 +265,7 @@ export function changeApprovalBlock(
     | 'sensitiveKind'
     | 'deletionsUnsearched'
     | 'hiddenInCode'
+    | 'scanMatched'
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
@@ -256,6 +274,7 @@ export function changeApprovalBlock(
   if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.deletionsUnsearched) return 'deletions_unsearched'
   if (f.hiddenInCode) return 'hidden_in_code'
+  if (f.scanMatched) return 'scan_signal'
   return null
 }
 
@@ -331,6 +350,8 @@ export type ApprovalFactsInput = {
   deletionsUnsearched?: boolean
   /** Hidden characters were found in added lines. Absent means false: only the decision knows, and it never approves such a change, so no later look has one to re-decide. */
   hiddenInCode?: boolean
+  /** The scan matched in the pull request's text. Absent means false, as for `hiddenInCode`; a later look reads it from the review itself. */
+  scanMatched?: boolean
   state: PrState | null
 }
 
@@ -349,6 +370,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     sensitiveKind: i.sensitiveKind ?? null,
     deletionsUnsearched: i.deletionsUnsearched === true,
     hiddenInCode: i.hiddenInCode === true,
+    scanMatched: i.scanMatched === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,
