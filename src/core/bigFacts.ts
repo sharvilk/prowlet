@@ -3,13 +3,15 @@
 //
 //   diff + git's file list ──► one BigFile each ──► isBig(files, bar)
 //
-//   full     source, configuration, anything on the risk list, anything not plainly something else
+//   full     everything not plainly one of the other two
 //   lighter  tests and documents
-//   skimmed  recorded data and snapshots, generated data, vendored files, lockfiles: the model sees names,
-//            sizes and a few samples, while the pre-trust scan still reads every line
+//   skimmed  lockfiles, installed packages (node_modules) and recorded data inside a test or fixture folder:
+//            the model sees names, sizes and a few samples, while the pre-trust scan still reads every line
 //
-// When unsure a file goes one level closer: an executable, a link, a binary, a risk file (but a lockfile), a
-// data file outside a test, fixture or snapshot folder and a configuration name are all read in full.
+// Never skimmed, whatever folder it is in: anything under db/, config/, deploy/, public/, static/, infra*/, k8s/
+// or helm/, a configuration file (YAML, TOML, INI, .env, package.json, tsconfig, CMakeLists.txt), and anything on
+// the risk list but a lockfile. When unsure a file is read: an executable, a link, a binary that is no recording.
+// A file that says a tool generated it is read like any other; a large one is only read last.
 
 import { changedFilesOf } from './changedFiles.js'
 import { parseDiff } from './diffParse.js'
@@ -20,15 +22,7 @@ import type { ChangedFile } from './publication-types.js'
 
 export type ReadLevel = 'full' | 'lighter' | 'skimmed'
 export type BigKind =
-  | 'source'
-  | 'sensitive'
-  | 'test'
-  | 'document'
-  | 'data'
-  | 'snapshot'
-  | 'generated'
-  | 'vendored'
-  | 'lockfile'
+  'source' | 'sensitive' | 'test' | 'document' | 'data' | 'snapshot' | 'vendored' | 'lockfile'
 
 export type BigFile = {
   /** The path as git lists it. */
@@ -40,6 +34,10 @@ export type BigFile = {
   status: 'added' | 'modified' | 'deleted' | 'renamed'
   /** The file's own part of the diff. */
   section: string
+  /** A tool says it generated this large file: it is read after the others. */
+  generatedLarge?: boolean
+  /** Lines of this part of the diff were cut away, so no prompt shows them. */
+  cut?: boolean
 }
 
 /** The size from which a pull request is reviewed in parts; null turns that side off. */
@@ -47,30 +45,32 @@ export type BigBar = { minLines: number | null; minFiles: number | null }
 
 export const LEVELS: readonly ReadLevel[] = ['skimmed', 'lighter', 'full']
 
-const VENDOR_FOLDERS = new Set(['vendor', 'node_modules', 'third_party'])
+/** Folders whose recorded data is test material. */
 const DATA_FOLDERS = new Set([
   'test',
   'tests',
   '__tests__',
-  'testdata',
-  'test-data',
-  'fixtures',
+  'spec',
   'fixture',
-  '__fixtures__',
-  'snapshots',
+  'fixtures',
+  'testdata',
   '__snapshots__',
-  'mocks',
-  '__mocks__',
-  'recordings',
   'cassettes',
+  'recordings',
 ])
-const DATA_FILE = /\.(json|jsonl|ndjson|csv|tsv|xml|ya?ml|har|txt|log|html|http|snap)$/
-/** A data file by these names configures a tool, wherever it lies. */
+const DATA_FILE = /\.(json|ndjson|csv|txt|snap|har|xml|html)$/
+/** Recordings git calls binary. */
+const BINARY_RECORDING = /\.(har|snap|pcap|pcapng)$/
+/** Folders whose content runs, configures or is served, whatever it looks like. */
+const READ_FOLDER = /^(db|config|deploy|public|static|infra.*|k8s|helm)$/
+/** A file by these names configures a tool, wherever it lies. */
 const CONFIG_NAME =
-  /^(\..*|package\.json|tsconfig.*\.json|jsconfig\.json|.*\.config\.(json|ya?ml)|config\.(json|ya?ml)|settings\.(json|ya?ml)|(docker-)?compose.*\.ya?ml)$/
-const GENERATED_MARK = /@generated|\bDO NOT EDIT\b|\bauto-?generated\b/i
-/** How far into a file a "this is generated" note is looked for. */
+  /^(\..*|cmakelists\.txt|package\.json|tsconfig.*\.json|jsconfig\.json|.*\.config\.json|config\.json|settings\.json|.*\.(ya?ml|toml|ini))$|\.env(\.|$)/
+/** The notes real generators write. */
+const GENERATED_MARK = /@generated\b|\bCode generated\b.*\bDO NOT EDIT\b/
+/** How far into a file a "this is generated" note is looked for, and from what size such a file is read last. */
 const GENERATED_LINES = 5
+const GENERATED_LARGE_CHARS = 20_000
 
 const GIT_HEADER = 'diff --git '
 
@@ -92,7 +92,47 @@ export function diffSections(diff: string): Map<string, string> {
   return out
 }
 
-/** Whether the first lines of the new file, as far as the diff shows them, say it is generated. */
+function kindOfOne(path: string, binary: boolean, chartRoots: string[]): [BigKind, ReadLevel] {
+  const parts = path.toLowerCase().split('/')
+  const name = parts.pop() ?? ''
+  const risks = classifyPath(path, chartRoots)
+  const lockfile = risks.length > 0 && risks.every((risk) => risk === 'lockfile')
+  if (parts.some((folder) => READ_FOLDER.test(folder))) {
+    return [risks.length > 0 ? 'sensitive' : 'source', 'full']
+  }
+  if (lockfile) return ['lockfile', 'skimmed']
+  if (risks.length > 0) return ['sensitive', 'full']
+  if (!CONFIG_NAME.test(name)) {
+    if (parts.includes('node_modules')) return ['vendored', 'skimmed']
+    const recorded = binary ? BINARY_RECORDING.test(name) : DATA_FILE.test(name)
+    if (recorded && parts.some((folder) => DATA_FOLDERS.has(folder))) {
+      return [name.endsWith('.snap') ? 'snapshot' : 'data', 'skimmed']
+    }
+  }
+  if (binary) return ['source', 'full']
+  if (isTestPath(path)) return ['test', 'lighter']
+  if (isDocumentPath(path)) return ['document', 'lighter']
+  return ['source', 'full']
+}
+
+function kindOf(file: ChangedFile, chartRoots: string[], binary: boolean): [BigKind, ReadLevel] {
+  const paths = [file.path, ...(file.oldPath === null ? [] : [file.oldPath])]
+  // A link, a submodule or an executable is never read less than in full.
+  if ((file.modes ?? []).some((mode) => mode !== null && mode !== '100644'))
+    return ['source', 'full']
+  // A rename counts on both sides: the closer of the two levels wins.
+  const [kind, level] = paths
+    .map((path) => kindOfOne(path, binary, chartRoots))
+    .reduce((closest, next) =>
+      LEVELS.indexOf(next[1]) > LEVELS.indexOf(closest[1]) ? next : closest,
+    )
+  // The rules that stop an approval look at more than a path (a chart, the changed lines): they win too.
+  const sensitive = firstSensitiveKind([file])
+  if (sensitive !== null && sensitive !== 'lockfile') return ['sensitive', 'full']
+  return [kind, level]
+}
+
+/** Whether the first lines of the new file, as far as the diff shows them, say a tool generated it. */
 function saysGenerated(section: string): boolean {
   const rows = section.split('\n')
   const at = rows.findIndex((row) => /^@@ [^@]*\+1[, ]/.test(row))
@@ -102,41 +142,6 @@ function saysGenerated(section: string): boolean {
     .filter((row) => !row.startsWith('-'))
     .slice(0, GENERATED_LINES)
     .some((row) => GENERATED_MARK.test(row))
-}
-
-function kindOfOne(path: string, section: string): [BigKind, ReadLevel] {
-  const parts = path.toLowerCase().split('/')
-  const name = parts.pop() ?? ''
-  if (parts.some((folder) => VENDOR_FOLDERS.has(folder))) return ['vendored', 'skimmed']
-  if (name.endsWith('.snap') || parts.includes('__snapshots__')) return ['snapshot', 'skimmed']
-  if (DATA_FILE.test(name) && !CONFIG_NAME.test(name)) {
-    if (parts.some((folder) => DATA_FOLDERS.has(folder))) return ['data', 'skimmed']
-    if (saysGenerated(section)) return ['generated', 'skimmed']
-  }
-  if (isTestPath(path)) return ['test', 'lighter']
-  if (isDocumentPath(path)) return ['document', 'lighter']
-  return ['source', 'full']
-}
-
-function kindOf(
-  file: ChangedFile,
-  section: string,
-  chartRoots: string[],
-  binary: boolean,
-): [BigKind, ReadLevel] {
-  const paths = [file.path, ...(file.oldPath === null ? [] : [file.oldPath])]
-  // A link, a submodule, an executable or a binary is never read less than in full.
-  if (binary || (file.modes ?? []).some((mode) => mode !== null && mode !== '100644'))
-    return ['source', 'full']
-  const risks = paths.flatMap((path) => classifyPath(path, chartRoots))
-  if (risks.length > 0 && risks.every((risk) => risk === 'lockfile')) return ['lockfile', 'skimmed']
-  if (risks.length > 0 || firstSensitiveKind([file]) !== null) return ['sensitive', 'full']
-  // A rename counts on both sides: the closer of the two levels wins.
-  return paths
-    .map((path) => kindOfOne(path, section))
-    .reduce((closest, next) =>
-      LEVELS.indexOf(next[1]) > LEVELS.indexOf(closest[1]) ? next : closest,
-    )
 }
 
 /** One entry for every file git lists as changed; a file the diff does not show is read in full. */
@@ -161,7 +166,7 @@ export function bigFacts(diff: string, changedPaths: readonly string[]): BigFile
         section,
       }
     }
-    const [kind, level] = kindOf(file, section, chartRoots, shown.binary)
+    const [kind, level] = kindOf(file, chartRoots, shown.binary)
     const lines = file.changedLines ?? []
     const added = lines.filter((line) => line.startsWith('+')).length
     return {
@@ -172,6 +177,9 @@ export function bigFacts(diff: string, changedPaths: readonly string[]): BigFile
       removed: lines.length - added,
       status: shown.status,
       section,
+      ...(level !== 'skimmed' && section.length >= GENERATED_LARGE_CHARS && saysGenerated(section)
+        ? { generatedLarge: true }
+        : {}),
     }
   })
 }

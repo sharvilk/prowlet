@@ -220,6 +220,17 @@ export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
   open: since.open.length + since.moreOpen,
 })
 
+/** How a big pull request was read: PRowlet's own lines, and what was left out. */
+export type HowRead = {
+  lines: readonly string[]
+  /** The files no pass was shown. */
+  notReached: readonly string[]
+  /** They were not reached because the money for the whole review ran out. */
+  outOfMoney: boolean
+  /** When a part was not read: how many files were; null when every part was. */
+  partial: number | null
+}
+
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
   reviewedHead: string
@@ -239,8 +250,8 @@ type Shared = {
   openedOnly?: readonly string[]
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
-  /** For a big pull request, how it was read: PRowlet's own lines, and the files no finder was given. */
-  howRead?: { lines: readonly string[]; notReached: readonly string[] }
+  /** For a big pull request, how it was read. */
+  howRead?: HowRead
   /**
    * `[publishing] fold_nits`: a posted review lists every nit as one line in a closed section at the end of the body and
    * posts none inline (true, the default); false posts them as inline comments and a list in the open body. A draft never
@@ -857,10 +868,12 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+  // "none" would be untrue of a review that did not reach some files at all.
+  const untrue = all.length === 0 && (input.howRead?.notReached.length ?? 0) > 0
   return [
     footerFirstLine(input.ownerLogin, input.reviewedHead, posted),
     `Lenses that ran: ${lenses}.`,
-    `Reviewed from the diff only: ${files}.`,
+    ...(untrue ? [] : [`Reviewed from the diff only: ${files}.`]),
   ]
 }
 
@@ -875,9 +888,10 @@ function howReadLines(read: NonNullable<Shared['howRead']>): string[] {
   const named = read.notReached.slice(0, MAX_NOT_REACHED_NAMED).map((path) => shown(path))
   const more = read.notReached.length - named.length
   if (named.length === 0) return [...read.lines]
+  const why = read.outOfMoney ? ', because the money set by `big_review_budget_usd` ran out' : ''
   return [
     ...read.lines,
-    `Not reached (${read.notReached.length}): ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    `Not reached${why} (${read.notReached.length}): ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
   ]
 }
 
@@ -926,10 +940,16 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
       input.notApproved === 'unread' && unread > 0
         ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
         : said
+    const partial = input.howRead?.partial ?? null
+    // A review that did not read everything never says there is nothing blocking in the pull request.
+    const found =
+      partial === null
+        ? 'No blocking findings.'
+        : `Nothing blocking was found in the ${plural(partial, 'file', 'files')} read; the rest of this large pull request was not read.`
     const lines =
       input.headline === 'approved'
         ? [APPROVED_HEADLINE]
-        : [`No blocking findings. Not approved because: ${sentence}.`]
+        : [`${found} Not approved because: ${sentence}.`]
     const { nits } = input.findings
     if (nits.length > 0) {
       lines.push(
@@ -945,7 +965,12 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
     return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
   }
   if (blocking.length + questions.length + nits.length + input.findings.dropped.length === 0) {
-    return ['PRowlet found no findings.']
+    const partial = input.howRead?.partial ?? null
+    return [
+      partial === null
+        ? 'PRowlet found no findings.'
+        : `PRowlet found no findings in the ${plural(partial, 'file', 'files')} it read; the rest of this large pull request was not read.`,
+    ]
   }
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
@@ -1599,13 +1624,15 @@ function readInput(given: PublishInput): ReadInput | null {
     const hiddenIn = hidden === undefined ? null : readHidden(hidden)
     if (hidden !== undefined && hiddenIn === null) return null
     const { howRead } = given as unknown as Record<string, unknown>
-    let read: { lines: string[]; notReached: string[] } | undefined
+    let read: HowRead | undefined
     if (howRead !== undefined) {
       if (!isRecord(howRead)) return null
       const lines = stringList(howRead.lines)
       const notReached = stringList(howRead.notReached)
-      if (lines === null || notReached === null) return null
-      read = { lines, notReached }
+      const { outOfMoney, partial } = howRead
+      if (lines === null || notReached === null || typeof outOfMoney !== 'boolean') return null
+      if (partial !== null && !isCount(partial)) return null
+      read = { lines, notReached, outOfMoney, partial: partial as number | null }
     }
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)

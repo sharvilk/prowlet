@@ -20,8 +20,13 @@ export const added = (path: string, lines: number, text = 'x'): string =>
     ...Array.from({ length: lines }, (_, i) => `+${text}${i}`),
   ].join('\n')
 
-export const diffOfFiles = (files: readonly [string, number][]): string =>
-  `${files.map(([path, lines]) => added(path, lines)).join('\n')}\n`
+export type Sized = [path: string, lines: number, text?: string]
+
+/** A line long enough that 1,600 of them fill more than half of what one pass takes. */
+export const WIDE = `${'x'.repeat(80)} `
+
+export const diffOfFiles = (files: readonly Sized[]): string =>
+  `${files.map(([path, lines, text]) => added(path, lines, text)).join('\n')}\n`
 
 export type Call = { args: readonly string[]; prompt: string }
 /** What one pass answers; `reads` defaults to every file the prompt lists. */
@@ -179,7 +184,7 @@ export const request = (diff: string, files: readonly string[]): PanelRequest =>
 })
 
 export async function review(
-  files: readonly [string, number][],
+  files: readonly Sized[],
   options: PanelOptions = BIG_OPTIONS,
   reply?: (pass: string, prompt: string, call: number) => Answer,
 ) {

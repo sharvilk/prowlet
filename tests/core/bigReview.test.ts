@@ -5,13 +5,13 @@ import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
-import { BIG_OPTIONS, passOf, review } from '../bigRig.js'
-import type { Answer } from '../bigRig.js'
+import { BIG_OPTIONS, WIDE, passOf, review } from '../bigRig.js'
+import type { Answer, Sized } from '../bigRig.js'
 import { HEAD, build } from '../publishStepRig.js'
 
-const TWO_GROUPS: [string, number][] = [
-  ['api/a.ts', 1600],
-  ['web/b.ts', 1600],
+const TWO_GROUPS: Sized[] = [
+  ['api/a.ts', 1600, WIDE],
+  ['web/b.ts', 1600, WIDE],
   ['tests/a.test.ts', 5],
   ['tests/fixtures/d.json', 5],
 ]
@@ -69,7 +69,7 @@ describe('a big pull request', () => {
     assert.doesNotMatch(calls[2]!.prompt, /\+\+\+ b\/web\/b\.ts/)
     assert.match(calls[2]!.prompt, /web\/b\.ts/)
     const panel = panelOf(result)
-    assert.equal(panel.big?.incomplete, false)
+    assert.equal(panel.big?.hold, null)
     assert.equal(panel.gate, 'PASS')
     assert.deepEqual(inconsistencies(panel), [])
     assert.match(panel.big!.lines[0]!, /2 files read in full in 2 groups, 1 test or document/)
@@ -119,15 +119,13 @@ describe('a big pull request', () => {
       pass === 'lighter' || pass === 'top-up' ? { reads: [] } : planned(pass),
     )
     const panel = panelOf(result)
-    assert.equal(panel.big?.incomplete, true)
+    assert.ok(panel.big?.hold)
     const verdict = panelVerdict(panel)
     assert.ok(verdict.ok)
-    assert.equal(verdict.verdict.bigIncomplete, true)
+    assert.equal(verdict.verdict.bigHold, 'big_unopened')
   })
 
   const broken: [string, Answer][] = [
-    ['fails', { over: { exit: { code: 1, signal: null } } }],
-    ['times out', { over: { timedOut: true } }],
     ['runs out of money', { subtype: 'error_max_budget_usd' }],
     ['answers nonsense', { text: 'nothing to see' }],
   ]
@@ -139,7 +137,7 @@ describe('a big pull request', () => {
           : planned(pass),
       )
       const panel = panelOf(result)
-      assert.equal(panel.big?.incomplete, true)
+      assert.ok(panel.big?.hold)
       assert.deepEqual(panel.big?.notReached, ['web/b.ts'])
       assert.deepEqual(panel.coverage.filesCovered.sort(), ['api/a.ts', 'tests/a.test.ts'])
     })
@@ -153,7 +151,7 @@ describe('a big pull request', () => {
     )
     const panel = panelOf(result)
     assert.deepEqual(panel.big?.notReached, [])
-    assert.equal(panel.big?.incomplete, true)
+    assert.ok(panel.big?.hold)
   })
 
   it('starts no group once the money is spent, and still runs the pass across', async () => {
@@ -162,7 +160,7 @@ describe('a big pull request', () => {
     )
     const panel = panelOf(result)
     assert.deepEqual(panel.big?.notReached, ['web/b.ts', 'tests/a.test.ts'])
-    assert.equal(panel.big?.incomplete, true)
+    assert.ok(panel.big?.hold)
     assert.ok(calls.some((c) => passOf(c.prompt) === 'across'))
   })
 
@@ -185,6 +183,22 @@ describe('a big pull request', () => {
     )
     assert.ok(calls.every((c) => !c.args.includes('--max-budget-usd')))
   })
+
+  const gone: [string, Answer][] = [
+    ['fails', { over: { exit: { code: 1, signal: null } } }],
+    ['times out', { over: { timedOut: true } }],
+  ]
+  for (const [how, answer] of gone) {
+    it(`is a failed review, to be tried again, when three passes in a row ${how}`, async () => {
+      const { result, calls } = await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) =>
+        pass !== 'diagnosis' && /\+\+\+ b\/web\/b\.ts/.test(prompt) ? answer : planned(pass),
+      )
+      assert.ok(!result.ok)
+      assert.notEqual(result.failure.kind, 'budget')
+      // The group before it finished; the fourth pass of the failing one is never paid for.
+      assert.equal(calls.length, 1 + 4 + 3)
+    })
+  }
 
   it('ends with the head moved when the pull request moves in the middle', async () => {
     let asked = 0
@@ -217,7 +231,7 @@ describe('a big pull request', () => {
       ['diagnosis', 'skimmed', 'across'],
     )
     assert.equal(panel.gate, 'PASS')
-    assert.equal(panel.big?.incomplete, true)
+    assert.ok(panel.big?.hold)
   })
 
   it('keeps a hostile file name and description inside their data blocks', async () => {
@@ -232,7 +246,7 @@ describe('the posted review of a big pull request', () => {
   it('says how it was read, names what was not reached, and does not approve it', async () => {
     const { result } = await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) =>
       pass !== 'diagnosis' && pass !== 'across' && /\+\+\+ b\/web\/b\.ts/.test(prompt)
-        ? { reads: [], over: { timedOut: true } }
+        ? { reads: [], subtype: 'error_max_budget_usd' }
         : planned(pass),
     )
     assert.ok(result.ok)
@@ -247,6 +261,8 @@ describe('the posted review of a big pull request', () => {
     assert.match(body, /reviewed in parts/)
     assert.match(body, /Not reached \(1\): `web\/b\.ts`\./)
     assert.match(body, /Not approved because: approving is left to the reviewer/)
+    assert.doesNotMatch(body, /No blocking findings|Reviewed from the diff only: none/)
+    assert.match(body, /Nothing blocking was found in the 2 files read/)
     assert.equal(step.notification?.kind, 'posted')
     assert.doesNotMatch(body, /Reviewed from the diff only: [^\n]*web\/b\.ts/)
   })

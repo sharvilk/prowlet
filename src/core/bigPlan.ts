@@ -4,11 +4,14 @@
 //                                                 ──► lighter files into batches
 //                                                 ──► skimmed files aside
 //
-// Every file ends in exactly one place. A file the diagnosis forgot, or a diagnosis that failed or made no sense,
-// falls back to grouping by folder; a group larger than a pass can take is split.
+// Every file ends in one group, or in several when its diff is larger than a pass takes (bigSplit.ts). A file
+// the diagnosis forgot, or a diagnosis that failed or made no sense, falls back to grouping by folder. Small
+// groups are joined in the diagnosis's order, so the number of groups is never more than grouping by folder
+// would give plus two. Large files a tool says it generated are read after the others.
 
 import { LEVELS } from './bigFacts.js'
 import type { BigFile } from './bigFacts.js'
+import { piecesOf } from './bigSplit.js'
 import { isRecord } from './jsonShape.js'
 import { readJson } from './passOutput.js'
 
@@ -86,6 +89,28 @@ function byFolder(files: readonly BigFile[]): BigGroup[] {
   }))
 }
 
+const charsOf = (files: readonly BigFile[]): number =>
+  files.reduce((n, file) => n + file.section.length, 0)
+
+/** Neighbouring groups are joined while the first is under half full and the two fit one pass. */
+function joinSmall(groups: readonly BigGroup[]): BigGroup[] {
+  const out: BigGroup[] = []
+  for (const group of groups) {
+    const last = out.at(-1)
+    if (
+      last !== undefined &&
+      charsOf(last.files) < GROUP_CHARS / 2 &&
+      last.files.length < GROUP_FILES / 2 &&
+      charsOf(last.files) + charsOf(group.files) <= GROUP_CHARS &&
+      last.files.length + group.files.length <= GROUP_FILES
+    ) {
+      last.files.push(...group.files)
+      last.name = `${last.name}, ${group.name}`.slice(0, NAME_CHARS)
+    } else out.push({ name: group.name, files: [...group.files] })
+  }
+  return out
+}
+
 /** A group with a file of the risk list is read before one without: the money may run out. */
 const risky = (group: BigGroup): boolean => group.files.some((file) => file.kind === 'sensitive')
 
@@ -94,27 +119,44 @@ export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null):
   const raised = files.map((file): BigFile =>
     closer.has(file.path) ? { ...file, level: LEVELS[LEVELS.length - 1]! } : file,
   )
-  const left = new Map(raised.filter((file) => file.level === 'full').map((f) => [f.path, f]))
-  const groups: BigGroup[] = []
-  for (const proposed of diagnosis?.groups ?? []) {
+  const full = raised
+    .filter((file) => file.level === 'full')
+    .flatMap((file) => piecesOf(file, GROUP_CHARS))
+  const last = full.filter((file) => file.generatedLarge === true && file.kind !== 'sensitive')
+  const first = full.filter((file) => !last.includes(file))
+  const left = new Map<string, BigFile[]>()
+  for (const file of first) left.set(file.path, [...(left.get(file.path) ?? []), file])
+  const proposed: BigGroup[] = []
+  for (const group of diagnosis?.groups ?? []) {
     const own: BigFile[] = []
-    for (const path of proposed.files) {
-      const file = left.get(path)
-      if (file === undefined) continue
+    for (const path of group.files) {
+      own.push(...(left.get(path) ?? []))
       left.delete(path)
-      own.push(file)
     }
     const runs = inRuns(own)
     runs.forEach((run, i) => {
-      const name = runs.length === 1 ? proposed.name : `${proposed.name} (${i + 1})`
-      groups.push({ name, files: run })
+      const name = runs.length === 1 ? group.name : `${group.name} (${i + 1})`
+      proposed.push({ name, files: run })
     })
   }
-  groups.push(...byFolder([...left.values()]))
+  proposed.push(...byFolder([...left.values()].flat()))
+  const generated = byFolder(last)
+  let groups = [...joinSmall(proposed), ...generated]
+  // However the diagnosis cut it, there are never many more groups than folders alone would give.
+  if (groups.length > byFolder(full).length + 2) groups = [...byFolder(first), ...generated]
+  const inOrder = [
+    ...groups.filter((group) => !generated.includes(group)),
+    ...groups.filter((group) => generated.includes(group)),
+  ]
   return {
     shape: diagnosis?.shape ?? 'parts',
-    groups: [...groups.filter(risky), ...groups.filter((group) => !risky(group))],
-    lighter: inRuns(raised.filter((file) => file.level === 'lighter')),
+    groups: [...inOrder.filter(risky), ...inOrder.filter((group) => !risky(group))],
+    lighter: inRuns(
+      raised
+        .filter((file) => file.level === 'lighter')
+        .sort((a, b) => Number(a.generatedLarge ?? false) - Number(b.generatedLarge ?? false))
+        .flatMap((file) => piecesOf(file, GROUP_CHARS)),
+    ),
     skimmed: raised.filter((file) => file.level === 'skimmed'),
   }
 }

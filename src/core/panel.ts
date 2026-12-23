@@ -84,7 +84,6 @@ import type { FollowupAnswer } from './passOutput.js'
 import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
 import { makePanelResult } from './panelResult.js'
 import type {
-  BigRead,
   DismissedFinding,
   Examiner,
   NoteAsideFinding,
@@ -644,17 +643,6 @@ export async function runPanel(
     runPasses(deps, request, options, root, realRoot, diff, risk, gateFacts, passUsage),
   )
   return passUsage.length === 0 ? result : { ...result, passUsage }
-}
-
-function bigReadOf(done: BigDone, coverage: Coverage, unchecked: boolean): BigRead {
-  const read = bigRead(done, coverage)
-  return unchecked
-    ? {
-        ...read,
-        incomplete: true,
-        lines: [...read.lines, 'The checks of its findings did not finish.'],
-      }
-    : read
 }
 
 type GateFacts = {
@@ -1577,7 +1565,7 @@ async function runPasses(
     diff: request.diff,
     panel: makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
-      ...(bigDone === null ? {} : { big: bigReadOf(bigDone, coverage, unchecked) }),
+      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked) }),
       ...gateFacts,
       head: request.commit,
       blocking,

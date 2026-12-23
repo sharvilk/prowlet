@@ -22,6 +22,7 @@ import type { RepoMemoryRecord } from './repoMemory.js'
 import type { Coverage } from './coverage.js'
 import type { PassName } from './budget.js'
 import type { Verdict } from './engineTypes.js'
+import type { BigHold } from './approvalGates.js'
 import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -196,10 +197,18 @@ export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefus
 export type BigRead = {
   /** The plain lines the posted review says about how it was read. */
   lines: string[]
-  /** The paths of files no finder was given. */
+  /** The first reason, in order of weight, that it may not be approved; null when none. */
+  hold: BigHold | null
+  /** When a part of it was not read: the number of files that were; null when every part was. */
+  partial: number | null
+  /** A part never started because the money for the whole ran out. */
+  outOfMoney: boolean
+  /** The groups of code in which a pass finished. */
+  groups: number
+  /** The paths of files no pass was shown. */
   notReached: string[]
-  /** A file was not read as its level says, or a group, the trace or the pass across the groups did not finish. */
-  incomplete: boolean
+  /** The paths of files the model was only given the names and a few samples of. */
+  skimmed: string[]
 }
 
 export type PanelResult = {

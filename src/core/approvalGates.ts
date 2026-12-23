@@ -59,6 +59,9 @@ export const isOwnApprovalBody = (body: string): boolean => {
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 
 /** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped` and `lowered`, the publisher `not_logged`). */
+/** Why a big pull request may not be approved. */
+export type BigHold = Extract<NotApprovedWhy, `big_${string}`>
+
 export const NOT_APPROVED_WHY = [
   'switch_off',
   'owner_switch_off',
@@ -70,7 +73,15 @@ export const NOT_APPROVED_WHY = [
   'label',
   'lens',
   'unread',
-  'partly_read',
+  'big_not_reached',
+  'big_lines',
+  'big_unopened',
+  'big_pass_failed',
+  'big_trace_off',
+  'big_across',
+  'big_checks',
+  'big_skim',
+  'big_data_only',
   'sensitive_files',
   'deletions_unsearched',
   'hidden_in_code',
@@ -105,7 +116,16 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
-  partly_read: 'part of this large pull request was not reviewed',
+  big_not_reached: 'some files of this large pull request were not reached',
+  big_lines: 'some changed lines of this large pull request were not shown to any pass',
+  big_unopened: 'some files of this large pull request were not opened',
+  big_pass_failed: 'a part of the review of this large pull request did not finish',
+  big_trace_off: 'this is a large pull request and the trace pass is turned off (`[review] trace`)',
+  big_across: 'the pass across the groups of this large pull request did not finish',
+  big_checks: 'the checks of the findings of this large pull request did not finish',
+  big_skim: 'the recorded data of this large pull request was not looked at',
+  big_data_only:
+    'this large pull request is only recorded data, lock files or installed packages, which are only skimmed',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
   deletions_unsearched: 'no check searched for remaining uses of the deleted files',
@@ -171,7 +191,15 @@ export const NOT_APPROVED_VOICE: Readonly<
   label: 'author',
   lens: 'left_to_reviewer',
   unread: 'author',
-  partly_read: 'left_to_reviewer',
+  big_not_reached: 'left_to_reviewer',
+  big_lines: 'left_to_reviewer',
+  big_unopened: 'left_to_reviewer',
+  big_pass_failed: 'left_to_reviewer',
+  big_trace_off: 'left_to_reviewer',
+  big_across: 'left_to_reviewer',
+  big_checks: 'left_to_reviewer',
+  big_skim: 'left_to_reviewer',
+  big_data_only: 'left_to_reviewer',
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
   hidden_in_code: 'author',
@@ -211,8 +239,8 @@ export type ApprovalGateFacts = {
   deletionsUnsearched: boolean
   /** The pre-trust scan found hidden characters in lines the change adds: such a change is never approved, whatever any setting says. */
   hiddenInCode: boolean
-  /** A big pull request of which a part was not reviewed; absent means no. */
-  partlyRead?: boolean
+  /** Why a big pull request was not reviewed as it should be; absent or null means it was, or it is not big. */
+  bigHold?: BigHold | null
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -258,12 +286,12 @@ export function changeApprovalBlock(
     | 'sensitiveKind'
     | 'deletionsUnsearched'
     | 'hiddenInCode'
-    | 'partlyRead'
+    | 'bigHold'
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
   if (!f.intentRan) return 'lens'
-  if (f.partlyRead === true) return 'partly_read'
+  if (f.bigHold != null) return f.bigHold
   if (f.unreadHolds) return 'unread'
   if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.deletionsUnsearched) return 'deletions_unsearched'
@@ -344,8 +372,8 @@ export type ApprovalFactsInput = {
   sensitiveKind?: SensitiveKind | null
   /** Absent means false: only the decision knows, and the later looks follow a decision that already held this gate. */
   deletionsUnsearched?: boolean
-  /** A part of a big pull request was not reviewed. Absent means false: only the decision knows. */
-  partlyRead?: boolean
+  /** Why a big pull request was not reviewed as it should be. Absent means nothing: only the decision knows. */
+  bigHold?: BigHold | null
   /** Hidden characters were found in added lines. Absent means false: only the decision knows, and it never approves such a change, so no later look has one to re-decide. */
   hiddenInCode?: boolean
   state: PrState | null
@@ -367,7 +395,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     sensitiveKind: i.sensitiveKind ?? null,
     deletionsUnsearched: i.deletionsUnsearched === true,
     hiddenInCode: i.hiddenInCode === true,
-    partlyRead: i.partlyRead === true,
+    bigHold: i.bigHold ?? null,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

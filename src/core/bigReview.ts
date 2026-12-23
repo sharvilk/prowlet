@@ -1,16 +1,18 @@
 // The finder passes of a big pull request, in place of the ordinary ones. The panel calls `runBigFinders` and
 // then carries on as for any review: follow-up, cross-examination, verifier, tie-break, one result.
 //
-//   diagnosis (no tools) ─► plan (bigPlan.ts)
-//     ─► each group: trace, lenses, top-up on its own part of the diff, with a map of the rest
-//     ─► tests and documents, a lighter pass of their own
-//     ─► recorded data and the like, one glance with no tools
-//     ─► one pass across the groups
+//   diagnosis (no tools) ─► plan (bigPlan.ts) ─► parts, one after another:
+//     each group of code: trace, correctness, intent, security, scrutiny, then a top-up
+//     tests and documents: the lighter pass (with trace and intent when there is no code at all)
+//     recorded data and the like: one glance with no tools
+//   ─► one pass across the groups
 //
-// Money: the whole review has `big_review_budget_usd`, each group at most `review_budget_usd`, and a quarter of
-// the whole is kept for the pass across and the checks. When the rest is spent no new group starts. A group that
-// fails, or never starts, leaves its files named as not reached and the pull request not approved. Only what ends
-// any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in which no finder finished.
+// Money: the whole review has `big_review_budget_usd` and a quarter of it is kept for the pass across and the
+// checks. Each part has its own cap: what is left for the parts divided by the parts still to run, at least $2
+// and at most `review_budget_usd`; what a part leaves rolls to the next. A pass that hits its share ends that
+// pass only. A part ends when its money is gone, and no part after the first starts with less than $2 left.
+// Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), three failed
+// passes in a row that are not about money, and a run in which no finder of any part finished.
 
 import { bigFacts, isBig } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
@@ -28,9 +30,11 @@ import type { PassName } from './budget.js'
 import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
+import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import type { Finding, TextSignals } from './findings.js'
+import type { BigHold } from './approvalGates.js'
 import type { BigRead, LensName, LensRecord, PassRecord } from './panelResult.js'
 import { parseFindings } from './passOutput.js'
 import {
@@ -50,12 +54,18 @@ import type { ReviewMd } from './watch-types.js'
 export type BigOptions = BigBar & {
   /** The dollars the whole review may spend; null for no limit. */
   budgetUsd: number | null
+  /** The files an earlier review of this same commit did not reach: their parts run first. */
+  first?: readonly string[]
 }
 
 /** The share of the money kept for the pass across the groups and the checks of the findings. */
 export const BIG_RESERVE_SHARE = 0.25
-/** A group is not started with less than this share of the whole left to the groups. */
-const LEAST_GROUP_SHARE = 0.02
+/** A part's least share, and the least money left for one more part to start. */
+export const GROUP_LEAST_USD = 2
+/** This many failed passes in a row, none about money, end the review: the machine or the sign-in is at fault. */
+const FAILURES_IN_A_ROW = 3
+/** A part whose money is within this of spent has none left for another pass. */
+const SPENT_USD = 0.005
 const DIAGNOSIS_SHARE = 0.05
 const DIAGNOSIS_MOST_USD = 2
 /** The most diff characters a pass that judges findings is given. */
@@ -67,6 +77,7 @@ export type BigRun = {
   files: BigFile[]
   groupUsd: number | null
   totalUsd: number | null
+  first: ReadonlySet<string>
   /** The files a review is expected to read, and the diff of those alone: coverage is worked out from these. */
   paths: string[]
   diff: ParsedDiff
@@ -84,7 +95,15 @@ export function bigRunOf(
 ): BigRun | null {
   if (options === undefined || !isBig(diffText, changedFiles.length, options)) return null
   const files = bigFacts(diffText, changedFiles)
-  const run: BigRun = { files, groupUsd, totalUsd: options.budgetUsd, paths: [], diff, scope: null }
+  const run: BigRun = {
+    files,
+    groupUsd,
+    totalUsd: options.budgetUsd,
+    first: new Set((options.first ?? []).map(comparablePath)),
+    paths: [],
+    diff,
+    scope: null,
+  }
   readOnly(run, new Set(files.filter((f) => f.level === 'skimmed').map((f) => f.path)))
   return run
 }
@@ -153,24 +172,82 @@ export type BigContext = {
 
 export type BigDone = {
   plan: BigPlan
-  /** Paths of files no finder was given. */
+  /** Paths no finder was shown any of. */
   notReached: string[]
+  /** Paths some of whose changed lines reached no pass that finished. */
+  linesNotShown: string[]
+  /** A part never started because the money for the parts ran out. */
+  outOfMoney: boolean
+  /** The groups of code in which a pass finished. */
+  groupsRan: number
+  /** Some pass of a part did not finish. */
   unfinished: boolean
+  skimmedSeen: boolean
   acrossDone: boolean
-  traced: boolean
+  traceOff: boolean
 }
 
 export type BigStop = { stop: { failure: EngineFailure; stage: PassName } }
 
 type Tally = { findings: number; costUsd: number; readCalls: number; ran: number }
 
+type Part = {
+  kind: 'group' | 'lighter' | 'skimmed'
+  files: BigFile[]
+  passes: PassName[]
+  at: number
+}
+
+/** The parts in the order they run: the groups of code, then tests and documents, then the glance. */
+function partsOf(plan: BigPlan, trace: boolean, first: ReadonlySet<string>): Part[] {
+  const traced: PassName[] = trace ? ['trace'] : []
+  const groups = plan.groups.map((group, at): Part => {
+    const risk = riskFiles(group.files.map((f) => f.path))
+    return {
+      kind: 'group',
+      files: group.files,
+      at,
+      passes: [
+        ...traced,
+        'correctness',
+        'intent',
+        'security',
+        ...(risk.length > 0 ? (['scrutiny'] as const) : []),
+      ],
+    }
+  })
+  // With no code at all, the tests and documents are also traced and checked for intent.
+  const alone = plan.groups.length === 0
+  const lighter = plan.lighter.map((files, at): Part => {
+    const risk = riskFiles(files.map((f) => f.path))
+    return {
+      kind: 'lighter',
+      files,
+      at,
+      passes: alone
+        ? [...traced, 'intent', ...(risk.length > 0 ? (['security'] as const) : []), 'lighter']
+        : ['lighter'],
+    }
+  })
+  const due = (part: Part): number =>
+    part.files.some((f) => first.has(comparablePath(f.path))) ? 0 : 1
+  return [
+    ...[...groups, ...lighter].sort((a, b) => due(a) - due(b)),
+    ...(plan.skimmed.length === 0
+      ? []
+      : [{ kind: 'skimmed' as const, files: plan.skimmed, at: 0, passes: ['skimmed' as const] }]),
+  ]
+}
+
+const lensOf = (pass: PassName): LensName =>
+  pass === 'lighter' || pass === 'skimmed' || pass === 'across' ? 'correctness' : (pass as LensName)
+
 export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop> {
   const { big, author } = ctx
   const tallies = new Map<LensName, Tally>()
   let unfinished = false
   let finished = 0
-  let traced = false
-  let traceFailed = false
+  let inARow = 0
   let last = null as { failure: EngineFailure; stage: PassName } | null
 
   const tally = (lens: LensName): Tally => {
@@ -182,7 +259,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   /** One finder pass. `stop` ends the review; `false` says it did not finish. */
   async function finder(
     pass: PassName,
-    lens: LensName,
     prompt: string,
     ahead: PassName[],
     how: { model?: string | null; effort?: Effort; timeoutMs?: number; noTools?: boolean } = {},
@@ -196,14 +272,18 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       how.effort ?? ctx.efforts.lens,
       how.noTools,
     )
+    const lens = lensOf(pass)
     const entry = tally(lens)
     if (!ran.ok) {
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
       last = { failure: ran.failure, stage: pass }
       unfinished = true
+      inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
+      if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') return { stop: last }
       return false
     }
+    inARow = 0
     entry.costUsd += ran.chargedUsd
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens })
     if (!answer.ok) {
@@ -222,9 +302,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     return true
   }
 
+  /** Whether the part that is running has spent its money. */
+  const partSpent = (): boolean =>
+    big.scope !== null && ctx.spentUsd() - big.scope.startSpent >= big.scope.totalUsd - SPENT_USD
+
   /** Opens what the part's passes left unread of its files, as the ordinary review's top-up does. */
   async function topUp(files: readonly BigFile[], diff: string): Promise<BigStop | null> {
-    if (!ctx.topUp) return null
+    if (!ctx.topUp || partSpent()) return null
     const own = new Set(files.map((f) => comparablePath(f.path)))
     const targets: TopUpTarget[] = ctx
       .coverage()
@@ -238,7 +322,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (targets.length === 0) return null
     const ran = await finder(
       'top-up',
-      'top-up',
       topUpPrompt({ title: author.title, diff }, targets),
       ['top-up'],
       { timeoutMs: ctx.timeouts.topupMs },
@@ -246,16 +329,17 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     return typeof ran === 'object' ? ran : null
   }
 
-  /** Sets the budget of the next part and says whether there is money to start it. */
-  function startPart(first: boolean): boolean {
+  /** Sets the money of the next part, of `left` still to run, and says whether there is enough to start it. */
+  function startPart(left: number, first: boolean): boolean {
     const spent = ctx.spentUsd()
     const forParts = big.totalUsd === null ? null : big.totalUsd * (1 - BIG_RESERVE_SHARE) - spent
-    if (!first && forParts !== null && forParts <= (big.totalUsd ?? 0) * LEAST_GROUP_SHARE) {
-      return false
-    }
-    const caps = [big.groupUsd, forParts].filter((cap): cap is number => cap !== null)
-    big.scope =
-      caps.length === 0 ? null : { totalUsd: Math.max(0.01, Math.min(...caps)), startSpent: spent }
+    if (!first && forParts !== null && forParts < GROUP_LEAST_USD) return false
+    const share =
+      forParts === null
+        ? null
+        : Math.min(Math.max(GROUP_LEAST_USD, forParts / left), Math.max(forParts, 0.01))
+    const caps = [big.groupUsd, share].filter((cap): cap is number => cap !== null)
+    big.scope = caps.length === 0 ? null : { totalUsd: Math.min(...caps), startSpent: spent }
     return true
   }
 
@@ -283,106 +367,98 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   const plan = planBig(big.files, asked.ok ? parseDiagnosis(asked.value.text) : null)
   readOnly(big, new Set(plan.skimmed.map((f) => f.path)))
 
-  const notReached: BigFile[] = []
+  const parts = partsOf(plan, ctx.trace, big.first)
+  const told = { reviewMd: ctx.reviewMd, notes: ctx.notes, memory: ctx.memory }
+  /** Paths with lines in a part no pass finished for, and paths a finished pass was shown some of. */
+  const unshown = new Set<string>()
+  const shown = new Set<string>()
+  let outOfMoney = false
   let started = 0
-  const openable = (files: readonly BigFile[]): string[] =>
-    files.filter((f) => f.status !== 'deleted').map((f) => f.path)
+  let groupsRan = 0
+  let partsRan = 0
+  let skimmedSeen = false
 
-  for (const [index, group] of plan.groups.entries()) {
-    if (!startPart(started === 0)) {
-      notReached.push(...group.files)
+  for (const [index, part] of parts.entries()) {
+    const hide = (): void => {
+      if (part.kind !== 'skimmed') for (const file of part.files) unshown.add(file.path)
+    }
+    if (!startPart(parts.length - index, started === 0)) {
+      outOfMoney = true
+      hide()
       continue
     }
     started++
-    const diff = diffOf(group.files)
+    const diff = diffOf(part.files)
+    const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
     const input = { title: author.title, diff }
-    const paths = openable(group.files)
-    const told = { ...author, diff, paths }
-    const risk = riskFiles(group.files.map((f) => f.path))
-    const map = `\n\n${mapBlock(plan, index)}`
-    const lenses: LensName[] = [
-      ...(ctx.trace ? (['trace'] as const) : []),
-      'correctness',
-      'intent',
-      'security',
-      ...(risk.length > 0 ? (['scrutiny'] as const) : []),
-    ]
+    const about = { ...author, diff, paths }
+    const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
     let read = 0
-    for (const [at, lens] of lenses.entries()) {
+    for (const [at, pass] of part.passes.entries()) {
+      if (at > 0 && partSpent()) {
+        unfinished = true
+        break
+      }
+      const asks = { ...about, notes: ctx.notes, repoMemory: ctx.memory }
       const prompt =
-        lens === 'trace'
-          ? tracePrompt({ ...told, notes: ctx.notes, repoMemory: ctx.memory })
-          : lens === 'correctness'
+        pass === 'trace'
+          ? tracePrompt(asks) + map
+          : pass === 'correctness'
             ? reviewerPrompt({
                 ...input,
                 paths,
                 reviewMd: ctx.reviewMd,
                 notes: ctx.notes,
                 repoMemory: ctx.memory,
-              })
-            : lens === 'intent'
-              ? intentPrompt({ ...told, notes: ctx.notes, repoMemory: ctx.memory })
-              : lens === 'security'
-                ? securityPrompt({ ...input, paths, notes: ctx.notes })
-                : scrutinyPrompt(input, risk, ctx.notes)
+              }) + map
+            : pass === 'intent'
+              ? intentPrompt(asks) + map
+              : pass === 'security'
+                ? securityPrompt({ ...input, paths, notes: ctx.notes }) + map
+                : pass === 'scrutiny'
+                  ? scrutinyPrompt(input, riskFiles(paths), ctx.notes) + map
+                  : pass === 'lighter'
+                    ? lighterPrompt(part.files, author.title, told) + map
+                    : skimmedPrompt(part.files, author.title, told)
       const ran = await finder(
-        lens as PassName,
-        lens,
-        prompt + map,
-        lenses.slice(at) as PassName[],
-        lens === 'trace'
+        pass,
+        prompt,
+        part.passes.slice(at),
+        pass === 'trace'
           ? { model: ctx.models.trace, effort: ctx.efforts.trace, timeoutMs: ctx.timeouts.traceMs }
-          : {},
+          : pass === 'skimmed'
+            ? { noTools: true }
+            : {},
       )
       if (typeof ran === 'object') return ran
       if (ran) read++
-      if (lens === 'trace') {
-        if (ran) traced = true
-        else traceFailed = true
-      }
-      // A part that has spent its money is over: the passes left would be given a cent each.
-      if (!ran && last?.failure.kind === 'budget') break
     }
-    if (read === 0) notReached.push(...group.files)
+    if (part.kind === 'skimmed') skimmedSeen = read > 0
+    else if (read === 0) hide()
     else {
-      const stop = await topUp(group.files, diff)
+      partsRan++
+      if (part.kind === 'group') groupsRan++
+      for (const file of part.files) shown.add(file.path)
+      const stop = await topUp(part.files, diff)
       if (stop !== null) return stop
     }
   }
 
-  for (const batch of plan.lighter) {
-    if (!startPart(started === 0)) {
-      notReached.push(...batch)
-      continue
-    }
-    started++
-    const ran = await finder(
-      'lighter',
-      'correctness',
-      `${lighterPrompt(batch, author.title)}\n\n${mapBlock(plan, null)}`,
-      ['lighter'],
+  // Nothing of the change was read: a failed review, to be tried again, not a review to post.
+  if (partsRan === 0 && parts.some((part) => part.kind !== 'skimmed')) {
+    if (last !== null && last.failure.kind !== 'budget') return { stop: last }
+    const { failure } = fail(
+      'engine-error',
+      'no part of the large pull request was reviewed within its share of the money',
     )
-    if (typeof ran === 'object') return ran
-    if (!ran) notReached.push(...batch)
-    else {
-      const stop = await topUp(batch, diffOf(batch))
-      if (stop !== null) return stop
+    const spent = ctx.spentUsd()
+    return {
+      stop: {
+        failure: spent > 0 ? { ...failure, spentUsd: spent } : failure,
+        stage: last?.stage ?? 'correctness',
+      },
     }
   }
-
-  let glanced = false
-  if (plan.skimmed.length > 0 && startPart(started === 0)) {
-    const ran = await finder(
-      'skimmed',
-      'correctness',
-      skimmedPrompt(plan.skimmed, author.title),
-      ['skimmed'],
-      { noTools: true },
-    )
-    if (typeof ran === 'object') return ran
-    glanced = ran
-  }
-  if (plan.skimmed.length > 0 && !glanced) unfinished = true
 
   big.scope = null
   let acrossDone = false
@@ -390,16 +466,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const sofar = ctx.found.flatMap((one) => one.findings)
     const ran = await finder(
       'across',
-      'correctness',
-      acrossPrompt(plan, sofar, author.title),
+      acrossPrompt(plan, sofar, author.title, told),
       ['across', ...ctx.after],
       { model: ctx.models.trace, effort: ctx.efforts.trace, timeoutMs: ctx.timeouts.traceMs },
     )
     if (typeof ran === 'object') return ran
     acrossDone = ran
   }
-  // Nothing at all was read: that is a failed review, to be tried again, not a review to post.
-  if (finished === 0 && last !== null) return { stop: last }
 
   const order: LensName[] = ['trace', 'correctness', 'intent', 'security', 'scrutiny', 'top-up']
   for (const lens of order) {
@@ -410,42 +483,105 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       ran > 0 ? { lens, ran: true, ...figures } : { lens, ran: false, why: 'did not finish' },
     )
   }
+  const cut = new Set(
+    [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()]
+      .filter((f) => f.cut === true)
+      .map((f) => f.path),
+  )
   return {
     plan,
-    notReached: notReached.map((f) => f.path),
+    notReached: [...unshown].filter((path) => !shown.has(path)),
+    linesNotShown: [...new Set([...[...unshown].filter((path) => shown.has(path)), ...cut])],
+    outOfMoney,
+    groupsRan,
     unfinished,
+    skimmedSeen,
     acrossDone,
-    traced: traced && !traceFailed,
+    traceOff: !ctx.trace,
   }
 }
 
 const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ? one : more}`
 
-/** What the review says about how it was read, and whether it may be approved. Counts only: no text of anyone's. */
-export function bigRead(done: BigDone, coverage: Coverage): BigRead {
+/**
+ * What the review says about how it was read, and why it may not be approved. Counted from what was opened;
+ * counts and fixed words only, no text of anyone's.
+ */
+export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): BigRead {
   const { plan } = done
-  // A file counts as read only when a pass opened it: one not reached, or worked from the diff alone, does not.
-  const missed = new Set(
-    [...done.notReached, ...coverage.required.filter((f) => !f.covered).map((f) => f.path)].map(
-      comparablePath,
-    ),
+  const notReached = new Set(done.notReached.map(comparablePath))
+  const opened = new Set(coverage.filesCovered.map(comparablePath))
+  const binary = new Set(
+    [
+      ...coverage.notOpened.filter((f) => f.reason === 'binary').map((f) => f.path),
+      ...coverage.required.filter((f) => f.unreadable !== undefined).map((f) => f.path),
+    ].map(comparablePath),
   )
-  const read = (files: readonly BigFile[]): number =>
-    files.filter((f) => !missed.has(comparablePath(f.path))).length
-  const full = read(plan.groups.flatMap((group) => group.files))
-  const lighter = read(plan.lighter.flat())
+  const counts = { full: 0, lighter: 0, diffOnly: 0, deleted: 0, binary: 0 }
+  const files = new Map(
+    [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()].map((f) => [f.path, f]),
+  )
+  let unopened = 0
+  for (const file of files.values()) {
+    const key = comparablePath(file.path)
+    if (notReached.has(key)) continue
+    if (file.status === 'deleted') counts.deleted++
+    else if (binary.has(key)) counts.binary++
+    else if (opened.has(key)) counts[file.level === 'full' ? 'full' : 'lighter']++
+    else counts.diffOnly++
+  }
+  for (const file of coverage.required) {
+    if (!file.covered && !notReached.has(comparablePath(file.path))) unopened++
+  }
   const skimmed = plan.skimmed.length
-  const incomplete =
-    done.unfinished ||
-    !done.acrossDone ||
-    !done.traced ||
-    missed.size > 0 ||
-    plan.groups.length + plan.lighter.length === 0
+  const said = [
+    counts.full > 0
+      ? `${many(counts.full, 'file', 'files')} read in full in ${many(done.groupsRan, 'group', 'groups')}`
+      : '',
+    counts.lighter > 0
+      ? `${many(counts.lighter, 'test or document', 'tests and documents')} read lightly`
+      : '',
+    counts.diffOnly > 0 ? `${counts.diffOnly} read from the diff only` : '',
+    counts.deleted > 0 ? `${many(counts.deleted, 'deleted file', 'deleted files')}` : '',
+    counts.binary > 0
+      ? `${many(counts.binary, 'image or other binary', 'images and other binaries')} not opened`
+      : '',
+    skimmed > 0
+      ? `${many(skimmed, 'file', 'files')} of recorded data, lock files or installed packages ${done.skimmedSeen ? 'only skimmed' : 'not looked at'}`
+      : '',
+    done.notReached.length > 0 ? `${done.notReached.length} not reached` : '',
+  ].filter((part) => part !== '')
   const lines = [
-    `A large pull request, reviewed in parts: ${many(full, 'file', 'files')} read in full in ${many(plan.groups.length, 'group', 'groups')}, ${many(lighter, 'test or document', 'tests and documents')} read lightly, and ${many(skimmed, 'file', 'files')} of recorded data, generated, vendored or lock files only skimmed.`,
-    ...(done.unfinished || !done.acrossDone
+    `A large pull request, reviewed in parts: ${said.join(', ')}.`,
+    ...(done.linesNotShown.length > 0
+      ? ['Some changed lines of it were not shown to any pass.']
+      : []),
+    ...(done.unfinished || (files.size > 0 && !done.acrossDone)
       ? ['Some passes did not finish, so parts of it are less reviewed than others.']
       : []),
+    ...(unchecked ? ['The checks of its findings did not finish.'] : []),
   ]
-  return { lines, incomplete, notReached: done.notReached }
+  const nothingClose = files.size === 0
+  const holds: [boolean, BigHold][] = [
+    [done.notReached.length > 0, 'big_not_reached'],
+    [done.linesNotShown.length > 0, 'big_lines'],
+    [unopened > 0, 'big_unopened'],
+    [done.unfinished, 'big_pass_failed'],
+    [done.traceOff, 'big_trace_off'],
+    [!done.acrossDone, 'big_across'],
+    [unchecked, 'big_checks'],
+    [skimmed > 0 && !done.skimmedSeen, 'big_skim'],
+    [nothingClose, 'big_data_only'],
+  ]
+  const readCount = counts.full + counts.lighter + counts.deleted
+  const partial = done.notReached.length > 0 || done.linesNotShown.length > 0 || counts.diffOnly > 0
+  return {
+    lines,
+    hold: holds.find(([applies]) => applies)?.[1] ?? null,
+    partial: partial ? readCount : null,
+    outOfMoney: done.outOfMoney,
+    groups: done.groupsRan,
+    notReached: done.notReached,
+    skimmed: plan.skimmed.map((f) => f.path),
+  }
 }

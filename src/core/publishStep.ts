@@ -87,6 +87,7 @@ import type {
 } from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
+import type { HowRead } from './publisher.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { RedactionKinds } from './redact.js'
@@ -508,7 +509,7 @@ type Plan = {
   lensesRan: readonly string[]
   notOpened: readonly string[]
   /** How a big pull request was read; absent for an ordinary one. */
-  howRead?: { lines: readonly string[]; notReached: readonly string[] }
+  howRead?: HowRead
   /** Deleted files and exempt binary files, named as such in the footer. */
   deleted: readonly string[]
   binary: readonly string[]
@@ -747,7 +748,14 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     openedOnly: verdict.openedNotReviewed,
     ...(input.panel.big === undefined
       ? {}
-      : { howRead: { lines: input.panel.big.lines, notReached: input.panel.big.notReached } }),
+      : {
+          howRead: {
+            lines: input.panel.big.lines,
+            notReached: input.panel.big.notReached,
+            outOfMoney: input.panel.big.outOfMoney,
+            partial: input.panel.big.partial,
+          },
+        }),
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     verdict: verdict.verdict,

@@ -2347,6 +2347,8 @@ describe('a pull request shaped like a large recording of tests', () => {
   /** 969 files: 917 of recorded data (invented names) and 52 of test code, past every size an ordinary review stops at. */
   const head = (): Record<string, string> =>
     Object.fromEntries([
+      // The fixture's own base file is left as it was, so the change is these 969 files and no other.
+      ['app.txt', 'one\n'],
       ...Array.from({ length: 917 }, (_, f): [string, string] => [
         `tests/fixtures/orders/order-${f}.json`,
         lines(27, (i) => `{"row":${i},"note":"${'z'.repeat(180)}"}`),
@@ -2371,12 +2373,12 @@ describe('a pull request shaped like a large recording of tests', () => {
     const result = await w.runner()(w.job(), big)
     assert.ok(result.ok, JSON.stringify(result))
     assert.ok(result.diff.length > SCAN.diffChars)
-    assert.equal(result.panel.big?.incomplete, false)
+    assert.equal(result.panel.big?.hold, null)
     assert.deepEqual(result.panel.big?.notReached, [])
     assert.ok(result.panel.costUsd <= 30)
     assert.match(
       result.panel.big!.lines[0]!,
-      /1 file read in full in 1 group, 52 tests and documents read lightly, and 917 files/,
+      /reviewed in parts: 52 tests and documents read lightly, 917 files of recorded data, lock files or installed packages only skimmed\./,
     )
 
     const t = build({
