@@ -152,9 +152,10 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       )
     const argvOf = (run: Run, budget: string, model: string | null): string[] => {
       const args = flags(budget)
-      if (model === null) return args
       const at = args.indexOf('--output-format')
-      return [...args.slice(0, at), '--model', model, ...args.slice(at)]
+      const own = model === null ? [] : ['--model', model]
+      const effort = run === trace ? 'xhigh' : 'medium'
+      return [...args.slice(0, at), ...own, '--effort', effort, ...args.slice(at)]
     }
     assert.deepEqual(
       trace.argv,
@@ -187,6 +188,8 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       assert.deepEqual(
         run.envNames.filter((n) => n !== '__CF_USER_TEXT_ENCODING'),
         [
+          'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+          'CLAUDE_CODE_DISABLE_CLAUDE_MDS',
           'CLAUDE_CODE_PROMPT_CACHE_TTL',
           'GIT_CONFIG_COUNT',
           'GIT_CONFIG_KEY_0',

@@ -224,6 +224,12 @@ export function sumUsage(runs: readonly RunUsage[]): UsageTotals {
   }
 }
 
+/** The effort levels a pass may be asked for (`claude --effort`). */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof EFFORT_LEVELS)[number]
+export const isEffort = (value: unknown): value is Effort =>
+  (EFFORT_LEVELS as readonly unknown[]).includes(value)
+
 /**
  * A review model setting: an alias (`opus`, `opus[1m]`) or a full name, 1 to 100 characters of the same set a reported
  * model name may hold (letters, digits, `.`, `_`, `:`, `-`, `[`, `]`), not starting with `-` so it can never be read

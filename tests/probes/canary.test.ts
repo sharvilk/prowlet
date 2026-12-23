@@ -77,7 +77,7 @@ describe('canary: arguments', () => {
 })
 
 describe('canary: the two argument rewrites', () => {
-  const full = buildClaudeArgs({ maxBudgetUsd: 1, readDeny: ['Read(~/.ssh/**)'] })
+  const full = buildClaudeArgs({ effort: 'medium', maxBudgetUsd: 1, readDeny: ['Read(~/.ssh/**)'] })
 
   it('--without-deny drops the settings pair and nothing else', () => {
     const dropped = lib.dropSettings(full)

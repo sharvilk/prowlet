@@ -396,6 +396,28 @@ that would write its prompt a second time. The owner's own `promptCacheTtl` sett
 owner's Claude settings does: Claude Code puts that block over the environment it was started with. With an API key, or past the plan's
 included usage, Claude Code already uses five minutes, so nothing changes there.
 
+**What a pass is given.** A review depends on PRowlet's settings, not on how you have set up your own Claude Code
+sessions:
+
+```
+claude -p, one pass
+  given       the prompt: the pass's instructions, the pull request's text and diff as untrusted data, and, for the
+              trace, correctness and intent passes, the repository's own instruction files (prompts.ts puts them there)
+              --model (when set)   --effort (always)   --settings (the deny list)
+              CLAUDE_CODE_PROMPT_CACHE_TTL=5m
+  not given   your CLAUDE.md files                 CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
+              Claude Code's auto memory            CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+              your effort level                    --effort
+  still read  your own Claude settings file (--setting-sources user). Its `env` block is put over the environment
+              above and can change it: `CLAUDE_CODE_EFFORT_LEVEL` there wins over --effort
+```
+
+The repository's instruction files never depended on Claude Code loading them: the checkout renames them
+(`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
+
+The effort is `[review] effort` for every pass but the trace (`trace_effort`) and the tie-break (`tiebreak_effort`),
+and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
+
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -3775,6 +3797,9 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # trace = true                 # the trace pass that runs first on every review
 # trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 # tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
+# effort = "medium"            # "low" "medium" "high" "xhigh" "max": every pass but the next two, chat answers, the clear check
+# trace_effort = "xhigh"       # the trace pass
+# tiebreak_effort = "xhigh"    # the tie-break pass
 
 [needs_you]                    # reviewSettings.ts
 # lenses_disagree = "tiebreak" # "tiebreak": a judge pass settles findings the lenses rated on both sides of the nit line; "hold": no pass (a split counts at its higher severity either way)
@@ -6375,6 +6400,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
 | `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass; a split that stays split is counted at the higher of the two severities it was given (a nit against a minor is a minor) and never stops the review or comes to you, in either value. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
 | `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
+| `[review] effort`, `trace_effort`, `tiebreak_effort` | `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
 `review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,

@@ -2038,6 +2038,25 @@ describe('the repository’s own instruction files, read from the default branch
     assert.equal(result.panel.repoMemory?.tip, await git(w.origin, 'rev-parse', 'main'))
   })
 
+  it('gets the instruction files from the prompt alone: Claude Code is told to load none of its own', async () => {
+    const envs: Parameters<typeof nodeProcesses.run>[2]['env'][] = []
+    const seen = recording()
+    const inner = seen.processes.run
+    seen.processes.run = (file, args, options) => {
+      if (file !== 'git') envs.push(options.env)
+      return inner(file, args, options)
+    }
+    const { prompts } = await reviewedWith(
+      'mem-env',
+      { base: { 'CLAUDE.md': 'BASE-CLAUDE-TEXT\n' } },
+      LIMITS_UNTIL_SET,
+      seen,
+    )
+    assert.ok(finderPrompts(prompts).every((p) => filesOf(p)?.includes('BASE-CLAUDE-TEXT')))
+    assert.ok(envs.length >= 3)
+    assert.ok(envs.every((env) => env?.['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] === '1'))
+  })
+
   it('takes all five names in any case and extension, in fill order, and nothing nested', async () => {
     const { prompts } = await reviewedWith('mem-names', {
       base: {

@@ -1040,6 +1040,25 @@ describe('doctor: config.toml and the state folder', () => {
     )
   })
 
+  it('says which effort the passes are asked for, and what overrides it', async () => {
+    const check = async (toml: string) => {
+      const m = await machine({ files: { [CONFIG]: `${PINNED}${toml}` } })
+      m.files.files.get(CONFIG)!.mode = 0o600
+      return (await m.checks()).by('review.effort')
+    }
+    const standard = await check('')
+    assert.equal(standard.status, 'ok')
+    assert.equal(
+      standard.message,
+      'Reviews ask Claude for `medium` effort, the trace for `xhigh` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all three.',
+    )
+    assert.match(
+      (await check('[review]\neffort = "low"\ntrace_effort = "high"\ntiebreak_effort = "max"\n'))
+        .message,
+      /^Reviews ask Claude for `low` effort, the trace for `high` and the tie-break for `max` /,
+    )
+  })
+
   it('reports where links open on its own line, apart from the limits', async () => {
     const text = `open_links_with = "chrome-profile:Profile 2"\n${PINNED}[limits]\nmax_diff_chars = 900000\n`
     const m = await machine({ files: { [CONFIG]: text } })
