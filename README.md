@@ -597,8 +597,10 @@ its limits in its own way.
 ## Limits, timeouts and tries
 
 PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off
-until you set it in `config.toml`, except `prompt_repo_memory_chars`, which is 24,000 until set. A limit is a whole number, with `0` or leaving it out meaning no limit; the one
-exception is `ask_scope`, which takes a word and means `"changed_files"` until set. `prowlet status` and
+until you set it in `config.toml`, except the size of the repository's instruction files in a prompt
+(`prompt_repo_memory_chars`, 24,000 until set), chat questions a day (`asks_per_day`, 50) and the rows PRowlet keeps in its
+own database (`history_rows_kept`, 20,000, and `notifications_kept`, 5,000). A limit is a whole number, and `0` is no limit;
+`ask_scope` takes a word and means `"changed_files"` until set. `prowlet status` and
 `prowlet doctor` list the ones that differ from these defaults. Limits GitHub forces stay (a review body of at most 65,536 characters, 100
 items to a page, and the 250 commits GitHub lists for a pull request, whose messages PRowlet reads with `git log` when
 there are more), and so does the injection scan's protection, described under "What stays fixed" below. The give-up

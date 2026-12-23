@@ -3740,7 +3740,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # enabled = true               # false: `start` starts no local API and opens no port; takes effect at the next start
 # port = 47615                 # 1024 to 65535; takes effect at the next start
 
-[limits]                       # limits.ts: every key off until set (except prompt_repo_memory_chars, 24000), 0 is none (a whole number)
+[limits]                       # limits.ts: off until set, except the four whose lines say a number; 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
 # max_verified_findings = 20   # the verifier checks at most this many findings, the most severe first
 # max_commits = 250    # more commits: not reviewed
@@ -3752,8 +3752,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # holds_per_pass = 10
 # confirmations_per_pass = 200
 # claim_sweep_jobs = 10
-# history_rows_kept = 20000   # rows of `prowlet log`; 0 keeps them all; a closed pull request's rows also go 30 days after the close
-# notifications_kept = 5000   # handled notifications; 0 keeps them all
+# history_rows_kept = 20000   # rows of `prowlet log`; 20000 until set, 0 keeps them all; a closed pull request's rows also go 30 days after the close
+# notifications_kept = 5000   # handled notifications; 5000 until set, 0 keeps them all
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 # asks_per_day = 50            # chat questions a local day; 50 until set, 0 for no limit
 # ask_diff_chars = 100000      # diff characters put in a chat question's prompt
@@ -4226,9 +4226,10 @@ only records, for every exit code.
 **The read bound.** One question reads GitHub with GET requests only, at most 21: the pull request once, and at most five
 pages of 100 of each of the check runs, the conversation comments, the line comments and the reviews. A list that goes past
 five pages is read as far as that and the answer says it is partial. There is no setting for this bound and no spending cap
-by default. Five settings are optional, unset by default, and bound questions further when the owner sets them:
-`[limits] asks_per_day`, `[limits] ask_conversation_entries`, `[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`.
-`prowlet status` says so while none of them is set, and lists the ones that are in its `limits` row.
+by default; `[limits] asks_per_day` bounds the questions of a day (50 until set). Four settings are optional, unset by
+default, and bound questions further when the owner sets them: `[limits] ask_conversation_entries`,
+`[limits] ask_comment_chars`, `[limits] ask_diff_chars` and `[schedule] ask_budget_usd`. `prowlet status` says so while
+none of the five has been changed, and lists the ones that have in its `limits` row.
 
 **Cost lines.** `prowlet status` has an `asks today` row and `prowlet usage` an `asks: N, $X` line (only when a question ran in
 the window; `--json` always carries `asks: { count, costUsd, unreported }`). They count every question that ran to an end,

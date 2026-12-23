@@ -2,8 +2,8 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// Every key here is off until the owner sets it, except `prompt_repo_memory_chars` (24,000 until set), `history_rows_kept`
-// (20,000) and `notifications_kept` (5,000), so the database stops growing on its own; all
+// Every key here is off until the owner sets it, except `prompt_repo_memory_chars` (24,000 until set), `asks_per_day` (50),
+// and `history_rows_kept` (20,000) and `notifications_kept` (5,000), so the database stops growing on its own; all
 // are whole numbers (0 is no limit) except `ask_scope`, a word that means "changed_files" until set. What is not a
 // setting: a limit GitHub or the operating system forces (the review body size, the page size), the pre-trust scan's
 // fixed sizes and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as
