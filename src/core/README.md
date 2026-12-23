@@ -6361,7 +6361,8 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
   lens is one entry and one prompt.
 - **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
-  it, and the body says where the other code is; a path outside the diff still makes the answer unusable.
+  it, and the body says where the other code is. The exception is something claimed or needed that is missing from a file
+  the diff does not touch: that file is named, with no line (see "Findings outside the diff").
 - **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
   the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
   property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
