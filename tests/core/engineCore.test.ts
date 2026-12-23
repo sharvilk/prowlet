@@ -115,7 +115,7 @@ describe('engine environment', () => {
     const out = engineEnv(source)
     assert.deepEqual(
       Object.keys(out).filter((n) => !n.startsWith('GIT_CONFIG_')),
-      ['HOME', 'PATH', 'USER', 'LANG'],
+      ['HOME', 'PATH', 'USER', 'LANG', 'CLAUDE_CODE_PROMPT_CACHE_TTL'],
     )
     assert.equal(out.PATH, '/usr/bin')
   })
@@ -132,7 +132,7 @@ describe('engine environment', () => {
       Object.keys(out)
         .filter((n) => !n.startsWith('GIT_CONFIG_'))
         .sort(),
-      ['HOME', 'LANG', 'PATH', 'USER'],
+      ['CLAUDE_CODE_PROMPT_CACHE_TTL', 'HOME', 'LANG', 'PATH', 'USER'],
     )
   })
 
@@ -147,6 +147,21 @@ describe('engine environment', () => {
     assert.equal(out.NO_PROXY, 'localhost,.example.com')
     assert.equal(out.HTTPS_PROXY, undefined)
     assert.equal(out.https_proxy, undefined)
+  })
+
+  it("asks for the 5-minute prompt cache, whatever the owner's shell says", () => {
+    assert.equal(engineEnv({}).CLAUDE_CODE_PROMPT_CACHE_TTL, '5m')
+    const out = engineEnv(
+      {
+        CLAUDE_CODE_PROMPT_CACHE_TTL: '1h',
+        ENABLE_PROMPT_CACHING_1H: '1',
+        FORCE_PROMPT_CACHING_5M: '0',
+      },
+      [...ENGINE_ENV_ALLOW, 'CLAUDE_CODE_PROMPT_CACHE_TTL'],
+    )
+    assert.equal(out.CLAUDE_CODE_PROMPT_CACHE_TTL, '5m')
+    assert.equal(out.ENABLE_PROMPT_CACHING_1H, undefined)
+    assert.equal(out.FORCE_PROMPT_CACHING_5M, undefined)
   })
 
   it('leaves out a listed name that is unset', () => {

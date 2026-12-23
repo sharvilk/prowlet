@@ -58,6 +58,12 @@ export function gitSafetyEnv(): Record<string, string> {
   return out
 }
 
+// How long Claude keeps a pass's prompt cached. On a subscription Claude Code asks for an hour, which costs 2 times the
+// input price to write; five minutes costs 1.25 times. A pass reads its cache again on its next turn, seconds later,
+// and is over within minutes, so the longer life buys nothing. It also wins over the owner's own `promptCacheTtl`, which
+// is chosen for a person's session with breaks in it. A Claude Code older than 2.1.242 ignores it.
+const PASS_CACHE_TTL = { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' } as const
+
 export function engineEnv(
   source: Readonly<Record<string, string | undefined>>,
   allow: readonly string[] = ENGINE_ENV_ALLOW,
@@ -74,5 +80,5 @@ export function engineEnv(
     }
     out[name] = value
   }
-  return { ...out, ...gitSafetyEnv() }
+  return { ...out, ...PASS_CACHE_TTL, ...gitSafetyEnv() }
 }
