@@ -435,7 +435,7 @@ describe('Remember this: what the page says about the review it asked for and ab
   })
   it('does not promise the note when the service stopped before an answer', () => {
     const said = render.actionOutcome(0, null, 'remember-finding').say
-    assert.ok(!said.includes('the screen will show it shortly'), said)
+    assert.ok(!said.includes('the change shows once it is done'), said)
     assert.match(said, /whether the note was kept shows on the repository's Memory page/)
     assert.equal(render.actionOutcome(0, null, 'dismiss').say, render.ACTION_PENDING)
   })

@@ -941,6 +941,17 @@ flow('messages', async ({ page }, step) => {
     await sleep(300)
     assert.equal(await page.eval('document.activeElement?.id'), 'refresh')
   })
+  await step('leaving with the dialog open counts as another screen too', async () => {
+    await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await page.click('button[data-key="review-pull"]')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    await go(page, '#/needs-you', title('Needs you'))
+    await confirmAndWait(page)
+    await page.waitFor('window.__held.length === 1', 'the action to be sent')
+    await answerHeld(page, 422, 'the draft is gone')
+    const said = await waitNotice(page, 'the draft is gone')
+    assert.match(said, /^acme\/api#101: Could not do that: the draft is gone/)
+  })
 })
 
 flow('narrow window', async ({ page }, step) => {

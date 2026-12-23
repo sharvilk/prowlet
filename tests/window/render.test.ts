@@ -1787,7 +1787,7 @@ describe('what an action asks and says', () => {
         signedOut: false,
         ok: false,
         pending: true,
-        say: 'PRowlet may still be doing that; the screen will show it shortly.',
+        say: 'PRowlet may still be doing that; the change shows once it is done.',
       })
     }
     assert.equal(render.actionOutcome(503, null, 'dismiss').say, render.ACTION_PENDING)
@@ -1811,7 +1811,7 @@ describe('what an action asks and says', () => {
     const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(
       script,
-      /showNotice\(\s*moved \? answerElsewhere\(action, outcome\.say\) : outcome\.say,\s*noticeLifetime\(outcome\),\s*outcome\.warning === true,?\s*\)/,
+      /showNotice\(\s*moved\(\) \? answerElsewhere\(action, outcome\.say\) : outcome\.say,\s*noticeLifetime\(outcome\),\s*outcome\.warning === true,?\s*\)/,
     )
     assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
     assert.match(script, /actionOutcome\(0, null, outcomeKind\(action\), action\.reason\)/)
@@ -1824,6 +1824,18 @@ describe('what an action asks and says', () => {
     const cleared = body.indexOf('showNotice(null)')
     assert.ok(from > 0 && cleared > body.indexOf('gate.start()'))
     assert.ok(cleared < body.indexOf('await post('))
+  })
+
+  it('counts the screen as left from the moment the dialog opened, and moves no focus on another screen', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(script, /asked = \{ action, key, view, answers: null, at: location\.hash \}/)
+    assert.match(script, /perform\(withAnswers\(action, answers\), key, at\)/)
+    const from = script.indexOf('async function perform(')
+    const body = script.slice(from, script.indexOf('\n}\n', from))
+    const focus = body.indexOf('focusKey(')
+    assert.equal(body.split('focusKey(').length, 2)
+    // read again after the redraw: the owner can leave while the screen is being read
+    assert.ok(body.lastIndexOf('if (!moved() &&', focus) > body.indexOf('await render('))
   })
 
   it('names what an answer is about when the owner went to another screen while the action ran', () => {

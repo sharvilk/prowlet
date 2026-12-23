@@ -554,10 +554,12 @@ async function navigate() {
   schedule()
 }
 
-/** Asks the service to do a confirmed action, shows what it answered, and reads the screen again. */
-async function perform(action, key) {
+/**
+ * Asks the service to do a confirmed action, shows what it answered, and reads the screen again. `at` is the screen its
+ * button was on; the owner can leave it while the dialog is open or while the action runs.
+ */
+async function perform(action, key, at = location.hash) {
   if (!gate.start()) return
-  const at = location.hash
   // the message of the action before is not about this one, so it goes now and not when this one is answered
   showNotice(null)
   markBusy()
@@ -584,16 +586,16 @@ async function perform(action, key) {
     action.remember === true && !outcome.ok
       ? { key: reasonKey(action), reason: action.reason }
       : null
-  const moved = location.hash !== at
+  const moved = () => location.hash !== at
   showNotice(
-    moved ? answerElsewhere(action, outcome.say) : outcome.say,
+    moved() ? answerElsewhere(action, outcome.say) : outcome.say,
     noticeLifetime(outcome),
     outcome.warning === true,
   )
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
   // on another screen, or when an owner is already typing the next note in the field, focus stays where it is
-  if (!moved && (action.kind !== 'add-note' || document.activeElement?.id !== 'note-text'))
+  if (!moved() && (action.kind !== 'add-note' || document.activeElement?.id !== 'note-text'))
     focusKey(action.kind === 'remove-note' && outcome.ok ? next : key)
   schedule()
 }
@@ -680,7 +682,7 @@ function ask(action, key) {
     Date.now(),
     lastInbox?.home?.kpis?.today ?? null,
   )
-  asked = { action, key, view, answers: null }
+  asked = { action, key, view, answers: null, at: location.hash }
   document.getElementById('confirm-title').textContent = view.title
   document.getElementById('confirm-text').textContent = view.text
   showFacts(view.facts)
@@ -716,10 +718,10 @@ document.getElementById('confirm-no').addEventListener('click', () => dialog.clo
 // Esc fires `cancel` and closes the dialog; focus goes back to the button that opened it, by its key, because a
 // refresh may have drawn the screen again meanwhile.
 dialog.addEventListener('close', () => {
-  const { action, key, answers } = asked ?? {}
+  const { action, key, answers, at } = asked ?? {}
   asked = null
   if (action === undefined) return
-  if (dialog.returnValue === 'confirm') perform(withAnswers(action, answers), key)
+  if (dialog.returnValue === 'confirm') perform(withAnswers(action, answers), key, at)
   else focusKey(key)
 })
 
