@@ -1062,7 +1062,7 @@ describe('doctor: config.toml and the state folder', () => {
     )
     assert.match(
       (await check('[review]\ntrace_effort = "xhigh"\n')).message,
-      /No second trace runs before an approval: `trace_effort` is already at or above `approval_trace_effort` \(`xhigh`\)\./,
+      /No second trace runs before an approval when the first one finished: `trace_effort` is already at or above `approval_trace_effort` \(`xhigh`\)\./,
     )
     // with the first trace off there is one before an approval, and it is not a second one
     for (const effort of ['medium', 'xhigh']) {

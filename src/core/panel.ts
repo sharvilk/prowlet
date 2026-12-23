@@ -1051,10 +1051,6 @@ async function runPasses(
       : (options.traceModel ?? options.model ?? null)
   const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
   const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
-  // With the first trace off, an approval still needs one trace, whatever the two efforts say.
-  const readsTwice =
-    options.wouldApprove !== undefined &&
-    (options.trace === false || isLighterEffort(traceEffort, approvalEffort))
   const traceRun = (pass: 'trace' | 'deep-trace', ahead: PassName[], effort: Effort) =>
     run(
       pass,
@@ -1101,6 +1097,12 @@ async function runPasses(
       lensRecords.push({ lens: 'trace', ran: false, why: 'did not finish' })
     }
   }
+
+  // With no first trace (off, or one that did not finish), an approval still needs one, whatever the two efforts say.
+  const readsTwice =
+    options.wouldApprove !== undefined &&
+    (!lensRecords.some((one) => one.lens === 'trace' && one.ran) ||
+      isLighterEffort(traceEffort, approvalEffort))
 
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
@@ -1449,29 +1451,27 @@ async function runPasses(
     )
     if (tie !== null && 'stop' in tie) return tie.stop
     if (tie === null) return 'unfinished'
-    {
-      signals = addSignals(signals, tie.answer.signals)
-      const opened = filesRead(tie.ran.value.toolCalls, spellings)
-      for (const unit of units) {
-        const decision = tie.answer.byId.get(unit.id)
-        if (
-          decision === undefined ||
-          !opened.has(comparablePath(unit.path)) ||
-          unit.members.some(unopenable) ||
-          decision.reason.trim() === ''
-        )
-          continue
-        if (!applySettlement(unit, decision.severity, decision.reason)) continue
-        for (const member of unit.members) settledUnits.add(member.id)
-      }
-      lensRecords.push({
-        lens: 'tiebreak',
-        ran: true,
-        findings: units.length,
-        costUsd: tie.ran.chargedUsd,
-        readCalls: readCount(tie.ran.value.toolCalls),
-      })
+    signals = addSignals(signals, tie.answer.signals)
+    const opened = filesRead(tie.ran.value.toolCalls, spellings)
+    for (const unit of units) {
+      const decision = tie.answer.byId.get(unit.id)
+      if (
+        decision === undefined ||
+        !opened.has(comparablePath(unit.path)) ||
+        unit.members.some(unopenable) ||
+        decision.reason.trim() === ''
+      )
+        continue
+      if (!applySettlement(unit, decision.severity, decision.reason)) continue
+      for (const member of unit.members) settledUnits.add(member.id)
     }
+    lensRecords.push({
+      lens: 'tiebreak',
+      ran: true,
+      findings: units.length,
+      costUsd: tie.ran.chargedUsd,
+      readCalls: readCount(tie.ran.value.toolCalls),
+    })
     return null
   }
   const tied = await tiebreak(new Set(all))

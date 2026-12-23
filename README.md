@@ -618,19 +618,20 @@ what the review had left (the posted review names no setting), and `prowlet stat
 budget is set, that an approval needs room for a second trace, with the dearest one on record when there is one. Both
 readings count in the review's longest run.
 
-When the second reading fails, runs out of time or budget, one of the checks of what it found does not finish, or the
-pull request gets a new commit first, there is no approval: the review is posted as a Comment that says "Not approved:
-the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", with everything
-already found (the same line stands under the findings when there are some), and the next review does the same check.
+When the second reading fails, runs out of time or budget, or one of the checks of what it found does not finish, there
+is no approval: the review is posted as a Comment that says "Not approved: the final, more thorough check of this commit
+did not finish. Ask for the review again to retry it.", with everything already found (the same line stands under the
+findings when there are some), and the next review does the same check. When the pull request gets a new commit first,
+nothing is posted, as for any review whose commit is no longer the newest, and the new commit gets the review.
 What the review answered fixed for a standing request for changes of PRowlet's own is kept, but the request is not
 taken back by that review. A usage limit, a throttle or an administrator's pause met by the second reading puts the
 whole review back in the queue, as when an earlier pass meets one, and nothing of it is posted; stopping PRowlet does
 the same. If approval becomes possible only while a review is running (you switch approvals on, say), that review did
 not run the second reading: it says so, and asking again runs it. No second trace runs where nothing could be approved
 (no `approve = true`, `publish` not `"post"`, `prowlet approvals off`), or where `trace_effort` is already at or above
-`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. With `trace = false` there is no first
-trace, and a review that would be approved is still traced once, at `approval_trace_effort`, whatever `trace_effort`
-says. To ask whether a review would be approved, a repository that approves and posts has the pull request, its commit
+`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. No approval goes out without a trace that
+finished: when there is no first one (`trace = false`) or it did not finish, a review that would be approved is traced
+at `approval_trace_effort` before, whatever `trace_effort` says. To ask whether a review would be approved, a repository that approves and posts has the pull request, its commit
 messages and its state read from GitHub once more for each review (twice while PRowlet's own request stands), on top of
 the reads that publishing makes; a read that fails there runs the second trace rather than skipping it.
 `prowlet usage` and the pull request's page list it as "deep-trace" and "Deep trace", with its cost.

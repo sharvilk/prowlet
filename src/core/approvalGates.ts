@@ -350,7 +350,10 @@ export type ApprovalFactsInput = {
   deletionsUnsearched?: boolean
   /** Hidden characters were found in added lines. Absent means false: only the decision knows, and it never approves such a change, so no later look has one to re-decide. */
   hiddenInCode?: boolean
-  /** Absent means false: only a review's own decision knows, and no hold is left for one that was read lightly. */
+  /**
+   * Absent means false: only a review's own decision knows. No hold is left for one that was read lightly; a hold made
+   * by a version before the second reading existed is decided as that version would have.
+   */
   lightRead?: boolean
   unfinishedRead?: boolean
   state: PrState | null

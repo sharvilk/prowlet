@@ -435,6 +435,49 @@ describe('a light trace, and a deep one before an approval', () => {
     assert.equal(t.rig.w.approved().length, 1)
   })
 
+  const lost: [string, Trace][] = [
+    ['ran out of time', ranOf('', { timedOut: true, killed: true })],
+    ['answered with something unusable', built('not an answer')],
+  ]
+  for (const [name, first] of lost) {
+    it(`never approves with no trace at all: one already at xhigh that ${name} is made up for`, async () => {
+      const options = { traceEffort: 'xhigh' as const }
+      const t = await published({ first, options })
+      assert.deepEqual(
+        t.traces().map((r) => r.effort),
+        ['xhigh', 'xhigh'],
+      )
+      assert.equal(t.panel.deepTrace, 'done')
+      assert.equal(t.rig.w.approved().length, 1)
+      const both = await published({ first, second: first, options })
+      assert.equal(both.panel.deepTrace, 'failed')
+      assertHeld(both)
+    })
+  }
+
+  const held: [string, Partial<PrState>][] = [
+    ['checks failed', { checks: 'failing' }],
+    [
+      'another reviewer asked for changes',
+      { changeRequestedBy: [{ login: 'pat', reviewId: 7 }] } as unknown as Partial<PrState>,
+    ],
+  ]
+  for (const [name, over] of held) {
+    it(`a minor question while ${name}: no second reading, and nothing says one was missing`, async () => {
+      const prState: PrState = { ...CLEAR_STATE, ...over }
+      const t = await published({
+        first: answer(found('minor')),
+        verdict: 'unsure',
+        publish: { ...APPROVING, prState },
+      })
+      assert.deepEqual(t.rig.w.approved(), [])
+      const said = [t.rig.w.commented()[0]?.body, t.step.notification?.summary, t.step.note].join(
+        '\n',
+      )
+      assert.doesNotMatch(said, /more thorough check|Ask for the review again/)
+    })
+  }
+
   it('follows the same rule in a dry run', async () => {
     const t = await published({ publish: { ...APPROVING, dry: true } })
     assert.equal(t.traces().length, 2)

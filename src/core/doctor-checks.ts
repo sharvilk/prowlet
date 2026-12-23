@@ -340,7 +340,7 @@ export async function fileChecks(
           ? `A review that would be approved runs the trace at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).${room}`
           : isLighterEffort(traceEffort, approvalTraceEffort)
             ? `A review that would be approved reads the trace again at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).${room}`
-            : `No second trace runs before an approval: \`trace_effort\` is already at or above \`approval_trace_effort\` (\`${approvalTraceEffort}\`).`
+            : `No second trace runs before an approval when the first one finished: \`trace_effort\` is already at or above \`approval_trace_effort\` (\`${approvalTraceEffort}\`).`
         out.push(
           result(
             'review.effort',

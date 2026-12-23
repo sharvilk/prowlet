@@ -6489,7 +6489,8 @@ verify and tie-break limits, plus the trace, cross, verify and tie-break limits 
 
 ```text
  runPanel: ... the gate ─► result
-      │  trace_effort below approval_trace_effort, and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
+      │  no first trace that finished, or trace_effort below approval_trace_effort,
+      │  and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
       ▼
  wouldApprove(result)     the publish step's own decision over the same facts (`publishStep.ts`): an approval, or a
       │ no ─► `not_run`   Comment whose reason can lift by itself (running checks, another's request for changes,
@@ -6509,7 +6510,8 @@ them again and decides on what it reads. The step takes PRowlet's own standing r
 any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
 asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
 
-With `trace = false` the second trace runs whatever the two efforts are. A finding the first trace already reported (same
+With no first trace that finished (`trace = false`, or one that timed out or answered unusably) the second trace runs
+whatever the two efforts are, so an approval never rests on none. A finding the first trace already reported (same
 file, category and title, on the same or overlapping lines or both without a line, no more severe, and neither refuted
 nor lowered) is one finding. Its findings are lens `trace` in every rule, so a refuted one holds nothing under
 `refuted_holds_approval = "lens"`. It adds no Reads to the coverage.
@@ -6530,7 +6532,8 @@ fixed is kept on its row for the next one.
 
 | What happens | `deepTrace` | What a person sees |
 | --- | --- | --- |
-| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out, exceeds the budget or answers unusably; the head moved | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out, exceeds the budget or answers unusably | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the head moved before or during it | `failed` | nothing is posted; the notice says the pull request changed after the review read it, as for any review of an older head |
 | the review became approvable only after `wouldApprove` answered (approvals switched on, a pause lifted) | `not_run` | "Not approved: this review did not run the final, more thorough check that an approval needs. Ask for the review again to run it." |
 | a stop, a read outside the checkout, a forbidden tool that was not refused, a usage limit, a throttle, an administrator's pause | none: the review ends | as from any pass: nothing is posted, and the job goes back to the queue where the pass before would put it |
 
