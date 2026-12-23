@@ -807,7 +807,7 @@ describe('a re-review job at claim', () => {
         verdict: 'accepted',
         reason: null,
         baseline: false,
-        checkedAt: T0,
+        checkedAt: T0 - 5 * 60_000,
         fingerprint: null,
         detail: null,
       },

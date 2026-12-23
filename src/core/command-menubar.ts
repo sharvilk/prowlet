@@ -15,6 +15,7 @@ import { buildMenuModel } from './menubar-model.js'
 import { describeStatus, installMenubar, menubarStatus, removeMenubar } from './menubar-install.js'
 import type { MenubarOutcome } from './menubar-install.js'
 import { isPullPageUrl } from './openLinks.js'
+import { firstReviewWaits } from './firstReviewWait.js'
 import { inboxDocument, readInbox } from './views.js'
 
 const SYNOPSIS = 'menubar install|remove|status'
@@ -65,7 +66,16 @@ async function visible(
 async function model(context: CommandContext): Promise<number> {
   return withState(context, async ({ config, store }) => {
     const { clock, app } = context.ports
-    const view = readInbox(store, await app.lock.inspect(), config.schedule.timeZone, clock.now())
+    const view = readInbox(
+      store,
+      await app.lock.inspect(),
+      config.schedule.timeZone,
+      clock.now(),
+      undefined,
+      undefined,
+      [],
+      firstReviewWaits(store, config.watch, clock.now()).until,
+    )
     const menu = buildMenuModel({
       inbox: inboxDocument(view),
       windowEnabled: config.window.enabled,
