@@ -42,7 +42,8 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
   replaced by a script chosen by words in the question ("slowly" sends the answer in parts, "break" fails, "wait forever"
   runs until it is cancelled, anything else answers at once); no program is started. The engine writes an answer once, at
   the end, so the parts are laid over the running question as the API reads it, to show how the page draws a growing one.
-  `askFlows.ts` holds the Ask tab's flows, which run last: they add questions and change nothing else.
+  `askFlows.ts` holds the Ask tab's flows, which run last: they add questions and change nothing else, and each signs
+  in again, since the flow before them ends the session.
 - `server.ts` signs the page in the way `prowlet open --print` does (a one-time code in the address, posted by the page).
   The actions are the service's own command handlers; the fake GitHub answers the reads and the fake review writer
   records every write, so the flows can show that Post the draft submits one Comment and nothing else. No request leaves

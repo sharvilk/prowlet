@@ -28,6 +28,13 @@ const value = (page: Page): Promise<string> =>
 const focused = (page: Page): Promise<string> =>
   page.eval<string>('document.activeElement?.id ?? ""')
 
+/** A page signed in again: the flow that runs before these ends the session on purpose. */
+async function signIn(page: Page, server: Server): Promise<void> {
+  await page.goto('about:blank')
+  await page.goto(`${server.url}/#c=${await server.mintCode()}`)
+  await page.waitFor("document.getElementById('statusbar')?.innerText.length > 5", 'the page')
+}
+
 /** Opens a pull request and its Ask tab. */
 async function openAsk(page: Page, number: number): Promise<void> {
   await page.eval(`location.hash = '#/pull/acme/api/${number}'`)
@@ -56,7 +63,8 @@ const waitLog = (page: Page, words: string, ms = 12_000): Promise<void> =>
   )
 
 export function askFlows(flow: Register): void {
-  flow('ask: answer and sources', async ({ page }, step) => {
+  flow('ask: answer and sources', async ({ page, server }, step) => {
+    await signIn(page, server)
     await page.viewport(1280)
     await step(
       'an empty tab offers three starters that fill the input and send nothing',
@@ -146,6 +154,7 @@ export function askFlows(flow: Register): void {
   })
 
   flow('ask: cancel, fail, reload', async ({ page, server }, step) => {
+    await signIn(page, server)
     await page.viewport(1280)
     await step('a pending question is cancelled from the window', async () => {
       await openAsk(page, 102)
@@ -182,7 +191,8 @@ export function askFlows(flow: Register): void {
       )
     })
     await step('a pull request with no review has no input and offers one', async () => {
-      await openAsk(page, 133)
+      // its review failed, so there is none; a backlog row would have been queued by the backlog flow
+      await openAsk(page, 126)
       assert.equal(await page.count(INPUT), 0)
       assert.ok((await page.text('.ask')).includes('A review must exist before you can ask'))
       assert.equal(await page.count('.ask [data-action="review-again"]'), 1)
@@ -202,6 +212,7 @@ export function askFlows(flow: Register): void {
   flow(
     'ask: refused and unreadable',
     async ({ page, server }, step) => {
+      await signIn(page, server)
       await page.viewport(1280)
       await step('a second question from one window is refused and stays typed', async () => {
         await openAsk(page, 102)
@@ -239,6 +250,7 @@ export function askFlows(flow: Register): void {
   )
 
   flow('ask: hostile, earlier, widths', async ({ page, server }, step) => {
+    await signIn(page, server)
     const now = Date.now()
     const hostile =
       '<img src=x onerror="window.pwned=1"><script>window.pwned=2</script> [go](javascript:window.pwned=3) https://evil.example/x'
