@@ -1062,7 +1062,8 @@ async function runPasses(
    * is run once more on the same prompt, and only that run is judged: `chargedUsd` and `readCalls` are both runs'.
    * Anything else that ended either run is returned as it is, so a safety failure is never asked again. A big review
    * and the second reading before an approval go on without a pass, so neither asks again. With no money left for a
-   * second run, or one that stops at its cap, the first answer stands and the review fails on it.
+   * second run, one that stops at its cap or one whose prompt is too large, the first answer stands and the review fails
+   * on it.
    */
   async function readPass<A>(
     pass: PassName,
@@ -1099,7 +1100,9 @@ async function runPasses(
     const used = passUsage[at]
     if (used !== undefined) passUsage[at] = { ...used, askedAgain: true }
     if (!second.ok) {
-      return second.failure.kind === 'budget' ? first : { ok: false, ran: second }
+      // Too large is said of the longer second prompt alone, and would end the job for good.
+      const none = second.failure.kind === 'budget' || second.failure.kind === 'prompt-too-large'
+      return none ? first : { ok: false, ran: second }
     }
     return {
       ok: true,

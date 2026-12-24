@@ -1905,14 +1905,14 @@ cross-examination and the refuter's first try get one more run before an unreada
         fewer than 2 passes asked again, and money left? ── no ─► fail (bad-findings | bad-cross | bad-verdicts)
                             │ yes   (head check and stop signal, as before any pass)
                             ▼
-        same prompt + "Your last answer could not be read. ..." ─► read? ── yes ─► go on, judged by this answer alone
+        same prompt + "This is a second run: ..." ─► read? ── yes ─► go on, judged by this answer alone
                                                                      │ no ─► fail, as above
 ```
 
 "Unreadable" is every `bad-findings`, `bad-cross` and `bad-verdicts` answer: no one JSON answer in it, or one the
 validator rejects. Nothing of that answer enters the second prompt. A second run that ends any other way (time, usage
 limit, moved head, stop, a read outside the checkout, a forbidden tool) ends the review as that; one that stops at its
-spending cap leaves the first failure standing. Both runs are in `passUsage`, `passRecords` and the lens record's cost
+spending cap, or whose prompt, longer by that sentence, is too large, leaves the first failure standing. Both runs are in `passUsage`, `passRecords` and the lens record's cost
 and Reads (coverage counts the second run's Reads only), and the second is marked `askedAgain`, which `prowlet log`
 prints as `the <pass> pass was asked again`. A big review and the second reading before an approval ask nothing again:
 they already go on without such a pass. `reviewLimitMs` and `unownedFolderAgeMs` allow for the two extra runs, each as

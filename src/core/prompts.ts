@@ -679,4 +679,4 @@ export function tiebreakPrompt(input: TraceInput, units: readonly TiebreakUnit[]
  * Nothing of that answer goes into it, since it is untrusted text.
  */
 export const askAgainPrompt = (prompt: string): string =>
-  `${prompt}\n\nYour last answer could not be read. Answer with the one JSON object described above and nothing else.`
+  `${prompt}\n\nThis is a second run: the answer of the first could not be read, and nothing of it is kept. Do all of the work above again, the reading included, then answer with the one JSON object described above and nothing else.`

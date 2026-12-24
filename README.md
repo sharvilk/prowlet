@@ -237,7 +237,7 @@ counted in what the review used. The review fails, and is tried again from the s
 that way, or when its money has nothing left for another run. A pass that ran out of time or money, met a usage limit or
 broke a safety rule is never asked again. The failure says `the reviewer's answer could not be read`, with the answer's
 length and what it held (no JSON object, one that does not parse, several different ones), never its text. A [big pull
-request](#big-pull-requests) goes on without such a pass, as it always has.
+request](#big-pull-requests), and the second reading before an approval, go on without such a pass, as they always have.
 
 Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
 request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook.

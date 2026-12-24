@@ -388,6 +388,11 @@ describe('what the failure says of an answer that cannot be read', () => {
     ['ZEBRA {"findings":[]} {"findings":[1]}', 'several different JSON objects'],
     ['ZEBRA {"findings":[]} {"cut', 'JSON, but no one object that is plainly the answer'],
     ['ZEBRA {"other":1}', 'JSON, but no one object that is plainly the answer'],
+    // more braces than the reader tries: whether one of them parses is not known
+    [
+      `ZEBRA ${'{ y } '.repeat(150)}{"findings":[]} ${'{ y } '.repeat(150)}`,
+      'JSON, but no one object that is plainly the answer',
+    ],
   ]
   for (const [text, shape] of shapes) {
     it(`says ${shape}, the length, and nothing of the answer`, () => {

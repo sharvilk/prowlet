@@ -13,7 +13,21 @@ import type { Answer, Sized } from '../bigRig.js'
 const MARKER = 'ZEBRAWORD'
 const BAD = `${MARKER}: everything looks fine to me`
 const ADDED =
-  '\n\nYour last answer could not be read. Answer with the one JSON object described above and nothing else.'
+  '\n\nThis is a second run: the answer of the first could not be read, and nothing of it is kept. Do all of the work above again, the reading included, then answer with the one JSON object described above and nothing else.'
+
+/** A run whose prompt `claude` found too long to send, so that it was saved to a file. */
+const TOO_LARGE = [
+  { type: 'system', tag: 'prompt_as_file' },
+  {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: '{"findings":[]}',
+    total_cost_usd: 0.01,
+  },
+]
+  .map((line) => JSON.stringify(line))
+  .join('\n')
 
 const FILES = ['src/a.ts', 'package.json']
 const DIFF = `${added('src/a.ts', 3)}\n${added('package.json', 3)}\n`
@@ -253,6 +267,20 @@ describe('a pass whose answer cannot be read is asked once more', () => {
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, 'outside-read')
     assert.ok(!JSON.stringify(result).includes(MARKER))
+  })
+
+  it('fails on the first answer when the second prompt is too large, so that the review is tried again', async () => {
+    const { result, stages } = await panel({
+      answer: (stage, n) =>
+        stage === 'correctness'
+          ? n === 1
+            ? { text: BAD }
+            : { over: { stdout: TOO_LARGE } }
+          : undefined,
+    })
+    assert.ok(!result.ok)
+    assert.equal(result.failure.kind, 'bad-findings')
+    assert.deepEqual(stages, ['correctness', 'correctness'])
   })
 
   it('fails as before when no money is left for a second run', async () => {

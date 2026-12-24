@@ -46,7 +46,7 @@ function shapeOf(text: string, read: { ambiguous?: true }): string {
   const trimmed = text.trim()
   if (trimmed.search(OBJECT_START) === -1) return 'no JSON object'
   const spans = objectSpans(trimmed)
-  if (spans.found.length === 0 && spans.tail.length === 0 && !tooDeep(trimmed)) {
+  if (spans.complete && spans.found.length === 0 && spans.tail.length === 0 && !tooDeep(trimmed)) {
     return 'a JSON object that does not parse'
   }
   return 'JSON, but no one object that is plainly the answer'

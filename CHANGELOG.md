@@ -33,7 +33,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A review is no longer thrown away, and started again from the beginning, the first time a lens, the
   cross-examination or the refuter answers with something PRowlet cannot read. That pass is asked once more in the same
   review, and only the second answer counts. At most two passes of a review are asked again, and `prowlet log` says
-  which. A big pull request is reviewed as before.
+  which. A big pull request and the second reading before an approval go on without such a pass, as before.
 - The failure for such an answer no longer says it "is not JSON", which was not always so. It says the answer could not
   be read, how long it was, and whether it held no JSON object, one that does not parse, or several different ones.
 - Reading the file a follow-up check names in its answer takes time in step with the answer's length. A very long run of
