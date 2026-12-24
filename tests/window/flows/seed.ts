@@ -246,6 +246,8 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       ...(spec.n === 101
         ? {
             big: {
+              shape: 'mostly_data',
+              byFolder: false,
               groups: 2,
               notReached: ['src/export/totals.ts'],
               notReachedCount: 1,

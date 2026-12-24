@@ -424,7 +424,7 @@ flow(
         '1 read in part, 1 not reached, 1 only skimmed',
         'src/export/rows.ts',
         'src/export/totals.ts',
-        'reviewed in parts: 2 groups of code ran',
+        'reviewed in parts: 2 groups of code ran. It was planned as mostly recorded data.',
       ])
         await has(page, text)
       await page.shotOf('big-review-files', '.files-fold')

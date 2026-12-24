@@ -234,6 +234,18 @@ describe('pullDetail', () => {
     })
     assert.equal(detail?.big?.notReached.length, 40)
     assert.equal(detail?.big?.notReachedCount, 60)
+    // A record made before the shape was kept says nothing of it.
+    assert.equal(detail?.big?.planned, undefined)
+    const shaped = (byFolder: boolean): string | undefined =>
+      pullDetail({
+        record: {
+          ...made,
+          coverage: { ...made.coverage, big: { ...big, shape: 'removal', byFolder } },
+        },
+        usage: [],
+      })?.big?.planned
+    assert.equal(shaped(false), 'planned as mostly a removal')
+    assert.equal(shaped(true), 'no plan could be made, so it was grouped by folder')
     assert.equal(pullDetail({ record: made, usage: [] })?.big, null)
     const order = ['diagnosis', 'trace', 'lighter', 'skimmed', 'across', 'cross'] as const
     assert.deepEqual(
