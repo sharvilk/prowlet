@@ -294,7 +294,7 @@ describe('a hold that approves with comments keeps its verdict', () => {
 
 describe('migration 29', () => {
   it('is only the column that keeps the verdict, and a version 28 file keeps its holds with none', async () => {
-    assert.equal(MIGRATIONS.length, 29)
+    assert.equal(MIGRATIONS.length, 30)
     const sql = MIGRATIONS[28] ?? ''
     assert.match(sql, /ALTER TABLE approval_holds ADD COLUMN minors TEXT;/)
     assert.doesNotMatch(sql, /DROP |RENAME|DELETE |UPDATE |NOT NULL/)

@@ -1,0 +1,171 @@
+// The table of kept finder passes: what it holds, its limits, and every way a row goes.
+
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { KEPT_PASSES_IN_ALL, KEPT_PASSES_PER_PULL } from '../../src/core/keptPasses.js'
+import type { KeptPassRow } from '../../src/core/keptPasses.js'
+import type { WatchStore } from '../../src/core/watch-ports.js'
+import { openWatchStore } from '../../src/ports/watch-store.js'
+
+const NOW = 1_800_000_000_000
+const DAY = 86_400_000
+
+let dir: string
+let store: WatchStore
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'prowlet-kept-store-'))
+  store = await openWatchStore(join(dir, 'state.db'))
+  store.patchState({ lastSearchAt: NOW })
+})
+afterEach(async () => {
+  store.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+const row = (hash: string, createdAt = NOW): KeptPassRow => ({
+  hash,
+  pass: 'correctness',
+  commit: 'c'.repeat(40),
+  costUsd: 1.5,
+  body: '{"reads":[],"findings":[]}',
+  createdAt,
+})
+const save = (number: number, hash = 'h', createdAt = NOW): void =>
+  store.saveKeptPass('Acme/API', number, row(hash, createdAt))
+const has = (number: number, hash = 'h'): boolean =>
+  store.findKeptPass('acme/api', number, hash) !== null
+
+/** A job of pull request `number`, claimed. */
+function claimed(number: number): number {
+  store.saveCheck(
+    {
+      repo: 'acme/api',
+      number,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: NOW,
+      fingerprint: null,
+      detail: null,
+    },
+    {
+      repo: 'acme/api',
+      number,
+      headSha: 'a'.repeat(40),
+      baseSha: 'b'.repeat(40),
+      baseRef: 'main',
+      title: 't',
+      author: 'sam',
+      via: 'user',
+      state: 'queued',
+      source: 'notification',
+    },
+  )
+  const job = store.claimNext(NOW)
+  assert.ok(job)
+  assert.equal(job.number, number)
+  return job.id
+}
+
+describe('the kept passes', () => {
+  it('gives a row back under any spelling of the repository, and replaces it under the same hash', () => {
+    save(1)
+    assert.deepEqual(store.findKeptPass('ACME/api', 1, 'h'), row('h'))
+    store.saveKeptPass('acme/api', 1, { ...row('h'), costUsd: 3 })
+    assert.equal(store.findKeptPass('acme/api', 1, 'h')?.costUsd, 3)
+    assert.equal(store.findKeptPass('acme/api', 2, 'h'), null)
+  })
+
+  it('holds no more than the limit for one pull request, the oldest going first', () => {
+    for (let i = 0; i <= KEPT_PASSES_PER_PULL; i++) save(1, `h${i}`, NOW + i)
+    assert.equal(has(1, 'h0'), false)
+    assert.equal(has(1, 'h1'), true)
+    assert.equal(has(1, `h${KEPT_PASSES_PER_PULL}`), true)
+  })
+
+  it('holds no more than the limit in all', () => {
+    for (let i = 0; i <= KEPT_PASSES_IN_ALL; i++) save(i + 1, 'h', NOW + i)
+    assert.equal(has(1), false)
+    assert.equal(has(2), true)
+  })
+
+  it('removes them when the review is finished, and only then', () => {
+    for (const [number, state] of [
+      [1, 'done'],
+      [2, 'failed'],
+    ] as const) {
+      const id = claimed(number)
+      save(number)
+      store.finish(id, state, NOW, 0, false)
+    }
+    assert.equal(has(1), false)
+    assert.equal(has(2), true)
+  })
+
+  it('removes them for a dry run that finished', () => {
+    const id = claimed(1)
+    save(1)
+    store.finish(id, 'done', NOW, 0, true)
+    assert.equal(has(1), false)
+  })
+
+  it('removes them when the job is dropped, and keeps them when a newer commit supersedes it', () => {
+    for (const [number, state] of [
+      [1, 'dropped'],
+      [2, 'superseded'],
+    ] as const) {
+      const id = claimed(number)
+      save(number)
+      store.retire(id, state, null, NOW)
+    }
+    assert.equal(has(1), false)
+    assert.equal(has(2), true)
+  })
+
+  it('removes them when the pull request is read as closed or merged, or leaves the watch list', () => {
+    for (const number of [1, 2, 3, 4, 5]) save(number)
+    store.noteHeadSeen('acme/api', 1, 'a'.repeat(40), NOW, 'closed')
+    store.noteHeadSeen('acme/api', 2, 'a'.repeat(40), NOW, 'merged')
+    store.noteHeadSeen('acme/api', 3, 'a'.repeat(40), NOW, 'open')
+    for (const [number, reason] of [
+      [4, 'not_open'],
+      [5, 'repo_not_allowed'],
+    ] as const) {
+      store.saveCheck({
+        repo: 'acme/api',
+        number,
+        seenUpdatedAt: null,
+        verdict: 'skipped',
+        reason,
+        baseline: false,
+        checkedAt: NOW,
+        fingerprint: null,
+        detail: null,
+      })
+    }
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((n) => has(n)),
+      [false, false, true, false, false],
+    )
+  })
+
+  it('removes them after two days, by the retention sweep', () => {
+    save(1, 'old', NOW - 2 * DAY)
+    save(1, 'young', NOW - 2 * DAY + 1)
+    assert.equal(store.sweepRetention(NOW, 7).deleted['kept_passes'], 1)
+    assert.equal(has(1, 'old'), false)
+    assert.equal(has(1, 'young'), true)
+  })
+
+  it('removes all of them when asked', () => {
+    save(1)
+    save(2)
+    store.clearKeptPasses()
+    assert.equal(has(1) || has(2), false)
+  })
+})

@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { KeptPassRow } from './keptPasses.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import type { ScanStops } from './pretrust.js'
 import type { RepoMemoryRecord } from './repoMemory.js'
@@ -237,6 +238,8 @@ export type KeptBig = {
   inPartCount?: number
   skimmed: string[]
   skimmedCount: number
+  /** How many passes were taken from an earlier review; absent when none was. */
+  reused?: number
 }
 
 export type KeptLens = { lens: string; ran: boolean; findings: number | null; why: string | null }
@@ -611,6 +614,12 @@ export type WatchStore = NotificationStore & {
   /** Takes the ask for a review again off a job (its count back to 0), once the ask was carried to another head's job. */
   clearAsk(id: number): void
   /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). `alreadyTold`: the same claim step's `saveCheck` already wrote the pull request's drop row, so none is written here. */
+  /** The finder pass of a big review kept under this hash (keptPasses.ts), or null. */
+  findKeptPass(repo: string, number: number, hash: string): KeptPassRow | null
+  /** Keeps one, replacing the row with the same hash; the oldest rows past the limits are removed. */
+  saveKeptPass(repo: string, number: number, row: KeptPassRow): void
+  /** Removes every kept pass. */
+  clearKeptPasses(): void
   retire(
     id: number,
     state: 'superseded' | 'dropped',

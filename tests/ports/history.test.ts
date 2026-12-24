@@ -270,6 +270,24 @@ describe('the old database is never left open', () => {
     }
   })
 
+  it('the history put aside holds no pass a big review had kept', async () => {
+    const path = join(dir, 'state.db')
+    const first = await openWatchStore(path)
+    first.saveKeptPass('a/b', 1, {
+      hash: 'h',
+      pass: 'correctness',
+      commit: 'c'.repeat(40),
+      costUsd: 1,
+      body: '{}',
+      createdAt: 1,
+    })
+    first.close()
+    assert.equal((await nodeHistory(paths()).readOld(() => undefined)).kind, 'read')
+    const after = await openWatchStore(path)
+    assert.equal(after.findKeptPass('a/b', 1, 'h'), null)
+    after.close()
+  })
+
   it('a copy that does not come to the approvals counted is refused, and nothing it wrote stays', async () => {
     const path = join(dir, 'state.db')
     await real(path)
