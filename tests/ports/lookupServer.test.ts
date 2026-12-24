@@ -417,7 +417,9 @@ describe('the end of the server', () => {
     const { spawn } = require('node:child_process')
     const fs = require('node:fs')
     const [how, pids, ...server] = process.argv.slice(1)
-    const child = spawn(process.execPath, server, { stdio: ['pipe', 'ignore', 'inherit'] })
+    const child = spawn(process.execPath, server, { stdio: ['pipe', 'pipe', 'inherit'] })
+    let said = ''
+    child.stdout.on('data', (d) => (said += d))
     const started = () => { try { return fs.readFileSync(pids, 'utf8').split('\\n').filter(Boolean).map(Number) } catch { return [] } }
     const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
     const call = (id) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'git_log', arguments: { path: 'src/a.ts' } } }) + '\\n'
@@ -428,10 +430,11 @@ describe('the end of the server', () => {
       if (how === 'input') child.stdin.end()
       else child.kill(how)
       const late = setTimeout(() => { process.stdout.write('still running'); child.kill('SIGKILL') }, 8000)
-      child.once('exit', (code) => {
+      child.once('close', (code) => {
         clearTimeout(late)
         const ran = started()
-        process.stdout.write(JSON.stringify({ code, gits: ran.length, alive: ran.some(alive) }))
+        const answers = said.split('\\n').filter(Boolean).length
+        process.stdout.write(JSON.stringify({ code, gits: ran.length, alive: ran.some(alive), answers }))
       })
     }, 50)
   `
@@ -452,7 +455,8 @@ describe('the end of the server', () => {
           group: true,
         },
       )
-      assert.deepEqual(JSON.parse(ran.stdout), { code: 0, gits: 1, alive: false })
+      // one answer at most, the call that was running: the two waiting ones were dropped
+      assert.deepEqual(JSON.parse(ran.stdout), { code: 0, gits: 1, alive: false, answers: 1 })
     })
   }
 })
