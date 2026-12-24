@@ -3,6 +3,7 @@
 // scripted `claude` runs, the publish step against a scripted GitHub and a recording writer.
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import {
@@ -148,6 +149,7 @@ const request: PanelRequest = {
 type Answer = { id: string; answer: string; cited?: string; same_as?: string }
 type FollowupReply =
   | { timedOut: true }
+  | { tooLarge: true }
   | { answers: Answer[]; reads?: ReadOf[] }
   | { raw: string; reads?: ReadOf[] }
   | ((ids: string[], prompt: string) => FollowupReply)
@@ -196,6 +198,9 @@ async function review(spec: Spec) {
         let given = spec.followup
         while (typeof given === 'function') given = given(idsIn(prompt), prompt)
         if ('timedOut' in given) return { ...ranOf(''), timedOut: true }
+        if ('tooLarge' in given) {
+          return ranOf(readFileSync('tests/fixtures/stream/stream-prompt-as-file.ndjson', 'utf8'))
+        }
         const reads = given.reads ?? ['src/a.ts']
         return ranOf(
           built('raw' in given ? given.raw : JSON.stringify({ answers: given.answers }), reads),
@@ -3001,6 +3006,20 @@ describe('a "fixed" for a file that was not opened gets one more try', () => {
       assert.equal(run.panel.earlier?.checked?.noFileOpened, 1)
       assert.equal(unfinishedNote(run.panel.lenses), '', 'the check itself finished')
     }
+  })
+
+  it('keeps the first answers when the second try is given a prompt too large', async () => {
+    const run = await review({ earlier: earlier(), followup: thenSecond({ tooLarge: true }) })
+    assert.equal(followups(run.passes), 2)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+    assert.equal(unfinishedNote(run.panel.lenses), '', 'the check itself finished')
+  })
+
+  it('ends the review when the first try is given a prompt too large', async () => {
+    await assert.rejects(
+      review({ earlier: earlier(), followup: { tooLarge: true } }),
+      /prompt-too-large/,
+    )
   })
 
   it('counts the first "fixed" as thrown away unopened when the second try says still', async () => {

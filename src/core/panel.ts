@@ -1064,13 +1064,19 @@ async function runPasses(
     model?: string | null,
     effort?: Effort,
     noteUnfinished = true,
+    /** A failure that would end the review, but ends only this pass. */
+    endsItself?: FailureKind,
   ): Promise<
     | { stop: PanelReviewResult }
     | { ran: Extract<Awaited<ReturnType<typeof run>>, { ok: true }>; answer: A }
     | null
   > {
     const ran = await run(name, prompt, timeoutMs, ahead, model, effort)
-    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+    if (
+      !ran.ok &&
+      HARD_OPTIONAL_FAILURES.has(ran.failure.kind) &&
+      ran.failure.kind !== endsItself
+    ) {
       return { stop: { ok: false, stage: name, failure: ran.failure } }
     }
     const answer = ran.ok ? parse(ran.value.text) : null
@@ -1481,8 +1487,10 @@ async function runPasses(
           ),
         undefined,
         undefined,
-        // A second try that does not finish is not the check failing: its first answers stand.
+        // A second try that does not finish is not the check failing: its first answers stand, a prompt too large for
+        // it included.
         mustOpen === undefined,
+        mustOpen === undefined ? undefined : 'prompt-too-large',
       )
     const followup = await followUpPass(asked)
     if (followup !== null && 'stop' in followup) return followup.stop

@@ -24,6 +24,7 @@ import type { WorkspacePort } from '../../src/core/runner.js'
 import type { PrState } from '../../src/core/prState.js'
 import { secondTraceRoom } from '../../src/core/usage.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
+import { standing } from '../approvalFixtures.js'
 import { plainFile } from '../fakes.js'
 import { OWNER } from '../fixtures/github.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
@@ -791,6 +792,57 @@ describe('an earlier finding beside a second reading', () => {
     assert.equal(t.runs.filter((r) => r.pass === 'followup').length, 1)
     assert.equal(t.panel.blocking.length, 1)
     assert.equal(t.panel.deepTrace, 'done')
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+})
+
+describe('a base branch rule PRowlet cannot judge', () => {
+  const RULE = 'the base branch has merge rules PRowlet cannot check'
+  const ruled = (over: Partial<PrState> = {}): Setup => ({
+    ...APPROVING,
+    prState: { ...CLEAR_STATE, checks: 'unknown', mergeGates: true, ...over },
+  })
+  const cases: [string, Setup, RegExp][] = [
+    ['the rule alone', ruled(), new RegExp(RULE)],
+    ['the rule beside a failing check', ruled({ checks: 'failing' }), /the checks have not passed/],
+    [
+      'the rule beside another reviewer’s request for changes',
+      { ...ruled({ changeRequestedBy: [standing('kim', 7)] }), holdForOthers: true },
+      /changes/,
+    ],
+  ]
+
+  for (const [name, publish, said] of cases) {
+    it(`pays for no second reading, says the rule as before and leaves no hold: ${name}`, async () => {
+      const t = await published({ publish })
+      assert.equal(t.traces().length, 1)
+      assert.equal(t.panel.deepTrace, 'not_run')
+      assert.deepEqual(t.rig.w.approved(), [])
+      assert.equal(t.rig.w.commented().length, 1)
+      const body = t.rig.w.commented()[0]?.body ?? ''
+      assert.match(`${body}\n${t.step.notification?.summary ?? ''}`, said)
+      assert.doesNotMatch(body, /more thorough check/)
+      // no hold: nothing can approve this commit once the rule is gone, since its second reading never ran
+      assert.equal(t.step.outcome?.holdsApproval, undefined)
+    })
+  }
+
+  it('words the review exactly as one that was read deeply does', async () => {
+    const deep = await published({
+      publish: ruled(),
+      options: { approvalTraceEffort: 'medium' },
+    })
+    const light = await published({ publish: ruled() })
+    assert.equal(light.rig.w.commented()[0]?.body, deep.rig.w.commented()[0]?.body)
+    assert.equal(light.step.notification?.summary, deep.step.notification?.summary)
+    // the one difference: the read review may wait for the rule to lift, the other may not
+    assert.equal(deep.step.outcome?.holdsApproval, true)
+    assert.equal(light.step.outcome?.holdsApproval, undefined)
+  })
+
+  it('still approves once the rule is gone and the review is read again', async () => {
+    const t = await published({ publish: APPROVING })
+    assert.equal(t.traces().length, 2)
     assert.equal(t.rig.w.approved().length, 1)
   })
 })
