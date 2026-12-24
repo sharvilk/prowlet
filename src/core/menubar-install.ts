@@ -131,7 +131,9 @@ export async function appletEnvironment(
 
 async function inputs(
   ports: ServicePorts,
-): Promise<{ nodePath: string; cliPath: string; paths: Paths } | { reason: string }> {
+): Promise<
+  { nodePath: string; cliPath: string; stateFolder: string; paths: Paths } | { reason: string }
+> {
   const { setup, app } = ports
   const nodePath = await stableNodePath(setup)
   const cliPath = setup.cliPath
@@ -139,13 +141,13 @@ async function inputs(
   const values = [nodePath, cliPath, paths.folder, paths.agent, app.paths.log, setup.home]
   if (!values.every((v) => absolute(v)))
     return { reason: 'a path is not absolute or holds a control character' }
-  return { nodePath, cliPath, paths }
+  return { nodePath, cliPath, stateFolder: app.paths.folder, paths }
 }
 
 /** The source this PRowlet would build, for comparing with what is on disk. */
 export async function currentSource(ports: ServicePorts): Promise<string | null> {
   const made = await inputs(ports)
-  return 'reason' in made ? null : appletSource({ nodePath: made.nodePath, cliPath: made.cliPath })
+  return 'reason' in made ? null : appletSource(made)
 }
 
 /** A file's text, or null when there is none or it cannot be read as text (a folder, no permission). */
@@ -257,7 +259,7 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
   const { setup, app, appletFiles } = ports
   const made = await inputs(ports)
   if ('reason' in made) return { ok: false, reason: made.reason }
-  const { nodePath, cliPath, paths } = made
+  const { nodePath, paths } = made
 
   if ((await agentFile(setup, paths)) === 'foreign') return foreignFile(paths.agent)
   if ((await bundleThere(setup, paths)) === 'foreign') return foreignFile(paths.bundle)
@@ -271,7 +273,7 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
   }
   const clearBuild = (): Promise<void> =>
     appletFiles.clearBuild(app.paths.folder).catch(() => undefined)
-  const source = appletSource({ nodePath, cliPath })
+  const source = appletSource(made)
   // Asking for the menu bar again ends an earlier `remove`.
   await setup.files.remove(paths.removed).catch(() => undefined)
 

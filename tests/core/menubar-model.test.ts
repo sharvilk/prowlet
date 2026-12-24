@@ -39,7 +39,6 @@ const model = (parts: Parameters<typeof inbox>[0] = {}, rest: Partial<MenuInput>
     inbox: inbox(parts),
     windowEnabled: true,
     dailyCap: 10,
-    drawCount: true,
     ...rest,
   })
 
@@ -52,10 +51,24 @@ const itemRow = (m: MenuModel, title: string): Extract<MenuRow, { kind: 'item' }
 }
 
 describe('the icon state', () => {
-  it('is one of the fifteen tiles, and each has its pictures at every size', () => {
-    assert.equal(ICON_STATES.length, 15)
+  it('is one of the ten states, and each has its pictures at both sizes', () => {
+    assert.deepEqual(
+      [...ICON_STATES],
+      [
+        'idle',
+        'needs',
+        'reviewing',
+        'needs-reviewing',
+        'waiting',
+        'retrying',
+        'quiet',
+        'approved',
+        'paused',
+        'problem',
+      ],
+    )
     for (const state of ICON_STATES) {
-      for (const size of [16, 18, 22, 32, 36, 44]) {
+      for (const size of [20, 40]) {
         assert.ok(
           existsSync(join(ROOT, 'src', 'menubar-tiles', `${state}-${size}.png`)),
           `${state}-${size}.png`,
@@ -68,18 +81,9 @@ describe('the icon state', () => {
     assert.equal(model().icon, 'idle')
   })
 
-  it('shows the count drawn in for 1 to 9, and 9plus beyond, where the count is drawn', () => {
-    for (let n = 1; n <= 9; n++) assert.equal(model({ needsYou: waiting(n) }).icon, `needs-${n}`)
-    assert.equal(model({ needsYou: waiting(10) }).icon, 'needs-9plus')
-    assert.equal(model({ needsYou: waiting(3), total: 120 }).icon, 'needs-9plus')
-  })
-
-  it('shows the plain needs tile where the count is written as text beside it', () => {
+  it('shows the needs owl for any count, which is written beside it as text', () => {
     for (const n of [1, 2, 9, 10, 150]) {
-      assert.equal(
-        model({ needsYou: waiting(Math.min(n, 5)), total: n }, { drawCount: false }).icon,
-        'needs',
-      )
+      assert.equal(model({ needsYou: waiting(Math.min(n, 5)), total: n }).icon, 'needs')
     }
   })
 
@@ -95,11 +99,11 @@ describe('the icon state', () => {
       needsYou: waiting(2),
       health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } },
     })
-    assert.equal(m.icon, 'needs-2')
+    assert.equal(m.icon, 'needs-reviewing')
     assert.equal(m.spoken, 'PRowlet, 2 need you, reviewing a pull request')
   })
 
-  it('shows paused for a pause by you, a pause PRowlet made and the usage limit', () => {
+  it('shows paused for either pause, which lasts until resumed, and waiting for the usage limit, which ends by itself', () => {
     const paused = (by: 'you' | 'prowlet'): Partial<ReturnType<typeof health>> => ({
       paused: { by, since: null },
     })
@@ -107,7 +111,7 @@ describe('the icon state', () => {
     assert.equal(model({ health: paused('prowlet') }).icon, 'paused')
     assert.equal(
       model({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }).icon,
-      'paused',
+      'waiting',
     )
   })
 
@@ -130,7 +134,7 @@ describe('the icon state', () => {
   it('does not call a throttle or a waiting reserve a problem', () => {
     assert.equal(
       model({ health: { throttle: { until: '2026-12-09T11:00:00.000Z' } } }).icon,
-      'idle',
+      'retrying',
     )
   })
 })
@@ -163,7 +167,7 @@ describe('the count and the spoken name', () => {
     )
     assert.equal(
       spoken({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }),
-      'PRowlet, paused, usage limit reached',
+      'PRowlet, waiting for Claude, usage limit reached',
     )
     assert.equal(
       spoken({ health: { service: { running: false, pid: null } } }),
@@ -390,8 +394,8 @@ describe('the status line', () => {
     for (const [rest, line] of cases) {
       const m = model({}, rest)
       assert.equal(titles(m)[0], line)
-      assert.equal(m.icon, 'idle', 'a quiet notice does not change the icon')
-      assert.equal(m.spoken, 'PRowlet, all clear')
+      assert.equal(m.icon, 'retrying')
+      assert.match(m.spoken, /^PRowlet, (GitHub unreachable|GitHub is rate-limiting), retrying$/)
       assert.equal(m.attention, 'none')
       assert.ok(titles(m).includes('Open PRowlet'))
     }
@@ -407,7 +411,7 @@ describe('the status line', () => {
       },
     })
     assert.equal(titles(held)[0], 'GitHub is rate-limiting · retrying')
-    assert.equal(held.icon, 'idle')
+    assert.equal(held.icon, 'retrying')
   })
 
   it('leaves a failure that is not about the account or the connection out of it', () => {
@@ -872,7 +876,7 @@ describe('a menu no row of which can help says what to run', () => {
   it('says Claude is rate-limiting while a throttle holds', () => {
     const m = model({ health: { throttle: { until: '2026-12-09T11:00:00.000Z' } } })
     assert.equal(titles(m)[0], 'Claude is rate-limiting · retrying')
-    assert.equal(m.icon, 'idle')
+    assert.equal(m.icon, 'retrying')
   })
 })
 

@@ -19,7 +19,7 @@ implementations that touch the machine. The older ports (clock, random, process,
 ## menubar.ts: the menu bar applet's files
 
 `nodeAppletFiles({ tiles })` is the file side of the macOS menu bar (how it all works: [../core/README.md](../core/README.md),
-"The menu bar"). `addResources(bundle)` copies the owl pictures (the built package's `dist/menubar-tiles`, a folder the build
+"The menu bar"). `addResources(bundle)` copies the owl pictures (two per state, at 20 and 40 pixels, taken from the built package's `dist/menubar-tiles`, a folder the build
 puts beside `dist/ports`; `src/menubar-tiles` in a test) into `<bundle>/Contents/Resources/tiles` and writes the marker
 `written-by-prowlet`; it rejects when the pictures are missing. Every method after it takes the state folder, and works
 in its `menubar` folder, whose real path is the only place it will move or delete anything. A link anywhere on the way is
@@ -743,6 +743,7 @@ deferApprovalHold(jobId, nextCheckAt)     postpones a hold; it stays open (the p
 leaveApprovalUnconfirmed(jobId, now)      a held approval becomes `unconfirmed`, due at once
 settleApprovalHold(jobId, now)            sets settled_at on an open hold; never deletes
 markApprovalSettled(jobId, now)           sets jobs.approval_settled_at once
+isApprovalSettled(jobId)                  whether that time is set (the menu bar: a withdrawn approval is not "just approved")
 recordApproval(jobId, reviewId, now, notification?)
                                           one transaction: the job's outcome becomes `approved` with the review id and
                                           outcome_at = now (only from a live `posted` or `needs_you` outcome, not forgotten), the hold is

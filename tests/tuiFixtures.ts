@@ -55,6 +55,7 @@ export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxIte
   why: 'The pull request comes from a fork, so it needs your own review.',
   counts: null,
   at: NOW - 2 * HOUR,
+  raisedAt: NOW - 2 * HOUR,
   ageMs: 2 * HOUR,
   url: 'https://github.com/acme/api/pull/412',
   review: null,

@@ -21,15 +21,15 @@ before(async () => {
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
 describe('copyTiles', () => {
-  it('copies the ninety pictures to <dist>/menubar-tiles and leaves the README behind', () => {
+  it('copies the twenty pictures to <dist>/menubar-tiles and leaves the README behind', () => {
     const dist = join(scratch, 'fresh')
     mkdirSync(dist)
     const target = copier.copyTiles(dist)
     assert.equal(target, join(dist, 'menubar-tiles'))
     const copied = readdirSync(target)
-    assert.equal(copied.length, 90)
+    assert.equal(copied.length, 20)
     assert.ok(copied.every((name) => name.endsWith('.png')))
-    assert.ok(copied.includes('needs-9plus-44.png'))
+    assert.ok(copied.includes('needs-reviewing-40.png'))
   })
 
   it('replaces what was there, so a stale picture does not stay', () => {
@@ -38,6 +38,6 @@ describe('copyTiles', () => {
     writeFileSync(join(dist, 'menubar-tiles', 'old-16.png'), 'stale')
     copier.copyTiles(dist)
     assert.equal(existsSync(join(dist, 'menubar-tiles', 'old-16.png')), false)
-    assert.ok(existsSync(join(dist, 'menubar-tiles', 'idle-16.png')))
+    assert.ok(existsSync(join(dist, 'menubar-tiles', 'idle-20.png')))
   })
 })
