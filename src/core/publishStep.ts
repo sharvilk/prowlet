@@ -1062,7 +1062,9 @@ async function asideStillStands(
   const keyOf = (one: { finding: { path: string; category: string; title: string } }): string =>
     fingerprintOf(one.finding.path, one.finding.category, one.finding.title)
   const fixed = new Set(
-    (panel.earlier?.entries ?? []).filter((e) => e.status === 'fixed').map((e) => e.key),
+    (panel.earlier?.entries ?? [])
+      .filter((e) => e.status === 'fixed')
+      .flatMap((e) => [e.key, ...(e.alsoKeys ?? [])]),
   )
   const rests = (one: Parameters<typeof keyOf>[0]): boolean =>
     requestKeys.includes(keyOf(one)) && !fixed.has(keyOf(one))

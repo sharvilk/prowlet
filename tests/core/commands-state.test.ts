@@ -3163,6 +3163,23 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
     assert.equal(options.dismissed, undefined)
   })
 
+  it('hands the review findings the record links as one earlier finding, whatever their titles', async () => {
+    enqueue(1)
+    const stored = record()
+    const [first] = stored.findings
+    assert.ok(first)
+    store.saveReviewRecord({
+      ...stored,
+      findings: [
+        first,
+        { ...first, id: 'f2', text: 'Final page missing\nThe same loop.', sameAs: 'f1' },
+      ],
+    })
+    const options = await optionsOfReview()
+    assert.equal(options.earlier?.length, 1)
+    assert.equal(options.earlier?.[0]?.parts?.length, 2)
+  })
+
   it('leaves the dismissed finding out of the earlier ones and hands its fingerprint and time to the review', async () => {
     enqueue(1)
     store.saveReviewRecord(record())

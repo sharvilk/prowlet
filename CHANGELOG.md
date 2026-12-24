@@ -26,6 +26,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
   never an approval or a request for changes, then or later at the same commit. A fork, an author who is not a member,
   and text the scan could not read whole still go to you.
 
+### Fixed
+
+- A follow-up review notices a fix. A cited file with an underscore in its name, or written in backticks, was never
+  recognised, so the finding stayed. A file may now also be cited by a shortened path that fits only one file. The check
+  is told to open every file a finding names and to cite the full path, and when its "fixed" falls short on either it is
+  asked once more before the finding is kept. An answer for a finding it was not asked about no longer throws the other
+  answers away. The review record and `prowlet log` count the "fixed" answers that stood and the ones thrown away.
+- A private note holding an underscore or a backtick is now removed from a finding that repeats it word for word.
+- A follow-up review counts one problem once. Findings an earlier review marked as the same problem stay one, and a new
+  finding that repeats an earlier one in new words is posted with it as a single entry, so it no longer adds to the
+  minors that stand between a pull request and an approval. A new finding takes in one earlier finding at most. With
+  `fold_duplicates = false`, linked findings are listed and counted apart.
+- A follow-up review no longer clears a serious earlier finding (major or blocker, security, or about what the pull
+  request says) when nothing it rests on changed since it was raised, so asking for a review again at an unchanged
+  commit cannot clear one.
+
 ## [0.1.0-beta.18] - 2026-12-23
 
 ### Added

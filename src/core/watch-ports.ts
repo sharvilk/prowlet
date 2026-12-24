@@ -161,6 +161,8 @@ export type KeptFinding = {
   sameAs?: string
   /** Set when the tie-break settled this finding's unit: the severity it chose and its reason, cleaned. */
   tiebreak?: { severity: string; reason: string }
+  /** The commit of the review that first raised the finding, and the hash of the title and description it read. Absent on a record made before it was kept. */
+  raised?: { head: string; text?: string }
 }
 
 /**
@@ -184,6 +186,20 @@ export type KeptCoverage = {
   handedOver?: true
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
   answeredFixed?: string[]
+  /** A SHA-256 of the title and description the review read, never the text. Absent on a record made before it was kept. */
+  textHash?: string
+  /** What became of the follow-up check's "fixed" answers, counts only. Absent when the check gave no answers, and on a record made before this was kept. */
+  followUp?: {
+    answeredFixed: number
+    accepted: number
+    noFileOpened: number
+    nothingCited: number
+    contradicted: number
+    askedAgain: number
+    /** Absent on a record made before these two were counted. */
+    unchanged?: number
+    headUnread?: number
+  }
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */

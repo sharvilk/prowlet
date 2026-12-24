@@ -1728,6 +1728,9 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    its findings join the panel like a lens's (lens name `top-up`)
    ▼
  code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model
+   │     the follow-up check, when an earlier review left findings, runs here: it is shown the earlier findings and
+   │     the new ones by id, and its answers reach no lens, cross-examiner or refuter ("The follow-up check" in
+   │     core/README.md)
    │      nothing is merged; any finding above a nit?  no ─► skip [4] and [5]
    ▼
  [4] cross-examination  one call over all findings, anonymous: per finding agree or dispute, its own severity,
