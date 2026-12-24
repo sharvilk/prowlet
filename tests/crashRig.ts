@@ -269,7 +269,9 @@ export type Boot = {
   /** Every sleep this process asked for, in milliseconds. */
   sleeps: number[]
   /** `prowlet start`, stopped by SIGTERM on its `stopOn`-th sleep; never settles if the process is killed. */
-  start(config: string, stopOn?: number): Promise<{ code: number; out: string }>
+  start(config: string, stopOn?: number, args?: string[]): Promise<{ code: number; out: string }>
+  /** A stop request, as a service manager or Ctrl-C sends it. */
+  signal(name: StopSignal): void
   /** `prowlet review acme/api#1`: the owner's ask, through the command, on the same files. */
   ask(config: string): Promise<{ code: number; out: string }>
 }
@@ -279,7 +281,13 @@ export type EarlierAsked = { key: string; title: string; path: string; severity:
 
 export type BootOptions = {
   /** The review the fake reviewer hands back; it is told which earlier findings PRowlet asked it about. */
-  reviewer?: (given: { earlier: EarlierAsked[] }) => PanelReviewResult
+  reviewer?: (given: {
+    earlier: EarlierAsked[]
+    number: number
+    /** The hook a big review is given to let ordinary ones pass. */
+    standAside: (() => Promise<void>) | undefined
+    signal: AbortSignal | undefined
+  }) => PanelReviewResult | Promise<PanelReviewResult>
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
   /** What the start's cleanup of a killed service's leftovers does and reports; by default it finds nothing. */
@@ -340,8 +348,8 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
       const live = mortal(store)
       return Promise.resolve({
         ...live,
-        claimNext: (now: number) => {
-          const job = live.claimNext(now)
+        claimNext: (now: number, skip?: readonly number[]) => {
+          const job = live.claimNext(now, skip)
           if (job !== undefined && w.state.armed === 'after-claim') w.state.armed = 'next-get'
           return job
         },
@@ -365,7 +373,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     reclaimKilledPasses: async () => (await over.reclaim?.()) ?? NOTHING_RECLAIMED,
     passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () => Promise.resolve(0),
-    reviewer: () => async (job, options) => {
+    reviewer: () => async (job, options, signal) => {
       if (dead()) return w.hang()
       w.state.reviewerRuns++
       if (w.hit('review')) return w.hang()
@@ -376,7 +384,12 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
       const earlier = (options as { earlier?: readonly EarlierAsked[] }).earlier ?? []
       return atHead(
         job.headSha,
-        (over.reviewer ?? (() => panelReview({})))({ earlier: [...earlier] }),
+        await (over.reviewer ?? (() => panelReview({})))({
+          earlier: [...earlier],
+          number: job.number,
+          standAside: options.standAside,
+          signal,
+        }),
       )
     },
   }
@@ -422,18 +435,14 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
   return {
     store,
     sleeps,
-    async start(text, stopAt = 1) {
+    signal: (name) => subscribers.forEach((handler) => handler(name)),
+    async start(text, stopAt = 1, args = ['start']) {
       config = text
       stopOn = stopAt
       const out: string[] = []
-      const code = await main(
-        ['start'],
-        { out: (t) => out.push(t), err: (t) => out.push(t) },
-        ports,
-        {
-          version: '0',
-        },
-      )
+      const code = await main(args, { out: (t) => out.push(t), err: (t) => out.push(t) }, ports, {
+        version: '0',
+      })
       return { code, out: out.join('') }
     },
     async ask(text) {
