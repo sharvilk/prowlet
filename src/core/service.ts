@@ -83,7 +83,7 @@ const THROTTLE_SECONDS = 30
  */
 export const EXIT_TIMEOUT_SECONDS = 180
 /** `launchctl bootout` waits for the loaded job to exit, up to that job's `ExitTimeOut`; this is how long it is given. */
-const BOOTOUT_TIMEOUT_MS = (EXIT_TIMEOUT_SECONDS + 30) * 1000
+export const BOOTOUT_TIMEOUT_MS = (EXIT_TIMEOUT_SECONDS + 30) * 1000
 /**
  * How long to wait, after `launchctl bootout` returns or a bootstrap is refused, for launchd to finish tearing the old
  * job down. It can still be stopping for a moment after bootout returns, and a bootstrap beside it is refused with
@@ -904,6 +904,8 @@ export type InstallOutcome =
 export type InstallOptions = {
   /** Restart a live service even when its file is unchanged (its settings file changed). */
   restart?: boolean
+  /** Called before a running service is stopped, which can take up to `BOOTOUT_TIMEOUT_MS`. */
+  onStop?: () => void
 }
 
 /**
@@ -954,6 +956,7 @@ export async function installService(
     ok: false,
     reason: `${what} failed (${ran.why})`,
   })
+  if (loaded) options.onStop?.()
   if (restart) {
     const ran = plan.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
     if (!ran.ok) return failed(ran.what, ran)

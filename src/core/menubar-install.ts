@@ -56,7 +56,7 @@ export type MenubarPorts = ServicePorts & Pick<Ports, 'appletFiles'>
 const OSACOMPILE = '/usr/bin/osacompile'
 const PLUTIL = '/usr/bin/plutil'
 const CODESIGN = '/usr/bin/codesign'
-const COMPILE_TIMEOUT_MS = 120_000
+export const COMPILE_TIMEOUT_MS = 120_000
 /** What a refused bootstrap beside a job that is still stopping reports. */
 const BOOTSTRAP_BUSY = 'exit 5'
 
@@ -249,13 +249,22 @@ async function startAgain(ports: ServicePorts, paths: Paths): Promise<string> {
     : `launchctl could not start it again (${started.why}), so the owl stays stopped until your next login; \`prowlet menubar install\` starts it now`
 }
 
-export async function installMenubar(ports: MenubarPorts): Promise<MenubarOutcome> {
+/** The parts of an install, in order, as `reached` hears each one begin. */
+export type InstallPhase = 'build' | 'sign' | 'start'
+
+export async function installMenubar(
+  ports: MenubarPorts,
+  reached: (phase: InstallPhase) => void = () => undefined,
+): Promise<MenubarOutcome> {
   const { setup } = ports
   if (setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
-  return locked(ports, () => install(ports))
+  return locked(ports, () => install(ports, reached))
 }
 
-async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
+async function install(
+  ports: MenubarPorts,
+  reached: (phase: InstallPhase) => void,
+): Promise<MenubarOutcome> {
   const { setup, app, appletFiles } = ports
   const made = await inputs(ports)
   if ('reason' in made) return { ok: false, reason: made.reason }
@@ -290,6 +299,7 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
   } catch {
     return folderFailed
   }
+  reached('build')
   const compiled = await runTool(
     ports,
     OSACOMPILE,
@@ -313,12 +323,14 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
       return failed('plutil', edited.why)
     }
   }
+  reached('sign')
   const signed = await runTool(ports, CODESIGN, ['--force', '--deep', '-s', '-', paths.builtBundle])
   if (!signed.ok) {
     await clearBuild()
     return failed('codesign', signed.why)
   }
 
+  reached('start')
   const { loaded: wasLoaded, error: stopFailed } = await unload(ports)
   if (stopFailed !== null) {
     await clearBuild()
