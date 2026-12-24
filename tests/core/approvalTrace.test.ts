@@ -170,6 +170,8 @@ async function reviewed(spec: Spec = {}) {
           id: f.id,
           verdict: spec.verdict ?? 'confirmed',
           rests_on: 'code',
+          // every minor here can follow the merge, so the approval a second reading is for stays possible
+          must_fix: false,
           reason: 'looked',
         }))
         return ranOf(
@@ -779,6 +781,7 @@ describe('an earlier finding beside a second reading', () => {
         kept: true,
         lens: 'correctness',
         verdict: 'confirmed',
+        mustFix: { must: false, why: '' },
       },
     ],
   }

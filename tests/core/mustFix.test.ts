@@ -22,6 +22,8 @@ import {
   disprovePrompt,
   followupPrompt,
 } from '../../src/core/prompts.js'
+import { BIG_OPTIONS, WIDE, review } from '../bigRig.js'
+import type { Sized } from '../bigRig.js'
 import { openApproval } from '../approvalFixtures.js'
 import { finding } from '../findingFixtures.js'
 import { AGREED, answered, confirming, panelWith, reporting } from '../mustFixRig.js'
@@ -373,5 +375,60 @@ describe('a finding carried from an earlier review', () => {
 
   it('does not let the follow-up check change a stored answer', async () => {
     assert.equal((await settled(YES, { must_fix: false }))?.must, true)
+  })
+})
+
+describe('a big review read in parts', () => {
+  it('keeps the answer each finding was given, and holds on the one with none', async () => {
+    const files = ['src/a.ts', 'src/b.ts']
+    const sized = files.map((path): Sized => [path, 1600, WIDE])
+    const found = JSON.stringify({
+      findings: files.map((path, i) => ({
+        id: `f${i}`,
+        severity: 'minor',
+        category: 'correctness',
+        path,
+        line: 1,
+        title: `thing in ${path}`,
+        body: `It goes wrong in ${path}.`,
+      })),
+    })
+    const { result } = await review(sized, BIG_OPTIONS, (pass, prompt) => {
+      if (pass === 'correctness') return { text: found }
+      if (pass === 'cross') {
+        const shown = [...new Set(prompt.match(/"id": "F\d+"/g))].map((one) => one.slice(7, -1))
+        return {
+          text: JSON.stringify({
+            assessments: shown.map((id) => ({
+              id,
+              stance: 'agree',
+              severity: 'minor',
+              reason: '',
+            })),
+          }),
+        }
+      }
+      if (pass !== 'verifier') return {}
+      const ids = [...new Set(prompt.match(/"id": "F\d+"/g))].map((one) => one.slice(7, -1))
+      return {
+        text: JSON.stringify({
+          verdicts: ids.map((id, i) => ({
+            id,
+            verdict: 'confirmed',
+            rests_on: 'code',
+            reason: 'src/a.ts:1',
+            ...(i === 0 ? { must_fix: false } : {}),
+          })),
+        }),
+        reads: files,
+      }
+    })
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.ok(result.panel.big !== undefined, 'read in parts')
+    const v = panelVerdict(result.panel)
+    assert.ok(v.ok)
+    assert.equal(v.verdict.minorsCleared, 1)
+    assert.ok((v.verdict.minorsUnanswered ?? 0) > 0)
+    assert.equal(approves(v.verdict, 'balanced'), false)
   })
 })

@@ -32,7 +32,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Under `approval_mode = "balanced"` no number of minor findings decides an approval any more. The verifier says for
   each finding whether it must be fixed before merging; one minor that must, or that nobody answered for, holds the
   approval, and any number that can follow are listed with it. An approval that was waiting for checks when you upgrade
-  is not sent; the next review decides. `strict` and `lenient` are unchanged.
+  is not sent, and the review stays the Comment it posted. `strict` and `lenient` are unchanged.
 
 - A pull request left for you to review now says so when a private draft is waiting: "Draft ready, your own review
   needed" instead of "Needs you". With or without a draft the reason comes first, then the title and the counts. The
