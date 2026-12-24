@@ -21,15 +21,17 @@ import {
   describeLiveness,
   installService,
   lingerNote,
+  lookThat,
   removeService,
   restartService,
   waitForHeartbeat,
 } from './service.js'
+import type { Liveness } from './service.js'
 
 const SYNOPSIS = 'service install|remove'
 const RESTART_SYNOPSIS = 'restart'
-const LOOK_UNFINISHED =
-  'PRowlet was restarted, but its first look at GitHub did not finish. Run `prowlet status` to see where it stands, or `prowlet doctor` to see why.'
+const lookUnfinished = (liveness: Liveness): string =>
+  `PRowlet was restarted, but its ${lookThat(liveness)}. Run \`prowlet status\` to see where it stands, or \`prowlet doctor\` to see why.`
 
 export async function serviceCommand(context: CommandContext): Promise<number> {
   const { args, io, ports } = context
@@ -127,11 +129,11 @@ async function restart(
     return stop(
       'look',
       `restarted, but it has not finished a check or claimed a review yet; check \`prowlet status\` and ${ports.app.paths.log}`,
-      LOOK_UNFINISHED,
+      lookUnfinished(heartbeat),
     )
   }
   const alive = describeLiveness(heartbeat, ports.app.paths.log)
-  if (!alive.ok) return stop('look', alive.line, LOOK_UNFINISHED)
+  if (!alive.ok) return stop('look', alive.line, lookUnfinished(heartbeat))
   view.chatter(alive.line)
   view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
   return EXIT_OK

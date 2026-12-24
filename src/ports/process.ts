@@ -25,21 +25,22 @@ const STATE_LOOK_MS = 1_000
 
 /**
  * Whether this process is in its terminal's foreground group: `ps` marks such a process's state with `+`. Node has no
- * call for it, and the answer is needed before the next frame, so this one waits for the program. Where `ps` cannot
- * answer, the answer is yes.
+ * call for it, and the answer is needed before the next frame, so this one waits for the program. Where there is no `ps`
+ * the answer is yes; one that takes too long says nothing, and then it is no, since drawing over the shell is worse
+ * than drawing late.
  */
-export function inForeground(): boolean {
+export function inForeground(ps = '/bin/ps', limitMs = STATE_LOOK_MS): boolean {
   try {
-    const state = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(process.pid)], {
+    const state = execFileSync(ps, ['-o', 'stat=', '-p', String(process.pid)], {
       encoding: 'utf8',
       env: {},
       stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: STATE_LOOK_MS,
+      timeout: limitMs,
       killSignal: 'SIGKILL',
     })
     return state.includes('+')
-  } catch {
-    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ETIMEDOUT'
   }
 }
 

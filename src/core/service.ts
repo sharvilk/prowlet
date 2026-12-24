@@ -203,7 +203,7 @@ const systemName = (kind: ServiceKind): string => (kind === 'launchd' ? 'macOS' 
 
 const NOT_STARTED = (kind: ServiceKind): string =>
   kind === 'launchd'
-    ? 'macOS did not start PRowlet in the background. Allow PRowlet under Login Items in System Settings, then run `prowlet service install`.'
+    ? 'macOS did not start PRowlet in the background. Check that PRowlet is allowed under Login Items in System Settings, then run `prowlet service install`.'
     : 'Linux did not start PRowlet in the background. Run `prowlet service install` again, and `prowlet doctor` if it fails again.'
 
 const unreadableFile = (file: string, reason: string): Failure => ({
@@ -222,7 +222,7 @@ const noManager = (why: string): Failure => ({
 })
 
 const stillStopping = (command: string): string =>
-  `PRowlet did not stop in time. It may still be finishing a write to GitHub. Run \`${command}\` again in a minute.`
+  `PRowlet did not stop in time. It may still be finishing a write to GitHub. Run \`${command}\` in a minute.`
 
 /** A path as the rest of a line: `%` doubled, which systemd would read as a specifier. */
 const percent = (text: string): string => text.replaceAll('%', '%%')
@@ -923,15 +923,15 @@ async function rewriteLaunchd(
   if (!out.ok && (await isLoaded(ports, 'launchd'))) {
     return {
       ok: false,
-      reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
-      advice: stillStopping('prowlet restart'),
+      reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. Run \`prowlet service install\` in a minute`,
+      advice: stillStopping('prowlet service install'),
     }
   }
   if (!(await waitUntilUnloaded(ports))) {
     return {
       ok: false,
-      reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
-      advice: stillStopping('prowlet restart'),
+      reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. Run \`prowlet service install\` in a minute`,
+      advice: stillStopping('prowlet service install'),
     }
   }
   const written = await write(contents)
@@ -1388,6 +1388,15 @@ async function recentLife(ports: ServicePorts): Promise<Liveness> {
 }
 
 /** How a liveness reads to a person, and whether it counts as the service running. */
+/** How the first look at GitHub ended, inside a sentence for a person: "first look at GitHub did not finish". */
+export function lookThat(liveness: Liveness): string {
+  const failed =
+    liveness.kind === 'failed' || (liveness.kind === 'doubtful' && liveness.why === 'last_failed')
+  return failed
+    ? 'first look at GitHub failed. It keeps trying'
+    : 'first look at GitHub did not finish'
+}
+
 export function describeLiveness(
   liveness: Liveness,
   logPath: string,

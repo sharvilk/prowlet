@@ -20,7 +20,7 @@ export function nodeLiveTerminal(): LiveTerminal {
       rows: process.stdout.rows > 0 ? process.stdout.rows : FALLBACK.rows,
     }),
     write,
-    foreground: inForeground,
+    foreground: () => inForeground(),
     every(ms, tick) {
       const timer = setInterval(tick, ms)
       timer.unref()
@@ -33,6 +33,7 @@ export function nodeLiveTerminal(): LiveTerminal {
     guard(restore, job) {
       const listeners: (readonly [string, () => void])[] = []
       let waking: ReturnType<typeof setTimeout> | undefined
+      let wokeAt = Number.NEGATIVE_INFINITY
       const remove = (): void => {
         clearTimeout(waking)
         for (const [name, listener] of listeners.splice(0)) process.off(name, listener)
@@ -58,6 +59,9 @@ export function nodeLiveTerminal(): LiveTerminal {
       if (job !== undefined) {
         const goOn = (): void => {
           clearTimeout(waking)
+          // going on fires both the timer and SIGCONT, a few milliseconds apart
+          if (performance.now() - wokeAt < NOT_STOPPED_MS) return
+          wokeAt = performance.now()
           if (!process.listeners('SIGTSTP').includes(stop)) process.on('SIGTSTP', stop)
           job.resume()
         }

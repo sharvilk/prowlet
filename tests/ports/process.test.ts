@@ -1,14 +1,30 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { nodeProcesses, OUTPUT_CAP } from '../../src/ports/process.js'
+import { inForeground, nodeProcesses, OUTPUT_CAP } from '../../src/ports/process.js'
 
 const base = { cwd: process.cwd(), env: { PATH: process.env.PATH }, timeoutMs: 20_000 }
 const node = process.execPath
+
+describe('whether this process is in front', () => {
+  it('is yes where there is no `ps`, and no when it does not answer in time', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'prowlet-ps-'))
+    try {
+      const slow = join(dir, 'ps')
+      await writeFile(slow, '#!/bin/sh\nexec sleep 5\n', { mode: 0o755 })
+      const began = performance.now()
+      assert.equal(inForeground(slow, 100), false)
+      assert.ok(performance.now() - began < 3_000)
+      assert.equal(inForeground(join(dir, 'missing')), true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('process port', () => {
   it('passes each argument through as one string, never through a shell', async () => {

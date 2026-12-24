@@ -20,6 +20,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - At a terminal, Ctrl-C or Ctrl-D at one of `prowlet init`'s questions stops it (exit code 130 or 1) and it says what
   was written; before, it was read as "no" and the setup went on.
 
+### Fixed
+
+- When `prowlet restart` has a changed startup file to load and the old service does not stop in time, it now names the
+  command that starts it, `prowlet service install`. `prowlet restart`, which it named before, could not.
+
 ## [0.1.0-beta.22] - 2026-12-24
 
 ### Added

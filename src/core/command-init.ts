@@ -66,6 +66,7 @@ import {
   detectManager,
   installService,
   lingerNote,
+  lookThat,
   serviceStanding,
 } from './service.js'
 import { watchesNothing } from './watch-scope.js'
@@ -695,11 +696,10 @@ async function backgroundStep(
   const liveness = await confirmRunning(ports, since, installed)
   const alive = describeLiveness(liveness, app.paths.log)
   if (!alive.ok) {
-    const how = liveness.kind === 'failed' ? 'failed. It keeps trying' : 'did not finish'
     return stuck(
       'look',
       alive.line,
-      `PRowlet is installed, but its first look at GitHub ${how}. Run \`prowlet doctor\` to see why.`,
+      `PRowlet is installed, but its ${lookThat(liveness)}. Run \`prowlet doctor\` to see why.`,
     )
   }
   run.running = true
@@ -769,7 +769,8 @@ async function menubarStep(run: Run, owl: Owl): Promise<void> {
     view.failed('owl', shortReason(outcome.reason))
     view.error(
       `The menu bar owl was not added: ${outcome.reason}. Reviews are not affected; \`prowlet menubar install\` tries again.`,
-      'The menu bar owl was not added. Reviews are not affected. Run `prowlet menubar install` to try again.',
+      outcome.advice ??
+        'The menu bar owl was not added. Reviews are not affected. Run `prowlet menubar install` to try again.',
     )
     return
   }

@@ -94,7 +94,7 @@ describe('init says what a failed run left behind', () => {
     const failed = await at({ load: REFUSED }, ...INIT)
     has(
       flat(failed.screen),
-      '(● ●)? macOS did not start PRowlet in the background. Allow PRowlet under Login Items in System Settings, then run `prowlet service install`.',
+      '(● ●)? macOS did not start PRowlet in the background. Check that PRowlet is allowed under Login Items in System Settings, then run `prowlet service install`.',
       "The service's output goes to ~/.prowlet/prowlet.log.",
     )
     lacks(failed.screen, 'configured ✔', LOG, '          launchctl')
@@ -243,6 +243,52 @@ describe('a failure at a terminal is told in plain sentences', () => {
     assert.match(failed.screen, /✖ +First look at GitHub +installed but not running yet/)
   })
 
+  it('a first look that failed, after init and after a restart', async () => {
+    const failOnSleep = { call: 1, kind: 'network' } as const
+    const fresh = await at({ failOnSleep }, ...INIT)
+    has(
+      help(fresh.screen),
+      'PRowlet is installed, but its first look at GitHub failed. It keeps trying. Run `prowlet doctor` to see why.',
+    )
+    const files = { [PLIST]: await plistOf() }
+    const again = await at({ failOnSleep, loaded: true, files }, 'restart')
+    has(
+      help(again.screen),
+      'PRowlet was restarted, but its first look at GitHub failed. It keeps trying. Run `prowlet status`',
+    )
+  })
+
+  it('a changed startup file whose old service does not stop: the command named starts it', async () => {
+    const files = { [PLIST]: `${await plistOf()}<!-- older -->\n` }
+    const never = { loaded: true, files, stopsAfterPrints: Number.POSITIVE_INFINITY }
+    const stuck = await at(never, 'restart')
+    has(help(stuck.screen), 'Run `prowlet service install` in a minute.')
+    lacks(help(stuck.screen), 'Run `prowlet restart`')
+    const plain = await at(never, 'restart', '--plain')
+    has(plain.screen, 'Run `prowlet service install` in a minute')
+    // a minute later the old service is gone: that command brings it back, and a restart could not
+    const later = { files, passOnSleep: 1 }
+    assert.equal((await at(later, 'service', 'install')).code, 0)
+    assert.notEqual((await at(later, 'restart')).code, 0)
+  })
+
+  it('a menu bar app launchd refuses during init: it is there, and starts at the next login', async () => {
+    const accepted = ran(0)
+    const refused = ran(1, '', 'refused\n')
+    const done = await at({ bootstrapResults: [accepted], load: refused, passOnSleep: 1 }, ...INIT)
+    has(
+      flat(done.screen),
+      'macOS did not start the owl. It is installed and starts at your next login.',
+    )
+    lacks(flat(done.screen), 'was not added')
+  })
+
+  it('an account `gh` does not name marks the GitHub step', async () => {
+    const failed = await at({ gh: ran(0, '{"hosts":{}}\n') }, ...INIT)
+    assert.match(failed.screen, /✖ +GitHub sign-in/)
+    assert.notEqual(failed.code, 0)
+  })
+
   it('a restart with nothing installed', async () => {
     const failed = await at({}, 'restart')
     has(
@@ -316,6 +362,21 @@ describe('after Ctrl-Z and `bg`', () => {
     view.dispose()
   })
 
+  it('draws again when the waiting line it was stopped on has ended before it was told to go on', () => {
+    const terminal = fakeLive(100)
+    const io = { out: terminal.write, err: terminal.write }
+    const view = progress({ io, clock: fixedClock(0), env: {}, terminal, plain: false })
+    view.waiting('Looking')
+    const [job] = [...terminal.jobs]
+    assert.ok(job !== undefined)
+    job.suspend()
+    view.clear()
+    view.begin('T', [{ id: 'a', name: 'One' }])
+    view.start('a')
+    has(terminal.text(), 'One')
+    view.dispose()
+  })
+
   it('goes quiet when it is continued in the background without having been told of a stop', () => {
     const { terminal, view, job } = stopped()
     terminal.inFront = true
@@ -382,8 +443,9 @@ describe('the rest of what is shown', () => {
     view.begin('T', [{ id: 'a', name: 'Settings' }])
     view.start('a')
     view.error('prowlet: /Users/sam/.prowlet/config.toml could not be written \x1b[2J (EACCES)')
-    view.end(1, { rest: 'Kept in /Users/sam.' })
+    view.end(1, { rest: 'Kept in /Users/sam. Run `chmod 600 ~/.prowlet/config.toml`.' })
     has(terminal.text(), '✖   Settings   ~/.prowlet/config.toml', 'Kept in ~.')
+    has(flat(terminal.text()), 'Run `chmod 600 ~/.prowlet/config.toml`.')
     lacks(terminal.text(), 'REDACTED', '/Users/sam')
     lacks(terminal.raw.join(''), '\x1b[2J')
   })

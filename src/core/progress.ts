@@ -78,11 +78,12 @@ const SENTENCE_MAX = 2000
 /** Stands for the home folder while a text is cleaned: the cleaning would take out a `~` path as well. */
 const HOME_STAND_IN = '\u2302'
 
-/** The home folder taken out of a text before it is cleaned, so that its paths can be shown with `~`. */
+/** The home folder, written out or as `~`, taken out of a text before it is cleaned, so its paths are shown with `~`. */
 function withoutHome(text: string, home: string): string {
-  if (home === '' || home === '/') return text
+  const tildes = text.replace(/(^|[\s`'"(=])~(?=\/)/g, `$1${HOME_STAND_IN}`)
+  if (home === '' || home === '/') return tildes
   const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return text.replace(new RegExp(`${escaped}(?![\\w-]|\\.\\w)`, 'g'), HOME_STAND_IN)
+  return tildes.replace(new RegExp(`${escaped}(?![\\w-]|\\.\\w)`, 'g'), HOME_STAND_IN)
 }
 
 /** The cells a drawn line takes: its colour sequences (an escape, then up to an `m`) take none. */
@@ -301,6 +302,8 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
     release = () => {
       stopTimer()
       unguard()
+      // nothing is left that would tell of going on, so what comes next is drawn
+      if (quiet === 'stopped') quiet = 'no'
       terminal.write(SHOW_CURSOR)
     }
   }

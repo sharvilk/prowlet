@@ -855,7 +855,7 @@ restart.
                        macOS in a screen session: `launchctl bootout`, write the file, `launchctl bootstrap`
                              ─► `Updated the startup file and restarted ...`
                              after bootout it waits (every 500 ms, up to 30 s) until `launchctl print` says the job is not found (exit 113; a print that fails any other way counts as still loaded), because launchd can still be tearing it down and refuses a bootstrap beside it with exit 5
-                             ─ bootout did not stop it, or the job is still listed after 30 s ─► stderr: the running service did not stop (<why>); ... Run `prowlet restart` again in a minute   exit 1 (nothing is bootstrapped)
+                             ─ bootout did not stop it, or the job is still listed after 30 s ─► stderr: the running service did not stop (<why>); ... Run `prowlet service install` in a minute   exit 1 (nothing is bootstrapped)
                              ─ bootstrap refused with exit 5 ─► pauses 500 ms, waits the same way until the job is gone and bootstraps once more
                              ─ bootstrap refused (after that retry) ─► the previous file is written back and bootstrapped (with the same one retry after exit 5):
                                    ok     ─► stderr: <refusal>. The new startup file was not loaded; the previous one is back in place and the service is running as before. ...   exit 1

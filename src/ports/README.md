@@ -1133,8 +1133,8 @@ something else listens for that signal, the guard does nothing and leaves it to 
 `job.suspend` and lets the process stop, and `job.resume` on SIGCONT, or after 100 ms where nothing stopped it (no shell
 with job control). Both return a function that removes every listener they added. `errorTty` says whether standard
 error is a terminal too. `foreground` says whether the process is in the terminal's foreground group; Node has no call
-for that, so `inForeground` in `process.ts` runs `/bin/ps` and waits for it (at most 1 s), and answers yes where `ps`
-cannot. `tests/ports/liveTerminal.test.ts` ends a guarded process each way, and runs commands on a
+for that, so `inForeground` in `process.ts` runs `/bin/ps` and waits for it (at most 1 s). It answers yes
+where there is no `ps`, and no when it took too long. `tests/ports/liveTerminal.test.ts` ends a guarded process each way, and runs commands on a
 pseudo-terminal with Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\.
 
 The terminal port's `ask` answers `null` both for Ctrl-C and for an ended input; `interrupted()` tells them apart.
