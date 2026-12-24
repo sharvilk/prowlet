@@ -327,10 +327,6 @@ describe('the Info.plist edits', () => {
     assert.ok(flat.includes('-replace LSUIElement -bool true'))
   })
 
-  it('ask macOS not to slow its timers when nobody looks at it', () => {
-    assert.ok(flat.includes('-replace NSAppSleepDisabled -bool true'))
-  })
-
   it('name it PRowlet, with its own identifier', () => {
     assert.ok(flat.includes(`-replace CFBundleIdentifier -string ${BUNDLE_ID}`))
     assert.ok(flat.includes('-replace CFBundleName -string PRowlet'))

@@ -1903,7 +1903,8 @@ limit, the minute after an approval), when the Mac wakes, after a click, and at 
 costs about 0.2 seconds of processor time.
 
 After you upgrade PRowlet, run `prowlet menubar install`: the app that draws the owl is rebuilt only by that command (and by `prowlet init`), so
-an older one keeps its pictures and its 30-second updates until then. `prowlet menubar status` and `prowlet doctor` say
+an older one keeps its pictures and its 30-second updates until then, and one from 0.1.0-beta.19 or before stops updating
+after about a day. `prowlet menubar status` and `prowlet doctor` say
 when it is out of date.
 
 A row's reason is a short phrase shown whole ("From a fork", "Review no longer asked"); when a row is long, the

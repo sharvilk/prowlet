@@ -598,7 +598,7 @@ export type IconFacts = {
   quiet: boolean
 }
 
-/** The first state that is true, in the order the states are listed here. A pause is the owner's; a wait ends by itself. */
+/** The first state that is true, in the order the states are listed here. Only the owner ends a pause; a wait ends by itself. */
 export function iconFor(facts: IconFacts): IconState {
   const { condition, needs, reviewing } = facts
   if (condition === 'problem') return 'problem'

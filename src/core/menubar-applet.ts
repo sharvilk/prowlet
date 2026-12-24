@@ -624,8 +624,6 @@ export function plistEdits(): string[][] {
   return [
     ['-replace', 'LSUIElement', '-bool', 'true'],
     ['-replace', 'NSHighResolutionCapable', '-bool', 'true'],
-    // macOS slows the timers of an app nobody looks at; this one looks every few seconds and does almost nothing.
-    ['-replace', 'NSAppSleepDisabled', '-bool', 'true'],
     ['-replace', 'CFBundleIdentifier', '-string', BUNDLE_ID],
     ['-replace', 'CFBundleName', '-string', 'PRowlet'],
     ['-replace', 'CFBundleDisplayName', '-string', 'PRowlet'],

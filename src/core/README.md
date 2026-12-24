@@ -7952,8 +7952,8 @@ the applet itself.
   seconds.
 - *How fast it shows:* something PRowlet writes, within about 5 s; a named time and waking, within about 2 s; a PRowlet
   that died writes nothing, so that shows at the 30-second question. Measured on a Mac's real menu bar over 18 changes, every
-  state among them: 0.1 to 3.6 s, half of them under 1.7 s; at rest the app used about 0.1% of one core. macOS may slow the
-  timers of an app nobody looks at, so its Info.plist asks for that not to happen (`NSAppSleepDisabled`).
+  state among them: 0.1 to 3.6 s, half of them under 1.7 s; at rest the app used about 0.1% of one core.
+  macOS does not slow the timers of an app without a Dock tile (App Nap), which this one is.
 - *Every file is closed.* Each question, and each click, opens a pipe to read the command's output. `letGo` closes it once
   it has been read, and, for a command that had to be ended, when that read ends. Nothing else would: left open, a file
   for each question reaches macOS's limit of open files within a day, and from then on no command can be started.
@@ -7989,8 +7989,9 @@ the applet itself.
   draws the problem owl). The applet makes one `NSImage` of 20 by 20 points holding both files of the state, the 20 and
   the 40 pixel one, so each menu bar is drawn from the sharp one; it is not a template image, so macOS does not recolour
   it.
-- *An applet built by an older version* keeps working (it asks without `--states`), but shows the older pictures and
-  asks every 30 seconds until `prowlet menubar install` rebuilds it. `menubar status` and `doctor` say that it was built
+- *An applet built by an older version* asks without `--states` and gets the states it knows, with the older
+  pictures and every 30 seconds, until `prowlet menubar install` rebuilds it. One from 0.1.0-beta.19 or before also
+  leaves a file open for each question, so after about a day it shows a problem that is not there. `menubar status` and `doctor` say that it was built
   by another PRowlet and name that command, because the source on disk is not the one this version would write.
 - Launching the applet again (Finder, Spotlight) runs `prowlet open`. `plistEdits` are the `plutil` edits that make it an
   agent app named PRowlet (`LSUIElement`), and the bundle is signed after the last edit, so the signature covers the
