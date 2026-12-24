@@ -20,7 +20,7 @@ export type RefutedHolds = 'lens' | 'all'
 
 /**
  * How much a review may still carry and be approved: `strict` approves only when nothing above a nit survives,
- * `balanced` (the default) also approves with comments when only a few minors remain, `lenient` with any number of them.
+ * `balanced` (the default) also approves with comments when only minors that can follow the merge remain, `lenient` with any number of them.
  */
 export type ApprovalMode = 'strict' | 'balanced' | 'lenient'
 
@@ -67,8 +67,8 @@ export type RepoSettings = {
    */
   refutedHoldsApproval: RefutedHolds
   /**
-   * What an approval allows beside the review's findings: `strict` only nits, `balanced` (the default) up to five
-   * minors (and nothing more serious), `lenient` any number of minors.
+   * What an approval allows beside the review's findings: `strict` only nits, `balanced` (the default) any number of
+   * minors that need not be fixed before merging (and nothing more serious), `lenient` any number of minors.
    */
   approvalMode: ApprovalMode
   /**

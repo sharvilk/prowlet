@@ -12,7 +12,7 @@ import { approvesWithMinors } from '../../src/core/publication-policy.js'
 import type { FindingGroup, LensName, PanelResult } from '../../src/core/panelResult.js'
 import { asCleanedFinding } from '../../src/core/publisher.js'
 import type { PublishFindings } from '../../src/core/publisher.js'
-import { finding } from '../findingFixtures.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
 import { renderingProblems } from '../gfm.js'
 import { build, outcomeOf } from '../publishStepRig.js'
 
@@ -393,7 +393,12 @@ describe('folding through the panel verdict', () => {
   it('counts a correctness minor tagged as an unmet claim as a minor: a balanced approval still goes ahead', () => {
     const tagged = panelVerdict(
       outcomeOf({
-        kept: [onLens(finding('F1', { severity: 'minor', claim: true }), 'correctness')],
+        kept: [
+          onLens(
+            finding('F1', { severity: 'minor', claim: true, mustFix: FOLLOWS }),
+            'correctness',
+          ),
+        ],
       }).panel,
     )
     assert.ok(tagged.ok)
@@ -402,12 +407,19 @@ describe('folding through the panel verdict', () => {
     assert.equal(approvesWithMinors(tagged.verdict, null), true)
   })
 
-  it('counts an intent-lens finding as intent whether or not it is tagged', () => {
-    const v = panelVerdict(
-      outcomeOf({ kept: [onLens(finding('F1', { severity: 'minor' }), 'intent')] }).panel,
-    )
-    assert.ok(v.ok)
-    assert.equal(v.verdict.blockingIntent, 1)
+  it('counts a major of the intent lens as intent whether or not it is tagged, and its minor as a minor', () => {
+    for (const claim of [true, false]) {
+      for (const [severity, counts] of [
+        ['major', [1, 0]],
+        ['minor', [0, 1]],
+      ] as const) {
+        const v = panelVerdict(
+          outcomeOf({ kept: [onLens(finding('F1', { severity, claim }), 'intent')] }).panel,
+        )
+        assert.ok(v.ok)
+        assert.deepEqual([v.verdict.blockingIntent, v.verdict.blockingMinors], counts, severity)
+      }
+    }
   })
 
   it('counts a folded entry as an intent finding when any member is a tagged major', () => {
@@ -474,8 +486,9 @@ describe('folding through the panel verdict', () => {
   it('counts a minor of the security category as security only when the security lens reported it', () => {
     const weigh = (lens: LensName, severity: Severity) => {
       const v = panelVerdict(
-        outcomeOf({ kept: [onLens(finding('F1', { severity, category: 'security' }), lens)] })
-          .panel,
+        outcomeOf({
+          kept: [onLens(finding('F1', { severity, category: 'security', mustFix: FOLLOWS }), lens)],
+        }).panel,
       )
       assert.ok(v.ok, lens)
       return {
@@ -561,7 +574,7 @@ describe('folding through the panel verdict', () => {
     assert.doesNotMatch(one.body, /minor finding/)
     assert.equal(
       one.comments[0]?.body,
-      '**major: title F2**\n\nbody F2\n\nThe same problem also shows at `src/a.ts:11`.',
+      '**major, fix before merging: title F2**\n\nbody F2\n\nThe same problem also shows at `src/a.ts:11`.',
     )
     const two = await write(false)
     assert.equal(two.comments.length, 2)
@@ -577,7 +590,7 @@ describe('folding through the panel verdict', () => {
     const panel = grouped(outcomeOf({ kept: [a, b] }).panel, [['F1', 'F2']])
     const text = await posted(panel)
     assert.match(text, /off by one/)
-    assert.match(text, /\*\*major: other/)
+    assert.match(text, /\*\*major, fix before merging: other/)
     assert.doesNotMatch(text, /The same problem also shows/)
   })
 
@@ -592,7 +605,7 @@ describe('folding through the panel verdict', () => {
     assert.deepEqual(renderingProblems(sentenceIn(text)), [])
     assert.match(
       text,
-      /\*\*major: title F1\*\*\n\nbody F1\n\nThe same problem also shows at `src\/a\.ts:40`\./,
+      /\*\*major, fix before merging: title F1\*\*\n\nbody F1\n\nThe same problem also shows at `src\/a\.ts:40`\./,
     )
   })
 
@@ -977,6 +990,8 @@ describe('the same decisions with folding on and off, over many panels', () => {
         blockingMajors,
         blockingSecurity,
         blockingIntent,
+        minorsCleared,
+        minorsUnanswered,
         ...rest
       }: typeof on.verdict) => ({
         rest,
@@ -985,6 +1000,8 @@ describe('the same decisions with folding on and off, over many panels', () => {
         blockingMajors,
         blockingSecurity,
         blockingIntent,
+        minorsCleared,
+        minorsUnanswered,
       })
       assert.deepEqual(apart(on.verdict).rest, apart(off.verdict).rest, `round ${round}`)
       assert.equal(on.verdict.blocking, on.findings.blocking.length, `round ${round}`)

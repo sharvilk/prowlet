@@ -2,6 +2,7 @@
 //
 //   [publishing]   fold_duplicates   true or false   findings the examiner called the same problem are one entry   true
 //                  fold_nits         true or false     every nit of a posted review goes in one closed section at the end   true
+//                  fix_first         true or false     a review starts with what to fix before merging                     true
 //                  nit_detail        "title"           a posted nit: place and title only                         default
 //                                    "short"           a posted nit: place, title, first sentence of its body
 //                                    "full"            a posted nit: its whole body
@@ -37,6 +38,8 @@ export type PublishingSettings = {
   foldDuplicates: boolean
   /** Every nit of a posted review is one line in a closed section at the end of the body, and none is an inline comment. */
   foldNits: boolean
+  /** A review names at its top the findings to fix before merging, then how many can follow. */
+  fixFirst: boolean
   /** A posted nit shows its place and title (`title`), its place, title and first sentence (`short`), or its whole body (`full`). */
   nitDetail: NitDetail
   /** A posted finding carries its diagram, when it has one. */
@@ -48,6 +51,7 @@ export type PublishingSettings = {
 export const DEFAULT_PUBLISHING: PublishingSettings = {
   foldDuplicates: true,
   foldNits: true,
+  fixFirst: true,
   nitDetail: 'title',
   diagrams: true,
   footerStyle: DEFAULT_FOOTER_STYLE,
@@ -56,6 +60,7 @@ export const DEFAULT_PUBLISHING: PublishingSettings = {
 export const PUBLISHING_KEYS = {
   foldDuplicates: 'fold_duplicates',
   foldNits: 'fold_nits',
+  fixFirst: 'fix_first',
   nitDetail: 'nit_detail',
   diagrams: 'diagrams',
   footerStyle: 'footer_style',
@@ -65,7 +70,7 @@ export const PUBLISHING_KEYS = {
 export function resolvePublishing(table: TomlTable | undefined, say: Say): PublishingSettings {
   if (table === undefined) return DEFAULT_PUBLISHING
   rejectUnknownKeys(table, Object.values(PUBLISHING_KEYS), 'publishing', say)
-  const flag = (key: 'foldDuplicates' | 'foldNits' | 'diagrams'): boolean => {
+  const flag = (key: 'foldDuplicates' | 'foldNits' | 'fixFirst' | 'diagrams'): boolean => {
     const value = table[PUBLISHING_KEYS[key]]
     if (value === undefined) return DEFAULT_PUBLISHING[key]
     if (typeof value === 'boolean') return value
@@ -94,6 +99,7 @@ export function resolvePublishing(table: TomlTable | undefined, say: Say): Publi
     footerStyle,
     foldDuplicates: flag('foldDuplicates'),
     foldNits: flag('foldNits'),
+    fixFirst: flag('fixFirst'),
     nitDetail,
     diagrams: flag('diagrams'),
   }
@@ -107,6 +113,9 @@ export function describePublishing(settings: PublishingSettings): string[] {
   }
   if (settings.foldNits !== DEFAULT_PUBLISHING.foldNits) {
     lines.push(`publishing.${PUBLISHING_KEYS.foldNits} = ${settings.foldNits}`)
+  }
+  if (settings.fixFirst !== DEFAULT_PUBLISHING.fixFirst) {
+    lines.push(`publishing.${PUBLISHING_KEYS.fixFirst} = ${settings.fixFirst}`)
   }
   if (settings.nitDetail !== DEFAULT_PUBLISHING.nitDetail) {
     lines.push(`publishing.${PUBLISHING_KEYS.nitDetail} = "${settings.nitDetail}"`)

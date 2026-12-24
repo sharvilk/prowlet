@@ -132,7 +132,7 @@ approve_requires_full_read = true    # true (default): an approval needs every r
 note_aside_holds_approval = true     # true (default): a review in which one of the owner's notes set a finding aside never approves, and when that is all that stands in the way it is left to you with a notice; false: it may approve behind every other gate, and what is written says a note set findings aside (not allowed as false on owner/*)
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval, and under `strict` a lens minor stops the top-up (allowed on owner/*, but an exact entry does not inherit it)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
-approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a finding of the security lens, an intent finding, an open question that is rated above minor, comes from the security lens or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
+approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are minors that need not be fixed before merging may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a finding of the security lens, an open question that is rated above minor, comes from the security lens or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
@@ -1824,8 +1824,8 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not, and the repository's `unusual_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE, and row 23a does not apply | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
-| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open except a plain minor one (`questionMinors`: a question rated minor, not from the security lens and not about the pull request doing what it says; each counts as one minor toward the mode's limit, the findings' minors and these together), no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with at most 5 minors in all or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
-| 24 | PASS with a question above a nit that is not a plain minor one (or that is one in `strict`, or beyond the 5 minors of `balanced`; a PASS whose only questions are minor ones the mode lets through is row 23a's approval, when every other approval gate and the note rule hold; when one does not, the PASS with its question is posted exactly as it was before minor questions counted: this row's Comment, with no `notApproved` reason added), or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
+| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open except a plain minor one (`questionMinors`: a question rated minor, not from the security lens and not about the pull request doing what it says; each is treated as one minor beside the findings' minors), no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with every one of those minors answered "no" to "must this be fixed before merging?", or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
+| 24 | PASS with a question above a nit that is not a plain minor one (or that is one in `strict`, or one in `balanced` that was not answered "it can follow"; a PASS whose only questions are minor ones the mode lets through is row 23a's approval, when every other approval gate and the note rule hold; when one does not, the PASS with its question is posted exactly as it was before minor questions counted: this row's Comment, with no `notApproved` reason added), or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`, `false` by default; absent or `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off or absent the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 24c | A note set a finding aside in this review (`heldByNote` above zero), the repository's `note_aside_holds_approval` is true (absent or any value but an explicit `false`; the default), nothing stands that decides the review another way (no blocker, no question, no dropped finding that holds, no lowered one that holds) and every approval gate of row 25 holds, so the note rule is the only thing between this review and an approval. Read the same for a repository that does not post, for a paused queue and for a dry run: the mode is not something else standing, so for a repository that does not post the switches, the opt-in and the gates the decision itself knows (the label, the intent lens, unread files, a sensitive file, unsearched deletions) are looked at, and the gates that need the pull request's state are not (it was never read). A REVISE with only minors that the repository's mode would approve with comments is told the same way when it does not post or the queue is paused (it is a draft only when the mode would not approve the minors anyway). Taken after the held dropped, question and lowered rows and before the rows that post a Comment for a clean PASS | needs-you | `note_set_aside` | with nits or refuted trace candidates left to show, a private draft is written for them (it says a note set a finding aside); otherwise the notice stands alone. Nothing is posted and nothing is approved, and a repository that posts gets no Comment, because one would read as clean while the owner has not looked. The review's own history line says how many findings the owner's notes set aside and the note ids, whatever the setting is; nothing written to GitHub names a note's text or id. Anything else that already keeps the review from approving (approving off in code or by the owner's switch, the repository not opted in, a gate on the pull request or its state, a standing finding, a question, a held dropped or lowered finding) decides as it would without a note, with its own reason, and what is written carries the count sentence. With the setting `false` this row does not apply: the review goes on through the rows below as if no note had set anything aside, and what it writes carries the count sentence |
@@ -1939,8 +1939,8 @@ absorbed others weighs as the most serious of itself and them, in the order secu
 so folding never hides a security finding from the mode. A finding weighs as a security finding when
 the security lens reported it, at any severity, or when it is a major or a blocker of the category `security` from any
 pass (`weighsAsSecurity`; a minor of that category from any other pass is one minor like any other, because that lens
-looks for these on purpose and the others use the word loosely), as an intent finding when its lens is `intent` (at any severity) or any pass tagged it `claim` and it is a major or a blocker
-(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a `claim` minor from any other lens keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
+looks for these on purpose and the others use the word loosely), as an intent finding when its lens is `intent` or any pass tagged it `claim`, and it is a major or a blocker
+(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a minor of that kind keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
 parts apart, so a minor of the security lens counts as security, not as a minor. Only entries above a nit are
 counted, so a nit never holds an approval, whatever its category or lens and whatever it was before the checks; only a repository that sets `lowered_holds_approval = true` lets a finding lowered from above a nit hold one. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
@@ -1950,8 +1950,61 @@ a hand-built or damaged verdict never approves.
 as `balanced`; any other value, including a wrong type, reads as `strict`), the gate is REVISE, `blockingMinors` is
 above zero, `blockingMajors`, `blockingSecurity` and `blockingIntent` are zero, no question is open, no dropped finding
 holds (`dropped - refutedTrace` under `refuted_holds_approval = "lens"`, `dropped` under `"all"` or an unknown value),
-no lowered finding holds (`lowered` above zero where `lowered_holds_approval` is `true`), and for `balanced` at most
-5 minors (`MAX_APPROVED_MINORS`).
+no lowered finding holds (`lowered` above zero where `lowered_holds_approval` is `true`), and for `balanced` every one
+of those minors (findings and questions) was answered "no" to "must this be fixed before merging?"
+(`minorsCleared` equals their number; a verdict stored without the count clears none).
+
+**Where the answer comes from, and what "no answer" means.** The answer is read from a model that read untrusted text,
+so it can only hold an approval back, or leave a minor where the mode already lets minors be.
+
+```
+ refuter verdict ("must_fix": true | false, one sentence)        follow-up check (every earlier finding
+        │  false counts when the pass opened the file,             it says is still there or unsure about)
+        │  or the change deletes it                                       │
+        ▼                                                                 ▼
+ PanelFinding.mustFix  ──►  review record (null = nobody answered)  ──►  carried finding (table below)
+        │
+        ▼
+ panelVerdict: one answer per listed entry (any "yes" wins; "no" only if every member says no)
+        ├─► minorsCleared, minorsUnanswered  ──► approvesWithMinors, held approvals
+        └─► fixFirst ids  ──► "Fix before merging (N)" in the review ("Fix first (N)" when it was merged meanwhile)
+```
+
+Nobody answered, so the finding counts as fix first, when: `must_fix` is missing or not a boolean; it is `false` beside a
+`must_fix_kind` that names a harm (data, people, exposure, purpose, breakage), which contradicts itself; the verdict was
+thrown away (file not opened, or no reason); a "no" came from a pass that neither opened the file nor was shown the whole
+of one the change deletes (a binary file's diff shows nothing, and a large review may cut it); the finding was beyond
+`max_verified_findings`; or the pass did not finish. The sentence (`must_fix_why`) is cleaned like the refuter's reason,
+is at most 300 characters, and an odd one is dropped without losing the answer. The owner's notice says how many minors
+got no answer. A finding reported again keeps a "yes" from either report; when both say it, the new one with its mark.
+
+**The answer of an earlier finding.** An answer counts for the code it was given for. The record keeps with each one the
+commit, and the title and description, it was given for (`mustFix.at`), and a kept answer keeps that mark. The follow-up
+check is asked in the same words for every earlier finding it says is still there or is unsure about, and `answerAfter`
+in `earlierFindings.ts` merges the two:
+
+| Stored | New "yes" | New "no" | No new answer |
+| --- | --- | --- | --- |
+| yes | yes | no if something changed, else yes | yes |
+| no | yes | no | no if nothing changed, else none |
+| none | yes | no | none |
+
+"None" holds the approval. "Changed" (`sinceAnswered`) means that since the stored answer's mark a file the finding names
+changed, or, for a finding about what the pull request says, the title or description. What cannot be read is no change
+for a "yes" and a change for a "no". A record made before the mark was kept reads a "yes" as given at its own commit and
+a "no" as changed.
+
+A `fixed` answer for a minor with a stored "yes" also needs a change since that mark, by the rule a serious `fixed`
+answer uses since the finding was raised (`sinceRaised`, so a file the citation names counts too).
+
+**Known limits.** When the follow-up check wrongly says a repaired minor "must be fixed", asking again about the same code
+does not clear it: a change to a file it or its fix names does (its own file, for one outside the diff; also the title or
+description, for one about the text), or dismissing it. A major or a blocker keeps the older
+rule, a change since it was raised, so an answer of `fixed` right after a "yes" on the same code can clear one. More than
+50 earlier findings are asked over several reviews: within a severity, those without an answer go first (`askedOf`).
+
+Under `strict` (and a mode value PRowlet does not know) every standing finding and question is in the first list,
+whatever was answered.
 
 **The decision matrix.** Every case the policy sees for a review on a repository that opted in and posts, with all
 the approval gates holding unless the row says otherwise, and what each mode does. "approve" is `clean_pass_opted_in`;
@@ -1962,15 +2015,15 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | --- | --- | --- | --- |
 | Nothing, or only nits | approve | approve | approve |
 | Nits and refuted trace candidates only (`refuted_holds_approval = "lens"`) | approve | approve | approve |
-| 1 to 5 minors, nothing else (nits beside them are fine) | Comment | approve with comments | approve with comments |
-| 6 or more minors, nothing else | Comment | Comment | approve with comments |
-| Minors and a finding lowered to a nit | Comment | approve with comments (within the cap) | approve with comments |
+| Minors that were all answered "it can follow", nothing else (nits beside them are fine) | Comment | approve with comments | approve with comments |
+| A minor that must be fixed before merging, or that nobody answered for | Comment | Comment | approve with comments |
+| Minors and a finding lowered to a nit | Comment | approve with comments (when each minor can follow) | approve with comments |
 | Minors and a finding lowered to a nit, `lowered_holds_approval = true` (not the default) | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any finding above a nit from the security lens, or a major or blocker of the security category from any pass (a minor of that category from another pass counts as one minor) | Comment | Comment | Comment |
-| Any finding above a nit that the pull request does not do what it says (from the intent lens at any severity, or a major or blocker tagged `claim` by any other pass: the trace, a lens or the top-up; a tagged minor counts as one minor) | Comment | Comment | Comment |
+| A major or blocker that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up; a minor of that kind counts as one minor) | Comment | Comment | Comment |
 | An open question rated major or blocker, one from the security lens, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
-| Open questions that are all plain minors (rated minor, not from the security lens, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (5 minors and questions in all at most) | approve with comments |
+| Open questions that are all plain minors (rated minor, not from the security lens, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (when each can follow) | approve with comments |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |
 | A severity split between a nit and a major | counted as a major: Comment | Comment | Comment |
@@ -2000,7 +2053,7 @@ because the minors rule never reads them, so the limit applies to the minors and
 great many minors may be too large to hold. A review whose verdict and keys do not fit is not held and stays the
 Comment it posted. A PASS whose only findings are minor questions is not held either: that decision carries no reason
 for the Comment, so nothing says checks were what stopped it. Nothing is held for a sensitive
-change, a review the owner asked for again, a major, a finding of the security or the intent lens, a minor the mode would not approve,
+change, a review the owner asked for again, a major, a finding of the security lens, a minor the mode would not approve,
 or another reviewer's standing request for changes. The owner's notification adds "and an approval with these comments
 waits for them to pass".
 
@@ -2908,9 +2961,10 @@ The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.
 
 What does not fold: a finding the examiner did not link; a finding in no group; the verdict's counts of questions, dropped
 findings and nits, the gate, every hold and every approval check (all read the unfolded counts, so those decisions are the
-same with folding on or off, which a test proves under `approval_mode = "strict"` and `"lenient"` (the modes with no cap on minors) over many generated panels; `blocking`
-and its four parts count the entries that are posted, so five findings of one root cause weigh once against the
-5-minor cap of `balanced`, see "Approval modes"); the kept review record (`keptReview.ts`), which keeps every finding with its
+same with folding on or off, which a test proves under `approval_mode = "strict"` and `"lenient"` over many generated
+panels; `blocking`
+and its four parts count the entries that are posted, so five findings of one root cause weigh once, see "Approval
+modes"); the kept review record (`keptReview.ts`), which keeps every finding with its
 `group` and its `sameAs`, so it shows why a finding was not posted. Because a count and a list length can then differ,
 nothing compares a verdict count with a posted list's length: the publisher counts only the lists it is given, and the
 folded lists are all empty only when the unfolded ones are. The footer counts no findings.
@@ -4167,7 +4221,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
-| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other four to `publish`. |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`), `fix_first` (`true` by default; the same message with `publishing.fix_first`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other five to `publish`. |
 | `lensLine.ts` | The footer's line about the passes. `whyLine` puts the passes that always run under one "(always)" and gives each other pass its reason from the review's own facts: the kinds of risk-listed files changed (scrutiny), and which passes and records it has (top-up, follow-up, reading, tie-break, second trace, the parts of a big pull request). Never a file name or a word of the pull request. `namesLine` is the names alone. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
@@ -4201,7 +4255,7 @@ approve_requires_full_read = true  # an approval needs every required changed fi
 lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false: it is one more nit)
 note_aside_holds_approval = true  # false: a review whose findings one of your notes set aside may approve, and the approval says so (default true)
 refuted_holds_approval = "lens"  # "all": a refuted trace candidate holds the approval back too (default "lens")
-approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): up to 5 minors may remain and are listed with the approval; "lenient": any number of minors (an owner/* entry accepts only "strict")
+approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): minors that need not be fixed before merging may remain and are listed with the approval; "lenient": any number of minors (an owner/* entry accepts only "strict")
 sensitive_files = "post"       # "hold": a change to sensitive files goes to you instead of being posted (default "post": posted, never approved)
 unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
@@ -4490,7 +4544,7 @@ dismissals, and `labelsOf` gives every stored finding the findings view's number
 each view entry stands for (`HoldingFinding.storedIds`). A finding the view does not list (a nit, a refuted finding that
 holds nothing under the repository's settings) is named `U1`, `U2`, ... in the record's order; no command accepts a `U`
 name (`isFindingId` is false), so it never borrows a number. A dismissed finding or one a note set aside stays listed, so it
-keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it counts as one minor toward the mode's limit (under strict, any minor holds the approval), and it keeps its number and its Dismiss. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
+keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss; `findingsViewOf` gives the sentence without its Markdown escapes. `HoldingFinding.canFollow` marks one that holds nothing under the repository's approval mode and whose whole problem group was answered "no"; `HoldingFinding.holdsNothing` marks one whose group holds nothing although not all of it was answered "no" (only under `lenient`), and every surface then says `HOLDS_NOTHING` and no "fix before merging". `prowlet findings` counts neither as holding and says how many can follow. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
 source stores `title` (with GitHub's escaping, as stored), `file` and `numbered`: numbers change when a newer review
 arrives or a finding is dismissed, so an answer read later still says which finding it meant. `prowlet ask` shows the title
 as text (the escaping undone, still cleaned) and, in `--json`, marks a source saved before this existed as
@@ -5357,8 +5411,8 @@ not hold the approval.`, or `2 findings you dismissed are listed` with, for bloc
 review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
 several).
 
-**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval": each
-finding with its id, the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
+**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval" (or "what can follow later" when all of it can, or "what does not hold the approval" when none holds): each
+finding with its id, one that holds nothing with "can follow later", the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
 choose, `x` dismisses the chosen holding finding: the footer becomes `Why is F1 of <pull> not a problem? <text>`, every
 key is text (`q` is not quit; only Ctrl-C leaves), Backspace deletes, Esc cancels, Enter with no text says a reason is
 needed, Enter with text asks `Dismiss F1 (<title>) of <pull> because "<reason>" on this Mac only? A review of it is queued.
@@ -7021,7 +7075,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   whether or not the refuter opened the file (the "unfounded" rule above does not turn it back into a blocking
   finding). A question never counts as a confirmed finding, so it never asks for changes; for an approval it counts as
   any question does: a major, blocker, security or description question still stops an approval, and a plain minor
-  question counts as one minor. The author sees it as a question with the fixed lead every question has; the refuter's
+  question is treated as one minor. The author sees it as a question with the fixed lead every question has; the refuter's
   reason is kept in PRowlet's own record (`verifierReason`) and is not posted. A `refuted` finding stays refuted, and a `confirmed` one with `rests_on: "code"` is
   unchanged. A refuter answer for a finding it was asked nothing about is not affected.
 - Every prompt carries the same untrusted-data framing (`UNTRUSTED`, `fenceFor`) for the pull request's text, the diff
@@ -7276,7 +7330,7 @@ final coverage is worked out.
    `approve_requires_full_read` false), a refused forbidden tool, the review's budget spent,
    a lowered nit that stands after the owner's dismissals and notes (with `lowered_holds_approval = true`),
    or a finding that stands which an approval could not carry: any finding under `strict`; under
-   `balanced` and `lenient` a major, a blocker, a finding of the security lens or an intent finding ─ yes ─► skip
+   `balanced` and `lenient` a major, a blocker or a finding of the security lens ─ yes ─► skip
                                       │ no
                                       ▼
    readTargets(coverage, every changed file) ─ null ─► skip      (the guard holds as today)
@@ -7382,7 +7436,7 @@ the owner asked for again at the same head.
                          │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
                          │   cross-examination so no lens sees its answers and the refuter never weighs them
                          ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where","same_as":"F3"}]}
-                         │   "fixed" for a file it did not open ─► the pass runs once more for those alone
+                         │   "fixed" or "it can follow" for a file it did not see ─► once more, for those alone
                          ▼
                     settleEarlier ─► entries + the findings that stay
                          ▼
@@ -7432,8 +7486,9 @@ nothing of the earlier findings. The fold itself is the publisher's, so with `fo
 are listed and counted apart.
 
 **A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
-opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
-full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
+opened file, or a `must_fix: false` from a check that did not see the file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
+full path and line. It is not made when a named file cannot be opened (the checkout does not hold it), nor for a "can
+follow" that would change nothing: a major, a finding of the security lens, or a stored answer nothing has changed since. It is skipped when the total budget is spent,
 and it follows the rules of any optional pass, with one exception: a hard failure ends the review; anything else leaves
 the first answers (a prompt too large for this second try included, which on the first try ends the review),
 so the finding stays open, and the lens record still says the check ran.
@@ -7533,7 +7588,7 @@ folded into it: the entry keeps the higher severity and the heavier weight. A ca
 by the cross-examination; only the follow-up check's `same_as` links them, so otherwise a different body under the same
 title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
 by a cited fix or it is carried into `blocking`, `dropped` or `nits`, which the existing approval modes already count. There is no new
-approval rule: a re-ask approves when its blocking and question counts allow the mode to (a minor question counting as a minor), and `approvesWithMinors` is
+approval rule: a re-ask approves when its blocking and question counts allow the mode to (a minor question being treated as a minor), and `approvesWithMinors` is
 unchanged for them, so under `balanced` one earlier minor still there is approved with comments, listed, and `strict` posts a
 Comment.
 

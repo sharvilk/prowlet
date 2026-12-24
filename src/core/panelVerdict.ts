@@ -23,9 +23,9 @@
 //                               `blocking` split by what an approval mode needs to know, counted after folding: an
 //                               entry that absorbed others counts as the most serious of itself and them (a security
 //                               finding: from the security lens at any severity, or a major or blocker of that
-//                               category from any pass; then an intent finding (from the intent lens at any severity, or a major or blocker from
-//                               any pass with the `claim` tag: the change does not do what the pull request says; a
-//                               claim-tagged minor counts as a minor), then a major or blocker, then a minor), so folding
+//                               category from any pass; then an intent finding (a major or blocker from the intent
+//                               lens, or from any pass with the `claim` tag: the change does not do what the pull
+//                               request says; as a minor it counts as a minor), then a major or blocker, then a minor), so folding
 //                               never hides a finding from the mode
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
 //                               problem, in one file or several, are one entry in these lists (the others are named by
@@ -65,7 +65,7 @@ import {
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
-import type { Finding } from './findings.js'
+import type { Finding, MustFix } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
 import type { ReviewVerdict } from './publication-types.js'
@@ -108,6 +108,10 @@ const PANEL_ONLY = [
 function plain(finding: PanelFinding): Finding {
   const copy: Record<string, unknown> = { ...finding }
   for (const key of PANEL_ONLY) delete copy[key]
+  // A finding that took an earlier one in weighs by that one's lens, so what says why it holds names that lens too.
+  if (finding.lens === 'security' || finding.lens === 'intent') {
+    copy.source = { ...finding.source, lens: finding.lens }
+  }
   return withoutNote(copy as unknown as Finding) as Finding
 }
 
@@ -140,9 +144,8 @@ const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
 /**
  * What an approval mode sees in one finding: a security finding (one the security lens reported, or a major or blocker
- * of the security category from any pass) first, then one from the intent lens or a major or blocker tagged as an unmet claim of the pull
- * request's text, then a major or blocker, then a minor (a claim-tagged minor from another lens is a minor, and so is a
- * minor of the security category that the security lens did not report).
+ * of the security category from any pass) first, then a major or blocker from the intent lens or tagged as an unmet claim of the
+ * pull request's text, then any other major or blocker, then a minor (whatever lens or tag it has, the security lens's apart).
  */
 function weightOf(finding: PanelFinding): Weight {
   if (weighsAsSecurity(finding.category, finding.lens, finding.severity)) return 'security'
@@ -161,15 +164,92 @@ function weighed(
 ): Record<Weight, number> {
   const byId = new Map(panelBlocking.map((finding) => [finding.id, finding]))
   const counts: Record<Weight, number> = { security: 0, intent: 0, major: 0, minor: 0 }
-  for (const entry of listed) {
-    const ids = [entry.id, ...(folded[entry.id] ?? []).map((member) => member.id)]
-    const weights = ids.flatMap((id) => {
-      const finding = byId.get(id)
-      return finding === undefined ? [] : [weightOf(finding)]
-    })
-    counts[WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'] += 1
-  }
+  for (const entry of listed) counts[entryWeight(entry, byId, folded)] += 1
   return counts
+}
+
+/** The heaviest weight of everything one entry stands for. */
+function entryWeight(
+  entry: CleanedFinding,
+  byId: ReadonlyMap<string, PanelFinding>,
+  folded: Readonly<Record<string, readonly CleanedFinding[]>>,
+): Weight {
+  const ids = [entry.id, ...(folded[entry.id] ?? []).map((member) => member.id)]
+  const weights = ids.flatMap((id) => {
+    const finding = byId.get(id)
+    return finding === undefined ? [] : [weightOf(finding)]
+  })
+  return WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'
+}
+
+/**
+ * The ids of the listed entries an author has to fix before an approval: every standing entry and question except a
+ * plain minor one that was answered "it can follow". A standing entry is plain by what it weighs as; a question only
+ * when it and every question folded into it is a plain minor one.
+ */
+function firstList(
+  listed: PublishFindings,
+  plainMinors: readonly CleanedFinding[],
+  minorQuestions: readonly PanelFinding[],
+): string[] {
+  const standing = new Set(plainMinors.map((one) => one.id))
+  const asked = new Set(minorQuestions.map((one) => one.id))
+  const plainQuestion = (entry: CleanedFinding): boolean =>
+    [entry, ...(listed.folded?.[entry.id] ?? [])].every((one) => asked.has(one.id))
+  const holds = (entry: CleanedFinding, plain: boolean): boolean =>
+    !plain || entry.mustFix?.must !== false
+  return [
+    ...listed.blocking.filter((entry) => holds(entry, standing.has(entry.id))),
+    ...listed.questions.filter((entry) => holds(entry, plainQuestion(entry))),
+  ].map((entry) => entry.id)
+}
+
+const isMinorEntry = (
+  entry: CleanedFinding,
+  blocking: readonly PanelFinding[],
+  listed: PublishFindings,
+): boolean =>
+  entryWeight(entry, new Map(blocking.map((f) => [f.id, f])), listed.folded ?? {}) === 'minor'
+
+/**
+ * The "must this be fixed before merging?" answer of one entry of the review. It must when any finding it stands for
+ * must, with the sentence of the most severe of those; it can follow only when every one was answered "no"; else
+ * nobody answered. Findings the verifier refuted are folded silently and are not asked.
+ */
+function answerOf(members: readonly PanelFinding[]): MustFix | undefined {
+  const bySeverity = [...members].sort(
+    (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
+  )
+  const yes = bySeverity.find((member) => member.mustFix?.must === true)
+  if (yes !== undefined) return yes.mustFix
+  if (bySeverity.some((member) => member.mustFix === undefined)) return undefined
+  return bySeverity[0]?.mustFix
+}
+
+/** The listed lists with each standing and question entry carrying the answer of everything it stands for. */
+function withAnswers(
+  listed: PublishFindings,
+  asked: readonly PanelFinding[],
+): PublishFindings | null {
+  const byId = new Map(asked.map((finding) => [finding.id, finding]))
+  let broken = false
+  const answered = (entry: CleanedFinding): CleanedFinding => {
+    const ids = [entry.id, ...(listed.folded?.[entry.id] ?? []).map((member) => member.id)]
+    const members = ids.flatMap((id) => byId.get(id) ?? [])
+    const answer = answerOf(members)
+    if (answer === entry.mustFix) return entry
+    const copy: Finding = { ...entry, ...(answer === undefined ? {} : { mustFix: answer }) }
+    if (answer === undefined) delete copy.mustFix
+    const clean = asCleanedFinding(copy)
+    if (clean === null) broken = true
+    return clean ?? entry
+  }
+  const out = {
+    ...listed,
+    blocking: listed.blocking.map(answered),
+    questions: listed.questions.map(answered),
+  }
+  return broken ? null : out
 }
 
 /**
@@ -328,23 +408,38 @@ export function panelVerdict(
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
   const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
-  const listed: PublishFindings =
+  const entriesListed: PublishFindings =
     folded === null
       ? all
       : Object.keys(folded.folded).length === 0
         ? folded.lists
         : { ...folded.lists, folded: folded.folded }
+  const listed = withAnswers(entriesListed, [
+    ...panel.blocking,
+    ...panel.dropped.filter(isQuestion),
+  ])
+  if (listed === null) return { ok: false }
   const weights = weighed(listed.blocking, panel.blocking, listed.folded ?? {})
   const requesting =
     options.requestLevels === undefined
       ? undefined
       : requestingEntries(listed, panel.blocking, options.requestLevels)
   const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
+  // A question tagged as an unmet claim is never a plain minor question, whatever its severity.
+  const minorQuestions = panel.dropped.filter(
+    (finding) =>
+      isQuestion(finding) &&
+      weightOf(finding) === 'minor' &&
+      !isIntentOrClaimFinding(finding.lens, finding.claim),
+  )
+  const plainMinors = listed.blocking.filter((entry) => isMinorEntry(entry, panel.blocking, listed))
+  const fixFirst = firstList(listed, plainMinors, minorQuestions)
+  const answers = [...plainMinors.map((e) => e.mustFix), ...minorQuestions.map((f) => f.mustFix)]
   return {
     ok: true,
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
-    findings,
+    findings: fixFirst.length === 0 ? findings : { ...findings, fixFirst },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     openedNotReviewed: unique(panel.openedNotReviewed ?? []),
@@ -370,13 +465,9 @@ export function panelVerdict(
           !isQuestion(finding) && finding.lens === 'trace' && finding.verdict === 'refuted',
       ).length,
       questions: questions.length,
-      // a question tagged as an unmet claim is never a plain minor question, whatever its severity
-      questionMinors: panel.dropped.filter(
-        (finding) =>
-          isQuestion(finding) &&
-          weightOf(finding) === 'minor' &&
-          !isIntentOrClaimFinding(finding.lens, finding.claim),
-      ).length,
+      questionMinors: minorQuestions.length,
+      minorsCleared: answers.filter((answer) => answer?.must === false).length,
+      minorsUnanswered: answers.filter((answer) => answer === undefined).length,
       nits: nits.length,
       earlierFixed: counts.fixed,
       earlierStill: counts.still,

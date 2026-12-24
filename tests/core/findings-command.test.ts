@@ -161,6 +161,7 @@ describe('prowlet findings', () => {
       [
         'acme/api#412: 2 of 2 findings hold the approval in its newest review (head aaaaaaa)',
         '  F1  major  src/a.ts  The loop skips the last row',
+        '      fix before merging',
         '  F2  minor  src/b.ts  The retry charges twice',
         '',
       ].join('\n'),
@@ -1099,7 +1100,7 @@ describe('a standing request for changes', () => {
     const { out } = await run('findings', 'acme/api#412')
     assert.match(
       out,
-      /F1 {2}major {2}src\/a\.ts {2}The loop skips the last row\n {6}requests changes: PRowlet's request for changes on this pull request rests on it\n/,
+      /F1 {2}major {2}src\/a\.ts {2}The loop skips the last row\n {6}fix before merging\n {6}requests changes: PRowlet's request for changes on this pull request rests on it\n/,
     )
     assert.doesNotMatch(out.split('F2')[1] ?? '', /requests changes/)
   })
@@ -1127,5 +1128,54 @@ describe('a standing request for changes', () => {
     const other = await run('dismiss-finding', 'acme/api#412', 'F2', '--reason', 'by design')
     assert.doesNotMatch(other.out, /request changes/)
     assert.equal(FINDING_DISMISSED_LOG('F2').includes('requests changes'), false)
+  })
+})
+
+describe('prowlet findings, over minors that hold nothing', () => {
+  const minor = (id: string, must: boolean): KeptFinding =>
+    kept({
+      id,
+      severity: 'minor',
+      file: `src/${id}.ts`,
+      text: `Thing ${id}\nIt goes wrong.`,
+      mustFix: { must, why: must ? 'Every caller of get\\_user() fails.' : '' },
+    })
+
+  it('counts what really holds, and says how many can follow', async () => {
+    store.saveReviewRecord(
+      record({ findings: [minor('a', true), minor('b', false), minor('c', false)] }),
+    )
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(out, /: 1 of 3 findings hold the approval [^\n]*\), 2 can follow\n/)
+    assert.match(out, /fix before merging: Every caller of get_user\(\) fails\./)
+  })
+})
+
+describe('prowlet findings, under lenient', () => {
+  it('counts a "yes" as holding nothing, not as able to follow, and says so', async () => {
+    const minor = (id: string, must: boolean): KeptFinding =>
+      kept({
+        id,
+        severity: 'minor',
+        file: `src/${id}.ts`,
+        text: `Thing ${id}\nIt goes wrong.`,
+        mustFix: { must, why: '' },
+      })
+    store.saveReviewRecord(record({ findings: [minor('a', true), minor('b', false)] }))
+    const out: string[] = []
+    const config = `${WATCH_ALL}[repos."acme/api"]\napproval_mode = "lenient"\n`
+    await main(
+      ['findings', 'acme/api#412'],
+      { out: (t) => out.push(t), err: () => undefined },
+      ports(config),
+      { version: '0' },
+    )
+    const said = out.join('')
+    assert.match(said, /: 0 of 2 findings hold the approval [^\n]*\), 1 can follow\n/)
+    assert.match(
+      said,
+      /It does not hold the approval here: this repository approves with any number of minor findings\./,
+    )
+    assert.doesNotMatch(said, /fix before merging/)
   })
 })

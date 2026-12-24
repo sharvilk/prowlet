@@ -922,7 +922,8 @@ describe('publishing a review: facts and failures', () => {
     })
     t.w.createWith(() => ({ ok: false, kind: 'rejected', message: evil }))
     const step = await t.step()
-    assert.equal(JSON.stringify(step).includes(evil), false)
+    // the review's own text names its findings by title; no sentence to the owner does
+    assert.equal(JSON.stringify({ ...step, draftText: undefined }).includes(evil), false)
   })
 })
 

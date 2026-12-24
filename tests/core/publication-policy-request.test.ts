@@ -159,7 +159,10 @@ describe('the decision table for a request for changes', () => {
     assert.deepEqual(decide({}, { requesting: 0 }), COMMENT)
     assert.deepEqual(decide({}, { requesting: undefined as unknown as number }), COMMENT)
     assert.deepEqual(
-      decide({}, { requesting: 0, blocking: 1, blockingMajors: 0, blockingMinors: 1 }),
+      decide(
+        {},
+        { requesting: 0, blocking: 1, blockingMajors: 0, blockingMinors: 1, minorsCleared: 1 },
+      ),
       { kind: 'approve', reason: 'approved_with_comments' },
     )
   })

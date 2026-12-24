@@ -8,18 +8,14 @@ import { describe, it } from 'node:test'
 import { APPROVED_WITH_COMMENTS_HEADLINE } from '../../src/core/approvalGates.js'
 import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
-import {
-  MAX_APPROVED_MINORS,
-  approvesWithMinors,
-  decideWithSwitch,
-} from '../../src/core/publication-policy.js'
+import { approvesWithMinors, decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { ApprovalInput, Decision, ReviewVerdict } from '../../src/core/publication-types.js'
 import { openApproval } from '../approvalFixtures.js'
-import { finding } from '../findingFixtures.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
 import { HEAD, build, outcomeOf } from '../publishStepRig.js'
 
 const question = (id: string, over: Partial<Finding> = {}): Finding =>
-  finding(id, { severity: 'minor', ...over })
+  finding(id, { severity: 'minor', mustFix: FOLLOWS, ...over })
 
 describe('which questions the panel verdict counts as minor', () => {
   const minorsOf = (over: Partial<Finding>, lens?: 'security' | 'intent'): number | undefined => {
@@ -90,6 +86,8 @@ describe('the policy: a minor question is one minor', () => {
       tooBig: false,
       unreadFiles: 0,
       deletionsUnsearched: false,
+      // every minor can follow the merge, unless a test says otherwise
+      minorsCleared: (over.blockingMinors ?? blocking) + (over.questionMinors ?? 0),
       ...over,
     }
   }
@@ -139,22 +137,17 @@ describe('the policy: a minor question is one minor', () => {
     assert.deepEqual(decide(asked(3, 3)), WITH_COMMENTS)
   })
 
-  it('counts it toward the limit: up to five minors together, never six', () => {
-    const limit = MAX_APPROVED_MINORS
-    assert.equal(limit, 5)
-    for (const [findings, questions, expected] of [
-      [0, 5, WITH_COMMENTS],
-      [0, 6, COMMENT],
-      [4, 1, WITH_COMMENTS],
-      [5, 0, WITH_COMMENTS],
-      [5, 1, COMMENT],
-      [3, 3, COMMENT],
-      [2, 3, WITH_COMMENTS],
+  it('needs each one answered "it can follow", however many there are', () => {
+    for (const [findings, questions, cleared, expected] of [
+      [0, 6, 6, WITH_COMMENTS],
+      [5, 4, 9, WITH_COMMENTS],
+      [0, 1, 0, COMMENT],
+      [4, 1, 4, COMMENT],
     ] as const) {
       assert.deepEqual(
-        decide(asked(questions, questions, { blocking: findings })),
+        decide(asked(questions, questions, { blocking: findings, minorsCleared: cleared })),
         expected,
-        `${findings} findings and ${questions} questions`,
+        `${findings} findings, ${questions} questions, ${cleared} can follow`,
       )
     }
   })

@@ -13,7 +13,7 @@
 //   draft  / gate_revise               a REVISE whose only findings above a nit are minors, when the repository's
 //                                      `approval_mode` (the default, balanced, or lenient) lets a review carry them: no
 //                                      major or blocker, no finding of the security or the intent lens, no question, no dropped
-//                                      finding that holds, and for balanced at most 5 minors after folding. The policy
+//                                      finding that holds, and for balanced every minor answered that it can follow the merge. The policy
 //                                      itself answers this through `approvesWithMinors`, so the measure repeats none
 //                                      of it; under `strict` a REVISE is never counted
 //   draft  / dropped_findings          only when every dropped finding is a refuted trace candidate (`dropped` equals

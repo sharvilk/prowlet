@@ -88,6 +88,7 @@ import {
   noteAsideHolds,
   scanVerdict,
   approvesWithMinors,
+  approvalModeOf,
 } from './publication-policy.js'
 import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
 import type {
@@ -246,6 +247,8 @@ export type PublishStepInput = {
   foldDuplicates: boolean
   /** `[publishing] fold_nits`: a posted review lists every nit in one closed section at its end, never inline. */
   foldNits: boolean
+  /** `[publishing] fix_first`; absent is true. */
+  fixFirst?: boolean
   /** `[publishing] nit_detail`: what a posted nit shows. */
   nitDetail: NitDetail
   /** `[publishing] footer_style`: how much the review's footer says. */
@@ -492,6 +495,13 @@ const splitClause = (p: Plan): string => {
     : `The checks disagreed whether ${count} findings block; they are counted as ${p.splitSeverity === 'minor' ? 'minors' : `${p.splitSeverity}s`} at the highest of their severities.`
 }
 
+/** How many minor findings nobody answered "must this be fixed before merging?" for: they count as yes. */
+const unansweredClause = (p: Plan): string => {
+  const count = p.unanswered ?? 0
+  if (count === 0) return ''
+  return `${count} minor ${count === 1 ? 'finding' : 'findings'} got no answer on whether to fix before merging, so ${count === 1 ? 'it counts' : 'they count'} as fix first.`
+}
+
 /** The one line that tells the owner the change adds hidden characters to code; the review itself says where. */
 export const HIDDEN_IN_CODE_NOTICE =
   'The change adds invisible characters to code: the review says where, and PRowlet never approves it.'
@@ -534,6 +544,7 @@ const withRedactionClause = (summary: string | undefined, p: Plan): string | und
     p.scanHold === undefined ? '' : SCAN_NOTICE,
     sinceClause(p),
     splitClause(p),
+    unansweredClause(p),
     redactionClause(p.redactions, p.redactionKinds),
   ]
     .filter((part) => part !== '')
@@ -654,6 +665,8 @@ type Plan = {
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
   splitCount?: number
+  /** Under `balanced`, the minors nobody answered "must this be fixed before merging?" for: the owner is told. */
+  unanswered?: number
   /** How the findings of earlier reviews stand now; the body lists them and the owner's notice says the counts. Absent when there were none. */
   since?: Since
   /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
@@ -900,7 +913,10 @@ async function plan(input: DecisionInput): Promise<Plan> {
       settled.notApproved === 'not_reread'
         ? { ...settled, notApproved: 'taken_off' as const }
         : settled,
-    findings: verdict.findings,
+    findings:
+      approvalModeOf(input.approval) === 'strict'
+        ? allToFixFirst(verdict.findings)
+        : verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
     riskKinds: riskFiles(verdict.verdict.riskFiles).map((file) => file.kind),
     notOpened: verdict.notRead,
@@ -923,6 +939,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
+    ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
+      ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }
+      : {}),
     ...(verdict.since === null ? {} : { since: verdict.since }),
     ...(prState === undefined ? {} : { state: prState }),
   }
@@ -944,6 +963,12 @@ function teamSlugOf(
 ): string | null {
   const team = requested.find((t) => mine !== null && mine.includes(t.id))
   return team?.slug ?? null
+}
+
+/** Under a mode that approves nothing above a nit, every standing finding and question is one to fix before merging. */
+function allToFixFirst(findings: PublishFindings): PublishFindings {
+  const fixFirst = [...findings.blocking, ...findings.questions].map((entry) => entry.id)
+  return fixFirst.length === 0 ? findings : { ...findings, fixFirst, noneCanFollow: true }
 }
 
 /** What a dry run records for a merged pull request: the Comment that says so, or nothing where a draft would be. */
@@ -2091,6 +2116,7 @@ async function liveEffect(
     footerStyle: input.footerStyle,
     ...(p.riskKinds === undefined ? {} : { riskKinds: p.riskKinds }),
     foldNits: input.foldNits,
+    ...(input.fixFirst === undefined ? {} : { fixFirst: input.fixFirst }),
     nitDetail: input.nitDetail,
     diagrams: input.diagrams,
     redacted: p.redactions > 0,

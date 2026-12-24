@@ -269,7 +269,12 @@ function holdNotes({ f, doc, head, now }, dismissed) {
   return [
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
-    f.countsAsMinor === true ? h('p', { class: 'finding-note' }, COUNTS_WORDS) : null,
+    fixFirstNote(f.fixFirst),
+    f.canFollow === true ? h('p', { class: 'finding-note' }, FOLLOWS_WORDS) : null,
+    f.holdsNothing === true ? h('p', { class: 'finding-note' }, HOLDS_NOTHING_WORDS) : null,
+    f.countsAsMinor === true && f.holdsNothing !== true
+      ? h('p', { class: 'finding-note' }, COUNTS_WORDS)
+      : null,
     h(
       'div',
       { class: 'finding-actions' },
@@ -288,8 +293,25 @@ function holdNotes({ f, doc, head, now }, dismissed) {
   ]
 }
 
+const FOLLOWS_WORDS = 'Can follow later: it does not hold the approval.'
+
+const HOLDS_NOTHING_WORDS =
+  'It does not hold the approval here: this repository approves with any number of minor findings.'
+
 const COUNTS_WORDS =
-  'A question: it counts as one minor toward the limit of the approval mode, and under strict any minor holds the approval.'
+  'A question rated minor: it holds the approval only when it must be fixed before merging, and under strict any minor holds it.'
+
+/** "Fix before merging", with its sentence when there is one. */
+const fixFirstNote = (fixFirst) =>
+  fixFirst === null || typeof fixFirst !== 'object'
+    ? null
+    : h(
+        'p',
+        { class: 'finding-note' },
+        typeof fixFirst.why === 'string' && fixFirst.why !== ''
+          ? `Fix before merging: ${fixFirst.why}`
+          : 'Fix before merging.',
+      )
 
 const RAISED_WORDS = {
   severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',
@@ -365,6 +387,14 @@ function goneCard(g, doc, head, now) {
  * The holding findings the review's own cards do not carry (`shown` has the ids that they do), and the dismissals the
  * newest review no longer shows. Null when there are none of either.
  */
+function holdingHeading(apart) {
+  const all = (is) => apart.length > 0 && apart.every(is)
+  if (all((f) => f.canFollow === true)) return 'Findings that can follow later'
+  return all((f) => f.canFollow === true || f.holdsNothing === true)
+    ? 'Findings that do not hold the approval'
+    : 'Findings holding the approval'
+}
+
 function holdingBlock(doc, now, shown) {
   const found = doc.findings ?? null
   if (found === null || !Array.isArray(found.holding) || !Array.isArray(found.gone)) return null
@@ -376,7 +406,7 @@ function holdingBlock(doc, now, shown) {
     h(
       'div',
       { class: 'review-title' },
-      h('h2', { id: 'holding-h' }, 'Findings holding the approval'),
+      h('h2', { id: 'holding-h' }, holdingHeading(apart)),
       h('span', { class: 'note' }, `commit ${short(found.head)}`),
     ),
     apart.map((f) => holdingCard(f, doc, found.head, now)),

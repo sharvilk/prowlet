@@ -10,8 +10,35 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- A review with something that holds its approval starts with **Fix before merging (N)**, with the reason each finding
+  cannot wait where there is one, then says how many can follow later; an inline comment of the first kind says so in its
+  heading. Under `strict` every finding above a nit is in that list, and a request for changes lists what it rests on
+  first. `prowlet findings`, the window and the terminal screen mark the same findings. `[publishing] fix_first = false`
+  turns the list off.
+
 ### Changed
 
+- Under `approval_mode = "balanced"` no number of minor findings decides an approval any more. The verifier says for
+  each finding whether it must be fixed before merging; one minor that must, or that nobody answered for, holds the
+  approval, and any number that can follow are listed with it. That now includes a minor of the intent lens, which held
+  every approval before: a pull request that does not do quite what its text says. A major or a blocker, a finding of
+  the security lens and an open question about what the text says hold as before. Under `balanced`, an approval that was
+  waiting for checks when you upgrade is not sent, and the review stays the Comment it posted; under `lenient` it is
+  sent. `strict` is unchanged; `lenient` carries any minor as before, now one of the intent lens too.
+- An answer to that question counts for the code it was given for. A later review asks it again about every earlier
+  finding still there: a new "must fix" always counts; a stored one is taken back, by a new "can follow" or by "fixed"
+  on a minor, only after a change since it was given; and a stored "can follow" that is not repeated is dropped once
+  something changed. A "can follow" from a check that did not read the finding's file is asked for once more.
+
+  | Stored | New "yes" | New "no" | No new answer |
+  | --- | --- | --- | --- |
+  | yes | yes | no if something changed, else yes | yes |
+  | no | yes | no | no if nothing changed, else none (holds) |
+  | none | yes | no | none (holds) |
+- `prowlet findings` counts only the findings that hold under the repository's approval mode, and says how many can
+  follow.
 - A pull request merged while PRowlet was reading it is no longer dropped in silence. Where the repository posts, the
   review goes out as an ordinary Comment that says so (never an approval or a request for changes), also when it was
   merged with a later commit than the one read. Where the review would have been a private draft, you are told it was

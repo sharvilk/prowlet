@@ -71,6 +71,8 @@ export const outcomeOf = (o: PanelRunSpec = {}): PanelRun => panelRun({ ...o, he
 export type Flaky = 'throws' | number | { status: number; headers: Record<string, string> }
 
 export type Setup = {
+  /** `[publishing] fix_first`. */
+  fixFirst?: boolean
   /** The pull request as first read, and as read again right before writing. */
   pull?: PullOptions | 'throws' | 'missing' | 'junk'
   after?: PullOptions | 'throws' | 'gone' | undefined
@@ -316,6 +318,7 @@ export function build(over: Setup = {}) {
     footerFiles: over.footerFiles ?? null,
     foldDuplicates: over.foldDuplicates ?? true,
     foldNits: over.foldNits ?? true,
+    ...(over.fixFirst === undefined ? {} : { fixFirst: over.fixFirst }),
     nitDetail: over.nitDetail ?? 'title',
     diagrams: over.diagrams ?? true,
     job: {
