@@ -1550,7 +1550,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is anything but `false` (the repository's `lowered_holds_approval`, `true` by default; absent holds, and only an explicit `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on or absent, a lowered finding holds an approval like a refuted one; with it `false` the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 24c | A note set a finding aside in this review (`heldByNote` above zero), the repository's `note_aside_holds_approval` is true (absent or any value but an explicit `false`; the default), nothing stands that decides the review another way (no blocker, no question, no dropped finding that holds, no lowered one that holds) and every approval gate of row 25 holds, so the note rule is the only thing between this review and an approval. Read the same for a repository that does not post, for a paused queue and for a dry run: the mode is not something else standing, so for a repository that does not post the switches, the opt-in and the gates the decision itself knows (the label, the intent lens, unread files, a sensitive file, unsearched deletions) are looked at, and the gates that need the pull request's state are not (it was never read). A REVISE with only minors that the repository's mode would approve with comments is told the same way when it does not post or the queue is paused (it is a draft only when the mode would not approve the minors anyway). Taken after the held dropped, question and lowered rows and before the rows that post a Comment for a clean PASS | needs-you | `note_set_aside` | with nits or refuted trace candidates left to show, a private draft is written for them (it says a note set a finding aside); otherwise the notice stands alone. Nothing is posted and nothing is approved, and a repository that posts gets no Comment, because one would read as clean while the owner has not looked. The review's own history line says how many findings the owner's notes set aside and the note ids, whatever the setting is; nothing written to GitHub names a note's text or id. Anything else that already keeps the review from approving (approving off in code or by the owner's switch, the repository not opted in, a gate on the pull request or its state, a standing finding, a question, a held dropped or lowered finding) decides as it would without a note, with its own reason, and what is written carries the count sentence. With the setting `false` this row does not apply: the review goes on through the rows below as if no note had set anything aside, and what it writes carries the count sentence |
-| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one unless `lowered_holds_approval` is `false`, no open question (a PASS whose only questions are plain minors is row 23a's), no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`; with the setting true the review is row 24c's needs-you instead), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one unless `lowered_holds_approval` is `false`, no open question (a PASS whose only questions are plain minors is row 23a's), no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`; with the setting true the review is row 24c's needs-you instead), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, every required workflow passed, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
@@ -2158,7 +2158,7 @@ configuration and the request (`readLook`) onto both, and merging them would put
 
 The state blockers are the blocking notes of the state reader (see "The pull request state reader"): the pull request is
 closed or a draft; a conflict that is `conflicting`, `computing` or `unknown`; checks that are `failing`, `pending`,
-`not_reported`, `unreadable` or `unknown`; a merge gate; and a branch that is behind (or whose position is unknown) on a base that needs
+`not_reported`, `unreadable` or `unknown`; a required workflow that has not passed; a merge gate; and a branch that is behind (or whose position is unknown) on a base that needs
 an up-to-date branch (or whose rule is unknown). `behind` is a note only where the base does not need an up-to-date branch,
 and an unknown requirement matters only while the branch may be behind. Each blocking note carries a short clause
 (`because`) that a short Comment uses, so it names the real blocker: `Not approved because: the checks have not passed.`
@@ -2167,7 +2167,7 @@ The stale-approval notes block only where the repository has not accepted the ru
 
 A `state` reason is also split by who can act on each blocking note. Every note carries `ownLimit`, required so a new
 note must choose: true for what PRowlet could not read or does not recognise (`STATE_UNREAD_NOTE`, an unknown merge
-conflict, checks that are `unreadable` or `unknown`, the merge-gate note, an unknown `behind`, an unknown up-to-date
+conflict, checks that are `unreadable` or `unknown`, a required workflow that was skipped, ended neutral or could not be read, the merge-gate note, an unknown `behind`, an unknown up-to-date
 requirement, an unreadable stale-approval rule), false for a condition of the pull request itself (closed, draft,
 conflicting, `computing`, failing, pending or `not_reported` checks, behind, a required up-to-date branch). A posted Comment keeps the
 exact clause and text of the second kind. For the first kind it says `approving is left to the reviewer` and nothing
@@ -2723,7 +2723,7 @@ review's own line plus fixed words and the policy's reason code, for example
 
 **The last look for an approval** (`approvalLook` in `publishStep.ts`) is the Comment's last look and more, and both run over one read (`readLook`): right before the write the step reads
 the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval`, `hold_for_others` and the skip lists) once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
-requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule, the base branch, whose request for changes stands), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
+requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, required workflows, behind, merge gates, the stale-approval rule, the base branch, whose request for changes stands), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
 holds the approval back. A change in any of them sends the review out as a Comment (reason named) or, when the Comment's own look says no too, as a private draft; a moved
 head writes nothing, as for any review. The repository's pinned id must equal the pull request's repository id now, and the branch the pull request targets must still be the one it was reviewed against.
 
@@ -2797,7 +2797,7 @@ dismissed.
 only through its GraphQL API, which is a POST; PRowlet's read port (`GithubHttp`) offers `get` only and the read-only lint gate allows no POST outside the review writer and the webhook, so a thread left open by a reviewer who
 did not request changes does not hold an approval.
 
-**A review held back by the state alone, or by another reviewer's request.** A `comment` whose `notApproved` is `state` (everything else would have held, only a conflict, the checks, a behind branch on a strict base or a merge gate stood in the way), or `others_changes_requested`, writes its outcome with `holdsApproval`: the store
+**A review held back by the state alone, or by another reviewer's request.** A `comment` whose `notApproved` is `state` (everything else would have held, only a conflict, the checks, a required workflow, a behind branch on a strict base or a merge gate stood in the way), or `others_changes_requested`, writes its outcome with `holdsApproval`: the store
 adds a row to `approval_holds` in the same `finish` transaction. The head-move pass re-decides it when the state or the review list changes (next section). Any other reason (the owner's switch, a label, the stale-approval rule) leaves no hold: those do not lift by themselves.
 
 A request that reached the owner only through a team is reviewed like a direct one. Its body carries one line naming the
@@ -3858,7 +3858,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting, whether `accept_stale_approval` accepts the stale-approval rule and, only when it is true, `lowered_holds_approval` and, only when it is `all`, `refuted_holds_approval` (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
 | `withdraw.ts` | `withdrawApproval(writer, { repo, number, reviewId, why })`: one dismissal of PRowlet's own approval with a fixed message per reason (`head_moved`, `stopped`, `closed`), ok only when GitHub's answer says `DISMISSED`, else a fixed failure kind (`not_dismissed`, or the writer's kind, or `internal` for a throw). The caller has proven the review is PRowlet's approval (`headMoves.ts`); the head-move pass and `scripts/approval-probe.mjs` both call it. |
 | `changeRequests.ts`, `requestPass.ts`, `reviewLines.ts` | A request for changes of PRowlet's own, after it is written (see "A request for changes of PRowlet's own"): `proveOwnRequest`, `decideRequestStep`, `clearRequest`, `requestStandingFromRecord`, `requestStandingFromPanel`, and the pass's one step per live row. `reviewLines.ts` holds the fixed first lines of a review's body (`REQUEST_HEADLINE_PREFIX`, `TOOK_BACK_LINE`; `AGAIN_LINE` is in `approvalGates.ts`) so the code that writes them and the code that recognises them share one text. |
-| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded: `waitUntilUnloaded` polls `launchctl print` every 500 ms for up to 30 s through the injected sleeper (only its exit 113, "not found", counts as gone; a timeout or any other failure keeps polling and at the bound counts as still loaded), and `bootstrapAgent` retries a bootstrap refused with exit 5 once, after a pause of one poll and the same wait (restart's rollback and install use both); the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval check built on the state reader. |
+| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded: `waitUntilUnloaded` polls `launchctl print` every 500 ms for up to 30 s through the injected sleeper (only its exit 113, "not found", counts as gone; a timeout or any other failure keeps polling and at the bound counts as still loaded), and `bootstrapAgent` retries a bootstrap refused with exit 5 once, after a pause of one poll and the same wait (restart's rollback and install use both); the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval and required-workflows check built on the state reader. |
 | `lockfile.ts` | `lockHolder`: a lock is live only when the process exists, its program is `node` or `prowlet`, and it started when the lock says; anything else is stale. |
 
 ### The configuration file (`~/.prowlet/config.toml`)
@@ -7196,6 +7196,9 @@ approvable".
    GET commits/{head}/check-runs ──────┤
    GET commits/{head}/status ──────────┤
    GET compare/{base}...{head} ────────┤  (behind_by)
+   GET actions/runs?head_sha={head}    │
+       (only where a rule requires     ├────────────► requiredWorkflow, and checks `pending` while one runs
+       workflows, paged)               │
    GET pulls/{n}/reviews (paged, by    │
        publishFacts.readReviewList) ────┘  ───────► changeRequestedBy (whose request for changes stands; null = unreadable or cut at 500)
 ```
@@ -7207,6 +7210,7 @@ Files, from the reads to the sentences:
    ├─ prStatePull.ts     parsePullMergeFacts: the pull's merge facts (over `parsePull`, refusing a base ref cleaning would change)
    ├─ prStateBranch.ts   parseRules, parseClassicProtection, parseBranchRequired, parseBehindBy: the base branch side
    ├─ prStateChecks.ts   parseCheckRunsPage, parseStatusesPage, latestByName: check runs and statuses, newest per job
+   ├─ prStateWorkflows.ts parseRequiredWorkflows, parseWorkflowRunsPage, evaluateWorkflows: required workflows and their runs
    └─ prStateReviews.ts  standingChangeRequests (who, and the id of the review that makes it), othersRequestChanges: one opinion per reviewer, and whose counts for `hold_for_others`
  prState.ts         classifyPrState (the closed sets) and renderPrStateLines (the sentences); no reads
  jsonShape.ts       isRecord, wholeNumber, optionalBool, optionalRecord: the shape checks shared by github-parse.ts, usage.ts and the parsers above
@@ -7237,7 +7241,8 @@ reported as `computing` and the caller reads it again later.
 | `behind` | true, false, `unknown` | true when `mergeable_state` is `behind`, or when the compare read (`behind_by`) is above 0; false when it is 0; `unknown` when that read failed or is not a whole number. `mergeable_state` alone is not used to say false: `blocked` hides it. A note when `requiresUpToDate` is `no` |
 | `requiresUpToDate` | `yes`, `no`, `unknown` | `yes` when a rule's `strict_required_status_checks_policy` or classic protection's `strict` is true. `no` only when the rules and classic protection were both read and each flag is a boolean and false. Otherwise `unknown`: classic protection unreadable (and not shown to be not enabled), the rules unreadable, or a strict flag that is missing or not a boolean |
 | `checks` | `passing`, `failing`, `pending`, `not_reported`, `none_required`, `unreadable`, `unknown` | below |
-| `mergeGates` | true, false | the rules hold a type that gates a merge without naming a check: `workflows`, `code_scanning` or `required_deployments`. A merge queue is not one: it runs its checks on the merge group after approval, so nothing on the head is hidden |
+| `requiredWorkflow` | null, or `not_passed`, `not_reported`, `unreadable`, `too_many`, `skipped`, `neutral` with the file's name | what a `workflows` rule requires and the head has not met, see "Required workflows" below. null also where no rule requires one |
+| `mergeGates` | true, false | the rules hold something that gates a merge and cannot be judged: `code_scanning`, `required_deployments`, a `workflows` rule whose list is missing, empty or names no path or repository, or two repositories' files at one path. A merge queue is not one: it runs its checks on the merge group after approval, so nothing on the head is hidden |
 | `staleApprovalRule` | `on`, `off`, `unreadable` | below |
 | `draft` | true, false | the pull's `draft` (a missing or non-boolean value is a malformed pull, a `bad_response`) |
 | `state` | `open`, `closed` | the pull's `state`; any other word is a `bad_response` (the pull is read by the shared pull parser, which also refuses a base ref it would have to clean) |
@@ -7271,9 +7276,10 @@ fails closed). An entry with a missing or malformed id is `unknown` and is never
 4. the required list unreadable or malformed, which includes a `required_status_checks` rule entry with no context or a bad
    app id, classic `contexts` that are not strings, a classic `required_status_checks` that is not an object, and rules
    that could not be read: `unreadable`;
-5. a rule type in `mergeGates` is present: `unknown`;
+5. `mergeGates` is true: `unknown`;
 6. a required check that stands `unknown` (above): `unknown`; one whose run or status is still running
-   (`queued`, `in_progress`, `pending`, `waiting` or `requested` for runs, `pending` for statuses): `pending`. An optional
+   (`queued`, `in_progress`, `pending`, `waiting` or `requested` for runs, `pending` for statuses), or a required
+   workflow's run still is: `pending`. An optional
    run or status still running also gives `pending`, because a later failure could land after an approval; the one
    exception is an optional run whose status is `waiting` (a deployment waiting for a person), which does not block.
    Otherwise a required check with no run and no status of its name at all, or one pinned to an app where the only run
@@ -7290,6 +7296,49 @@ A required context that is both a run and a status counts as running if either i
 match its `total_count` exactly (more items than the total also counts as cut short); without one, a full last page with no `next` link counts as cut short, and so does a `next`
 link that cannot be parsed. The `Link` header is read by its lower-case name, which the read port guarantees. The rules list is paged the same way (100 per page, up to 10 pages; longer is
 `unreadable`).
+
+**Required workflows.** A ruleset rule of type `workflows` lists files (`path`, `ref`, `repository_id`, sometimes
+`sha`) that must pass before a merge. The file usually lives in another repository, but its run happens in the pull
+request's repository, and the run object does not say which repository the file came from. What tells it apart is its
+`workflow_url`:
+
+```text
+ run GitHub started for a rule    …/repos/acme/api/actions/required_workflows/77    counts
+ run of a file in acme/api        …/repos/acme/api/actions/workflows/88             never counts, same path or not
+```
+
+GitHub writes that address, so the pull request's author cannot produce it, but GitHub's API documentation does not
+describe it. A run counts for a required file when its `path` (without a trailing `@ref`) is the rule's path, exactly,
+its `head_sha` is the head, its event is `pull_request` or `pull_request_target`, and its `workflow_url` ends
+`/repos/{this repo}/actions/required_workflows/{its workflow_id}`. The newest (highest id) says where the file stands; a
+re-run keeps its run id and shows its latest attempt. GitHub documents which events a required workflow may use, and
+that its own path and branch filters are ignored
+([available rules for rulesets](https://docs.github.com/en/enterprise-cloud@latest/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)).
+
+| The newest counting run | Result |
+| --- | --- |
+| `completed`, `success` | passes |
+| a running word (`queued`, `in_progress`, `pending`, `waiting`, `requested`) | `checks: pending`, so a held approval waits |
+| `completed`, `failure`, `cancelled`, `timed_out`, `action_required`, `startup_failure`, `stale` | `not_passed` |
+| `completed`, `skipped` / `neutral` | `skipped` / `neutral` |
+| none | `not_reported` |
+| two required workflows (`workflow_id`) of one path, another status or conclusion | `unreadable` |
+| a request failed or was refused, the count does not match the list, or an entry is not a run | `unreadable` |
+| more than 10 pages of 100 runs, or `total_count` above 1,000 | `too_many` |
+
+Every required file must pass. One hold is named: `not_passed`, then `not_reported`, `unreadable`, `too_many`,
+`skipped`, `neutral`. The last four are PRowlet's own limits (`ownLimit`): a posted Comment does not name them, the
+owner's notification does. A rate limit on the runs read is thrown like any other read's. A run belongs to the commit,
+not to the pull request or its base, so a pass earned by another pull request on the same commit, or before the base was
+changed, counts; GitHub's own rule still guards the merge. `skipped` and
+`neutral` block although GitHub documents them as successful for
+[required status checks](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks),
+because it says nothing of the kind for this rule. The runs are read once for each state read, so a decision and the
+last look each read them.
+
+Worked example: the rule requires `.github/workflows/guard.yml`; the author adds a file at that path that always
+passes, and the required run fails. The head has two runs of that path; the author's is under `actions/workflows` and is
+ignored, the other gives `not_passed`: `Not approved because: the required workflow guard.yml has not passed.`
 
 **Stale-approval rule.** `on` when either source dismisses stale approvals on push or requires approval of the most
 recent push (the rulesets' `pull_request` rule, or classic protection's `dismiss_stale_reviews` and
@@ -7320,8 +7369,9 @@ fixed clause (`because`) that a review which is not an approval gives after "Not
 state-only list of blocking notes (a merge gate when nothing else blocks), which `approvalBlock` uses. A state that could
 not be read at all is `STATE_UNREAD_NOTE`. `renderPrStateLines(state)` is the notes' texts, one fixed sentence per
 condition, in this order:
-state, draft, conflicts, checks, behind, up-to-date, stale-approval rule. A clear state returns an empty list. No check
-name, branch name or other text from GitHub is ever put in a sentence.
+state, draft, conflicts, checks, required workflow, behind, up-to-date, stale-approval rule. A clear state returns an empty list. No check
+name, branch name or other text from GitHub is ever put in a sentence, but for a required workflow's file name made of
+letters, digits, `.`, `_` and `-` (any other name reads "a required workflow").
 
 | Condition | Sentence |
 | --- | --- |
@@ -7330,6 +7380,9 @@ name, branch name or other text from GitHub is ever put in a sentence.
 | `conflicting` / `computing` / `unknown` | `Not approvable until the merge conflict is fixed.` / `GitHub is still working out whether there is a merge conflict; approval waits for it.` / `Not approvable: whether there is a merge conflict could not be read.` |
 | `failing` / `pending` / `not_reported` / `unreadable` / `unknown` | `Not approvable until the checks pass.` / `Checks are still running; approval waits for them.` / `Not approvable: a required check has not reported.` / `Not approvable: the checks could not be read.` / `Not approvable: a check result was not one PRowlet recognises.` |
 | `checks` unknown with `mergeGates` | `Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.`, after the unrecognised-result sentence when `checkUnclassified` is also set |
+| `requiredWorkflow` `not_passed` / `not_reported` | `Not approvable until the required workflow guard.yml passes.` / `Not approvable: the required workflow guard.yml has not reported.` |
+| `requiredWorkflow` `unreadable` / `too_many` | `Not approvable: whether the required workflow guard.yml passed could not be read.` / `Not approvable: there are too many workflow runs to tell whether the required workflow guard.yml passed.` |
+| `requiredWorkflow` `skipped` / `neutral` | `Not approvable: the required workflow guard.yml was skipped, which PRowlet does not count as passed.` / `Not approvable: the required workflow guard.yml ended neutral, which PRowlet does not count as passed.` |
 | behind | `The branch is behind its base.`, then `The base requires an up-to-date branch; approval waits for it.` when required (the reason clause for the first is only `the branch is behind its base`; the requirement is claimed only by the second, and an unread requirement is the `requiresUpToDate` unknown note below) |
 | `behind` unknown, unless `requiresUpToDate` is `no` | `Whether the branch is behind its base could not be read.` |
 | `requiresUpToDate` unknown | `Whether the base requires an up-to-date branch could not be read.` |
@@ -7351,6 +7404,8 @@ on new commits could not be read.`
 | the pull read fails (401, 403, 404, 5xx, network) | `GithubError` of the usual kind, thrown |
 | the pull body lacks a head sha, base ref or boolean `draft` | `GithubError` `bad_response`, thrown |
 | rules, classic protection, the branch endpoint, check runs or statuses fail or are malformed | the matching field becomes `unreadable`; no error is thrown |
+| the workflow runs read fails (403 for a token without `actions: read` included) or is malformed | `requiredWorkflow: unreadable`; no error is thrown, a rate limit excepted |
+| the workflow runs are longer than 10 pages | `requiredWorkflow: too_many` |
 | the compare read fails or is malformed | `behind` is `unknown` (unless `mergeable_state` is `behind`) |
 | a paged list is longer than 10 pages, or its items do not match its `total_count` | `checks: unreadable` (rules: the rules count as unreadable), unless a failure was already seen |
 
