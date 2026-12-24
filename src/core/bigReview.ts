@@ -171,7 +171,10 @@ export type BigContext = {
   /** The commit's paths in comparable form, for a finding about a file the diff does not change. */
   inCommit: ReadonlySet<string>
   models: { lens: string | null; trace: string | null }
-  efforts: { lens: Effort; trace: Effort }
+  /** `trace` is a part's, `across` the pass across the parts': nothing reads that one again. */
+  efforts: { lens: Effort; trace: Effort; across: Effort }
+  /** Whether `trace` is already as deep as an approval needs. */
+  traceIsDeep: boolean
   timeouts: { traceMs: number; lensMs: number; topupMs: number }
   trace: boolean
   topUp: boolean
@@ -204,6 +207,11 @@ export type BigDone = {
   inPart: string[]
   acrossDone: boolean
   traceOff: boolean
+  /**
+   * The prompts of the deep reading an approval needs, one for each part that was read and had no trace as deep as that:
+   * the tests and documents, which were read lightly, are among them.
+   */
+  deepReads: string[]
 }
 
 export type BigStop = { stop: { failure: EngineFailure; stage: PassName } }
@@ -480,6 +488,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   /** The most one part could spend, for the message when none finished a pass within it. */
   let partCap = 0
   const inPart = new Set<string>()
+  const deepReads: string[] = []
 
   for (const [index, part] of parts.entries()) {
     const hide = (): void => {
@@ -506,6 +515,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const input = { title: author.title, diff }
     const about = { ...author, diff, paths }
     const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
+    const asks = { ...about, notes: ctx.notes, repoMemory: ctx.memory }
     let read = 0
     const main: PassName = part.kind === 'group' ? 'correctness' : 'lighter'
     let mainRan = false
@@ -514,7 +524,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         unfinished = true
         break
       }
-      const asks = { ...about, notes: ctx.notes, repoMemory: ctx.memory }
       const prompt =
         pass === 'trace'
           ? tracePrompt(asks) + map
@@ -563,6 +572,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       partsRan++
       if (part.kind === 'group') groupsRan++
       for (const file of part.files) shown.add(file.path)
+      const readDeeply = ctx.traceIsDeep && part.passes.includes('trace')
+      if (!readDeeply) deepReads.push(tracePrompt(asks) + map)
       const stop = await topUp(part.files, diff)
       if (stop !== null) return stop
     }
@@ -580,7 +591,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       'across',
       acrossPrompt(plan, sofar, author.title, told),
       ['across', ...ctx.after],
-      { model: ctx.models.trace, effort: ctx.efforts.trace, timeoutMs: ctx.timeouts.traceMs },
+      { model: ctx.models.trace, effort: ctx.efforts.across, timeoutMs: ctx.timeouts.traceMs },
     )
     if (typeof ran === 'object') return ran
     acrossDone = ran
@@ -622,6 +633,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     inPart: [...inPart],
     acrossDone,
     traceOff: !ctx.trace,
+    deepReads,
   }
 }
 

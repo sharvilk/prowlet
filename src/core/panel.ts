@@ -1123,15 +1123,16 @@ async function runPasses(
       : (options.traceModel ?? options.model ?? null)
   const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
   const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
-  const traceRun = (pass: 'trace' | 'deep-trace', ahead: PassName[], effort: Effort) =>
-    run(
-      pass,
-      tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
-      options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
-      ahead,
-      traceModel,
-      effort,
-    )
+  const traceIsDeep = !isLighterEffort(traceEffort, approvalEffort)
+  const wholeTrace = (): string =>
+    tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
+  const traceRun = (
+    pass: 'trace' | 'deep-trace',
+    prompt: string,
+    ahead: PassName[],
+    effort: Effort,
+  ) =>
+    run(pass, prompt, options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs, ahead, traceModel, effort)
 
   // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
   // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
@@ -1139,6 +1140,7 @@ async function runPasses(
   if (options.trace !== false && big === null) {
     const ran = await traceRun(
       'trace',
+      wholeTrace(),
       ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
       traceEffort,
     )
@@ -1169,14 +1171,6 @@ async function runPasses(
       lensRecords.push({ lens: 'trace', ran: false, why: 'did not finish' })
     }
   }
-
-  // With no first trace (off, or one that did not finish), an approval still needs one, whatever the two efforts say.
-  // A big review's parts were already traced at the approval effort, so it is never read a second time.
-  const readsTwice =
-    big === null &&
-    options.wouldApprove !== undefined &&
-    (!lensRecords.some((one) => one.lens === 'trace' && one.ran) ||
-      isLighterEffort(traceEffort, approvalEffort))
 
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
@@ -1238,9 +1232,10 @@ async function runPasses(
       },
       efforts: {
         lens: options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
-        // `trace_effort` does not apply: see `readsTwice`.
-        trace: approvalEffort,
+        trace: traceEffort,
+        across: traceIsDeep ? traceEffort : approvalEffort,
       },
+      traceIsDeep,
       timeouts: {
         traceMs: options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
         lensMs: options.lensTimeoutMs,
@@ -1911,11 +1906,15 @@ async function runPasses(
     })
   }
   const done = (panel: PanelResult): PanelReviewResult => ({ ok: true, diff: request.diff, panel })
-  if (!readsTwice) return done(assembled())
+  // What an approval needs read deeply and was not: the whole diff where no trace as deep as that finished, or each such
+  // part of a big review.
+  const traced = lensRecords.some((one) => one.lens === 'trace' && one.ran)
+  const deepReads = bigDone?.deepReads ?? (traced && traceIsDeep ? [] : [wholeTrace()])
+  if (options.wouldApprove === undefined || deepReads.length === 0) return done(assembled())
 
   let approvable = true
   try {
-    approvable = await options.wouldApprove!({ panel: assembled(), diff: request.diff })
+    approvable = await options.wouldApprove({ panel: assembled(), diff: request.diff })
   } catch {
     // not knowing is not a no: the second reading runs
   }
@@ -1935,7 +1934,13 @@ async function runPasses(
       ...assembled(),
       deepTrace: 'failed',
       ...(overBudget && total !== null && leftUsd !== null
-        ? { deepTraceBudget: { leftUsd, totalUsd: total } }
+        ? {
+            deepTraceBudget: {
+              leftUsd,
+              totalUsd: total,
+              setting: big === null ? 'review_budget_usd' : 'big_review_budget_usd',
+            },
+          }
         : {}),
     })
   }
@@ -1960,35 +1965,45 @@ async function runPasses(
   }
   if (moved !== null) return unread()
 
-  if (nothingLeft()) {
-    overBudget = true
-    return unread()
-  }
-  const second = await traceRun('deep-trace', ['deep-trace'], approvalEffort)
-  if (!second.ok) return softly('deep-trace', second)
-  const again = parseFindings(
-    second.value.text,
-    diff,
-    { pass: 'reviewer', lens: 'trace' },
-    inCommit,
-  )
-  if (!again.ok) return unread()
-  signals = addSignals(signals, again.value.signals)
-  const added = shuffled(
-    itemsOf([
-      {
-        lens: 'trace',
-        findings: keepNotesPrivate(again.value.findings).filter((one) => !repeats(one, all)),
-      },
-    ]),
-    deps.rng,
-  )
-  for (const item of added) {
-    locate(item.finding, diff, inCommit)
-    item.finding.id = `F${work.length + 1}`
-    settle(item)
-    work.push(item)
-    all.push(item.finding)
+  const added: typeof work = []
+  let costUsd = 0
+  let readCalls = 0
+  for (const [at, prompt] of deepReads.entries()) {
+    if (nothingLeft()) {
+      overBudget = true
+      return unread()
+    }
+    const ahead = deepReads.slice(at).map((): PassName => 'deep-trace')
+    const second = await traceRun('deep-trace', prompt, ahead, approvalEffort)
+    if (!second.ok) return softly('deep-trace', second)
+    const again = parseFindings(
+      second.value.text,
+      diff,
+      { pass: 'reviewer', lens: 'trace' },
+      inCommit,
+    )
+    if (!again.ok) return unread()
+    signals = addSignals(signals, again.value.signals)
+    costUsd += second.chargedUsd
+    readCalls += readCount(second.value.toolCalls)
+    const fresh = shuffled(
+      itemsOf([
+        {
+          lens: 'trace',
+          findings: keepNotesPrivate(again.value.findings).filter((one) => !repeats(one, all)),
+        },
+      ]),
+      deps.rng,
+    )
+    // They count from here on: if a later part cannot be read, these stay, unchecked, and block.
+    for (const item of fresh) {
+      locate(item.finding, diff, inCommit)
+      item.finding.id = `F${work.length + 1}`
+      settle(item)
+      work.push(item)
+      all.push(item.finding)
+      added.push(item)
+    }
   }
   const left =
     options.maxVerifiedFindings === null
@@ -2014,8 +2029,8 @@ async function runPasses(
     lens: 'deep-trace',
     ran: true,
     findings: added.length,
-    costUsd: second.chargedUsd,
-    readCalls: readCount(second.value.toolCalls),
+    costUsd,
+    readCalls,
   })
   now = standing()
   return done({ ...assembled(), deepTrace: 'done' })

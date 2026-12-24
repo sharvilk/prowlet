@@ -8,10 +8,9 @@
 //              effort        "low" "medium" "high" "xhigh" "max"
 //                                               every pass but the two below, chat answers and
 //                                               the usage-limit check                             "medium"
-//              trace_effort  the same levels    the trace pass of an ordinary review              "medium"
+//              trace_effort  the same levels    the trace pass                                    "medium"
 //              approval_trace_effort  the same levels
 //                                               the second trace, run only before an approval       "xhigh"
-//                                               (and every trace of a review in parts)
 //              tiebreak_effort  the same levels  the tie-break pass                               "xhigh"
 //              big_min_lines  a whole number, 0 for off  from this many changed lines a pull request
 //                                               is reviewed in parts                              3000
@@ -34,9 +33,8 @@
 // once more at `approval_trace_effort` and what it finds counts. With `trace_effort` at or above it, the first reading
 // is already that deep and there is no second one.
 //
-// A pull request reviewed in parts (the two `big_min_*` bars) is different: the trace of every part, and the pass across
-// the parts, run at `approval_trace_effort` from the start. `trace_effort` does not apply to it, it is never read a
-// second time, and no approval of it is held for want of a second reading.
+// A pull request reviewed in parts (the two `big_min_*` bars) follows the same rule part by part, its tests and documents
+// included. The pass across the parts always runs at the deeper of the two.
 
 import type { TomlTable } from './toml.js'
 import { readCount, rejectUnknownKeys } from './limits.js'

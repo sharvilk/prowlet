@@ -37,10 +37,10 @@ describe('a part of a big review gets the money of a real review', () => {
     assert.equal(budgetOf(tracesOf(calls)[0]!), 1.09)
   })
 
-  it('traces a part at the effort an approval needs, whatever `trace_effort` says', async () => {
+  it('traces a part at `trace_effort`, as an ordinary review', async () => {
     for (const traceEffort of ['low', 'max'] as const) {
       const { calls } = await review(many(2), { ...BIG_OPTIONS, traceEffort })
-      assert.equal(flag(tracesOf(calls)[0]!, '--effort'), 'xhigh')
+      assert.equal(flag(tracesOf(calls)[0]!, '--effort'), traceEffort)
     }
   })
 })

@@ -331,11 +331,6 @@ export async function fileChecks(
           ),
         )
         const { effort, traceEffort, approvalTraceEffort, tiebreakEffort } = resolved.config.review
-        const { bigMinLines, bigMinFiles } = resolved.config.review
-        const inParts =
-          !trace || (bigMinLines === null && bigMinFiles === null)
-            ? ''
-            : ` A pull request large enough to be reviewed in parts is traced at \`${approvalTraceEffort}\` from the start and never read a second time; \`trace_effort\` does not apply to it.`
         const budget = resolved.config.schedule.reviewBudgetUsd
         const room =
           budget === null || (trace && !isLighterEffort(traceEffort, approvalTraceEffort))
@@ -350,7 +345,7 @@ export async function fileChecks(
           result(
             'review.effort',
             'ok',
-            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). ${secondReading}${inParts} \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all of these, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
+            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). ${secondReading} \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all of these, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
           ),
         )
         const link = describeLinks(resolved.config)

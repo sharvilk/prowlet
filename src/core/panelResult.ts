@@ -270,6 +270,13 @@ export type BigRead = {
  */
 export type DeepTrace = 'done' | 'not_run' | 'failed'
 
+/** The money a second reading had and the whole it was part of, with the setting that says how much that is. */
+export type DeepTraceBudget = {
+  leftUsd: number
+  totalUsd: number
+  setting: 'review_budget_usd' | 'big_review_budget_usd'
+}
+
 export type PanelResult = {
   /** Absent when the trace already read at the effort an approval needs, so there is no second reading. */
   deepTrace?: DeepTrace
@@ -277,7 +284,7 @@ export type PanelResult = {
    * Set when `deepTrace` is `failed` because of the review's budget: what was left of it for the second reading, and the
    * whole of it. For the owner's eyes only; nothing posted names it.
    */
-  deepTraceBudget?: { leftUsd: number; totalUsd: number }
+  deepTraceBudget?: DeepTraceBudget
   /**
    * Required files only the reading pass opened (the lenses and the top-up did not): the gate counts them as read, but the
    * review worked from the diff alone for them, so the footer and the kept review list them as opened, not reviewed.

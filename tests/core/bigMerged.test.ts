@@ -10,6 +10,7 @@ import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { runPanel } from '../../src/core/panel.js'
 import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
+import { secondTraceBudgetClause } from '../../src/core/usage.js'
 import { BIG_OPTIONS, WIDE, bigPanel, diffOfFiles, passOf, request, review } from '../bigRig.js'
 import type { Answer, Call, Sized } from '../bigRig.js'
 import { HEAD, JOB, build } from '../publishStepRig.js'
@@ -97,35 +98,114 @@ describe('a pass that judges a large review is given only the files it is asked 
   })
 })
 
-describe('a large review is read once, at the effort an approval needs', () => {
+describe('a large review is read deeply, part by part, before an approval', () => {
   const asked: PanelOptions = {
     ...BIG_OPTIONS,
     traceEffort: 'low',
     approvalTraceEffort: 'max',
-    wouldApprove: async () => true,
+    wouldApprove: async (look) => look.panel.big?.hold === null,
   }
+  const inWeb = (prompt: string): boolean => prompt.includes('+++ b/web/b.ts')
+  const deepOf = (calls: Call[]): Call[] =>
+    calls.slice(passes(calls).indexOf('across') + 1).filter((c) => passOf(c.prompt) === 'trace')
 
-  it('traces every part and the pass across at `approval_trace_effort`, with no second reading', async () => {
+  it('traces each part at `trace_effort`, the pass across at the deep one, then every part again', async () => {
     const { calls, result } = await review(TWO, asked, planned)
     const read = calls.filter((c) => ['trace', 'across'].includes(passOf(c.prompt)))
     assert.deepEqual(
-      read.map((c) => flag(c, '--effort')),
-      ['max', 'max', 'max'],
+      read.map((c) => `${passOf(c.prompt)} ${flag(c, '--effort')}`),
+      ['trace low', 'trace low', 'across max', 'trace max', 'trace max'],
+    )
+    const deep = deepOf(calls)
+    assert.deepEqual(
+      deep.map((c) => [inApi(c.prompt), inWeb(c.prompt)]),
+      [
+        [true, false],
+        [false, true],
+      ],
     )
     const panel = panelOf(result)
-    assert.equal(panel.deepTrace, undefined)
-    assert.equal(panel.big?.hold, null)
-    assert.ok(panel.lenses.every((one) => one.lens !== 'deep-trace'))
+    assert.equal(panel.deepTrace, 'done')
+    assert.equal(panel.lenses.filter((one) => one.lens === 'deep-trace').length, 1)
   })
 
-  it('holds an approval when the trace of a part did not finish, and reads nothing again', async () => {
+  it('pays for none of it when the review would not be approved', async () => {
     const { calls, result } = await review(TWO, asked, (pass, prompt) =>
       pass === 'trace' && inApi(prompt) ? { over: { timedOut: true } } : planned(pass),
     )
-    assert.equal(calls.filter((c) => passOf(c.prompt) === 'trace').length, 2)
+    assert.equal(deepOf(calls).length, 0)
+    assert.equal(panelOf(result).big?.hold, 'big_pass_failed')
+    assert.equal(panelOf(result).deepTrace, 'not_run')
+  })
+
+  it('reads the tests deeply too, and nothing else when the parts were traced that deeply', async () => {
+    const files: Sized[] = [...TWO, ['tests/a.test.ts', 40]]
+    const { calls } = await review(files, { ...asked, traceEffort: 'max' }, planned)
+    const deep = deepOf(calls)
+    assert.equal(deep.length, 1)
+    assert.ok(deep[0]!.prompt.includes('+++ b/tests/a.test.ts'))
+    assert.ok(!inApi(deep[0]!.prompt) && !inWeb(deep[0]!.prompt))
+  })
+
+  it('does not read again tests that had a trace of their own that deep, for want of code', async () => {
+    const files: Sized[] = [
+      ['tests/a.test.ts', 1600],
+      ['tests/b.test.ts', 1600],
+    ]
+    const once = await review(files, { ...asked, traceEffort: 'max' }, planned)
+    assert.equal(deepOf(once.calls).length, 0)
+    assert.equal(panelOf(once.result).deepTrace, undefined)
+    const twice = await review(files, asked, planned)
+    assert.equal(deepOf(twice.calls).length, 1)
+  })
+
+  it('keeps and checks what the second part’s deep reading finds', async () => {
+    let across = false
+    const { calls, result } = await review(TWO, asked, (pass, prompt) => {
+      across ||= pass === 'across'
+      return across && pass === 'trace' && inWeb(prompt)
+        ? found(finding({ path: 'web/b.ts' }))
+        : planned(pass)
+    })
     const panel = panelOf(result)
-    assert.equal(panel.big?.hold, 'big_pass_failed')
-    assert.equal(panel.deepTrace, undefined)
+    assert.equal(panel.deepTrace, 'done')
+    assert.deepEqual(
+      panel.blocking.map((one) => one.path),
+      ['web/b.ts'],
+    )
+    const judged = calls.filter((c) => ['cross', 'verifier'].includes(passOf(c.prompt)))
+    assert.equal(judged.length, 2)
+    assert.ok(judged.every((c) => inWeb(c.prompt) && !inApi(c.prompt)))
+  })
+
+  it('is not approvable when a later part cannot be read deeply, and keeps what the first one found', async () => {
+    let across = false
+    const { result } = await review(TWO, asked, (pass, prompt) => {
+      across ||= pass === 'across'
+      if (!across || pass !== 'trace') return planned(pass)
+      return inApi(prompt) ? found(finding()) : { over: { timedOut: true } }
+    })
+    const panel = panelOf(result)
+    assert.equal(panel.deepTrace, 'failed')
+    assert.deepEqual(
+      panel.blocking.map((one) => [one.path, one.verdict]),
+      [['api/a.ts', 'unverified']],
+    )
+  })
+
+  it('names the setting of a large review when its money does not reach', async () => {
+    let across = false
+    const { result } = await review(TWO, asked, (pass) => {
+      across ||= pass === 'across'
+      return across && pass === 'trace' ? { subtype: 'error_max_budget_usd' } : planned(pass)
+    })
+    const panel = panelOf(result)
+    assert.equal(panel.deepTrace, 'failed')
+    assert.ok(panel.deepTraceBudget)
+    assert.match(
+      secondTraceBudgetClause(panel.deepTraceBudget),
+      /of `big_review_budget_usd` = \$30\.00$/,
+    )
   })
 })
 

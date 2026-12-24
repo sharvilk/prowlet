@@ -28,8 +28,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   and only recorded test data that no other changed file names, lockfiles and installed packages are skimmed; one more
   pass looks across the parts. It is bounded by money, not size: `big_review_budget_usd` (30, 0 for none). Each part
   gets at least $6, or `review_budget_usd` when that is lower, so $30 buys about three parts of up to 60 files each, the
-  riskiest first. Its parts are traced at `approval_trace_effort` (`xhigh`) from the start, so it is never read a second
-  time and `trace_effort` does not apply to it. The posted review says in one line what it read and
+  riskiest first. Before an approval every part is read again in full depth, as any review is. The posted review says in one line what it read and
   what it did not, approves only when everything was read, never approves a change to committed `node_modules`, and
   waits while ordinary reviews are queued (at most 6 hours, not at all when you ask for it). The text is scanned for
   hidden or steering text before anything is paid for. When nothing can finish within its money you are told once, with

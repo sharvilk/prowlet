@@ -15,6 +15,7 @@
 
 import type { PassName } from './budget.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
+import type { DeepTraceBudget } from './panelResult.js'
 
 /** One model's share of a run. */
 export type ModelUsage = {
@@ -263,8 +264,8 @@ export function formatUsd(usd: number): string {
 }
 
 /** What the owner is told when the second trace stopped at the review's budget. Never posted: it names a setting. */
-export const secondTraceBudgetClause = (stop: { leftUsd: number; totalUsd: number }): string =>
-  `it stopped at the budget: this review had ${formatUsd(stop.leftUsd)} left for it of \`review_budget_usd\` = ${formatUsd(stop.totalUsd)}`
+export const secondTraceBudgetClause = (stop: DeepTraceBudget): string =>
+  `it stopped at the budget: this review had ${formatUsd(stop.leftUsd)} left for it of \`${stop.setting}\` = ${formatUsd(stop.totalUsd)}`
 
 /**
  * What `status` and `doctor` say about a budget where an approval needs a second trace. The figure is the dearest second

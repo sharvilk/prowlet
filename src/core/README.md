@@ -418,10 +418,8 @@ claude -p, one pass
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
 
-The effort is `[review] effort` for every pass but the trace (`trace_effort`; in a review made in parts, the traces and
-the pass across run at `approval_trace_effort`), the second trace before an approval (`approval_trace_effort`) and the
-tie-break (`tiebreak_effort`),
-and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
+The effort is `[review] effort` for every pass but the trace (`trace_effort`), the second trace before an approval and
+the pass across the parts of a big review (`approval_trace_effort`) and the tie-break (`tiebreak_effort`), and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
 
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
@@ -1248,9 +1246,22 @@ sum spent in `spentUsd` and `big = { setting, budgetUsd, partUsd, needUsd }`. Th
 out of money before it finished: each had at most $6. Raise `big_review_budget_usd` (now $30) to about $50, then run
 `prowlet review`, or review it yourself"), and `requeueBudgetFailures` never queues it again.
 
-**One reading.** The trace of a part, and the pass across, run at `approval_trace_effort`; `trace_effort` does not
-apply. A big review is therefore never read a second time (`deepTrace` is absent) and never held for a light reading.
-A part whose trace did not finish holds an approval (`big_pass_failed`).
+**Read again before an approval, part by part.** A part is traced at `trace_effort`; the pass across runs at the deeper of
+that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for each part that was read and had no trace
+as deep as an approval needs, the lighter batches included (skimmed files are never in it). The second reading of the
+panel ("The second trace before an approval") runs those one after another instead of one prompt with the whole diff, each
+with its share of what is left of `big_review_budget_usd`. It is asked for only when `wouldApprove` says yes, so a big
+review with a hold (`big_*`) never pays for it.
+
+```text
+ trace api (medium) · trace web (medium) · lighter tests · across (xhigh) ─► nothing holds it?
+      │ no: Comment, `deepTrace` = `not_run`
+      ▼ yes
+ deep-trace api ─► deep-trace web ─► deep-trace tests ─► what they add is checked once, together ─► `done`
+      └ one fails or the money ends ─► `failed`: what the earlier ones found stays, unchecked, and blocks
+```
+
+A part whose first trace did not finish holds an approval (`big_pass_failed`).
 
 **After the finders** a big review goes on as any review does (follow-up, both of its tries, cross-examination,
 verifier, tie-break), with two differences. Each of those passes is given only the diff of the files it is asked about
@@ -6827,7 +6838,7 @@ verify and tie-break limits, plus the trace, cross, verify and tie-break limits 
 
 ```text
  runPanel: ... the gate ─► result
-      │  an ordinary review (not one in parts), no first trace that finished or trace_effort below approval_trace_effort,
+      │  no first trace that finished, or trace_effort below approval_trace_effort (in a big review: such a part),
       │  and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
       ▼
  wouldApprove(result)     the publish step's own decision over the same facts (`publishStep.ts`): an approval, or a
@@ -6835,7 +6846,7 @@ verify and tie-break limits, plus the trace, cross, verify and tie-break limits 
       ▼ yes               your own standing request) or a state that could not be read
  head moved? ─yes─► `failed`, nothing paid
       ▼
- the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`)
+ the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`; a big review: once for each part)
       │ fails, times out, over budget, unusable ─► `failed`
       ▼
  what it adds: cross-examination ─► refuter ─► tie-break ─► `done`
@@ -6865,7 +6876,7 @@ nor lowered) is one finding. Its findings are lens `trace` in every rule, so a r
 **The budget.** The second trace is given all of `review_budget_usd` that the passes before it left, and the
 cross-examination, refuter and tie-break of what it adds share what is left after it. With less than a cent left, the
 trace is not started, or its findings are not checked. The result then carries `deepTraceBudget` (what was left for the
-second reading, and the whole budget), which only the owner's notice and history line read. `secondTraceRoom`
+second reading, the whole budget and the setting that bounds it), which only the owner's notice and history line read. `secondTraceRoom`
 (`usage.ts`) words the line `status` and `doctor` add when a budget is set; its figure is the dearest recorded
 `deep-trace` pass, and there is none without a record.
 

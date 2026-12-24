@@ -1053,7 +1053,7 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(standard.status, 'ok')
     assert.equal(
       standard.message,
-      "Reviews ask Claude for `medium` effort, the trace for `medium` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). A review that would be approved reads the trace again at `xhigh` first (`approval_trace_effort`). A pull request large enough to be reviewed in parts is traced at `xhigh` from the start and never read a second time; `trace_effort` does not apply to it. `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all of these, and a `maxEffortLevel` there, or in your organisation's settings, caps them.",
+      "Reviews ask Claude for `medium` effort, the trace for `medium` and the tie-break for `xhigh` (`[review] effort`, `trace_effort`, `tiebreak_effort`). A review that would be approved reads the trace again at `xhigh` first (`approval_trace_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all of these, and a `maxEffortLevel` there, or in your organisation's settings, caps them.",
     )
     assert.match(
       (await check('[review]\neffort = "low"\ntrace_effort = "high"\ntiebreak_effort = "max"\n'))

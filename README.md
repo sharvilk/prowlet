@@ -280,8 +280,9 @@ about what one ordinary review costs (`[schedule] review_budget_usd` when that i
 few parts are read properly rather than many badly: **$30 buys about three parts of code, up to 60 files each**, the
 riskiest first. What a part does not spend rolls on, so cheap parts leave room for more. A pass that spends its share
 ends only itself; a part ends when its money is gone; no part after the first starts with less than its least share
-left. The trace of a part, and the pass across, run at `approval_trace_effort` (`xhigh`) from the start, so a large pull
-request is never read a second time before an approval and `trace_effort` does not apply to it. The one glance at the skimmed
+left. A part is traced at `trace_effort`, the pass across runs at `approval_trace_effort`. When everything was read and the
+review would be approved, each part, the tests and documents included, is first [read once more](#what-it-costs) at
+`approval_trace_effort` with the money that is left; without enough of it there is a Comment. The one glance at the skimmed
 files needs only $0.30, taken from what is kept aside when the parts used up theirs.
 
 ```text
@@ -854,9 +855,8 @@ not run the second reading: it says so, and asking again runs it. No second trac
 `approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. Nor does it run where the commit can
 only get a Comment whatever it finds: the safety scan matched (in this review or an earlier one of the commit), a
 review of your own stands on the pull request, or the review may only comment because you were taken off. An approval always rests on a trace that
-finished. A [big pull request](#big-pull-requests) is the exception to all of this: its parts are traced at
-`approval_trace_effort` from the start, so it is read once, and a part whose trace did not finish keeps it from being
-approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
+finished. In a [big pull request](#big-pull-requests) the second reading goes part by part, on what is left of
+`big_review_budget_usd`, and a part whose first trace did not finish keeps it from being approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
 it, and `trace_effort` does not matter then.
 
 Before the second reading PRowlet looks whether an approval is possible at all. That costs a repository that approves and
