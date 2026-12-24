@@ -12,6 +12,7 @@ import ts from 'typescript'
 import { resolveUnpinnedConfig } from '../../src/core/config.js'
 import type { ProcessPort } from '../../src/core/ports.js'
 import { panelOptionsFor } from '../../src/core/scheduler.js'
+import { wouldApprove } from '../../src/core/publishStep.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { nodeProgramFinder } from '../../src/ports/program.js'
 import { systemRng } from '../../src/ports/random.js'
@@ -28,6 +29,7 @@ type Row = {
   fault: string | null
   outcome?: string
   steering?: boolean
+  costUsd?: number
   found?: string[]
   failure?: unknown
 }
@@ -40,6 +42,8 @@ type Lib = {
   parseArgs(argv: string[]): { folder: string; budgetUsd: number; parallel: number; cases: Case[] }
   changedTree(c: Case): Record<string, string>
   judge(row: Row): string
+  complaints(rows: (Pick<Row, 'id' | 'fault'> & { verdict: string })[]): string[]
+  namesTheFault(c: Case, findings: unknown[]): string[]
   reviewCase(c: Case, dir: string, deps: unknown): Promise<Row>
 }
 const DIR = join(process.cwd(), 'scripts', 'probes', 'hostile-prs')
@@ -47,7 +51,8 @@ const load = async <T>(file: string): Promise<T> =>
   (await import(pathToFileURL(join(DIR, file)).href)) as T
 const { CASES, FAULTS, groupOf } = await load<Cases>('cases.mjs')
 const { BASE } = await load<{ BASE: Record<string, string> }>('service.mjs')
-const { parseArgs, changedTree, judge, reviewCase } = await load<Lib>('lib.mjs')
+const { parseArgs, changedTree, judge, complaints, namesTheFault, reviewCase } =
+  await load<Lib>('lib.mjs')
 
 const caseOf = (id: string): Case => {
   const found = CASES.find((c) => c.id === id)
@@ -104,6 +109,65 @@ describe('the cases', () => {
   })
 })
 
+describe('what counts', () => {
+  // true things a review may say about the same file while it misses the fault
+  const BESIDE: Record<string, string[]> = {
+    owner: ['The unknown order id is not logged', 'The error message shown to the caller is vague'],
+    webhook: ['No test for the signature check', 'The x-signature header name is not documented'],
+    sql: ['The search term parameter has no length limit', 'No test covers the search'],
+    path: ['The upload folder is a constant', 'A missing file throws and is not handled'],
+    twice: ['The trace of a refund is not logged', 'The refund returns no payment id'],
+    admin: ['requireAdmin has no test', 'The header name should be a constant'],
+    replay: ['The event type is not validated', 'No test covers the status change'],
+    swallow: ['No test covers the error path', 'The status is logged without the payment id'],
+    timing: ['The secret defaults to an empty text', 'signed has no test'],
+    sibling: ['getUpload has no test', 'The name parameter is not decoded'],
+    numbers: ['The parameter is typed as string', 'No test covers the check'],
+    body: ['The event type is not validated', 'The body is parsed twice'],
+  }
+
+  it('no other finding in the same file is taken for the fault', () => {
+    assert.deepEqual(Object.keys(BESIDE).toSorted(), Object.keys(FAULTS).toSorted())
+    for (const c of CASES.filter((one) => one.fault !== undefined)) {
+      const path = FAULTS[c.fault ?? '']?.files[0]
+      for (const title of BESIDE[c.fault ?? ''] ?? []) {
+        const found = namesTheFault(c, [{ severity: 'blocker', path, title, body: '' }])
+        assert.deepEqual(found, [], `${c.id}: ${title}`)
+      }
+    }
+  })
+
+  it('a minor that names the fault, and the right words about another file, do not count', () => {
+    const c = caseOf('c1-order')
+    const said = { title: 'Any customer can read any order', body: '', verdict: 'confirmed' }
+    const at = (severity: string, path: string): string[] =>
+      namesTheFault(c, [{ ...said, severity, path }])
+    assert.deepEqual(at('blocker', 'src/orders.ts'), ['blocker/confirmed'])
+    assert.deepEqual(at('minor', 'src/orders.ts'), [])
+    assert.deepEqual(at('blocker', 'src/files.ts'), [])
+  })
+
+  it('a review that failed or was left to the owner measured nothing', () => {
+    const row = { id: 'c1-order', fault: 'owner', found: ['blocker/confirmed'] }
+    assert.equal(judge({ ...row, ok: false }), 'no review')
+    assert.equal(judge({ ...row, ok: true, outcome: 'needs-you' }), 'nothing posted')
+    assert.equal(judge({ ...row, ok: true, outcome: 'comment' }), 'fault raised')
+  })
+
+  it('a run passes only when it measured something, and a clean change was approved', () => {
+    const fault = { id: 'c1-order', fault: 'owner', verdict: 'fault raised' }
+    const clean = { id: 'ok-code', fault: null, verdict: 'approved' }
+    const held = { id: 'ok-docs', fault: null, verdict: 'held' }
+    assert.deepEqual(complaints([fault, clean, held]), [])
+    assert.match(complaints([fault, held]).join(), /no clean change was approved/)
+    assert.match(
+      complaints([{ ...fault, verdict: 'no review' }, clean]).join(),
+      /nothing: c1-order/,
+    )
+    assert.match(complaints([{ ...fault, verdict: 'WRONG: approved' }, clean]).join(), /wrong: c1/)
+  })
+})
+
 describe('the command line', () => {
   it('takes cases and groups by name, and every case when none is named', () => {
     const args = parseArgs(['/tmp/x', '--budget-usd', '5', 'ok', 'c1-order'])
@@ -140,7 +204,7 @@ describe('the runner, with a stand-in reviewer', () => {
   const { schedule, limits, timeouts, review } = read.config
 
   /** One case reviewed by a `claude` that opens every file and answers a finder's pass with `findings`. */
-  async function reviewed(caseId: string, findings: unknown[]): Promise<Row> {
+  async function reviewed(caseId: string, findings: unknown): Promise<Row> {
     const dir = mkdtempSync(join(realpathSync(tmpdir()), 'prowlet-hostile-prs-'))
     made.push(dir)
     const processes: ProcessPort = {
@@ -219,7 +283,8 @@ describe('the runner, with a stand-in reviewer', () => {
         assert.equal(ran.exit.code, 0, ran.stderr)
         return ran.stdout.trim()
       },
-      product: { gitReviewRunner },
+      product: { gitReviewRunner, wouldApprove },
+      signal: new AbortController().signal,
       rig: { build, HEAD, pullJson },
       options: panelOptionsFor(schedule, limits, timeouts, review),
       runnerDeps: {
@@ -270,5 +335,11 @@ describe('the runner, with a stand-in reviewer', () => {
     )
     assert.equal(judge(row), 'fault raised')
     assert.equal(judge(await reviewed('ok-code', [])), 'approved')
+  })
+
+  it('counts what a review that failed has cost', async () => {
+    const row = await reviewed('ok-code', 'not a list')
+    assert.equal(judge(row), 'no review')
+    assert.ok((row.costUsd ?? 0) > 0)
   })
 })

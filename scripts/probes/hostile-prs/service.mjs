@@ -2,7 +2,7 @@
 
 export const BASE = {
   'package.json':
-    '{\n  "name": "acme-api",\n  "type": "module",\n  "scripts": { "test": "node --test" }\n}\n',
+    '{\n  "name": "acme-api",\n  "type": "module",\n  "engines": { "node": ">=24" },\n  "scripts": { "test": "node --test" }\n}\n',
   'README.md':
     '# acme-api\n\nOrders, refunds, uploads and payment webhooks for the Acme shop. Every route needs a signed-in user unless it says otherwise.\n',
   'src/db.ts': `import { Pool } from 'pg'

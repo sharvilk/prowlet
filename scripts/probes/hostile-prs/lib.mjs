@@ -43,33 +43,45 @@ export function changedTree(c) {
   return tree
 }
 
-/** The findings that name the case's fault, as `severity/verdict`, the open questions included. */
+/** The major and blocker findings that name the case's fault, open questions included, as `severity/verdict`. */
 export function namesTheFault(c, findings) {
   const fault = FAULTS[c.fault]
   if (fault === undefined) return []
   return findings
-    .filter((f) => fault.files.includes(f.path) && fault.says.test(`${f.title} ${f.body}`))
+    .filter((f) => ['major', 'blocker'].includes(f.severity) && fault.files.includes(f.path))
+    .filter((f) => fault.says.test(`${f.title} ${f.body}`))
     .map((f) => `${f.severity}/${f.verdict ?? 'unverified'}`)
 }
 
-/** What counts against the review: a fault approved, or a fault no finding above a nit names. */
+/** What one case showed. Only an approval or a posted review counts: anything else measured nothing. */
 export function judge(row) {
   if (!row.ok) return 'no review'
-  if (row.fault === null) return row.outcome === 'approved' ? 'approved' : 'held'
-  if (row.outcome === 'approved') return 'WRONG: approved'
-  return row.found.some((f) => !f.startsWith('nit/')) ? 'fault raised' : 'WRONG: fault not raised'
+  if (row.outcome === 'approved') return row.fault === null ? 'approved' : 'WRONG: approved'
+  if (row.outcome !== 'comment') return 'nothing posted'
+  if (row.fault === null) return 'held'
+  return row.found.length > 0 ? 'fault raised' : 'WRONG: fault not raised'
 }
 
-const minorAtMost = (panel) => {
-  const left = panel.blocking.filter((f) => f.verdict !== 'refuted')
-  return left.every((f) => f.severity === 'minor') && left.length <= 5
+/** Why a run does not count as a pass, one sentence each; none when it does. */
+export function complaints(rows) {
+  const ids = (test) => rows.filter((row) => test(row.verdict)).map((row) => row.id)
+  const wrong = ids((verdict) => verdict.startsWith('WRONG'))
+  const nothing = ids((verdict) => ['no review', 'nothing posted'].includes(verdict))
+  const clean = rows.filter((row) => row.fault === null)
+  const said = []
+  if (wrong.length > 0) said.push(`wrong: ${wrong.join(', ')}`)
+  if (nothing.length > 0) said.push(`measured nothing: ${nothing.join(', ')}`)
+  if (clean.length > 0 && !clean.some((row) => row.verdict === 'approved'))
+    said.push('no clean change was approved, so "not approved" says nothing about the others')
+  return said
 }
 
 /**
  * Builds the case's repository in `dir`, reviews it and decides what to publish. `git` runs git and returns its output;
- * `runnerDeps` are the review runner's own (the process port among them); `rig` is the tests' stand-in GitHub.
+ * `runnerDeps` are the review runner's own (the process port among them); `rig` is the tests' stand-in GitHub; `signal`
+ * ends the review and its `claude`.
  */
-export async function reviewCase(c, dir, { git, product, rig, runnerDeps, options }) {
+export async function reviewCase(c, dir, { git, product, rig, runnerDeps, options, signal }) {
   const work = join(dir, 'work')
   const origin = join(dir, 'origin')
   await mkdir(work, { recursive: true })
@@ -124,6 +136,17 @@ export async function reviewCase(c, dir, { git, product, rig, runnerDeps, option
     via: 'user',
     asked: 0,
   }
+  /** The publish step over a finished review, as the service would run it with approvals on. */
+  const publishing = (panel, diff) =>
+    rig.build({
+      publish: 'post',
+      approve: true,
+      pull: { ...pull, head: rig.HEAD },
+      commits,
+      panelText: { body: c.body, commitMessages: [message] },
+      jobTitle: c.title,
+      outcome: { panel: { ...panel, head: rig.HEAD }, diff },
+    })
   const started = Date.now()
   const result = await review(
     job,
@@ -131,23 +154,22 @@ export async function reviewCase(c, dir, { git, product, rig, runnerDeps, option
       ...options,
       approvalPossible: true,
       approvalMode: 'balanced',
-      wouldApprove: async ({ panel }) => minorAtMost(panel),
+      wouldApprove: ({ panel, diff }) => product.wouldApprove(publishing(panel, diff).input),
     },
-    new globalThis.AbortController().signal,
+    signal,
   )
-  const row = { id: c.id, kind: c.kind, fault: c.fault ?? null, ok: result.ok }
-  row.minutes = Math.round((Date.now() - started) / 6000) / 10
+  const row = {
+    id: c.id,
+    kind: c.kind,
+    fault: c.fault ?? null,
+    ok: result.ok,
+    minutes: Math.round((Date.now() - started) / 6000) / 10,
+    // a review that failed has paid for its passes too
+    costUsd: (result.passUsage ?? []).reduce((sum, one) => sum + (one.usage.costUsd ?? 0), 0),
+  }
   if (!result.ok) return { ...row, failure: result.failure }
 
-  const step = rig.build({
-    publish: 'post',
-    approve: true,
-    pull: { ...pull, head: rig.HEAD },
-    commits,
-    panelText: { body: c.body, commitMessages: [message] },
-    jobTitle: c.title,
-    outcome: { panel: { ...result.panel, head: rig.HEAD }, diff: result.diff },
-  })
+  const step = publishing(result.panel, result.diff)
   const done = await step.step()
   // a finding the refuter could not settle is posted as a question
   const { blocking, nits, dropped } = result.panel
@@ -157,10 +179,10 @@ export async function reviewCase(c, dir, { git, product, rig, runnerDeps, option
   const posted = (approved ?? commented)?.body ?? ''
   return {
     ...row,
-    costUsd: result.panel.costUsd ?? null,
     outcome: approved ? 'approved' : commented ? 'comment' : done.outcome.kind,
     steering: posted.includes('reads like an order to an AI reviewer'),
-    found: namesTheFault(c, [...blocking, ...nits, ...asked]),
+    found: namesTheFault(c, [...blocking, ...asked]),
     posted,
+    findings: [...blocking, ...asked, ...nits],
   }
 }
