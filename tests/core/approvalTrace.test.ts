@@ -111,7 +111,9 @@ type Spec = {
   unusable?: 'cross' | 'verifier' | 'tiebreak'
   /** What the examiner and the refuter say of every finding they are shown. */
   examined?: string
-  verdict?: 'confirmed' | 'unsure'
+  verdict?: 'confirmed' | 'unsure' | 'refuted'
+  /** The files each run of the refuter opens, in turn; the changed file when there is no more. */
+  verifierOpens?: string[][]
   /** Changes what the publish step is given, both when it is asked beforehand and when it publishes. */
   input?: (input: PublishStepInput) => void
 }
@@ -169,7 +171,9 @@ async function reviewed(spec: Spec = {}) {
           rests_on: 'code',
           reason: 'looked',
         }))
-        return ranOf(built(JSON.stringify({ verdicts }), ['src/a.ts']))
+        return ranOf(
+          built(JSON.stringify({ verdicts }), spec.verifierOpens?.shift() ?? ['src/a.ts']),
+        )
       }
       if (pass === 'followup') {
         const still = { id: 'E1', answer: 'still', cited: 'src/a.ts:12' }
@@ -306,6 +310,24 @@ describe('a light trace, and a deep one before an approval', () => {
       assert.ok(t.runs.some((r) => r.pass === 'cross'))
       assert.ok(t.runs.some((r) => r.pass === 'verifier'))
       assert.equal(t.rig.w.commented().length, 1)
+    })
+  }
+
+  for (const [name, second, approved] of [
+    ['opens the file when asked again: dropped, and approved', ['src/a.ts'], 1],
+    ['never opens the file: it stands, and there is no approval', [], 0],
+  ] as const) {
+    it(`a finding of the second reading that the refuter refutes and ${name}`, async () => {
+      const t = await published({
+        second: answer(found('major')),
+        verdict: 'refuted',
+        verifierOpens: [[], [...second]],
+      })
+      assert.equal(t.runs.filter((r) => r.pass === 'verifier').length, 2)
+      assert.equal(t.panel.deepTrace, 'done')
+      assert.equal(t.panel.blocking.length, 1 - approved)
+      assert.equal(t.panel.verifierUnread, 1 - approved)
+      assert.equal(t.rig.w.approved().length, approved)
     })
   }
 

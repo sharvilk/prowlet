@@ -585,8 +585,8 @@ Nothing raises an alert: the service prints the one line above.
 
 Migration 11 is one `CREATE TABLE pass_usage` and an index on `at`, so a file from version 10 keeps every row and gains
 an empty table; recording starts at the upgrade (older reviews have nothing). `recordUsage(attempt, passes, now)` runs in
-one transaction: it takes the job's highest stored attempt plus one, writes a row per pass (`ON CONFLICT DO NOTHING` on
-job, attempt and pass) and returns the attempt number; with no passes it writes nothing and returns 0, and a job id that
+one transaction: it takes the job's highest stored attempt plus one, writes a row per pass name (a pass that ran
+twice in one attempt, a second try or the checks of a second reading, is one row with both runs added up, marked incomplete when one of them reported nothing or not everything) and returns the attempt number; with no passes it writes nothing and returns 0, and a job id that
 is not a positive integer throws a `StoreError`. The command's turn calls it right after the panel returns, for a review
 that finished, failed or was stopped, so a failed attempt's passes are kept. A pass that ran but was cut off before `claude` reported is a row with every figure null (the panel passes it in as `NO_USAGE`). `listJobUsage(jobId)` returns one job's rows (the unique key on the job serves it); `listUsage(since)` returns the stored rows
 at or after `since` (null for all), oldest first; the per-model JSON is read back defensively (an entry of the wrong shape

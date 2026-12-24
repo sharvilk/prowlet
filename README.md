@@ -169,7 +169,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  checkout of the head commit in a fresh, sanitized folder (never your own clone)
    │
    ▼
- the review panel: up to 10 `claude -p` passes (more when an approval is read twice), one after another, each read-only (Read, Grep, Glob)
+ the review panel: at most 13 `claude -p` passes (more when an approval is read twice), one after another, each read-only (Read, Grep, Glob)
    │
    ▼
  the gate (code): PASS · REVISE · STOP
@@ -197,7 +197,8 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  cross-examination every finding, shuffled and anonymous: agree or dispute, its own severity, and which findings
    │               share one root cause, in any file
    ▼
- refuter           tries to disprove each finding above a nit with code; a refuted finding is dropped
+ refuter           tries to disprove each finding above a nit with code; a refuted finding is dropped. It must
+   │               open the finding's file; where it did not, it is asked once more
    ▼
  tie-break         only when the passes rated one problem on both sides of the nit line: reads the code and
    │               decides one severity; a disagreement it cannot settle comes to you
@@ -224,7 +225,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | top-up | an approval could follow and files are unread | as the lenses | `topup` per repository; `[timeouts] topup_minutes` |
 | follow-up | an earlier review of the pull request left a finding above a nit, or a question | as the lenses | `[timeouts] verify_minutes` |
 | cross-examination | some finding above a nit | as the lenses | `[timeouts] cross_minutes` |
-| refuter | some finding above a nit | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
+| refuter | some finding above a nit; once more for answers it gave without opening the file | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
@@ -702,10 +703,11 @@ free.
 
 ## What it costs
 
-Each review runs up to 9 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below): a trace pass first (on Opus by default; it follows
+Each review runs at most 13 `claude -p` passes on your own Claude seat (a review that would be approved runs more, see below): a trace pass first (on Opus by default; it follows
 each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
 scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
-tries to disprove each finding above a nit with code), and a tie-break pass only when the lenses rated a finding on both
+tries to disprove each finding above a nit with code; an answer that drops or softens a finding counts only when it
+opened the finding's file, and the ones lost for that alone are asked once more, if the budget has money left), and a tie-break pass only when the lenses rated a finding on both
 sides of the nit line (a nit from one lens, a minor from another on the same lines): a judge pass on Opus by default
 reads the code and settles one severity for it. Settled above a nit, the findings the refuter kept take that severity
 and block; a nit beside them stays a nit, and a finding the refuter dropped stays dropped, so a split whose serious
@@ -897,7 +899,7 @@ its tokens and its API-equivalent dollars, which is what `claude` reports for th
 subscription it is a measure of usage, not a bill. How much of your plan is left is not available to PRowlet. Today is
 the calendar day in your time zone; the last 7 days and `--days N` are rolling windows counted back from now.
 `prowlet status` shows today's total, and `prowlet log` has one line per attempt. The records are kept and never pruned
-(up to six small rows per attempt).
+(one small row for each kind of pass in an attempt).
 
 ## Day to day
 

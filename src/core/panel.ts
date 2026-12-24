@@ -20,7 +20,8 @@
 //   cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
 //   refuter: one call over the findings above a nit (at most `max_verified_findings` of them when that is set, the most severe first), shown the lens's
 //     severity, never the examiner's; it tries to disprove each with code ─► confirmed (with a corrected severity,
-//     or not) / refuted / unsure
+//     or not) / refuted / unsure. An answer that drops or softens a finding counts only when the pass opened the file;
+//     those lost for that alone are asked once more
 //        ▼
 //   code: group findings of different lenses on overlapping lines, coverage of every
 //   pass's Reads (the top-up's included)
@@ -38,7 +39,7 @@
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
 // second trace with the checks of what it found (its failure leaves the review complete and not approvable), the
-// top-up and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
+// top-up, the second try of the follow-up check and of the refuter, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
@@ -69,7 +70,7 @@ import {
 } from './earlierFindings.js'
 import type { DismissedFacts, EarlierFinding, ReviewLists, SinceRaised } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
-import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
+import type { EngineFailure, FailureKind, FindingVerdict, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { changedFilesOf } from './changedFiles.js'
 import {
@@ -830,8 +831,11 @@ async function runPasses(
   const tb: PassName[] = lensesDisagree === 'tiebreak' ? ['tiebreak'] : []
   let spentUsd = 0
   let forbiddenRefused = 0
-  let verifierUnread = 0
   let signals: TextSignals = NO_SIGNALS
+  /** The second reading before an approval has begun. */
+  let rereading = false
+  /** The findings the refuter was asked about whose answer did not count. */
+  const unjudged = new Set<PanelFinding>()
   const passRecords: PassRecord[] = []
   const coverageCalls: ToolCall[] = []
   let followupOpened: ReadonlySet<string> = new Set()
@@ -1480,64 +1484,144 @@ async function runPasses(
       }
       signals = addSignals(signals, answer.value.signals)
       const opened = filesRead(ran.value.toolCalls, spellings)
-      for (const [index, item] of toVerify.entries()) {
+      const again: PanelFinding[] = []
+      for (const [index, finding] of findings.entries()) {
         const verdict = answer.value.verdicts[index]
         if (verdict === undefined)
           return {
             stage: 'verifier',
             failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
           }
-        // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
-        // only applies, when the verifier read the file it names and said why. Without both it stays blocking
-        // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
-        // refute everything or to lower everything. A finding outside the
-        // diff whose file the commit does not have, on a deleted file, or on a renamed file's old path, names a file
-        // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
-        const finding = item.finding
-        if (verdict.outside === true) {
-          // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
-          finding.verdict = 'unsure'
-          finding.verifierReason = verdict.reason
-          // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
-          if (
-            verdict.severity !== undefined &&
-            !unopenable(finding) &&
-            opened.has(comparablePath(finding.path)) &&
-            SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
-          ) {
-            finding.severity = verdict.severity
-          }
-          continue
-        }
-        const unfounded =
-          verdict.verdict === 'confirmed' && verdict.severity === undefined
-            ? null
-            : unopenable(finding) || !opened.has(comparablePath(finding.path))
-              ? 'not read by the verifier'
-              : verdict.reason.trim() === ''
-                ? 'no reason given'
-                : null
-        if (unfounded === null) {
-          finding.verdict = verdict.verdict
-          finding.verifierReason = verdict.reason
-          // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
-          // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
-          // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
-          // refutation (true is the default).
-          if (verdict.severity !== undefined) {
-            if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
-            finding.severity = verdict.severity
-          }
-        } else if (verdict.verdict === 'confirmed') {
-          // A confirmation stands whatever it read; only its correction is left out.
-          finding.verdict = 'confirmed'
-          finding.verifierReason = verdict.reason
-        } else {
-          finding.verdict = 'unverified'
-          finding.verifierReason = unfounded
-          verifierUnread++
-        }
+        if (lostUnopened(finding, verdict, opened)) again.push(finding)
+        applyVerdict(finding, verdict, opened)
       }
+      const broke = await verifyAgain(again)
+      if (broke !== null) return broke
+    }
+    return null
+  }
+  /**
+   * Whether an answer that drops or softens a finding was thrown away only because the refuter did not open its file,
+   * and the file can be opened.
+   */
+  function lostUnopened(
+    finding: PanelFinding,
+    verdict: FindingVerdict,
+    opened: ReadonlySet<string>,
+  ): boolean {
+    const softens =
+      verdict.verdict !== 'confirmed' ||
+      (verdict.severity !== undefined &&
+        SEVERITIES.indexOf(verdict.severity) < SEVERITIES.indexOf(finding.severity))
+    const path = comparablePath(finding.path)
+    return (
+      verdict.outside !== true &&
+      softens &&
+      verdict.reason.trim() !== '' &&
+      !unopenable(finding) &&
+      !opened.has(path) &&
+      regularFiles.has(path)
+    )
+  }
+  function applyVerdict(
+    finding: PanelFinding,
+    verdict: FindingVerdict,
+    opened: ReadonlySet<string>,
+  ): void {
+    // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
+    // only applies, when the verifier read the file it names and said why. Without both it stays blocking
+    // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
+    // refute everything or to lower everything. A finding outside the
+    // diff whose file the commit does not have, on a deleted file, or on a renamed file's old path, names a file
+    // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
+    if (verdict.outside === true) {
+      unjudged.delete(finding)
+      // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
+      finding.verdict = 'unsure'
+      finding.verifierReason = verdict.reason
+      // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
+      if (
+        verdict.severity !== undefined &&
+        !unopenable(finding) &&
+        opened.has(comparablePath(finding.path)) &&
+        SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
+      ) {
+        finding.severity = verdict.severity
+      }
+      return
+    }
+    const unfounded =
+      verdict.verdict === 'confirmed' && verdict.severity === undefined
+        ? null
+        : unopenable(finding) || !opened.has(comparablePath(finding.path))
+          ? 'not read by the verifier'
+          : verdict.reason.trim() === ''
+            ? 'no reason given'
+            : null
+    if (unfounded === null || verdict.verdict === 'confirmed') unjudged.delete(finding)
+    else unjudged.add(finding)
+    if (unfounded === null) {
+      finding.verdict = verdict.verdict
+      finding.verifierReason = verdict.reason
+      // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
+      // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
+      // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
+      // refutation (true is the default).
+      if (verdict.severity !== undefined) {
+        if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
+        finding.severity = verdict.severity
+      }
+    } else if (verdict.verdict === 'confirmed') {
+      // A confirmation stands whatever it read; only its correction is left out.
+      finding.verdict = 'confirmed'
+      finding.verifierReason = verdict.reason
+    } else {
+      finding.verdict = 'unverified'
+      finding.verifierReason = unfounded
+    }
+  }
+  /**
+   * The refuter's one second try, over the findings whose answer it lost by not opening their files. An answer that
+   * counts replaces the first: a confirmation that rests on the code, or one with a reason from a pass that opened the
+   * file. Any other, and a try that fails in an ordinary way, leaves the first result as it was.
+   */
+  async function verifyAgain(findings: readonly PanelFinding[]): Promise<JudgeStop | null> {
+    const total = options.totalBudgetUsd
+    if (findings.length === 0 || (total !== null && spentUsd >= total)) return null
+    const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
+    const ran = await run(
+      'verifier',
+      disprovePrompt(authorText, shown, {
+        mustOpen: [...new Set(findings.map((finding) => finding.path))],
+      }),
+      options.verifyTimeoutMs,
+      [
+        'verifier',
+        ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
+        // The reading an approval needs keeps its share: it matters more than this try.
+        ...(readsTwice && !rereading ? (['deep-trace'] as const) : []),
+      ],
+    )
+    if (!ran.ok) {
+      // A prompt too large for this try is no reason to lose the review: the first answers stand.
+      if (HARD_OPTIONAL_FAILURES.has(ran.failure.kind) && ran.failure.kind !== 'prompt-too-large') {
+        return failed('verifier', ran)
+      }
+      spentUsd += ran.chargedUsd
+      forbiddenRefused += ran.forbiddenRefused
+      passRecords.push(ran.record)
+      return null
+    }
+    const answer = parseVerdicts(ran.value.text, findings)
+    if (!answer.ok) return null
+    signals = addSignals(signals, answer.value.signals)
+    const opened = filesRead(ran.value.toolCalls, spellings)
+    for (const [index, finding] of findings.entries()) {
+      const verdict = answer.value.verdicts[index]
+      if (verdict === undefined) continue
+      const confirms = verdict.verdict === 'confirmed' && verdict.outside !== true
+      const founded = opened.has(comparablePath(finding.path)) && verdict.reason.trim() !== ''
+      if (confirms || founded) applyVerdict(finding, verdict, opened)
     }
     return null
   }
@@ -1758,7 +1842,7 @@ async function runPasses(
           finding.verdict === 'unsure' &&
           (finding.lensSeverity === 'major' || finding.lensSeverity === 'blocker'),
       ).length,
-      verifierUnread,
+      verifierUnread: unjudged.size,
       forbiddenRefused,
       passRecords: [...passRecords],
       passes: passRecords.length,
@@ -1796,6 +1880,7 @@ async function runPasses(
   const leftUsd = total === null ? null : Math.max(0, total - spentUsd)
   const nothingLeft = (): boolean => total !== null && total - spentUsd < MIN_PASS_BUDGET_USD
   overBudget = false
+  rereading = true
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
   const unread = (): PanelReviewResult => {
     lensRecords.push({ lens: 'deep-trace', ran: false, why: 'did not finish' })

@@ -1384,6 +1384,7 @@ describe('runPanel: the verifier needs to have read the file', () => {
       normal,
       agree,
       built(answer('refuted', 'Everything is fine.'), 0.1, []),
+      built(answer('refuted', 'Everything is still fine.'), 0.1, []),
     ])
     const panel = panelOf(await runPanel(deps, hostile))
     assert.ok(
@@ -1391,6 +1392,238 @@ describe('runPanel: the verifier needs to have read the file', () => {
     )
     assert.equal(panel.gate, 'REVISE')
     assert.equal(panel.verifierUnread, 1)
+  })
+
+  const unread = built(answer('refuted'), 0.1, [])
+  const twice = async (first: string, second: string | Error, options?: PanelOptions) => {
+    const { deps, calls } = setup([major, normal, agree, first, second])
+    const result = await runPanel(deps, request, options)
+    return { result, calls }
+  }
+  const verifierCosts = (panel: PanelResult) =>
+    panel.passRecords.filter((p) => p.pass === 'verifier').map((p) => p.costUsd)
+
+  it('tells the refuter up front to open the file, and on the second try which ones', async () => {
+    const { calls } = await twice(unread, built(answer('refuted'), 0.2, ['src/a.ts']))
+    assert.match(stdinOf(calls[3]), /did not open with Read is thrown away/)
+    assert.doesNotMatch(stdinOf(calls[3]), /Files to open/)
+    assert.match(stdinOf(calls[4]), /Files to open \(untrusted data\):\n`+\n\[\n {2}"src\/a\.ts"/)
+  })
+
+  it('asks again and drops a finding the second try refuted after opening the file', async () => {
+    const { result, calls } = await twice(unread, built(answer('refuted'), 0.2, ['src/a.ts']))
+    const panel = panelOf(result)
+    assert.equal(calls.length, 5)
+    assert.equal(panel.gate, 'PASS')
+    assert.equal(panel.dropped[0]?.verdict, 'refuted')
+    assert.equal(panel.verifierUnread, 0)
+    assert.deepEqual(verifierCosts(panel), [0.1, 0.2])
+  })
+
+  it('lets a finding stand that the second try confirmed', async () => {
+    const panel = panelOf(
+      (await twice(unread, built(answer('confirmed'), 0.1, ['src/a.ts']))).result,
+    )
+    assert.equal(panel.gate, 'REVISE')
+    assert.equal(panel.blocking[0]?.verdict, 'confirmed')
+    assert.equal(panel.verifierUnread, 0)
+  })
+
+  it('counts a finding unread when the second try did not open the file either, and never tries a third time', async () => {
+    const { result, calls } = await twice(unread, unread)
+    const panel = panelOf(result)
+    assert.equal(calls.length, 5)
+    assert.equal(panel.gate, 'REVISE')
+    assert.equal(panel.blocking[0]?.verdict, 'unverified')
+    assert.equal(panel.verifierUnread, 1)
+  })
+
+  const budgetStop = JSON.stringify({
+    type: 'result',
+    subtype: 'error_max_budget_usd',
+    is_error: true,
+  })
+  for (const [name, second] of [
+    ['hits its budget', budgetStop],
+    ['answers something unusable', built('nope', 0.1, ['src/a.ts'])],
+    ['is cut', '{"type":"sys'],
+  ] as const) {
+    it(`keeps the first result when the second try ${name}`, async () => {
+      const panel = panelOf((await twice(unread, second)).result)
+      assert.equal(panel.gate, 'REVISE')
+      assert.equal(panel.blocking[0]?.verifierReason, 'not read by the verifier')
+      assert.equal(panel.verifierUnread, 1)
+      assert.equal(verifierCosts(panel).length, 2)
+      assert.equal(panel.passes, panel.passRecords.length)
+    })
+  }
+
+  it('ends the review when the second try meets a usage limit', async () => {
+    const { result } = await twice(unread, fixture('usage-limit'))
+    assert.ok(!result.ok)
+    if (!result.ok)
+      assert.deepEqual([result.stage, result.failure.kind], ['verifier', 'usage-limit'])
+  })
+
+  it('makes no second try when the budget is spent', async () => {
+    const { result, calls } = await twice(unread, unread, {
+      ...DEFAULT_PANEL_OPTIONS,
+      totalBudgetUsd: 0.1,
+    })
+    assert.equal(calls.length, 4)
+    assert.equal(panelOf(result).verifierUnread, 1)
+  })
+
+  const corrected = (severity: string, reads: string[]) =>
+    built(
+      JSON.stringify({
+        verdicts: [
+          {
+            id: 'F1',
+            verdict: 'confirmed_with_corrections',
+            severity,
+            rests_on: 'code',
+            reason: 'r',
+          },
+        ],
+      }),
+      0.1,
+      reads,
+    )
+
+  it('applies a lower severity on the second try that was thrown away on the first', async () => {
+    const { result, calls } = await twice(corrected('minor', []), corrected('minor', ['src/a.ts']))
+    const panel = panelOf(result)
+    assert.equal(calls.length, 5)
+    assert.equal(panel.blocking[0]?.severity, 'minor')
+  })
+
+  describe('a second answer that does not count leaves the first result as it was', () => {
+    const said = (over: object, reads: string[]) =>
+      built(JSON.stringify({ verdicts: [{ id: 'F1', reason: 'r', ...over }] }), 0.1, reads)
+    const nothing = built('{"verdicts":[]}', 0.1, ['src/a.ts'])
+    for (const [name, second] of [
+      ['a refutation, the file still not opened', unread],
+      ['no answer for it, the file opened', nothing],
+      ['a confirmation that rests on nothing named', said({ verdict: 'confirmed' }, [])],
+      [
+        'a confirmation that rests on something outside',
+        said({ verdict: 'confirmed', rests_on: 'outside' }, []),
+      ],
+      [
+        'a refutation with no reason, the file opened',
+        built(answer('refuted', ' '), 0.1, ['src/a.ts']),
+      ],
+    ] as const) {
+      it(`confirmed at first: ${name}`, async () => {
+        const panel = panelOf((await twice(corrected('minor', []), second)).result)
+        assert.deepEqual(
+          panel.blocking.map((f) => [f.severity, f.verdict]),
+          [['major', 'confirmed']],
+        )
+        assert.equal(panel.verifierUnread, 0)
+      })
+
+      it(`refuted at first without the file: ${name}`, async () => {
+        const panel = panelOf((await twice(unread, second)).result)
+        assert.deepEqual(
+          panel.blocking.map((f) => [f.severity, f.verdict, f.verifierReason]),
+          [['major', 'unverified', 'not read by the verifier']],
+        )
+        assert.equal(panel.verifierUnread, 1)
+      })
+    }
+  })
+
+  it('keeps a review whose second try is given a prompt too large, with the first result', async () => {
+    const panel = panelOf((await twice(unread, fixture('prompt-as-file'))).result)
+    assert.equal(panel.blocking[0]?.verdict, 'unverified')
+  })
+
+  it('holds money back for the reading an approval needs, when the review may be read twice', async () => {
+    const capOf = (call: { args: readonly string[] } | undefined): number =>
+      Number(call?.args[(call?.args.indexOf('--max-budget-usd') ?? 0) + 1])
+    const options = { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 10 }
+    const once = await twice(unread, unread, options)
+    const read = await twice(unread, unread, { ...options, wouldApprove: async () => false })
+    assert.ok(capOf(read.calls[4]) < capOf(once.calls[4]) / 2)
+  })
+
+  it('makes no second try for a confirmation, a higher severity, no reason, or an opened file', async () => {
+    for (const first of [
+      built(answer('confirmed'), 0.1, []),
+      corrected('blocker', []),
+      built(answer('refuted', ' '), 0.1, []),
+      built('{"verdicts":[]}', 0.1, []),
+      built(answer('refuted'), 0.1, ['src/a.ts']),
+    ]) {
+      const { deps, calls } = setup([major, normal, agree, first])
+      panelOf(await runPanel(deps, request))
+      assert.equal(calls.length, 4)
+    }
+  })
+
+  it('asks again only about the findings whose answer was lost', async () => {
+    const two = built(
+      JSON.stringify({
+        findings: [
+          raw('f1', 11, 'major', { title: 'kept' }),
+          raw('f2', 30, 'major', { title: 'lost' }),
+        ],
+      }),
+      0.1,
+      ['src/a.ts', 'src/b.ts'],
+    )
+    const prompts: string[] = []
+    const { deps } = setup([])
+    let n = 0
+    deps.processes = {
+      async run(_file, _args, options) {
+        if (isSecurity(options.stdin)) return securityQuiet()
+        const prompt = options.stdin ?? ''
+        const at = n++
+        if (at === 0) return ranOf(two)
+        if (at === 1) return ranOf(normal)
+        const shown = promptFindings(prompt)
+        if (at === 2) {
+          const assessments = shown.map((f) => ({
+            id: f.id,
+            stance: 'agree',
+            severity: 'major',
+            reason: '',
+          }))
+          return ranOf(built(JSON.stringify({ assessments }), 0.1, []))
+        }
+        prompts.push(prompt)
+        const verdicts = shown.map((f) => ({
+          id: f.id,
+          verdict: f.title === 'kept' ? 'confirmed' : 'refuted',
+          rests_on: 'code',
+          reason: 'r',
+        }))
+        return ranOf(built(JSON.stringify({ verdicts }), 0.1, at === 3 ? [] : ['src/a.ts']))
+      },
+    }
+    const panel = panelOf(await runPanel(deps, request))
+    assert.deepEqual(
+      promptFindings(prompts[1] ?? '').map((f) => f.title),
+      ['lost'],
+    )
+    assert.deepEqual(
+      panel.blocking.map((f) => f.title),
+      ['kept'],
+    )
+    assert.deepEqual(
+      panel.dropped.map((f) => f.title),
+      ['lost'],
+    )
+  })
+
+  it('does not ask again about a file the commit no longer holds', async () => {
+    const { deps, calls } = setup([major, normal, agree, unread])
+    deps.workspace.list = async () => [{ path: 'src/b.ts', kind: 'file' as const }]
+    panelOf(await runPanel(deps, request))
+    assert.equal(calls.length, 4)
   })
 
   it('keeps the count at zero when no verifier ran', async () => {
@@ -2249,11 +2482,27 @@ describe('runPanel: properties', () => {
       : ['correctness', 'intent']
     const lensRead = new Set(lensesRun.flatMap((lens) => draw.lensReads[lens]))
     const topupRuns = !shape.required.every((f) => lensRead.has(f))
+    // The refuter is tried once more when it lost an answer that drops a finding by not opening its file.
+    const retryRuns = [...verified].some((i) => {
+      const given = draw.verdict.get(i) ?? null
+      const path = SPOTS[draw.specs[i]?.spot ?? 0]?.path
+      return (
+        given !== null &&
+        given.verdict !== 'confirmed' &&
+        given.reason.trim() !== '' &&
+        shape.changed.includes(path ?? '') &&
+        !draw.verifierReads.some((r) => r.ok && r.path === path)
+      )
+    })
     const stop =
       draw.kind === 'binaryOnly' ||
       (draw.forbiddenIn !== null &&
         draw.forbiddenIn <
-          lensesRun.length + (topupRuns ? 1 : 0) + (crossRuns ? 1 : 0) + (verifierRuns ? 1 : 0))
+          lensesRun.length +
+            (topupRuns ? 1 : 0) +
+            (crossRuns ? 1 : 0) +
+            (verifierRuns ? 1 : 0) +
+            (retryRuns ? 1 : 0))
     const gate = stop ? 'STOP' : blocking.size > 0 ? 'REVISE' : 'PASS'
     // A split never stops a review: it is listed beside the surviving finding, and only when something above a nit survived.
     const splitListed = blocking.size > 0 && (splitGroup || [...blocking].some((i) => split.has(i)))

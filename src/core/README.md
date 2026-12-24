@@ -6685,7 +6685,30 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   mechanism in `reason` and the severity in `severity`; `unsure` only when part of the claim could not be checked, which
   puts the finding to the author as a question. The code keeps its own guard: a refutation, an `unsure` or a corrected
   severity applies only when the refuter opened the file the finding names and gave a reason; otherwise the finding stays
-  at its own severity and blocks.
+  at its own severity and blocks. The prompt says so up front.
+- **The refuter's second try** (`judge` in `panel.ts`). An answer that would drop or soften a finding, and was thrown
+  away only because its file was not opened with Read, is asked for once more, in one pass over all such findings:
+
+  ```text
+  refuter ─► verdicts ─► lost for "file not opened" alone? ── none ─► done (no extra pass)
+                                    │ some, and money left
+                                    ▼
+                 refuter again, those findings only, their files listed to open first
+                                    ├─ an answer that counts ─► replaces the first one
+                                    ├─ any other answer, or none ─► first result stands
+                                    └─ fails in an ordinary way (time, budget, unusable) ─► first result stands
+  ```
+
+  An answer counts here when it confirms the finding from the code, or when THIS pass opened the file and gave a reason.
+  So a finding that was confirmed at first is never weakened by a second answer without evidence. Where the review may
+  be read again before an approval, the try leaves the second trace its share of the money.
+
+  Not asked again: a finding with no reason given, one that stands confirmed (unless a lower severity was thrown away),
+  one that rests on something outside the checkout (already a question), and one whose file the checkout does not hold.
+  There is never a third try. It keeps the pass name `verifier`, so a review that used it records two such passes, both
+  charged; `verifierUnread` counts what is still unread afterwards. Hard failures (a stop, an outside read, a usage
+  limit and the like) end the review, as for the follow-up check's second try; a prompt too large for this try does not. The second reading before an approval
+  uses the same step.
 - **What a finding rests on** (`RESTS_ON_RULE`, `parseVerdicts`). For every finding the refuter also answers `rests_on`:
   `code` when the checkout alone proves it (the code, its own configuration, its tests, the diff), or `outside` when it
   is true only if something the checkout does not show is so: a live database or its schema, a cloud account, role,
@@ -6743,9 +6766,11 @@ a failed trace.
 
 The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
 review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
-refuter, and a tie-break when the lenses disagree, up to 9 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
-A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross,
-verify and tie-break limits, plus the trace, cross, verify and tie-break limits again for a second reading.
+refuter, and a tie-break when the lenses disagree. With the follow-up check and the reading pass, and the second
+try of the follow-up check and of the refuter, the first reading is at most 13 passes; a second reading adds at most 5. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
+A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross and
+tie-break limits, the verify limit four times (the follow-up check and the refuter, each with a second try) and the
+reading pass, plus the trace, cross, twice verify and tie-break limits again for a second reading.
 
 ### The second trace before an approval
 
@@ -7266,7 +7291,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | File | What it holds |
 | --- | --- |
 | `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason, asking once more about those lost only because the file was not opened (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |

@@ -239,7 +239,8 @@ prowlet usage   last 7 days (rolling)
 and the table header and the JSON `window` value say which (`today (calendar day)`, `last 7 days (rolling)`,
 `all time`). A pass that was cut off before `claude` printed its result (a time limit, a stop, an over-long output, a
 failed start) is a row with no figures: its cells are `-`, never zero, the sums add only what was reported, and a `*`
-after the dollars marks a row that includes such passes, with a note under the table. The `*` also marks a row with a
+after the dollars marks a row that includes such passes, with a note under the table. A pass that ran twice in one attempt
+is one row, and has the `*` when either of its runs reported nothing or not everything. The `*` also marks a row with a
 pass that reported tokens but no cost, or whose tokens came from the top-level `usage` (main thread only) because
 `modelUsage` was missing or incomplete: its dollars or tokens are understated. In `--json` those figures are `null`,
 `unreportedPasses` counts the passes with none and `partialPasses` the passes with partial figures.
@@ -958,9 +959,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (227 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (267 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up 5, the cross-examination 10, the verifier 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination, verifier and tie-break, 10 each), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up 5, the follow-up check and the verifier with a second try each (10 each, 40), the cross-examination 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination and tie-break, 10 each, and its verifier twice), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1752,7 +1753,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    confirmed keeps; confirmed_with_corrections keeps with the refuter's severity; refuted /
    │                    unsure / missing leaves `blocking` only if it read the file and gave a reason (see "The
    │                    verifier rule"); a correction from above a nit to a nit lists the finding with the nits,
-   │                    marked lowered, and unless `lowered_holds_approval = false` it holds an approval like a refuted one; it is never told who found
+   │                    marked lowered; answers lost only because the file was not opened are asked once more; and unless `lowered_holds_approval = false` it holds an approval like a refuted one; it is never told who found
    │                    what, and is shown each finding's lens severity, not the examiner's
    ▼
  code: group findings of different lenses on overlapping lines, coverage of every pass's Reads (the top-up's
@@ -1843,6 +1844,8 @@ pass made a successful Read of the file the finding names (a usable window, insi
 error; Reads of the lens passes do not count, nor does a Read of another file), and its verdict has a non-empty reason.
 A missing verdict has no reason. Otherwise the finding stays blocking with verdict `unverified` and a recorded
 `verifierReason` (`not read by the verifier` or `no reason given`), the gate is REVISE, and `verifierUnread` counts it.
+An answer lost only because the file was not opened gets one more pass first (see "The refuter's second try" in
+`core/README.md`), so the count is what is still unread after it.
 A confirmed verdict needs neither, but a correction that comes with it (`confirmed_with_corrections` and a severity) applies only when the refuter read the file and gave a reason; otherwise the finding stays blocking at its own severity. A correction from above a nit to a nit lists the finding with the nits, marked `lowered`: it is not blocking, but like a refuted finding it keeps the pull request from being approved. A correction that stays above a nit raises or lowers the severity and the finding stays blocking. Every finding names a file in the diff (the validator rejects one that does not; a
 missing line only makes it a general comment); no finding has a null path. A finding on a deleted file, or on a renamed
 file's old path, names a file the checkout does not hold, so the verifier cannot read it and the finding stays blocking
@@ -1872,6 +1875,9 @@ The top-up is not reserved ahead of the lenses, because it runs only when they l
 share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on
 shrinks by it and it appears in the review's cost and its pass count.
+A second try (the follow-up check's, the refuter's) has no share reserved: it takes its pass's share of what is left when it
+starts, is skipped when the total is spent, and what it costs is no longer there for the reading pass or the second reading. The
+refuter's also counts the second trace among the passes still to run, where one may run, so it cannot take the money for it.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
 
@@ -1979,7 +1985,7 @@ is stored in `pass_usage`, one row per job, attempt and pass (below).
 `number`, the four token counts, `cost_usd`, `turns`, `duration_ms`, `api_duration_ms` (all null when `claude` did not
 say) and `models` (JSON, per model). Unique on job, attempt and pass. Written once per review attempt by `recordUsage`,
 in the same turn as the outcome, even when the attempt failed, one row for every pass that ran (all figures null for a
-pass cut off before `claude` reported). Rows are kept and never pruned (up to six per attempt). An older database gets the empty
+pass cut off before `claude` reported). Rows are kept and never pruned (one for each kind of pass that ran in an attempt). An older database gets the empty
 table when it is opened (see ports/README.md).
 
 The temp folder `<os temp folder>/prowlet-workspaces/run-XXXX/` (the `tree` it checked out, git's private repository
