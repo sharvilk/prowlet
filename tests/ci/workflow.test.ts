@@ -111,7 +111,7 @@ describe('ci.yml', () => {
 
   it('has the Linux build job and the leak scan, on GitHub-hosted runners only; macOS is a workflow of its own', () => {
     assert.deepEqual(jobKeys(CI), ['build-test', 'leak-scan'])
-    assert.deepEqual(jobKeys(MACOS), ['build-test-macos'])
+    assert.deepEqual(jobKeys(MACOS), ['build-test-macos', 'again'])
     const linux = job(CI, 'build-test')
     assert.match(linux, /^ {4}name: build & test \(node \$\{\{ matrix\.node \}\}\)$/m)
     assert.match(linux, /^ {4}runs-on: ubuntu-latest$/m)
@@ -212,10 +212,10 @@ function runScripts(text: string): string[] {
 }
 
 describe('ci-rerun.yml', () => {
-  it('runs after CI or macOS completes and nothing else', () => {
+  it('runs after CI completes and nothing else', () => {
     assert.equal(
       triggers(CI_RERUN).trim(),
-      'workflow_run:\n    workflows: [CI, macOS]\n    types: [completed]',
+      'workflow_run:\n    workflows: [CI]\n    types: [completed]',
     )
     assert.doesNotMatch(triggers(CI_RERUN), /pull_request|workflow_dispatch|schedule:|push:/)
   })
@@ -369,10 +369,120 @@ describe('ci-rerun.yml', () => {
 
 describe('macos.yml and macos-start.yml', () => {
   it('macOS is started by hand or by the robot, never by a push or a pull request', () => {
-    assert.equal(triggers(MACOS).trim(), 'workflow_dispatch:')
-    assert.match(MACOS, /^name: macOS$/m, 'the name ci-rerun.yml listens for')
+    assert.match(triggers(MACOS).trim(), /^workflow_dispatch:\n {4}inputs:\n {6}try:\n/)
+    assert.doesNotMatch(code(triggers(MACOS)), /push|pull_request|schedule|workflow_run/)
+    assert.match(MACOS, /^ {8}default: '1'$/m, 'the first try needs no input')
     assert.match(MACOS, /release\.yml refuses a tag/)
-    assert.match(MACOS, /ci-rerun\.yml tries again/)
+  })
+
+  it('starts itself again with gh alone, only after the macOS job did not succeed', () => {
+    const again = job(MACOS, 'again')
+    assert.match(again, /^ {4}needs: build-test-macos$/m)
+    assert.match(
+      again,
+      /^ {4}if: \$\{\{ always\(\) && needs\.build-test-macos\.result != 'success' \}\}$/m,
+    )
+    assert.match(again, /^ {4}runs-on: ubuntu-latest$/m)
+    assert.match(
+      again,
+      /^ {4}permissions:\n {6}actions: write\n {6}checks: read\n {6}contents: read\n {4}steps:$/m,
+    )
+    assert.doesNotMatch(again, /\buses:|secrets\./)
+    assert.match(again, /^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'the robot starts it')
+    const scripts = runScripts(code(again))
+    assert.ok(scripts.length > 5, 'control: the run script was found')
+    for (const line of scripts) assert.doesNotMatch(line, /\$\{\{/, line)
+    assert.doesNotMatch(job(MACOS, 'build-test-macos'), /permissions:/)
+  })
+
+  describe('the script that starts it again, with a stand-in gh', () => {
+    const again = job(MACOS, 'again')
+    const script = again
+      .slice(again.indexOf('        run: |\n') + '        run: |\n'.length)
+      .split('\n')
+      .map((line) => line.slice(10))
+      .join('\n')
+    // what GitHub wrote on a job it had no Mac for, and on one a person stopped
+    const STARVED =
+      'The job was not acquired by Runner of type hosted even after multiple attempts\nDue to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.'
+
+    /** Runs the script; `said` is what GitHub wrote on the job, `tip` the commit the branch is on now. */
+    async function ran(over: { said?: string; tip?: string; at?: string; reads?: string }) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-macos-again-'))
+      try {
+        const reads = over.reads ?? 'true'
+        const gh = [
+          '#!/bin/bash',
+          'case "$*" in',
+          `  "api repos/acme/api/actions/runs/7/attempts/1/jobs?per_page=100 --jq "*) ${reads} && echo 70;;`,
+          `  "api repos/acme/api/check-runs/70/annotations --jq "*) cat "$RUNNER_TEMP/said";;`,
+          `  "api repos/acme/api/commits/main --jq .sha") echo ${over.tip ?? 'aaa'};;`,
+          '  "workflow run macos.yml --repo acme/api --ref main -f "*) echo "$*" >> "$RUNNER_TEMP/asked";;',
+          '  *) echo "unexpected: $*" >&2; exit 9;;',
+          'esac',
+        ].join('\n')
+        writeFileSync(join(dir, 'gh'), gh, { mode: 0o755 })
+        writeFileSync(join(dir, 'said'), over.said ?? STARVED)
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env['PATH'] ?? ''}`,
+            RUNNER_TEMP: dir,
+            REPO: 'acme/api',
+            RUN_ID: '7',
+            ATTEMPT: '1',
+            REF: 'main',
+            HEAD_SHA: 'aaa',
+            TRY: over.at ?? '1',
+            RETRY_SECONDS: '0',
+          },
+          timeoutMs: 20_000,
+        })
+        const asked = readdirSync(dir).includes('asked')
+          ? readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n')
+          : []
+        return { ...result, code: 'code' in result.exit ? result.exit.code : null, asked }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('starts the next try when GitHub says no Mac was free', async () => {
+      const r = await ran({ at: '3' })
+      assert.equal(r.code, 0, r.stderr)
+      assert.deepEqual(r.asked, ['workflow run macos.yml --repo acme/api --ref main -f try=4'])
+    })
+
+    it('starts nothing after a real failure, or a job a person stopped', async () => {
+      for (const said of [
+        '',
+        'Process completed with exit code 1.',
+        'The run was canceled by @x.',
+      ]) {
+        const r = await ran({ said })
+        assert.deepEqual([r.code, r.asked], [0, []], said)
+      }
+    })
+
+    it('starts nothing when the branch has moved on, whose own run starts macOS', async () => {
+      const r = await ran({ tip: 'bbb' })
+      assert.deepEqual([r.code, r.asked], [0, []])
+      assert.match(r.stdout, /main moved on from aaa to bbb/)
+    })
+
+    it('stops after twelve tries, and says how to start it by hand', async () => {
+      assert.equal((await ran({ at: '11' })).asked.length, 1)
+      const r = await ran({ at: '12' })
+      assert.deepEqual([r.code, r.asked], [0, []])
+      assert.match(r.stdout, /gh workflow run macos\.yml --ref main/)
+    })
+
+    it('fails when GitHub cannot be read three times, and on a try that is no number', async () => {
+      const unread = await ran({ reads: 'false' })
+      assert.deepEqual([unread.code, unread.asked], [1, []])
+      const odd = await ran({ at: '1; echo x' })
+      assert.deepEqual([odd.code, odd.asked], [1, []])
+    })
   })
 
   it('starts it only after CI passed on a push to main, with gh alone and the run token', () => {

@@ -69,8 +69,9 @@ section instead.
 4. Open the run in the Actions tab and wait for **ci-gate**, **release-gate** and **verify** to go green. They need no approval. A
    red **ci-gate** names the CI check that is missing or not a success on the tagged commit. macOS is not a required
    check for merging a pull request, so it is here that a release insists on it. When macOS shows "The job was not
-   acquired by Runner of type hosted", GitHub's macOS pool had no capacity: re-run that job on the commit's CI run (the
-   `CI re-run` workflow tries this by itself, up to 3 times), then re-run the failed **ci-gate** job. Never tag past a
+   acquired by Runner of type hosted", GitHub's macOS pool had no capacity. The `macOS` workflow starts itself again, 12
+   tries at most (about 3 hours); after that, or for a tag, start it by hand with
+   `gh workflow run macos.yml --ref <tag>`. Then re-run the failed **ci-gate** job. Never tag past a
    red macOS check. A red **release-gate** means the `release` environment is not configured as
    [One-time setup](#one-time-setup) describes: fix the settings, then re-run the failed job.
 5. **publish** then waits on the `release` environment: open the run, choose **Review deployments**, tick `release`
