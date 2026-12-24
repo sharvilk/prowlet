@@ -226,8 +226,10 @@ request's code goes to Anthropic through your own `claude`; nothing else leaves 
 ### What gets posted
 
 ```text
- STOP, or a pull request only you should judge (a fork, a workflow change, hidden text, a disagreement left
- unsettled)  ──► "needs you": a notification, with a private draft where that is safe
+ STOP, or a pull request only you should judge (a fork, an author who is not a member, text the safety scan
+ could not read whole)  ──► "needs you": a notification, with a private draft where that is safe
+ the safety scan matched ──► never an approval or a request for changes: a Comment that says so (a private
+                             draft where `publish` is not "post")
  REVISE    a finding above a nit stands
              ──► a Comment with the findings (inline where they anchor); a private draft where `publish` is not "post"
  PASS      nothing above a nit
@@ -242,7 +244,7 @@ nearby lines keeps its own entry. Folding changes the entries a review lists and
 ## What it posts
 
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
-- On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead (or, where the repository's own entry also says `request_changes = true`, a request for changes when a confirmed finding reaches the level that sets, described below; or, where it says `approve = true`, an approval, described below): findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, except by your own click on **Post as a Comment review** in the window (below), and a needs-you pull request (a fork, hidden text, and the rest) still gets only a private draft and a notice. A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and repository settings, AI review instructions, migrations, secrets, infrastructure, access policies (IAM, RBAC, OPA, Cedar and Sentinel files that say who may do what, found by path or by an IAM, Kubernetes RBAC, GCP binding or Azure role shape in the changed lines; Markdown, TSV and test files beside them are ordinary; a change that only edits a `Resource`, `Principal` or `Condition` line inside a policy at a path no rule matches, a policy written in program code and one kept as an escaped JSON string are not caught), and files that run code by themselves: editor tasks, dev containers, direnv and build scripts) is reviewed and posted like any other, but PRowlet never approves it: where it would have approved, the short Comment says approving is left to the reviewer, and you are told which kind of file it touched. A pull request that adds an invisible character to a line of code (a byte order mark typed into a test's string, say) is reviewed and posted too: PRowlet shows its model the character in the diff as a visible mark such as `<U+FEFF>` (tag characters, apart from the England, Scotland and Wales flag emoji, and the variation selectors 17 to 256, which can spell a hidden text, still send the pull request to you with nothing posted), the review says in which file and line each one is (the first five, then how many more), and PRowlet never approves it, in any approval mode, and never requests changes on it (the review is a Comment). A pull request that changes a file that is neither source nor docs is posted too, and may be approved when nothing else holds. `sensitive_files = "hold"` and `unusual_files = "hold"` in a repository's entry hand such pull requests to you instead, always, with a draft when the review has findings.
+- On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead (or, where the repository's own entry also says `request_changes = true`, a request for changes when a confirmed finding reaches the level that sets, described below; or, where it says `approve = true`, an approval, described below): findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, except by your own click on **Post as a Comment review** in the window (below), and a needs-you pull request (a fork, an author who is not a member, and the rest) still gets only a private draft, where that is safe, and a notice. A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and repository settings, AI review instructions, migrations, secrets, infrastructure, access policies (IAM, RBAC, OPA, Cedar and Sentinel files that say who may do what, found by path or by an IAM, Kubernetes RBAC, GCP binding or Azure role shape in the changed lines; Markdown, TSV and test files beside them are ordinary; a change that only edits a `Resource`, `Principal` or `Condition` line inside a policy at a path no rule matches, a policy written in program code and one kept as an escaped JSON string are not caught), and files that run code by themselves: editor tasks, dev containers, direnv and build scripts) is reviewed and posted like any other, but PRowlet never approves it: where it would have approved, the short Comment says approving is left to the reviewer, and you are told which kind of file it touched. A pull request that adds an invisible character to a line of code (a byte order mark typed into a test's string, say) is reviewed and posted too: PRowlet shows its model the character in the diff as a visible mark such as `<U+FEFF>` (tag characters, apart from the England, Scotland and Wales flag emoji, and the variation selectors 17 to 256, which can spell a hidden text, still send the pull request to you with nothing posted), the review says in which file and line each one is (the first five, then how many more), and PRowlet never approves it, in any approval mode, and never requests changes on it (the review is a Comment). A pull request that changes a file that is neither source nor docs is posted too, and may be approved when nothing else holds. `sensitive_files = "hold"` and `unusual_files = "hold"` in a repository's entry hand such pull requests to you instead, always, with a draft when the review has findings.
 - Redacted text with markers, not a hand-over. Before anything is posted, text that looks like a secret or a home-folder path is replaced by a `REDACTED-...` marker, so the value never leaves your Mac. A review where that happened still posts (or drafts) and may be approved when every other gate passes; the Comment ends with one neutral line saying some text was replaced, only when a marker shows in the text it posts (the line names no kind and no count; each marker in the text shows its own kind, such as `REDACTED-github-token`), and your notice says how many values and which kinds. Quoted values that are plainly placeholders (a lone word such as `fake-token-for-tests`, a `${PLACEHOLDER}`, a date) are not treated as secrets; a value that mixes such a word with a digit or punctuation is.
 - Short findings. A title is one line and a body is at most three short sentences; every nit of a posted review is one line (its place and title, and the places a folded nit also shows at) in a single closed `<details>` section at the end of the body, never an inline comment, so the author opens it only if they want (`[publishing] fold_nits = false` posts nits as inline comments and an open list instead; `[publishing] nit_detail = "short"` adds the first sentence of each nit's body and `"full"` the whole body; the default is `"title"`, a change from the first sentence it used to show), and a finding where a flow, an ordering or a race is clearer as a picture carries a small plain-text diagram in a fenced block (`[publishing] diagrams = false` leaves it out). Your private draft always has the whole text.
 - Each issue once. When the cross-examiner says findings share one root cause (the same mechanism and the same fix), in one file or in several, the review lists them as one entry (the highest-ranked of them, with its own wording, and the highest severity of the set in a blocking or question entry), and if the others point at other places its text ends with one sentence such as "The same problem also shows at `src/a.ts:40`, `src/b.ts:77` and `src/c.ts:90`." (three places are named; more are counted and, when they are in three or fewer files, those files are named, as in "... and 2 more places in `src/a.ts`."). Findings are folded only when the cross-examiner linked them; distinct issues on overlapping lines or in one file are posted separately, and with no cross-examination (a review of nits only) nothing folds. A refuted finding folded into an entry is not named. Folding changes the entries posted and, under `approval_mode = "balanced"`, the number of minors counted against its cap of 5; the gate, every hold and every other approval check are worked out from every finding, folded or not, and PRowlet's own record of the review keeps each finding. `[publishing] fold_duplicates = false` posts every finding separately.
@@ -250,6 +252,34 @@ nearby lines keeps its own entry. Folding changes the entries a review lists and
 - It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate. It requests changes only on a repository you opt in with `request_changes = true` and `publish = "post"`, and `prowlet request-changes off` stops new ones at once. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review that the repository's `approval_mode` allows (by default `balanced`: nothing above a nit, or only up to 5 minors; see [What an approval needs](#what-an-approval-needs)), no finding a lens reported that the verifier refuted (one the trace pass reported and the verifier refuted does not hold it, unless the repository sets `refuted_holds_approval = "all"`), no finding the verifier left as a question (unless it is a plain minor: rated minor, not a security finding and not about whether the pull request does what it says; that counts as one minor toward the mode's limit, and the approval asks it in the open part of its body), (a finding the verifier lowered to a nit, or the tie-break settled as one, is listed as a nit and does not hold the approval unless the repository sets `lowered_holds_approval = true`), and every required changed file read in full (unless the repository sets `approve_requires_full_read = false`), only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, never when the pull request adds an invisible character to a line of code, never when the pull request changes a sensitive file (a CI workflow, a dependency manifest or lockfile, CODEOWNERS or a repository setting, AI review instructions, a migration, a secret, infrastructure, an access policy, or a file that runs code by itself such as an editor task, dev container, direnv or build script: approving those stays yours, under either `sensitive_files` value), never while another reviewer's request for changes still stands, or one you wrote by hand on your own account (on by default; `hold_for_others = false` in the repository's entry turns that off, and the author's reviews never count), never while a request for changes of PRowlet's own still stands (`hold_for_others` does not turn that off), and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. Only a request for changes that is some reviewer's latest standing review holds an approval; unresolved review threads are not read (GitHub shows thread resolution only through its GraphQL API, which PRowlet does not use), so a thread left open does not hold an approval. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings, including a state it could not read or does not recognise, such as unreadable checks or merge rules it cannot check) is worded neutrally there ("approving is left to the reviewer", once), and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
 - Severity is calibrated, and every pass that rates one is given the same definitions. A **blocker** breaks production, loses or exposes data, or is a security hole. A **major** is wrong behaviour in a real path a user or caller reaches. A **minor** is a real defect in an edge case, or a compatibility, maintainability or performance cost that a user or caller would see because of this change. A security weakness an attacker could reach, a real defect in code this change adds that nothing calls yet, and a breaking change to an interface that callers outside the repository use are never a nit; whether an attacker could reach it is decided from code you can read, and a statement in the diff, a comment, a document or the pull request's text that another system blocks the attacker is a promise that never lowers a severity. A claim in the title, description or commit messages that the change does not do is a major, and one it does only in part is a minor. A behaviour change that text describes is at most a nit only when it is a deliberate choice about what users see (wording, layout, a format, a default), the code does exactly what the text says and it breaks no caller; a disclosure never lowers a security weakness, a loss of data, a dropped error, a removed check, retry or test, or a broken caller, and only the title, description and commit messages count as disclosure. A finding that depends on a condition checks it in the code and cites the line; a condition that can always happen (a failed call, an unexpected answer, outside input) is assumed, and one that cannot be checked keeps its severity for the refuter to decide. A repository check counts toward an operational risk only when the reviewer opens it and it would stop this change, never one the pull request adds; and the same defect is rated at its highest severity everywhere. A **nit** is anything with no visible effect because of this change: style, naming, wording and structure with no behavioural effect, a missing or weak test (unless the missing test hides a real defect the change introduces, in which case the defect is the finding, at its own severity), and a compatibility, maintainability or performance concern nobody would see. A concern that depends only on code outside the checkout (another service or app, an API's server side) is not a finding (unless the diff itself shows the risk), but a concern about what code in the repository does or lacks is never outside-only, and a statement that another system handles it does not make it so; if one still reaches the refuter with no mechanism in the repository, it answers that the claim depends only on code outside the repository, and the finding is listed as refuted, not asked of the author as a question. A refuted finding a lens reported still holds an approval; one the trace pass reported does not, by default.
 - Your own pull requests are skipped.
+
+### When the safety scan matches
+
+Before anything a model says is trusted, the pull request's title, description, commit messages, file names and added
+lines are checked for hidden characters and for phrases aimed at an AI reviewer. Most matches are ordinary words in an
+ordinary comment, so a match no longer keeps the review from you or from the author. What it does:
+
+```text
+ the scan matched ──► the review goes on as any other, and the model is shown the same text as before
+        │
+        ├─ publish = "post"   ──► a Comment, never an approval, never a request for changes
+        └─ otherwise          ──► a private draft
+```
+
+The review says in one sentence that PRowlet does not approve the commit because some text in the pull request reads
+like an order to an AI reviewer or holds hidden characters, and where to look: the title, the description and its line,
+a commit message (with the first 7 characters of its commit, when GitHub gives them), or a file and line. It never repeats the text, and it names a file only when the name is made of plain
+characters. With nothing found, the review says that too, and still says a person has to look: it never reads as clean.
+Your notification is the usual posted or draft one, and names the scan.
+
+The commit stays that way. No held approval, follow-up or "Review again" approves it or requests changes on it, even
+after the description was edited, and a request for changes of PRowlet's own is not taken back on it. PRowlet goes by
+both what its review on GitHub says and what it kept of the review on this Mac, so deleting a draft does not lift it. The
+next commit is scanned again and judged on its own.
+
+These still go to you, with nothing posted: a fork or an author who is not a member, owner or collaborator; a tool call
+the review was not allowed; a commit list that could not be read in full; and text the scan did not read whole (cut off,
+more matches than it keeps, or an error).
 
 What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.
 Titles and summaries go to a webhook only if you set one.
@@ -473,8 +503,8 @@ Asking for a review again (`prowlet review`, or Review again in the window) runs
 second opinion. At an unchanged commit a serious finding cannot clear by asking again, because nothing changed; if you
 disagree with it, [dismiss it](#dismissing-a-finding) (an edit of the title or description can still clear one about
 what the pull request says). When every earlier finding that blocks is a cited fix and nothing new stops the approval,
-the review may approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and the request
-you made counts instead). A finding the second look does not repeat is not cleared by that: it stays unless the check
+the review may approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed,
+and that does not matter). A finding the second look does not repeat is not cleared by that: it stays unless the check
 cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
@@ -496,7 +526,8 @@ gets posted.
  `prowlet status` meanwhile:  waiting   acme/api#7  waiting for the head to stand still (3 min left)
 ```
 
-What waits and what does not. Only a first review you did not ask for waits. A review you ask for yourself
+What waits and what does not. Only a first review you did not ask for waits, one that had started and was carried to a
+new head included. A review you ask for yourself
 (`prowlet review`, Review now or Review again in the window) starts at once, and a follow-up after a push keeps its own
 `quiet_minutes` (see below). The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
 reviewed at once. The ceiling is a fixed 30 minutes from when PRowlet first saw the pull request, so a
@@ -529,9 +560,9 @@ review of the new head, whatever the earlier outcome was.
         ▼  yes
  one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
         │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
-        │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
-        │   pull request without reviewing it; after a Comment or an approval not when nothing shows you asked for
-        │   that review and you are not a requested reviewer now)
+        │   private draft is still pending on GitHub; never once you or your team were taken off the requested
+        │   reviewers by hand; after a Comment or an approval not when nothing shows you asked for that review
+        │   and you are not a requested reviewer now)
         ▼
  the review checks the earlier findings (above), then the gate and the approval mode decide:
    every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
@@ -544,15 +575,42 @@ head moves more often than every `quiet_minutes` is not re-reviewed until it set
 PRowlet already reviewed (a force-push undone) is not reviewed again, and the wait for the next head starts from that
 head's own first sight.
 
-A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
-was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
-review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
-are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, the
-review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
-needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
-Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
-Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
-yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+**A review that has begun is finished.** Once PRowlet starts a review you were asked for, it posts it, whatever
+happens to the request while it reads (a teammate reviews first, or someone takes your team or you off), unless PRowlet
+itself was cut off (a crash, or the Mac shutting down) and the request was used up before it ran again. Every other gate
+still applies (pause, `publish`, the skip lists, closed or merged, a moved head, checks, another reviewer's request for
+changes). A review that had started also survives a push: if the head moves while it runs, or it failed or met a usage
+limit and waits to run again, and another person's review uses your request up, before or after the push, it is carried to
+the new head. Like a first review, it waits there for the head to stand still. It is not carried once you or your team were
+taken off by hand, and a review that had not started when the request was used up is dropped from the queue.
+
+**PRowlet never goes over your own words.** If you have a review of your own on the pull request (any review you submitted
+that PRowlet did not write, a reply in a thread included) that is newer than the last time you or your team were asked, or
+that you wrote after PRowlet's review started, PRowlet does not approve and does not request changes: it posts the Comment.
+The Comment does not mention it; your notification says why there was no approval, and no approval is left waiting on the
+checks. Ask for a review again **on GitHub** and PRowlet may approve again; `prowlet review` and the window's Review again
+do not count as asking there, so after a review of your own they give a Comment. The same holds for an approval that
+waits on checks, and where your reviews or the pull request's history cannot be read.
+
+**Follow-ups stop when you are taken off.** GitHub takes a team off the requested reviewers as soon as one of its members
+reviews, and records no removal; a removal by hand it does record. When you are no longer listed and a new commit
+arrives, PRowlet reads the pull request's timeline: if you, or your team, were removed by hand since you were last asked,
+no follow-up is queued, and one still waiting is dropped. A request used up by a review does not count as a removal, and
+asking you again starts the follow-ups again. When the timeline cannot be read whole (PRowlet reads five pages of 100
+events), a follow-up after a Comment or an approval is queued as before; after a draft or a needs-you without a review of
+yours it waits, and the timeline is tried again after an hour. A follow-up of a request for changes of PRowlet's own is
+made either way, because only a later review can take the request back.
+
+**A review that only comments.** Two reviews run although you may have been taken off by hand before they began: the
+follow-up of a request for changes of PRowlet's own, and a review whose pull request's timeline cannot be read whole.
+Neither approves, requests changes or leaves an approval waiting; each can still take PRowlet's own request back. Your
+notification says which of the two it was. A review you asked for yourself is not affected.
+
+A follow-up after a Comment or an approval, while you are off the list, is queued only when the review it follows was
+requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet review`)
+and no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or Approve), no
+follow-up is queued. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limit: a follow-up that was
 queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
 push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
 from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
@@ -682,7 +740,7 @@ A pull request is written by someone else and can be made as large as its author
 check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
 diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
 description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
-text counts as a hit, and a hit is never posted. So a pull request past the diff or commit sizes goes to you as
+text goes to you, and that review is never posted. So a pull request past the diff or commit sizes goes to you as
 needs-you ("too big for one review"; a private notice and no draft) **before any paid pass**, instead of spending your
 seat on a review that could never be posted. The output of every program PRowlet starts other than git's diff is cut at
 1 MiB, except the review passes' own output (32 MiB) and `git log`, which is allowed 4 bytes for each character of the scan's commit size plus 2 for each commit. The local `git diff` and `git log` keep a fixed 2-minute timeout that is not in `[timeouts]`. `config.toml` may be at most 256 KiB.
@@ -1224,7 +1282,7 @@ What needs you is grouped by why, each group with its count, the repositories it
 age of its oldest item, and a group opens and folds in place (`enter` on its header, or `space` on any item in it). The groups, in this order, appear only when something is
 in them: drafts whose worst finding is a blocker, a major, or only minors and nits (a draft with no severity recorded
 has its own group); items that need your own call because they touch sensitive files, are too big to review in full,
-or come from a fork or carry hidden text; any other reason PRowlet gave; and notices about PRowlet itself. "Passes
+or come from a fork or carry text the safety scan could not read; any other reason PRowlet gave; and notices about PRowlet itself. "Passes
 disagreed" is not a group: a split between the review's passes is settled inside the review and never makes an item
 that needs you, so no record carries it. Every group starts open (the board this screen follows starts them folded; that
 difference is deliberate), a group that appears after a refresh opens, and one that empties and comes back opens again. `d`,

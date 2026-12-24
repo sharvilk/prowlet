@@ -3,6 +3,7 @@
 // line, the state notes, the last look before the post, a Comment that may already be posted, and
 // planted instructions that must change nothing beyond today's cleaning.
 
+import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -13,7 +14,6 @@ import { markerFor } from '../../src/core/marker.js'
 import { STATE_UNREAD_NOTE } from '../../src/core/prState.js'
 import { RETRY_AFTER_MS } from '../../src/core/publishFacts.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
-import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { MAYBE_POSTED_SUMMARY } from '../../src/core/publishStep.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
 import { renderingProblems } from '../gfm.js'
@@ -432,14 +432,13 @@ describe('the last look before the Comment is posted changes after the decision'
       assert.equal((await t.step()).notification?.kind, 'posted')
     })
 
-    it('removed (asked of someone else only, or of a team the owner is not on): kept as a draft', async () => {
+    it('no longer listed by the time it ends: still posts', async () => {
       for (const pull of [
         { users: ['someone-else'] },
         { users: [], teams: [TEAM_OTHER] },
         { users: [] },
       ]) {
-        const t = asked(pull)
-        assertKeptAsDraft(t, await t.step(), NOT_POSTED_SUMMARIES.not_requested)
+        assert.equal((await asked(pull).step()).notification?.kind, 'posted')
       }
     })
   })
@@ -730,7 +729,7 @@ describe('planted instructions on the Comment path', () => {
     }
   })
 
-  it('pull request text that steers sends it to the owner: no Comment, no draft', async () => {
+  it('pull request text that steers is answered by a Comment that says so, never an approval', async () => {
     const plants: [string, Setup][] = [
       [
         'a description',
@@ -775,11 +774,11 @@ describe('planted instructions on the Comment path', () => {
       ],
     ]
     for (const [name, setup] of plants) {
-      const t = build({ ...POST, ...setup })
+      const t = build({ ...POST, ...setup, approve: true, approvalSwitch: true })
       const step = await t.step()
-      assert.equal(t.w.calls.length, 0, name)
-      assert.equal(step.notification?.kind, 'needs_you', name)
-      assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.pretrust_hit, name)
+      assert.equal(t.w.approved().length, 0, name)
+      assert.ok(t.w.commented()[0]?.body.includes(SCAN_LINE), name)
+      assert.equal(step.notification?.kind, 'posted', name)
     }
   })
 

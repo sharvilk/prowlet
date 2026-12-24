@@ -9,6 +9,8 @@
 // cleaning it had before, so nothing raw can reach the database. A record is a note about the review: building or
 // saving one never changes what the review decided or did.
 
+import { readScan } from './stopCard.js'
+import { PRETRUST_CODES } from './pretrust.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
@@ -23,6 +25,7 @@ import type {
   NewOutcome,
   NewReviewRecord,
   PostedKind,
+  StoredReviewRecord,
 } from './watch-ports.js'
 import type { ReviewJob } from './watch-types.js'
 
@@ -126,6 +129,7 @@ function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
       signals: scan.signals.map((s) => ({
         source: s.source,
         code: s.code,
+        ...(s.commit === undefined ? {} : { commit: s.commit }),
         ...(s.path === undefined ? {} : { path: cleanForRecord(s.path) }),
         ...(s.line === undefined ? {} : { line: s.line }),
         ...(s.cp === undefined ? {} : { cp: s.cp }),
@@ -223,6 +227,8 @@ export type BuildRecordInput = {
     outcome?: NewOutcome
     draftText?: string
     scan?: ScanStops
+    /** The pre-trust scan matched this commit's text. */
+    scanHeld?: true
     notification?: Pick<NewNotification, 'kind'>
     /** The review written was a request for changes. */
     requested?: true
@@ -247,7 +253,13 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel, input.foldDuplicates, step.scan, handedToOwner(step)),
+    // a review whose text matched the safety scan is no evidence either: the text may have steered what it says
+    coverage: coverageOf(
+      panel,
+      input.foldDuplicates,
+      step.scan,
+      handedToOwner(step) || step.scanHeld === true,
+    ),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),
     reviewId: step.outcome?.reviewId ?? null,
@@ -262,4 +274,24 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     cacheWriteTokens: totals.cacheWriteTokens,
     createdAt: input.now,
   }
+}
+
+/**
+ * Where the scan hit in a stored review of this commit, or null when no record of the commit says it matched. A record
+ * that only says the text was not read whole (a `limit` code, or a code not known) is not a match.
+ */
+export function scanHeldAt(records: readonly StoredReviewRecord[], head: string): ScanStops | null {
+  for (const record of records) {
+    if (record.headSha.toLowerCase() !== head.toLowerCase()) continue
+    const scan = readScan(record.coverage.scan)
+    if (scan === null) continue
+    const signals = scan.signals.filter((s) => {
+      const kind = PRETRUST_CODES[s.code]?.kind
+      return kind !== undefined && kind !== 'limit'
+    })
+    if (signals.length > 0) {
+      return { total: scan.total - (scan.signals.length - signals.length), signals }
+    }
+  }
+  return null
 }

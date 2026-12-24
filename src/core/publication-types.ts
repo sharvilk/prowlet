@@ -224,7 +224,12 @@ export type NeedsYouReason =
   | 'note_set_aside'
 
 export type DraftReason =
-  'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits' | 'hidden_in_code'
+  | 'gate_revise'
+  | 'dropped_findings'
+  | 'lowered_findings'
+  | 'nits'
+  | 'hidden_in_code'
+  | 'scan_signal'
 
 /**
  * `findings`: a finding above a nit stands or a question is open, so the Comment carries it.

@@ -68,7 +68,7 @@ import { earlierFindingsOf, joinLinkedEarlier, splitDismissedEarlier } from './e
 import type { DismissedFacts } from './earlierFindings.js'
 import type { FixedCounts } from './panelResult.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
-import { buildReviewRecord } from './keptReview.js'
+import { buildReviewRecord, scanHeldAt } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
@@ -981,6 +981,8 @@ export async function claimAndReview(
     title: job.title,
   }
   const ticket = scheduling.recordStart()
+  // a review that started and goes back to the queue is finished although its request is used up, on this head or next
+  const keep = (): void => settle(() => void (dry || store.markBegan(job.jobId)))
   const owned = await notesForReview(context.ports.app.profile, target.repo)
   const notes = owned.ok ? owned.notes.map((note) => shownNote(note, 'repository', owned.repo)) : []
   log({
@@ -1117,6 +1119,7 @@ export async function claimAndReview(
   if (record.ok) {
     if (stop.aborted) {
       // A stop that arrived while the review ran: nothing is written to GitHub after it.
+      keep()
       settle(() => store.abandonClaim(job.jobId, now, ticket.day))
       log({
         kind: 'review_requeued',
@@ -1140,6 +1143,7 @@ export async function claimAndReview(
       job,
       panel: record.panel,
       diff: record.diff,
+      earlierScan: () => scanHeldAt(store.listReviewRecords(target.repo, job.number), job.headSha),
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
       foldDuplicates: config.publishing.foldDuplicates,
@@ -1239,6 +1243,7 @@ export async function claimAndReview(
     })
     if (step.stopped === true) {
       // A stop that arrived during the publish step's reads, before its first write: nothing was sent, so the job is queued again.
+      keep()
       settle(() => store.abandonClaim(job.jobId, clock.now(), ticket.day))
       log({
         kind: 'review_requeued',
@@ -1249,14 +1254,18 @@ export async function claimAndReview(
       return { code: STOPPED, ran: true }
     }
     if (step.moved === true) {
+      const asked = job.asked > 0
+      keep()
       settle(() => {
+        // a review that was asked for again costs no part of the day's cap a second time
+        if (!asked) return store.requeue(job.jobId, clock.now())
         store.abandonClaim(job.jobId, clock.now(), ticket.day)
         store.sendBack(job.jobId, clock.now())
       })
       log({
         kind: 'review_requeued',
         ...target,
-        detail: 'the pull request moved during the review you asked for again: back in the queue',
+        detail: `the pull request moved during the review${asked ? ' you asked for again' : ''}: back in the queue`,
       })
       say(`${prefix}; review: ${label} moved during the review and is back in the queue`)
       return { code: EXIT_OK, ran: false, moved: true }
@@ -1296,13 +1305,14 @@ export async function claimAndReview(
   }
 
   const { failure } = record
+  keep()
   // An owner's stop that arrived with the answer wins: the job goes back as for any stop and the run exits as stopped.
   if (failure.kind === 'head-moved' && moved.to !== null && !stop.aborted) {
-    // The pull request has a newer head: this review ends as superseded (nothing was posted, what it spent is
-    // recorded above) and the pull request is read again by the next pass, which queues the new head.
+    // The pull request has a newer head: nothing was posted (what was spent is recorded above). The job goes back, the
+    // next claim retires it as superseded and the pull request is read again, which queues the new head.
     const head = moved.to
     settle(() => {
-      store.retire(job.jobId, 'superseded', null, now)
+      store.requeue(job.jobId, now)
       store.recordPending(
         [
           {
