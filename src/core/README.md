@@ -1892,10 +1892,11 @@ of those minors (findings and questions) was answered "no" to "must this be fixe
 so it can only hold an approval back, or leave a minor where the mode already lets minors be.
 
 ```
- refuter verdict ("must_fix": true | false, one sentence)        follow-up check (only for an earlier
-        │  false counts only when the pass opened the file          finding with no stored answer)
-        ▼                                                                 │
- PanelFinding.mustFix  ──►  review record (null = nobody answered)  ──►  carried finding
+ refuter verdict ("must_fix": true | false, one sentence)        follow-up check (every earlier finding
+        │  false counts when the pass opened the file,             it says is still there or unsure about)
+        │  or the change deletes it                                       │
+        ▼                                                                 ▼
+ PanelFinding.mustFix  ──►  review record (null = nobody answered)  ──►  carried finding (table below)
         │
         ▼
  panelVerdict: one answer per listed entry (any "yes" wins; "no" only if every member says no)
@@ -1903,11 +1904,30 @@ so it can only hold an approval back, or leave a minor where the mode already le
         └─► fixFirst ids  ──► "Fix before merging (N)" in the review
 ```
 
-Nobody answered, so the finding counts as fix first, when: `must_fix` is missing or not a boolean; the verdict was
-thrown away (file not opened, or no reason); a "no" came from a pass that did not open the file; the finding was beyond
-`max_verified_findings`; or the pass did not finish. A later review of an old record asks the follow-up check in the
-same words. The sentence (`must_fix_why`) is cleaned like the refuter's reason, is at most 300 characters, and an odd one
-is dropped without losing the answer. The owner's notice says how many minors got no answer.
+Nobody answered, so the finding counts as fix first, when: `must_fix` is missing or not a boolean; it is `false` beside a
+`must_fix_kind` that names a harm (data, people, exposure, purpose, breakage), which contradicts itself; the verdict was
+thrown away (file not opened, or no reason); a "no" came from a pass that neither opened the file nor was shown the whole
+of one the change deletes (a binary file's diff shows nothing, and a large review may cut it); the finding was beyond
+`max_verified_findings`; or the pass did not finish. The sentence (`must_fix_why`) is cleaned like the refuter's reason,
+is at most 300 characters, and an odd one is dropped without losing the answer. The owner's notice says how many minors
+got no answer. A finding reported again keeps a "yes" from either report.
+
+**The answer of an earlier finding.** The follow-up check is asked in the same words for every earlier finding it says is
+still there or is unsure about (`answerAfter` in `earlierFindings.ts`):
+
+| Stored \ fresh | yes | no | none |
+| --- | --- | --- | --- |
+| yes | yes | no only if something changed since it was raised, else yes | yes |
+| no | yes | no | no |
+| none | yes | no | none (holds) |
+
+"Changed" is the rule a serious `fixed` answer uses (`sinceRaised`): a file the finding or the citation names, or, for a
+finding about what the pull request says, its title or description. A change that could not be read is no change. It is
+also no change when the commit and the text are the ones the stored "yes" was last held at, so asking again never talks
+a "yes" away.
+
+Under `strict` (and a mode value PRowlet does not know) every standing finding and question is in the first list,
+whatever was answered.
 
 **The decision matrix.** Every case the policy sees for a review on a repository that opted in and posts, with all
 the approval gates holding unless the row says otherwise, and what each mode does. "approve" is `clean_pass_opted_in`;
@@ -2864,9 +2884,10 @@ The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.
 
 What does not fold: a finding the examiner did not link; a finding in no group; the verdict's counts of questions, dropped
 findings and nits, the gate, every hold and every approval check (all read the unfolded counts, so those decisions are the
-same with folding on or off, which a test proves under `approval_mode = "strict"` and `"lenient"` (the modes with no cap on minors) over many generated panels; `blocking`
-and its four parts count the entries that are posted, so five findings of one root cause weigh once against the
-5-minor cap of `balanced`, see "Approval modes"); the kept review record (`keptReview.ts`), which keeps every finding with its
+same with folding on or off, which a test proves under `approval_mode = "strict"` and `"lenient"` over many generated
+panels; `blocking`
+and its four parts count the entries that are posted, so five findings of one root cause weigh once, see "Approval
+modes"); the kept review record (`keptReview.ts`), which keeps every finding with its
 `group` and its `sameAs`, so it shows why a finding was not posted. Because a count and a list length can then differ,
 nothing compares a verdict count with a posted list's length: the publisher counts only the lists it is given, and the
 folded lists are all empty only when the unfolded ones are. The footer counts no findings.
@@ -4444,7 +4465,7 @@ dismissals, and `labelsOf` gives every stored finding the findings view's number
 each view entry stands for (`HoldingFinding.storedIds`). A finding the view does not list (a nit, a refuted finding that
 holds nothing under the repository's settings) is named `U1`, `U2`, ... in the record's order; no command accepts a `U`
 name (`isFindingId` is false), so it never borrows a number. A dismissed finding or one a note set aside stays listed, so it
-keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
+keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss; `findingsViewOf` gives the sentence without its Markdown escapes. `HoldingFinding.canFollow` marks one that holds nothing under the repository's approval mode (under `balanced` a plain minor answered "no", under `lenient` any plain minor, under `strict` none): `prowlet findings` counts the others as holding and says how many can follow. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
 source stores `title` (with GitHub's escaping, as stored), `file` and `numbered`: numbers change when a newer review
 arrives or a finding is dismissed, so an answer read later still says which finding it meant. `prowlet ask` shows the title
 as text (the escaping undone, still cleaned) and, in `--json`, marks a source saved before this existed as

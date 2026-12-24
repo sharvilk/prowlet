@@ -23,7 +23,7 @@
 // refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
 // of its first link and the two sets stay separate entries. The verdict's counts of questions, dropped findings and
 // nits are made from every finding before this runs; `blocking` and its parts are counted from what is left, so one
-// problem weighs once against an approval mode's cap on minors.
+// problem weighs once in an approval mode.
 
 import { SEVERITIES } from './findings.js'
 import type { Severity } from './findings.js'

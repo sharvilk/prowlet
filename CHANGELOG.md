@@ -12,10 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- A review with something that holds its approval starts with **Fix before merging (N)**, each finding with the reason
-  it cannot wait, then says how many can follow later; an inline comment of the first kind says so in its heading.
-  `prowlet findings`, the window and the terminal screen mark the same findings. `[publishing] fix_first = false` turns
-  the list off.
+- A review with something that holds its approval starts with **Fix before merging (N)**, with the reason each finding
+  cannot wait where there is one, then says how many can follow later; an inline comment of the first kind says so in its
+  heading. Under `strict` every finding above a nit is in that list, and a request for changes lists what it rests on
+  first. `prowlet findings`, the window and the terminal screen mark the same findings. `[publishing] fix_first = false`
+  turns the list off.
 
 ### Changed
 
@@ -23,9 +24,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   each finding whether it must be fixed before merging; one minor that must, or that nobody answered for, holds the
   approval, and any number that can follow are listed with it. That now includes a minor of the intent lens, which held
   every approval before: a pull request that does not do quite what its text says. A major or a blocker, a finding of
-  the security lens and an open question about what the text says hold as before. An approval that was waiting for checks when you upgrade
-  is not sent, and the review stays the Comment it posted. `strict` is unchanged; `lenient`
-  carries any minor as before, now one of the intent lens too.
+  the security lens and an open question about what the text says hold as before. Under `balanced`, an approval that was
+  waiting for checks when you upgrade is not sent, and the review stays the Comment it posted; under `lenient` it is
+  sent. `strict` is unchanged; `lenient` carries any minor as before, now one of the intent lens too.
+- A later review asks that question again about every earlier finding that is still there. A new "must fix" always
+  counts, and a new "can follow" takes one back only when something the finding could rest on changed since.
+- `prowlet findings` counts only the findings that hold under the repository's approval mode, and says how many can
+  follow.
 
 ## [0.1.0-beta.21] - 2026-12-24
 

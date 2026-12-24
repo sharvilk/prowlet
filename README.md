@@ -389,7 +389,7 @@ one stood aside. `run --once` and dry runs do not stand aside.
 
 Before it is posted, findings the cross-examination called the same problem become one entry, under the highest
 severity, with one sentence naming the other places it shows (`[publishing] fold_duplicates`). A different problem on
-nearby lines keeps its own entry. Folding changes the entries a review lists and, under `balanced`, how many minors count against its cap of 5; every other part of the decision is worked out from every finding. Whether a review requests changes is decided from the findings the verifier confirmed (see [Requesting changes](#requesting-changes)).
+nearby lines keeps its own entry. Folding changes the entries a review lists; an entry must be fixed before merging when any finding it stands for must, and every other part of the decision is worked out from every finding. Whether a review requests changes is decided from the findings the verifier confirmed (see [Requesting changes](#requesting-changes)).
 
 ## What a notification says
 
@@ -429,7 +429,7 @@ says "Needs you".
   own: it clears when the file is changed and a review sees it fixed, or when you dismiss it. Deleting the file does
   not clear it, so if the claim was that the file is removed, dismiss it once it is. When there is no such file the
   checker cannot open it, so it cannot be ruled out.
-- Each issue once. When the cross-examiner says findings share one root cause (the same mechanism and the same fix), in one file or in several, the review lists them as one entry (the highest-ranked of them, with its own wording, and the highest severity of the set in a blocking or question entry), and if the others point at other places its text ends with one sentence such as "The same problem also shows at `src/a.ts:40`, `src/b.ts:77` and `src/c.ts:90`." (three places are named; more are counted and, when they are in three or fewer files, those files are named, as in "... and 2 more places in `src/a.ts`."). Findings are folded only when the cross-examiner linked them; distinct issues on overlapping lines or in one file are posted separately, and with no cross-examination (a review of nits only) nothing folds. A refuted finding folded into an entry is not named. Folding changes the entries posted and, under `approval_mode = "balanced"`, the number of minors counted against its cap of 5; the gate, every hold and every other approval check are worked out from every finding, folded or not, and PRowlet's own record of the review keeps each finding. `[publishing] fold_duplicates = false` posts every finding separately.
+- Each issue once. When the cross-examiner says findings share one root cause (the same mechanism and the same fix), in one file or in several, the review lists them as one entry (the highest-ranked of them, with its own wording, and the highest severity of the set in a blocking or question entry), and if the others point at other places its text ends with one sentence such as "The same problem also shows at `src/a.ts:40`, `src/b.ts:77` and `src/c.ts:90`." (three places are named; more are counted and, when they are in three or fewer files, those files are named, as in "... and 2 more places in `src/a.ts`."). Findings are folded only when the cross-examiner linked them; distinct issues on overlapping lines or in one file are posted separately, and with no cross-examination (a review of nits only) nothing folds. A refuted finding folded into an entry is not named. Folding changes the entries posted; the gate, every hold and every other approval check are worked out from every finding, folded or not, and PRowlet's own record of the review keeps each finding. `[publishing] fold_duplicates = false` posts every finding separately.
 - A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran and why, and which files were reviewed from the diff only. For example:
 
   ```
@@ -492,10 +492,16 @@ not asked, did not open the file, or its pass did not finish). Majors, blockers 
 below hold whatever the answer.
 
 A review with something that holds starts with **Fix before merging (N)**: each of those findings' place, severity,
-title and, where the answer gave one, the sentence why (at most 20 lines, then "and N more"). Then **Can follow later**
-for the rest, and an inline comment of the first kind says "fix before merging" in its heading. An approval with
-comments has no such list. `[publishing] fix_first = false` leaves it all out. `prowlet findings`, the window and the
-terminal screen mark the same findings.
+title and, where there is one, the sentence why (at most 20 lines, then "and N more"). Then **Can follow later** for the
+rest, and an inline comment of the first kind says "fix before merging" in its heading. Under `strict` every finding
+above a nit is in the first list and nothing is said to follow. A request for changes lists what it rests on first
+(**What needs a fix**), then **Also fix before merging** with the others. An approval with comments has no such list.
+`[publishing] fix_first = false` leaves it all out. `prowlet findings`, the window and the terminal screen mark the same
+findings, and `prowlet findings` counts only those that hold under the repository's mode and says how many can follow.
+
+When a later review finds an earlier finding still there, it asks the question again. A new "yes" always counts. A new
+"no" takes an earlier "yes" back only when something the finding could rest on changed since it was raised, so asking
+again at the same commit changes nothing.
 
 | What the review has left | `strict` | `balanced` (default) | `lenient` |
 | --- | --- | --- | --- |
@@ -726,7 +732,7 @@ many "fixed" answers there were, how many stood, and why the others were thrown 
  the review's own findings + the ones that stayed ─► the gate and the approval mode decide as for any review
 ```
 
-A finding that stays is counted like any other finding (a security finding, an intent-lens finding or an unmet-claim major or blocker keeps that weight). So an earlier finding
+A finding that stays is counted like any other finding (a security finding, or a major or blocker of the intent lens or tagged as an unmet claim, keeps that weight; a minor of the intent lens is a minor like any other). So an earlier finding
 is cleared only by a cited fix and otherwise carried: it is listed again. Two different problems under one title in one
 file are two earlier findings, each with its own cited fix. A nit from a record written before PRowlet kept whether a nit
 was lowered counts as lowered where `lowered_holds_approval` is true. The Comment or approval says so under
@@ -1023,7 +1029,7 @@ refused.
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |
 | `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `tiebreak_minutes` (10), `ask_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
-| `[publishing]` | `fold_duplicates` (`true`) | post findings the cross-examiner linked as one root cause (in one file or several) as one entry; `false` posts every finding separately. It changes what the review lists and, under `approval_mode = "balanced"`, how many minors count against its cap of 5; every other part of the decision is worked out from every finding |
+| `[publishing]` | `fold_duplicates` (`true`) | post findings the cross-examiner linked as one root cause (in one file or several) as one entry; `false` posts every finding separately. It changes what the review lists; every other part of the decision is worked out from every finding |
 | `[publishing]` | `fix_first` (`true`) | a review that has something to fix before merging starts with that list, then says how many findings can follow; `false` leaves the list and the inline mark out. No verdict changes either way |
 | `[publishing]` | `fold_nits` (`true`) | every nit of a posted Comment or approval goes in one closed `<details>` section at the end of the body, one line each, and none is an inline comment; `false` posts them inline where they anchor and in an open list, as before. A private draft always shows its nits inline and in full, and so does a draft you post from the window (it is posted as it was written, not rebuilt) |
 | `[publishing]` | `nit_detail` (`"title"`) | what a posted nit shows after its place and title: nothing (`"title"`, the default since this release; it used to be `"short"`), its first sentence (`"short"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
