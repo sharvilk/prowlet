@@ -16,8 +16,11 @@ export const RIG_INPUT = {
 }
 
 /** The applet's source without its `run`; each name in `replaced` is renamed so that `script` can define its own. */
-export function appletHandlers(replaced: readonly string[] = []): string {
-  let source = appletSource(RIG_INPUT)
+export function appletHandlers(
+  replaced: readonly string[] = [],
+  input: Parameters<typeof appletSource>[0] = RIG_INPUT,
+): string {
+  let source = appletSource(input)
     .replace('on run\n', 'on startApplet()\n')
     .replace('end run\n', 'end startApplet\n')
   for (const name of replaced) {

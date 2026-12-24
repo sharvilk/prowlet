@@ -2,7 +2,7 @@
 // real state database, that the question itself never looks like a change.
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -145,6 +145,52 @@ end run
         'woke meanwhile=true',
         'the change is still seen=1',
       ])
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('sees a change that lands while its question runs, and asks for the states it knows', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-watch-during-'))
+    try {
+      // a stand-in for `prowlet` that writes to the database before it answers
+      const stand = join(folder, 'stand.mjs')
+      writeFileSync(
+        stand,
+        `import { writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(join(folder, 'asked'))}, process.argv.slice(2).join(' '))
+writeFileSync(${JSON.stringify(join(folder, STATE_DB_NAME))}, 'written while the question ran')
+process.stdout.write('{"version":2,"refreshAt":null}')
+`,
+      )
+      const source = appletHandlers([], {
+        nodePath: process.execPath,
+        cliPath: stand,
+        stateFolder: folder,
+      })
+        .replace('on render(theModel)', 'on drawModel(theModel)')
+        .replace('end render\n', 'end drawModel\n')
+      const printed = await osascript(`${source}
+on render(theModel)
+end render
+
+on run
+\tset pollTask to missing value
+\tset pollAgain to false
+\tset refreshAt to missing value
+\tset refreshAsked to 0
+\tset timerArmed to true
+\tmy startPoll()
+\trepeat 100 times
+\t\tif pollTask is missing value then exit repeat
+\t\tcurrent application's NSRunLoop's currentRunLoop()'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:0.1)
+\t\tmy checkPoll()
+\tend repeat
+\treturn (my dueToAsk(my stateMark(stateFolder), askedMark, changeGapSeconds, 0, missing value, 0)) as text
+end run
+`)
+      assert.equal(printed, 'true')
+      assert.equal(readFileSync(join(folder, 'asked'), 'utf8'), 'menubar model --json --states 2')
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
