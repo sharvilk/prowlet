@@ -10,6 +10,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A review was thrown away with "a review pass opened a path outside its checkout" although nothing outside was opened: a
+  search for many files at once, written as one pattern of more than 512 characters, was not looked at and counted as a
+  way out. Patterns are now checked up to 8,192 characters, and one that starts with the checkout's path and then lists
+  more than 64 names no longer counts as a way out either. A pattern that still cannot be checked ends the review as
+  before: a longer one, or one with a way up or out that is over 512 characters or has more than 64 alternatives.
+- The same check now sees two more ways out: braces written so that they hide a folder outside, and a `..` with a space
+  behind it.
+
 ## [0.1.0-beta.20] - 2026-12-24
 
 ### Changed
