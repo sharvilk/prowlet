@@ -22,7 +22,7 @@ import type {
 import { SEVERITIES } from '../core/findings.js'
 import { droppedSentence } from '../core/history.js'
 import type { ReviewVerdict } from '../core/publication-types.js'
-import { MODEL_NAME_MAX } from '../core/usage.js'
+import { MODEL_NAME_MAX, byPassName } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
   NewNotification,
@@ -3562,12 +3562,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return transaction(() => {
         const last = get('SELECT MAX(attempt) AS n FROM pass_usage WHERE job_id = ?', attempt.jobId)
         const next = Number(last?.['n'] ?? 0) + 1
-        for (const { pass, usage } of passes) {
+        for (const { pass, usage } of byPassName(passes)) {
           run(
             `INSERT INTO pass_usage (job_id, attempt, pass, at, outcome, repo, number, input_tokens, output_tokens,
                cache_read_tokens, cache_write_tokens, cost_usd, turns, duration_ms, api_duration_ms, models)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (job_id, attempt, pass) DO NOTHING`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             attempt.jobId,
             next,
             pass,

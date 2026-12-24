@@ -2381,6 +2381,29 @@ describe('the outcome columns', () => {
     store.close()
   })
 
+  it('adds up the two runs of a pass that ran twice in one attempt', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = claim(store, 1, 200)
+    store.recordUsage(
+      { jobId: id, repo: 'acme/api', number: 1, outcome: 'done' },
+      [
+        { pass: 'verifier', usage: usageOf(100, 1.5) },
+        { pass: 'verifier', usage: usageOf(50, 0.5) },
+      ],
+      1000,
+    )
+    const rows = store.listUsage(null)
+    assert.deepEqual(
+      rows.map((r) => [r.pass, r.outputTokens, r.costUsd]),
+      [['verifier', 150, 2]],
+    )
+    const [model] = usageOf(100, 1.5).models
+    assert.equal(rows[0]?.models.length, 1)
+    assert.equal(rows[0]?.models[0]?.model, model?.model)
+    assert.equal(rows[0]?.models[0]?.costUsd, 2)
+    store.close()
+  })
+
   it('stores the usage of an attempt that failed, numbers attempts of one job 1, 2, 3 and keeps each pass', async () => {
     const store = await openWatchStore(':memory:')
     const id = claim(store, 1, 200)

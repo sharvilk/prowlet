@@ -64,7 +64,7 @@ const earlier: EarlierFinding = {
 }
 
 describe('a pass that judges a large review is given only the files it is asked about', () => {
-  it('both tries of the follow-up check, the cross-examination, the refuter and the tie-break', async () => {
+  it('both tries of the follow-up check and of the refuter, the cross-examination and the tie-break', async () => {
     const names = TWO.map(([path]) => path)
     const rig = bigPanel(names, (pass, prompt) => {
       if (pass === 'diagnosis') return { text: plan }
@@ -78,6 +78,15 @@ describe('a pass that judges a large review is given only the files it is asked 
           reads: [],
         }
       }
+      if (pass === 'verifier') {
+        const verdicts = [{ id: 'F1' }, { id: 'F2' }].map((one) => ({
+          ...one,
+          verdict: 'refuted',
+          rests_on: 'code',
+          reason: 'api/a.ts:3 sends the new name',
+        }))
+        return { text: JSON.stringify({ verdicts }), reads: [] }
+      }
       return {}
     })
     const result = await runPanel(rig.deps, request(diffOfFiles(TWO), names), {
@@ -89,7 +98,7 @@ describe('a pass that judges a large review is given only the files it is asked 
     const starts = (start: string): Call[] => after.filter((c) => c.prompt.startsWith(start))
     assert.equal(starts('Below are numbered findings that an earlier review').length, 2)
     assert.equal(starts('Below are findings reported').length, 1)
-    assert.equal(after.filter((c) => passOf(c.prompt) === 'verifier').length, 1)
+    assert.equal(after.filter((c) => passOf(c.prompt) === 'verifier').length, 2)
     assert.equal(starts('Below are units of findings').length, 1)
     for (const call of after) {
       assert.ok(inApi(call.prompt), call.prompt.slice(0, 80))

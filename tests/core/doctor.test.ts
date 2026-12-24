@@ -1914,16 +1914,16 @@ describe('doctor: the service agrees with the service commands', () => {
     const l = (await live.checks()).by('service.heartbeat')
     assert.equal(l.status, 'ok')
     assert.equal(l.message, 'The service is busy with a review.')
-    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 4 * 3_600_000 })
+    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 5 * 3_600_000 })
     const d = (await dead.checks()).by('service.heartbeat')
     assert.equal(d.status, 'fail')
   })
 
   it('a review that is old by the built-in timeouts is life when [timeouts] allow it that long', async () => {
     const raised = `${GOOD_CONFIG}\n[timeouts]\nlens_minutes = 60\n`
-    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 250 * 60_000, config: raised })
+    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 290 * 60_000, config: raised })
     assert.equal((await live.checks()).by('service.heartbeat').status, 'ok')
-    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 250 * 60_000 })
+    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 290 * 60_000 })
     assert.equal((await dead.checks()).by('service.heartbeat').status, 'fail')
   })
 

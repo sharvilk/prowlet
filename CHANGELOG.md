@@ -36,6 +36,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The pass that tries to disprove findings is now told that it must open a finding's file for a refutation or a lower
+  severity to count, and when it did not, it is asked once more about just those findings. Before, such answers were
+  thrown away and the finding stayed. This costs one more short pass only when it happens.
 - The help no longer lists `replies`, `stats`, `eval` and `self-review`, which did nothing yet. Typing one is now an
   unknown command (exit 2).
 - A review PRowlet has started is finished and posted, unless PRowlet itself was cut off. A teammate reviewing first, or

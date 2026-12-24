@@ -960,9 +960,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (227 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (267 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up 5, the cross-examination 10, the verifier 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination, verifier and tie-break, 10 each), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up 5, the follow-up check and the verifier with a second try each (10 each, 40), the cross-examination 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination and tie-break, 10 each, and its verifier twice), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1754,7 +1754,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    confirmed keeps; confirmed_with_corrections keeps with the refuter's severity; refuted /
    │                    unsure / missing leaves `blocking` only if it read the file and gave a reason (see "The
    │                    verifier rule"); a correction from above a nit to a nit lists the finding with the nits,
-   │                    marked lowered, and unless `lowered_holds_approval = false` it holds an approval like a refuted one; it is never told who found
+   │                    marked lowered; answers lost only because the file was not opened are asked once more; and unless `lowered_holds_approval = false` it holds an approval like a refuted one; it is never told who found
    │                    what, and is shown each finding's lens severity, not the examiner's
    ▼
  code: group findings of different lenses on overlapping lines, coverage of every pass's Reads (the top-up's
@@ -1845,6 +1845,8 @@ pass made a successful Read of the file the finding names (a usable window, insi
 error; Reads of the lens passes do not count, nor does a Read of another file), and its verdict has a non-empty reason.
 A missing verdict has no reason. Otherwise the finding stays blocking with verdict `unverified` and a recorded
 `verifierReason` (`not read by the verifier` or `no reason given`), the gate is REVISE, and `verifierUnread` counts it.
+An answer lost only because the file was not opened gets one more pass first (see "The refuter's second try" in
+`core/README.md`), so the count is what is still unread after it.
 A confirmed verdict needs neither, but a correction that comes with it (`confirmed_with_corrections` and a severity) applies only when the refuter read the file and gave a reason; otherwise the finding stays blocking at its own severity. A correction from above a nit to a nit lists the finding with the nits, marked `lowered`: it is not blocking, but like a refuted finding it keeps the pull request from being approved. A correction that stays above a nit raises or lowers the severity and the finding stays blocking. Every finding names a file in the diff (the validator rejects one that does not; a
 missing line only makes it a general comment); no finding has a null path. A finding on a deleted file, or on a renamed
 file's old path, names a file the checkout does not hold, so the verifier cannot read it and the finding stays blocking
@@ -1874,6 +1876,8 @@ The top-up is not reserved ahead of the lenses, because it runs only when they l
 share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on
 shrinks by it and it appears in the review's cost and its pass count.
+A second try (the follow-up check's, the refuter's) has no share reserved: it takes its pass's share of what is left when it
+starts, is skipped when the total is spent, and what it costs is no longer there for the reading pass or the second reading.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
 

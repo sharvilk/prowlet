@@ -205,6 +205,47 @@ export function addKnown(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : a + b
 }
 
+function combineRuns(a: RunUsage, b: RunUsage): RunUsage {
+  const models = new Map(a.models.map((m) => [m.model, m]))
+  for (const m of b.models) {
+    const same = models.get(m.model)
+    models.set(
+      m.model,
+      same === undefined
+        ? m
+        : {
+            model: m.model,
+            inputTokens: addKnown(same.inputTokens, m.inputTokens),
+            outputTokens: addKnown(same.outputTokens, m.outputTokens),
+            cacheReadTokens: addKnown(same.cacheReadTokens, m.cacheReadTokens),
+            cacheWriteTokens: addKnown(same.cacheWriteTokens, m.cacheWriteTokens),
+            costUsd: addKnown(same.costUsd, m.costUsd),
+          },
+    )
+  }
+  return {
+    inputTokens: addKnown(a.inputTokens, b.inputTokens),
+    outputTokens: addKnown(a.outputTokens, b.outputTokens),
+    cacheReadTokens: addKnown(a.cacheReadTokens, b.cacheReadTokens),
+    cacheWriteTokens: addKnown(a.cacheWriteTokens, b.cacheWriteTokens),
+    costUsd: addKnown(a.costUsd, b.costUsd),
+    turns: addKnown(a.turns, b.turns),
+    durationMs: addKnown(a.durationMs, b.durationMs),
+    apiDurationMs: addKnown(a.apiDurationMs, b.apiDurationMs),
+    models: [...models.values()],
+  }
+}
+
+/** One entry for each pass name, in the order first run: a pass that ran twice has its two runs added up. */
+export function byPassName(passes: readonly PassUsage[]): PassUsage[] {
+  const named = new Map<PassName, RunUsage>()
+  for (const { pass, usage } of passes) {
+    const earlier = named.get(pass)
+    named.set(pass, earlier === undefined ? usage : combineRuns(earlier, usage))
+  }
+  return [...named].map(([pass, usage]) => ({ pass, usage }))
+}
+
 /** Adds runs up; a figure no run reported stays null. */
 export function sumUsage(runs: readonly RunUsage[]): UsageTotals {
   const models: string[] = []
