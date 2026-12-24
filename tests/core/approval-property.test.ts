@@ -53,6 +53,7 @@ const LIMIT_CLAUSES = [
   'a check result was not one PRowlet recognises',
   'the base branch has merge rules PRowlet cannot check',
   'whether the required workflow guard.yml passed could not be read',
+  'the required workflow guard.yml was skipped, which PRowlet does not count as passed',
   'whether the branch is behind its base could not be read',
   'whether the base requires an up-to-date branch could not be read',
 ]
@@ -78,6 +79,7 @@ const LIMIT_TEXTS = [
   'Not approvable: a check result was not one PRowlet recognises.',
   'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.',
   'Not approvable: whether the required workflow guard.yml passed could not be read.',
+  'Not approvable: the required workflow guard.yml was skipped, which PRowlet does not count as passed.',
   'Whether the branch is behind its base could not be read.',
   'Whether the base requires an up-to-date branch could not be read.',
 ]
@@ -118,6 +120,7 @@ const STATES: (PrState | 'throws' | undefined)[] = [
   clearState(HEAD, { mergeGates: true, checks: 'passing' }),
   clearState(HEAD, { requiredWorkflow: { why: 'not_passed', name: 'guard.yml' } }),
   clearState(HEAD, { requiredWorkflow: { why: 'unreadable', name: 'guard.yml' } }),
+  clearState(HEAD, { requiredWorkflow: { why: 'skipped', name: 'guard.yml' } }),
   clearState(HEAD, { baseRef: 'release' }),
   clearState(HEAD, { draft: true }),
   clearState(OTHER_HEAD),

@@ -313,16 +313,23 @@ describe('doctor: a repository whose rules require workflows', () => {
     })
   })
 
-  it('warns when the rule cannot be judged, or another merge rule stands beside it', async () => {
+  it('says it never approves where a merge rule cannot be checked, with or without workflows', async () => {
     for (const rules of [
       [{ type: 'workflows', parameters: {} }],
       [workflowsRule(GUARD), { type: 'code_scanning' }],
+      [{ type: 'code_scanning' }],
+      [{ type: 'required_deployments' }],
     ]) {
-      const r = await found(rules)
+      const out = await checks(ONE, github('acme/api', ok(rules), notProtected))
+      assert.equal(
+        out.find((c) => c.id === 'approval.workflows.acme/api'),
+        undefined,
+      )
+      const r = out.find((c) => c.id === 'approval.merge_rules.acme/api')
       assert.equal(r?.status, 'warn')
       assert.equal(
         r?.message,
-        'acme/api: its default branch has merge rules PRowlet cannot check, so it does not approve there.',
+        'acme/api: its default branch has merge rules PRowlet cannot check (code_scanning, required_deployments or a workflows rule it cannot read), so it never approves there.',
       )
     }
   })

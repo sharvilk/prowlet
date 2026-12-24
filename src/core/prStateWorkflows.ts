@@ -4,7 +4,7 @@
 // file the repository holds itself is under `.../actions/workflows/{id}`, so a file with the same path
 // on the author's branch never stands in for the required one. GitHub writes that address, not the author.
 
-import { obj } from './github-parse.js'
+import { arr, bad, obj } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { RUNNING_WORDS } from './prStateChecks.js'
 import type { JsonObject } from './jsonShape.js'
@@ -14,7 +14,6 @@ export type RequiredWorkflow = { path: string; repositoryId: number }
 
 /** The events GitHub documents for a required workflow on a pull request (`merge_group` runs on another commit). */
 const PULL_EVENTS: readonly string[] = ['pull_request', 'pull_request_target']
-// GitHub documents skipped and neutral as passing for required status checks, not for this rule, so they are not.
 const NOT_PASSED: readonly string[] = [
   'failure',
   'cancelled',
@@ -22,8 +21,6 @@ const NOT_PASSED: readonly string[] = [
   'action_required',
   'startup_failure',
   'stale',
-  'skipped',
-  'neutral',
 ]
 
 /**
@@ -71,21 +68,23 @@ function parseRun(value: unknown): WorkflowRun | null {
   return { id, workflowId, path: bare(path), url, event, headSha, status, conclusion }
 }
 
-/**
- * The runs of one answer; null unless it is the whole list (its `total_count` matches what came back)
- * and every entry can be read, since one that cannot might be the newest.
- */
-export function parseWorkflowRuns(json: unknown): WorkflowRun[] | null {
+/** One page of the runs; null stands for an entry that cannot be read. A page with no count is `bad_response`. */
+export function parseWorkflowRunsPage(json: unknown): {
+  items: (WorkflowRun | null)[]
+  total: number
+} {
   const body = obj(json, 'workflow runs')
-  const list = body['workflow_runs']
-  if (!Array.isArray(list) || wholeNumber(body['total_count']) !== list.length) return null
-  const runs = (list as unknown[]).map(parseRun)
-  return runs.includes(null) ? null : (runs as WorkflowRun[])
+  const total = wholeNumber(body['total_count'])
+  if (total === null) bad('workflow_runs.total_count')
+  return { items: arr(body['workflow_runs'], 'workflow_runs').map(parseRun), total }
 }
+
+/** The runs on the head when every one was read; else why they were not. */
+export type WorkflowRuns = readonly WorkflowRun[] | 'unreadable' | 'too_many'
 
 /** Why a required workflow holds an approval, and the file's name when it is made of plain characters. */
 export type WorkflowHold = {
-  why: 'not_passed' | 'not_reported' | 'unreadable'
+  why: 'not_passed' | 'not_reported' | 'unreadable' | 'too_many' | 'skipped' | 'neutral'
   name: string | null
 }
 
@@ -123,28 +122,34 @@ function standingOf(
   if (status !== 'completed') {
     return typeof status === 'string' && RUNNING_WORDS.includes(status) ? 'running' : 'unreadable'
   }
+  // GitHub documents both as passing for required status checks, not for this rule, so neither counts
   if (conclusion === 'success') return 'passed'
+  if (conclusion === 'skipped' || conclusion === 'neutral') return conclusion
   return typeof conclusion === 'string' && NOT_PASSED.includes(conclusion)
     ? 'not_passed'
     : 'unreadable'
 }
 
 /** The holds in the order one is named: what the author can fix comes first. */
-const HOLDS: readonly WorkflowHold['why'][] = ['not_passed', 'not_reported', 'unreadable']
+const HOLDS: readonly WorkflowHold['why'][] = [
+  'not_passed',
+  'not_reported',
+  'unreadable',
+  'too_many',
+  'skipped',
+  'neutral',
+]
 
-/**
- * Where the required files stand together on the head: all must have passed. `runs` is null when they
- * could not be read.
- */
+/** Where the required files stand together on the head: all must have passed. */
 export function evaluateWorkflows(
   required: readonly RequiredWorkflow[],
-  runs: readonly WorkflowRun[] | null,
+  runs: WorkflowRuns,
   repo: string,
   head: string,
 ): WorkflowsState {
   const stands = required.map((workflow) => ({
     name: workflowFileName(workflow.path),
-    standing: runs === null ? 'unreadable' : standingOf(workflow.path, runs, repo, head),
+    standing: typeof runs === 'string' ? runs : standingOf(workflow.path, runs, repo, head),
   }))
   const running = stands.some((s) => s.standing === 'running')
   for (const why of HOLDS) {

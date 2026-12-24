@@ -4,10 +4,18 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { onlyChecksRunning, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
+import {
+  notApprovedSentence,
+  onlyChecksRunning,
+  publicNotApprovedSentence,
+  publicStateLines,
+} from '../../src/core/approvalGates.js'
+import { GithubError } from '../../src/core/github-errors.js'
 import { stateBlocks, stateNotes } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
-import { readPrState } from '../../src/core/prStateReader.js'
+import { MAX_LIST_PAGES, readPrState } from '../../src/core/prStateReader.js'
+import { evaluateWorkflows, parseWorkflowRunsPage } from '../../src/core/prStateWorkflows.js'
+import type { WorkflowRun } from '../../src/core/prStateWorkflows.js'
 import { json } from '../fake-github.js'
 import {
   GUARD,
@@ -52,6 +60,8 @@ const blocking = (state: PrState): (string | undefined)[] =>
 const NOT_PASSED = 'the required workflow guard.yml has not passed'
 const NOT_REPORTED = 'the required workflow guard.yml has not reported'
 const UNREAD = 'whether the required workflow guard.yml passed could not be read'
+const TOO_MANY =
+  'there are too many workflow runs to tell whether the required workflow guard.yml passed'
 
 describe('a required workflow and the run that counts for it', () => {
   it('passes with the newest required run at the head completed with success', async () => {
@@ -64,7 +74,7 @@ describe('a required workflow and the run that counts for it', () => {
   it('reads the runs of the head with one request, and only where the rule exists', async () => {
     const gh = scenario({ rules: rules(GUARD), workflowRuns: ok(workflowRunsBody(requiredRun())) })
     await readPrState(gh, REPO, NUMBER)
-    assert.deepEqual(gh.paths(RUNS_PATH), [`${RUNS_PATH}?head_sha=${HEAD}&per_page=100`])
+    assert.deepEqual(gh.paths(RUNS_PATH), [`${RUNS_PATH}?head_sha=${HEAD}&per_page=100&page=1`])
     const without = scenario()
     await readPrState(without, REPO, NUMBER)
     assert.deepEqual(without.paths(RUNS_PATH), [])
@@ -77,11 +87,27 @@ describe('a required workflow and the run that counts for it', () => {
     'action_required',
     'startup_failure',
     'stale',
-    'skipped',
-    'neutral',
   ]) {
     it(`a run that ended ${conclusion} blocks`, async () => {
       assert.deepEqual(blocking(await withRuns(requiredRun({ conclusion }))), [NOT_PASSED])
+    })
+  }
+
+  for (const [conclusion, said] of [
+    ['skipped', 'was skipped'],
+    ['neutral', 'ended neutral'],
+  ] as const) {
+    it(`a run that ${said} blocks, as PRowlet's own limit, and a posted Comment stays neutral`, async () => {
+      const state = await withRuns(requiredRun({ conclusion }))
+      const because = `the required workflow guard.yml ${said}, which PRowlet does not count as passed`
+      assert.deepEqual(blocking(state), [because])
+      assert.equal(stateBlocks(state)[0]?.ownLimit, true)
+      const notes = stateNotes(state, true)
+      assert.equal(notApprovedSentence('state', notes), because)
+      assert.equal(publicNotApprovedSentence('state', notes), 'approving is left to the reviewer')
+      assert.ok(
+        !publicStateLines(notes, 'approving is left to the reviewer').join().includes('guard'),
+      )
     })
   }
 
@@ -166,6 +192,58 @@ describe('a required workflow and the run that counts for it', () => {
   })
 })
 
+describe('the repository name in a run’s address', () => {
+  const required = [{ path: GUARD, repositoryId: 6001 }]
+  const held = (url: string, repo: string): unknown => {
+    const runs = parseWorkflowRunsPage(workflowRunsBody(requiredRun({ workflow_url: url }))).items
+    return evaluateWorkflows(required, runs as WorkflowRun[], repo, HEAD).hold
+  }
+  const address = (repo: string): string =>
+    `https://api.github.com/repos/${repo}/actions/required_workflows/77`
+
+  it('is compared without regard to case, whichever side has the capitals', () => {
+    assert.equal(held(address('Acme-Org/API'), 'acme-org/api'), null)
+    assert.equal(held(address('acme-org/api'), 'Acme-Org/API'), null)
+  })
+})
+
+describe('more runs than one page', () => {
+  const next = { link: '<https://api.github.com/x?page=2>; rel="next"' }
+  const filler = Array.from({ length: 100 }, (_, i) => ownRun({ id: 1000 + i }))
+
+  it('reads the following pages', async () => {
+    const gh = scenario({ rules: rules(GUARD), classic: notProtected })
+    gh.on(RUNS_PATH, (path) =>
+      path.endsWith('&page=1')
+        ? json(200, { total_count: 101, workflow_runs: filler }, next)
+        : json(200, { total_count: 101, workflow_runs: [requiredRun()] }),
+    )
+    const state = await readPrState(gh, REPO, NUMBER)
+    assert.equal(state.requiredWorkflow, null)
+    assert.equal(gh.paths(RUNS_PATH).length, 2)
+  })
+
+  it('stops at the page limit and says there are too many to read', async () => {
+    const body = { total_count: 5000, workflow_runs: [requiredRun()] }
+    const gh = scenario({
+      rules: rules(GUARD),
+      classic: notProtected,
+      workflowRuns: ok(body, next),
+    })
+    const state = await readPrState(gh, REPO, NUMBER)
+    assert.equal(gh.paths(RUNS_PATH).length, MAX_LIST_PAGES)
+    assert.deepEqual(blocking(state), [TOO_MANY])
+    assert.equal(stateBlocks(state)[0]?.ownLimit, true)
+  })
+
+  it('says the same when GitHub counts more than it lists', async () => {
+    const state = await read({
+      workflowRuns: ok({ total_count: 5000, workflow_runs: [requiredRun()] }),
+    })
+    assert.deepEqual(blocking(state), [TOO_MANY])
+  })
+})
+
 describe('several required workflows', () => {
   const SCAN = '.github/workflows/scan.yml'
   const scan = (over: Record<string, unknown> = {}) =>
@@ -204,7 +282,7 @@ describe('a required workflow that cannot be read', () => {
     ['the request fails', json(500, { message: 'boom' })],
     ['the token may not read runs', json(403, { message: 'Forbidden' })],
     ['the answer is not a list', ok({ total_count: 0 })],
-    ['there are more runs than one page', ok({ total_count: 101, workflow_runs: [requiredRun()] })],
+    ['the count does not match the list', ok({ total_count: 2, workflow_runs: [requiredRun()] })],
     ['the answer has no count', ok({ workflow_runs: [requiredRun()] })],
     ['an entry is not a run', ok(workflowRunsBody(requiredRun(), 'x'))],
     ['a run has no id', ok(workflowRunsBody(requiredRun({ id: undefined })))],
@@ -225,6 +303,14 @@ describe('a required workflow that cannot be read', () => {
       )
     })
   }
+
+  it('a rate limit is passed on, not read as a workflow that cannot be read', async () => {
+    const limited = json(403, { message: 'slow down' }, { 'x-ratelimit-remaining': '0' })
+    await assert.rejects(
+      read({ workflowRuns: limited }),
+      (error) => error instanceof GithubError && error.kind === 'rate_limited',
+    )
+  })
 
   it('an unreadable rule list leaves the checks unreadable and asks for no runs', async () => {
     const gh = scenario({ rules: json(500, { message: 'boom' }), classic: notProtected })

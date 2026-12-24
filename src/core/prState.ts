@@ -18,7 +18,7 @@ import type { PullHead, PullMergeFacts } from './prStatePull.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import type { ReviewOpinion, StandingRequest } from './prStateReviews.js'
 import { evaluateWorkflows } from './prStateWorkflows.js'
-import type { WorkflowHold, WorkflowRun, WorkflowsState } from './prStateWorkflows.js'
+import type { WorkflowHold, WorkflowRuns, WorkflowsState } from './prStateWorkflows.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
@@ -73,8 +73,8 @@ export type PrStateInputs = {
   statuses: Listing
   /** The `owner/name` the runs' addresses are matched against. */
   repo: string
-  /** The workflow runs on the head, read only where a rule requires a workflow; null when not the whole list. */
-  workflowRuns: readonly WorkflowRun[] | null
+  /** The workflow runs on the head, read only where a rule requires a workflow (else empty). */
+  workflowRuns: WorkflowRuns
   /** The pull request's reviews; null when they could not be read. */
   reviews: readonly ReviewOpinion[] | null
 }
@@ -339,10 +339,14 @@ function workflowNote({ why, name }: WorkflowHold): StateNote {
   if (why === 'not_reported') {
     return note(`Not approvable: ${which} has not reported.`, `${which} has not reported`)
   }
-  return limitNote(
-    `Not approvable: whether ${which} passed could not be read.`,
-    `whether ${which} passed could not be read`,
-  )
+  // the rest is what PRowlet does not count or could not read, nothing the author has to fix
+  const said = {
+    skipped: `${which} was skipped, which PRowlet does not count as passed`,
+    neutral: `${which} ended neutral, which PRowlet does not count as passed`,
+    too_many: `there are too many workflow runs to tell whether ${which} passed`,
+    unreadable: `whether ${which} passed could not be read`,
+  }[why]
+  return limitNote(`Not approvable: ${said}.`, said)
 }
 
 /** The notes about a pull request's state, in the order a review lists them. */

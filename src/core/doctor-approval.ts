@@ -8,7 +8,8 @@
 //   config.toml ─► repositories with approve = true ─► default branch ─► rules + classic protection
 //                                                    └─► on | off | unreadable ─► one result each
 //
-// Where the rules require workflows, one more result says what an approval needs there.
+// Where the rules require workflows, one more result says what an approval needs there; where they
+// hold a rule PRowlet cannot judge, one says it never approves there.
 
 import { resolveConfigFile } from './doctor-config.js'
 import { getDefaultBranch, softRead } from './github-api.js'
@@ -63,23 +64,20 @@ function staleApprovalResult(
   )
 }
 
-/** What PRowlet does in a repository whose rules require workflows. */
-function workflowsResult(
-  repo: string,
-  names: readonly (string | null)[],
-  cannotJudge: boolean,
-): CheckResult {
-  const id = `approval.workflows.${repo}`
-  if (cannotJudge) {
-    return result(
-      id,
-      'warn',
-      `${repo}: its default branch has merge rules PRowlet cannot check, so it does not approve there.`,
-    )
-  }
+/** A branch with a merge rule PRowlet cannot judge: it never approves there. */
+function mergeRulesResult(repo: string): CheckResult {
+  return result(
+    `approval.merge_rules.${repo}`,
+    'warn',
+    `${repo}: its default branch has merge rules PRowlet cannot check (code_scanning, required_deployments or a workflows rule it cannot read), so it never approves there.`,
+  )
+}
+
+/** What an approval needs in a repository whose rules require workflows. */
+function workflowsResult(repo: string, names: readonly (string | null)[]): CheckResult {
   const listed = names.map((name) => name ?? 'a file with an unusual name').join(', ')
   return result(
-    id,
+    `approval.workflows.${repo}`,
     'ok',
     `${repo}: its default branch requires workflows to pass (${listed}); PRowlet approves only when the newest run GitHub started for each on the head succeeded. A skipped or neutral run does not count.`,
   )
@@ -185,9 +183,8 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
             readBranchApprovalRules(http, repo, await getDefaultBranch(http, repo)),
           )
     out.push(staleApprovalResult(pattern, rules?.stale ?? 'unreadable', acknowledged))
-    if (rules?.requiresWorkflows === true) {
-      out.push(workflowsResult(pattern, rules.workflows, rules.mergeGates))
-    }
+    if (rules?.mergeGates === true) out.push(mergeRulesResult(pattern))
+    else if (rules?.requiresWorkflows === true) out.push(workflowsResult(pattern, rules.workflows))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
     if (!loweredNitsHold(settings.loweredHoldsApproval)) out.push(loweredHoldsResult(pattern))
     if (!noteAsideHolds(settings.noteAsideHoldsApproval)) out.push(noteAsideResult(pattern))

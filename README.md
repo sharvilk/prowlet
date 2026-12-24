@@ -356,21 +356,26 @@ in success:
 | --- | --- |
 | Succeeded | the workflow holds nothing back |
 | Queued or running | waits, as it does for running checks |
-| Failed, cancelled, timed out, stale, needs someone's approval to run, skipped or neutral | does not approve |
+| Failed, cancelled, timed out, stale, or needs someone's approval to run | does not approve |
+| Skipped or neutral | does not approve, and says so to you; a posted Comment stays neutral about it |
 | No such run on the head | does not approve |
-| The runs could not be read, are more than one page (100), or two required files share a path | does not approve |
+| The runs could not be read, are too many to read (over 1,000), or two required files share a path | does not approve |
 
 Only a run GitHub started for the rule counts. A workflow file with the same path on the pull request's own branch gets
 an ordinary run, which GitHub marks differently, so it cannot stand in for the required one. The review and your
 notification name the file (`guard.yml`), and `prowlet doctor` lists the required files of a repository it approves in.
-PRowlet reads the runs with one more request, only where such a rule exists, and again right before it approves.
+PRowlet reads the runs only where such a rule exists (one request for every 100 runs on the commit), and again right
+before it approves.
 
 Known limits:
 
 - GitHub does not document what marks a run as started for a rule (its `workflow_url` is under
   `actions/required_workflows`). If GitHub changes that, no run counts and PRowlet does not approve.
 - A skipped or neutral run does not count, because GitHub documents them as passing for required status checks, not for
-  this rule. A required workflow that skips itself on most pull requests keeps PRowlet from approving them.
+  this rule. GitHub has been seen to let such pull requests merge, so a required workflow that skips itself on most
+  pull requests keeps PRowlet from approving ones GitHub would merge.
+- A run belongs to the commit, not to the pull request or its base branch. A pass earned by another pull request on the
+  same commit, or before the base was changed, counts. GitHub's own rule still guards the merge.
 - A run does not say which commit of the required file it used, so a rule that pins one is not checked against it.
 - `code_scanning` and `required_deployments` rules are not judged: PRowlet does not approve where a branch has one.
 
