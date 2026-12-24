@@ -346,6 +346,34 @@ one of its own. It now keeps a record of the requests for changes it makes and t
 yours holds the approval (as another reviewer's does, and `hold_for_others = false` in the repository's entry approves over
 it) and PRowlet never touches it. `prowlet pause` and `prowlet status` list the requests of its own that still stand.
 
+#### Required workflows
+
+A branch ruleset can require workflow files to pass before a merge, often files kept in another repository. PRowlet
+approves there only when, for every required file, the newest run GitHub started for the rule on the head commit ended
+in success:
+
+| What the required run says | What PRowlet does |
+| --- | --- |
+| Succeeded | the workflow holds nothing back |
+| Queued or running | waits, as it does for running checks |
+| Failed, cancelled, timed out, stale, needs someone's approval to run, skipped or neutral | does not approve |
+| No such run on the head | does not approve |
+| The runs could not be read, are more than one page (100), or two required files share a path | does not approve |
+
+Only a run GitHub started for the rule counts. A workflow file with the same path on the pull request's own branch gets
+an ordinary run, which GitHub marks differently, so it cannot stand in for the required one. The review and your
+notification name the file (`guard.yml`), and `prowlet doctor` lists the required files of a repository it approves in.
+PRowlet reads the runs with one more request, only where such a rule exists, and again right before it approves.
+
+Known limits:
+
+- GitHub does not document what marks a run as started for a rule (its `workflow_url` is under
+  `actions/required_workflows`). If GitHub changes that, no run counts and PRowlet does not approve.
+- A skipped or neutral run does not count, because GitHub documents them as passing for required status checks, not for
+  this rule. A required workflow that skips itself on most pull requests keeps PRowlet from approving them.
+- A run does not say which commit of the required file it used, so a rule that pins one is not checked against it.
+- `code_scanning` and `required_deployments` rules are not judged: PRowlet does not approve where a branch has one.
+
 ### Requesting changes
 
 PRowlet requests changes on a pull request only where you ask it to, by name, and only for a problem its verifier
