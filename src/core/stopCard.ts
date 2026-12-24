@@ -55,6 +55,9 @@ export function readScan(kept: unknown): ScanStops | null {
     places.push({
       source: s['source'] as SignalSource,
       code: s['code'],
+      ...(typeof s['commit'] === 'string' && /^[0-9a-f]{7}$/.test(s['commit'])
+        ? { commit: s['commit'] }
+        : {}),
       ...(typeof s['path'] === 'string' && s['path'] !== ''
         ? { path: markHidden(s['path'].slice(0, MAX_PATH)).replace(/[\r\n\t]+/g, ' ') }
         : {}),

@@ -10,6 +10,53 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A review PRowlet has started is finished and posted, unless PRowlet itself was cut off. A teammate reviewing first, or
+  you or your team being taken off the requested reviewers while it reads, no longer leaves it as a private draft, and a
+  push no longer loses it: it is carried to the new commit, where it waits for the head to stand still, unless you or
+  your team were taken off by hand.
+- PRowlet never approves or requests changes over a review of your own: one you wrote after the last time you were asked,
+  or while PRowlet was reading, leaves it a Comment, and your notification says why. Once you or your team are
+  taken off by hand, new commits bring no follow-up until you are asked again; a request used up by a review does not
+  count as that. Where a review runs although you may have been taken off before it began (the follow-up of PRowlet's
+  own request for changes, or a timeline that cannot be read whole), it only comments, and your notification says why.
+- A match of the safety scan no longer keeps the finished review from its author. It is posted as a Comment (a private
+  draft where the repository does not post), says that PRowlet does not approve the commit and where to look, and is
+  never an approval or a request for changes, then or later at the same commit. A fork, an author who is not a member,
+  and text the scan could not read whole still go to you.
+- Reviews cost less, and an approval is read twice. The trace, the costliest pass, now reads at `medium` effort. A
+  review that would be approved runs the whole trace again at `xhigh` first, and what that finds counts, so an approval
+  takes longer and costs more than a Comment. When the second reading does not finish, the review is a Comment that says
+  so and no approval is made; with `review_budget_usd` set, the second reading gets what the first passes left, and your
+  notice says when that was not enough. `trace_effort = "xhigh"` under `[review]` reads once, as before;
+  `approval_trace_effort` sets the second reading. `prowlet status` and `prowlet doctor` name both.
+
+### Fixed
+
+- A follow-up review notices a fix. A cited file with an underscore in its name, or written in backticks, was never
+  recognised, so the finding stayed. A file may now also be cited by a shortened path that fits only one file. The check
+  is told to open every file a finding names and to cite the full path, and when its "fixed" falls short on either it is
+  asked once more before the finding is kept. An answer for a finding it was not asked about no longer throws the other
+  answers away. The review record and `prowlet log` count the "fixed" answers that stood and the ones thrown away.
+- A private note holding an underscore or a backtick is now removed from a finding that repeats it word for word.
+- A follow-up review counts one problem once. Findings an earlier review marked as the same problem stay one, and a new
+  finding that repeats an earlier one in new words is posted with it as a single entry, so it no longer adds to the
+  minors that stand between a pull request and an approval. A new finding takes in one earlier finding at most. With
+  `fold_duplicates = false`, linked findings are listed and counted apart.
+- A follow-up review no longer clears a serious earlier finding (major or blocker, security, or about what the pull
+  request says) when nothing it rests on changed since it was raised, so asking for a review again at an unchanged
+  commit cannot clear one.
+- A review is no longer thrown away and started over because one finding names a file the pull request does not change,
+  which is how "the description claims a fix in this file, and the change does not touch it" reads. The finding is kept
+  with no line number, is never an inline comment and holds an approval by its severity like any other. It reads
+  `Not in the changed files: <path>` (linked to the file in the posted review), or says that there is no such file at the
+  commit, or that the path is a folder. It clears when the file is changed and a review sees it fixed, or when you dismiss
+  it; deleting the file does not clear it. An answer with more than three of them, a path that is not a plain path of the
+  repository, or one that is nearly a changed file's path is still refused.
+
+## [0.1.0-beta.18] - 2026-12-23
+
 ### Added
 
 - A local day now takes 50 questions about pull requests, from `prowlet ask` and the window together, cancelled and
@@ -44,12 +91,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - In a window narrower than 900 px the side menu is one row (Home, Activity, Usage, Memory and Settings) with the rest
   behind a "Lists" button that shows how many pull requests need you. It used to take almost half the screen.
 - In a narrow window the open pages have a row of their own, and the list of open tabs is no longer squeezed to a sliver.
-- Reviews cost less, and an approval is read twice. The trace, the costliest pass, now reads at `medium` effort. A
-  review that would be approved runs the whole trace again at `xhigh` first, and what that finds counts, so an approval
-  takes longer and costs more than a Comment. When the second reading does not finish, the review is a Comment that says
-  so and no approval is made; with `review_budget_usd` set, the second reading gets what the first passes left, and your
-  notice says when that was not enough. `trace_effort = "xhigh"` under `[review]` reads once, as before;
-  `approval_trace_effort` sets the second reading. `prowlet status` and `prowlet doctor` name both.
 
 ### Fixed
 
@@ -86,13 +127,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   again" screen has a full-size heading, a review's finding counts are pluralised ("8 blockers"), and the severity
   headings on a pull request's page have room above the line under them.
 - In a narrow window Settings no longer scrolls sideways with its values cut off.
-- A review is no longer thrown away and started over because one finding names a file the pull request does not change,
-  which is how "the description claims a fix in this file, and the change does not touch it" reads. The finding is kept
-  with no line number, is never an inline comment and holds an approval by its severity like any other. It reads
-  `Not in the changed files: <path>` (linked to the file in the posted review), or says that there is no such file at the
-  commit, or that the path is a folder. It clears when the file is changed and a review sees it fixed, or when you dismiss
-  it; deleting the file does not clear it. An answer with more than three of them, a path that is not a plain path of the
-  repository, or one that is nearly a changed file's path is still refused.
 
 ## [0.1.0-beta.17] - 2026-12-22
 

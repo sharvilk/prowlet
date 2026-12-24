@@ -352,12 +352,12 @@ describe('a review that shows the problems gone takes the request back first', (
     ['hidden characters', { head: HEAD, body: 'looks fine\u200b\u202e' }],
   ]
   for (const [name, pull] of handedOver) {
-    it(`never takes the request back in a review the safety scan hands to the owner (${name})`, async () => {
+    it(`never takes the request back in a review whose text matched the safety scan (${name})`, async () => {
       const t = build({ ...APPROVE, requestRow: ROW, outcome: FIXED, pull })
       const step = await t.step()
       assert.deepEqual(t.cleared, [])
       assert.deepEqual(t.w.approved(), [])
-      assert.equal(step.notification?.kind, 'needs_you')
+      assert.equal(step.notification?.kind, 'posted')
       assert.ok(!step.events.some((e) => e.includes('took back')))
     })
   }

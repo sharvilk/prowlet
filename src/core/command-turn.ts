@@ -65,10 +65,11 @@ import {
   wouldApprove,
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
-import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
+import { earlierFindingsOf, joinLinkedEarlier, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
+import type { FixedCounts } from './panelResult.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
-import { buildReviewRecord } from './keptReview.js'
+import { buildReviewRecord, scanHeldAt } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage, secondTraceBudgetClause } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
@@ -126,6 +127,32 @@ export const NOTES_CAPPED =
 export const NOTE_QUOTED =
   'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
+
+/** What became of the follow-up check's "fixed" answers, in words; nothing when it gave no answers. */
+export function followUpNote(checked: FixedCounts | undefined): string {
+  if (checked === undefined) return ''
+  const thrown =
+    checked.noFileOpened +
+    checked.nothingCited +
+    checked.contradicted +
+    checked.unchanged +
+    checked.headUnread
+  const why = [
+    ...(checked.noFileOpened > 0 ? [`${checked.noFileOpened} with no file opened`] : []),
+    ...(checked.nothingCited > 0 ? [`${checked.nothingCited} with nothing cited`] : []),
+    ...(checked.contradicted > 0 ? [`${checked.contradicted} also called still there`] : []),
+    ...(checked.unchanged > 0
+      ? [`${checked.unchanged} with no change in a file it names or cites`]
+      : []),
+    ...(checked.headUnread > 0
+      ? [`${checked.headUnread} whose raising commit could not be read`]
+      : []),
+  ].join(', ')
+  return (
+    `; follow-up: answered fixed ${checked.answeredFixed}, accepted ${checked.accepted}, thrown away ${thrown}` +
+    (why === '' ? '' : ` (${why})`)
+  )
+}
 
 /** The closing words about a pass that did not finish and that the review went on without. */
 export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]): string {
@@ -965,6 +992,8 @@ export async function claimAndReview(
     title: job.title,
   }
   const ticket = scheduling.recordStart()
+  // a review that started and goes back to the queue is finished although its request is used up, on this head or next
+  const keep = (): void => settle(() => void (dry || store.markBegan(job.jobId)))
   const owned = await notesForReview(context.ports.app.profile, target.repo)
   const notes = owned.ok ? owned.notes.map((note) => shownNote(note, 'repository', owned.repo)) : []
   log({
@@ -981,6 +1010,7 @@ export async function claimAndReview(
   /** What the publish step decides from, read as they are when asked: before a second reading, and again at the end. */
   const decisionFacts = () => ({
     foldDuplicates: config.publishing.foldDuplicates,
+    earlierScan: () => scanHeldAt(store.listReviewRecords(target.repo, job.number), job.headSha),
     publish: resolveRepo(deps.config, target.repo).settings.publish,
     state: watcherState(store, deps.account),
     http: publishHttp,
@@ -1001,16 +1031,22 @@ export async function claimAndReview(
       { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
     ]),
   )
+  const lastRecord = store.getLatestReviewRecord(target.repo, job.number)
   const split = splitDismissedEarlier(
-    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
-      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-    }),
+    earlierFindingsOf(
+      lastRecord,
+      {
+        refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+        loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+      },
+      store.listReviewRecords(target.repo, job.number),
+    ),
     dismissed,
   )
   // A finding an earlier review's note set aside stays set aside while that note is still given to reviews.
   const noteSplit = splitNoteAsideEarlier(split.open, notes, target.repo)
-  const earlier = noteSplit.open
+  // What the record links as one problem is checked once; a part set aside above stays out of it.
+  const earlier = joinLinkedEarlier(noteSplit.open, lastRecord)
   let noteQuoted = false
   // A review nobody asked for asks, between passes, whether its pull request moved on; a dry run posts nothing and an
   // owner-asked review is the owner's to cut short, so neither is stopped by it.
@@ -1126,6 +1162,7 @@ export async function claimAndReview(
   if (record.ok) {
     if (stop.aborted) {
       // A stop that arrived while the review ran: nothing is written to GitHub after it.
+      keep()
       settle(() => store.abandonClaim(job.jobId, now, ticket.day))
       log({
         kind: 'review_requeued',
@@ -1239,6 +1276,7 @@ export async function claimAndReview(
     })
     if (step.stopped === true) {
       // A stop that arrived during the publish step's reads, before its first write: nothing was sent, so the job is queued again.
+      keep()
       settle(() => store.abandonClaim(job.jobId, clock.now(), ticket.day))
       log({
         kind: 'review_requeued',
@@ -1249,14 +1287,18 @@ export async function claimAndReview(
       return { code: STOPPED, ran: true }
     }
     if (step.moved === true) {
+      const asked = job.asked > 0
+      keep()
       settle(() => {
+        // a review that was asked for again costs no part of the day's cap a second time
+        if (!asked) return store.requeue(job.jobId, clock.now())
         store.abandonClaim(job.jobId, clock.now(), ticket.day)
         store.sendBack(job.jobId, clock.now())
       })
       log({
         kind: 'review_requeued',
         ...target,
-        detail: 'the pull request moved during the review you asked for again: back in the queue',
+        detail: `the pull request moved during the review${asked ? ' you asked for again' : ''}: back in the queue`,
       })
       say(`${prefix}; review: ${label} moved during the review and is back in the queue`)
       return { code: EXIT_OK, ran: false, moved: true }
@@ -1282,6 +1324,7 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
+      followUpNote(record.panel.earlier?.checked) +
       (record.panel.deepTraceBudget === undefined
         ? ''
         : `; ${secondTraceBudgetClause(record.panel.deepTraceBudget)}`) +
@@ -1298,13 +1341,14 @@ export async function claimAndReview(
   }
 
   const { failure } = record
+  keep()
   // An owner's stop that arrived with the answer wins: the job goes back as for any stop and the run exits as stopped.
   if (failure.kind === 'head-moved' && moved.to !== null && !stop.aborted) {
-    // The pull request has a newer head: this review ends as superseded (nothing was posted, what it spent is
-    // recorded above) and the pull request is read again by the next pass, which queues the new head.
+    // The pull request has a newer head: nothing was posted (what was spent is recorded above). The job goes back, the
+    // next claim retires it as superseded and the pull request is read again, which queues the new head.
     const head = moved.to
     settle(() => {
-      store.retire(job.jobId, 'superseded', null, now)
+      store.requeue(job.jobId, now)
       store.recordPending(
         [
           {

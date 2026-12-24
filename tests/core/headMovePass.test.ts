@@ -36,6 +36,12 @@ type Pull = Parameters<typeof pullJson>[0]
 
 type Reviews = unknown[] | 'fail'
 
+/** Each pull request's timeline for the test running; `fail` is a read that fails. */
+const timelines: Record<number, unknown[] | 'fail'> = {}
+afterEach(() => {
+  for (const key of Object.keys(timelines)) delete timelines[Number(key)]
+})
+
 function rig(
   pulls: Record<number, Pull | 'fail' | 'network' | '404'> = {},
   reviews: Record<number, Reviews> = {},
@@ -45,6 +51,14 @@ function rig(
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
+  // the owner asked and then taken off by hand, unless a test says otherwise
+  gh.on('/repos/acme/api/issues/', (p) => {
+    const events = timelines[Number(p.split('/')[5])] ?? [
+      { event: 'review_requested', requested_reviewer: { login: OWNER } },
+      { event: 'review_request_removed', requested_reviewer: { login: OWNER } },
+    ]
+    return events === 'fail' ? json(500, { message: 'boom' }) : json(200, events)
+  })
   gh.on('/repos/acme/api/pulls/', (p) => {
     if (p.includes('/reviews')) {
       const listed = reviews[Number(p.split('/')[5])] ?? []
@@ -584,7 +598,7 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
 
 describe('the head-move pass: after a needs-you, only while the owner is still asked or reviewed it themselves', () => {
   const REMOVED =
-    'the head moved after a needs-you, but you are no longer a requested reviewer and did not review it: no re-review is queued'
+    'the head moved after a needs-you, but you were taken off the requested reviewers: no re-review is queued until you are asked again'
   const reviewsRead = (r: ReturnType<typeof rig>, n: number): number =>
     r.gh.paths(`/repos/acme/api/pulls/${n}/reviews`).length
   const lines = () => store.listEvents(50).map((e) => e.detail)
@@ -631,12 +645,12 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
   })
 
   it('a team request that cannot be matched because their teams are unreadable does not count as the owner being asked', async () => {
+    timelines[70] = [{ event: 'review_requested', requested_team: { id: TEAM_CORE } }]
     const r = rig({ 70: { head: sha(0xee), users: [], teams: [TEAM_CORE] } })
     store.patchState({ teamIds: null })
     speak(70, 'needs_you', sha(0xa0 + 70))
     const report = await headMovePass(r.deps)
-    assert.deepEqual([report.queued, reviewsRead(r, 70)], [0, 1])
-    assert.ok(lines().includes(REMOVED))
+    assert.deepEqual([report.queued, reviewsRead(r, 70)], [1, 1], 'nothing was taken off by hand')
   })
 
   it('a dry run writes no history line when the owner was taken off the pull request', async () => {
@@ -652,8 +666,17 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     const mine = { id: 9, state: 'COMMENTED', user: { login: OWNER }, body: 'looks fine' }
     const r = rig({ 64: { head: sha(0xee), users: [] } }, { 64: [mine] })
     speak(64, 'needs_you', sha(0xa0 + 64))
+    timelines[64] = [{ event: 'review_requested', requested_reviewer: { login: OWNER } }]
     const report = await headMovePass(r.deps)
     assert.deepEqual([report.queued, rereviewJobs().length, reviewsRead(r, 64)], [1, 1, 1])
+  })
+
+  it('a request used up by another’s review is not a removal: the re-review is queued', async () => {
+    timelines[67] = [{ event: 'review_requested', requested_team: { id: TEAM_CORE } }]
+    const r = rig({ 67: { head: sha(0xee), users: [] } })
+    store.patchState({ teamIds: [TEAM_CORE] })
+    speak(67, 'needs_you', sha(0xa0 + 67))
+    assert.equal((await headMovePass(r.deps)).queued, 1)
   })
 
   it("someone else's review does not count as their own", async () => {
@@ -719,6 +742,8 @@ describe('the head-move pass: its limits', () => {
 describe('a re-review job at claim', () => {
   const claim = async (r: ReturnType<typeof rig>, over: Pull) => {
     speak(30, 'needs_you', sha(0xa0 + 30))
+    // off the list by a review, not by hand
+    timelines[30] = [{ event: 'review_requested', requested_reviewer: { login: OWNER } }]
     r.gh.on(
       '/repos/acme/api/pulls/30',
       json(200, pullJson({ number: 30, head: sha(0xee), users: [OWNER] })),

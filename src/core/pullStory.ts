@@ -10,7 +10,7 @@ import { shortSha } from './history.js'
 import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
-import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from './publication-policy.js'
 import { engineReason, failureSentence } from './history.js'
 import type { NeedsYouReason } from './publication-types.js'
 import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.js'
@@ -191,6 +191,7 @@ function fixedFailure(sentence: string): string | null {
 const FIXED_STOPS: ReadonlySet<string> = new Set([
   NEEDS_YOU_SUMMARIES.too_big,
   NEEDS_YOU_SUMMARIES.pretrust_hit,
+  SCAN_UNREAD_SUMMARY,
 ])
 
 /**
@@ -306,9 +307,16 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
     newest.id !== detail.jobId &&
     REVIEW_ON_ITS_WAY.has(newest.state) &&
     newest.headSha.toLowerCase() === detail.headSha.toLowerCase()
-  const onScan = detail.scan !== null || stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit
+  // A record keeps the scan's places for a review that went out too: they say what stopped this one only when the
+  // scan did.
+  const scanStop =
+    stopSentence === null ||
+    stopSentence === NEEDS_YOU_SUMMARIES.pretrust_hit ||
+    stopSentence === SCAN_UNREAD_SUMMARY
+  const scan = scanStop ? detail.scan : null
+  const onScan = scanStop && (scan !== null || stopSentence !== null)
   return {
-    stopped: detail.scan === null ? [] : stopLines(detail.scan),
+    stopped: scan === null ? [] : stopLines(scan),
     author: authorSentence(
       detail.postedKind,
       detail.counts,
@@ -322,7 +330,7 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
           },
     ),
     approval: approvalSentence(detail.blocking),
-    todo: detail.scan === null ? null : todoOf(detail.scan),
+    todo: scan === null ? null : todoOf(scan),
     again:
       sameCommit && onScan
         ? 'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'

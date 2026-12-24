@@ -3,7 +3,12 @@ import { describe, it } from 'node:test'
 
 import { authorMarkdown } from '../../src/core/authorText.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { earlierFindingsOf, fingerprintOf, fixStands } from '../../src/core/earlierFindings.js'
+import {
+  earlierFindingsOf,
+  fingerprintOf,
+  fixStands,
+  joinLinkedEarlier,
+} from '../../src/core/earlierFindings.js'
 import { findingsViewOf } from '../../src/core/findingDismissals.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
@@ -157,7 +162,14 @@ type StandIn = {
   /** The commit's files; the changed ones and `docs/guide.md` when left out. */
   files?: string[]
   options?: Partial<PanelOptions>
+  /** A later push: its commit, and the files git lists as changed since a finding was raised. */
+  push?: readonly string[]
+  /** The hash of the title and description. */
+  textHash?: string
 }
+
+/** The commit of a push after the one a finding was raised at. */
+const NEXT = 'b'.repeat(40)
 
 /** A whole review with a stand-in for `claude`. The checkout holds the changed files and `docs/guide.md`. */
 async function review(spec: StandIn) {
@@ -222,7 +234,9 @@ async function review(spec: StandIn) {
   }
   const request: PanelRequest = {
     repoDir: '/repo',
-    commit: HEAD,
+    ...(spec.textHash === undefined ? {} : { textHash: spec.textHash }),
+    ...(spec.push === undefined ? {} : { changedSince: async () => spec.push ?? null }),
+    commit: spec.push === undefined ? HEAD : NEXT,
     title: 'Add a divider',
     body: 'Adds a divider and documents it.',
     commitMessages: ['feat: add a divider'],
@@ -459,6 +473,7 @@ describe('the next review of a finding outside the diff', () => {
     const run = await review({
       ...joined,
       followup: { answer: 'fixed', cited: 'docs/guide.md:2 adds it', opens: ['docs/guide.md'] },
+      push: ['docs/guide.md'],
       options: { earlier: await earlierOf() },
     })
     assert.deepEqual(where(run.panel), [])
@@ -540,6 +555,8 @@ const EDIT_GUIDE = [
 ].join('\n')
 const WITH_GUIDE = ['src/a.ts', 'src/b.ts', 'docs/guide.md']
 const deleted = { diff: DELETE_GUIDE, changed: WITH_GUIDE, files: ['src/a.ts', 'src/b.ts'] }
+/** The same as a later push that lists the guide as changed: what holds a finding is then that its file is gone. */
+const deletedLater = { ...deleted, push: ['docs/guide.md'] }
 const edited = { diff: EDIT_GUIDE, changed: WITH_GUIDE }
 const earlierAfter = async (spec: StandIn) =>
   earlierFindingsOf(recordOf((await review(spec)).panel))
@@ -550,7 +567,7 @@ describe('what never clears a finding outside the diff', () => {
   it('is not cleared by a push that deletes its file, then or later', async () => {
     let earlier = await earlierAfter({ intent: [UNCHANGED] })
     for (const push of [1, 2]) {
-      const spec = { ...deleted, followup: fixed, options: { earlier } }
+      const spec = { ...deletedLater, followup: fixed, options: { earlier } }
       const run = await review(spec)
       assert.equal(run.panel.blocking.length, 1, `push ${push}`)
       assert.equal(run.panel.gate, 'REVISE', `push ${push}`)
@@ -561,7 +578,7 @@ describe('what never clears a finding outside the diff', () => {
   it('is not cleared by deleting the file after a push that changed it', async () => {
     const first = await earlierAfter({ intent: [UNCHANGED] })
     const second = await earlierAfter({ ...edited, options: { earlier: first } })
-    const run = await review({ ...deleted, followup: fixed, options: { earlier: second } })
+    const run = await review({ ...deletedLater, followup: fixed, options: { earlier: second } })
     assert.equal(run.panel.blocking.length, 1)
   })
 
@@ -570,7 +587,7 @@ describe('what never clears a finding outside the diff', () => {
     const again = { ...UNCHANGED, line: 2 }
     const second = await earlierAfter({ ...edited, intent: [again], options: { earlier: first } })
     assert.equal(second.length, 1)
-    const run = await review({ ...deleted, followup: fixed, options: { earlier: second } })
+    const run = await review({ ...deletedLater, followup: fixed, options: { earlier: second } })
     assert.equal(run.panel.blocking.length, 1)
   })
 
@@ -585,6 +602,7 @@ describe('what never clears a finding outside the diff', () => {
     const earlier = await earlierAfter({ intent: [ABSENT] })
     const run = await review({
       followup: { answer: 'fixed', cited: 'docs/missing.md:1 adds it', opens: ['docs/missing.md'] },
+      push: ['docs/missing.md'],
       options: { earlier },
     })
     assert.deepEqual(where(run.panel), [['docs/missing.md', null, 'general', false, 'confirmed']])
@@ -779,5 +797,70 @@ describe('how a finding outside the diff goes away', () => {
     await t.step()
     const body = t.w.changed()[0]?.body ?? ''
     assert.ok(body.includes(CLEARS), body)
+  })
+})
+
+describe('a follow-up of a finding outside the diff', () => {
+  const answered = { answer: 'fixed', cited: 'docs/guide.md:1 says it', opens: ['docs/guide.md'] }
+  const after = async (spec: StandIn) => {
+    const earlier = await earlierAfter({ intent: [UNCHANGED], textHash: 'h0' })
+    return (await review({ followup: answered, ...spec, options: { earlier } })).panel
+  }
+
+  it('clears a serious one once its own file was opened, cited and changed since it was raised', async () => {
+    const panel = await after({ push: ['docs/guide.md'] })
+    assert.deepEqual(where(panel), [])
+    assert.equal(panel.gate, 'PASS')
+  })
+
+  it('keeps it while its own file is as it was, whatever else changed', async () => {
+    for (const spec of [
+      {},
+      { push: [] },
+      { push: ['src/a.ts'], textHash: 'h0' },
+      // the description was corrected, which the posted words say does not clear it
+      { push: ['src/a.ts'], textHash: 'h1' },
+      {
+        push: ['src/a.ts'],
+        followup: { ...answered, cited: 'src/a.ts:11', opens: ['src/a.ts', 'docs/guide.md'] },
+      },
+      // changed, but not opened
+      { push: ['docs/guide.md'], followup: { ...answered, opens: ['src/a.ts'] } },
+    ]) {
+      assert.equal((await after(spec)).blocking.length, 1, JSON.stringify(spec))
+    }
+  })
+
+  it('keeps one that is linked with a finding on a changed file until its own file changes', async () => {
+    const onDiff = rawFinding('f2', { category: 'other', title: 'The divider is not documented' })
+    const record = recordOf((await review({ intent: [UNCHANGED, onDiff], linked: true })).panel)
+    const joined = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.equal(joined.length, 1)
+    const both = { ...answered, opens: ['docs/guide.md', 'src/a.ts'], cited: 'src/a.ts:11' }
+    const held = await review({ followup: both, push: ['src/a.ts'], options: { earlier: joined } })
+    assert.equal(held.panel.blocking.length, 2)
+    const done = await review({
+      followup: both,
+      push: ['src/a.ts', 'docs/guide.md'],
+      options: { earlier: joined },
+    })
+    assert.equal(done.panel.blocking.length, 0)
+    const prompt = held.prompted('Below are numbered findings that an earlier review')
+    assert.equal(prompt.split('not changed by this pull request').length, 2, 'said of one part')
+  })
+
+  it('keeps the commit it was first raised at through every later review', async () => {
+    let earlier = await earlierAfter({ intent: [UNCHANGED] })
+    for (const spec of [
+      { push: [] },
+      { ...edited, push: [], intent: [{ ...UNCHANGED, line: 2 }] },
+    ]) {
+      const run = await review({ ...spec, options: { earlier } })
+      earlier = earlierFindingsOf(recordOf(run.panel))
+      assert.deepEqual(
+        earlier.map((one) => [one.raised?.head, one.wasOutside]),
+        [[HEAD, true]],
+      )
+    }
   })
 })

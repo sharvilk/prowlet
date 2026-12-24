@@ -53,6 +53,9 @@ import type { ParsedDiff } from './diffParse.js'
 import {
   askedOf,
   carryEarlier,
+  countFixed,
+  linkEarlier,
+  partsOf,
   fateOf,
   fingerprintOf,
   fixStands,
@@ -60,9 +63,11 @@ import {
   restatusGroups,
   setAsideDismissed,
   settleEarlier,
+  isSerious,
+  sinceRaised,
   unmetDismissedEarlier,
 } from './earlierFindings.js'
-import type { DismissedFacts, EarlierFinding, ReviewLists } from './earlierFindings.js'
+import type { DismissedFacts, EarlierFinding, ReviewLists, SinceRaised } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
@@ -89,6 +94,7 @@ import type { FollowupAnswer } from './passOutput.js'
 import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
 import { makePanelResult } from './panelResult.js'
 import type {
+  FixedCounts,
   DismissedFinding,
   Examiner,
   NoteAsideFinding,
@@ -292,6 +298,13 @@ export type PanelRequest = {
   diffTruncated?: boolean
   /** The paths git lists as changed (the new path of a rename). */
   changedFiles: readonly string[]
+  /** A SHA-256 of the title and description above, kept in the record to tell later whether they were edited. */
+  textHash?: string
+  /**
+   * The paths git lists as changed between an earlier commit and `commit`, both sides of a rename; null when it cannot
+   * say. Without it a serious earlier finding is never cleared.
+   */
+  changedSince?: (from: string) => Promise<readonly string[] | null>
   /** The repository's `REVIEW.md` at the pull request's base commit; only the correctness lens is shown it. */
   reviewMd?: ReviewMd | null
   /**
@@ -376,6 +389,9 @@ function findingsAllowApproval(blocking: readonly PanelFinding[], mode: Approval
       !isIntentFinding(finding.lens, finding.claim, finding.severity),
   )
 }
+
+/** The most new findings the follow-up check is shown, most severe first. */
+const MAX_NEW_SHOWN = 50
 
 type Work = { finding: PanelFinding }
 
@@ -659,6 +675,7 @@ export async function runPanel(
       panel: makePanelResult({
         ...gateFacts,
         head: request.commit,
+        ...(request.textHash === undefined ? {} : { textHash: request.textHash }),
         blocking: carried.blocking,
         nits: carried.nits,
         dropped: carried.dropped,
@@ -820,6 +837,8 @@ async function runPasses(
   let followupOpened: ReadonlySet<string> = new Set()
   /** Some pass that the review went on without stopped at its budget. */
   let overBudget = false
+  // The second try of the follow-up check answered these findings from its own Reads.
+  let openedByFinding: ReadonlyMap<string, ReadonlySet<string>> = new Map()
   // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
   const spellings = realRoot === undefined ? root : [root, realRoot]
 
@@ -984,6 +1003,7 @@ async function runPasses(
     parse: (text: string) => Result<A>,
     model?: string | null,
     effort?: Effort,
+    noteUnfinished = true,
   ): Promise<
     | { stop: PanelReviewResult }
     | { ran: Extract<Awaited<ReturnType<typeof run>>, { ok: true }>; answer: A }
@@ -1002,7 +1022,7 @@ async function runPasses(
       forbiddenRefused += ran.forbiddenRefused
       passRecords.push(ran.record)
     }
-    lensRecords.push({ lens: name, ran: false, why: 'did not finish' })
+    if (noteUnfinished) lensRecords.push({ lens: name, ran: false, why: 'did not finish' })
     return null
   }
 
@@ -1203,50 +1223,194 @@ async function runPasses(
     }
   }
 
-  // The follow-up check: the most severe earlier findings of the pull request, answered at this commit. It runs after
-  // the lenses and before the cross-examination, so its answers are never shown to a lens and never steer the verifier.
-  // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
-  // stays open; so does every one beyond the cap, which is not asked about.
-  let answers: ReadonlyMap<string, FollowupAnswer> | null = null
-  /** An earlier finding as this commit and diff place it, whatever the record said of its file. */
-  const placedNow = (finding: EarlierFinding): EarlierFinding => {
-    const now = { ...finding }
-    locate(now, diff, inCommit)
-    return now
-  }
-  if (asked.length > 0) {
-    const followup = await optionalPass(
-      'followup',
-      followupPrompt(authorText, forFollowup(asked.map(placedNow))),
-      options.verifyTimeoutMs,
-      ['followup', 'cross', 'verifier', ...tb],
-      (text) =>
-        parseFollowup(
-          text,
-          asked.map((finding) => finding.id),
-        ),
-    )
-    if (followup !== null && 'stop' in followup) return followup.stop
-    if (followup !== null) {
-      signals = addSignals(signals, followup.answer.signals)
-      followupOpened = filesRead(followup.ran.value.toolCalls, spellings)
-      answers = followup.answer.byId
-      lensRecords.push({
-        lens: 'followup',
-        ran: true,
-        findings: asked.length,
-        costUsd: followup.ran.chargedUsd,
-        readCalls: readCount(followup.ran.value.toolCalls),
-      })
-    }
-  }
-
+  // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
   const work = shuffled(itemsOf(found), deps.rng)
   for (const item of work) locate(item.finding, diff, inCommit)
   work.forEach((item, index) => {
     item.finding.id = `F${index + 1}`
   })
   for (const item of work) settle(item)
+
+  // The follow-up check: the most severe earlier findings of the pull request, answered at this commit. It runs after
+  // the lenses and before the cross-examination, so its answers are never shown to a lens and never steer the verifier.
+  // Whatever goes wrong with it (the pass fails in an ordinary way, or its answer is unusable), every earlier finding
+  // stays open; so does every one beyond the cap, which is not asked about.
+  let answers: ReadonlyMap<string, FollowupAnswer> | null = null
+  let checked: FixedCounts | undefined
+  /** An earlier finding as this commit and diff place it, whatever the record said of its file. */
+  const placedNow = (finding: EarlierFinding): EarlierFinding => {
+    const now = { ...finding }
+    locate(now, diff, inCommit)
+    if (finding.parts !== undefined) now.parts = finding.parts.map(placedNow)
+    return now
+  }
+  const diffPaths = [...request.changedFiles, ...diff.files.map((file) => file.path)]
+  const newPath = (path: string): string => {
+    const fate = fateOf(diff, path)
+    return fate.kind === 'renamed' ? fate.to : path
+  }
+  // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
+  const stands = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): boolean =>
+    fixStands({
+      path: part.path,
+      cited,
+      opened,
+      fate: fateOf(diff, part.path),
+      deletedBefore: part.deletedBefore,
+      wasOutside: part.wasOutside === true,
+      missing: !inCommit.has(comparablePath(newPath(part.path))),
+      changed: diffPaths,
+    })
+  /** What changed since each raising commit, read once each; null for one that could not be read. */
+  const changes = new Map<string, ReadonlySet<string> | null>()
+  async function readChanges(subjects: readonly EarlierFinding[]): Promise<void> {
+    for (const part of subjects.flatMap(partsOf)) {
+      const from = part.raised?.head
+      if (!isSerious(part) || from === undefined || changes.has(from)) continue
+      let paths: readonly string[] | null = []
+      if (from !== request.commit) {
+        try {
+          paths = (await request.changedSince?.(from)) ?? null
+        } catch {
+          paths = null
+        }
+      }
+      changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
+    }
+  }
+  const since = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): SinceRaised =>
+    sinceRaised({
+      part,
+      cited,
+      opened,
+      fate: fateOf(diff, part.path),
+      diffPaths,
+      textHash: request.textHash,
+      changed: changes.get(part.raised?.head ?? '') ?? null,
+    })
+  /** The worst of an entry's parts: each needs its own reason. */
+  const entrySince = (
+    entry: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): SinceRaised => {
+    const found = partsOf(entry).map((part) => since(part, cited, opened))
+    if (found.includes('unread')) return 'unread'
+    return found.includes('unchanged') ? 'unchanged' : 'changed'
+  }
+  /** The files an earlier finding names that a `fixed` needs opened: all but those the diff deletes. */
+  const ownFiles = (earlierOne: EarlierFinding): string[] =>
+    partsOf(earlierOne).flatMap((part) => {
+      const fate = fateOf(diff, part.path)
+      // One that was outside the diff is not excused by its file being deleted.
+      if (fate.kind === 'deleted' && !part.deletedBefore && part.wasOutside !== true) return []
+      return [fate.kind === 'renamed' ? fate.to : part.path]
+    })
+  const notAllOpened = (earlierOne: EarlierFinding, opened: ReadonlySet<string>): boolean =>
+    ownFiles(earlierOne).some((own) => !opened.has(comparablePath(own)))
+  // A file the checkout does not hold cannot be opened, however often it is asked.
+  const canBeOpened = (earlierOne: EarlierFinding): boolean =>
+    ownFiles(earlierOne).every(
+      (own) => followupOpened.has(comparablePath(own)) || regularFiles.has(comparablePath(own)),
+    )
+  const fixAccepted = (
+    earlierOne: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): boolean => partsOf(earlierOne).every((part) => stands(part, cited, opened))
+  if (asked.length > 0) {
+    const reported = work
+      .map((item) => item.finding)
+      .filter((finding) => isAboveNit(finding.severity))
+      .sort(
+        (a, b) =>
+          SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
+          idNumber(a.id) - idNumber(b.id),
+      )
+      .slice(0, MAX_NEW_SHOWN)
+    // `mustOpen` is given on the second try only.
+    const followUpPass = (subjects: readonly EarlierFinding[], mustOpen?: readonly string[]) =>
+      optionalPass(
+        'followup',
+        followupPrompt(authorText, forFollowup(subjects.map(placedNow)), {
+          found: reported,
+          ...(mustOpen === undefined ? {} : { mustOpen }),
+        }),
+        options.verifyTimeoutMs,
+        ['followup', 'cross', 'verifier', ...tb],
+        (text) =>
+          parseFollowup(
+            text,
+            subjects.map((finding) => finding.id),
+            reported.map((finding) => finding.id),
+          ),
+        undefined,
+        undefined,
+        // A second try that does not finish is not the check failing: its first answers stand.
+        mustOpen === undefined,
+      )
+    const followup = await followUpPass(asked)
+    if (followup !== null && 'stop' in followup) return followup.stop
+    if (followup !== null) {
+      signals = addSignals(signals, followup.answer.signals)
+      followupOpened = filesRead(followup.ran.value.toolCalls, spellings)
+      const first = followup.answer.byId
+      const byId = new Map(first)
+      answers = byId
+      const record = {
+        lens: 'followup' as const,
+        ran: true as const,
+        findings: asked.length,
+        costUsd: followup.ran.chargedUsd,
+        readCalls: readCount(followup.ran.value.toolCalls),
+      }
+      lensRecords.push(record)
+
+      // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try.
+      const openedFor = new Map<string, ReadonlySet<string>>()
+      const again = asked.filter((one) => {
+        const given = first.get(one.id)
+        if (given?.answer !== 'fixed' || !canBeOpened(one)) return false
+        return (
+          given.cited === '' ||
+          !fixAccepted(one, given.citedAsWritten ?? given.cited, followupOpened)
+        )
+      })
+      let retried = 0
+      if (
+        again.length > 0 &&
+        (options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd)
+      ) {
+        retried = again.length
+        // A new pass has read nothing, so it is told every file, not only the ones missed.
+        const second = await followUpPass(again, [...new Set(again.flatMap(ownFiles))])
+        if (second !== null && 'stop' in second) return second.stop
+        if (second !== null) {
+          signals = addSignals(signals, second.answer.signals)
+          record.costUsd += second.ran.chargedUsd
+          record.readCalls += readCount(second.ran.value.toolCalls)
+          const opened = filesRead(second.ran.value.toolCalls, spellings)
+          for (const [id, answer] of second.answer.byId) {
+            byId.set(id, answer)
+            openedFor.set(id, opened)
+          }
+        }
+      }
+      await readChanges(asked.filter((one) => byId.get(one.id)?.answer === 'fixed'))
+      checked = countFixed({
+        asked,
+        first,
+        final: byId,
+        askedAgain: retried,
+        accepted: (one, cited) => fixAccepted(one, cited, openedFor.get(one.id) ?? followupOpened),
+        notOpened: (one) => notAllOpened(one, openedFor.get(one.id) ?? followupOpened),
+        notOpenedAtFirst: (one) => notAllOpened(one, followupOpened),
+        since: (one, cited) => entrySince(one, cited, openedFor.get(one.id) ?? followupOpened),
+      })
+      openedByFinding = openedFor
+    }
+  }
+
   let toVerifyCount = 0
   type FailedRun = Extract<Awaited<ReturnType<typeof run>>, { ok: false }>
   /** Why a judging pass ended early; `ran` is there when the pass itself failed, and not when its answer was unusable. */
@@ -1482,18 +1646,11 @@ async function runPasses(
     const settled = settleEarlier({
       earlier,
       answers,
-      founded: (finding, cited) => {
-        const fate = fateOf(diff, finding.path)
-        const own = fate.kind === 'renamed' ? fate.to : finding.path
-        return fixStands({
-          path: finding.path,
-          cited,
-          opened: followupOpened,
-          fate,
-          deletedBefore: finding.deletedBefore,
-          wasOutside: finding.wasOutside === true,
-          missing: !inCommit.has(comparablePath(own)),
-        })
+      founded: (part, cited) => {
+        const entry =
+          earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
+        const opened = openedByFinding.get(entry.id) ?? followupOpened
+        return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
       },
     })
     const lists = grouped()
@@ -1513,6 +1670,8 @@ async function runPasses(
         ? { lists: aside.lists, aside: [], refused: [], carried: [] }
         : noteStep(options.notes, aside.lists, all, groups, options, setAside)
     const noteAside = [...byNotes.aside, ...byNotes.carried]
+    // Last, so that a new finding takes an earlier one in only when it still stands.
+    linkEarlier(byNotes.lists, settled, diff)
     const { blocking, dropped } = byNotes.lists
     // A carried or set-aside finding stands where this diff puts it: its file may have joined or left the change.
     for (const finding of [
@@ -1586,6 +1745,7 @@ async function runPasses(
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
       ...gateFacts,
       head: request.commit,
+      ...(request.textHash === undefined ? {} : { textHash: request.textHash }),
       blocking,
       nits: byNotes.lists.nits,
       dropped,
@@ -1604,7 +1764,14 @@ async function runPasses(
       passes: passRecords.length,
       costUsd: spentUsd,
       signals,
-      ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
+      ...(settled.entries.length === 0
+        ? {}
+        : {
+            earlier: {
+              entries: settled.entries,
+              ...(checked === undefined ? {} : { checked }),
+            },
+          }),
       ...(setAside.length === 0 ? {} : { dismissed: setAside }),
       ...(aside.raised.length === 0 ? {} : { dismissedRaised: aside.raised }),
       ...(noteAside.length === 0 ? {} : { noteAside }),

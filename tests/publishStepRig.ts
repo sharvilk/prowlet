@@ -78,6 +78,8 @@ export type Setup = {
   recheck?: PullOptions
   commits?: unknown
   reviews?: unknown
+  /** The pull request's timeline; a number is a status. Default: nothing happened. */
+  timeline?: unknown[] | number
   /** The reviews list from the first read after the write on (a lookup after a failed post); default what `reviews` says. The reads before it are the review's own look, and with requests on, the look for a request no record has. */
   reviewsLater?: unknown
   /** With requests on: the reviews list at the read right before the request is written (the look for a request no record has); default what `reviews` says. */
@@ -100,8 +102,6 @@ export type Setup = {
   jobTitle?: string
   /** How many times the owner asked for this head to be reviewed again; default 0. */
   asked?: number
-  /** The job is a follow-up to a review the owner had asked for: it counts as requested although GitHub does not list them. */
-  followUp?: boolean
   login?: string | null
   teamIds?: number[] | null
   paused?: boolean
@@ -286,20 +286,26 @@ export function build(over: Setup = {}) {
     const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1)
     return json(200, all.slice((page - 1) * 100, page * 100))
   })
+  gh.on('/repos/acme/api/issues/', () =>
+    typeof over.timeline === 'number'
+      ? json(over.timeline, { message: 'x' })
+      : json(200, over.timeline ?? []),
+  )
   let reviewReads = 0
   gh.on(REVIEWS, (path) => {
     // the pages of one list belong to one read
     const nth =
       /[?&]page=(\d+)/.exec(path)?.[1] === '1' ? reviewReads++ : Math.max(0, reviewReads - 1)
-    // A request reads the reviews once more before it is written (the look for a request no record has), so the
-    // lists that follow the write start one read later.
-    const before = over.requestChanges === true ? 2 : 1
+    // The last look of an approval or a request reads the reviews once more (the owner's own words), and a request
+    // once more after that (the look for a request no record has), so the lists that follow the write start later.
+    const asking = over.requestChanges === true
+    const before = asking ? 3 : over.approve === true ? 2 : 1
     const listed =
-      (before === 2 && nth === 1 ? over.reviewsAtOrphanLook : undefined) ??
+      (asking && nth === 2 ? over.reviewsAtOrphanLook : undefined) ??
       (nth >= before + 1 ? over.reviewsFinally : undefined) ??
       (nth >= before ? over.reviewsLater : undefined) ??
       over.reviews
-    const link = before === 2 && nth === 1 ? over.orphanLookLink : undefined
+    const link = asking && nth === 2 ? over.orphanLookLink : undefined
     return json(200, listed ?? [], link === undefined ? undefined : { link })
   })
   const input: PublishStepInput = {
@@ -312,7 +318,6 @@ export function build(over: Setup = {}) {
       ...JOB,
       via: over.via ?? 'user',
       asked: over.asked ?? 0,
-      ...(over.followUp === true ? { followUp: true } : {}),
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),

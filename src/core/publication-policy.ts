@@ -32,6 +32,8 @@ import type {
   PolicyInput,
   ReviewVerdict,
 } from './publication-types.js'
+import { PRETRUST_CODES } from './pretrust.js'
+import type { PreTrustResult } from './pretrust.js'
 import type { ApprovalMode } from './watch-scope.js'
 
 /** Author associations GitHub gives to people the repository already trusts. */
@@ -84,6 +86,26 @@ export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
     'The change touches files outside ordinary source, tests and docs, so it needs your own review.',
   note_set_aside:
     'One of your notes set a finding aside, so PRowlet left this pull request to you; prowlet findings shows which.',
+}
+
+/** What `pretrust_hit` says now: it is raised only when the scan could not read everything. */
+export const SCAN_UNREAD_SUMMARY =
+  "PRowlet's safety scan could not read all of the pull request's text, so it needs your own review."
+
+/**
+ * What the pre-trust scan found, as the decision sees it: `none`; `matched`, every signal names something the scan
+ * read, so the review goes on and is never an approval or a request for changes; or `unread`, the text was not read
+ * whole (cut off, too many signals, an error, a hit with no signal or a code nobody knows), so it goes to the owner.
+ */
+export function scanVerdict(preTrust: PreTrustResult): 'none' | 'matched' | 'unread' {
+  if (!preTrust.hit && preTrust.signals.length === 0) return 'none'
+  const read = preTrust.signals.every((signal) => {
+    const kind = Object.hasOwn(PRETRUST_CODES, signal.code)
+      ? PRETRUST_CODES[signal.code]?.kind
+      : undefined
+    return kind !== undefined && kind !== 'limit'
+  })
+  return preTrust.signals.length > 0 && read ? 'matched' : 'unread'
 }
 
 /**
@@ -309,7 +331,9 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
       rest.kind === 'comment' ||
       rest.kind === 'request-changes' ||
       (rest.kind === 'needs-you' && rest.draftAllowed)
-    return needsYou(untrusted, hasFindings(verdict) && restDrafts)
+    // text that matched the scan never gets a draft beside an author or a fork the owner has to judge
+    const clean = scanVerdict(input.preTrust) === 'none'
+    return needsYou(untrusted, clean && hasFindings(verdict) && restDrafts)
   }
   return decideAfterWho(input, approvalEnabled)
 }
@@ -419,6 +443,7 @@ function gatesOf(
     hiddenInCode: input.preTrust.hidden !== undefined,
     lightRead: verdict.lightRead === true,
     unfinishedRead: verdict.unfinishedRead === true,
+    scanMatched: scanVerdict(input.preTrust) === 'matched',
   })
 }
 
@@ -507,7 +532,46 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   const { verdict } = input
   if (repositoryMismatch(input)) return needsYou('repository_mismatch')
   if (input.currentHead !== verdict.reviewedHead) return needsYou('head_moved')
-  if (input.preTrust.hit || input.preTrust.signals.length > 0) return needsYou('pretrust_hit')
+  const scan = scanVerdict(input.preTrust)
+  if (scan === 'unread') return needsYou('pretrust_hit', false, SCAN_UNREAD_SUMMARY)
+  const decided = decideReview(input, approvalEnabled)
+  if (scan === 'none') return decided
+  return heldByScan(decided, input.verdict)
+}
+
+/**
+ * The decision of a review whose pull request's text matched the scan: nothing becomes an approval or a request for
+ * changes, a Comment says why it is not an approval, and a review that would have said nothing is left as a draft
+ * instead, so it never reads as clean. What goes to the owner still does.
+ */
+export function heldByScan(decided: Decision, verdict: ReviewVerdict): Decision {
+  const comment = (reason: 'findings' | 'no_blocking'): Decision => ({
+    kind: 'comment',
+    reason,
+    notApproved: 'scan_signal',
+  })
+  switch (decided.kind) {
+    case 'approve':
+      return comment(
+        decided.reason === 'approved_with_comments' || verdict.blocking > 0 || verdict.questions > 0
+          ? 'findings'
+          : 'no_blocking',
+      )
+    case 'request-changes':
+      return comment('findings')
+    case 'comment':
+      return { ...decided, notApproved: 'scan_signal' }
+    case 'silent':
+      return decided.noFindingsDue ? { kind: 'draft', reason: 'scan_signal' } : decided
+    case 'draft':
+    case 'needs-you':
+      return decided
+  }
+}
+
+/** The rows after the scan: the same for a review whose text matched as for any other. */
+function decideReview(input: PolicyInput, approvalEnabled: boolean): Decision {
+  const { verdict } = input
   if (verdict.tooBig) return needsYou('too_big')
   if (verdict.reasons.includes(FORBIDDEN_TOOL_REASON)) return needsYou('steered_tool_call')
   if (verdict.reasons.length > 0) {

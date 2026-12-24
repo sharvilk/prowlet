@@ -783,7 +783,8 @@ and security flag), so the command refuses when the findings changed since the o
 (ordinary text of up to 2,000 characters, multibyte included, and the other fields; text full of control characters can exceed it and gets 413); the other actions' bodies are `{}` and stay at 1 KiB.
 
 The Review again question reads "Review acme/api#412 again? It costs one review and posts a new review of the latest
-commit. A head PRowlet already approved stays as it is."
+commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious
+finding; dismiss it if you disagree."
 
 ### Design pieces left out, and why
 

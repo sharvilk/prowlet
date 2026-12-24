@@ -66,13 +66,15 @@ export const NOT_APPROVED_WHY = [
   'not_posting',
   'paused',
   'skipped',
-  'not_requested',
   'label',
   'lens',
   'unread',
   'sensitive_files',
   'deletions_unsearched',
   'hidden_in_code',
+  'scan_signal',
+  'own_review',
+  'taken_off',
   'closed',
   'base_moved',
   'head_moved',
@@ -94,6 +96,18 @@ export const NOT_APPROVED_WHY = [
 
 export type NotApprovedWhy = (typeof NOT_APPROVED_WHY)[number]
 
+/** What the safety scan matching means, in words that accuse nobody: most matches are ordinary words. */
+export const SCAN_REASON =
+  'text in this pull request reads like an order to an AI reviewer or holds hidden characters'
+
+/**
+ * The opening of the sentence a review carries when the scan matched. It is also how a later look at the same commit
+ * knows that it did (`isScanHeldBody`), so it never turns into an approval there.
+ */
+export const SCAN_LINE = `PRowlet does not approve this commit: ${SCAN_REASON}.`
+
+export const isScanHeldBody = (body: string): boolean => body.includes(SCAN_LINE)
+
 /** The short Comment's reason for each; `state` is worded from the state notes (see `stateReason`). */
 export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = {
   switch_off: 'approving is not switched on in PRowlet',
@@ -102,7 +116,6 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   not_posting: 'this repository leaves private drafts, so PRowlet does not approve there',
   paused: 'PRowlet is paused',
   skipped: 'the pull request or its author is on a skip list',
-  not_requested: 'you are no longer a requested reviewer',
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
@@ -116,6 +129,9 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     'the pull request now targets another base branch than the one it was reviewed against',
   head_moved: 'the pull request changed after it was reviewed',
   unreadable: "the pull request's state could not be read",
+  scan_signal: SCAN_REASON,
+  own_review: 'you have a review of your own on this pull request that PRowlet will not go over',
+  taken_off: 'PRowlet only comments on this review',
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
   light_read: 'the final, more thorough check of this commit did not finish',
@@ -162,7 +178,6 @@ export const NOT_APPROVED_VOICE: Readonly<
   not_posting: 'settings',
   paused: 'settings',
   skipped: 'settings',
-  not_requested: 'settings',
   stale_rule: 'settings',
   light_read: 'author',
   not_reread: 'author',
@@ -178,6 +193,9 @@ export const NOT_APPROVED_VOICE: Readonly<
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
   hidden_in_code: 'author',
+  scan_signal: 'author',
+  own_review: 'left_to_reviewer',
+  taken_off: 'left_to_reviewer',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -200,8 +218,6 @@ export type ApprovalGateFacts = {
   paused: boolean
   /** A skip label or skipped author is on the pull request now. */
   skipped: boolean
-  /** The owner is still a requested reviewer. */
-  requested: boolean
   /** The pull request carries `no-ai-approve`. */
   labelBlocks: boolean
   /** The intent lens ran in the review. */
@@ -214,6 +230,8 @@ export type ApprovalGateFacts = {
   deletionsUnsearched: boolean
   /** The pre-trust scan found hidden characters in lines the change adds: such a change is never approved, whatever any setting says. */
   hiddenInCode: boolean
+  /** The pre-trust scan matched in the pull request's text: such a commit is never approved, whatever any setting says. */
+  scanMatched: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -262,6 +280,7 @@ export function changeApprovalBlock(
     | 'sensitiveKind'
     | 'deletionsUnsearched'
     | 'hiddenInCode'
+    | 'scanMatched'
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
@@ -270,6 +289,7 @@ export function changeApprovalBlock(
   if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.deletionsUnsearched) return 'deletions_unsearched'
   if (f.hiddenInCode) return 'hidden_in_code'
+  if (f.scanMatched) return 'scan_signal'
   return null
 }
 
@@ -278,7 +298,6 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   const local = localApprovalBlock(f)
   if (local !== null) return local
   if (f.skipped) return 'skipped'
-  if (!f.requested) return 'not_requested'
   const change = changeApprovalBlock(f)
   if (change !== null) return change
   if (f.closed) return 'closed'
@@ -334,8 +353,6 @@ export type ApprovalFactsInput = {
   ownRequestStands?: boolean
   /** The review ids of PRowlet's own requests on the pull request (the ledger's). Absent means none. */
   ownRequestIds?: readonly number[]
-  /** Whether the owner is still a requested reviewer; a decision-time look leaves it true (the claim checked it). */
-  requested?: boolean
   reviewedHead: string
   reviewedBaseRef: string
   intentRan: boolean
@@ -356,6 +373,8 @@ export type ApprovalFactsInput = {
    */
   lightRead?: boolean
   unfinishedRead?: boolean
+  /** The scan matched in the pull request's text. Absent means false, as for `hiddenInCode`; a later look reads it from the review itself. */
+  scanMatched?: boolean
   state: PrState | null
 }
 
@@ -368,7 +387,6 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     posting: i.settings.publish === 'post',
     paused: i.paused,
     skipped: onSkipList(i.settings, i.pull),
-    requested: i.requested ?? true,
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
     unreadHolds: i.unreadHolds === true,
@@ -377,6 +395,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     hiddenInCode: i.hiddenInCode === true,
     lightRead: i.lightRead === true,
     unfinishedRead: i.unfinishedRead === true,
+    scanMatched: i.scanMatched === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

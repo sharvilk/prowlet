@@ -328,11 +328,13 @@ export function fixedKeysAfter(
   panel: Pick<PanelResult, 'earlier'> & Partial<Pick<PanelResult, 'blocking' | 'dropped' | 'nits'>>,
 ): string[] {
   const entries = panel.earlier?.entries ?? []
-  const answered = new Set(
-    entries.filter((entry) => entry.status === 'fixed').map((entry) => entry.key),
-  )
+  const keysOf = (entry: (typeof entries)[number]): string[] => [
+    entry.key,
+    ...(entry.alsoKeys ?? []),
+  ]
+  const answered = new Set(entries.filter((entry) => entry.status === 'fixed').flatMap(keysOf))
   const shown = new Set([
-    ...entries.filter((entry) => entry.status !== 'fixed').map((entry) => entry.key),
+    ...entries.filter((entry) => entry.status !== 'fixed').flatMap(keysOf),
     ...[panel.blocking, panel.dropped, panel.nits]
       .flatMap((list) => list ?? [])
       .map((finding) => fingerprintOf(finding.path, finding.category, finding.title)),

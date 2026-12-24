@@ -31,6 +31,8 @@
 // check). A stop request that lands during any git call returns the `aborted` failure, never a refusal, so
 // the job goes back with no attempt counted.
 
+import { createHash } from 'node:crypto'
+
 import { fail } from '../core/engineTypes.js'
 import { runPanel } from '../core/panel.js'
 import type { PanelOptions } from '../core/panel.js'
@@ -70,6 +72,12 @@ const reviewMdInput = (text: string) => ({
 })
 /** Where the default branch's tip is kept in the clone. */
 const DEFAULT_TIP_REF = 'refs/prowlet/default'
+
+/** What the record keeps of the title and description, to tell later whether either was edited. */
+const textHashOf = (title: string, body: string): string =>
+  createHash('sha256')
+    .update(JSON.stringify([title, body]))
+    .digest('hex')
 
 /** The ledger as the runner sees it: each run noted with the job it belongs to. */
 export function forJob(ledger: PassLedger, jobId: number | null): PassTracker {
@@ -414,6 +422,8 @@ export function gitReviewRunner(deps: {
           commitsCut: capped.commitsCut,
           diff: diff.value,
           changedFiles,
+          textHash: textHashOf(job.title, capped.body),
+          changedSince: (from) => access.changedBetween(dir, from, job.headSha, signal),
           reviewMd,
           repoMemory,
           ...(signal === undefined ? {} : { signal }),
