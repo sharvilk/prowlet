@@ -285,7 +285,79 @@ describe('ci-rerun.yml', () => {
     assert.match(rerun, /elif \[ "\$started" -gt 0 \]; then/)
     const reruns = rerun.split('\n').filter((line) => /gh run rerun/.test(line))
     assert.equal(reruns.length, 1, 'one re-run command')
-    assert.match(reruns[0] ?? '', /^\s+gh run rerun "\$RUN_ID" --failed --repo "\$REPO"$/)
+    assert.match(reruns[0] ?? '', /gh run rerun "\$RUN_ID" --failed --repo "\$REPO" 2>&1/)
+  })
+
+  describe('the script itself, with a stand-in gh', () => {
+    /** The `run:` block, without its YAML indent. */
+    const script = CI_RERUN.slice(CI_RERUN.indexOf('        run: |\n') + '        run: |\n'.length)
+      .split('\n')
+      .map((line) => line.slice(10))
+      .join('\n')
+    const never = '{"jobs":[{"conclusion":"failure","steps":[],"runner_id":0}]}'
+
+    /** Runs the script; `rerun` is what the stand-in answers to a re-run, `now` the run's attempt and status after it. */
+    async function ran(over: { jobs?: string; rerun: string; now: string }) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-ci-rerun-'))
+      try {
+        const gh = [
+          '#!/bin/bash',
+          'case "$*" in',
+          `  *"/attempts/"*) echo '${over.jobs ?? never}';;`,
+          `  "run rerun "*) echo asked >> "$RUNNER_TEMP/asked"; ${over.rerun};;`,
+          `  "api repos/acme/api/actions/runs/7 "*) echo '${over.now}';;`,
+          '  *) echo "unexpected: $*" >&2; exit 9;;',
+          'esac',
+        ].join('\n')
+        writeFileSync(join(dir, 'gh'), gh, { mode: 0o755 })
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env['PATH'] ?? ''}`,
+            RUNNER_TEMP: dir,
+            REPO: 'acme/api',
+            RUN_ID: '7',
+            ATTEMPT: '2',
+            EVENT: 'push',
+            HEAD_BRANCH: 'main',
+            CREATED: '2026-01-01T00:00:00Z',
+          },
+          timeoutMs: 20_000,
+        })
+        const code = 'code' in result.exit ? result.exit.code : null
+        return { ...result, code, asked: readdirSync(dir).includes('asked') }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+    const refusal = 'echo "run 7 cannot be rerun; This workflow is already running" >&2; exit 1'
+
+    it('re-runs a job that never started and succeeds', async () => {
+      const r = await ran({ rerun: 'exit 0', now: '3 queued' })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.asked, true)
+    })
+
+    it('succeeds when someone re-ran the run first: queued, running, or already over again', async () => {
+      for (const now of ['3 queued', '3 in_progress', '3 completed', '2 in_progress']) {
+        const r = await ran({ rerun: refusal, now })
+        assert.equal(r.code, 0, `${now}: ${r.stdout}${r.stderr}`)
+        assert.match(r.stdout, /already re-run by someone else/, now)
+      }
+    })
+
+    it('fails, with what GitHub said, when the re-run was refused and nothing runs', async () => {
+      const r = await ran({ rerun: refusal, now: '2 completed' })
+      assert.equal(r.code, 1)
+      assert.match(r.stdout, /cannot be rerun/)
+    })
+
+    it('leaves a job that ran a step alone', async () => {
+      const jobs = '{"jobs":[{"conclusion":"failure","steps":[{"name":"test"}],"runner_id":4}]}'
+      const r = await ran({ jobs, rerun: 'exit 0', now: '3 queued' })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.asked, false)
+    })
   })
 })
 

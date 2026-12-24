@@ -4,6 +4,7 @@
 # re-run either: its queued jobs end cancelled the same way, and re-running it would cancel the newer run. A run is
 # superseded only when GitHub lists a CI run for the same branch created after it; the list can leave the run itself
 # out, so the first run listed is not proof of a newer one. At most 3 re-runs: it acts only on attempts 1 to 3.
+# When someone re-ran the run first, GitHub refuses the second re-run; that is the wanted outcome and not a failure.
 #
 # Only `gh` and the run's own token (`actions: write`, to re-run); no checkout and no third-party action. Every value
 # from the event goes in through `env`, never into the script: this workflow also fires for a pull request from a fork.
@@ -55,6 +56,13 @@ jobs:
               echo "run $RUN_ID attempt $ATTEMPT: $newer newer run(s) for this branch, not re-running"
             else
               echo "run $RUN_ID attempt $ATTEMPT: all $failed failed jobs never started, re-running them"
-              gh run rerun "$RUN_ID" --failed --repo "$REPO"
+              if ! refused="$(gh run rerun "$RUN_ID" --failed --repo "$REPO" 2>&1)"; then
+                now="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '"\(.run_attempt) \(.status)"')"
+                if [ "$now" = "$ATTEMPT completed" ]; then
+                  echo "$refused"
+                  exit 1
+                fi
+                echo "run $RUN_ID attempt $ATTEMPT: already re-run by someone else (now attempt and status: $now)"
+              fi
             fi
           fi
