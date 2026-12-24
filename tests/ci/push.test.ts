@@ -284,8 +284,9 @@ describe('pnpm push', () => {
 
   it('does not wait for a run in which one job never started and another failed', async () => {
     const received = record()
-    const jobs = RED.jobs.map((j, n) => (n === 0 ? { ...j, steps: [] } : j))
-    assert.ok(jobs.slice(1).some((j) => j.conclusion === 'failure' && j.steps.length > 0))
+    const failed = RED.jobs.filter((j) => j.conclusion === 'failure')
+    assert.equal(failed.length, 2, 'control: two failed jobs to start from')
+    const jobs = RED.jobs.map((j) => (j === failed[0] ? { ...j, steps: [] } : j))
     r.play({ views: [{ ...RED, jobs }] })
     const result = await r.push()
     assert.equal(result.code, 1, result.out)
