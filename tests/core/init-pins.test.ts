@@ -16,6 +16,7 @@ import { loadSqlite } from '../../src/ports/sqlite.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { clearState } from '../approvalFixtures.js'
 import { FakeGithub, json } from '../fake-github.js'
+import { liveRun } from '../liveRun.js'
 import { CONFIG, HOOK, rig } from '../setup-rig.js'
 
 const HEAD = 'a'.repeat(40)
@@ -277,8 +278,47 @@ describe('init and an unreadable recorded repository id', () => {
     assert.equal(gate('9001'), 'not_opted_in')
   })
 
-  it('at a terminal, n or Enter or anything else or no answer leaves it as it was', async () => {
-    for (const answers of [['n'], [''], ['maybe'], []]) {
+  it('a cancelled question records nothing and says only that init stopped', async () => {
+    const { code, out, err } = await run({ interactive: true, answers: [], github: found() })
+    assert.equal(code, 1)
+    assert.doesNotMatch(out, /Left acme\/api/)
+    assert.match(err, /stopped at a question\./)
+    assert.equal(store.getPin(REPO), null)
+  })
+
+  it('counts an id recorded before a cancelled question as written', async () => {
+    store.pinRepository('acme/web', '5002', NOW)
+    await damage('acme/web')
+    // beside the list the background question comes first; printing plain lines, after the ids
+    for (const [flags, answers] of [
+      [[], ['n', 'y']],
+      [['--plain'], ['y']],
+    ] as const) {
+      await damage(REPO)
+      const r = await rig({
+        store,
+        github: found(),
+        interactive: true,
+        answers: [...answers],
+        files: { [CONFIG]: CONFIG_TEXT },
+      })
+      const done = await liveRun(r.ports, ['init', ...flags])
+      const screen = done.screen.replace(/\n\s+/g, ' ')
+      assert.equal(done.code, 1, screen)
+      assert.equal(store.getPin(REPO), '9001')
+      assert.ok(
+        screen.includes(
+          'prowlet: stopped at a question. Your settings are kept as they were. The repository id of acme/api was recorded.',
+        ),
+        screen,
+      )
+      assert.ok(!screen.includes('Nothing was written'), screen)
+      assert.ok(!screen.includes('Left acme/web'), screen)
+    }
+  })
+
+  it('at a terminal, n or Enter or anything else leaves it as it was', async () => {
+    for (const answers of [['n'], [''], ['maybe']]) {
       const { out } = await run({ interactive: true, answers, github: found() })
       assert.match(out, /Left acme\/api as it was\./)
       assert.equal(store.getPin(REPO), null)

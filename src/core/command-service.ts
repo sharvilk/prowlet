@@ -28,6 +28,8 @@ import {
 
 const SYNOPSIS = 'service install|remove'
 const RESTART_SYNOPSIS = 'restart'
+const LOOK_UNFINISHED =
+  'PRowlet was restarted, but its first look at GitHub did not finish. Run `prowlet status` to see where it stands, or `prowlet doctor` to see why.'
 
 export async function serviceCommand(context: CommandContext): Promise<number> {
   const { args, io, ports } = context
@@ -99,16 +101,16 @@ async function restart(
   nothingToDo: () => void,
 ): Promise<number> {
   const { ports } = context
-  const stop = (step: string, reason: string): number => {
+  const stop = (step: string, reason: string, advice?: string): number => {
     view.failed(step, shortReason(reason))
-    view.error(`prowlet: ${reason}`)
+    view.error(`prowlet: ${reason}`, advice)
     return EXIT_FAILED
   }
 
   view.start('restart')
   const since = ports.clock.now()
   const restarted = await restartService(ports)
-  if (restarted.ok === false) return stop('restart', restarted.reason)
+  if (restarted.ok === false) return stop('restart', restarted.reason, restarted.advice)
   if (restarted.ok === 'foreground') {
     const held = describeLiveness({ kind: 'foreground', pid: restarted.pid }, ports.app.paths.log)
     view.line(`${held.line} Nothing was restarted.`)
@@ -125,10 +127,11 @@ async function restart(
     return stop(
       'look',
       `restarted, but it has not finished a check or claimed a review yet; check \`prowlet status\` and ${ports.app.paths.log}`,
+      LOOK_UNFINISHED,
     )
   }
   const alive = describeLiveness(heartbeat, ports.app.paths.log)
-  if (!alive.ok) return stop('look', alive.line)
+  if (!alive.ok) return stop('look', alive.line, LOOK_UNFINISHED)
   view.chatter(alive.line)
   view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
   return EXIT_OK

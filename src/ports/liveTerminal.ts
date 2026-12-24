@@ -2,6 +2,7 @@
 // guard that gives the terminal back however the process ends.
 
 import type { LiveTerminal } from '../core/ports.js'
+import { inForeground } from './process.js'
 import { quietWriter } from './terminalOutput.js'
 
 const FALLBACK = { columns: 80, rows: 24 }
@@ -19,6 +20,7 @@ export function nodeLiveTerminal(): LiveTerminal {
       rows: process.stdout.rows > 0 ? process.stdout.rows : FALLBACK.rows,
     }),
     write,
+    foreground: inForeground,
     every(ms, tick) {
       const timer = setInterval(tick, ms)
       timer.unref()

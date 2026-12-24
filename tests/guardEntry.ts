@@ -8,7 +8,9 @@ const how = process.argv[2] ?? ''
 const terminal = nodeLiveTerminal()
 const say = (text: string): void => void process.stdout.write(`${text}\n`)
 
-if (how === 'idle') {
+if (how === 'front') {
+  say(`front:${terminal.foreground()}`)
+} else if (how === 'idle') {
   terminal.every(10, () => undefined)
   say('idle')
 } else {

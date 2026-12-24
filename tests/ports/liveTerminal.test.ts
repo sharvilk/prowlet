@@ -58,10 +58,14 @@ print(json.dumps({'signal': os.WTERMSIG(status) if os.WIFSIGNALED(status) else 0
 type Played = { signal: number; code: number | null; left: number; out: string }
 type Keyed = [until: string, kind: 'key' | 'signal', value: number | string]
 
-async function onTerminal(run: string, steps: readonly Keyed[]): Promise<Played> {
+async function onTerminal(
+  run: string,
+  steps: readonly Keyed[],
+  entry: string = ENTRY,
+): Promise<Played> {
   const ran = await nodeProcesses.run(
     'python3',
-    ['-I', '-c', DRIVER, JSON.stringify(steps), process.execPath, ENTRY, run],
+    ['-I', '-c', DRIVER, JSON.stringify(steps), process.execPath, entry, run],
     {
       cwd: process.cwd(),
       env: { PATH: process.env['PATH'], TERM: 'xterm' },
@@ -132,6 +136,14 @@ describe('nodeLiveTerminal', () => {
   it('does not keep the process running with its timer', async () => {
     const ran = await guarded('idle')
     assert.deepEqual([ran.exit.code, ran.timedOut, ran.stdout], [0, false, 'idle\n'])
+  })
+
+  it("knows whether it is in the terminal's foreground group", async () => {
+    const front = await onTerminal('front', [], GUARDED)
+    assert.ok(front.out.includes('front:true'), front.out)
+    // a process group of its own, which no terminal has in front
+    const behind = await guarded('front')
+    assert.equal(behind.stdout, 'front:false\n', behind.stderr)
   })
 
   it('gives the terminal back on Ctrl-C in the middle, and the process still ends by that signal', async () => {

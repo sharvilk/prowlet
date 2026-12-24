@@ -6,7 +6,7 @@
 // group, so its grandchildren end with it. A run resolves when the program exits, not when its
 // pipes close: a grandchild that keeps a pipe open cannot hold the result back.
 
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import type { Readable } from 'node:stream'
 
 import type { ProcessPort, Ran, StartOptions } from '../core/ports.js'
@@ -19,6 +19,29 @@ export const END_GRACE_MS = 10_000
 
 /** After the program exits, how long its pipes may stay open before the output is taken as it is. */
 export const DRAIN_MS = 500
+
+/** The longest the look at this process's own state may take. */
+const STATE_LOOK_MS = 1_000
+
+/**
+ * Whether this process is in its terminal's foreground group: `ps` marks such a process's state with `+`. Node has no
+ * call for it, and the answer is needed before the next frame, so this one waits for the program. Where `ps` cannot
+ * answer, the answer is yes.
+ */
+export function inForeground(): boolean {
+  try {
+    const state = execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(process.pid)], {
+      encoding: 'utf8',
+      env: {},
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: STATE_LOOK_MS,
+      killSignal: 'SIGKILL',
+    })
+    return state.includes('+')
+  } catch {
+    return true
+  }
+}
 
 /** Drops a trailing, cut-off UTF-8 sequence so the text never ends in a broken character. */
 function wholeCharacters(bytes: Buffer): Buffer {

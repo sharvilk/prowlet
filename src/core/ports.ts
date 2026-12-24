@@ -418,6 +418,8 @@ export type LiveTerminal = {
    * `job.suspend` is called before Ctrl-Z stops the process, `job.resume` when it goes on.
    */
   guard(restore: () => void, job?: { suspend(): void; resume(): void }): () => void
+  /** Whether this process is in the terminal's foreground group now. It starts a program: ask rarely. */
+  foreground(): boolean
 }
 
 /** The full-screen terminal the `tui` command draws on. */

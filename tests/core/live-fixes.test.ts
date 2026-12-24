@@ -94,11 +94,37 @@ describe('init says what a failed run left behind', () => {
     const failed = await at({ load: REFUSED }, ...INIT)
     has(
       flat(failed.screen),
-      '(● ●)? PRowlet is not running in the background yet (`launchctl bootstrap` failed',
-      'fix that, then run `prowlet service install`.',
+      '(● ●)? macOS did not start PRowlet in the background. Allow PRowlet under Login Items in System Settings, then run `prowlet service install`.',
       "The service's output goes to ~/.prowlet/prowlet.log.",
     )
     lacks(failed.screen, 'configured ✔', LOG, '          launchctl')
+    assert.match(failed.screen, /✖ +Background service +`launchctl bootstrap` failed \(exit 5\)/)
+  })
+})
+
+describe('a question cancelled after something was written', () => {
+  const owlCancelled = async (options: Options, answers: string[]): Promise<string> => {
+    const r = await rig({ interactive: true, answers, passOnSleep: 1, ...options })
+    r.ports.setup.terminal.interrupted = () => true
+    // --plain: a terminal that draws nothing asks the background and owl questions as it goes
+    const { code, err } = await r.prowlet('init', '--plain')
+    assert.equal(code, 130, err)
+    assert.ok(r.files.files.has(PLIST))
+    return err
+  }
+
+  it('says what is there when the service was set up before the owl question', async () => {
+    assert.equal(
+      await owlCancelled({ files: { [CONFIG]: KEPT } }, ['y']),
+      'prowlet: stopped at a question. Your settings are kept as they were. The startup file is in place and the service is running.\n',
+    )
+  })
+
+  it('says the same on a fresh setup', async () => {
+    assert.equal(
+      await owlCancelled({}, ['octo/app', '', 'y']),
+      'prowlet: stopped at a question. Your settings are saved. The startup file is in place and the service is running.\n',
+    )
   })
 })
 
@@ -169,6 +195,152 @@ describe('a standard error that is not a terminal', () => {
     assert.ok(!err.includes('\x1b'))
     has(terminal.text(), '✖   First look at GitHub', '(● ●)?', '          prowlet status')
   })
+
+  for (const [command, options] of [
+    ['doctor', { claude: ran(1, '{"loggedIn":false}\n') }],
+    ['init', { claude: ran(1, '{"loggedIn":false}\n') }],
+    ['init', { gh: ran(1, '', 'not logged in\n') }],
+  ] as const) {
+    it(`${command} writes a script's standard error when only that is not a terminal`, async () => {
+      const argv = command === 'init' ? INIT : [command]
+      const script = await (await rig(options)).prowlet(...argv)
+      const terminal = fakeLive(100, 40, true, false)
+      let err = ''
+      await main(
+        argv,
+        { out: terminal.write, err: (text) => (err += text) },
+        { ...(await rig(options)).ports, live: terminal },
+        { version: '0' },
+      )
+      assert.equal(err, script.err)
+      has(terminal.text(), '(● ●)?')
+    })
+  }
+})
+
+describe('a failure at a terminal is told in plain sentences', () => {
+  /** What follows the eyes, unwrapped. */
+  const help = (screen: string): string => flat(screen).split('(● ●)?')[1] ?? ''
+
+  it('has no nested brackets and no error code, in every scripted run', async () => {
+    for (const scenario of SCENARIOS) {
+      const live = fakeLive(100)
+      await scenario.run({
+        ports: (ports) => ({ ...ports, live }),
+        tap: (text) => live.write(text),
+      })
+      const said = help(live.text())
+      assert.doesNotMatch(said, /\([^()]*\(|\(E[A-Z]+\)|\(exit /, `${scenario.name}: ${said}`)
+    }
+  })
+
+  it('a first look that never finished', async () => {
+    const failed = await at({}, ...INIT)
+    has(
+      help(failed.screen),
+      'PRowlet is installed, but its first look at GitHub did not finish. Run `prowlet doctor` to see why.',
+    )
+    assert.match(failed.screen, /✖ +First look at GitHub +installed but not running yet/)
+  })
+
+  it('a restart with nothing installed', async () => {
+    const failed = await at({}, 'restart')
+    has(
+      help(failed.screen),
+      'PRowlet is not set up to run in the background. Run `prowlet service install` to set it up.',
+    )
+  })
+
+  it('a menu bar app launchd refuses', async () => {
+    const failed = await at({ load: ran(1, '', 'refused\n') }, 'menubar', 'install')
+    has(
+      help(failed.screen),
+      'macOS did not start the owl. It is installed and starts at your next login.',
+    )
+    assert.match(failed.screen, /✖ +Start it +launchctl could not start the menu bar/)
+  })
+
+  it('a reset while another PRowlet runs in a terminal', async () => {
+    const r = await machine({
+      rig: { loaded: true, files: { [PLIST]: await plistOf() } },
+      lockHeldBy: 4242,
+    })
+    await seedFolder()
+    const failed = await liveRun(r.ports, ['reset', '--yes'])
+    has(
+      help(failed.screen),
+      'Another PRowlet is running in this state folder, as process 4242, so nothing was changed. Stop it with Ctrl-C in its terminal, then run `prowlet reset` again.',
+    )
+    assert.match(failed.screen, /✖ +Stop the service +another PRowlet is running/)
+  })
+})
+
+describe('after Ctrl-Z and `bg`', () => {
+  const stopped = () => {
+    const terminal = fakeLive(100)
+    const clock = fixedClock(0)
+    const io = { out: terminal.write, err: terminal.write }
+    const view = progress({ io, clock, env: {}, terminal, plain: false })
+    view.begin('T', [{ id: 'a', name: 'One' }])
+    view.start('a')
+    const [job] = [...terminal.jobs]
+    assert.ok(job !== undefined)
+    job.suspend()
+    terminal.write('$ bg\n$ typing')
+    terminal.inFront = false
+    return { terminal, clock, view, job }
+  }
+
+  it('draws nothing and keeps the cursor shown until it is in the foreground again', () => {
+    const { terminal, clock, view, job } = stopped()
+    job.resume()
+    assert.equal(terminal.asks, 1)
+    for (let ms = 150; ms <= 3_000; ms += 150) {
+      clock.set(ms)
+      terminal.tick()
+    }
+    assert.equal(terminal.text(), '$ bg\n$ typing')
+    assert.ok(terminal.cursorShown())
+    assert.ok(terminal.asks <= 4, `asked ${terminal.asks} times`)
+    view.pause()
+    assert.equal(terminal.text(), '$ bg\n$ typing')
+    view.start('a')
+    assert.equal(terminal.text(), '$ bg\n$ typing')
+    assert.ok(terminal.cursorShown())
+    terminal.write('\n')
+    terminal.inFront = true
+    clock.set(5_000)
+    terminal.tick()
+    has(terminal.text(), '$ typing', 'One')
+    assert.ok(!terminal.cursorShown())
+    view.dispose()
+  })
+
+  it('goes quiet when it is continued in the background without having been told of a stop', () => {
+    const { terminal, view, job } = stopped()
+    terminal.inFront = true
+    job.resume()
+    terminal.inFront = false
+    terminal.write('$ typing')
+    const before = terminal.text()
+    job.resume()
+    terminal.tick()
+    assert.equal(terminal.text(), before)
+    assert.ok(terminal.cursorShown())
+    view.dispose()
+  })
+
+  for (const continued of [true, false]) {
+    it(`leaves the final list when the work ends ${continued ? 'in the background' : 'before it was drawn again'}`, () => {
+      const { terminal, view, job } = stopped()
+      if (continued) job.resume()
+      terminal.write('\n')
+      view.done('a', 'found')
+      view.end(0)
+      assert.match(terminal.text(), /✔ +One +found/)
+      assert.ok(terminal.cursorShown())
+    })
+  }
 })
 
 describe('the rest of what is shown', () => {

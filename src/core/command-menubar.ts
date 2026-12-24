@@ -127,7 +127,7 @@ async function install(context: CommandContext): Promise<number> {
     let code = EXIT_OK
     if (outcome.ok === false) {
       view.failed(phase, shortReason(outcome.reason))
-      view.error(`prowlet: ${outcome.reason}`)
+      view.error(`prowlet: ${outcome.reason}`, outcome.advice)
       code = EXIT_FAILED
     } else {
       view.done(phase, PHASE_DONE[phase])

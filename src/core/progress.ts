@@ -9,7 +9,8 @@
 //
 // The terminal is given back on every way out: `end`, `dispose`, the process exiting (a thrown error too) and,
 // while the command does not listen for them itself, Ctrl-C, `kill` and a closed terminal, after which the process
-// ends by that same signal. A stop from the keyboard (Ctrl-Z) takes the drawing off, and coming back draws it anew.
+// ends by that same signal. A stop from the keyboard (Ctrl-Z) takes the drawing off, and coming back to the
+// foreground draws it anew; a command continued in the background (`bg`) draws nothing until then.
 // The timer behind the moving eyes never keeps the process running.
 
 import type { Io } from './commands.js'
@@ -47,9 +48,9 @@ export type Progress = {
   chatter(text: string): void
   /**
    * A line for standard error; on a terminal a failed command shows it beside what to type, in the words of `shown`
-   * when given (null: not shown there).
+   * when given (null: not shown there). A `text` of null is said at a terminal only.
    */
-  error(text: string, shown?: string | null): void
+  error(text: string | null, shown?: string | null): void
   begin(title: string, steps: readonly StepSpec[]): void
   start(id: string, more?: { why?: string; maxMs?: number }): void
   done(id: string, result: string): void
@@ -69,6 +70,8 @@ export type Progress = {
 export const REDRAW_MS = 150
 /** A narrower terminal gets one line for each finished step instead of the list. */
 export const MIN_COLUMNS = 60
+/** How often a command in the background looks whether it is in the foreground again. */
+const FOREGROUND_LOOK_MS = 1_000
 const RESULT_MAX = 200
 const SENTENCE_MAX = 2000
 
@@ -155,7 +158,9 @@ function plainProgress(io: Io): Progress {
     live: false,
     line: out,
     chatter: out,
-    error: (text) => io.err(`${text}\n`),
+    error: (text) => {
+      if (text !== null) io.err(`${text}\n`)
+    },
     begin: nothing,
     start: nothing,
     done: nothing,
@@ -179,12 +184,13 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
   let printed = new Set<string>()
   let waiting: { text: string; since: number; seconds: boolean } | null = null
   let began = 0
-  const held: { to: 'out' | 'err'; text: string; shown?: string | null }[] = []
+  const held: { to: 'out' | 'err'; text: string | null; shown?: string | null }[] = []
   /** The lines on the screen that the next drawing replaces. */
   let drawn: string[] = []
   let release: (() => void) | null = null
-  /** Stopped from the keyboard: nothing is drawn until the process goes on. */
-  let suspended = false
+  /** Why nothing is drawn: a stop from the keyboard is under way, or the process went on in the background. */
+  let quiet: 'no' | 'stopped' | 'background' = 'no'
+  let lookedAt = 0
 
   const clean = (text: string, max = RESULT_MAX): string =>
     cleanText(withoutHome(text, options.home ?? ''), max)
@@ -236,9 +242,23 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
     drawn = []
   }
 
+  /** Takes off what is drawn, if the screen still holds it. */
+  const wipe = (): void => {
+    const to = back()
+    if (to !== null && drawn.length > 0) terminal.write(`${to}${CLEAR_BELOW}`)
+    drawn = []
+  }
+
   const draw = (): void => {
-    if (suspended) return
+    if (quiet === 'stopped') return
     const now = clock.now()
+    if (quiet === 'background') {
+      if (now - lookedAt < FOREGROUND_LOOK_MS) return
+      lookedAt = now
+      if (!terminal.foreground()) return
+      quiet = 'no'
+      terminal.write(HIDE_CURSOR)
+    }
     const { columns } = terminal.size()
     let lines: string[]
     if (waiting !== null) {
@@ -255,7 +275,11 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
   }
 
   const flush = (): void => {
-    for (const { to, text } of held.splice(0)) io[to](`${text}\n`)
+    for (const { to, text, shown } of held.splice(0)) {
+      // a terminal gets the words meant for a person; a file gets the script's
+      const said = to === 'err' && terminal.errorTty && typeof shown === 'string' ? shown : text
+      if (said !== null) io[to](`${said}\n`)
+    }
   }
 
   const letGo = (): void => {
@@ -265,7 +289,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
 
   const hold = (): void => {
     if (release !== null) return
-    terminal.write(HIDE_CURSOR)
+    if (quiet === 'no') terminal.write(HIDE_CURSOR)
     const stopTimer = terminal.every(REDRAW_MS, draw)
     const unguard = terminal.guard(
       () => {
@@ -275,7 +299,6 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
       { suspend, resume },
     )
     release = () => {
-      suspended = false
       stopTimer()
       unguard()
       terminal.write(SHOW_CURSOR)
@@ -284,25 +307,34 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
 
   /** For a stop from the keyboard: what is drawn is taken off and the cursor shown, so the shell gets a clean screen. */
   const suspend = (): void => {
-    const to = back()
-    if (to !== null && drawn.length > 0) terminal.write(`${to}${CLEAR_BELOW}`)
-    drawn = []
-    suspended = true
+    wipe()
+    quiet = 'stopped'
     terminal.write(SHOW_CURSOR)
   }
 
-  /** Back in the foreground: everything is drawn anew, below what the shell has written since. */
+  /**
+   * The process goes on. In the foreground everything is drawn anew, below what the shell has written since; in the
+   * background the screen is the shell's, so nothing is taken off or drawn until a later look finds the foreground.
+   */
   const resume = (): void => {
-    if (!suspended) return
-    suspended = false
-    terminal.write(HIDE_CURSOR)
-    drawn = []
-    draw()
+    if (!terminal.foreground()) {
+      quiet = 'background'
+      lookedAt = clock.now()
+      drawn = []
+      terminal.write(SHOW_CURSOR)
+    } else if (quiet !== 'no') {
+      quiet = 'no'
+      terminal.write(HIDE_CURSOR)
+      drawn = []
+      draw()
+    }
   }
 
   /** The list as it stands, left on the screen; a step that had not ended is shown as not done. */
   const settle = (): void => {
     if (waiting !== null) clear()
+    // the last list is what the command leaves behind, so it is written wherever the process is
+    quiet = 'no'
     if (open) {
       for (const step of steps) if (step.state === 'running') step.state = 'waiting'
       draw()
@@ -315,9 +347,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
   const clear = (): void => {
     if (waiting === null) return
     waiting = null
-    const to = back()
-    if (to !== null) terminal.write(`${to}${CLEAR_BELOW}`)
-    drawn = []
+    wipe()
     letGo()
   }
 
@@ -329,9 +359,9 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
     draw()
   }
 
-  const say = (to: 'out' | 'err', text: string, shown?: string | null): void => {
+  const say = (to: 'out' | 'err', text: string | null, shown?: string | null): void => {
     if (open) held.push({ to, text, ...(shown === undefined ? {} : { shown }) })
-    else io[to](`${text}\n`)
+    else if (text !== null) io[to](`${text}\n`)
   }
 
   return {
@@ -377,8 +407,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
       }),
     pause() {
       if (!open) return
-      const to = back()
-      if (!small && to !== null) terminal.write(`${to}${CLEAR_BELOW}`)
+      if (!small) wipe()
       drawn = []
       letGo()
       flush()
@@ -421,7 +450,9 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
           commands.push(ending.again)
         }
         // nothing is drawn on a standard error that is not a terminal: it gets the plain lines a script gets
-        if (!terminal.errorTty) for (const h of failures) io.err(`${h.text}\n`)
+        if (!terminal.errorTty) {
+          for (const h of failures) if (h.text !== null) io.err(`${h.text}\n`)
+        }
         const help = helpLines(
           sentences,
           commands,

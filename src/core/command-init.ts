@@ -99,6 +99,10 @@ const WEBHOOK_SENDS =
   "the repository, the pull request's number, title and address, and a line with finding counts. " +
   'Never code, a token or the review itself.'
 const MAX_WEBHOOK_TRIES = 3
+const NO_ACCOUNT_ADVICE =
+  '`gh` does not name a GitHub account PRowlet can use. Run `gh auth login`, then `prowlet init` again.'
+const NOT_STARTED_ADVICE =
+  'PRowlet is not running in the background yet. Run `prowlet doctor` to see why.'
 
 type Flags = {
   yes: boolean
@@ -155,6 +159,10 @@ type Run = {
   before?: Standing
   /** Whether the background service was set up, for what can be done next. */
   running: boolean
+  /** Whether it is running itself, and not waiting for a PRowlet in a terminal to stop. */
+  confirmed: boolean
+  /** The repositories whose id was recorded again. */
+  recorded: string[]
 }
 
 type Standing = Awaited<ReturnType<typeof serviceStanding>>
@@ -188,15 +196,25 @@ async function leftBehind(run: Run): Promise<{ wrote: boolean; said: string }> {
   const { before, settings } = run
   const parts: string[] = []
   const about = SETTINGS_SAID[settings]
-  let wrote = settings === 'saved'
+  const { recorded } = run
+  const ids =
+    recorded.length === 0
+      ? null
+      : `The repository id${recorded.length === 1 ? '' : 's'} of ${recorded.join(' and ')} ${recorded.length === 1 ? 'was' : 'were'} recorded.`
+  let wrote = settings === 'saved' || ids !== null
   if (before !== undefined) {
     const after = await serviceStanding(run.context.ports)
     wrote ||= after.file !== before.file || (after.loaded && !before.loaded)
     if (about !== null) parts.push(about)
+    const service = run.confirmed ? 'running' : after.loaded ? 'loaded' : 'not loaded'
+    if (ids !== null) parts.push(ids)
     parts.push(
-      `The startup file is ${after.file === null ? 'not ' : ''}in place and the service is ${after.loaded ? '' : 'not '}loaded.`,
+      `The startup file is ${after.file === null ? 'not ' : ''}in place and the service is ${service}.`,
     )
-  } else if (wrote && about !== null) parts.push(about)
+  } else if (wrote) {
+    if (about !== null) parts.push(about)
+    if (ids !== null) parts.push(ids)
+  }
   if (!wrote) parts.unshift('Nothing was written.')
   return { wrote, said: parts.join(' ') }
 }
@@ -232,7 +250,14 @@ export async function initCommand(context: CommandContext): Promise<number> {
     plain,
     home: setup.home,
   })
-  const run: Run = { context, view, settings: 'none', running: false }
+  const run: Run = {
+    context,
+    view,
+    settings: 'none',
+    running: false,
+    confirmed: false,
+    recorded: [],
+  }
   try {
     const code = await setUp(run, args)
     view.end(code, await ending(run, code))
@@ -356,14 +381,16 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
   if (checks.failed.length > 0) {
     const code = await refused()
     for (const line of checks.failed) fail(`prowlet: ${line}`)
-    if (!view.live) fail('prowlet: nothing was written')
+    // the list says it in its own words, so this line is for a script's standard error
+    view.error('prowlet: nothing was written', null)
     return code
   }
   const account = checks.account
   if (account === null) {
     const code = await refused()
-    fail(`prowlet: ${INIT_NO_ACCOUNT_SENTENCE}`)
-    if (!view.live) fail('prowlet: nothing was written')
+    view.failed('github', 'no account PRowlet can use')
+    view.error(`prowlet: ${INIT_NO_ACCOUNT_SENTENCE}`, NO_ACCOUNT_ADVICE)
+    view.error('prowlet: nothing was written', null)
     return code
   }
 
@@ -451,7 +478,11 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
           : undefined
       if (!apply) say('Left it as it was. To apply the changes, run init again with --yes.')
       else if (edited === null || edited === undefined) {
-        fail(`prowlet: ${app.paths.config} could not be edited safely; change it by hand`)
+        view.failed('settings', 'could not be edited safely')
+        view.error(
+          `prowlet: ${app.paths.config} could not be edited safely; change it by hand`,
+          `PRowlet could not change your settings file safely. Edit ${app.paths.config} by hand.`,
+        )
         return EXIT_FAILED
       } else {
         write = { text: edited, said: 'Changed it.', changes }
@@ -475,7 +506,11 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
     try {
       await setup.files.writeAtomic(app.paths.config, write.text, 0o600, true)
     } catch (error) {
-      fail(`prowlet: ${app.paths.config} could not be written (${errorCodeOf(error)})`)
+      view.failed('settings', `could not be written (${errorCodeOf(error)})`)
+      view.error(
+        `prowlet: ${app.paths.config} could not be written (${errorCodeOf(error)})`,
+        `PRowlet could not write your settings file at ${app.paths.config}. Check that you can write to that folder, then run \`prowlet init\` again.`,
+      )
       return EXIT_FAILED
     }
     run.settings = 'saved'
@@ -490,8 +525,10 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
 
   if (pinnedTo === null) {
     // An older file the owner chose not to change: PRowlet refuses to run until it is pinned.
-    fail(
+    view.failed('settings', 'no GitHub account in it')
+    view.error(
       `prowlet: ${app.paths.config} still does not say which GitHub account PRowlet acts as, so PRowlet will not run; run \`prowlet init --yes\` to set it to @${account}`,
+      `Your settings file does not say which GitHub account PRowlet acts as, so PRowlet will not run. Run \`prowlet init --yes\` to set it to @${account}.`,
     )
     return EXIT_FAILED
   }
@@ -502,7 +539,11 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
     maxMs: TOTAL_LIMIT_MS,
   })
   await askingStep(context, view, (beside) =>
-    repinStep(beside, { yes: flags.yes, account: pinnedTo }),
+    repinStep(beside, {
+      yes: flags.yes,
+      account: pinnedTo,
+      recorded: (repo) => run.recorded.push(repo),
+    }),
   )
   view.done('settings', write === null ? 'kept as they were' : 'saved in config.toml')
 
@@ -624,23 +665,24 @@ async function backgroundStep(
     return EXIT_OK
   }
 
-  const stuck = (step: string, reason: string): number => {
+  const stuck = (step: string, reason: string, advice = NOT_STARTED_ADVICE): number => {
     view.failed(step, shortReason(reason))
     view.error(
       `configured ✔, background ✗: ${reason}. Fix it, then run \`prowlet service install\`.`,
-      `PRowlet is not running in the background yet (${reason}); fix that, then run \`prowlet service install\`.`,
+      advice,
     )
     view.error(`The service's output goes to ${app.paths.log}`, null)
     return EXIT_BACKGROUND_FAILED
   }
-  if (view.live) run.before = await serviceStanding(ports)
+  // in every mode: a question can still follow, and a cancel says what this step changed
+  run.before = await serviceStanding(ports)
   view.start('service')
   const since = ports.clock.now()
   const installed = await installService(ports, {
     restart: configTouched,
     onStop: () => view.start('service', { why: OWNER_STOPS, maxMs: BOOTOUT_TIMEOUT_MS }),
   })
-  if (!installed.ok) return stuck('service', installed.reason)
+  if (!installed.ok) return stuck('service', installed.reason, installed.advice)
   view.chatter(installed.message)
   view.done(
     'service',
@@ -652,8 +694,16 @@ async function backgroundStep(
   })
   const liveness = await confirmRunning(ports, since, installed)
   const alive = describeLiveness(liveness, app.paths.log)
-  if (!alive.ok) return stuck('look', alive.line)
+  if (!alive.ok) {
+    const how = liveness.kind === 'failed' ? 'failed. It keeps trying' : 'did not finish'
+    return stuck(
+      'look',
+      alive.line,
+      `PRowlet is installed, but its first look at GitHub ${how}. Run \`prowlet doctor\` to see why.`,
+    )
+  }
   run.running = true
+  run.confirmed = liveness.kind !== 'foreground'
   // another PRowlet holds the lock: nothing to tick, and the sentence is shown whole
   if (liveness.kind === 'foreground') view.line(alive.line)
   else {
@@ -716,9 +766,10 @@ async function menubarStep(run: Run, owl: Owl): Promise<void> {
   })
   const outcome = await installMenubar(context.ports)
   if (outcome.ok === false) {
-    view.failed('owl', 'not added')
+    view.failed('owl', shortReason(outcome.reason))
     view.error(
       `The menu bar owl was not added: ${outcome.reason}. Reviews are not affected; \`prowlet menubar install\` tries again.`,
+      'The menu bar owl was not added. Reviews are not affected. Run `prowlet menubar install` to try again.',
     )
     return
   }

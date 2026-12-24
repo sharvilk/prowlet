@@ -43,11 +43,14 @@ const names = (repos: readonly string[]): string =>
 type Answer = RepositoryFacts | 'missing' | 'redirected'
 type Read = { kind: 'answered'; answer: Answer } | { kind: 'failed'; why: string }
 type Say = (line: string) => void
+type Options = {
+  yes: boolean
+  account: string
+  /** Hears each repository whose id was recorded. */
+  recorded?: (repo: string) => void
+}
 
-export async function repinStep(
-  context: CommandContext,
-  options: { yes: boolean; account: string },
-): Promise<void> {
+export async function repinStep(context: CommandContext, options: Options): Promise<void> {
   const say: Say = (line) => context.io.out(`${line}\n`)
   try {
     await look(context, options, say)
@@ -58,11 +61,7 @@ export async function repinStep(
   }
 }
 
-async function look(
-  context: CommandContext,
-  options: { yes: boolean; account: string },
-  say: Say,
-): Promise<void> {
+async function look(context: CommandContext, options: Options, say: Say): Promise<void> {
   const { ports } = context
   const { app } = ports
 
@@ -137,7 +136,9 @@ async function look(
     )
   }
   // Asked after every read, so the time the owner takes over a question never counts against the reads.
-  for (const offer of offers) await ask(context, offer, options, say)
+  for (const offer of offers) {
+    if ((await ask(context, offer, options, say)) === 'cancelled') break
+  }
 }
 
 const sameName = (facts: RepositoryFacts, repo: string): boolean =>
@@ -231,9 +232,9 @@ async function assess(
 async function ask(
   context: CommandContext,
   { repo, answer, confirmed }: Offer,
-  options: { yes: boolean },
+  options: Options,
   say: Say,
-): Promise<void> {
+): Promise<'answered' | 'cancelled'> {
   const { ports } = context
   const { app, setup } = ports
   const head = headOf(repo)
@@ -252,19 +253,22 @@ async function ask(
     say(
       '  Left it as it was. Recording an id needs your own answer at a terminal: run `prowlet init` there, without --yes.',
     )
-    return
+    return 'answered'
   }
   const answered = await setup.terminal.ask(
     `Is this the repository you approved for? Record id ${answer.id} for ${repo}? [y/N] `,
   )
+  // no answer at all: the question was cancelled, and whoever asked says what was left
+  if (answered === null) return 'cancelled'
   if (!yes(answered)) {
     say(`Left ${repo} as it was.`)
-    return
+    return 'answered'
   }
   try {
     const store = await app.openStore()
     try {
       const done = store.rerecordUnreadablePin(repo, answer.id, ports.clock.now())
+      if (done === 'recorded') options.recorded?.(repo)
       say(
         done === 'recorded'
           ? `Recorded id ${answer.id} for ${repo}.`
@@ -278,4 +282,5 @@ async function ask(
   } catch (error) {
     say(`${repo}: the id could not be recorded (${errorCodeOf(error)}); nothing was changed.`)
   }
+  return 'answered'
 }

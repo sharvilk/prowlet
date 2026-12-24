@@ -82,7 +82,7 @@ describe('init at a terminal', () => {
       failed.screen,
       '✖   First look at GitHub',
       '○   Owl in the menu bar',
-      '          prowlet service install',
+      '          prowlet doctor',
       'Your settings are saved.',
     )
     given(failed)
@@ -190,7 +190,11 @@ describe('menubar install at a terminal', () => {
   it('stops at the step that failed', async () => {
     const failed = await at({ load: ran(1, '', 'refused\n') }, 'menubar', 'install')
     assert.equal(failed.code, 1)
-    has(failed.screen, '✖   Start it', '(● ●)? launchctl could not start the menu bar')
+    has(
+      failed.screen,
+      '✖   Start it        launchctl could not start the menu bar',
+      '(● ●)? macOS did not start the owl.',
+    )
     given(failed)
   })
 })
@@ -221,7 +225,11 @@ describe('reset at a terminal', () => {
   it('marks the move that failed and keeps the sentence that says what state things are in', async () => {
     const failed = await run({ failRename: 1 })
     assert.equal(failed.code, 1)
-    has(failed.screen, '✖   Move the history aside', '(● ●)? the backup folder could not be made')
+    has(
+      failed.screen,
+      '✖   Move the history aside   the backup folder could not be made (EACCES)',
+      '(● ●)? PRowlet could not make the backup folder, so nothing was moved.',
+    )
     given(failed)
   })
 })

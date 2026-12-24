@@ -159,7 +159,8 @@ function report(
     }
     view.line('Every check, and the choices that are yours: `prowlet doctor --plain`')
     for (const r of failures) {
-      view.error(besideTheList(`${r.message}${r.fix === null ? '' : ` ${r.fix}`}`))
+      // the script's words are the lines above, on standard output: this is for the terminal alone
+      view.error(null, besideTheList(`${r.message}${r.fix === null ? '' : ` ${r.fix}`}`))
     }
     view.end(code, {
       title: warned === 0 ? 'All is well' : `All is well, with ${counted(warned)}`,

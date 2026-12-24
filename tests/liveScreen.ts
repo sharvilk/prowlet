@@ -16,6 +16,9 @@ export type FakeLive = LiveTerminal & {
   /** Runs every timer once. */
   tick(): void
   resize(columns: number, rows: number): void
+  /** Whether the process is in the terminal's foreground, and how often that was asked. */
+  inFront: boolean
+  asks: number
 }
 
 export function fakeLive(columns = 80, rows = 40, tty = true, errorTty = true): FakeLive {
@@ -57,7 +60,13 @@ export function fakeLive(columns = 80, rows = 40, tty = true, errorTty = true): 
     }
   }
 
-  return {
+  const terminal: FakeLive = {
+    inFront: true,
+    asks: 0,
+    foreground() {
+      terminal.asks += 1
+      return terminal.inFront
+    },
     tty,
     errorTty,
     size: () => size,
@@ -85,4 +94,5 @@ export function fakeLive(columns = 80, rows = 40, tty = true, errorTty = true): 
       size = { columns: c, rows: r }
     },
   }
+  return terminal
 }
