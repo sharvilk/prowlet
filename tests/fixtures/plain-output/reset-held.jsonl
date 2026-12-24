@@ -1,0 +1,2 @@
+["err","prowlet: another PRowlet is running in this state folder (process 4242), so nothing was changed; stop it (press Ctrl-C in its terminal, or run `kill 4242`), then run `prowlet reset` again\n"]
+["exit",1]
