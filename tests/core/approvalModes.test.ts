@@ -240,7 +240,8 @@ describe('a finding set aside by a note and note_aside_holds_approval', () => {
     it('leaves a standing finding, a held dropped one and a held lowered one to their own outcomes', () => {
       assert.deepEqual(sameWithoutNote({ majors: 1 }, {}), COMMENT)
       assert.equal(notApprovedOf(sameWithoutNote({}, {}, { dropped: 1 })), 'dropped')
-      assert.equal(notApprovedOf(sameWithoutNote({}, {}, { lowered: 1, nits: 1 })), 'lowered')
+      const holds = { loweredHoldsApproval: true }
+      assert.equal(notApprovedOf(sameWithoutNote({}, holds, { lowered: 1, nits: 1 })), 'lowered')
     })
 
     it('a repository that does not post is decided as it would be without notes when approving is also off for it', () => {
@@ -418,8 +419,8 @@ describe('approval modes', () => {
       assert.deepEqual(decide({ minors: 2 }, { refutedHoldsApproval: 'all' }, refuted), COMMENT)
     })
 
-    it('does not approve beside a lowered finding unless the repository turns that hold off', () => {
-      assert.deepEqual(decide({ minors: 2 }, {}, { lowered: 1, nits: 1 }), COMMENT)
+    it('approves beside a lowered finding unless the repository makes it hold', () => {
+      assert.deepEqual(decide({ minors: 2 }, {}, { lowered: 1, nits: 1 }), WITH_COMMENTS)
       assert.deepEqual(
         decide({ minors: 2 }, { loweredHoldsApproval: true }, { lowered: 1, nits: 1 }),
         COMMENT,
@@ -646,7 +647,7 @@ describe('approval modes, over random verdicts', () => {
       const { minors = 0, majors = 0, security = 0, intent = 0 } = counts
       const holdingDropped =
         (over.dropped ?? 0) - (refuted === 'lens' ? (over.refutedTrace ?? 0) : 0)
-      const loweredHeld = (over.lowered ?? 0) > 0 && loweredHolds !== false
+      const loweredHeld = (over.lowered ?? 0) > 0 && loweredHolds === true
       const minorQuestions = over.questionMinors ?? 0
       const quiet = (over.questions ?? 0) === minorQuestions && holdingDropped === 0 && !loweredHeld
       const effective = mode === undefined ? 'balanced' : mode

@@ -203,7 +203,7 @@ export function keyOfKept(kept: StoredReviewRecord['findings'][number]): string 
  * their bodies are the same; otherwise they stay separate, so each needs its own cited fix. That is the
  * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
  * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
- * `lowered_holds_approval` says they hold (it does unless it is false). Most severe first. A fingerprint can be listed more than once, when two findings with it have different bodies. The owner's dismissals
+ * `lowered_holds_approval` says they hold (only when it is true). Most severe first. A fingerprint can be listed more than once, when two findings with it have different bodies. The owner's dismissals
  * are not applied here (see `splitDismissedEarlier`), so the findings view can still list a dismissed finding.
  */
 type EarlierRecord = Pick<StoredReviewRecord, 'findings'> &
@@ -313,7 +313,7 @@ function kindOf(
 ): EarlierKind | null {
   if (kept.kept) {
     if (isAboveNit(severity)) return 'blocking'
-    // A record from before `lowered` was kept has no such field: its nit may have been lowered, so it holds when the setting does.
+    // A record from before `lowered` was kept has no such field: its nit may have been lowered, so it holds where the repository's setting says lowered ones do.
     return kept.lowered !== false && loweredNitsHold(settings.loweredHoldsApproval)
       ? 'lowered'
       : null
@@ -325,11 +325,8 @@ function kindOf(
   return holds ? 'refuted' : null
 }
 
-const lensOfSet = (
-  set: readonly { category: string; lens: LensName }[],
-  own: LensName,
-): LensName => {
-  if (set.some((one) => isSecurityFinding(one.category, one.lens))) return 'security'
+const lensOfSet = (set: readonly { lens: LensName }[], own: LensName): LensName => {
+  if (set.some((one) => one.lens === 'security')) return 'security'
   return set.some((one) => one.lens === 'intent') ? 'intent' : own
 }
 

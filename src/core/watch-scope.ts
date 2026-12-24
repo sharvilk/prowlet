@@ -50,8 +50,8 @@ export type RepoSettings = {
    */
   approveRequiresFullRead: boolean
   /**
-   * A finding the verifier or the tie-break lowered to a nit holds an approval back when true (the default). When
-   * false the nit is listed and the review may approve.
+   * A finding the verifier or the tie-break lowered to a nit is one more nit: it is listed and the review may approve.
+   * When true it holds an approval back instead. The default is false.
    */
   loweredHoldsApproval: boolean
   /**
@@ -117,7 +117,7 @@ export type PostSettings = {
   holdForOthers: boolean
   /** The repository's `approve_requires_full_read` (default true). */
   approveRequiresFullRead: boolean
-  /** The repository's `lowered_holds_approval`: default true: a finding lowered to a nit holds an approval; false turns that off (read again for a held approval). */
+  /** The repository's `lowered_holds_approval`: default false: a finding lowered to a nit is one more nit; true makes it hold an approval (read again for a held approval). */
   loweredHoldsApproval: boolean
   /** The repository's `note_aside_holds_approval` (default true): a held approval whose review set a finding aside by a note ends while it is true. */
   noteAsideHoldsApproval: boolean
@@ -140,7 +140,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   holdForOthers: true,
   publish: 'draft',
   approveRequiresFullRead: true,
-  loweredHoldsApproval: true,
+  loweredHoldsApproval: false,
   noteAsideHoldsApproval: true,
   refutedHoldsApproval: 'lens',
   approvalMode: 'balanced',
@@ -338,15 +338,14 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         const v = value[key]
         if (v === undefined) continue
         // Approval is an explicit choice for one repository, never for everything an owner has. Only a looser
-        // value is refused on a pattern: a value looser than the default. lowered_holds_approval defaults to true, so
-        // false is the looser one there; note_aside_holds_approval = true is its default and is allowed.
+        // value is refused on a pattern: a value looser than the default. note_aside_holds_approval = true is its default
+        // and is allowed, and so is either value of lowered_holds_approval: true is stricter than its default.
         if (
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||
             (key === 'approve' && v === true) ||
             (key === 'hold_for_others' && v === false) ||
             (key === 'approve_requires_full_read' && v === false) ||
-            (key === 'lowered_holds_approval' && v === false) ||
             (key === 'note_aside_holds_approval' && v === false))
         ) {
           return fail(

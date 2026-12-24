@@ -1336,11 +1336,7 @@ describe('findings that held the approval without standing are checked again', (
       [],
       'a lowered nit does not hold when the repository turns that off',
     )
-    assert.equal(
-      earlierFindingsOf({ findings: [lowered] })[0]?.kind,
-      'lowered',
-      'it holds by default',
-    )
+    assert.deepEqual(earlierFindingsOf({ findings: [lowered] }), [], 'nor by default')
     assert.equal(
       earlierFindingsOf({ findings: [lowered] }, { loweredHoldsApproval: true })[0]?.kind,
       'lowered',
@@ -1349,14 +1345,14 @@ describe('findings that held the approval without standing are checked again', (
     assert.deepEqual(earlierFindingsOf({ findings: [plain] }, { loweredHoldsApproval: true }), [])
   })
 
-  it('reads a nit from a record that has no `lowered` field as lowered unless the setting is off, and as nothing then', () => {
+  it('reads a nit from a record that has no `lowered` field as lowered where the setting is on, and as nothing otherwise', () => {
     const old = keptOf({ severity: 'nit' })
     assert.equal('lowered' in old, false)
     assert.equal(
       earlierFindingsOf({ findings: [old] }, { loweredHoldsApproval: true })[0]?.kind,
       'lowered',
     )
-    assert.equal(earlierFindingsOf({ findings: [old] })[0]?.kind, 'lowered')
+    assert.deepEqual(earlierFindingsOf({ findings: [old] }), [])
     assert.deepEqual(earlierFindingsOf({ findings: [old] }, { loweredHoldsApproval: false }), [])
   })
 
@@ -3261,8 +3257,30 @@ describe('a link changes neither finding, and the one entry still weighs the hea
       severity: 'major',
     })
     assert.equal(own.lens, 'correctness')
-    assert.deepEqual([verdict.blocking, verdict.blockingSecurity, verdict.requesting], [1, 1, 0])
+    assert.deepEqual([verdict.blocking, verdict.blockingMajors, verdict.requesting], [1, 1, 0])
     assert.equal(approves(verdict), false)
+  })
+
+  it('keeps a security minor raised again by the same pass one minor, unless the security lens raised it', async () => {
+    const title = 'Pager off by one'
+    const again = async (lens: 'trace' | 'security') => {
+      const run = await review({
+        earlier: joinedOf({
+          id: 'F1',
+          category: 'security',
+          lens,
+          text: `${title}\n${title}: the code does the wrong thing.`,
+        }),
+        followup: { answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:11' }] },
+        found: [reported(title, { category: 'security' })],
+      })
+      assert.equal(run.panel.blocking.length, 1, 'the two are one entry')
+      const result = panelVerdict(run.panel)
+      assert.ok(result.ok)
+      return [result.verdict.blockingSecurity, result.verdict.blockingMinors]
+    }
+    assert.deepEqual(await again('trace'), [0, 1])
+    assert.deepEqual(await again('security'), [1, 0])
   })
 
   it('asks for changes on a confirmed security major folded into a minor', async () => {

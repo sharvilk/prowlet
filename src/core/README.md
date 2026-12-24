@@ -130,9 +130,9 @@ accept_stale_approval = false        # true: approve even where a new push does 
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
 note_aside_holds_approval = true     # true (default): a review in which one of the owner's notes set a finding aside never approves, and when that is all that stands in the way it is left to you with a notice; false: it may approve behind every other gate, and what is written says a note set findings aside (not allowed as false on owner/*)
-lowered_holds_approval = true        # true (default): a finding lowered to a nit holds the approval, and under `strict` a lens minor stops the top-up; false: it is one more nit and may approve, and a lens minor does not stop the top-up (false is refused on owner/*)
+lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval, and under `strict` a lens minor stops the top-up (allowed on owner/*)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
-approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question that is rated above minor, is a security question or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
+approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are up to 5 minors may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a security finding, an intent finding, an open question that is rated above minor, comes from the security lens or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
@@ -1758,12 +1758,12 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not, and the repository's `unusual_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE, and row 23a does not apply | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
-| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open except a plain minor one (`questionMinors`: a question rated minor, not a security finding and not about the pull request doing what it says; each counts as one minor toward the mode's limit, the findings' minors and these together), no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with at most 5 minors in all or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
+| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open except a plain minor one (`questionMinors`: a question rated minor, not from the security lens and not about the pull request doing what it says; each counts as one minor toward the mode's limit, the findings' minors and these together), no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with at most 5 minors in all or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
 | 24 | PASS with a question above a nit that is not a plain minor one (or that is one in `strict`, or beyond the 5 minors of `balanced`; a PASS whose only questions are minor ones the mode lets through is row 23a's approval, when every other approval gate and the note rule hold; when one does not, the PASS with its question is posted exactly as it was before minor questions counted: this row's Comment, with no `notApproved` reason added), or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
-| 24b | `approval.loweredHoldsApproval` is anything but `false` (the repository's `lowered_holds_approval`, `true` by default; absent holds, and only an explicit `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on or absent, a lowered finding holds an approval like a refuted one; with it `false` the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
+| 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`, `false` by default; absent or `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off or absent the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 24c | A note set a finding aside in this review (`heldByNote` above zero), the repository's `note_aside_holds_approval` is true (absent or any value but an explicit `false`; the default), nothing stands that decides the review another way (no blocker, no question, no dropped finding that holds, no lowered one that holds) and every approval gate of row 25 holds, so the note rule is the only thing between this review and an approval. Read the same for a repository that does not post, for a paused queue and for a dry run: the mode is not something else standing, so for a repository that does not post the switches, the opt-in and the gates the decision itself knows (the label, the intent lens, unread files, a sensitive file, unsearched deletions) are looked at, and the gates that need the pull request's state are not (it was never read). A REVISE with only minors that the repository's mode would approve with comments is told the same way when it does not post or the queue is paused (it is a draft only when the mode would not approve the minors anyway). Taken after the held dropped, question and lowered rows and before the rows that post a Comment for a clean PASS | needs-you | `note_set_aside` | with nits or refuted trace candidates left to show, a private draft is written for them (it says a note set a finding aside); otherwise the notice stands alone. Nothing is posted and nothing is approved, and a repository that posts gets no Comment, because one would read as clean while the owner has not looked. The review's own history line says how many findings the owner's notes set aside and the note ids, whatever the setting is; nothing written to GitHub names a note's text or id. Anything else that already keeps the review from approving (approving off in code or by the owner's switch, the repository not opted in, a gate on the pull request or its state, a standing finding, a question, a held dropped or lowered finding) decides as it would without a note, with its own reason, and what is written carries the count sentence. With the setting `false` this row does not apply: the review goes on through the rows below as if no note had set anything aside, and what it writes carries the count sentence |
-| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one unless `lowered_holds_approval` is `false`, no open question (a PASS whose only questions are plain minors is row 23a's), no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`; with the setting true the review is row 24c's needs-you instead), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, every required workflow passed, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one where `lowered_holds_approval` is `true`, no open question (a PASS whose only questions are plain minors is row 23a's), no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`; with the setting true the review is row 24c's needs-you instead), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, every required workflow passed, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
@@ -1845,7 +1845,7 @@ above a nit are minors.
    blocking (confirmed, above a nit)     blocking  = the four parts below, added up (a verdict where they differ is malformed)
    category, lens, severity, fold        blockingMinors   minors that are neither security nor intent
                                          blockingMajors   majors and blockers that are neither
-                                         blockingSecurity category security, or reported by the security lens
+                                         blockingSecurity reported by the security lens, or a major or blocker of category security
                                          blockingIntent   from the intent lens, or tagged `claim` by any pass at major or blocker, and not security
                                          earlierFixed / earlierStill / earlierUnsure   how the earlier findings were settled
                                                            (a still one is in `blocking`, an unsure one in `questions`)
@@ -1870,11 +1870,13 @@ above a nit are minors.
 **How the parts are counted.** Each part counts the entries a review lists, after findings the cross-examiner called one
 problem (in one file or several) are folded into one entry, so five findings of one root cause are one minor. An entry that
 absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
-so folding never hides a security finding from the mode. A finding is a security finding when its category is
-`security` or the security lens reported it, an intent finding when its lens is `intent` (at any severity) or any pass tagged it `claim` and it is a major or a blocker
+so folding never hides a security finding from the mode. A finding weighs as a security finding when
+the security lens reported it, at any severity, or when it is a major or a blocker of the category `security` from any
+pass (`weighsAsSecurity`; a minor of that category from any other pass is one minor like any other, because that lens
+looks for these on purpose and the others use the word loosely), as an intent finding when its lens is `intent` (at any severity) or any pass tagged it `claim` and it is a major or a blocker
 (the change does not do, or only partly does, what the pull request says) and it is not a security finding; a `claim` minor from any other lens keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
-parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
-counted, so a plain nit never holds an approval, whatever its category or lens; the one exception is a finding lowered from above a nit, which holds unless `lowered_holds_approval = false`. `[publishing] fold_duplicates = false` counts every finding. A
+parts apart, so a minor of the security lens counts as security, not as a minor. Only entries above a nit are
+counted, so a nit never holds an approval, whatever its category or lens and whatever it was before the checks; only a repository that sets `lowered_holds_approval = true` lets a finding lowered from above a nit hold one. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
 a hand-built or damaged verdict never approves.
 
@@ -1882,7 +1884,7 @@ a hand-built or damaged verdict never approves.
 as `balanced`; any other value, including a wrong type, reads as `strict`), the gate is REVISE, `blockingMinors` is
 above zero, `blockingMajors`, `blockingSecurity` and `blockingIntent` are zero, no question is open, no dropped finding
 holds (`dropped - refutedTrace` under `refuted_holds_approval = "lens"`, `dropped` under `"all"` or an unknown value),
-no lowered finding holds (`lowered` above zero unless `lowered_holds_approval` is an explicit `false`), and for `balanced` at most
+no lowered finding holds (`lowered` above zero where `lowered_holds_approval` is `true`), and for `balanced` at most
 5 minors (`MAX_APPROVED_MINORS`).
 
 **The decision matrix.** Every case the policy sees for a review on a repository that opted in and posts, with all
@@ -1896,13 +1898,13 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Nits and refuted trace candidates only (`refuted_holds_approval = "lens"`) | approve | approve | approve |
 | 1 to 5 minors, nothing else (nits beside them are fine) | Comment | approve with comments | approve with comments |
 | 6 or more minors, nothing else | Comment | Comment | approve with comments |
-| Minors and a finding lowered to a nit, `lowered_holds_approval = false` (not the default) | Comment | approve with comments (within the cap) | approve with comments |
-| Minors and a lowered finding, `lowered_holds_approval = true` (the default) | Comment | Comment | Comment |
+| Minors and a finding lowered to a nit | Comment | approve with comments (within the cap) | approve with comments |
+| Minors and a finding lowered to a nit, `lowered_holds_approval = true` (not the default) | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
-| Any security finding above a nit (a plain nit never holds an approval, in any mode; a lowered one does by default) | Comment | Comment | Comment |
+| Any finding above a nit from the security lens, or a major or blocker of the security category from any pass (a minor of that category from another pass counts as one minor) | Comment | Comment | Comment |
 | Any finding above a nit that the pull request does not do what it says (from the intent lens at any severity, or a major or blocker tagged `claim` by any other pass: the trace, a lens or the top-up; a tagged minor counts as one minor) | Comment | Comment | Comment |
-| An open question rated major or blocker, a security one, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
-| Open questions that are all plain minors (rated minor, not security, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (5 minors and questions in all at most) | approve with comments |
+| An open question rated major or blocker, one from the security lens, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
+| Open questions that are all plain minors (rated minor, not from the security lens, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (5 minors and questions in all at most) | approve with comments |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |
 | A severity split between a nit and a major | counted as a major: Comment | Comment | Comment |
@@ -2958,11 +2960,11 @@ when the review is decided. `prowlet approvals status` and `prowlet doctor` show
 
 **A finding lowered to a nit (`lowered_holds_approval`).** A finding the verifier corrected from above a nit to a nit,
 or the tie-break settled as one, is listed with the nits and counted in the verdict's `lowered`. The setting is in a
-repository's entry, true unless the entry says `false`. True: it holds the approval like a dropped finding (a Comment
-whose line says approving is left to the reviewer). False: the lowered nit is one more nit and the review can
-approve. It is read when the review is decided, from the repository's entry. `false` is refused on an `owner/*`
-entry (name the repository instead), because only a value looser than the default is refused on a pattern; `true` is allowed. `config.toml` refuses any other value (the policy also holds on one, as defence in depth).
-`prowlet approvals status` and `prowlet doctor` show it only when it is false.
+repository's entry, false unless the entry says `true`. False: the lowered nit is one more nit and the review can
+approve. True: it holds the approval like a dropped finding (a Comment whose line says approving is left to the
+reviewer). It is read when the review is decided, from the repository's entry. An `owner/*` entry may set either value,
+because only a value looser than the default is refused on a pattern. `config.toml` refuses any other value (the policy also holds on one, as defence in depth).
+`prowlet approvals status` and `prowlet doctor` show it only when it is true.
 
 ```text
  /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a network error, 5xx, 429 or rate-limit 403 is tried once more)
@@ -4128,7 +4130,7 @@ approve = false                # approving needs publish = "post", the owner's s
 accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
 hold_for_others = true         # false lets PRowlet approve over another reviewer's standing request for changes
 approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
-lowered_holds_approval = true   # false: a finding lowered to a nit is one more nit and may approve (default true: it holds the approval back)
+lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false: it is one more nit)
 note_aside_holds_approval = true  # false: a review whose findings one of your notes set aside may approve, and the approval says so (default true)
 refuted_holds_approval = "lens"  # "all": a refuted trace candidate holds the approval back too (default "lens")
 approval_mode = "balanced"       # "strict": only nits may remain; "balanced" (default): up to 5 minors may remain and are listed with the approval; "lenient": any number of minors (an owner/* entry accepts only "strict")
@@ -4420,7 +4422,7 @@ dismissals, and `labelsOf` gives every stored finding the findings view's number
 each view entry stands for (`HoldingFinding.storedIds`). A finding the view does not list (a nit, a refuted finding that
 holds nothing under the repository's settings) is named `U1`, `U2`, ... in the record's order; no command accepts a `U`
 name (`isFindingId` is false), so it never borrows a number. A dismissed finding or one a note set aside stays listed, so it
-keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not a security finding, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it counts as one minor toward the mode's limit (under strict, any minor holds the approval), and it keeps its number and its Dismiss. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
+keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it counts as one minor toward the mode's limit (under strict, any minor holds the approval), and it keeps its number and its Dismiss. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
 source stores `title` (with GitHub's escaping, as stored), `file` and `numbered`: numbers change when a newer review
 arrives or a finding is dismissed, so an answer read later still says which finding it meant. `prowlet ask` shows the title
 as text (the escaping undone, still cleaned) and, in `--json`, marks a source saved before this existed as
@@ -5639,7 +5641,7 @@ is a claim, and code decides.
 ```
 
 *Holds* means: in `blocking`; or in `dropped` with the verifier's verdict "unsure" (a question); or a nit the verifier or tie-break
-lowered, unless the repository sets `lowered_holds_approval = false`. A finding the verifier refuted is never set aside, whatever
+lowered, where the repository sets `lowered_holds_approval = true`. A finding the verifier refuted is never set aside, whatever
 `refuted_holds_approval` says, and a nit that never held is not listed. The gate is not stored anywhere: a review whose only
 blockers were set aside is a PASS, and one with any other blocker is still REVISE.
 
@@ -6807,8 +6809,8 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │            most severe first; the rest stay blocking, unverified)
         ▼  REFUTED (cites the preventing code) ─► dropped
         │  CONFIRMED ─► stays      CONFIRMED WITH CORRECTIONS ─► stays, at the refuter's severity
-        │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds an approval unless
-        │  `lowered_holds_approval = false` (a correction with no file read or no reason is ignored)
+        │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds an approval only with
+        │  `lowered_holds_approval = true` (a correction with no file read or no reason is ignored)
         ▼
  code: group findings; any group (or finding whose lens and examiner differ) on both sides of the nit line?
         │   and `lenses_disagree = "tiebreak"`
@@ -6817,7 +6819,7 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │            counted only when it opened the unit's file and gave a reason
         ▼  settled above a nit ─► the members the refuter let stand take that severity and block (REVISE); a nit
         │                          nobody verified stays a nit; no member let stand ─► not settled, stays split
-        │  settled as a nit ─► members become nits, marked lowered (hold an approval unless `lowered_holds_approval = false`)
+        │  settled as a nit ─► members become nits, marked lowered (hold an approval only with `lowered_holds_approval = true`)
         │  not settled / the pass failed ─► the unit stays split ─► counted at its higher severity, `severity_split` listed
         ▼
  code: gate (never a model's word): STOP (a stop reason) · REVISE (a finding above a nit stands) · PASS
@@ -7092,7 +7094,7 @@ anything: it counts at the higher of the two severities (see "Approval modes").
         │
         ├─ settled above a nit ─► the members the refuter let stand take that severity, the unit is no longer split;
         │                         blocking (REVISE). No member let stand ─► not settled (below)
-        ├─ settled as a nit ────► members become nits, marked `lowered`; unless `lowered_holds_approval = false`, the
+        ├─ settled as a nit ────► members become nits, marked `lowered`; with `lowered_holds_approval = true` the
         │                         review posts a Comment and does not approve (a draft when the repository does not post)
         └─ left out / file not opened / empty reason ─► the unit stays split ─► counted at its higher severity (REVISE, `severity_split` listed)
 ```
@@ -7111,7 +7113,7 @@ anything: it counts at the higher of the two severities (see "Approval modes").
   or two findings of different lenses on overlapping lines of one path, one rated a nit by its lens and the other above
   one). With `lenses_disagree = "hold"` it never counts.
 - It reuses the `lowered` flag and count rather than adding a flag. Whether a lowered nit holds an approval is the
-  repository's `lowered_holds_approval` (default true: it holds like a dropped finding, and the
+  repository's `lowered_holds_approval` (default false: it is one more nit; true: it holds like a dropped finding, and the
   not-approved reason `lowered` says "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to
   you"). The pass applies only after reading the file and giving a reason, so the nit is a checked one.
 - It runs once per review, only when a unit exists, so a review with no split pays nothing. Its budget weight is 2 and
@@ -7134,7 +7136,7 @@ footer's "Lenses that ran" lists `tiebreak` when it ran.
 
 Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
 where an approval could follow. It decides before the verifier, so it counts only findings the verifier cannot take off
-the table: a lens minor may still be lowered to a nit (which holds nothing only when `lowered_holds_approval = false`),
+the table: a lens minor may still be lowered to a nit (which holds nothing unless `lowered_holds_approval = true`),
 or, in `balanced` and `lenient` mode, be confirmed and approved with comments, so a lens minor counts only under `strict`
 (or a mode PRowlet does not know) while `lowered_holds_approval` is on; and a trace candidate may still be refuted (which holds nothing under the default `refuted_holds_approval`). A finding
 that does hold in the end blocks the approval anyway, at the cost of this one read-only pass.
@@ -7204,7 +7206,7 @@ final coverage is worked out.
                                       ▼
    read_docs_and_tests = false, approvalPossible false (approvals off, `approve` not true, `publish` not "post",
    `approve_requires_full_read` false), a refused forbidden tool, the review's budget spent,
-   a lowered nit that stands after the owner's dismissals and notes (unless `lowered_holds_approval = false`),
+   a lowered nit that stands after the owner's dismissals and notes (with `lowered_holds_approval = true`),
    or a finding that stands which an approval could not carry: any finding under `strict`; under
    `balanced` and `lenient` a major, a blocker, a security finding or an intent finding ─ yes ─► skip
                                       │ no
@@ -7377,7 +7379,7 @@ before.
 What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
 (`refutedTraceHolds`, `loweredNitsHold` in `publication-policy.ts`). A refuted finding holds unless it is a trace
 candidate and `refuted_holds_approval` is `lens`; a nit holds when the review recorded it as lowered and
-`lowered_holds_approval` is not false (the record writes `lowered: true` or `false` on every nit; a nit with no such field comes from a record written before it was kept, and is read as lowered, so it holds when the setting does and the review fails closed after an upgrade). A stored severity or category this version does not know is kept, at `blocker` and `correctness`, not dropped.
+`lowered_holds_approval` is true (the record writes `lowered: true` or `false` on every nit; a nit with no such field comes from a record written before it was kept, and is read as lowered, so it holds where the setting is on). A stored severity or category this version does not know is kept, at `blocker` and `correctness`, not dropped.
 command-turn.ts passes the repository's two settings. A carried refuted finding keeps its `refuted` verdict and lens, and
 a carried lowered nit is `lowered`, so the policy counts them as it did for the review that recorded them. Two findings
 with one fingerprint are one entry only when the record shows them linked (the cross-examiner's `sameAs`; a shared
@@ -7511,7 +7513,7 @@ part the owner dismissed comes back unlinked if the dismissal is undone; a findi
 added and a later commit removed again is not in the diff, so it cannot be cleared and stays open (it may have moved
 unfixed; the owner can dismiss it); a change anywhere in a named file counts,
 a merge of the base branch included; a serious finding whose fix is in a file the answer does not cite stays; a record written
-before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered unless `lowered_holds_approval` is false (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
+before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered where `lowered_holds_approval` is true (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
 not a delta.
 
 ## Lookups (`lookups.ts`, `lookupFacts.ts`, `lookupServer.ts`, `lookupText.ts`)

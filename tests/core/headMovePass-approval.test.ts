@@ -725,7 +725,7 @@ describe('re-deciding a review held back by the state alone', () => {
       )
     })
 
-    it('a hold over a lowered nit written under the old default ends with its own line, not the dismissal one', async () => {
+    it('a hold over a lowered nit ends with its own line, not the dismissal one, once lowered_holds_approval is switched on', async () => {
       const r = rig()
       const job = hold(2, false)
       const base = recordFor(job)
@@ -740,7 +740,7 @@ describe('re-deciding a review held back by the state alone', () => {
       assert.deepEqual(r.w.approved(), [])
       assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
       const lines = store.listEvents(20).map((e) => e.detail)
-      assert.ok(lines.some((d) => d.includes('a finding lowered to a nit now holds the approval')))
+      assert.ok(lines.some((d) => d.includes('a finding lowered to a nit holds the approval')))
       assert.ok(!lines.some((d) => d.includes('no longer is dismissed')))
     })
 
@@ -769,7 +769,7 @@ describe('re-deciding a review held back by the state alone', () => {
       assert.equal(done.approved, 0)
       const lines = store.listEvents(20).map((e) => e.detail)
       assert.ok(lines.some((d) => d.includes('no longer is dismissed')))
-      assert.ok(!lines.some((d) => d.includes('a finding lowered to a nit now holds the approval')))
+      assert.ok(!lines.some((d) => d.includes('a finding lowered to a nit holds the approval')))
     })
 
     it('a dismissal that no longer reaches its finding (dismissed as a minor, a major now) ends the hold too', async () => {

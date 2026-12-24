@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import type { Finding } from '../../src/core/findings.js'
+import type { Finding, Severity } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { foldDuplicates } from '../../src/core/foldDuplicates.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
@@ -442,12 +442,12 @@ describe('folding through the panel verdict', () => {
     }
   })
 
-  it('counts a tagged finding in the security category or from the security lens as security, not intent', () => {
+  it('counts a tagged major of the security category, or any tagged finding of the security lens, as security, not intent', () => {
     const byCategory = panelVerdict(
       outcomeOf({
         kept: [
           onLens(
-            finding('F1', { severity: 'minor', category: 'security', claim: true }),
+            finding('F1', { severity: 'major', category: 'security', claim: true }),
             'correctness',
           ),
         ],
@@ -469,6 +469,50 @@ describe('folding through the panel verdict', () => {
     assert.ok(byLens.ok)
     assert.equal(byLens.verdict.blockingSecurity, 1)
     assert.equal(byLens.verdict.blockingIntent, 0)
+  })
+
+  it('counts a minor of the security category as security only when the security lens reported it', () => {
+    const weigh = (lens: LensName, severity: Severity) => {
+      const v = panelVerdict(
+        outcomeOf({ kept: [onLens(finding('F1', { severity, category: 'security' }), lens)] })
+          .panel,
+      )
+      assert.ok(v.ok, lens)
+      return {
+        security: v.verdict.blockingSecurity,
+        minors: v.verdict.blockingMinors,
+        approves: approvesWithMinors(v.verdict, null),
+      }
+    }
+    for (const lens of ['trace', 'correctness', 'scrutiny'] as const) {
+      assert.deepEqual(weigh(lens, 'minor'), { security: 0, minors: 1, approves: true }, lens)
+      for (const severity of ['major', 'blocker'] as const) {
+        assert.deepEqual(weigh(lens, severity), { security: 1, minors: 0, approves: false }, lens)
+      }
+    }
+    for (const severity of ['minor', 'major', 'blocker'] as const) {
+      const held = { security: 1, minors: 0, approves: false }
+      assert.deepEqual(weigh('security', severity), held, severity)
+    }
+  })
+
+  it('counts a security-lens minor folded with one of another pass as security', () => {
+    const joined = link(
+      grouped(
+        outcomeOf({
+          kept: [
+            onLens(finding('F1', { severity: 'minor', line: 11 }), 'correctness'),
+            onLens(finding('F2', { severity: 'minor', line: 12 }), 'security'),
+          ],
+        }).panel,
+        [['F1', 'F2']],
+      ),
+      'F1',
+      'F2',
+    )
+    const v = panelVerdict(joined)
+    assert.ok(v.ok)
+    assert.deepEqual([v.verdict.blocking, v.verdict.blockingSecurity], [1, 1])
   })
 
   it('moves a tagged major or blocker from the major count to the intent count, keeping the total', () => {

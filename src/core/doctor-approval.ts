@@ -99,12 +99,12 @@ function holdForOthersResult(repo: string, on: boolean): CheckResult {
       )
 }
 
-/** The repository's `lowered_holds_approval`, shown only when off (the default holds). */
+/** The repository's `lowered_holds_approval`, shown only when on (by default a lowered finding holds nothing). */
 function loweredHoldsResult(repo: string): CheckResult {
   return result(
     `approval.lowered.${repo}`,
     'ok',
-    `${repo}: lowered_holds_approval is off; a finding the verifier or the tie-break lowered to a nit no longer keeps PRowlet from approving.`,
+    `${repo}: lowered_holds_approval is on; a finding the verifier or the tie-break lowered to a nit keeps PRowlet from approving.`,
   )
 }
 
@@ -133,7 +133,7 @@ function approvalModeResult(repo: string, mode: 'strict' | 'lenient'): CheckResu
     'ok',
     mode === 'strict'
       ? `${repo}: approval_mode is strict; PRowlet approves only a review with nothing above a nit (the default, balanced, also approves with comments when only up to 5 minors remain).`
-      : `${repo}: approval_mode is lenient; PRowlet approves a review whose only findings above a nit are minors, however many (the default, balanced, stops at 5), still never one with a major, a security finding, an intent finding, or an open question that is rated above minor, is a security question or is about the pull request's description.`,
+      : `${repo}: approval_mode is lenient; PRowlet approves a review whose only findings above a nit are minors, however many (the default, balanced, stops at 5), still never one with a major, a finding of the security lens, an intent finding, or an open question that is rated above minor, comes from the security lens or is about the pull request's description.`,
   )
 }
 
@@ -186,7 +186,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
     if (rules?.mergeGates === true) out.push(mergeRulesResult(pattern))
     else if (rules?.requiresWorkflows === true) out.push(workflowsResult(pattern, rules.workflows))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
-    if (!loweredNitsHold(settings.loweredHoldsApproval)) out.push(loweredHoldsResult(pattern))
+    if (loweredNitsHold(settings.loweredHoldsApproval)) out.push(loweredHoldsResult(pattern))
     if (!noteAsideHolds(settings.noteAsideHoldsApproval)) out.push(noteAsideResult(pattern))
     if (settings.refutedHoldsApproval === 'all') out.push(refutedHoldsResult(pattern))
     if (settings.approvalMode === 'strict' || settings.approvalMode === 'lenient') {

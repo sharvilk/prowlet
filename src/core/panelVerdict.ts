@@ -22,7 +22,8 @@
 //                   blockingMinors / blockingMajors / blockingSecurity / blockingIntent
 //                               `blocking` split by what an approval mode needs to know, counted after folding: an
 //                               entry that absorbed others counts as the most serious of itself and them (a security
-//                               finding, then an intent finding (from the intent lens at any severity, or a major or blocker from
+//                               finding: from the security lens at any severity, or a major or blocker of that
+//                               category from any pass; then an intent finding (from the intent lens at any severity, or a major or blocker from
 //                               any pass with the `claim` tag: the change does not do what the pull request says; a
 //                               claim-tagged minor counts as a minor), then a major or blocker, then a minor), so folding
 //                               never hides a finding from the mode
@@ -61,6 +62,7 @@ import {
   isIntentOrClaimFinding,
   isSecurityFinding,
   scrubText,
+  weighsAsSecurity,
   withoutNote,
 } from './findings.js'
 import type { Finding } from './findings.js'
@@ -137,12 +139,13 @@ type Weight = 'security' | 'intent' | 'major' | 'minor'
 const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
 /**
- * What an approval mode sees in one finding: a security finding (one in the security category, or one the security
- * lens reported) first, then one from the intent lens or a major or blocker tagged as an unmet claim of the pull
- * request's text, then a major or blocker, then a minor (a claim-tagged minor from another lens is a minor).
+ * What an approval mode sees in one finding: a security finding (one the security lens reported, or a major or blocker
+ * of the security category from any pass) first, then one from the intent lens or a major or blocker tagged as an unmet claim of the pull
+ * request's text, then a major or blocker, then a minor (a claim-tagged minor from another lens is a minor, and so is a
+ * minor of the security category that the security lens did not report).
  */
 function weightOf(finding: PanelFinding): Weight {
-  if (isSecurityFinding(finding.category, finding.lens)) return 'security'
+  if (weighsAsSecurity(finding.category, finding.lens, finding.severity)) return 'security'
   if (isIntentFinding(finding.lens, finding.claim, finding.severity)) return 'intent'
   return finding.severity === 'major' || finding.severity === 'blocker' ? 'major' : 'minor'
 }

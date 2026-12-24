@@ -649,8 +649,8 @@ describe('the read pass: when it must not run', () => {
       ),
     }
 
-    it('does not run by default: the lowered nit holds the approval whatever is read', async () => {
-      const { reading, result } = await run(rig, [SRC, DOC])
+    it('does not run with lowered_holds_approval on: the lowered nit holds the approval whatever is read', async () => {
+      const { reading, result } = await run(rig, [SRC, DOC], { loweredHoldsApproval: true })
       assert.equal(panelOf(result).nits.filter((finding) => finding.lowered).length, 1)
       assert.equal(reading().length, 0)
     })
@@ -659,17 +659,22 @@ describe('the read pass: when it must not run', () => {
       const dismissed = new Map([
         ['src/a.ts|correctness|small', { at: 1, severity: 'minor' as const, security: false }],
       ])
-      const { reading, result } = await run(rig, [SRC, DOC], { dismissed })
+      const { reading, result } = await run(rig, [SRC, DOC], {
+        dismissed,
+        loweredHoldsApproval: true,
+      })
       const panel = panelOf(result)
       assert.equal(panel.nits.filter((finding) => finding.lowered).length, 0)
       assert.equal(reading().length, 1)
       assert.equal(unread(panel), 0)
     })
 
-    it('runs when lowered_holds_approval is false, where the nit holds nothing', async () => {
-      const { reading, result } = await run(rig, [SRC, DOC], { loweredHoldsApproval: false })
-      assert.equal(reading().length, 1)
-      assert.equal(unread(panelOf(result)), 0)
+    it('runs by default and with lowered_holds_approval off, where the nit holds nothing', async () => {
+      for (const over of [{}, { loweredHoldsApproval: false }]) {
+        const { reading, result } = await run(rig, [SRC, DOC], over)
+        assert.equal(reading().length, 1)
+        assert.equal(unread(panelOf(result)), 0)
+      }
     })
   })
 
@@ -712,6 +717,17 @@ describe('the read pass: when it must not run', () => {
     it('runs by default, which is balanced', async () => {
       const { reading } = await run(rig, [SRC, DOC])
       assert.equal(reading().length, 1)
+    })
+
+    it('runs for a minor about security that the security lens did not report: it is one minor', async () => {
+      const about = minor.replace('"category":"correctness"', '"category":"security"')
+      assert.notEqual(about, minor)
+      const { reading, result } = await run(
+        { ...rig, correctness: answer(reads('src/a.ts'), about) },
+        [SRC, DOC],
+      )
+      assert.equal(reading().length, 1)
+      assert.equal(unread(panelOf(result)), 0)
     })
 
     it('does not run under strict, where it could not approve', async () => {

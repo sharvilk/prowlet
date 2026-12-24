@@ -79,6 +79,22 @@ export function isSecurityFinding(category: string, lens: string | undefined): b
 }
 
 /**
+ * Whether a finding weighs as a security one in an approval, so that it holds in every mode: the security lens reported
+ * it, at any severity, or it is a major or a blocker of the security category. A minor of that category from any other
+ * pass weighs as a minor: the security lens looks for these on purpose, and the others use the word loosely.
+ */
+export function weighsAsSecurity(
+  category: string,
+  lens: string | undefined,
+  severity: Severity,
+): boolean {
+  return (
+    lens === 'security' ||
+    (category === 'security' && (severity === 'major' || severity === 'blocker'))
+  )
+}
+
+/**
  * Whether a finding about the pull request's own text weighs as intent in an approval: the intent lens reported it at
  * any severity, or it is tagged as an unmet claim of the text and is a major or a blocker. A claim-tagged minor from
  * any other lens keeps the weight of its own severity.

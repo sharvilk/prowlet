@@ -517,13 +517,13 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       return { ...input, approval: { ...input.approval, loweredHoldsApproval: false } }
     }
 
-    it('golden table: the setting absent holds, true holds, false does not', () => {
+    it('golden table: true holds, false does not, and neither does the setting left out', () => {
       const HELD = { kind: 'comment', reason: 'no_blocking', notApproved: 'lowered' }
       const APPROVED = { kind: 'approve', reason: 'clean_pass_opted_in' }
-      assert.deepEqual(on(lowered()), HELD, 'absent')
+      assert.deepEqual(on(lowered()), APPROVED, 'absent')
       assert.deepEqual(on(holding()), HELD, 'true')
       assert.deepEqual(on(notHolding()), APPROVED, 'false')
-      assert.equal(loweredNitsHold(undefined), true)
+      assert.equal(loweredNitsHold(undefined), false)
       assert.equal(loweredNitsHold(true), true)
       assert.equal(loweredNitsHold(false), false)
     })
@@ -543,7 +543,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       }
     })
 
-    it('holds the approval by default: a Comment that says so', () => {
+    it('holds the approval where the repository asks for it: a Comment that says so', () => {
       assert.deepEqual(on(holding()), {
         kind: 'comment',
         reason: 'no_blocking',
@@ -552,7 +552,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     })
 
     it('says the switch is off while approving is off in code', () => {
-      assert.deepEqual(decideWithSwitch(lowered(), false), {
+      assert.deepEqual(decideWithSwitch(holding(), false), {
         kind: 'comment',
         reason: 'no_blocking',
         notApproved: 'switch_off',
@@ -560,7 +560,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     })
 
     it('is a draft when the repository does not post', () => {
-      assert.deepEqual(on(lowered({ publish: 'draft' })), {
+      assert.deepEqual(on(holding({ publish: 'draft' })), {
         kind: 'draft',
         reason: 'lowered_findings',
       })
@@ -1523,7 +1523,9 @@ describe('property: approve only when every precondition holds', () => {
       (i) =>
         Number.isInteger(i.verdict.lowered) &&
         i.verdict.lowered >= 0 &&
-        (i.verdict.lowered === 0 || i.approval.loweredHoldsApproval === false),
+        (i.verdict.lowered === 0 ||
+          i.approval.loweredHoldsApproval === undefined ||
+          i.approval.loweredHoldsApproval === false),
     ],
     ['no open question', (i) => i.verdict.questions === 0],
     [

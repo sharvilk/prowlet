@@ -30,7 +30,7 @@
 // (repository mismatch, moved head, pre-trust hit, too big, forbidden tool, gate reasons, inconsistent PASS, STOP,
 // sensitive files (the measure passes `sensitiveFiles: 'hold'`, so they never count), REVISE, a dropped finding a lens
 // reported or a question) returns first; a redaction never changes a decision, and a finding the verifier lowered to a nit
-// holds an approval unless `lowered_holds_approval = false`; this input cannot tell a lowered nit, so it counts as a nit here;
+// holds an approval only with `lowered_holds_approval = true`; this input cannot tell a lowered nit, so it counts as a nit here;
 // files that are neither source nor docs are posted, and the measure's stand-in file list is ordinary anyway.
 // Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
 //
