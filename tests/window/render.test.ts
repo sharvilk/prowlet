@@ -95,7 +95,6 @@ type Render = {
   ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
   newActionGate(): { busy(): boolean; start(): boolean; release(): void }
   TABS: string[]
-  ASK_SOON: string
   COPIED: string
   COPY_FAILED: string
   COPIED_FINDINGS: string
@@ -1688,7 +1687,7 @@ describe('what an action asks and says', () => {
     assert.equal(again.title, 'Review again?')
     assert.equal(
       again.text,
-      'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.',
+      'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.',
     )
     assert.equal(again.confirm, 'Review again')
     // With no document for this pull request the facts that need one are left out, never guessed.
@@ -2066,14 +2065,12 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     assert.deepEqual(above(detail), above(ask))
   })
 
-  it('shows the Ask tab as one short line and nothing of the Detail tab', () => {
+  it('shows the conversation and nothing of the Detail tab on the Ask tab', () => {
     const all = build(render.pullView(pullDoc(), NOW, 'ask')).texts.join('|')
-    assert.ok(all.includes('Asking about this pull request comes in the next version.'))
     assert.equal(all.includes('Why it needs you'), false)
+    assert.equal(all.includes('next version'), false)
     const detail = build(render.pullView(pullDoc(), NOW, 'detail')).texts.join('|')
-    assert.equal(detail.includes('comes in the next version'), false)
     assert.ok(detail.includes('Why it needs you'))
-    assert.equal(render.ASK_SOON, 'Asking about this pull request comes in the next version.')
   })
 
   it('falls back to Detail for a tab name it does not know', () => {

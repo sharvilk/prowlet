@@ -7,7 +7,8 @@
 //
 // Decided from stored times at each look, so nothing is held in memory per pull request and a restart neither resets
 // the clock nor starts a review early. A review the owner asked for (`promoted`, or asked again) and a follow-up
-// (`rereview`, which keeps `[rereview] quiet_minutes`) never wait. A job put back after a failure has an old
+// (`rereview`, which keeps `[rereview] quiet_minutes`) never wait; a first review that started and was carried to a new
+// head (`began`) is not a follow-up and waits. A job put back after a failure has an old
 // `created_at`, so its wait is long over.
 
 import type { QueuedJob } from './watch-types.js'
@@ -20,9 +21,14 @@ const MINUTE_MS = 60_000
 /** The ceiling: no first review waits longer than this from when PRowlet first saw the pull request. */
 export const FIRST_REVIEW_CEILING_MS = MAX_FIRST_REVIEW_WAIT_MINUTES * MINUTE_MS
 
-/** Whether a job is a first review the owner did not ask for: the only kind that waits. */
+/** Whether a job is a first review the owner did not ask for, started before or not: the only kind that waits. */
 export function waitsForStillHead(job: QueuedJob): boolean {
-  return job.state === 'queued' && !job.rereview && !job.promoted && job.asked === 0
+  return (
+    job.state === 'queued' &&
+    (!job.rereview || job.began === true) &&
+    !job.promoted &&
+    job.asked === 0
+  )
 }
 
 /**

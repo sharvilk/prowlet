@@ -11,7 +11,11 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
-import { prepareReviewJob } from '../../src/core/watcher.js'
+import { requestRemovedByHand } from '../../src/core/publishFacts.js'
+import { claimReviewJob, prepareReviewJob } from '../../src/core/watcher.js'
+import type { ReviewJob } from '../../src/core/watch-types.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
+import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
 import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
 import { loadSqlite } from '../../src/ports/sqlite.js'
 import { MIGRATIONS, openWatchStore } from '../../src/ports/watch-store.js'
@@ -51,6 +55,8 @@ const ownReview = (n: number, head = sha(0xa0 + n), at = '2026-11-27T19:00:00Z')
 
 type Pull = Parameters<typeof pullJson>[0]
 const heads: Record<number, Pull> = {}
+/** Each pull request's timeline, 100 events a page; a number is a status. */
+const timelines: Record<number, unknown[] | number> = {}
 
 function rig(
   followUp: { onNewCommits: boolean; quietMinutes: number } | undefined = {
@@ -60,11 +66,19 @@ function rig(
   reviews: Record<number, unknown[]> = {},
 ) {
   for (const key of Object.keys(heads)) delete heads[Number(key)]
+  for (const key of Object.keys(timelines)) delete timelines[Number(key)]
   const gh = new FakeGithub()
   const clock = fixedClock(T0)
   gh.on('/user', json(200, viewerJson()))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
+  gh.on('/repos/acme/api/issues/', (p) => {
+    const n = Number(p.split('/')[5])
+    const events = timelines[n] ?? []
+    if (typeof events === 'number') return json(events, { message: 'x' })
+    const page = Number(/[?&]page=(\d+)/.exec(p)?.[1] ?? 1)
+    return json(200, events.slice((page - 1) * 100, page * 100))
+  })
   gh.on('/repos/acme/api/pulls/', (p) => {
     if (p.includes('/reviews')) {
       const n = Number(p.split('/')[5])
@@ -358,21 +372,21 @@ async function publishes(
   claimed: Parameters<typeof prepareReviewJob>[1],
   ownerListed: boolean,
   reviews: unknown[] = [ownReview(0, sha(0xa0))],
-): Promise<{ followUp: boolean | undefined; approved: number; commented: number }> {
+  commentOnly?: ReviewJob['commentOnly'],
+): Promise<{ approved: number; commented: number }> {
   const job = await prepareReviewJob(gh, claimed)
   const t = build({
     publish: 'post',
     approve: true,
     asked: job.asked,
-    ...(job.followUp === true ? { followUp: true } : {}),
     pull: { head: HEAD, users: ownerListed ? [OWNER] : [OTHERS] },
     reviews,
   })
   t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
   t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+  if (commentOnly !== undefined) t.input.job = { ...t.input.job, commentOnly }
   await t.step()
   return {
-    followUp: job.followUp,
     approved: t.w.approved().length,
     commented: t.w.commented().length,
   }
@@ -380,7 +394,7 @@ async function publishes(
 
 describe('the owner taking themselves off the list after the follow-up was queued', () => {
   for (const kind of ['draft', 'needs_you'] as const) {
-    it(`after a ${kind} outcome the follow-up needs the owner on the list when it publishes: off it, nothing posts or approves`, async () => {
+    it(`after a ${kind} outcome the follow-up publishes although the owner left the list while it waited`, async () => {
       const r = rig({ onNewCommits: true, quietMinutes: 0 })
       speak(40, kind)
       heads[40] = { head: sha(0xee), users: [OWNER] }
@@ -390,9 +404,7 @@ describe('the owner taking themselves off the list after the follow-up was queue
       const claimed = store.claimNext(T0 + 1)
       assert.ok(claimed)
       const gone = await publishes(r.gh, claimed, false)
-      assert.deepEqual(gone, { followUp: false, approved: 0, commented: 0 })
-      const stays = await publishes(r.gh, claimed, true)
-      assert.equal(stays.approved, 1, 'still on the list: it may approve as before')
+      assert.deepEqual(gone, { approved: 1, commented: 0 })
     })
   }
 
@@ -407,7 +419,7 @@ describe('the owner taking themselves off the list after the follow-up was queue
       const claimed = store.claimNext(T0 + 1)
       assert.ok(claimed)
       const result = await publishes(r.gh, claimed, false)
-      assert.deepEqual(result, { followUp: true, approved: 1, commented: 0 })
+      assert.deepEqual(result, { approved: 1, commented: 0 })
     })
   }
 
@@ -477,7 +489,7 @@ describe('the stored proof reaches the approval, through the real store and the 
     assert.ok(claimed)
     assert.equal(claimed.rereview, true)
     const result = await publishes(r.gh, claimed, false)
-    assert.deepEqual(result, { followUp: true, approved: 1, commented: 0 })
+    assert.deepEqual(result, { approved: 1, commented: 0 })
   }
 
   it('a requested review, then a push: the follow-up approves on a clean review although the owner is off the list', async () => {
@@ -518,12 +530,6 @@ describe('the stored proof reaches the approval, through the real store and the 
     const claimed = store.claimNext(T0 + 1)
     assert.ok(claimed)
     assert.equal((await publishes(r.gh, claimed, false)).approved, 1)
-    const proofless = { ...claimed, ownerRequested: false }
-    assert.deepEqual(await publishes(r.gh, proofless, false), {
-      followUp: false,
-      approved: 0,
-      commented: 0,
-    })
   })
 })
 
@@ -719,12 +725,13 @@ describe('a draft that is still pending, with a quiet period', () => {
     assert.equal((await headMovePass(r.deps)).queued, 1)
   })
 
-  it('after a draft with the owner off the list and no review of theirs, no follow-up is queued', async () => {
+  it('after a draft with the owner taken off by hand, no follow-up is queued', async () => {
     const r = rig({ onNewCommits: true, quietMinutes: 0 }, { 91: [] })
     speak(91, 'draft')
     heads[91] = { head: sha(0xee), users: [] }
+    timelines[91] = [requestedUser, removedUser]
     assert.equal((await headMovePass(r.deps)).queued, 0)
-    assert.ok(lines().some((l) => l.includes('no longer a requested reviewer')))
+    assert.ok(lines().some((l) => l.includes('taken off the requested reviewers')))
   })
 })
 
@@ -1008,5 +1015,189 @@ describe('the state the pass read is kept for the window', () => {
     speak(45, 'posted')
     await headMovePass(r.deps)
     assert.equal(seen(45), null)
+  })
+})
+
+const requestedTeam = { event: 'review_requested', requested_team: { id: TEAM_CORE } }
+const requestedUser = { event: 'review_requested', requested_reviewer: { login: OWNER } }
+const removedTeam = { event: 'review_request_removed', requested_team: { id: TEAM_CORE } }
+const removedUser = { event: 'review_request_removed', requested_reviewer: { login: OWNER } }
+const reviewed = (login: string) => ({ event: 'reviewed', user: { login }, state: 'approved' })
+const filler = (n: number) => Array.from({ length: n }, () => ({ event: 'committed' }))
+
+/** What the timeline holds once PRowlet has posted, by how the request went away during the review. */
+const TEAMMATE = [requestedTeam, reviewed('team-mate'), reviewed(OWNER)]
+const TEAM_REMOVED = [requestedTeam, removedTeam, reviewed(OWNER)]
+const OWNER_REMOVED = [requestedUser, removedUser, reviewed(OWNER)]
+
+describe('a push after a Comment, by how the request went away', () => {
+  async function pushed(timeline: unknown[] | number, kind: OutcomeKind = 'posted') {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 }, kind === 'posted' ? {} : { 60: [] })
+    store.patchState({ teamIds: [TEAM_CORE] })
+    speak(60, kind)
+    heads[60] = { head: sha(0xee), users: [] }
+    timelines[60] = timeline
+    const memory = { unread: '', dry: '', wait: '' }
+    const pass = () => headMovePass({ ...r.deps, memory })
+    const report = await pass()
+    const reads = () => r.gh.paths('/repos/acme/api/issues/60/timeline').length
+    return { r, pass, report, reads, queued: () => followUps().length }
+  }
+  const taken = () => lines().filter((l) => l?.includes('taken off the requested reviewers'))
+
+  it('a teammate’s review used the request up: the follow-up is queued', async () => {
+    assert.equal((await pushed(TEAMMATE)).queued(), 1)
+  })
+
+  it('the team taken off by hand: nothing is queued, it is said once and not read again', async () => {
+    const t = await pushed(TEAM_REMOVED)
+    await t.pass()
+    assert.deepEqual([t.queued(), taken().length, t.reads()], [0, 1, 1])
+  })
+
+  it('the owner taken off by hand: nothing is queued', async () => {
+    assert.equal((await pushed(OWNER_REMOVED)).queued(), 0)
+  })
+
+  it('asked again after a removal: queued', async () => {
+    const again = [requestedTeam, removedTeam, requestedTeam, reviewed('team-mate')]
+    assert.equal((await pushed(again)).queued(), 1)
+  })
+
+  it('a removal of somebody else, or of a team the owner is not on, changes nothing', async () => {
+    const other = { event: 'review_request_removed', requested_team: { id: 9 } }
+    const person = { event: 'review_request_removed', requested_reviewer: { login: 'another' } }
+    assert.equal((await pushed([requestedTeam, other, person])).queued(), 1)
+  })
+
+  it('reads a timeline of several pages', async () => {
+    const t = await pushed([requestedTeam, ...filler(150), removedTeam])
+    assert.deepEqual([t.queued(), t.reads()], [0, 2])
+  })
+
+  it('a timeline cut short or refused leaves the follow-up queued, as before', async () => {
+    const cut = await pushed([requestedTeam, removedTeam, ...filler(600)])
+    assert.deepEqual([cut.queued(), cut.reads()], [1, 5])
+  })
+
+  it('a refused timeline leaves the follow-up queued, as before', async () => {
+    assert.equal((await pushed(403)).queued(), 1)
+  })
+
+  it('is not read while the owner is still listed', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(61, 'posted')
+    heads[61] = { head: sha(0xee), users: [OWNER] }
+    await headMovePass(r.deps)
+    assert.equal(r.gh.paths('/repos/acme/api/issues/').length, 0)
+  })
+
+  for (const kind of ['draft', 'needs_you'] as const) {
+    it(`after a ${kind} outcome: a used-up request queues, a removal by hand does not`, async () => {
+      assert.equal((await pushed([requestedTeam, reviewed('team-mate')], kind)).queued(), 1)
+    })
+
+    it(`after a ${kind} outcome: a removal by hand queues nothing`, async () => {
+      const t = await pushed([requestedTeam, removedTeam], kind)
+      await t.pass()
+      assert.deepEqual([t.queued(), taken().length, t.reads()], [0, 1, 1])
+    })
+
+    it(`after a ${kind} outcome: an unreadable timeline queues nothing and is tried again after an hour`, async () => {
+      const t = await pushed(500, kind)
+      assert.deepEqual([t.queued(), t.report.unread], [0, 1])
+      const reads = t.reads()
+      timelines[60] = [requestedTeam, reviewed('team-mate')]
+      t.r.clock.set(T0 + 59 * MIN)
+      await t.pass()
+      assert.deepEqual([t.queued(), t.reads()], [0, reads])
+      t.r.clock.set(T0 + 60 * MIN)
+      await t.pass()
+      assert.equal(t.queued(), 1)
+    })
+  }
+
+  const claimDeps = (http: FakeGithub, clock: HeadMovePassDeps['clock']) => ({
+    http,
+    store,
+    clock,
+    config: { ...DEFAULT_WATCH_CONFIG, allow: 'all' as const },
+    retries: DEFAULT_RETRIES,
+    limits: NO_LIMITS,
+    account: OWNER,
+    forgetToken: () => undefined,
+  })
+
+  it('a follow-up still waiting is dropped when the owner is taken off by hand meanwhile', async () => {
+    const t = await pushed(TEAMMATE)
+    timelines[60] = [...TEAMMATE, requestedTeam, removedTeam]
+    assert.equal(await claimReviewJob(claimDeps(t.r.gh, t.r.clock)), undefined)
+    assert.deepEqual(
+      followUps().map((j) => j.state),
+      ['dropped'],
+    )
+  })
+
+  const REMOVED_SINCE = [requestedTeam, removedTeam]
+
+  it('a follow-up the owner asked for is not dropped for a removal', async () => {
+    const t = await pushed(TEAMMATE)
+    const [job] = followUps()
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 60,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job!, state: 'queued', rereview: true, asked: 1 },
+    )
+    timelines[60] = REMOVED_SINCE
+    assert.equal((await claimReviewJob(claimDeps(t.r.gh, t.r.clock)))?.number, 60)
+  })
+
+  it('the follow-up of a request for changes that stands is not dropped for a removal', async () => {
+    const t = await pushed(TEAMMATE)
+    const [job] = followUps()
+    store.logChangeRequest({
+      jobId: job!.id,
+      repo: 'acme/api',
+      number: 60,
+      headSha: job!.headSha,
+      repositoryId: '5001',
+      now: T0,
+      findingKeys: ['a|b|c'],
+    })
+    timelines[60] = REMOVED_SINCE
+    const claimed = await claimReviewJob(claimDeps(t.r.gh, t.r.clock))
+    assert.deepEqual([claimed?.number, claimed?.commentOnly], [60, 'removed'])
+    const sent = await publishes(t.r.gh, followUps()[0]!, false, undefined, claimed?.commentOnly)
+    assert.deepEqual(sent, { approved: 0, commented: 1 })
+  })
+
+  it('a team taken off while the owner’s teams cannot be listed is no answer, not "not removed"', async () => {
+    const r = rig()
+    timelines[62] = REMOVED_SINCE
+    const owner = { login: OWNER, teamIds: null }
+    assert.equal(await requestRemovedByHand(r.gh, 'acme/api', 62, owner), null)
+  })
+
+  it('a follow-up still waiting runs when a review used the request up', async () => {
+    const t = await pushed(TEAMMATE)
+    const claimed = await claimReviewJob(claimDeps(t.r.gh, t.r.clock))
+    assert.deepEqual([claimed?.number, claimed?.commentOnly], [60, undefined])
+  })
+
+  it('taken off by hand before it began, and the timeline cannot be read whole: it only comments', async () => {
+    const t = await pushed([requestedTeam, removedTeam, ...filler(600)])
+    const claimed = await claimReviewJob(claimDeps(t.r.gh, t.r.clock))
+    assert.deepEqual([claimed?.number, claimed?.commentOnly], [60, 'unread'])
+    const sent = await publishes(t.r.gh, followUps()[0]!, false, undefined, claimed?.commentOnly)
+    assert.deepEqual(sent, { approved: 0, commented: 1 })
   })
 })

@@ -193,6 +193,26 @@ describe('prowlet findings', () => {
     assert.match(out, /only skimmed \(1\):\n {2}tests\/fixtures\/d\.json/)
   })
 
+  it('labels a finding outside the diff, keeps the mark through the store and dismisses it', async () => {
+    enqueue(412)
+    store.saveReviewRecord(
+      record({
+        findings: [
+          kept({ id: 'f1', file: 'docs/guide.md', line: null, outside: { exists: true } }),
+        ],
+      }),
+    )
+    const listed = await run('findings', 'acme/api#412')
+    assert.match(
+      listed.out,
+      /F1 {2}major {2}Not in the changed files: docs\/guide\.md {2}The loop skips the last row\n/,
+    )
+    assert.match(listed.out, / {6}It clears when the file is changed .* maintainer dismisses it\./)
+    const done = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'it is elsewhere')
+    assert.equal(done.code, 0, done.err)
+    assert.match((await run('findings', 'acme/api#412')).out, /dismissed by you/)
+  })
+
   it('shows a finding a note set aside as set aside by that note, and does not count it as holding', async () => {
     enqueue(412)
     store.saveReviewRecord(

@@ -6,6 +6,7 @@
 //   /pulls/N/commits ────► readCommitMessages   at most 250 messages; a failed read or a count that does not match says it is incomplete
 //   /pulls/N (again) ────► readLivePull         the fresh read the publisher checks before it writes
 //   /pulls/N/reviews ────► findPendingReview    the viewer's own pending review that carries this head's marker
+//   /issues/N/timeline ──► requestRemovedByHand whether the owner's request was taken back by hand
 
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
@@ -13,7 +14,7 @@ import { linkAfter, rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
-import { isOwnApprovalBody } from './approvalGates.js'
+import { isOwnApprovalBody, isScanHeldBody } from './approvalGates.js'
 import { asciiLower, readMarker, readMarkerFull } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -24,6 +25,7 @@ export const GITHUB_COMMIT_LIST_MAX = 250
 const PAGE_SIZE = 100
 const COMMIT_PAGES = 3
 const REVIEW_PAGES = 5
+const TIMELINE_PAGES = 5
 
 /** What the reads below wait before their one retry of a transient failure. */
 export const RETRY_AFTER_MS = 2000
@@ -137,6 +139,8 @@ export async function readPullDetails(
 
 export type CommitRead = {
   messages: string[]
+  /** Each message's commit, where GitHub named it (an empty string where it did not); absent for messages read from the clone. */
+  shas?: string[]
   /** True only when every message was read and their number equals the pull request's own commit count. */
   complete: boolean
 }
@@ -153,6 +157,7 @@ export async function readCommitMessages(
   sleep?: Sleep,
 ): Promise<CommitRead> {
   const messages: string[] = []
+  const shas: string[] = []
   for (let page = 1; page <= COMMIT_PAGES; page++) {
     const got = await getBody(
       http,
@@ -165,11 +170,13 @@ export async function readCommitMessages(
       const message = (isRecord(entry) ? optionalRecord(entry, 'commit') : null)?.['message']
       if (typeof message !== 'string') return { messages, complete: false }
       messages.push(message)
+      const sha = isRecord(entry) ? entry['sha'] : undefined
+      shas.push(typeof sha === 'string' ? sha : '')
     }
     if (body.length < PAGE_SIZE) break
   }
   const kept = messages.slice(0, GITHUB_COMMIT_LIST_MAX)
-  return { messages: kept, complete: expected !== null && kept.length === expected }
+  return { messages: kept, shas, complete: expected !== null && kept.length === expected }
 }
 
 /**
@@ -307,6 +314,8 @@ export type ViewerReviews = {
    * hand); null when none. The only review PRowlet may claim as its approval.
    */
   approvedForHead: number | null
+  /** A review of the viewer for this head, posted or pending, says the safety scan matched: the head is never approved. */
+  scanHeld: boolean
 }
 
 /**
@@ -327,7 +336,13 @@ export async function findViewerReviews(
   again: number | null = null,
 ): Promise<ViewerReviews> {
   const entries = await readReviews(http, repo, number)
-  const none = { submitted: false, postedForHead: null, postedState: null, approvedForHead: null }
+  const none = {
+    submitted: false,
+    postedForHead: null,
+    postedState: null,
+    approvedForHead: null,
+    scanHeld: false,
+  }
   if (entries === null) return { pending: { kind: 'unreadable' }, ...none }
   let seen: 'earlier' | 'foreign' | 'none' = 'none'
   let own: number | null = null
@@ -335,10 +350,12 @@ export async function findViewerReviews(
   let postedForHead: number | null = null
   let postedState: string | null = null
   let approvedForHead: number | null = null
+  let scanHeld = false
   for (const entry of entries) {
     if (!isViewer(entry, viewer)) continue
     const read = entry.body === null ? null : readMarkerFull(entry.body, entry.login, viewer)
     const marked = read?.head ?? null
+    if (marked === head && isScanHeldBody(entry.body ?? '')) scanHeld = true
     if (entry.state !== 'PENDING') {
       submitted = true
       if (marked === head && (again === null || read?.again === again) && entry.id !== null) {
@@ -359,7 +376,7 @@ export async function findViewerReviews(
     else if (marked === null && seen !== 'earlier') seen = 'foreign'
   }
   const pending: PendingFound = own !== null ? { kind: 'own', id: own } : { kind: seen }
-  return { pending, submitted, postedForHead, postedState, approvedForHead }
+  return { pending, submitted, postedForHead, postedState, approvedForHead, scanHeld }
 }
 
 /** Every review in the shape the head-move rules read: id, author, state and body. Null when a page could not be read. */
@@ -417,6 +434,8 @@ export type ViewerHistory =
       latestIsProwletComment: boolean
       /** The latest submitted review is one of PRowlet's own (its marker, any head): a Comment, an approval, a request for changes or a dismissed one. */
       latestIsProwletReview: boolean
+      /** A review of the viewer for this head says the safety scan matched. */
+      scanHeld: boolean
     }
 
 export async function viewerHistory(
@@ -430,10 +449,13 @@ export async function viewerHistory(
   const entries = await readReviews(http, repo, number)
   if (entries === null) return { kind: 'unreadable' }
   let byHandSince = false
+  let scanHeld = false
   let latest: { at: number; prowletComment: boolean; prowlet: boolean } | null = null
   for (const entry of entries) {
-    if (!isViewer(entry, viewer) || entry.state === 'PENDING') continue
+    if (!isViewer(entry, viewer)) continue
     const marked = entry.body === null ? null : readMarker(entry.body, entry.login, viewer)
+    if (marked === head && isScanHeldBody(entry.body ?? '')) scanHeld = true
+    if (entry.state === 'PENDING') continue
     // a review whose time cannot be read counts as newer: the approval does not go over it
     if (marked === null && (entry.submittedAt === null || entry.submittedAt > sinceMs)) {
       byHandSince = true
@@ -452,6 +474,7 @@ export async function viewerHistory(
     byHandSince,
     latestIsProwletComment: latest?.prowletComment ?? false,
     latestIsProwletReview: latest?.prowlet ?? false,
+    scanHeld,
   }
 }
 
@@ -476,6 +499,120 @@ export async function ownerHasNotReviewedSince(
 ): Promise<boolean | null> {
   const seen = await viewerHistory(http, repo, number, viewer, head, Number.POSITIVE_INFINITY)
   return seen.kind === 'read' ? seen.latestIsProwletReview : null
+}
+
+/** The pull request's timeline, oldest first; null unless every page was read and there is no further one. */
+async function readTimeline(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<Record<string, unknown>[] | null> {
+  const { owner, name } = splitRepoKey(repo)
+  const events: Record<string, unknown>[] = []
+  for (let page = 1; page <= TIMELINE_PAGES; page++) {
+    const got = await getBody(
+      http,
+      `/repos/${owner}/${name}/issues/${number}/timeline?per_page=${PAGE_SIZE}&page=${page}`,
+    )
+    if (!got.ok || !Array.isArray(got.body)) return null
+    const body = got.body as unknown[]
+    for (const entry of body) {
+      if (!isRecord(entry)) return null
+      events.push(entry)
+    }
+    const after = linkAfter(got.link)
+    if (after === 'bad_link') return null
+    if (after === 'last' && body.length < PAGE_SIZE) return events
+  }
+  return null
+}
+
+/** Whom a `review_requested` or `review_request_removed` event names; null when it names nobody readable. */
+function namedBy(event: Record<string, unknown>): { login: string } | { teamId: number } | null {
+  const login = optionalRecord(event, 'requested_reviewer')?.['login']
+  if (typeof login === 'string') return { login }
+  const teamId = wholeNumber(optionalRecord(event, 'requested_team')?.['id'])
+  return teamId === null ? null : { teamId }
+}
+
+/** Whether an event's subject is the owner or a team of theirs. */
+function names(
+  who: { login: string } | { teamId: number },
+  owner: { login: string; teamIds: readonly number[] | null },
+): boolean {
+  return 'login' in who
+    ? asciiLower(who.login) === asciiLower(owner.login)
+    : owner.teamIds?.includes(who.teamId) === true
+}
+
+/**
+ * Whether the owner, or a team of theirs, was taken off the requested reviewers by hand since the newest request for
+ * them: GitHub records such a removal, and records none when a review uses a request up. Null when the timeline could
+ * not be read whole, holds a removal that names nobody, or holds a team's removal while the owner's teams are unknown.
+ */
+export async function requestRemovedByHand(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  owner: { login: string; teamIds: readonly number[] | null },
+): Promise<boolean | null> {
+  const events = await readTimeline(http, repo, number)
+  if (events === null) return null
+  let removed = false
+  for (const event of events) {
+    const kind = event['event']
+    if (kind !== 'review_requested' && kind !== 'review_request_removed') continue
+    const who = namedBy(event)
+    if (who === null) {
+      if (kind === 'review_request_removed') return null
+      continue
+    }
+    // with teams that cannot be listed, nothing says whether a team taken off was the owner's
+    if ('teamId' in who && owner.teamIds === null && kind === 'review_request_removed') return null
+    if (names(who, owner)) removed = kind === 'review_request_removed'
+  }
+  return removed
+}
+
+/**
+ * Whether the owner has words of their own on the pull request that PRowlet must not go over: a submitted review without
+ * PRowlet's marker (a thread reply counts) that came after `since` (when this review was claimed) or is not older than
+ * the newest request for them or a team of theirs. The timeline is read only when the second has to be decided. Null
+ * when the reviews or the timeline could not be read; `cut` or `partial` when the review list was (see `lookAllReviews`).
+ */
+export async function ownReviewStands(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  owner: { login: string; teamIds: readonly number[] | null },
+  since: number,
+): Promise<boolean | 'cut' | 'partial' | null> {
+  const list = await readReviewList(http, repo, number)
+  if (list === null) return null
+  if (!list.complete) return list.atPageCap === true ? 'cut' : 'partial'
+  const own = list.entries.filter(
+    (e) =>
+      isViewer(e, owner.login) &&
+      e.state !== 'PENDING' &&
+      (e.body === null || readMarker(e.body, e.login, owner.login) === null),
+  )
+  if (own.length === 0) return false
+  // a review whose time cannot be read counts as newer
+  const times = own.map((e) => e.submittedAt ?? Number.POSITIVE_INFINITY)
+  const newest = Math.max(...times)
+  if (newest > since) return true
+  const events = await readTimeline(http, repo, number)
+  if (events === null) return null
+  let asked = Number.NEGATIVE_INFINITY
+  for (const event of events) {
+    if (event['event'] !== 'review_requested') continue
+    const who = namedBy(event)
+    if (who === null || !names(who, owner)) continue
+    const at =
+      typeof event['created_at'] === 'string' ? Date.parse(event['created_at']) : Number.NaN
+    if (at > asked) asked = at
+  }
+  return newest >= asked
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

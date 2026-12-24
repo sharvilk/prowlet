@@ -148,6 +148,7 @@ prowlet status
   last check   40 s ago
   queue        0 reviewing · 2 queued · 1 backlog · 0 failed
   today        3 reviews, no daily cap   (with a limit set: 3 of 20 reviews (max_reviews_per_day in config.toml))
+  trace        at medium effort; at xhigh effort before an approval   (or `; no second trace before an approval`; `off` for `trace = false`, still followed by the trace an approval needs; with `review_budget_usd` set, a sentence that an approval needs room for it)
   usage        today 3 reviews · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
   last review  12 min ago, a dry run: nothing was posted
   notify       2 notifications not sent yet; `prowlet start` sends them
@@ -534,7 +535,7 @@ exits 75, a failure, so that the background service, which runs this command, is
 
 The head-move pass runs inside the watch step, after a watch pass that worked and at most every 5 minutes (the first one
 right after the start; a poll is about a minute, so it runs on every fifth or so poll). With `--dry` it queues nothing and raises nothing: it writes one history line saying what it would have done (and, as in a live run, one line for each head where it stopped because they were removed). It looks at the pull requests PRowlet spoke on: where the head moved after a needs-you
-outcome it queues a fresh review, but only while the owner is still a requested reviewer (directly or through a team) or has
+outcome it queues a fresh review, but not once the owner or their team was taken off the requested reviewers by hand, and only while the owner is a requested reviewer (directly or through a team), had their request used up by a review, or has
 submitted a review of that pull request themselves (GitHub drops them from the list once they have; the job is flagged so that it
 still runs then). When someone took them off the list and they never reviewed it, no re-review is queued and one history line
 says so, once per head. The pass reads the pull request's reviews to tell the two apart, once, and does not repeat the read for that head until PRowlet restarts (the memory is kept in the running process). A team request counts as still asking for the owner; when their teams cannot be listed, any team request does. Where the pull request closed it stops watching the outcome, and where a record cannot be trusted it raises one
@@ -557,8 +558,8 @@ webhook (up to about 22 s) never delays a pass or a review. What is sent, and wh
 | a review finds nothing | a clean pull request, so no draft is made, when the policy has no other reason to need you | `no_findings` |
 | a private draft was left | the publish step wrote one pending review (a finding, a question or a nit) | `draft_ready` with the review id |
 | a review was posted | the publish step submitted a Comment review (only where `publish = "post"`) | `posted` ("Review posted") with the review id; a request for changes is the same kind, its summary begins `Requested changes: ` and its headline is "Requested changes" |
-| a pull request needs the owner | the policy says so (an outside author, a fork, hidden text, a sensitive file under `sensitive_files = "hold"`, a file that is neither source nor docs under `unusual_files = "hold"`, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
-| a Comment was not posted | right before posting, PRowlet was paused, the repository stopped posting, the pull request or its author got on a skip list, the owner was removed from the requested reviewers, or the check could not be made: the review is left a private draft | `needs_you`, with the review id |
+| a pull request needs the owner | the policy says so (an outside author, a fork, text the safety scan did not read whole, a sensitive file under `sensitive_files = "hold"`, a file that is neither source nor docs under `unusual_files = "hold"`, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
+| a Comment was not posted | right before posting, PRowlet was paused, the repository stopped posting, the pull request or its author got on a skip list, or the check could not be made: the review is left a private draft | `needs_you`, with the review id |
 | the draft could not be written | GitHub refused or could not be reached when the draft was written | `needs_you`, no review id |
 | a review's diff is too big for one review | the turn ends the job at once, with no retry | `needs_you`, no review id |
 | a pull request's files cannot be checked out, or instruction files are left after cleaning | a name past the file system's limit (`unreadable-tree`) or `sanitize-failed`: the turn ends the job at once, with no retry and the breaker untouched; the sentence is fixed and ends `review it yourself` | `needs_you`, no review id |
@@ -960,9 +961,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (175 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (227 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up 5, the cross-examination 10, the verifier 10 and the tie-break 10, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up 5, the cross-examination 10, the verifier 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination, verifier and tie-break, 10 each), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1013,11 +1014,13 @@ The state database is probed once up front and read again by the service and ver
 | `review.model` (only when `config.toml` reads) | `The lenses, the cross-examination and the verifier run on your default Claude model (`review_model` is not set).` or `The lenses, the cross-examination and the verifier run on the model `<name>` (`review_model` in `config.toml`).` | | |
 | `review.tiebreak` (only when `config.toml` reads) | one of: `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model `<name>` (`[review] tiebreak_model`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings count at the higher severity they were given; `tiebreak_model = "review_model"` runs it on the lenses' model.`; the same with `on the same model as the lenses (`[review] tiebreak_model = "review_model"`)` and without the last sentence; `No tie-break pass runs (`[needs_you] lenses_disagree = "hold"`): a finding the lenses rate on both sides of the nit line counts at the higher severity it was given and never stops the review.` | | |
 | `review.trace` (only when `config.toml` reads) | one of: `The trace pass is off (`[review] trace = false`): reviews start with the lenses.`; `The trace pass runs first, on the same model as the lenses (`[review] trace_model = "review_model"`).`; `The trace pass runs first, on the model `<name>` (`[review] trace_model`). If your Claude plan cannot use it, each review goes on without the trace and its line in `prowlet log` says so; `trace_model = "review_model"` runs it on the lenses' model.` | | |
-| `review.effort` (only when `config.toml` reads) | `Reviews ask Claude for `<effort>` effort, the trace for `<trace_effort>` and the tie-break for `<tiebreak_effort>` (`[review] effort`, `trace_effort`, `tiebreak_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all three, and a `maxEffortLevel` there, or in your organisation's settings, caps them.` | | |
+| `review.effort` (only when `config.toml` reads) | `Reviews ask Claude for `<effort>` effort, the trace for `<trace_effort>` and the tie-break for `<tiebreak_effort>` (`[review] effort`, `trace_effort`, `tiebreak_effort`). <second reading><in parts> `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all of these, and a `maxEffortLevel` there, or in your organisation's settings, caps them.` `<second reading>` is "A review that would be approved reads the trace again at `<level>` first (`approval_trace_effort`)." or, with `trace = false`, "A review that would be approved runs the trace at `<level>` first (`approval_trace_effort`)." (either followed, with `review_budget_usd` set, by "An approval needs room in `review_budget_usd` ($X) for a second trace after the other passes" and, with a second trace on record, what the dearest cost), or "No second trace runs before an approval when the first one finished: `trace_effort` is already at or above `approval_trace_effort` (`<level>`)." `<in parts>`, unless the trace is off or both `big_min_lines` and `big_min_files` are 0, is " A pull request large enough to be reviewed in parts is traced at `<level>` from the start and never read a second time; `trace_effort` does not apply to it." | | |
 | `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them; a file with no `[github] account` has the one line `` config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (the sentence says to run `prowlet init`) |
 | `approval.stale.<owner/name>` (one per repository with `approve = true` in `config.toml`; only when the file reads) | `<repo>: its default branch dismisses approvals on new commits.` | `<repo>: its default branch does not dismiss approvals on new commits; approval will need your acknowledgement for this repository.` (with the fix `To accept it, set accept_stale_approval = true in this repository's entry of config.toml.`; with `accept_stale_approval = true` in the entry the result is `ok` and says `accept_stale_approval = true accepts that, so approval is allowed there`); `<repo>: whether its default branch dismisses approvals on new commits could not be read; approval will need your acknowledgement for this repository.` (rulesets say nothing and classic branch protection could not be read: it needs admin on the repository, rulesets do not); for an `owner/*` pattern, `<pattern>: approval is on for every repository it covers, which doctor cannot list; approval will need your acknowledgement for this repository.` (the pattern as written in `config.toml`, with the fix `Name a repository in config.toml to have doctor check it.`) | |
 | `approval.hold.<owner/name>` (one per repository with `approve = true` in `config.toml`, after its `approval.stale` row; only when the file reads) | `<repo>: hold_for_others is on; another reviewer's standing request for changes keeps PRowlet from approving.` or, with `hold_for_others = false` in the entry, `<repo>: hold_for_others is off; PRowlet may approve over another reviewer's standing request for changes.` (always `ok`) | | |
 | `request.entry.<owner/name>`, `request.dismissal.<owner/name>` (one pair per repository whose own entry says `request_changes = true`, after the approval rows; only when the file reads) | `<repo>: may request changes (request_changes = true in its own entry, with publish = "post").` and `<repo>: its default branch's classic protection does not limit who may dismiss reviews (rulesets and organisation settings are not checked).` | `<repo>: its default branch limits who may dismiss reviews; your account may not be able to take back a request for changes here.` (or, when classic protection cannot be read, `... could not be read; if it does, your account may not be able to ...`); `request.entry` fails when the entry is not the repository's own or has no `publish = "post"`. `request.switch` (ok) says `prowlet request-changes is off` when a repository asks or a request stands, and `request.stale.<owner/name>#N` (warn) says a request stands where the entry no longer asks. Read-only | See `src/core/README.md`, "`prowlet doctor`: requesting changes" |
+| `approval.workflows.<owner/name>` (only for a repository with `approve = true` whose default branch's rules require workflows and hold nothing PRowlet cannot judge; only when the file reads) | `<repo>: its default branch requires workflows to pass (<file names>); PRowlet approves only when the newest run GitHub started for each on the head succeeded. A skipped or neutral run does not count.` (a name with unusual characters reads `a file with an unusual name`) | | |
+| `approval.merge_rules.<owner/name>` (only for a repository with `approve = true` whose default branch's rules hold one PRowlet cannot judge; only when the file reads) | | `<repo>: its default branch has merge rules PRowlet cannot check (code_scanning, required_deployments or a workflows rule it cannot read), so it never approves there.` | |
 | `approval.mode.<owner/name>` (only for a repository with `approve = true` whose `approval_mode` is `strict` or `lenient`, after its `approval.hold` row; only when the file reads) | `<repo>: approval_mode is strict; PRowlet approves only a review with nothing above a nit (the default, balanced, also approves with comments when only up to 5 minors remain).` or `<repo>: approval_mode is lenient; PRowlet approves a review whose only findings above a nit are minors, however many (the default, balanced, stops at 5), still never one with a major, a security finding, an intent finding, or an open question that is rated above minor, is a security question or is about the pull request's description.` (always `ok`) | | |
 | `state.mode` | `The state folder is yours only.` | `The state folder does not exist yet.` | `The state folder is not a folder.` (the path is a file; move it aside and run `prowlet init`); `The state folder can be entered by other users.` (`chmod 700`; the mode checked is the link's target); `The state folder is a link to something that is not there.` |
 | `shims` | `` `claude` and `node` do not resolve into a version manager's folder.`` | `` `claude` resolves into <asdf, nvm, volta, fnm, mise, rtx, pyenv, nodenv, rbenv, proto or n>'s folder; ...: a version manager's launcher reads version files from the working folder, which in a review is the untrusted checkout.`` | |
@@ -1198,7 +1201,8 @@ The reviewer's answer is untrusted text from a model that has read hostile files
  answer text ─► one JSON object ─► validateFindings(raw, parseDiff(diff), source)         core/findings.ts
                                       │
                                       ├─ shape, sizes, severity, category, ids, lines   ─ any fault: the whole answer is rejected
-                                      ├─ path must be a file of the diff                ─ else the whole answer is rejected
+                                      ├─ path is a file of the diff, or a plain path    ─ else the whole answer is rejected
+                                      │     outside it (kept with no line, 3 at most)
                                       ├─ text fields cleaned (core/markup.ts, core/redact.ts):
                                       │     prose (title, body, verdict reasons)         code (evidence, suggestion)
                                       │     1 invisible characters out                   1 invisible characters out
@@ -1258,8 +1262,16 @@ Choices the validator makes, and why:
   written as the diff spells it. A file named in two sections of one diff is one file with the hunks of both, so a line
   in either is inline, and it is deleted only when every section deletes it (git prints a link replaced by a file as a
   deletion and an addition of one path).
-- A path that is not a file of the diff rejects the whole answer, rather than dropping that finding: dropping would let
-  a real blocker with a mistyped path vanish and the run look clean. A file the diff shows but a line it does not (or a
+- A path that is not a file of the diff and cannot be kept as one outside it (below) rejects the whole answer, rather
+  than dropping that finding: dropping would let a real blocker with a mistyped path vanish and the run look clean.
+- **A finding outside the diff** (`core/outsideDiff.ts`) is one whose path is a plain path of the repository that the
+  diff does not change, the usual case being "the description claims a fix in this file, and the change does not touch
+  it". It is kept: `line` and `endLine` null, `anchor` general, `outside: { exists }`. A plain path is relative, with no
+  `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`, control character, markup, address, secret or home
+  path, and at most 512 characters; a changed file in another case, or a path with a folder in it that ends a changed
+  path or ends with one (an `a/` or `b/` prefix among them) while the commit has no file of that very name, is a mistake about that file and is not one. More than 3 in one answer reject it: a claim missing from one or two files is ordinary, four or
+  more is an answer that did not read the diff.
+- A file the diff shows but a line it does not (or a
   deleted, binary or renamed-away file, or no line at all) is kept as `general`.
 - A range is inline only when all of it is in one hunk, because a multi-line comment cannot span two.
 - **The cleaning model: escape the syntax, never detect it.** Telling code from prose, a link from text, a table
@@ -1405,8 +1417,8 @@ Choices the validator makes, and why:
   fixture and a seeded fuzz corpus of cleaned text, and the test fails on a link, an image, an autolink, an element
   outside paragraphs, headings, lists, tables and code spans, or a mention or reference outside a code span. GitHub's
   own mention and cross-reference rules are not in that parser, so those are checked by pattern.
-- **Paths.** `Finding.path` is the file as the diff names it, at most 512 characters, and only text the diff already
-  contains; it is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
+- **Paths.** `Finding.path` is the file as the diff names it, or a plain path outside the diff, at most 512 characters.
+  It is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
   field, never bare in Markdown.
 - **Limits:** 50 findings, titles of 200 characters, bodies of 6000, evidence and suggestions of 4000, paths of 512. Over
   any of them rejects the answer, and the same limits are checked again on the cleaned text, because cleaning makes
@@ -1426,7 +1438,7 @@ Choices the validator makes, and why:
 | `unsafe-text` | the written text, or the text read another way, still holds a secret, path, address, mention, reference, bot command or live Markdown character | the same, saying which field |
 | `empty-text` | the title or body is empty once cleaned (for example only invisible characters) | the same |
 | `bad-line` | a line that is not a whole number from 1, an `endLine` before `line`, or one without `line` | the same |
-| `path-not-in-diff` | the path is not a file of the diff (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not) | the same |
+| `path-not-in-diff` | the path is not a file of the diff and not a plain path outside it (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not), or more than 3 findings name files outside the diff | the same |
 
 Every detail is one of these sentences, with only a position, a field name or a limit filled in (`N` is the finding's
 position in the answer, starting at 1):
@@ -1447,7 +1459,7 @@ position in the answer, starting at 1):
 | `unsafe-text` | `finding N: "<field>" still holds a secret, path, address, mention or command once cleaned` |
 | `empty-text` | `finding N: its title or body is empty once cleaned` |
 | `bad-line` | `finding N: "line" is not a line number` (or `"endLine"`), or `finding N: "endLine" is without a "line" or before it` |
-| `path-not-in-diff` | `finding N: its "path" is not a file in the diff` |
+| `path-not-in-diff` | `finding N: its "path" is not a file in the diff`, or `finding N: more than 3 findings name a file that is not in the diff` |
 
 The reason of a failed answer is prefixed to the detail (`bad-findings`: `<reason>: <detail>`), and an answer that is
 with no JSON object in it that parses (cut off, or none at all) is `the reviewer answer is not JSON`. A verdict reason (the verifier's explanation of a verdict) is
@@ -1657,8 +1669,8 @@ to others (the same check the checkout makes), and each folder is a real folder 
 it, named `run-*` or `check-*` (a note's `tree` folder names the folder that holds it); a note's folder outside that, with
 a `..` in it, or that is `clones` or anything else, is ignored. A `run-*` or `check-*` folder that no note of this state
 folder owns is removed only when it has not changed for the larger of 6 hours and a whole review at the configured
-timeouts plus an hour (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break and a chat
-answer, each at its own limit, so raising a timeout raises the age). The rule is exact: a folder is safe while a note in
+timeouts plus an hour (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break, the second reading before an
+approval and a chat answer, each at its own limit, so raising a timeout raises the age). The rule is exact: a folder is safe while a note in
 this state folder names it, and otherwise for that long after it was last changed. Another PRowlet with its own state
 folder and the same temp folder has notes this one cannot read, so its run folders are protected by age alone: a review of
 that service that runs longer than that age would lose its folder. `prowlet doctor` still lists what is left in its `workspaces` check; a start
@@ -1730,6 +1742,9 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    its findings join the panel like a lens's (lens name `top-up`)
    ▼
  code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model
+   │     the follow-up check, when an earlier review left findings, runs here: it is shown the earlier findings and
+   │     the new ones by id, and its answers reach no lens, cross-examiner or refuter ("The follow-up check" in
+   │     core/README.md)
    │      nothing is merged; any finding above a nit?  no ─► skip [4] and [5]
    ▼
  [4] cross-examination  one call over all findings, anonymous: per finding agree or dispute, its own severity,
@@ -1911,7 +1926,7 @@ is ever a pass. If removing the workspace fails after the passes finished, the r
 | `checkout-failed` | workspace | the commit is not 40 hex digits, the temp folder cannot be made or is not private to the current user (a link, another owner, group or other access), git is missing, the commit is not in the clone, git timed out or failed, or git's error output passed the cap (`git printed more error text than the cap allows`); a diff past its own cap is `too-big`, below |
 | `aborted` | workspace | the caller's `AbortSignal` fired during the checkout (git is stopped at once) |
 | `pull-request-moved` | workspace | the pull request's head moved after the job was claimed: the job goes back with no attempt counted |
-| `head-moved` | any pass but the first | the pull request's head moved on while the review ran and the review had spent less than half of its budget: the panel returns it before the next pass starts, the passes that ran stay recorded, and the run loop retires the job `superseded` (never a failure, never counted by the breaker); see `core/README.md`, "A review stops when its head moved" |
+| `head-moved` | any pass but the first | the pull request's head moved on while the review ran and the review had spent less than half of its budget: the panel returns it before the next pass starts, the passes that ran stay recorded, and the run loop puts the job back, which its next claim retires `superseded` or carries to the new head (never a failure, never counted by the breaker); see `core/README.md`, "A review stops when its head moved" |
 | `unreadable-tree` | workspace | the commit is in the clone but git cannot write its tree out (`read-tree` or `checkout-index` exited with an error, as for a file name of 256 bytes or more): never retried, it does not touch the circuit breaker, and it raises one `needs_you` notification with the fixed sentence `the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself`; it is decided by the names, not by git's failure alone: after `checkout-index` fails, the index is read and the failure is `unreadable-tree` only when a path has a component of 256 bytes or more or, with the checkout folder's own path and a slash in front of it, comes to the platform's limit or more (macOS's 1,024 bytes, Linux's 4,096; about 932 bytes of path under macOS's usual temp folder, whose link-resolved path is what is measured); after `read-tree` fails, only when `git ls-tree -r -t` of the commit still works and a dry run, `git read-tree -n`, which writes no index, fails as well and a small file can still be created in the run folder (a full disk fails the real `read-tree` but not the dry run, and a machine that cannot create a file at all is the machine's fault). Both listings keep git's raw output (no trimming, so a name that starts or ends with spaces counts in full) with a 64 MiB cap, and a listing that is still cut gives `checkout-failed`. A commit, tree or file missing from the clone, a full disk or other I/O error, a git timeout or too much git output stays `checkout-failed` (it counts an attempt and reaches the circuit breaker) |
 | `sanitize-failed` | workspace | the tree could not be listed or changed, a violation was left after the plan ran, or the file system still opens an instruction name somewhere (`kernelHits`). Instruction files left after cleaning end the job at once, never retried and without touching the circuit breaker; a tree that could not be listed or changed (a file system or I/O error) is an ordinary `checkout-failed` (`the tree could not be sanitized (<code>)`) that reaches the breaker. The ending kind raises one `needs_you` notification with the fixed sentence `the checkout could not be made safe to read; review it yourself` |
 | `spawn-failed` | any pass | `claude` is not in any absolute PATH folder (or is not executable), or the program did not start; also when the temp folder (`TMPDIR`) is itself under a denied folder such as `~/.claude` or `~/.ssh`: the deny rule would cover the checkout, so the pass is not started (the detail says only that claude could not be started). It is an engine failure like any other and counts toward the circuit breaker |
@@ -1955,8 +1970,8 @@ The value must be 1 to 100 characters of letters, digits, `.`, `_`, `:`, `-`, `[
 `:` work; the same set a reported model name may hold) and not start with `-` (so it cannot read as a flag); it is its own
 argument, never passed through a shell; the config reader refuses anything else as `'schedule.review_model': ...`, and the argument builder throws on it.
 
-Every pass also gets `--effort <level>`: `PanelOptions.effort` (`[review] effort`), or `traceEffort` / `tiebreakEffort`
-for those two passes. A chat answer and the usage-limit check take `[review] effort`.
+Every pass also gets `--effort <level>`: `PanelOptions.effort` (`[review] effort`), or `traceEffort`,
+`approvalTraceEffort` (the trace again before an approval) and `tiebreakEffort` for those passes. A chat answer and the usage-limit check take `[review] effort`.
 The usage-limit clear check runs on the same `review_model` as the passes (the default model when unset), because a plan limit can be specific to a model. Each pass's usage
 is stored in `pass_usage`, one row per job, attempt and pass (below).
 

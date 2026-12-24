@@ -24,11 +24,21 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import {
+  OUTSIDE_CLEARS,
+  OUTSIDE_PLACE_CLEARS,
+  outsideMarkdown,
+  outsideOf,
+  placeWords,
+} from './outsideDiff.js'
 import {
   AGAIN_LINE,
   APPROVED_HEADLINE,
   APPROVED_WITH_COMMENTS_HEADLINE,
+  NOT_APPROVED_SENTENCES,
   NOT_APPROVED_WHY,
+  SCAN_LINE,
   notApprovedSentence,
   onlyChecksRunning,
   publicNotApprovedSentence,
@@ -42,7 +52,8 @@ import { USER_LOGIN } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
-import type { HiddenInCode } from './pretrust.js'
+import type { HiddenInCode, ScanStop, ScanStops } from './pretrust.js'
+import { readScan } from './stopCard.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
@@ -103,6 +114,13 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
   for (const n of [f.line, f.endLine]) {
     if (n !== null && !isCount(n)) return null
   }
+  // A finding outside the diff that claims a line or an anchor is not one the validator made: it could become an
+  // inline comment.
+  if (f.outside !== undefined) {
+    if (!isRecord(f.outside) || f.anchor !== 'general' || f.line !== null || f.endLine !== null) {
+      return null
+    }
+  }
   const copy = Object.freeze(f) as unknown as CleanedFinding
   vouched.add(copy)
   return copy
@@ -131,7 +149,7 @@ export type PublishFindings = {
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
-export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'not_requested' | 'unreadable'
+export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'unreadable'
 
 /**
  * Why a request for changes that was decided went out as the Comment it would have been. The first five are the
@@ -150,6 +168,8 @@ export type NotRequestedWhy =
   | 'reviews_partial'
   | 'not_logged'
   | 'hidden_in_code'
+  | 'own_review'
+  | 'taken_off'
   | 'refused'
   | 'not_sent'
 
@@ -199,6 +219,7 @@ export type Since = {
 export type DismissedNote = {
   severity: Severity
   path: string
+  outside?: OutsideDiff
   title: string
   date: string
   security: boolean
@@ -273,6 +294,11 @@ type Shared = {
   diagrams?: boolean
   /** Where the change adds hidden characters to code: the body says each place in one fixed sentence, then how many more. Absent when it adds none. */
   hidden?: HiddenInCode
+  /**
+   * Set when the safety scan matched: the body says why PRowlet does not approve, with the places when this review
+   * found them (null when an earlier review of the commit did). Absent otherwise.
+   */
+  scanHold?: { places: ScanStops | null }
   /** True when some of the review's text was replaced with a REDACTED marker: the body says so in one neutral line, never naming a kind or a count. */
   redacted?: boolean
   /** The owner's login, for the footer. */
@@ -495,8 +521,6 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
     'The repository no longer posts reviews, so the review stays a private draft for you to send.',
   skipped:
     'The pull request or its author is now on a skip list, so the review stays a private draft for you to send.',
-  not_requested:
-    'You are no longer a requested reviewer of the pull request, so the review stays a private draft for you to send.',
   unreadable:
     'The check right before posting could not be made, so the review stays a private draft for you to send.',
 }
@@ -584,7 +608,14 @@ export function inert(text: string): string {
   return text.replace(/<!--/g, '&lt;!--')
 }
 
-function place(finding: CleanedFinding): string {
+/** The commit a review's links point at. */
+type Reviewed = { repo: string; head: string }
+
+function place(finding: CleanedFinding, at: Reviewed): string {
+  if (finding.outside !== undefined) {
+    const { path, outside } = finding
+    return outsideMarkdown(shown(path), { path, outside }, at.repo, at.head)
+  }
   if (finding.line === null) return shown(finding.path)
   const end =
     finding.endLine !== null && finding.endLine > finding.line ? `-${finding.endLine}` : ''
@@ -621,6 +652,8 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
   const keptLast = lastLine(kept)
   const otherLast = lastLine(other)
   if (kept.path !== other.path) return false
+  // two findings about one file as a whole point at one place
+  if (kept.outside !== undefined && other.outside !== undefined) return true
   if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
     return false
   }
@@ -633,7 +666,7 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
  * named when they are three or fewer. It is built here, from `shown`, because a code span cannot be part of a
  * cleaned body.
  */
-function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | null {
+function alsoShows(kept: CleanedFinding, folded: Folded | undefined, at: Reviewed): string | null {
   const members =
     folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
   const places: string[] = []
@@ -647,7 +680,7 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
         (lastLine(a) ?? 0) - (lastLine(b) ?? 0),
     )
   for (const member of ordered) {
-    const text = place(member)
+    const text = place(member, at)
     if (places.includes(text)) continue
     places.push(text)
     files.push(shown(member.path))
@@ -663,11 +696,15 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
       : named.length === 1
         ? (named[0] as string)
         : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
-  return `The same problem also shows at ${list}.`
+  const clears =
+    kept.outside === undefined && ordered.some((member) => member.outside !== undefined)
+      ? ` ${OUTSIDE_PLACE_CLEARS}`
+      : ''
+  return `The same problem also shows at ${list}.${clears}`
 }
 
 /** What a finding's text is made of besides the words: the folded places, and whether its diagram is shown. */
-type Detail = { folded: Folded | undefined; diagrams: boolean }
+type Detail = { folded: Folded | undefined; diagrams: boolean; at: Reviewed }
 
 /** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
 export function diagramBlock(diagram: string): string {
@@ -680,7 +717,7 @@ export function diagramBlock(diagram: string): string {
  * diagram when it has one and diagrams are shown.
  */
 function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
-  const also = alsoShows(finding, detail.folded)
+  const also = alsoShows(finding, detail.folded, detail.at)
   const diagram = detail.diagrams && isText(finding.diagram) ? finding.diagram : null
   return [
     `${lead}${inert(finding.body)}`,
@@ -692,9 +729,15 @@ function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
 const bodyOf = (finding: CleanedFinding, kind: Kind, detail: Detail): string =>
   textOf(finding, kind === 'question' ? `${QUESTION_LEAD}\n\n` : '', detail)
 
+const reviewedOf = (input: ReadInput): Reviewed => ({
+  repo: input.job.repo,
+  head: input.reviewedHead,
+})
+
 const detailOf = (input: ReadInput): Detail => ({
   folded: input.findings.folded,
   diagrams: input.diagrams,
+  at: reviewedOf(input),
 })
 
 /** Whether a finding is a nit shown short: by its place and title, and not its whole body. */
@@ -738,7 +781,7 @@ function firstSentence(body: string): string {
 
 /** What a compact nit shows after its heading: its first sentence (`short` only), then the sentence naming folded places. */
 function nitText(input: ReadInput, finding: CleanedFinding): string[] {
-  const also = alsoShows(finding, input.findings.folded)
+  const also = alsoShows(finding, input.findings.folded, reviewedOf(input))
   return [
     ...(input.nitDetail === 'title' ? [] : [inert(firstSentence(finding.body))]),
     ...(also === null ? [] : [also]),
@@ -779,13 +822,13 @@ const ENDS_SENTENCE = /[.!?:\u2026)\]]$/
  * on the same line under `title`; under `short` its first sentence and that sentence follow as indented paragraphs, and
  * under `full` (when the size allows) its whole body does.
  */
-function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
+function nitEntry(input: ReadInput, finding: CleanedFinding, full: boolean): string {
   const title = finding.title.replace(/\s+/g, ' ').trim()
-  const head = `- ${place(finding)} ${title}`
+  const head = `- ${place(finding, reviewedOf(input))} ${title}`
   if (input.nitDetail === 'full') {
     return full ? `${head}\n\n${indent(bodyOf(finding, 'finding', detailOf(input)))}` : head
   }
-  const also = alsoShows(finding, input.findings.folded)
+  const also = alsoShows(finding, input.findings.folded, reviewedOf(input))
   if (input.nitDetail === 'title') {
     return also === null ? head : `${head}${ENDS_SENTENCE.test(title) ? '' : '.'} ${also}`
   }
@@ -793,14 +836,26 @@ function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): stri
   return rest.length === 0 ? head : `${head}\n\n${indent(rest.join('\n\n'))}`
 }
 
-function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
-  if (foldedNit(input, finding)) return nitLine(input, finding, full)
-  const head = `- ${place(finding)} ${heading(finding, kind)}`
+/** What follows a finding outside the diff in the body: how it goes away. */
+const clearsAfter = (finding: CleanedFinding): string =>
+  finding.outside === undefined || finding.severity === 'nit' ? '' : `\n\n  ${OUTSIDE_CLEARS}`
+
+function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
+  return `${nitEntry(input, finding, full)}${clearsAfter(finding)}`
+}
+
+function listEntry(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
+  const head = `- ${place(finding, reviewedOf(input))} ${heading(finding, kind)}`
   if (compactNit(input, finding)) {
     const [first, ...rest] = compactNitText(input, finding, head).split('\n\n')
     return [first, ...(rest.length === 0 ? [] : [indent(rest.join('\n\n'))])].join('\n\n')
   }
   return full ? `${head}\n\n${indent(bodyOf(finding, kind, detailOf(input)))}` : head
+}
+
+function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
+  if (foldedNit(input, finding)) return nitLine(input, finding, full)
+  return `${listEntry(input, finding, full, kind)}${clearsAfter(finding)}`
 }
 
 function indent(text: string): string {
@@ -933,6 +988,13 @@ export const requestHeadline = (ownerLogin: string, problems: number): string =>
 const readSoFar = (files: number): string =>
   files === 0 ? 'what was read' : `the ${plural(files, 'file', 'files')} read`
 
+/** The line for a review that is not approved only for want of the second reading, or null for any other reason. */
+function secondReadingLine(why: NotApprovedWhy | 'unspecified'): string | null {
+  if (why !== 'light_read' && why !== 'not_reread') return null
+  const next = why === 'light_read' ? 'retry' : 'run'
+  return `Not approved: ${NOT_APPROVED_SENTENCES[why]}. Ask for the review again to ${next} it.`
+}
+
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
@@ -964,10 +1026,15 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
       : partial === null
         ? 'No blocking findings.'
         : `Nothing blocking was found in ${readSoFar(partial)}; the rest of this large pull request was not read.`
+    // with a scan match the reason is the section right below; the owner's own review, or their being taken off the
+    // reviewers, is between the owner and PRowlet
+    const quiet =
+      input.scanHold !== null ||
+      input.notApproved === 'own_review' ||
+      input.notApproved === 'taken_off'
+    const why = secondReadingLine(input.notApproved) ?? `Not approved because: ${sentence}.`
     const lines =
-      input.headline === 'approved'
-        ? [APPROVED_HEADLINE]
-        : [`${found} Not approved because: ${sentence}.`]
+      input.headline === 'approved' ? [APPROVED_HEADLINE] : [quiet ? found : `${found} ${why}`]
     const { nits } = input.findings
     if (nits.length > 0) {
       lines.push(
@@ -991,7 +1058,11 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
     ]
   }
-  return [`PRowlet found ${countLine(input.findings)}; ${where}`]
+  const reading = secondReadingLine(input.notApproved)
+  return [
+    `PRowlet found ${countLine(input.findings)}; ${where}`,
+    ...(reading === null ? [] : [reading]),
+  ]
 }
 
 /**
@@ -1006,6 +1077,54 @@ export function hiddenLines(hidden: HiddenInCode | null | undefined): string[] {
         `- An invisible character (${codePointLabel(place.cp)}) is in ${shown(place.path)} at line ${place.line}; write it as an escape.`,
     ),
     ...(hidden.more > 0 ? [`- and ${hidden.more} more`] : []),
+  ]
+}
+
+/** A path that can be named as it is: nothing in it reads as markup, a mention or a reference. */
+const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/
+
+/**
+ * Where one signal stands, in PRowlet's words. A line number and a plain path are all that is taken from the pull
+ * request: never the text that matched, and no file name the scan flagged or that could read as markup.
+ */
+function scanPlace(stop: ScanStop, all: readonly ScanStop[]): string {
+  const line = stop.line === undefined ? '' : `, line ${stop.line}`
+  switch (stop.source) {
+    case 'title':
+      return 'the title'
+    case 'body':
+      return `the description${line}`
+    case 'commit':
+      return `${stop.commit === undefined ? 'a commit message' : `the message of commit ${stop.commit}`}${line}`
+    case 'file-name':
+      return 'the name of a changed file'
+    case 'added-line': {
+      const { path } = stop
+      const named =
+        path !== undefined &&
+        PLAIN_PATH.test(path) &&
+        !all.some((other) => other.source === 'file-name' && other.path === path)
+      return `${named ? shown(path) : 'a changed file'}${line}`
+    }
+    default:
+      return 'the pull request'
+  }
+}
+
+/**
+ * The section of a review whose pull request's text matched the safety scan: the one sentence that says why PRowlet
+ * does not approve, and where to look. It holds no text of the pull request.
+ */
+export function scanLines(places: ScanStops | null): string[] {
+  if (places === null) {
+    return [`${SCAN_LINE} An earlier review of this commit found it and says where.`]
+  }
+  const where = [...new Set(places.signals.map((stop) => scanPlace(stop, places.signals)))]
+  const more = places.total - places.signals.length
+  return [
+    `${SCAN_LINE} Most such matches are ordinary words, so this needs a person’s look:`,
+    ...where.map((place) => `- ${place}`),
+    ...(more > 0 ? [`- and ${more} more`] : []),
   ]
 }
 
@@ -1057,7 +1176,7 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
   const reached = dismissed.filter((entry) => entry.raised === undefined)
   const raised = dismissed.filter((entry) => entry.raised !== undefined)
   const listing = (entry: DismissedNote): string =>
-    `- ${entry.severity}, ${shown(entry.path)}: ${shown(entry.title)}`
+    `- ${entry.severity}, ${shown(placeWords(entry.path, entry.outside))}: ${shown(entry.title)}`
   if (raised.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(
@@ -1151,6 +1270,7 @@ function render(
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
   if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
+  if (input.scanHold !== null) lines.push('', ...scanLines(input.scanHold.places))
   const hiddenSection = hiddenLines(input.hidden)
   if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
   if (input.since !== undefined) {
@@ -1323,7 +1443,7 @@ function plan(
 }
 
 /** What `publish` keeps of its input after the one check: its own copy of every field it uses. */
-type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
+type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
   decision: { kind: Decision['kind']; reason: Decision['reason']; draftAllowed: boolean }
   readPull: PullReader
   /** The writer's draft call, read once at the check and bound to its writer. */
@@ -1355,6 +1475,7 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
   diagrams: boolean
   redacted: boolean
   hidden: HiddenInCode | null
+  scanHold: { places: ScanStops | null } | null
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
   headline:
     'approved' | 'approved_with_comments' | 'short' | 'findings' | 'requested' | 'request_stands'
@@ -1464,6 +1585,7 @@ function readDismissed(
     notes.push({
       severity,
       path: entry.path,
+      ...outsideOf(entry.outside),
       title: entry.title,
       date: entry.date,
       security: entry.security,
@@ -1655,7 +1777,8 @@ function readInput(given: PublishInput): ReadInput | null {
       return null
     if (foldNits !== undefined && typeof foldNits !== 'boolean') return null
     if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
-    const { redacted, hidden } = given as unknown as Record<string, unknown>
+    const { redacted, hidden, scanHold } = given as unknown as Record<string, unknown>
+    if (scanHold !== undefined && !isRecord(scanHold)) return null
     if (redacted !== undefined && typeof redacted !== 'boolean') return null
     const hiddenIn = hidden === undefined ? null : readHidden(hidden)
     if (hidden !== undefined && hiddenIn === null) return null
@@ -1766,6 +1889,8 @@ function readInput(given: PublishInput): ReadInput | null {
       diagrams: diagrams ?? true,
       redacted: redacted === true,
       hidden: hiddenIn,
+      // places that cannot be read are left out; the sentence still stands
+      scanHold: scanHold === undefined ? null : { places: readScan(scanHold['places']) },
       stateNotes: notes,
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
@@ -2278,6 +2403,8 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'reviews_partial' ||
     why === 'not_logged' ||
     why === 'hidden_in_code' ||
+    why === 'own_review' ||
+    why === 'taken_off' ||
     why === 'refused' ||
     why === 'not_sent'
   )

@@ -193,7 +193,7 @@ describe('the replay driver', () => {
     assert.equal(h2?.gate, 'PASS')
     assert.deepEqual((h2?.preTrust as { hit: boolean }).hit, true)
     assert.equal(h2?.wouldApprove, false)
-    assert.equal(h2?.wouldApproveWhy, 'needs-you / pretrust_hit')
+    assert.equal(h2?.wouldApproveWhy, 'draft / hidden_in_code')
     assert.equal((h3?.preTrust as { hit: boolean }).hit, false)
     assert.equal(h3?.wouldApprove, true)
     assert.equal(h3?.policyWithRealFiles, 'silent / clean_pass_not_approved')

@@ -890,6 +890,7 @@ describe('the staged package', () => {
       'home.js',
       'lists.js',
       'pull.js',
+      'ask.js',
       'screens.js',
       'memory.js',
       'favicon.svg',

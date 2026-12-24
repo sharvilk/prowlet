@@ -626,7 +626,8 @@ const DEFAULT_REVIEW = {
   traceModel: 'opus',
   tiebreakModel: 'opus',
   effort: 'medium',
-  traceEffort: 'xhigh',
+  traceEffort: 'medium',
+  approvalTraceEffort: 'xhigh',
   tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
   bigMinLines: 3000,
@@ -676,6 +677,7 @@ describe('the effort settings', () => {
   for (const [key, setting] of [
     ['effort', 'effort'],
     ['trace_effort', 'traceEffort'],
+    ['approval_trace_effort', 'approvalTraceEffort'],
     ['tiebreak_effort', 'tiebreakEffort'],
   ] as const) {
     it(`reads ${key} at every level, on its own, and describes what differs`, () => {

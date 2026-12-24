@@ -36,11 +36,13 @@ import { decisionFingerprint, needsCheck } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
 import { resolveRepo, scopeOf, scopesOf, watchesNothing } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
+import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
 import type {
   PendingCheck,
   PendingInput,
   PullFacts,
+  CommentOnlyWhy,
   QueuedJob,
   RepoKey,
   ReviewJob,
@@ -687,13 +689,12 @@ export function failedItsJob(error: unknown): boolean {
 }
 
 /**
- * The owner asked for this head to be reviewed again and its head moved before the review ran, or while it ran.
- * GitHub has dropped the owner from the requested reviewers since they reviewed the old head, so the next pass would
- * skip the new head; the ask, with its count, is written onto the new head's job instead, which passes the
- * requested-reviewer gate and posts its own Comment. The old job keeps no ask, so a head that comes back never posts
- * a second Comment for it.
+ * A job whose head moved is written onto the new head's job when the next pass would skip it, because GitHub no longer
+ * lists the owner: a review the owner asked for again (they reviewed the old head; the ask and its count go along, and
+ * the old job keeps none, so a head that comes back never posts a second Comment), and a first review that had started
+ * before another person's review used up the request.
  */
-function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void {
+function carryToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void {
   const { store, clock } = deps
   const previous = store.getCheck(job.repo, job.number)
   const now = clock.now()
@@ -722,20 +723,37 @@ function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): vo
       source: job.source,
       rereview: true,
       asked: job.asked,
+      ...(job.asked > 0 ? {} : { began: true, ownerRequested: true }),
     },
   )
   if (saved.job !== 'inserted') return
-  store.clearAsk(job.id)
+  if (job.asked > 0) store.clearAsk(job.id)
   store.addEvent(
     {
       kind: 'requested',
       repo: job.repo,
       number: job.number,
       headSha: pull.headSha,
-      detail: 'the head moved before the review you asked for again ran: queued for the new head',
+      detail:
+        job.asked > 0
+          ? 'the head moved before the review you asked for again ran: queued for the new head'
+          : 'the head moved after a review of it had started: queued for the new head',
     },
     now,
   )
+}
+
+/**
+ * Whether the owner was taken off a waiting follow-up's pull request by hand; null when the timeline cannot say. A review
+ * the owner asked for themselves is not looked at.
+ */
+async function removedWhileWaiting(
+  deps: WatchDeps,
+  job: QueuedJob,
+  viewer: Viewer,
+): Promise<boolean | null> {
+  if (job.promoted || job.asked > 0) return false
+  return requestRemovedByHand(deps.http, job.repo, job.number, viewer)
 }
 
 /** The job's handout, or null when it was retired because it is no longer to be reviewed. */
@@ -766,12 +784,27 @@ async function prepareClaimed(
     const verdict = pull === null ? null : gate(pull, viewer, config)
     // A re-review is queued after GitHub dropped the owner from the requested reviewers, so those
     // two refusals (and only those) do not apply to it.
-    const refusal: SkipReason | null =
+    let refusal: SkipReason | null =
       pull === null
         ? 'not_found'
         : verdict !== null && !verdict.ok && !(job.rereview && REREVIEW_PASSES.has(verdict.reason))
           ? verdict.reason
           : null
+    // A queued follow-up is dropped too when the owner was taken off by hand while it waited. The follow-up of a
+    // request for changes of PRowlet's own runs anyway, since only a later review can take the request back, and so does
+    // one the timeline cannot answer for: both only comment.
+    let commentOnly: CommentOnlyWhy | undefined
+    if (
+      refusal === null &&
+      verdict !== null &&
+      !verdict.ok &&
+      (verdict.reason === 'not_requested' || verdict.reason === 'teams_unreadable')
+    ) {
+      const removed = await removedWhileWaiting(deps, job, viewer)
+      if (removed === true && store.liveChangeRequest(job.repo, job.number) === null) {
+        refusal = verdict.reason
+      } else if (removed !== false) commentOnly = removed === true ? 'removed' : 'unread'
+    }
     if (pull === null || refusal !== null) {
       const previous = store.getCheck(job.repo, job.number)
       const saved = store.saveCheck(
@@ -818,7 +851,9 @@ async function prepareClaimed(
     }
     if (pull.headSha !== job.headSha) {
       store.retire(job.id, 'superseded', null, clock.now())
-      if (job.asked > 0) carryAskToNewHead(deps, job, pull)
+      if (job.asked > 0 || (job.began === true && verdict !== null && !verdict.ok)) {
+        carryToNewHead(deps, job, pull)
+      }
       store.recordPending(
         [
           {
@@ -838,7 +873,7 @@ async function prepareClaimed(
     }
     const ready = await prepareReviewJob(http, job)
     answered()
-    return ready
+    return commentOnly === undefined ? ready : { ...ready, commentOnly }
   } catch (error) {
     const now = clock.now()
     if (error instanceof GithubError && NOT_THE_JOBS_FAULT.has(error.kind)) {
@@ -912,7 +947,7 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     author: job.author,
     via: job.via,
     asked: job.asked,
-    followUp: job.rereview && job.ownerRequested && job.requestSpent,
+    claimedAt: job.updatedAt,
     // A saved-again row (a refusal lifted, a head that came back) keeps its ask count but may not be promoted.
     ownerAsked: job.promoted || job.asked > 0,
     defaultBranch,

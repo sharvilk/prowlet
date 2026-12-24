@@ -15,6 +15,7 @@
 
 export type PassName =
   | 'trace'
+  | 'deep-trace'
   | 'correctness'
   | 'intent'
   | 'security'
@@ -32,6 +33,7 @@ export type PassName =
 
 export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   trace: 4,
+  'deep-trace': 4,
   correctness: 3,
   intent: 2,
   security: 2,

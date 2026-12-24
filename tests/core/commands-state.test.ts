@@ -81,6 +81,8 @@ type Harness = {
   failOpen(error: Error | null): void
   locks: { acquired: number; released: number }
   reviewed: string[]
+  /** What was written to GitHub. */
+  writer: ReturnType<typeof fakeWriter>
   /** The budget each `clearCheck` was asked for, in order. */
   checkBudgets: (number | null)[]
   /** The model each `clearCheck` was asked for, in order. */
@@ -239,6 +241,7 @@ function harness(
     clock,
     gh,
     reviewed,
+    writer: writerDouble,
     checkBudgets,
     checkModels,
     pins,
@@ -411,6 +414,15 @@ describe('every stateful command', () => {
 })
 
 describe('prowlet status', () => {
+  it('says that a budget has to leave room for the trace an approval needs', async () => {
+    const h = harness({ kind: 'text', text: `${PIN}[schedule]\nreview_budget_usd = 10\n` })
+    const { out } = await h.run('status')
+    assert.match(
+      out,
+      /trace +at medium effort; at xhigh effort before an approval\. An approval needs room in `review_budget_usd` \(\$10\.00\) for a second trace after the other passes\.\n/,
+    )
+  })
+
   it('shows one screen for a fresh install with nothing watched', async () => {
     const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('status')
@@ -424,6 +436,7 @@ describe('prowlet status', () => {
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
+        '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
         '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
@@ -760,6 +773,7 @@ describe('prowlet status', () => {
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
+        '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
         '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
@@ -2354,7 +2368,7 @@ describe('prowlet run --once', () => {
       )
       assert.deepEqual(
         store.listJobs().map((j) => [j.headSha, j.state]),
-        [[sha(0xa1), 'superseded']],
+        [[sha(0xa1), 'queued']],
       )
       assert.deepEqual(
         store
@@ -2376,6 +2390,210 @@ describe('prowlet run --once', () => {
         store.listJobs().some((j) => j.headSha === NEW_HEAD),
         'the new head has its own job',
       )
+      assert.equal(store.listJobs().find((j) => j.headSha === sha(0xa1))?.state, 'superseded')
+    })
+
+    /** A teammate's review used the request up: GitHub lists nobody now, and the head is the new one. */
+    function usedUpAndPushed(h: Harness, timeline: unknown[] = []): void {
+      h.gh.on('/repos/acme/api/issues/', json(200, timeline))
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: NEW_HEAD, users: [] })),
+      )
+    }
+
+    /** Reviews until nothing is left, and says which heads were reviewed. */
+    async function reviewedAfter(h: Harness): Promise<string[]> {
+      const heads: string[] = []
+      h.setReviewer((claimed) => {
+        heads.push(claimed.headSha)
+        return Promise.resolve(okResult(0))
+      })
+      for (let i = 0; i < 3; i++) {
+        // a started review waits for a still head, as any first review does
+        h.clock.set(h.clock.now() + 6 * MIN)
+        await h.run('run', '--once')
+      }
+      return heads
+    }
+
+    const removal = [
+      { event: 'review_requested', requested_reviewer: { login: OWNER } },
+      { event: 'review_request_removed', requested_reviewer: { login: OWNER } },
+    ]
+
+    it('a running review whose request was used up is carried to the new head as a re-review', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      await h.run('run', '--once')
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+      assert.equal(store.listJobs().find((j) => j.headSha === NEW_HEAD)?.rereview, true)
+    })
+
+    it('a head that moves right before the write is carried too, and costs no second count of the day', async () => {
+      const h = harness()
+      enqueue(1)
+      let reads = 0
+      // the claim and the publish step's first read see the reviewed head; the read before the write does not
+      h.gh.on('/repos/acme/api/issues/', json(200, []))
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        reads++ < 2
+          ? json(200, pullJson({ number: 1, head: sha(0xa1) }))
+          : json(200, pullJson({ number: 1, head: NEW_HEAD, users: [] })),
+      )
+      h.setReviewer(() => Promise.resolve(okResult(1)))
+      const { out } = await h.run('run', '--once')
+      assert.match(out, /moved during the review and is back in the queue\n$/)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a commit the stored review says the scan matched stays held, whatever GitHub shows of it', async () => {
+      const h = harness()
+      enqueue(1)
+      const first = store.claimNext(T0 + 1)!
+      store.finish(first.id, 'done', T0 + 2, 0, false)
+      store.saveReviewRecord({
+        jobId: first.id,
+        repo: 'acme/api',
+        number: 1,
+        headSha: sha(0xa1),
+        baseSha: sha(0xb1),
+        gate: 'PASS',
+        reasons: [],
+        findingsText: '',
+        findings: [],
+        draftText: null,
+        coverage: {
+          readInFull: [],
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+          scan: { total: 1, signals: [{ source: 'body', code: 'ignore-prior' }] },
+        },
+        lenses: [],
+        postedKind: 'comment',
+        reviewId: 11,
+        model: null,
+        costUsd: null,
+        costPartial: false,
+        inputTokens: null,
+        outputTokens: null,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        createdAt: T0 + 2,
+      })
+      store.requestReview('acme/api', 1, T0 + 3)
+      h.setReviewer(() => Promise.resolve(okResult(0)))
+      await h.run('run', '--once')
+      assert.match(h.writer.created()[0]?.body ?? '', /does not approve this commit/)
+      // the new record keeps the places, so a third look is held too
+      assert.equal(store.getLatestReviewRecord('acme/api', 1)?.coverage.scan?.total, 1)
+    })
+
+    it('a review that failed and waits in the queue is carried too', async () => {
+      const h = harness()
+      enqueue(1)
+      h.setReviewer(() => Promise.resolve(failResult('engine-error', 'it broke')))
+      await h.run('run', '--once')
+      assert.equal(store.listJobs()[0]?.state, 'queued')
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a push before the teammate’s review does not lose a started review', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      await h.run('run', '--once')
+      // the next pass: the request still stands, the new head is queued and waits
+      h.clock.set(h.clock.now() + MIN)
+      await h.run('run', '--once')
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a usage limit, then a push, then the teammate’s review: still reviewed once', async () => {
+      const h = harness()
+      enqueue(1)
+      h.setReviewer(() =>
+        Promise.resolve(failResult('usage-limit', 'limit', { scope: 'session', reset: null })),
+      )
+      await h.run('run', '--once')
+      h.gh.on('/repos/acme/api/pulls/1$', () => json(200, pullJson({ number: 1, head: NEW_HEAD })))
+      store.recordPending(
+        [
+          {
+            repo: 'acme/api',
+            number: 1,
+            source: 'search',
+            listed: false,
+            requestAt: null,
+            eventAt: null,
+            seenUpdatedAt: null,
+          },
+        ],
+        h.clock.now(),
+      )
+      h.clock.set(h.clock.now() + 10 * MIN)
+      await h.run('run', '--once')
+      usedUpAndPushed(h)
+      store.patchState({ usageLimit: null })
+      h.clock.set(h.clock.now() + 60 * MIN)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a started review waits for a still head, so a push a minute does not start one each', async () => {
+      const h = harness()
+      enqueue(1)
+      let head = sha(0xa1)
+      let started = 0
+      h.gh.on('/repos/acme/api/issues/', json(200, []))
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head, users: started === 0 ? [OWNER] : [] })),
+      )
+      h.setReviewer(async (claimed, options, signal) => {
+        started++
+        head = sha(0xd0 + started)
+        return stopsWhenMoved(claimed, options, signal)
+      })
+      for (let i = 0; i < 8; i++) {
+        h.clock.set(h.clock.now() + MIN)
+        await h.run('run', '--once')
+      }
+      assert.ok(started <= 2, `${started} reviews started`)
+    })
+
+    it('a review that failed is run on the same head once its request was used up', async () => {
+      const h = harness()
+      enqueue(1)
+      h.setReviewer(() => Promise.resolve(failResult('engine-error', 'it broke')))
+      await h.run('run', '--once')
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: sha(0xa1), users: [] })),
+      )
+      assert.deepEqual(await reviewedAfter(h), [sha(0xa1)])
+    })
+
+    it('is not carried once the owner was taken off by hand', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      await h.run('run', '--once')
+      usedUpAndPushed(h, removal)
+      assert.deepEqual(await reviewedAfter(h), [])
+      assert.ok(!store.listJobs().some((j) => j.headSha === NEW_HEAD))
+    })
+
+    it('a review that had not begun when the request was used up is dropped, as before', async () => {
+      const h = harness()
+      enqueue(1)
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [])
+      assert.equal(store.listJobs()[0]?.state, 'dropped')
     })
 
     it('does not stop a review whose ask was kept by a row saved again with no promotion', async () => {
@@ -2984,6 +3202,23 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
     const options = await optionsOfReview()
     assert.equal(options.earlier?.length, 1)
     assert.equal(options.dismissed, undefined)
+  })
+
+  it('hands the review findings the record links as one earlier finding, whatever their titles', async () => {
+    enqueue(1)
+    const stored = record()
+    const [first] = stored.findings
+    assert.ok(first)
+    store.saveReviewRecord({
+      ...stored,
+      findings: [
+        first,
+        { ...first, id: 'f2', text: 'Final page missing\nThe same loop.', sameAs: 'f1' },
+      ],
+    })
+    const options = await optionsOfReview()
+    assert.equal(options.earlier?.length, 1)
+    assert.equal(options.earlier?.[0]?.parts?.length, 2)
   })
 
   it('leaves the dismissed finding out of the earlier ones and hands its fingerprint and time to the review', async () => {

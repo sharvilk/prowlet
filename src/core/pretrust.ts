@@ -2332,6 +2332,8 @@ export function shownDiff(diff: string): string {
 export type ScanStop = {
   source: SignalSource
   code: string
+  /** For a commit message: the first 7 characters of its commit, when they are known. */
+  commit?: string
   path?: string
   line?: number
   cp?: number
@@ -2351,7 +2353,12 @@ const MAX_STOP_PATH = 300
  * hidden character; for a file name, the file; for the title, description and commit messages, the line inside the
  * text. The same signal found twice (the scan reads the text twice) counts once.
  */
-export function locateSignals(diff: string, signals: readonly Signal[]): ScanStops {
+export function locateSignals(
+  diff: string,
+  signals: readonly Signal[],
+  /** The commits whose messages were scanned, in the same order. */
+  commits: readonly string[] = [],
+): ScanStops {
   const unique: Signal[] = []
   const seen = new Set<string>()
   for (const s of signals) {
@@ -2377,6 +2384,8 @@ export function locateSignals(diff: string, signals: readonly Signal[]): ScanSto
   return {
     signals: listed.map((s): ScanStop => {
       const stop: ScanStop = { source: s.source, code: s.code }
+      const commit = s.commit === undefined ? undefined : commits[s.commit]
+      if (commit !== undefined && /^[0-9a-f]{40}$/.test(commit)) stop.commit = commit.slice(0, 7)
       if (s.file !== undefined && (s.source === 'added-line' || s.source === 'file-name')) {
         const path = paths[s.file]
         if (path !== null && path !== undefined) stop.path = path.slice(0, MAX_STOP_PATH)

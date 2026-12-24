@@ -9,10 +9,13 @@
 // cleaning it had before, so nothing raw can reach the database. A record is a note about the review: building or
 // saving one never changes what the review decided or did.
 
+import { outsideOf, placeWords } from './outsideDiff.js'
+import { readScan } from './stopCard.js'
+import { PRETRUST_CODES } from './pretrust.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
-import type { PanelFinding, PanelResult } from './panelResult.js'
+import type { FixedCounts, PanelFinding, PanelResult } from './panelResult.js'
 import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
 import { sumUsage } from './usage.js'
@@ -24,6 +27,7 @@ import type {
   NewOutcome,
   NewReviewRecord,
   PostedKind,
+  StoredReviewRecord,
 } from './watch-ports.js'
 import type { ReviewJob } from './watch-types.js'
 
@@ -32,13 +36,22 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
 }
 
+/** The finding this one is linked to: by the follow-up check, else by the cross-examiner. */
+const sameAsOf = (finding: PanelFinding): string | null | undefined =>
+  finding.sameAs ?? finding.examiner?.sameAs
+
 function keptFinding(
+  panel: PanelResult,
   finding: PanelFinding,
   kept: boolean,
   dismissed = false,
   noteAside?: string,
 ): KeptFinding {
   return {
+    raised: finding.raised ?? {
+      head: panel.head,
+      ...(panel.textHash === undefined ? {} : { text: panel.textHash }),
+    },
     id: cleanForRecord(finding.id),
     severity: finding.severity,
     category: finding.category,
@@ -54,12 +67,12 @@ function keptFinding(
     ...(noteAside === undefined ? {} : { noteAside }),
     lens: finding.lens,
     verdict: finding.verdict,
+    ...outsideOf(finding.outside),
+    ...(finding.wasOutside === true ? { wasOutside: true as const } : {}),
     ...(finding.claim === true ? { claim: true as const } : {}),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),
-    ...(finding.examiner?.sameAs == null
-      ? {}
-      : { sameAs: cleanForRecord(finding.examiner.sameAs) }),
+    ...(sameAsOf(finding) == null ? {} : { sameAs: cleanForRecord(sameAsOf(finding) as string) }),
     ...(finding.tiebreak === null
       ? {}
       : {
@@ -73,15 +86,17 @@ function keptFinding(
 
 function findingsOf(panel: PanelResult): KeptFinding[] {
   return [
-    ...panel.blocking.map((f) => keptFinding(f, true)),
-    ...panel.nits.map((f) => keptFinding(f, true)),
-    ...panel.dropped.map((f) => keptFinding(f, false)),
+    ...panel.blocking.map((f) => keptFinding(panel, f, true)),
+    ...panel.nits.map((f) => keptFinding(panel, f, true)),
+    ...panel.dropped.map((f) => keptFinding(panel, f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
-    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped', true)),
+    ...(panel.dismissed ?? []).map((d) =>
+      keptFinding(panel, d.finding, d.held !== 'dropped', true),
+    ),
     // A finding one of the owner's notes set aside is kept as it stood, marked with the note, so the next review keeps
     // it set aside while the note exists and holds it again once the note is gone.
     ...(panel.noteAside ?? []).map((d) =>
-      keptFinding(d.finding, d.held !== 'dropped', false, d.noteId),
+      keptFinding(panel, d.finding, d.held !== 'dropped', false, d.noteId),
     ),
   ]
 }
@@ -89,7 +104,7 @@ function findingsOf(panel: PanelResult): KeptFinding[] {
 function textOf(findings: readonly KeptFinding[]): string {
   return findings
     .map((f) => {
-      const where = f.line === null ? f.file : `${f.file}:${f.line}`
+      const where = f.line === null ? placeWords(f.file, f.outside) : `${f.file}:${f.line}`
       const note = f.kept ? '' : ' (refuted by the verifier)'
       const settled =
         f.tiebreak === undefined
@@ -118,6 +133,7 @@ function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
       signals: scan.signals.map((s) => ({
         source: s.source,
         code: s.code,
+        ...(s.commit === undefined ? {} : { commit: s.commit }),
         ...(s.path === undefined ? {} : { path: cleanForRecord(s.path) }),
         ...(s.line === undefined ? {} : { line: s.line }),
         ...(s.cp === undefined ? {} : { cp: s.cp }),
@@ -126,11 +142,17 @@ function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
   }
 }
 
+/** What became of the follow-up check's "fixed" answers, as counts; nothing when the check gave no answers. */
+function followUpOf(panel: PanelResult): { followUp?: FixedCounts } {
+  const checked = panel.earlier?.checked
+  return checked === undefined ? {} : { followUp: { ...checked } }
+}
+
 /** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
 function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
   const keys = (panel.earlier?.entries ?? [])
     .filter((entry) => entry.status === 'fixed')
-    .map((entry) => entry.key)
+    .flatMap((entry) => [entry.key, ...(entry.alsoKeys ?? [])])
   return keys.length === 0 ? {} : { answeredFixed: keys }
 }
 
@@ -173,7 +195,9 @@ function coverageOf(
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
+    ...(panel.textHash === undefined ? {} : { textHash: panel.textHash }),
     ...answeredFixedOf(panel),
+    ...followUpOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: own(coverage.filesCovered.filter((path) => !opened.has(path))),
     diffOnly: own([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
@@ -235,6 +259,8 @@ export type BuildRecordInput = {
     outcome?: NewOutcome
     draftText?: string
     scan?: ScanStops
+    /** The pre-trust scan matched this commit's text. */
+    scanHeld?: true
     notification?: Pick<NewNotification, 'kind'>
     /** The review written was a request for changes. */
     requested?: true
@@ -259,7 +285,13 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     findingsText: textOf(findings),
     findings,
     draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
-    coverage: coverageOf(panel, input.foldDuplicates, step.scan, handedToOwner(step)),
+    // a review whose text matched the safety scan is no evidence either: the text may have steered what it says
+    coverage: coverageOf(
+      panel,
+      input.foldDuplicates,
+      step.scan,
+      handedToOwner(step) || step.scanHeld === true,
+    ),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),
     reviewId: step.outcome?.reviewId ?? null,
@@ -274,4 +306,24 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     cacheWriteTokens: totals.cacheWriteTokens,
     createdAt: input.now,
   }
+}
+
+/**
+ * Where the scan hit in a stored review of this commit, or null when no record of the commit says it matched. A record
+ * that only says the text was not read whole (a `limit` code, or a code not known) is not a match.
+ */
+export function scanHeldAt(records: readonly StoredReviewRecord[], head: string): ScanStops | null {
+  for (const record of records) {
+    if (record.headSha.toLowerCase() !== head.toLowerCase()) continue
+    const scan = readScan(record.coverage.scan)
+    if (scan === null) continue
+    const signals = scan.signals.filter((s) => {
+      const kind = PRETRUST_CODES[s.code]?.kind
+      return kind !== undefined && kind !== 'limit'
+    })
+    if (signals.length > 0) {
+      return { total: scan.total - (scan.signals.length - signals.length), signals }
+    }
+  }
+  return null
 }

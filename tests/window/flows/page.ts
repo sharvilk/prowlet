@@ -10,6 +10,7 @@ import { WATCH_NOTICE } from './notices.js'
 const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
   Escape: { code: 'Escape', vk: 27 },
   Enter: { code: 'Enter', vk: 13, text: '\r' },
+  Backspace: { code: 'Backspace', vk: 8 },
   Tab: { code: 'Tab', vk: 9 },
   ArrowDown: { code: 'ArrowDown', vk: 40 },
   ArrowUp: { code: 'ArrowUp', vk: 38 },
@@ -73,6 +74,15 @@ export class Page {
       mobile: false,
     })
     return page
+  }
+
+  /** Another tab of the same browser, so the same sign-in; close it with `close`. */
+  async newTab(): Promise<Page> {
+    return Page.open(this.cdp, this.shots)
+  }
+
+  async close(): Promise<void> {
+    await this.send('Page.close')
   }
 
   send(method: string, params: Record<string, unknown> = {}): Promise<unknown> {

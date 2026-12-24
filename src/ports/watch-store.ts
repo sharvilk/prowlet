@@ -1193,7 +1193,8 @@ function toJob(row: Row): QueuedJob {
     failure: (row['failure'] as string | null) ?? null,
     findings: (row['findings'] as number | null) ?? null,
     dry: row['dry'] === 1,
-    rereview: row['rereview'] === 1,
+    rereview: Number(row['rereview']) > 0,
+    began: row['rereview'] === 2,
     ownerRequested: row['owner_requested'] === 1,
     requestSpent: row['request_spent'] === 1,
     asked: row['asked'] as number,
@@ -1280,6 +1281,8 @@ export type StateReader = {
   listPins(): RepoPin[]
   /** The requests for changes that stand or are being written, oldest first; none when the file predates the request ledger. */
   listStandingChangeRequests(): StoredChangeRequest[]
+  /** Every stored pass since `since` (null for all time), oldest first; none when the file predates the table. */
+  listUsage(since: number | null): StoredPassUsage[]
   /** The notes ever given to a review, with when and how often; none when the file predates the table. */
   listNoteUse(): NoteUse[]
   /** The repository ids PRowlet's own outcome and approval records carry for `repo`; none when the file predates them. */
@@ -1362,6 +1365,17 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
         ).map(requestOf)
       } catch (error) {
         // A file from before the request ledger has no such table: nothing stands.
+        if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listUsage(since) {
+      try {
+        const rows = db
+          .prepare('SELECT * FROM pass_usage WHERE at >= ? ORDER BY at, id')
+          .all(since ?? 0) as Row[]
+        return rows.map(toPassUsage)
+      } catch (error) {
         if (/no such table/i.test((error as Error).message)) return []
         throw new StoreError('the state database could not be read')
       }
@@ -1707,7 +1721,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             check.reason !== null &&
             !UNDECIDED_SKIPS.has(check.reason)
           const waitingWhere = `number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
-                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`
+                   AND NOT (rereview > 0 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`
           const waitingParams = [
             check.number,
             check.repo,
@@ -1771,7 +1785,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         // A pull request the owner asked for (`prowlet review`) stays asked-for when its head moves
         // before the review has run: the newest earlier job was asked for and never reviewed.
         const earlier = get(
-          `SELECT state, promoted FROM jobs WHERE repo = ? AND number = ? AND head_sha <> ?
+          `SELECT state, promoted, rereview FROM jobs WHERE repo = ? AND number = ? AND head_sha <> ?
            ORDER BY updated_at DESC, id DESC LIMIT 1`,
           job.repo,
           job.number,
@@ -1782,6 +1796,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           (earlier !== undefined &&
             earlier['promoted'] === 1 &&
             ['queued', 'backlog', 'superseded'].includes(earlier['state'] as string))
+        // A first review that started stays started on the new head, whoever queues it: the request it began under
+        // may be used up before the new head's review runs.
+        const began =
+          job.began === true ||
+          (job.rereview !== true &&
+            earlier !== undefined &&
+            earlier['rereview'] === 2 &&
+            ['queued', 'superseded'].includes(earlier['state'] as string))
+        const rereview = began ? 2 : job.rereview === true ? 1 : 0
         const state = asked && job.state === 'backlog' ? 'queued' : job.state
         const promoted = asked ? 1 : 0
         // A new head makes the pull request's older job that is still waiting out of date.
@@ -1800,7 +1823,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), entered_backlog = MAX(entered_backlog, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
-            job.rereview === true ? 1 : 0,
+            rereview,
             ownerRequested,
             requestSpent,
             carried,
@@ -1824,7 +1847,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           state,
           job.source,
           promoted,
-          job.rereview === true ? 1 : 0,
+          rereview,
           ownerRequested,
           requestSpent,
           carried,
@@ -1924,6 +1947,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         'SELECT (SELECT data_version FROM pragma_data_version) AS version, total_changes() AS changes',
       )
       return `${String(row?.['version'])}:${String(row?.['changes'])}`
+    },
+
+    markBegan(id) {
+      run('UPDATE jobs SET rereview = 2 WHERE id = ? AND rereview = 0 AND asked = 0', id)
     },
 
     claimNext(now, skip = []) {

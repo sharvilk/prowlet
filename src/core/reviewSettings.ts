@@ -8,7 +8,10 @@
 //              effort        "low" "medium" "high" "xhigh" "max"
 //                                               every pass but the two below, chat answers and
 //                                               the usage-limit check                             "medium"
-//              trace_effort  the same levels    the trace pass                                    "xhigh"
+//              trace_effort  the same levels    the trace pass of an ordinary review              "medium"
+//              approval_trace_effort  the same levels
+//                                               the second trace, run only before an approval       "xhigh"
+//                                               (and every trace of a review in parts)
 //              tiebreak_effort  the same levels  the tie-break pass                               "xhigh"
 //              big_min_lines  a whole number, 0 for off  from this many changed lines a pull request
 //                                               is reviewed in parts                              3000
@@ -26,6 +29,14 @@
 // way for the tie-break pass. `lenses_disagree` lives in its own `[needs_you]` table, since it decides what comes to
 // the owner, and is carried here with the other settings of how a review decides. Every pass is started with one of the
 // three effort levels (`--effort`), so the level in the owner's own Claude settings does not change a review.
+//
+// The trace reads at `trace_effort`. A review that would be approved is not approved on that reading: the trace runs
+// once more at `approval_trace_effort` and what it finds counts. With `trace_effort` at or above it, the first reading
+// is already that deep and there is no second one.
+//
+// A pull request reviewed in parts (the two `big_min_*` bars) is different: the trace of every part, and the pass across
+// the parts, run at `approval_trace_effort` from the start. `trace_effort` does not apply to it, it is never read a
+// second time, and no approval of it is held for want of a second reading.
 
 import type { TomlTable } from './toml.js'
 import { readCount, rejectUnknownKeys } from './limits.js'
@@ -44,6 +55,8 @@ export type ReviewSettings = {
   effort: Effort
   /** The effort of the trace pass. */
   traceEffort: Effort
+  /** The effort of the trace that runs again before an approval. */
+  approvalTraceEffort: Effort
   /** The effort of the tie-break pass. */
   tiebreakEffort: Effort
   /** What happens to findings the lenses rated on both sides of the nit line: a tie-break pass, or the review stops. */
@@ -63,7 +76,8 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   traceModel: 'opus',
   tiebreakModel: 'opus',
   effort: 'medium',
-  traceEffort: 'xhigh',
+  traceEffort: 'medium',
+  approvalTraceEffort: 'xhigh',
   tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
   bigMinLines: 3000,
@@ -80,6 +94,7 @@ export const REVIEW_KEYS = [
   'tiebreak_model',
   'effort',
   'trace_effort',
+  'approval_trace_effort',
   'tiebreak_effort',
   'big_min_lines',
   'big_min_files',
@@ -96,6 +111,7 @@ const BAR_KEYS = [
 const EFFORT_KEYS = [
   ['effort', 'effort'],
   ['trace_effort', 'traceEffort'],
+  ['approval_trace_effort', 'approvalTraceEffort'],
   ['tiebreak_effort', 'tiebreakEffort'],
 ] as const
 export const NEEDS_YOU_KEYS = ['lenses_disagree'] as const

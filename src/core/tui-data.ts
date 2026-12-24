@@ -8,7 +8,7 @@
 
 import { engineReason, failureSentence } from './history.js'
 import { isRequestSummary } from './notifyEvent.js'
-import { NEEDS_YOU_SUMMARIES } from './publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from './publication-policy.js'
 import type { StoredNotification } from './notifications.js'
 import type { InboxItem } from './views.js'
 import type { QueuedJob } from './watch-types.js'
@@ -47,6 +47,7 @@ const BIG_SENTENCES: readonly string[] = [
 const UNTRUSTED_SENTENCES: readonly string[] = [
   NEEDS_YOU_SUMMARIES.fork,
   NEEDS_YOU_SUMMARIES.pretrust_hit,
+  SCAN_UNREAD_SUMMARY,
   failureSentence(engineReason('review-md-hit')),
   failureSentence(engineReason('scan-overflow')),
 ]

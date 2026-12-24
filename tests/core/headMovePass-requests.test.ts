@@ -1342,6 +1342,18 @@ describe('a pushed commit while a request stands', () => {
     assert.notEqual(rowOf(1), null)
   })
 
+  it('follows its own request even where the owner was taken off by hand: only a later review takes it back', async () => {
+    const r = rig({ quietMinutes: 0, onNewCommits: false })
+    r.pulls.set(1, { head: NEW, users: [] })
+    r.reviews.set(1, [requestReview()])
+    r.gh.on(
+      '/repos/acme/api/issues/',
+      json(200, [{ event: 'review_request_removed', requested_reviewer: { login: OWNER } }]),
+    )
+    request(1)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+  })
+
   it('waits out the quiet period first', async () => {
     const r = rig({ quietMinutes: 10 })
     r.pulls.set(1, { head: NEW, users: [] })

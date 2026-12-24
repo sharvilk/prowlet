@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { OutsideDiff } from './outsideDiff.js'
 import type { ScanStops } from './pretrust.js'
 import type { RepoMemoryRecord } from './repoMemory.js'
 import type {
@@ -88,6 +89,8 @@ export type NewJob = Omit<
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
+  /** With `rereview`: it carries a review that had started to a new head (see `QueuedJob.began`). */
+  began?: boolean
   /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
   ownerRequested?: boolean
   /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
@@ -149,6 +152,10 @@ export type KeptFinding = {
   noteAside?: string
   lens: string
   verdict: string
+  /** Set when the diff did not change the file: the finding has no line. Absent on a record made before such findings were kept. */
+  outside?: OutsideDiff
+  /** Set when the finding is, or was in an earlier review, outside the diff: deleting its file never clears it. */
+  wasOutside?: true
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent when it is a major or a blocker (a tagged minor counts as a minor). */
   claim?: true
   /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which a later review keeps holding an approval unless the repository sets `lowered_holds_approval = false`. A nit with no such field comes from an older record and is read as lowered. */
@@ -159,6 +166,8 @@ export type KeptFinding = {
   sameAs?: string
   /** Set when the tie-break settled this finding's unit: the severity it chose and its reason, cleaned. */
   tiebreak?: { severity: string; reason: string }
+  /** The commit of the review that first raised the finding, and the hash of the title and description it read. Absent on a record made before it was kept. */
+  raised?: { head: string; text?: string }
 }
 
 /**
@@ -182,6 +191,20 @@ export type KeptCoverage = {
   handedOver?: true
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
   answeredFixed?: string[]
+  /** A SHA-256 of the title and description the review read, never the text. Absent on a record made before it was kept. */
+  textHash?: string
+  /** What became of the follow-up check's "fixed" answers, counts only. Absent when the check gave no answers, and on a record made before this was kept. */
+  followUp?: {
+    answeredFixed: number
+    accepted: number
+    noFileOpened: number
+    nothingCited: number
+    contradicted: number
+    askedAgain: number
+    /** Absent on a record made before these two were counted. */
+    unchanged?: number
+    headUnread?: number
+  }
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */
@@ -544,6 +567,8 @@ export type WatchStore = NotificationStore & {
    * it (SQLite's `data_version` and `total_changes()` together), so a reader can reuse an answer while it is unchanged.
    */
   changeMark(): string
+  /** Marks a claimed first review as started (see `QueuedJob.began`); any other job stays as it is. */
+  markBegan(id: number): void
   /**
    * Takes the next queued job and marks it being reviewed. Jobs that never failed come first (the
    * ones the owner asked for ahead of the rest, then oldest first); then the rest, the one that

@@ -6,6 +6,8 @@
 import { arr, bad, obj } from './github-parse.js'
 import { isRecord, optionalBool, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { JsonObject } from './jsonShape.js'
+import { parseRequiredWorkflows } from './prStateWorkflows.js'
+import type { RequiredWorkflow } from './prStateWorkflows.js'
 
 /** A required check: the context, and the app that must have made it (null: any run or status). */
 export type RequiredCheck = { context: string; appId: number | null }
@@ -14,7 +16,7 @@ export type RequiredCheck = { context: string; appId: number | null }
 export type ApprovalFlags = { dismissStale: boolean | null; lastPush: boolean | null }
 
 /** Rule types that gate a merge without naming a context: PRowlet cannot judge them. */
-const MERGE_GATE_RULES: readonly string[] = ['workflows', 'code_scanning', 'required_deployments']
+const MERGE_GATE_RULES: readonly string[] = ['code_scanning', 'required_deployments']
 
 /** What the branch rules say, with `null` where a value was missing or the wrong type. */
 export type RulesFacts = {
@@ -25,14 +27,36 @@ export type RulesFacts = {
   strictPolicy: boolean | null
   /** One entry per `pull_request` rule. */
   pullRequestRules: ApprovalFlags[]
-  /** A rule that gates merging without naming a context is present. */
+  /** A rule that gates merging in a way PRowlet cannot judge is present. */
   mergeGates: boolean
+  /** The files the `workflows` rules require to pass, each once. */
+  requiredWorkflows: RequiredWorkflow[]
+  /** A `workflows` rule is present, readable or not. */
+  requiresWorkflows: boolean
 }
 
 /** An app id that is absent or null (or -1, classic's "any") is no app; anything else that is not a positive id is malformed. */
 function appIdOf(value: unknown): number | null | 'malformed' {
   if (value === undefined || value === null || value === -1) return null
   return wholeNumber(value, 1) ?? 'malformed'
+}
+
+/**
+ * A rule whose list cannot be read, or a second repository's file at a path already required (a run does
+ * not say whose file it ran), cannot be judged: it gates the merge instead.
+ */
+function addWorkflows(facts: RulesFacts, params: JsonObject | null): void {
+  facts.requiresWorkflows = true
+  const listed = parseRequiredWorkflows(params)
+  if (listed === null) {
+    facts.mergeGates = true
+    return
+  }
+  for (const workflow of listed) {
+    const same = facts.requiredWorkflows.find((w) => w.path === workflow.path)
+    if (same === undefined) facts.requiredWorkflows.push(workflow)
+    else if (same.repositoryId !== workflow.repositoryId) facts.mergeGates = true
+  }
 }
 
 export function parseRules(json: unknown): RulesFacts {
@@ -42,6 +66,8 @@ export function parseRules(json: unknown): RulesFacts {
     strictPolicy: false,
     pullRequestRules: [],
     mergeGates: false,
+    requiredWorkflows: [],
+    requiresWorkflows: false,
   }
   let strictSeen = false
   let strictUnknown = false
@@ -50,7 +76,8 @@ export function parseRules(json: unknown): RulesFacts {
     const params = optionalRecord(rule, 'parameters')
     if (typeof rule['type'] === 'string' && MERGE_GATE_RULES.includes(rule['type']))
       facts.mergeGates = true
-    if (rule['type'] === 'required_status_checks') {
+    if (rule['type'] === 'workflows') addWorkflows(facts, params)
+    else if (rule['type'] === 'required_status_checks') {
       const list = params?.['required_status_checks']
       if (!Array.isArray(list)) {
         facts.requiredMalformed = true

@@ -38,13 +38,13 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   paused: false,
   skipped: false,
   ownRequestStands: false,
-  requested: true,
   labelBlocks: false,
   intentRan: true,
   unreadHolds: false,
   sensitiveKind: null,
   deletionsUnsearched: false,
   hiddenInCode: false,
+  scanMatched: false,
   closed: false,
   reviewedBaseRef: 'main',
   reviewedHead: HEAD,
@@ -72,7 +72,6 @@ describe('the approval gates', () => {
     ['the repository leaves drafts', { posting: false }, 'not_posting'],
     ['PRowlet is paused', { paused: true }, 'paused'],
     ['a skip label or author', { skipped: true }, 'skipped'],
-    ['the owner is no longer asked', { requested: false }, 'not_requested'],
     ['the no-approve label', { labelBlocks: true }, 'label'],
     ['the intent lens did not run', { intentRan: false }, 'lens'],
     ['the full-read guard holds and files were not read in full', { unreadHolds: true }, 'unread'],
@@ -202,7 +201,6 @@ describe('the approval gates', () => {
       posting: false,
       paused: true,
       skipped: true,
-      requested: false,
       labelBlocks: true,
       intentRan: false,
       unreadHolds: true,
@@ -217,8 +215,7 @@ describe('the approval gates', () => {
       [{ optedIn: true }, 'not_posting'],
       [{ posting: true }, 'paused'],
       [{ paused: false }, 'skipped'],
-      [{ skipped: false }, 'not_requested'],
-      [{ requested: true }, 'label'],
+      [{ skipped: false }, 'label'],
       [{ labelBlocks: false }, 'lens'],
       [{ intentRan: true }, 'unread'],
       [{ unreadHolds: false }, 'hidden_in_code'],
@@ -259,7 +256,6 @@ describe('what a posted Comment says in public', () => {
       'not_posting',
       'paused',
       'skipped',
-      'not_requested',
       'stale_rule',
     ])
     for (const why of voiced('settings')) {
@@ -483,7 +479,6 @@ describe('a request for changes of PRowlet’s own standing', () => {
       [{ codeSwitch: false }, 'switch_off'],
       [{ paused: true }, 'paused'],
       [{ skipped: true }, 'skipped'],
-      [{ requested: false }, 'not_requested'],
       [{ labelBlocks: true }, 'label'],
       [{ closed: true }, 'closed'],
       [{ currentHead: 'b'.repeat(40) }, 'head_moved'],
@@ -506,7 +501,6 @@ function approvalBlockBefore(f: ApprovalGateFacts): NotApprovedWhy | null {
   const local = localApprovalBlock(f)
   if (local !== null) return local
   if (f.skipped) return 'skipped'
-  if (!f.requested) return 'not_requested'
   const change = changeApprovalBlock(f)
   if (change !== null) return change
   if (f.closed) return 'closed'
@@ -567,7 +561,6 @@ describe('an approval with no request of PRowlet’s own anywhere is decided exa
         posting: !rare(),
         paused: rare(),
         skipped: rare(),
-        requested: !rare(),
         labelBlocks: rare(),
         intentRan: !rare(),
         unreadHolds: rare(),

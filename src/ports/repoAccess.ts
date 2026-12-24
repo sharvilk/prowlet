@@ -11,6 +11,7 @@
 //        └► base in the clone? no ─► git fetch origin <base>               (size check first)
 //   diff(dir, base, head, ownerLimit)  ─► git diff <base>...<head>, ended once it cannot fit the limit
 //   changedFiles(dir, base, head)      ─► git diff --name-only -z <base>...<head>
+//   changedBetween(dir, from, to)      ─► git diff --name-only --no-renames <from> <to>; `from` fetched by id when missing
 //   release(pull)                      ─► deletes the refs this prepare fetched into; the last use of a clone
 //                                         ends ─► the clone is tidied in the background (see `tidy`)
 //
@@ -189,6 +190,16 @@ export type RepoAccess = RepoReader & {
   ): Promise<Git>
   /** A signed-in fetch of one refspec into the clone, after the clone store's size check. */
   fetchInto(dir: string, refspec: string, signal?: AbortSignal): Promise<Git | { refusal: string }>
+  /**
+   * The paths that differ between two commits, both sides of a rename. A `from` the clone lacks (a force-push left it
+   * behind) is fetched by its id once, under no ref, so a later tidy removes it. Null when git cannot say.
+   */
+  changedBetween(
+    dir: string,
+    from: string,
+    to: string,
+    signal?: AbortSignal,
+  ): Promise<string[] | null>
 }
 
 export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
@@ -654,8 +665,25 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     return { ok: true, value: names.stdout.split('\0').filter((path) => path !== '') }
   }
 
+  const changedBetween: RepoAccess['changedBetween'] = async (dir, from, to, signal) => {
+    if (!HEX40.test(from) || !HEX40.test(to)) return null
+    const options = signal === undefined ? {} : { signal }
+    if (!(await has(dir, from, signal))) {
+      const fetched = await fetchInto(dir, from, signal)
+      if ('refusal' in fetched || fetched.code !== 0) return null
+    }
+    const ran = await git(
+      dir,
+      ['diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', from, to, '--'],
+      options,
+    )
+    if (ran.code !== 0 || ran.truncated || ran.aborted) return null
+    return ran.stdout.split('\0').filter((path) => path !== '')
+  }
+
   return {
     dirFor: (owner, name) => cloneDirFor(deps.clonesDir, owner, name),
+    changedBetween,
     git,
     fetchInto,
     prepare,

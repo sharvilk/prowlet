@@ -274,8 +274,17 @@ function repoChips(doc, ui) {
   )
 }
 
-const where = (finding) =>
-  finding.line === null ? finding.file : `${finding.file}:${finding.line}`
+const OUTSIDE_CLEARS =
+  'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
+
+const where = (finding) => {
+  if (finding.line !== null) return `${finding.file}:${finding.line}`
+  if (finding.outside === undefined) return finding.file
+  if (finding.outside.exists) return `Not in the changed files: ${finding.file}`
+  return finding.outside.folder
+    ? `A folder, not a file: ${finding.file}`
+    : `No such file at this commit: ${finding.file}`
+}
 
 /** The line under a title: the worst finding of a draft (severity, its title and where), or the reason the item needs you. */
 function subLine(row) {
@@ -558,6 +567,7 @@ function findingBlock(finding) {
     ),
     h('p', { class: 'pf-title' }, finding.title),
     finding.lens === '' ? null : h('p', { class: 'pf-by' }, `Found by ${finding.lens}`),
+    finding.outside === undefined ? null : h('p', { class: 'pf-by' }, OUTSIDE_CLEARS),
   )
 }
 

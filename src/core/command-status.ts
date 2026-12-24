@@ -10,6 +10,7 @@
 //   last check   40 s ago | never (the background service's heartbeat: every watch pass records it)
 //   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
 //   today        3 reviews, no daily cap | 3 of 20 reviews (max_reviews_per_day in config.toml)
+//   trace        at medium effort; at xhigh effort before an approval   (the trace pass, and its second reading)
 //   clones       1.2 GiB of 20 GiB   (PRowlet's own clone store, against `[clones] max_gib`)
 //   usage        today 3 attempts · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
 //   asks today   2, $0.31 | 0 | 2, cost not reported | 3, $0.31 (1 did not report its cost)   (chat questions that ran today, failed ones included; never part of the `usage` row)
@@ -40,7 +41,7 @@ import { windowSentence } from './localApi.js'
 import { lockHolderKind, serviceFacts } from './service.js'
 import { compareVersions, isVersion } from './versionOrder.js'
 import { asksIn, describeAsks } from './askUsage.js'
-import { formatCount, formatUsd, orDash } from './usage.js'
+import { formatCount, formatUsd, isLighterEffort, orDash, secondTraceRoom } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
@@ -156,6 +157,20 @@ async function report({ config, store, context }: State): Promise<number> {
       cap === null
         ? `${usedToday.reviews} ${usedToday.reviews === 1 ? 'review' : 'reviews'}, no daily cap`
         : `${usedToday.reviews} of ${cap} reviews (max_reviews_per_day in config.toml)`,
+    ),
+  )
+
+  const { trace, traceEffort, approvalTraceEffort } = config.review
+  const firstTrace = trace ? `at ${traceEffort} effort` : 'off'
+  // With the first trace off, an approval still waits for one.
+  const beforeApproval = !trace || isLighterEffort(traceEffort, approvalTraceEffort)
+  const budget = config.schedule.reviewBudgetUsd
+  lines.push(
+    row(
+      'trace',
+      beforeApproval
+        ? `${firstTrace}; at ${approvalTraceEffort} effort before an approval${budget === null ? '' : `. ${secondTraceRoom(budget, store.listUsage(null))}`}`
+        : `${firstTrace}; no second trace before an approval`,
     ),
   )
 

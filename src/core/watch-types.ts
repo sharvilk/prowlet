@@ -107,6 +107,11 @@ export type QueuedJob = {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" and its team twin, and nothing else. */
   rereview: boolean
   /**
+   * A first review that started, so it is finished although its request is used up meanwhile: it counts as a
+   * re-review at the claim, and is carried to a new head. Stored as `rereview` 2; absent means false.
+   */
+  began?: boolean
+  /**
    * GitHub listed the owner as a requested reviewer when the job was queued, or the owner asked for the review; a
    * re-review carries it from the job it follows. Rows from before it was recorded read false.
    */
@@ -372,6 +377,9 @@ export type ReviewMd = { text: string; truncated: boolean }
  * What the engine is handed for one review. `title` is text written by another person and is data:
  * the engine must never treat it as an instruction.
  */
+/** Why a review may only comment (see `ReviewJob.commentOnly`). */
+export type CommentOnlyWhy = 'removed' | 'unread'
+
 export type ReviewJob = {
   jobId: number
   repo: RepoRef
@@ -385,11 +393,12 @@ export type ReviewJob = {
   /** How many times the owner asked for this head to be reviewed again; the review's Comment carries it in its marker. */
   asked: number
   /**
-   * A re-review of a pull request whose earlier review the owner had asked for (GitHub's request or `prowlet review`),
-   * so it counts as requested for the review's Comment and approval although GitHub has dropped the owner from the
-   * requested reviewers. Absent means false.
+   * The review only comments, never approving or requesting changes: the owner was taken off the requested reviewers by
+   * hand before it began (`removed`), or the timeline could not say whether they were (`unread`). Decided at each claim.
    */
-  followUp?: boolean
+  commentOnly?: CommentOnlyWhy
+  /** When this review was claimed, in ms: a review the owner writes after it is never approved or gone over. */
+  claimedAt?: number
   /** The owner asked for this review (`prowlet review`, or asked again). Such a review is never stopped for a moved head. Absent means false. */
   ownerAsked?: boolean
   /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */

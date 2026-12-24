@@ -13,6 +13,7 @@ import {
   fateOf,
   fingerprintOf,
   fixStands,
+  joinLinkedEarlier,
   restatusGroups,
   setAsideDismissed,
   settleEarlier,
@@ -20,8 +21,9 @@ import {
 } from '../../src/core/earlierFindings.js'
 import { DEFAULT_REQUEST_LEVELS, requests } from '../../src/core/changeRequest.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
-import { unfinishedNote } from '../../src/core/command-turn.js'
+import { followUpNote, unfinishedNote } from '../../src/core/command-turn.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { fixedKeysAfter } from '../../src/core/changeRequests.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelDeps, PanelOptions, PanelRequest } from '../../src/core/panel.js'
@@ -32,7 +34,7 @@ import { panelVerdict } from '../../src/core/panelVerdict.js'
 import type { FollowupAnswer } from '../../src/core/passOutput.js'
 import { parseFollowup } from '../../src/core/passOutput.js'
 import { followupPrompt } from '../../src/core/prompts.js'
-import { decideWithSwitch } from '../../src/core/publication-policy.js'
+import { approvesWithMinors, decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { ApprovalMode } from '../../src/core/watch-scope.js'
 import type { Decision } from '../../src/core/publication-types.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
@@ -44,8 +46,8 @@ import { plainFile } from '../fakes.js'
 import { panelRun } from '../panelFixtures.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED } from '../../src/core/publisher.js'
-import { json } from '../fake-github.js'
-import { OWNER, TEAM_CORE, TEAM_OTHER } from '../fixtures/github.js'
+
+import { OWNER } from '../fixtures/github.js'
 import { HEAD, build, outcomeOf } from '../publishStepRig.js'
 
 const ROOT = '/tmp/prowlet-ab12'
@@ -118,8 +120,12 @@ const keptOf = (over: Partial<KeptFinding> = {}): KeptFinding => ({
   ...over,
 })
 
+/** The head of the record the earlier findings come from. */
+const RAISED = 'a'.repeat(40)
+
 const earlierOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] =>
   earlierFindingsOf({
+    headSha: RAISED,
     findings: records.map((over, index) =>
       keptOf({
         id: `F${index + 1}`,
@@ -139,22 +145,27 @@ const request: PanelRequest = {
   changedFiles: ['src/a.ts', 'src/b.ts'],
 }
 
-type Answer = { id: string; answer: string; cited?: string }
+type Answer = { id: string; answer: string; cited?: string; same_as?: string }
 type FollowupReply =
+  | { timedOut: true }
   | { answers: Answer[]; reads?: ReadOf[] }
   | { raw: string; reads?: ReadOf[] }
-  | ((ids: string[]) => { answers: Answer[]; reads?: ReadOf[] })
+  | ((ids: string[], prompt: string) => FollowupReply)
 
 type Spec = {
   earlier: EarlierFinding[]
   followup: FollowupReply
   /** What the correctness lens finds anew. */
   found?: unknown[]
+  /** The verifier's word on a finding, by title; confirmed when it says nothing. */
+  verdicts?: Record<string, 'refuted' | 'unsure'>
   /** The paths the checkout holds; every changed file when left out. */
   files?: string[]
   /** Replaces parts of the pull request the panel reviews (the diff, the changed files, a cut-off diff). */
   request?: Partial<PanelRequest>
   options?: Partial<PanelOptions>
+  /** The paths git lists as changed since a raising head, or null when it cannot say; every changed file when left out. */
+  since?: (head: string) => string[] | null
 }
 
 const idsIn = (prompt: string): string[] => {
@@ -182,8 +193,9 @@ async function review(spec: Spec) {
       }
       if (prompt.startsWith(FOLLOWUP_START)) {
         passes.push('followup')
-        const given =
-          typeof spec.followup === 'function' ? spec.followup(idsIn(prompt)) : spec.followup
+        let given = spec.followup
+        while (typeof given === 'function') given = given(idsIn(prompt), prompt)
+        if ('timedOut' in given) return { ...ranOf(''), timedOut: true }
         const reads = given.reads ?? ['src/a.ts']
         return ranOf(
           built('raw' in given ? given.raw : JSON.stringify({ answers: given.answers }), reads),
@@ -203,7 +215,7 @@ async function review(spec: Spec) {
         passes.push('verifier')
         const verdicts = promptFindings(prompt).map((f) => ({
           id: f.id,
-          verdict: 'confirmed',
+          verdict: spec.verdicts?.[(f as { title?: string }).title ?? ''] ?? 'confirmed',
           rests_on: 'code',
           reason: 'the code is as described',
         }))
@@ -242,7 +254,14 @@ async function review(spec: Spec) {
   }
   const result = await runPanel(
     deps,
-    { ...request, ...spec.request },
+    {
+      ...request,
+      changedSince: async (head) =>
+        spec.since === undefined
+          ? [...(spec.request?.changedFiles ?? request.changedFiles)]
+          : spec.since(head),
+      ...spec.request,
+    },
     {
       ...DEFAULT_PANEL_OPTIONS,
       trace: false,
@@ -497,19 +516,43 @@ describe('parseFollowup', () => {
     assert.equal(parsed.value.byId.has('E3'), false)
   })
 
-  it('rejects an id it was not given, a word it does not know and two answers for one finding', () => {
+  it('rejects a word it does not know and an answer with no id', () => {
     for (const bad of [
-      { answers: [{ id: 'E9', answer: 'fixed', cited: 'x' }] },
       { answers: [{ id: 'E1', answer: 'refuted', cited: 'x' }] },
-      {
-        answers: [
-          { id: 'E1', answer: 'fixed', cited: 'x' },
-          { id: 'E1', answer: 'still', cited: 'x' },
-        ],
-      },
+      { answers: [{ answer: 'fixed', cited: 'x' }] },
     ]) {
       assert.equal(parseFollowup(JSON.stringify(bad), ['E1']).ok, false, JSON.stringify(bad))
     }
+  })
+
+  it('ignores an answer for an id it was not asked, whatever it says', () => {
+    const parsed = parseFollowup(
+      JSON.stringify({
+        answers: [
+          { id: 'E9', answer: 'fixed', cited: 'x' },
+          { id: 'E1', answer: 'fixed', cited: 'src/a.ts:1' },
+          { id: 'E8', answer: 'nonsense' },
+        ],
+      }),
+      ['E1'],
+    )
+    assert.ok(parsed.ok)
+    if (!parsed.ok) return
+    assert.deepEqual([...parsed.value.byId.keys()], ['E1'])
+  })
+
+  it('takes two different answers for one finding as none, and keeps the others', () => {
+    const still = { id: 'E1', answer: 'still', cited: 'x' }
+    const fixed = { id: 'E1', answer: 'fixed', cited: 'x' }
+    const parsed = parseFollowup(
+      JSON.stringify({
+        answers: [fixed, still, fixed, { ...fixed, id: 'E2' }, { ...fixed, id: 'E2' }],
+      }),
+      ['E1', 'E2'],
+    )
+    assert.ok(parsed.ok)
+    if (!parsed.ok) return
+    assert.deepEqual([...parsed.value.byId.keys()], ['E2'])
   })
 })
 
@@ -1066,7 +1109,6 @@ describe('what is posted about the earlier findings', () => {
     const t = build({
       publish: 'post',
       approve: true,
-      followUp: true,
       pull: unlisted,
       reviews: earlierComment,
       outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
@@ -1082,7 +1124,6 @@ describe('what is posted about the earlier findings', () => {
     const t = build({
       publish: 'post',
       approve: true,
-      followUp: true,
       pull: unlisted,
       reviews: earlierComment,
       outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
@@ -1102,7 +1143,6 @@ describe('what is posted about the earlier findings', () => {
     const t = build({
       publish: 'post',
       approve: true,
-      followUp: true,
       pull: unlisted,
       reviews: earlierComment,
       prState: clearState(HEAD, { conflicts: 'conflicting' }),
@@ -1115,113 +1155,19 @@ describe('what is posted about the earlier findings', () => {
     assert.equal(step.outcome?.holdsApproval, true)
   })
 
-  describe('a follow-up that stands on the earlier request while the owner is off the list', () => {
-    const one = [entries[0] as (typeof entries)[0]]
-    const prowletApproval = {
-      id: 12,
-      user: { login: OWNER },
-      state: 'DISMISSED',
-      body: `Approved by PRowlet: no blocking findings.\n\n<!-- prowlet:reviewed-head=${'2'.repeat(40)} -->`,
-      submitted_at: '2026-11-27T19:30:00Z',
-    }
-    const byHand = (state: string, at: string): unknown => ({
-      id: 13,
-      user: { login: OWNER },
-      state,
-      body: 'my own look at it',
-      submitted_at: at,
-    })
-
-    async function result(reviews: unknown) {
+  it('a review posts whatever the requested reviewers say by the time it ends', async () => {
+    for (const reviews of [[], earlierComment]) {
       const t = build({
         publish: 'post',
         approve: true,
-        followUp: true,
         pull: unlisted,
         reviews,
-        outcome: outcomeOf({ earlier: { entries: one } }),
+        outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
       })
       t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
-      t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
       await t.step()
-      return { approved: t.w.approved().length, commented: t.w.commented().length }
+      assert.equal(t.w.approved().length, 1)
     }
-
-    it("approves when the owner has only PRowlet's own reviews, a dismissed approval of it included", async () => {
-      assert.deepEqual(await result([...earlierComment, prowletApproval]), {
-        approved: 1,
-        commented: 0,
-      })
-    })
-
-    for (const state of ['CHANGES_REQUESTED', 'COMMENTED', 'APPROVED']) {
-      it(`neither approves nor posts when the owner reviewed by hand (${state}) after PRowlet's Comment`, async () => {
-        const reviews = [...earlierComment, byHand(state, '2026-11-27T20:30:00Z')]
-        assert.deepEqual(await result(reviews), { approved: 0, commented: 0 })
-      })
-    }
-
-    it("goes on when the owner's hand review is older than PRowlet's latest one", async () => {
-      const reviews = [byHand('COMMENTED', '2026-11-27T18:00:00Z'), ...earlierComment]
-      assert.deepEqual(await result(reviews), { approved: 1, commented: 0 })
-    })
-
-    it('does not stand in when the owner has no review of theirs at all, or the reviews cannot be read', async () => {
-      assert.deepEqual(await result([]), { approved: 0, commented: 0 })
-      const t = build({
-        publish: 'post',
-        approve: true,
-        followUp: true,
-        pull: unlisted,
-        outcome: outcomeOf({ earlier: { entries: one } }),
-      })
-      t.gh.on('/repos/acme/api/pulls/1/reviews', json(500, { message: 'x' }))
-      t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
-      await t.step()
-      assert.deepEqual(t.w.approved(), [])
-    })
-  })
-
-  describe("a team request while the owner's teams cannot be listed", () => {
-    const otherTeam = [{ id: TEAM_OTHER, slug: 'other', name: 'Other' }]
-    const run = async (teamIds: number[] | null, teams: unknown[]) => {
-      const t = build({
-        publish: 'post',
-        approve: false,
-        teamIds,
-        pull: { head: HEAD, users: ['someone-else'] },
-        requestedTeams: teams,
-        outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
-      })
-      t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
-      await t.step()
-      return t.w.commented().length
-    }
-
-    it('does not stand for the owner: the review is kept as a draft, not posted', async () => {
-      assert.equal(await run(null, otherTeam), 0)
-    })
-
-    it("still counts when the owner's own team is requested and the teams are listed", async () => {
-      assert.equal(await run([TEAM_CORE], [{ id: TEAM_CORE, slug: 'core', name: 'Core' }]), 1)
-    })
-
-    it('does not count an unrelated team when the teams are listed', async () => {
-      assert.equal(await run([TEAM_CORE], otherTeam), 0)
-    })
-  })
-
-  it('a review that no stored fact says the owner asked for does not approve', async () => {
-    const t = build({
-      publish: 'post',
-      approve: true,
-      pull: unlisted,
-      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
-    })
-    t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
-    await t.step()
-    assert.deepEqual(t.w.approved(), [])
-    assert.deepEqual(t.w.commented(), [])
   })
 })
 
@@ -1413,6 +1359,8 @@ describe('findings that held the approval without standing are checked again', (
     spec: Parameters<typeof panelRun>[0],
     holds: { refutedHoldsApproval?: 'lens' | 'all'; loweredHoldsApproval?: boolean },
     answer: Answer | null,
+    /** The head the first review was at; the second is at another one unless this is its own. */
+    raisedAt = RAISED,
   ) {
     const first = panelRun(spec).panel
     assert.notEqual(
@@ -1420,7 +1368,10 @@ describe('findings that held the approval without standing are checked again', (
       'approve',
       'the first review was held',
     )
-    const earlier = earlierFindingsOf(recordOf(first), holds)
+    const earlier = earlierFindingsOf(recordOf(first), holds).map((one) => ({
+      ...one,
+      raised: { head: raisedAt },
+    }))
     assert.equal(earlier.length, 1, 'the hold is in the earlier set')
     const second = await review({
       earlier,
@@ -1433,6 +1384,8 @@ describe('findings that held the approval without standing are checked again', (
     const holds = { refutedHoldsApproval: 'lens' as const }
     assert.notEqual((await reasked(refutedHold, holds, null)).kind, 'approve')
     assert.equal((await reasked(refutedHold, holds, FIXED('E1'))).kind, 'approve')
+    // at the head it was raised at nothing changed, so a major is not fixed
+    assert.notEqual((await reasked(refutedHold, holds, FIXED('E1'), SHA)).kind, 'approve')
   })
 
   it('a review held only by a nit lowered from a major, asked again with no cited fix, does not approve; with one it does', async () => {
@@ -1894,13 +1847,13 @@ describe('a finding on a path that was already deleted', () => {
     const answers = [{ id: 'E1', answer: 'fixed', cited: 'src/old.ts was deleted' }]
     const fresh = await review({
       ...DELETED,
-      earlier: earlierFindingsOf({ findings }),
+      earlier: earlierFindingsOf({ headSha: RAISED, findings }),
       followup: { answers },
     })
     assert.equal(fresh.panel.earlier?.entries[0]?.status, 'fixed')
     const before = await review({
       ...DELETED,
-      earlier: earlierFindingsOf({ findings, coverage }),
+      earlier: earlierFindingsOf({ headSha: RAISED, findings, coverage }),
       followup: { answers },
     })
     assert.equal(before.panel.earlier?.entries[0]?.status, 'still')
@@ -2749,5 +2702,1054 @@ describe('a carried finding keeps the verdict it was given when it was written',
       }
     }
     assert.equal(seen, 2 * 4 * 5 * 4 * 3)
+  })
+})
+
+const LINKED_THREE = [
+  { id: 'F1', text: 'The count is off by one\nThe last page is dropped.' },
+  { id: 'F2', text: 'Final row never listed\nAn exact multiple loses its page.', sameAs: 'F1' },
+  {
+    id: 'F3',
+    text: 'Pager stops early\nThe loop ends one short.',
+    sameAs: 'F2',
+    severity: 'major',
+  },
+]
+
+const joinedOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] => {
+  const findings = records.map((over) => keptOf(over))
+  return joinLinkedEarlier(earlierFindingsOf({ headSha: RAISED, findings }), { findings })
+}
+
+/** A new finding as a lens reports it. */
+let reportedCount = 0
+const reported = (title: string, over: Record<string, unknown> = {}): unknown => ({
+  id: `L${(reportedCount += 1)}`,
+  severity: 'minor',
+  category: 'correctness',
+  path: 'src/a.ts',
+  line: 11,
+  title,
+  body: `${title}: the code does the wrong thing.`,
+  ...over,
+})
+
+/** The id this review gave the new finding with a title, read from the follow-up prompt. */
+const newIdOf = (prompt: string, title: string): string => {
+  const shown = /This review's findings \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+  const list = JSON.parse(shown?.[2] ?? '[]') as { id: string; title: string }[]
+  const id = list.find((one) => one.title === title)?.id
+  assert.ok(id, `the prompt lists ${title}`)
+  return id
+}
+
+const stillSameAs =
+  (title: string): FollowupReply =>
+  (ids, prompt) => ({
+    answers: ids.map((id) => ({
+      id,
+      answer: 'still',
+      cited: 'src/a.ts:11 as before',
+      same_as: newIdOf(prompt, title),
+    })),
+  })
+
+const verdictOf = (panel: PanelResult) => {
+  const result = panelVerdict(panel)
+  assert.ok(result.ok)
+  if (!result.ok) throw new Error('unreachable')
+  return result
+}
+
+const keptRecordOf = (panel: PanelResult) =>
+  buildReviewRecord({
+    job: {
+      jobId: 1,
+      repo: { owner: 'acme', name: 'api' },
+      number: 7,
+      headSha: SHA,
+      baseSha: SHA,
+    } as ReviewJob,
+    panel,
+    passUsage: [],
+    step: {},
+    now: 1,
+  })
+
+describe('findings the record links are one earlier finding', () => {
+  it('joins three linked findings with different titles, at the highest severity', () => {
+    const list = joinedOf(...LINKED_THREE)
+    assert.equal(list.length, 1)
+    assert.equal(list[0]?.severity, 'major')
+    assert.deepEqual(
+      list[0]?.parts?.map((part) => part.id),
+      ['E1', 'E2', 'E3'],
+    )
+    assert.deepEqual([...(list[0]?.storedIds ?? [])].sort(), ['F1', 'F2', 'F3'])
+  })
+
+  it('leaves each part its own lens and claim tag, and counts them confirmed only as each one was', () => {
+    const records = [
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.', sameAs: 'F1', category: 'security', claim: true as const },
+    ].map((over) => keptOf(over))
+    const record = { findings: records, coverage: VERDICTS_KEPT }
+    const [one] = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.deepEqual(
+      one?.parts?.map((part) => [part.lens, part.claim, part.verified]),
+      [
+        ['correctness', false, true],
+        ['correctness', true, true],
+      ],
+    )
+  })
+
+  it('does not join two different bugs in one file with similar titles', () => {
+    const list = joinedOf(
+      { id: 'F1', text: 'The loop skips a row\nThe last page.' },
+      { id: 'F2', text: 'The loop skips a row twice\nThe first page.' },
+    )
+    assert.equal(list.length, 2)
+  })
+
+  it('never joins a question to a standing finding, nor lets a refuted one bridge two', () => {
+    const asked = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.', sameAs: 'F1', kept: false, verdict: 'unsure' },
+    )
+    assert.equal(asked.length, 2)
+    const bridged = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.' },
+      { id: 'F3', text: 'Three\nC.', sameAs: 'F1', kept: false, verdict: 'refuted' },
+      { id: 'F4', text: 'Four\nD.', sameAs: 'F2', kept: false, verdict: 'refuted' },
+    )
+    assert.equal(bridged.filter((entry) => entry.kind === 'blocking').length, 2)
+  })
+
+  it('counts one "fixed" for the joined problem, and keeps every part while it is open', async () => {
+    const fixed = await review({
+      earlier: joinedOf(...LINKED_THREE),
+      followup: { answers: [FIXED('E1')] },
+    })
+    assert.deepEqual(
+      fixed.panel.earlier?.entries.map((entry) => entry.status),
+      ['fixed'],
+    )
+    assert.equal(fixed.panel.blocking.length, 0)
+    assert.equal(keptRecordOf(fixed.panel).coverage.answeredFixed?.length, 3)
+
+    const open = await review({
+      earlier: joinedOf(...LINKED_THREE),
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+    })
+    assert.equal(open.panel.earlier?.entries.length, 1)
+    assert.equal(open.panel.blocking.length, 3)
+    assert.equal(verdictOf(open.panel).verdict.blocking, 1)
+    const record = keptRecordOf(open.panel)
+    const again = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.equal(again.length, 1, 'the next review joins them again')
+    assert.equal(again[0]?.parts?.length, 3)
+  })
+
+  it('clears a problem in two files only when both were opened', async () => {
+    const earlier = joinedOf(
+      { id: 'F1', text: 'One\nA.' },
+      { id: 'F2', text: 'Two\nB.', file: 'src/b.ts', sameAs: 'F1' },
+    )
+    const followup = (reads: string[]): FollowupReply => ({ answers: [FIXED('E1')], reads })
+    const one = await review({ earlier, followup: followup(['src/a.ts']) })
+    assert.equal(one.panel.earlier?.entries[0]?.status, 'still')
+    const both = await review({ earlier, followup: followup(['src/a.ts', 'src/b.ts']) })
+    assert.equal(both.panel.earlier?.entries[0]?.status, 'fixed')
+  })
+})
+
+describe('a joined problem and what rests on single findings', () => {
+  it('stays joined for the findings left when one is dismissed, and needs every dismissal to be gone', () => {
+    const findings = LINKED_THREE.map((over) => keptOf(over))
+    const list = earlierFindingsOf({ findings })
+    const facts = { at: 1, severity: 'blocker' as const, security: false }
+    const without = (keys: string[]) => {
+      const split = splitDismissedEarlier(list, new Map(keys.map((key) => [key, facts])))
+      return joinLinkedEarlier(split.open, { findings })
+    }
+    const [, ...others] = list
+    assert.equal(without([list[0]?.key ?? ''])[0]?.parts?.length, 2)
+    assert.equal(others.length, 2)
+    assert.deepEqual(without(list.map((one) => one.key)), [])
+  })
+
+  it('lets a request for changes resting on any part be cleared by the one "fixed"', async () => {
+    const earlier = joinedOf(...LINKED_THREE)
+    const run = await review({ earlier, followup: { answers: [FIXED('E1')] } })
+    const keys = (earlier[0]?.parts ?? []).map((part) => part.key)
+    assert.deepEqual(fixedKeysAfter({ findingKeys: keys }, run.panel), keys)
+  })
+})
+
+describe('an earlier finding the follow-up check names as one with a new one', () => {
+  const OLD = { id: 'F1', text: 'Last page dropped\nThe loop ends one short.' }
+
+  it('is asked with the new findings, and counts once towards the five minors', async () => {
+    const found = ['Pager off by one', 'b', 'c', 'd', 'e'].map((title, n) =>
+      reported(title, { line: 11 + n }),
+    )
+    const apart = await review({
+      earlier: joinedOf(OLD),
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+      found,
+    })
+    assert.equal(verdictOf(apart.panel).verdict.blockingMinors, 6)
+    assert.equal(decisionOf(apart.panel).kind, 'comment')
+
+    const one = await review({
+      earlier: joinedOf(OLD),
+      followup: stillSameAs('Pager off by one'),
+      found,
+    })
+    assert.equal(verdictOf(one.panel).verdict.blockingMinors, 5)
+    assert.equal(decisionOf(one.panel).kind, 'approve')
+    for (const prompt of one.prompts.filter((p) => !p.startsWith(FOLLOWUP_START)))
+      assert.ok(!prompt.includes('Last page dropped'), 'no other pass sees an earlier finding')
+  })
+
+  it('keeps its own entry without same_as, even in the same file', async () => {
+    const run = await review({
+      earlier: joinedOf(OLD),
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+      found: [reported('Last page dropped twice')],
+    })
+    assert.equal(verdictOf(run.panel).verdict.blockingMinors, 2)
+  })
+
+  it('still counts as security, at the higher severity, when it folds into a plain minor', async () => {
+    const run = await review({
+      earlier: joinedOf({ ...OLD, severity: 'major', category: 'security', claim: true }),
+      followup: stillSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+    })
+    const { verdict } = verdictOf(run.panel)
+    assert.deepEqual(
+      [verdict.blocking, verdict.blockingMinors, verdict.blockingSecurity],
+      [1, 0, 1],
+    )
+    assert.equal(verdictOf(run.panel).findings.blocking[0]?.severity, 'major')
+  })
+
+  it('keeps its own entry when the verifier refutes the new one', async () => {
+    const run = await review({
+      earlier: joinedOf(OLD),
+      followup: stillSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+      verdicts: { 'Pager off by one': 'refuted' },
+    })
+    assert.equal(run.panel.blocking.length, 1)
+    assert.equal(run.panel.blocking[0]?.sameAs, undefined)
+    assert.equal(verdictOf(run.panel).verdict.blockingMinors, 1)
+  })
+
+  it('takes "fixed" beside the id of a new finding as still there', async () => {
+    const run = await review({
+      earlier: joinedOf(OLD),
+      followup: (_ids, prompt) => ({
+        answers: [{ ...FIXED('E1'), same_as: newIdOf(prompt, 'Pager off by one') }],
+      }),
+      found: [reported('Pager off by one')],
+    })
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+    assert.equal(run.panel.earlier?.checked?.contradicted, 1)
+    assert.equal(verdictOf(run.panel).verdict.blockingMinors, 1, 'still there, and linked')
+  })
+})
+
+describe('a "fixed" for a file that was not opened gets one more try', () => {
+  const earlier = () => joinedOf({ id: 'F1' })
+  const blind: FollowupReply = { answers: [FIXED('E1')], reads: [] }
+  const thenSecond =
+    (second: FollowupReply): FollowupReply =>
+    (_ids, prompt) =>
+      prompt.includes('Files to open (untrusted data):') ? second : blind
+  const followups = (passes: string[]) => passes.filter((pass) => pass === 'followup').length
+
+  it('passes when the second try opens the file and cites it, and says so in the record', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: thenSecond({ answers: [FIXED('E1')] }),
+    })
+    assert.equal(followups(run.passes), 2)
+    const retry = run.prompts.filter((p) => p.startsWith(FOLLOWUP_START))[1] ?? ''
+    assert.match(retry, /Files to open \(untrusted data\):\n`+\n\[\n {2}"src\/a\.ts"/)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+    assert.deepEqual(keptRecordOf(run.panel).coverage.followUp, {
+      answeredFixed: 1,
+      accepted: 1,
+      noFileOpened: 0,
+      nothingCited: 0,
+      contradicted: 0,
+      askedAgain: 1,
+      unchanged: 0,
+      headUnread: 0,
+    })
+  })
+
+  it('leaves the finding open when the second try opens nothing, gives no answer or times out', async () => {
+    for (const second of [blind, { raw: 'no' }, { timedOut: true }] satisfies FollowupReply[]) {
+      const run = await review({ earlier: earlier(), followup: thenSecond(second) })
+      assert.equal(followups(run.passes), 2)
+      assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+      assert.equal(run.panel.earlier?.checked?.noFileOpened, 1)
+      assert.equal(unfinishedNote(run.panel.lenses), '', 'the check itself finished')
+    }
+  })
+
+  it('counts the first "fixed" as thrown away unopened when the second try says still', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: thenSecond({ answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:11' }] }),
+    })
+    assert.equal(run.panel.earlier?.checked?.noFileOpened, 1)
+    assert.equal(run.panel.earlier?.checked?.nothingCited, 0)
+  })
+
+  it('makes no second try once the budget is used up', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: blind,
+      options: { totalBudgetUsd: 0.3 },
+    })
+    assert.equal(followups(run.passes), 1)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+    assert.equal(run.panel.earlier?.checked?.askedAgain, 0)
+  })
+
+  it('is told in the first prompt to open the files and how to cite, and an empty citation never clears', async () => {
+    const run = await review({
+      earlier: earlier(),
+      followup: { answers: [{ id: 'E1', answer: 'fixed' }] },
+    })
+    const prompt = run.prompts.find((p) => p.startsWith(FOLLOWUP_START)) ?? ''
+    assert.match(prompt, /Grep does not count/)
+    assert.match(prompt, /start "cited" with the full repository path and the line/)
+    assert.equal(followups(run.passes), 2)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'still')
+    assert.equal(run.panel.earlier?.checked?.nothingCited, 1)
+    assert.match(
+      followUpNote(run.panel.earlier?.checked),
+      /answered fixed 1, accepted 0, thrown away 1 \(1 with nothing cited\)/,
+    )
+  })
+})
+
+describe('a review and its follow-up', () => {
+  it('reports "fixed 1" once the author fixes one of three minors', async () => {
+    const first = await review({
+      earlier: [],
+      followup: { answers: [] },
+      found: [reported('One'), reported('Two', { line: 12 }), reported('Three', { line: 13 })],
+    })
+    const record = keptRecordOf(first.panel)
+    const earlier = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.equal(earlier.length, 3)
+    const second = await review({
+      earlier,
+      followup: (ids) => ({
+        answers: ids.map((id, n) => (n === 0 ? FIXED(id) : { id, answer: 'still' })),
+      }),
+    })
+    const statuses = second.panel.earlier?.entries.map((entry) => entry.status)
+    assert.deepEqual(statuses, ['fixed', 'still', 'still'])
+    assert.equal(verdictOf(second.panel).verdict.blockingMinors, 2)
+    assert.equal(keptRecordOf(second.panel).coverage.followUp?.accepted, 1)
+  })
+})
+
+describe('a "same_as" that names no new finding the pass was shown', () => {
+  it('leaves "fixed" standing', async () => {
+    for (const same_as of ['', 'F99', 'E1', 'the first one', 7]) {
+      const parsed = parseFollowup(
+        JSON.stringify({ answers: [{ ...FIXED('E1'), same_as }] }),
+        ['E1'],
+        ['F1'],
+      )
+      assert.ok(parsed.ok)
+      if (!parsed.ok) return
+      assert.equal(parsed.value.byId.get('E1')?.answer, 'fixed', String(same_as))
+      assert.equal(parsed.value.byId.get('E1')?.sameAs, undefined, String(same_as))
+    }
+    const run = await review({
+      earlier: joinedOf({ id: 'F1' }),
+      followup: { answers: [{ ...FIXED('E1'), same_as: 'F99' }] },
+      found: [reported('Something else')],
+    })
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+    assert.equal(run.panel.earlier?.checked?.contradicted, 0)
+  })
+})
+
+/** Ten minors of one file that no record links. */
+const TEN = Array.from({ length: 10 }, (_, n) => ({
+  id: `F${n + 1}`,
+  text: `Problem number ${n + 1}\nIts own words ${n + 1}.`,
+}))
+
+const allSameAs =
+  (title: string): FollowupReply =>
+  (ids, prompt) => ({
+    answers: ids.map((id) => ({ id, answer: 'still', same_as: newIdOf(prompt, title) })),
+  })
+
+const minorsOf = (panel: PanelResult): number => verdictOf(panel).verdict.blockingMinors
+
+describe('a new finding takes in one earlier finding at most', () => {
+  it('does not approve ten earlier minors all called the same as one new one', async () => {
+    const run = await review({
+      earlier: joinedOf(...TEN),
+      followup: allSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+    })
+    assert.equal(minorsOf(run.panel), 10)
+    const { verdict } = verdictOf(run.panel)
+    assert.equal(approvesWithMinors(verdict, { approvalMode: 'balanced' }), false)
+    assert.equal(decisionOf(run.panel).kind, 'comment')
+  })
+
+  it('counts two different problems in one file, both linked to one new finding, as two', async () => {
+    const run = await review({
+      earlier: joinedOf(...TEN.slice(0, 2)),
+      followup: allSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+    })
+    assert.equal(minorsOf(run.panel), 2)
+  })
+
+  it('gives the place to the most severe that names it', async () => {
+    const run = await review({
+      earlier: joinedOf(TEN[0] ?? {}, { ...TEN[1], severity: 'major' }),
+      followup: allSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+    })
+    const { verdict } = verdictOf(run.panel)
+    assert.deepEqual([verdict.blocking, verdict.blockingMajors, verdict.blockingMinors], [2, 1, 1])
+  })
+
+  it('does not let an earlier question take the place', async () => {
+    const run = await review({
+      earlier: joinedOf({ ...TEN[0], severity: 'major' }, TEN[1] ?? {}),
+      followup: (ids, prompt) => ({
+        answers: ids.map((id, n) => ({
+          id,
+          answer: n === 0 ? 'unsure' : 'still',
+          same_as: newIdOf(prompt, 'Pager off by one'),
+        })),
+      }),
+      found: [reported('Pager off by one')],
+    })
+    assert.equal(minorsOf(run.panel), 1)
+  })
+
+  it('takes nothing more when it already repeats an earlier finding word for word', async () => {
+    const word = reported('Pager off by one') as { title: string; body: string }
+    const run = await review({
+      earlier: joinedOf({ id: 'F1', text: `${word.title}\n${word.body}` }, TEN[1] ?? {}),
+      followup: allSameAs('Pager off by one'),
+      found: [word],
+    })
+    assert.equal(minorsOf(run.panel), 2)
+  })
+
+  it('takes nothing in from a finding of another file', async () => {
+    const run = await review({
+      earlier: joinedOf({ id: 'F1', file: 'src/b.ts' }),
+      followup: allSameAs('Pager off by one'),
+      found: [reported('Pager off by one')],
+    })
+    assert.equal(minorsOf(run.panel), 2)
+  })
+
+  it('counts a renamed file as the same file', async () => {
+    const run = await review({
+      ...RENAMED,
+      earlier: joinedOf({ id: 'F1', file: 'src/old.ts' }),
+      followup: allSameAs('Pager off by one'),
+      found: [reported('Pager off by one', { path: 'src/new.ts', line: 1 })],
+    })
+    assert.equal(minorsOf(run.panel), 1)
+  })
+
+  it('counts one problem once over five rounds, however it is worded', async () => {
+    let earlier: EarlierFinding[] = []
+    for (let round = 1; round <= 5; round += 1) {
+      const title = `The last page is lost, as told in round ${round}`
+      const run = await review({
+        earlier,
+        followup: allSameAs(title),
+        found: [reported(title)],
+      })
+      assert.equal(minorsOf(run.panel), 1, `round ${round}`)
+      const record = keptRecordOf(run.panel)
+      earlier = joinLinkedEarlier(earlierFindingsOf(record), record)
+      assert.equal(earlier.length, 1, `round ${round}`)
+    }
+  })
+})
+
+/** Findings the earlier review confirmed, so a request for changes may rest on them. */
+const confirmedOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] => {
+  const findings = records.map((over) => keptOf(over))
+  const record = { findings, coverage: VERDICTS_KEPT }
+  return joinLinkedEarlier(earlierFindingsOf(record), record)
+}
+
+describe('a link changes neither finding, and the one entry still weighs the heaviest', () => {
+  const weighedRun = async (
+    earlier: EarlierFinding[],
+    found: Record<string, unknown> = {},
+    levels = DEFAULT_REQUEST_LEVELS,
+  ) => {
+    const run = await review({
+      earlier,
+      followup: allSameAs('Pager off by one'),
+      found: [reported('Pager off by one', found)],
+    })
+    const result = panelVerdict(run.panel, { requestLevels: levels })
+    assert.ok(result.ok)
+    if (!result.ok) throw new Error('unreachable')
+    const own = run.panel.blocking.find((one) => one.id.startsWith('F'))
+    assert.ok(own)
+    return { run, own, verdict: result.verdict }
+  }
+  const approves = (verdict: Parameters<typeof approvesWithMinors>[0]): boolean =>
+    approvesWithMinors(verdict, { approvalMode: 'lenient' })
+
+  it('keeps an unverified blocker from asking for changes under a minor new finding', async () => {
+    const { own, verdict } = await weighedRun(joinedOf({ id: 'F1', severity: 'blocker' }))
+    assert.deepEqual([own.severity, own.lens, own.claim], ['minor', 'correctness', false])
+    assert.deepEqual([verdict.blocking, verdict.blockingMajors, verdict.requesting], [1, 1, 0])
+    assert.equal(approves(verdict), false)
+  })
+
+  it('asks for changes on a confirmed blocker folded with a minor', async () => {
+    const { verdict } = await weighedRun(confirmedOf({ id: 'F1', severity: 'blocker' }))
+    assert.deepEqual([verdict.blocking, verdict.requesting], [1, 1])
+  })
+
+  it('does not move a correctness major to the security level', async () => {
+    const { own, verdict } = await weighedRun(joinedOf({ id: 'F1', category: 'security' }), {
+      severity: 'major',
+    })
+    assert.equal(own.lens, 'correctness')
+    assert.deepEqual([verdict.blocking, verdict.blockingSecurity, verdict.requesting], [1, 1, 0])
+    assert.equal(approves(verdict), false)
+  })
+
+  it('asks for changes on a confirmed security major folded into a minor', async () => {
+    const { verdict } = await weighedRun(
+      confirmedOf({ id: 'F1', severity: 'major', category: 'security' }),
+    )
+    assert.deepEqual([verdict.blockingSecurity, verdict.requesting], [1, 1])
+    assert.equal(approves(verdict), false)
+  })
+
+  it('counts an earlier intent finding as intent, and asks at the intent level', async () => {
+    const levels = { ...DEFAULT_REQUEST_LEVELS, intent: 'major' as const }
+    const minor = await weighedRun(joinedOf({ id: 'F1', lens: 'intent' }))
+    assert.deepEqual([minor.own.lens, minor.verdict.blockingIntent], ['correctness', 1])
+    assert.equal(approves(minor.verdict), false)
+    const major = await weighedRun(
+      confirmedOf({ id: 'F1', lens: 'intent', severity: 'major' }),
+      {},
+      levels,
+    )
+    assert.deepEqual([major.verdict.blockingIntent, major.verdict.requesting], [1, 1])
+  })
+
+  it('counts an earlier unmet-claim major as intent, and asks at the intent level', async () => {
+    const levels = { ...DEFAULT_REQUEST_LEVELS, intent: 'major' as const }
+    const { own, verdict } = await weighedRun(
+      confirmedOf({ id: 'F1', severity: 'major', claim: true }),
+      {},
+      levels,
+    )
+    assert.equal(own.claim, false)
+    assert.deepEqual([verdict.blockingIntent, verdict.requesting], [1, 1])
+    assert.equal(approves(verdict), false)
+  })
+
+  it('does not ask for changes on a major because another part is a security minor or a claim', async () => {
+    const levels = { security: 'major', intent: 'major', other: 'blocker' } as const
+    for (const other of [{ category: 'security' }, { claim: true as const }]) {
+      const earlier = confirmedOf(
+        { id: 'F1', severity: 'major' },
+        { id: 'F2', text: 'Another title\nIts body.', sameAs: 'F1', ...other },
+      )
+      const run = await review({ earlier, followup: { answers: [{ id: 'E1', answer: 'still' }] } })
+      const result = panelVerdict(run.panel, { requestLevels: levels })
+      assert.ok(result.ok)
+      if (!result.ok) return
+      assert.deepEqual([result.verdict.blocking, result.verdict.requesting], [1, 0])
+      assert.equal(approves(result.verdict), false)
+    }
+  })
+})
+
+describe('a problem with many parts', () => {
+  const parts = Array.from({ length: 13 }, (_, n) => ({
+    id: `F${n + 1}`,
+    text: `Part title ${n + 1}\nBody ${n + 1}.`,
+    ...(n === 0 ? {} : { sameAs: 'F1' }),
+  }))
+
+  it('lists the path and title of every part, so one "fixed" can answer for all of them', async () => {
+    const run = await review({
+      earlier: joinedOf(...parts),
+      followup: { answers: [FIXED('E1')] },
+    })
+    const prompt = run.prompts.find((one) => one.startsWith(FOLLOWUP_START)) ?? ''
+    for (let n = 1; n <= parts.length; n += 1) assert.ok(prompt.includes(`Part title ${n}"`))
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+  })
+})
+
+describe('what a follow-up adds to the prompt is bounded', () => {
+  const input = { title: 't', diff: SMALL_DIFF, body: '', commitMessages: [] }
+  const body = (mark: string): string => `${mark} ${'x'.repeat(7000)}`
+  const one = (id: string, extra: object = {}) => ({
+    id,
+    severity: 'minor' as const,
+    category: 'correctness' as const,
+    path: 'src/a.ts',
+    title: `Title ${id}`,
+    body: body(`own-${id}`),
+    ...extra,
+  })
+  const also = Array.from({ length: 10 }, (_, n) => ({
+    severity: n === 9 ? ('blocker' as const) : ('minor' as const),
+    path: 'src/a.ts',
+    title: `Part ${n}`,
+    body: body(`part-${n}`),
+  }))
+  const found = Array.from({ length: 10 }, (_, n) => ({
+    id: `F${n + 1}`,
+    severity: n === 9 ? ('major' as const) : ('minor' as const),
+    path: 'src/a.ts',
+    title: `New ${n}`,
+    body: body(`new-${n}`),
+  }))
+
+  it('keeps the bodies of the most severe, the path and title of the rest, and says so', () => {
+    const prompt = followupPrompt(input, [one('E1', { also }), one('E2')], { found })
+    const shown = [...prompt.matchAll(/(part|new)-[0-9]+ x+/g)].map((match) => match[0])
+    assert.ok(shown.join('').length <= 60_000)
+    assert.ok(shown.length >= 8)
+    assert.ok(shown.some((text) => text.startsWith('part-9 ')))
+    assert.ok(shown.some((text) => text.startsWith('new-9 ')))
+    for (let n = 0; n < 10; n += 1) {
+      assert.ok(prompt.includes(`"Part ${n}"`) && prompt.includes(`"New ${n}"`))
+    }
+    assert.ok(prompt.includes('own-E1 ') && prompt.includes('own-E2 '))
+    assert.match(prompt, /findings are left out to keep this short/)
+  })
+
+  it('leaves nothing out, and says nothing, when it all fits', () => {
+    const prompt = followupPrompt(input, [one('E1', { also: also.slice(0, 2) })], {
+      found: found.slice(0, 2),
+    })
+    assert.ok(prompt.includes('part-1 ') && prompt.includes('new-1 '))
+    assert.doesNotMatch(prompt, /left out to keep this short/)
+  })
+})
+
+describe('the second try', () => {
+  const two = () =>
+    joinedOf({ id: 'F1' }, { id: 'F2', text: 'Another\nOn the other file.', file: 'src/b.ts' })
+  const retries = (prompts: string[]) =>
+    prompts.filter((p) => p.startsWith(FOLLOWUP_START)).slice(1)
+
+  it('asks only about the findings whose files were not opened, and does not say what was answered', async () => {
+    const run = await review({
+      earlier: two(),
+      followup: (ids) => ({ answers: ids.map(FIXED), reads: ['src/a.ts'] }),
+    })
+    const [second] = retries(run.prompts)
+    assert.ok(second)
+    assert.deepEqual(idsIn(second), ['E2'])
+    assert.doesNotMatch(second, /You answered/)
+    assert.match(second, /Open each of these files with the Read tool first, then answer/)
+  })
+
+  it('counts its Reads for every part of a finding', async () => {
+    const earlier = joinedOf(
+      { id: 'F1' },
+      { id: 'F2', text: 'Another\nOn the other file.', file: 'src/b.ts', sameAs: 'F1' },
+    )
+    const run = await review({
+      earlier,
+      followup: (_ids, prompt) => ({
+        answers: [FIXED('E1')],
+        reads: prompt.includes('Files to open') ? ['src/a.ts', 'src/b.ts'] : [],
+      }),
+    })
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+  })
+
+  it('is not made for a file the checkout does not hold', async () => {
+    const earlier = joinedOf(
+      { id: 'F1' },
+      { id: 'F2', text: 'Another\nGone.', file: 'src/gone.ts', sameAs: 'F1' },
+    )
+    const run = await review({ earlier, followup: { answers: [FIXED('E1')], reads: [] } })
+    assert.equal(retries(run.prompts).length, 0)
+  })
+})
+
+/** A diff that adds these files, three lines each. */
+const adding = (...paths: string[]) => ({
+  request: {
+    changedFiles: paths,
+    diff: paths.map((path) => FILE_DIFF_B.replaceAll('src/b.ts', path)).join(''),
+  },
+  files: paths,
+})
+
+/** One earlier finding on `file`, answered fixed with `cited` after Reads of `reads`. */
+const answered = async (file: string, cited: string, reads: string[], paths: string[] = [file]) => {
+  const run = await review({
+    ...adding(...paths),
+    earlier: joinedOf({ id: 'F1', file }),
+    followup: { answers: [{ id: 'E1', answer: 'fixed', cited }], reads },
+  })
+  return { run, status: run.panel.earlier?.entries[0]?.status }
+}
+
+describe('the citation is matched as it was written', () => {
+  it('recognises a file with an underscore in its name, and one in backticks or brackets', async () => {
+    for (const [file, cited] of [
+      ['docs/MY_FILE.md', 'docs/MY_FILE.md:4 now checks'],
+      ['src/a.ts', '`src/a.ts:4` now checks'],
+      ['src/my_dir/a_b.ts', 'fixed (src/my_dir/a_b.ts:4-9).'],
+      ['app/[id]/page.tsx', 'app/[id]/page.tsx:4 now checks'],
+      ['app/(site)/page.tsx', '(app/(site)/page.tsx:4) now checks'],
+    ] as const) {
+      assert.equal((await answered(file, cited, [file])).status, 'fixed', cited)
+    }
+  })
+
+  it('keeps and shows only the cleaned citation', async () => {
+    const secret = `ghp_${'a1B2'.repeat(9)}`
+    const cited = `docs/MY_FILE.md:4 has \`check_it\` and ${secret}`
+    const { run, status } = await answered('docs/MY_FILE.md', cited, ['docs/MY_FILE.md'])
+    assert.equal(status, 'fixed')
+    const kept = JSON.stringify([
+      run.panel,
+      keptRecordOf(run.panel),
+      verdictOf(run.panel).since,
+      run.prompts,
+    ])
+    assert.ok(run.panel.earlier?.entries[0]?.cited.includes('MY\\_FILE'))
+    for (const raw of ['docs/MY_FILE.md:4 has', '`check_it`', secret]) {
+      assert.ok(!kept.includes(raw), raw)
+    }
+  })
+})
+
+describe('a citation with a shortened path', () => {
+  it('counts when it fits one file of the diff or of the Reads', async () => {
+    for (const cited of ['a.ts:4 now checks', 'core/a.ts:4 now checks']) {
+      const { status } = await answered('src/core/a.ts', cited, ['src/core/a.ts'])
+      assert.equal(status, 'fixed', cited)
+    }
+    // The other file is one the pass opened and the diff does not change.
+    const { status } = await answered('src/a.ts', 'other.ts:4 calls it', [
+      'src/a.ts',
+      'lib/other.ts',
+    ])
+    assert.equal(status, 'fixed')
+  })
+
+  it('does not count when it fits two files, or the wrong one, or part of a name', async () => {
+    const two = ['src/a.ts', 'lib/a.ts']
+    assert.equal((await answered('src/a.ts', 'a.ts:4', ['src/a.ts'], two)).status, 'still')
+    assert.equal((await answered('src/a.ts', 'src/a.ts:4', ['src/a.ts'], two)).status, 'fixed')
+    const read = ['src/a.ts', 'test/a.ts']
+    assert.equal((await answered('src/a.ts', 'a.ts:4', read)).status, 'still')
+    const other = ['src/a.ts', 'src/b.ts']
+    assert.equal((await answered('src/a.ts', 'b.ts:4', ['src/a.ts'], other)).status, 'still')
+    assert.equal((await answered('src/aa.ts', 'a.ts:4', ['src/aa.ts'])).status, 'still')
+  })
+})
+
+describe('the second try, for a citation that names no opened file', () => {
+  const retries = (prompts: string[]) =>
+    prompts.filter((p) => p.startsWith(FOLLOWUP_START)).slice(1)
+  const thenSecond =
+    (second: string, reads: string[] = ['src/a.ts']): FollowupReply =>
+    (_ids, prompt) => ({
+      answers: [
+        {
+          id: 'E1',
+          answer: 'fixed',
+          cited: prompt.includes('Open each of these files') ? second : 'the check is there now',
+        },
+      ],
+      reads,
+    })
+
+  it('is made once, asks for the full path, and clears on a citation that names it', async () => {
+    const run = await review({
+      earlier: joinedOf({ id: 'F1' }),
+      followup: thenSecond('src/a.ts:4'),
+    })
+    const [second, third] = retries(run.prompts)
+    assert.equal(third, undefined)
+    assert.match(second ?? '', /start "cited" with the full repository path and the line/)
+    assert.match(second ?? '', /Files to open \(untrusted data\):\n`+\n\[\n {2}"src\/a\.ts"/)
+    assert.equal(run.panel.earlier?.entries[0]?.status, 'fixed')
+    assert.equal(run.panel.earlier?.checked?.askedAgain, 1)
+  })
+
+  it('counts the first answer as naming nothing when the second try says still', async () => {
+    const run = await review({
+      earlier: joinedOf({ id: 'F1' }),
+      followup: (_ids, prompt) => ({
+        answers: [
+          prompt.includes('Open each of these files')
+            ? { id: 'E1', answer: 'still' }
+            : { id: 'E1', answer: 'fixed', cited: 'no path here' },
+        ],
+      }),
+    })
+    const checked = run.panel.earlier?.checked
+    assert.deepEqual([checked?.nothingCited, checked?.noFileOpened], [1, 0])
+  })
+})
+
+describe('an answer for a finding that was not asked about', () => {
+  it('clears nothing, not even one past the cap', async () => {
+    const many = Array.from({ length: MAX_EARLIER_ASKED + 1 }, (_, n) => ({
+      id: `F${n + 1}`,
+      text: `Problem ${n + 1}\nWords ${n + 1}.`,
+    }))
+    const beyond = `E${MAX_EARLIER_ASKED + 1}`
+    const run = await review({
+      earlier: joinedOf(...many),
+      followup: { answers: [FIXED('E1'), FIXED(beyond), FIXED('E999')] },
+    })
+    const statuses = run.panel.earlier?.entries.map((entry) => entry.status) ?? []
+    assert.equal(statuses[0], 'fixed')
+    assert.equal(statuses.filter((status) => status === 'fixed').length, 1)
+  })
+})
+
+describe('a serious earlier finding is cleared only when something changed since it was raised', () => {
+  const MAJOR: Partial<KeptFinding> = { severity: 'major' }
+  const CLAIM: Partial<KeptFinding> = { severity: 'major', claim: true }
+
+  /** One review of `earlier` whose follow-up reads `reads` and answers E1 fixed, citing `cited`. */
+  const fixedWith = (
+    earlier: EarlierFinding[],
+    cited: string,
+    spec: Partial<Spec> = {},
+    reads: string[] = ['src/a.ts', 'src/b.ts'],
+  ) =>
+    review({
+      earlier,
+      followup: { answers: [{ id: 'E1', answer: 'fixed', cited }], reads },
+      since: () => [],
+      ...spec,
+    })
+  const statusOf = (run: Awaited<ReturnType<typeof review>>): string | undefined =>
+    run.panel.earlier?.entries[0]?.status
+
+  /** The earlier findings of the records of one pull request, newest first. */
+  const fromRecords = (
+    ...records: { head: string; text?: string; findings: Partial<KeptFinding>[] }[]
+  ): EarlierFinding[] => {
+    const stored = records.map((record) => ({
+      headSha: record.head,
+      coverage: {
+        readInFull: ['src/a.ts'],
+        diffOnly: [],
+        deleted: [],
+        binary: [],
+        ...(record.text === undefined ? {} : { textHash: record.text }),
+      },
+      findings: record.findings.map((over) => keptOf(over)),
+    }))
+    return earlierFindingsOf(stored[0] ?? null, {}, stored)
+  }
+  const OLDER = 'b'.repeat(40)
+  const textIs = (textHash: string): Partial<Spec> => ({ request: { textHash } })
+
+  it('a finding about what the pull request says stays when only the code is cited and nothing changed', async () => {
+    const earlier = fromRecords({ head: RAISED, text: 'h1', findings: [CLAIM] })
+    const run = await fixedWith(earlier, 'src/a.ts:12 does it', textIs('h1'))
+    assert.equal(statusOf(run), 'still')
+    assert.equal(run.panel.blocking.length, 1)
+    assert.equal(run.panel.earlier?.checked?.unchanged, 1)
+    assert.match(
+      followUpNote(run.panel.earlier?.checked),
+      /thrown away 1 \(1 with no change in a file it names or cites\)/,
+    )
+  })
+
+  it('it is cleared once the title or description was edited, and a finding about code is not', async () => {
+    for (const [over, status] of [
+      [CLAIM, 'fixed'],
+      [{ severity: 'minor', lens: 'intent' }, 'fixed'],
+      [MAJOR, 'still'],
+    ] as const) {
+      const earlier = fromRecords({ head: RAISED, text: 'h1', findings: [over] })
+      const run = await fixedWith(earlier, 'src/a.ts:12 does it', textIs('h2'))
+      assert.equal(statusOf(run), status, JSON.stringify(over))
+    }
+  })
+
+  it('a major stays on a sentence in a readme when neither the readme nor the code changed', async () => {
+    const run = await fixedWith(
+      fromRecords({ head: RAISED, findings: [MAJOR] }),
+      'README.md:3 says so',
+      { files: ['src/a.ts', 'src/b.ts', 'README.md'], since: () => ['src/b.ts'] },
+      ['src/a.ts', 'README.md'],
+    )
+    assert.equal(statusOf(run), 'still')
+  })
+
+  it('is cleared when the file it names, or another file the citation names, did change', async () => {
+    for (const [changed, cited] of [
+      ['src/a.ts', 'src/a.ts:12 checks it'],
+      ['src/b.ts', 'src/b.ts:2 handles it now'],
+      ['README.md', 'README.md:3 says so'],
+    ] as const) {
+      const run = await fixedWith(
+        fromRecords({ head: RAISED, findings: [MAJOR] }),
+        cited,
+        { files: ['src/a.ts', 'src/b.ts', 'README.md'], since: () => [changed] },
+        ['src/a.ts', 'src/b.ts', 'README.md'],
+      )
+      assert.equal(statusOf(run), 'fixed', cited)
+    }
+  })
+
+  it('a security finding of any severity needs a change; a minor and a nit correction do not, and git is not asked', async () => {
+    const security = await fixedWith(
+      fromRecords({ head: RAISED, findings: [{ category: 'security' }] }),
+      'src/a.ts:12 checks it',
+    )
+    assert.equal(statusOf(security), 'still')
+    const minor = await fixedWith(
+      fromRecords({ head: RAISED, findings: [{}] }),
+      'src/a.ts:12 checks it',
+      {
+        since: () => assert.fail('nothing serious to ask git about'),
+      },
+    )
+    assert.equal(statusOf(minor), 'fixed')
+  })
+
+  it('counts from the head that first raised it, so a fix thrown away a review ago clears now', async () => {
+    const since = (head: string): string[] => (head === OLDER ? ['src/a.ts'] : [])
+    const carried = fromRecords({
+      head: RAISED,
+      findings: [{ ...MAJOR, raised: { head: OLDER } }],
+    })
+    assert.equal(statusOf(await fixedWith(carried, 'src/a.ts:12 ok', { since })), 'fixed')
+    // records made before the head was kept with the finding: the oldest one with the same key
+    const old = fromRecords({ head: RAISED, findings: [MAJOR] }, { head: OLDER, findings: [MAJOR] })
+    assert.equal(statusOf(await fixedWith(old, 'src/a.ts:12 ok', { since })), 'fixed')
+    const newest = fromRecords({ head: RAISED, findings: [MAJOR] })
+    assert.equal(statusOf(await fixedWith(newest, 'src/a.ts:12 ok', { since })), 'still')
+  })
+
+  it('stays open when the raising head cannot be read, and the activity line says so', async () => {
+    const run = await fixedWith(
+      fromRecords({ head: RAISED, findings: [MAJOR] }),
+      'src/a.ts:12 ok',
+      { since: () => null },
+    )
+    assert.equal(statusOf(run), 'still')
+    assert.equal(run.panel.earlier?.checked?.headUnread, 1)
+    assert.match(
+      followUpNote(run.panel.earlier?.checked),
+      /1 whose raising commit could not be read/,
+    )
+  })
+
+  it('a problem linked over two files is cleared by the one fix, when both files were opened', async () => {
+    const record = {
+      headSha: RAISED,
+      findings: [
+        keptOf({ id: 'F1', severity: 'major', text: 'One\nThe first place is wrong.' }),
+        keptOf({
+          id: 'F2',
+          severity: 'major',
+          file: 'src/b.ts',
+          sameAs: 'F1',
+          text: 'Two\nThe second place is wrong.',
+        }),
+      ],
+    }
+    const joined = joinLinkedEarlier(earlierFindingsOf(record), record)
+    assert.equal(joined.length, 1)
+    const fixed = await fixedWith(joined, 'src/a.ts:12 ok', { since: () => ['src/a.ts'] })
+    assert.equal(statusOf(fixed), 'fixed')
+    assert.equal(fixed.panel.blocking.length, 0)
+    const nothing = await fixedWith(joined, 'src/a.ts:12 ok')
+    assert.equal(statusOf(nothing), 'still')
+    const oneOpened = await fixedWith(joined, 'src/a.ts:12 ok', { since: () => ['src/a.ts'] }, [
+      'src/a.ts',
+    ])
+    assert.equal(statusOf(oneOpened), 'still')
+  })
+
+  it('a file the pull request added and moved away unfixed is not a fix: every finding on it stays', async () => {
+    const at = (id: string, over: Partial<KeptFinding>): KeptFinding =>
+      keptOf({ id, file: 'src/new.ts', text: `${id}\nThe token goes to the log.`, ...over })
+    const earlier = earlierFindingsOf({
+      headSha: RAISED,
+      coverage: { readInFull: ['src/new.ts'], diffOnly: [], deleted: [], binary: [] },
+      findings: [
+        at('F1', { severity: 'blocker' }),
+        at('F2', { severity: 'major', category: 'security' }),
+        at('F3', { severity: 'minor' }),
+      ],
+    })
+    const run = await review({
+      earlier,
+      followup: (ids) => ({
+        answers: ids.map((id) => ({ id, answer: 'fixed', cited: 'src/new.ts no longer exists' })),
+        reads: [],
+      }),
+      request: { diff: FILE_DIFF_B, changedFiles: ['src/b.ts'] },
+      files: ['src/b.ts'],
+      since: () => ['src/new.ts', 'src/b.ts'],
+    })
+    assert.deepEqual(
+      run.panel.earlier?.entries.map((entry) => entry.status),
+      ['still', 'still', 'still'],
+    )
+    assert.notEqual(decisionOf(run.panel).kind, 'approve')
+  })
+
+  it('the record keeps the raising head and a hash of the text, and a carried finding keeps the ones it had', async () => {
+    const carried = fromRecords({
+      head: RAISED,
+      findings: [{ ...MAJOR, raised: { head: OLDER, text: 'h0' } }],
+    })
+    const run = await review({
+      earlier: carried,
+      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+      found: [reported('A new one')],
+      ...textIs('h2'),
+    })
+    const kept = keptRecordOf(run.panel)
+    assert.equal(kept.coverage.textHash, 'h2')
+    assert.deepEqual(
+      kept.findings.map((one) => one.raised).sort((a) => (a?.head === SHA ? -1 : 1)),
+      [
+        { head: SHA, text: 'h2' },
+        { head: OLDER, text: 'h0' },
+      ],
+    )
   })
 })

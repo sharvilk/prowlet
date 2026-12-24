@@ -259,15 +259,15 @@ describe('the page from a stored review', () => {
     assert.equal(headings.includes('Why it needs you'), true)
   })
 
-  it('leaves the Ask tab as it was: one line, no Detail', () => {
+  it('draws the conversation on the Ask tab, and no Detail', () => {
     const text = allText(view({}, 'ask'))
-    assert.ok(text.includes('Asking about this pull request comes in the next version.'))
+    assert.ok(text.includes('Uses your Claude seat'))
     assert.equal(text.includes('The draft review'), false)
   })
 
-  it('shows "next version" on the Ask tab label and nothing the document does not carry', () => {
+  it('labels the tabs plainly and draws nothing the document does not carry', () => {
     const tabs = nodesOf(view(), (n) => n.attrs['role'] === 'tab').map(textOf)
-    assert.deepEqual(tabs, ['Detail', 'Asknext version'])
+    assert.deepEqual(tabs, ['Detail', 'Ask'])
     const text = allText(
       view({ author: null, detail: detail({ costUsd: null, outputTokens: null, attempt: null }) }),
     )
@@ -1679,5 +1679,38 @@ describe('a request for changes on the page', () => {
     assert.ok(textOf(pull.findingCard(finding(), hold('F1', true))).includes(note))
     assert.ok(!textOf(pull.findingCard(finding(), hold('F2', false))).includes(note))
     assert.ok(!textOf(pull.findingCard(finding())).includes(note))
+  })
+})
+
+describe('a finding outside the changed files', () => {
+  it('is labelled on its card, with no line, and where another finding names it', () => {
+    const card = pull.findingCard(
+      finding({ file: 'docs/guide.md', line: null, outside: { exists: true } }),
+    )
+    const where = nodesOf([card], (n) => n.attrs['class'] === 'where')
+    assert.deepEqual(where.map(textOf), ['Not in the changed files: docs/guide.md'])
+    const other = pull.findingCard(
+      finding({ alsoAt: [{ file: 'docs/guide.md', line: null, outside: { exists: false } }] }),
+    )
+    assert.match(textOf(other), /Also found at No such file at this commit: docs\/guide\.md/)
+  })
+
+  it('shows a hostile path as text only', () => {
+    const file = 'docs/<img src=x onerror=alert(1)>.md'
+    const card = pull.findingCard(finding({ file, line: null, outside: { exists: true } }))
+    assert.match(textOf(card), /Not in the changed files: docs\/<img/)
+    assert.equal(nodesOf([card], (n) => n.tag === 'img' || n.tag === 'a').length, 0)
+  })
+})
+
+describe('what a finding outside the changed files says of its file', () => {
+  const card = (outside: unknown): string =>
+    textOf(pull.findingCard(finding({ file: 'docs', line: null, outside })))
+
+  it('names a folder or a missing file, and says how the finding goes away', () => {
+    assert.match(card({ exists: false }), /No such file at this commit: docs/)
+    assert.match(card({ exists: false, folder: true }), /A folder, not a file: docs/)
+    assert.match(card({ exists: true }), /It clears when the file is changed/)
+    assert.doesNotMatch(textOf(pull.findingCard(finding())), /It clears when/)
   })
 })

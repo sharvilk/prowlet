@@ -4148,7 +4148,7 @@ describe('runPanel: the tie-break pass', () => {
     const effort = (call: { args: readonly string[] }): string | undefined =>
       call.args[call.args.indexOf('--effort') + 1]
     const cases = [
-      { set: {}, ordinary: 'medium', trace: 'xhigh', tiebreak: 'xhigh' },
+      { set: {}, ordinary: 'medium', trace: 'medium', tiebreak: 'xhigh' },
       {
         set: { effort: 'low', traceEffort: 'max', tiebreakEffort: 'high' },
         ordinary: 'low',

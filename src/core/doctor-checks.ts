@@ -18,6 +18,7 @@ import { menubarChecks } from './doctor-menubar.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
 import { STATE_UNREADABLE, result, shellPath } from './doctor-types.js'
+import { isLighterEffort, secondTraceRoom } from './usage.js'
 import type { CheckResult, Choice, StateView } from './doctor-types.js'
 import { formatSize } from './history.js'
 import { NODE_MINIMUM, nodeIsNewEnough } from './nodeVersion.js'
@@ -218,7 +219,10 @@ async function followed(
   }
 }
 
-export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
+export async function fileChecks(
+  ports: DoctorPorts,
+  store: StateView | null = null,
+): Promise<CheckResult[]> {
   const { setup, app } = ports
   const out: CheckResult[] = []
   const show = (path: string): string => shellPath(path, setup.home)
@@ -326,12 +330,27 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
                 : `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model \`${tiebreakModel}\` (\`[review] tiebreak_model\`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings count at the higher severity they were given; \`tiebreak_model = "review_model"\` runs it on the lenses' model.`,
           ),
         )
-        const { effort, traceEffort, tiebreakEffort } = resolved.config.review
+        const { effort, traceEffort, approvalTraceEffort, tiebreakEffort } = resolved.config.review
+        const { bigMinLines, bigMinFiles } = resolved.config.review
+        const inParts =
+          !trace || (bigMinLines === null && bigMinFiles === null)
+            ? ''
+            : ` A pull request large enough to be reviewed in parts is traced at \`${approvalTraceEffort}\` from the start and never read a second time; \`trace_effort\` does not apply to it.`
+        const budget = resolved.config.schedule.reviewBudgetUsd
+        const room =
+          budget === null || (trace && !isLighterEffort(traceEffort, approvalTraceEffort))
+            ? ''
+            : ` ${secondTraceRoom(budget, store?.listUsage(null) ?? [])}`
+        const secondReading = !trace
+          ? `A review that would be approved runs the trace at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).${room}`
+          : isLighterEffort(traceEffort, approvalTraceEffort)
+            ? `A review that would be approved reads the trace again at \`${approvalTraceEffort}\` first (\`approval_trace_effort\`).${room}`
+            : `No second trace runs before an approval when the first one finished: \`trace_effort\` is already at or above \`approval_trace_effort\` (\`${approvalTraceEffort}\`).`
         out.push(
           result(
             'review.effort',
             'ok',
-            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all three, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
+            `Reviews ask Claude for \`${effort}\` effort, the trace for \`${traceEffort}\` and the tie-break for \`${tiebreakEffort}\` (\`[review] effort\`, \`trace_effort\`, \`tiebreak_effort\`). ${secondReading}${inParts} \`CLAUDE_CODE_EFFORT_LEVEL\` in the \`env\` block of your Claude settings overrides all of these, and a \`maxEffortLevel\` there, or in your organisation's settings, caps them.`,
           ),
         )
         const link = describeLinks(resolved.config)
@@ -779,7 +798,7 @@ export async function runDoctor(
     ...(await signInChecks(ports, context, await pinnedAccount(ports))),
     ...(await serviceChecks(ports, store, openFailure, await windowEnabled(ports))),
     ...stateDatabaseChecks(openFailure),
-    ...(await fileChecks(ports)),
+    ...(await fileChecks(ports, store)),
     ...(await approvalChecks(ports)),
     ...(await requestChecks(ports, store)),
     await shimCheck(ports, context),

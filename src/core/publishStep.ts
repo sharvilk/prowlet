@@ -17,7 +17,8 @@
 //        └─ live ─► draft / needs-you with draft: publish() ─► one createPendingReview
 //                   comment: what the owner already has for this head (a Comment, a pending review) ─► nothing is
 //                            posted beside it; else publish() ─► the last look (pull request, pause, setting, skip
-//                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
+//                            lists) ─► one createCommentReview, or a draft when the look says no. Whether the owner
+//                            is still a requested reviewer is not asked: a review that began is finished and posted
 //                   approve: the same checks, then the approval's own last look (every approval gate over facts read
 //                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
 //                            above goes out instead, and a Comment held back by the pull request's state alone, or
@@ -76,7 +77,14 @@ import {
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
-import { NEEDS_YOU_SUMMARIES, decideWithSwitch, noteAsideHolds } from './publication-policy.js'
+import {
+  NEEDS_YOU_SUMMARIES,
+  decideWithSwitch,
+  heldByScan,
+  noteAsideHolds,
+  scanVerdict,
+  approvesWithMinors,
+} from './publication-policy.js'
 import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
 import type {
   Decision,
@@ -108,19 +116,18 @@ import {
   listReviews,
   listAllReviews,
   lookAllReviews,
-  ownerHasNotReviewedSince,
+  ownReviewStands,
   readCommitMessages,
   readLivePull,
   readPullDetails,
 } from './publishFacts.js'
 import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
-import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
 import { HELD_MINORS_MAX_CHARS } from './watch-ports.js'
 import type { HeldMinors } from './watch-ports.js'
 import type { GithubHttp, NewOutcome, StoredChangeRequest, StoredDismissal } from './watch-ports.js'
-import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
+import type { HistoryEvent, ReviewJob, WatchState, CommentOnlyWhy } from './watch-types.js'
 import type {
   ApprovalMode,
   FilesHandling,
@@ -128,6 +135,7 @@ import type {
   PublishMode,
   RefutedHolds,
 } from './watch-scope.js'
+import { secondTraceBudgetClause } from './usage.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -222,6 +230,8 @@ export type PublishStepInput = {
   panel: PanelResult
   /** The unified diff the panel read: the changed files and the pre-trust scan are made from it. */
   diff: string
+  /** Where the scan hit in an earlier review of this commit, as its stored record keeps it; null or absent when none did. */
+  earlierScan?: () => ScanStops | null
   /** The description and commit messages the panel's reviewer read, uncut: scanned as well as the fresh read. */
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
@@ -290,8 +300,10 @@ export type PublishStepResult = {
   draftText?: string
   /** The review that was written is a request for changes (a recorded one, or one found and adopted): the review record says so. */
   requested?: true
-  /** Where the pre-trust scan hit, when it is what stopped the review. For the review record only. */
+  /** Where the pre-trust scan hit, when it matched or is what stopped the review. For the review record only. */
   scan?: ScanStops
+  /** The scan matched this commit's text, in this review or in an earlier one of it. */
+  scanHeld?: true
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -355,6 +367,8 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
   not_sent: 'PRowlet could not send it',
+  own_review: 'you have a review of your own on this pull request that PRowlet will not go over',
+  taken_off: 'PRowlet only comments on this review',
 }
 /** Said when the owner dismissed PRowlet's request on GitHub and has not asked for a review since: the review is a Comment. */
 export const REQUEST_DISMISSED_SENTENCE =
@@ -469,6 +483,18 @@ const splitClause = (p: Plan): string => {
 export const HIDDEN_IN_CODE_NOTICE =
   'The change adds invisible characters to code: the review says where, and PRowlet never approves it.'
 
+/** What the owner is told beside a review whose pull request's text matched the safety scan. */
+export const SCAN_NOTICE =
+  'The safety scan matched text in this pull request, so PRowlet does not approve it; the review says where.'
+
+/** What the owner is told beside a review that may only comment. */
+export const COMMENT_ONLY_NOTICES: Readonly<Record<CommentOnlyWhy, string>> = {
+  removed:
+    'You or your team were taken off the reviewers by hand, so PRowlet only comments until you are asked again.',
+  unread:
+    'PRowlet could not read whether you were taken off the reviewers by hand, so it only comments on this commit.',
+}
+
 /** True when the change adds hidden characters to code and the summary does not already say so. */
 const needsHiddenNotice = (summary: string, p: Plan): boolean =>
   p.hidden !== null &&
@@ -480,11 +506,19 @@ const needsHiddenNotice = (summary: string, p: Plan): boolean =>
 const withHiddenNotice = (summary: string, p: Plan): string =>
   needsHiddenNotice(summary, p) ? `${summary} ${HIDDEN_IN_CODE_NOTICE}` : summary
 
+/** For a review left a draft for another reason: the summary with the hidden-character line and the scan's. */
+const withHeldNotices = (summary: string, p: Plan): string =>
+  [withHiddenNotice(summary, p), p.scanHold === undefined ? '' : SCAN_NOTICE]
+    .filter((part) => part !== '')
+    .join(' ')
+
 /** The summary with the hidden-character line, the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
   [
     summary ?? '',
+    p.commentOnly === undefined ? '' : COMMENT_ONLY_NOTICES[p.commentOnly],
     needsHiddenNotice(summary ?? '', p) ? HIDDEN_IN_CODE_NOTICE : '',
+    p.scanHold === undefined ? '' : SCAN_NOTICE,
     sinceClause(p),
     splitClause(p),
     redactionClause(p.redactions, p.redactionKinds),
@@ -501,6 +535,81 @@ const needsYou = (
   summary,
   draftAllowed: false,
 })
+
+/** What the decision is made from: the publish step's input without what only writing needs. */
+export type DecisionInput = Pick<
+  PublishStepInput,
+  | 'job'
+  | 'panel'
+  | 'diff'
+  | 'pullText'
+  | 'foldDuplicates'
+  | 'earlierScan'
+  | 'publish'
+  | 'approval'
+  | 'state'
+  | 'http'
+  | 'sleep'
+  | 'readState'
+> & {
+  requests?: Pick<RequestStepInput, 'enabled' | 'levels' | 'ownerSwitch' | 'live' | 'ids'>
+}
+
+/**
+ * Whether this review would be approved, now or by the hold it would leave, asked of the very decision the step
+ * publishes by. The panel asks it before an approval is possible on a light reading of the trace, so that it reads
+ * again first; a state that could not be read counts as approvable, since the step reads it again.
+ */
+export async function wouldApprove(input: DecisionInput): Promise<boolean> {
+  const { approval, publish: mode } = input
+  // nothing is read for a review that no setting lets approve
+  if (mode !== 'post' || !approval.approve || !approval.ownerSwitch) return false
+  if (!codeSwitch(approval.switchOverride)) return false
+  if (input.job.commentOnly !== undefined) return false
+  const first = await plan(input)
+  if (mayApprove(first, approval)) return !(await neverApproved(input, first))
+  // The step takes PRowlet's own request back once nothing in the review asks for changes, and then decides again, so
+  // the question is asked without that request too. Saying yes here only pays for a reading; the step still decides.
+  const { requests } = input
+  if (
+    requests === undefined ||
+    !requests.enabled ||
+    ownRequestOf(input)?.stands !== true ||
+    requestingOf(first).length > 0
+  ) {
+    return false
+  }
+  const without = await plan({ ...input, requests: { ...requests, live: () => null } })
+  return mayApprove(without, approval) && !(await neverApproved(input, without))
+}
+
+/**
+ * What only GitHub says and keeps a review of this commit from ever being an approval: a review of the owner's own
+ * stands, or a review already there says the safety scan matched. A read that failed is not a yes.
+ */
+async function neverApproved(input: DecisionInput, p: Plan): Promise<boolean> {
+  const { job, http } = input
+  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  if ((await ownWords(input, repo))?.why === 'own_review') return true
+  if (p.viewer === null) return false
+  return (await findViewerReviews(http, repo, job.number, p.viewer, job.headSha)).scanHeld
+}
+
+/** Whether a plan approves, could once something lifts, or rests on a fact that could not be read. */
+function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
+  const { decision, verdict } = p
+  if (decision.kind === 'approve') return true
+  // The step reads the pull request and its commits again: a read that failed here is not a no.
+  if (decision.kind === 'needs-you') {
+    return decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY
+  }
+  if (decision.kind !== 'comment') return false
+  // A PASS with minor questions carries no reason when a gate stops it, so an unread state is looked for on the plan.
+  if (p.state === null && verdict !== undefined && approvesWithMinors(verdict, settings))
+    return true
+  const why = decision.notApproved
+  return why !== undefined && (liftsByItself(why) || why === 'unreadable')
+}
 
 type Plan = {
   decision: Decision
@@ -521,6 +630,8 @@ type Plan = {
   sensitiveKind: SensitiveKind | null
   /** Where the change adds hidden characters to code; such a change is never approved. Null when it adds none. */
   hidden: HiddenInCode | null
+  /** Set when the review may only comment (`ReviewJob.commentOnly`): no approval, no request and no held approval. */
+  commentOnly?: CommentOnlyWhy
   /** The checks disagreed whether one finding blocks and it was counted at this severity: the owner's notice says so once. */
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
@@ -537,8 +648,10 @@ type Plan = {
   viewer: string | null
   /** The pull request's state at the reviewed head, read once for the decision; undefined when the decision did not need it. */
   state?: PrState | null
-  /** Where the pre-trust scan hit, when it is what stopped the review. */
+  /** Where the pre-trust scan hit, when it matched or is what stopped the review. */
   scan?: ScanStops
+  /** Set when the scan matched: the review says so and is never an approval or a request. Null places: an earlier review of the commit says where. */
+  scanHold?: { places: ScanStops | null }
 }
 
 const total = (f: PublishFindings): number =>
@@ -563,13 +676,14 @@ function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
   }
   // Hidden characters in the change are told in a draft even when the review found nothing.
   if (decision.kind === 'draft' && decision.reason === 'hidden_in_code') return true
+  if (decision.kind === 'draft' && decision.reason === 'scan_signal') return true
   if (total(findings) === 0) return false
   return decision.kind === 'draft' || (decision.kind === 'needs-you' && decision.draftAllowed)
 }
 
 const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [], nits: [] }
 
-async function plan(input: PublishStepInput): Promise<Plan> {
+async function plan(input: DecisionInput): Promise<Plan> {
   const { job, panel, state, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
   // A finding counts for a request only where the repository's own entry asks for them and posts (the policy reads both
@@ -738,8 +852,22 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     scan.signals.length === 0
       ? { ...decided, summary: COMMITS_UNREAD_SUMMARY }
       : decided
+  const matched = scanVerdict(preTrust) === 'matched'
+  // the commit stays held when an earlier review of it matched, whatever its text reads now
+  const before = matched ? null : (input.earlierScan?.() ?? null)
+  const places =
+    matched || (decision.kind === 'needs-you' && decision.reason === 'pretrust_hit')
+      ? locateSignals(input.diff, preTrust.signals, commits.shas)
+      : before
+  const settled = before === null ? decision : heldByScan(decision, verdict.verdict)
   return {
-    decision,
+    // no second reading is paid for a review that may only comment, and that is then what is said of it
+    decision:
+      job.commentOnly !== undefined &&
+      settled.kind === 'comment' &&
+      settled.notApproved === 'not_reread'
+        ? { ...settled, notApproved: 'taken_off' as const }
+        : settled,
     findings: verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
     notOpened: verdict.notRead,
@@ -756,9 +884,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
     hidden: preTrust.hidden ?? null,
-    ...(decision.kind === 'needs-you' && decision.reason === 'pretrust_hit'
-      ? { scan: locateSignals(input.diff, preTrust.signals) }
-      : {}),
+    ...(job.commentOnly === undefined ? {} : { commentOnly: job.commentOnly }),
+    ...(places === null ? {} : { scan: places }),
+    ...(matched || before !== null ? { scanHold: { places } } : {}),
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
@@ -768,7 +896,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
 }
 
 /** The pull request's state as the reader gives it, or null when it could not be read. */
-async function readStateOf(input: PublishStepInput, repo: string): Promise<PrState | null> {
+async function readStateOf(input: DecisionInput, repo: string): Promise<PrState | null> {
   try {
     return await input.readState(repo, input.job.number)
   } catch {
@@ -921,7 +1049,7 @@ function recorded(
           : NOT_POSTED_SUMMARIES[why]
         : undefined
   const heldForOwner = summary !== undefined
-  const told = heldForOwner ? withHiddenNotice(summary, p) : withRedactionClause(undefined, p)
+  const told = heldForOwner ? withHeldNotices(summary, p) : withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
@@ -964,7 +1092,7 @@ async function stateNotesOf(input: PublishStepInput, repo: string, p: Plan): Pro
 
 /** What the ledger says of PRowlet's own requests on this pull request: whether one stands, and their review ids. Null when it cannot be read. */
 function ownRequestOf(
-  input: PublishStepInput,
+  input: DecisionInput,
 ): { stands: boolean; state: 'none' | 'writing' | 'standing'; ids: readonly number[] } | null {
   const { requests } = input
   if (requests === undefined) return { stands: false, state: 'none', ids: [] }
@@ -1003,9 +1131,12 @@ function requestSummary(p: Pick<Plan, 'findings'>): string {
   return `${REQUEST_PREFIX}${describeCounts(countFindings(requestingOf(p)))}.`
 }
 
-/** Whether a decision publishes the review on its findings (an approval, a Comment, a draft or a clean pass), as opposed to handing it to the owner unread. */
-function goesOutOnItsFindings(decision: Decision): boolean {
-  return decision.kind !== 'needs-you'
+/**
+ * Whether a review's answers may be acted on: not one handed to the owner unread, nor one whose pull request's text
+ * matched the safety scan, which may have steered what it calls fixed.
+ */
+function goesOutOnItsFindings(p: Pick<Plan, 'decision' | 'scanHold'>): boolean {
+  return p.decision.kind !== 'needs-you' && p.scanHold === undefined
 }
 
 /**
@@ -1021,7 +1152,9 @@ async function asideStillStands(
   const keyOf = (one: { finding: { path: string; category: string; title: string } }): string =>
     fingerprintOf(one.finding.path, one.finding.category, one.finding.title)
   const fixed = new Set(
-    (panel.earlier?.entries ?? []).filter((e) => e.status === 'fixed').map((e) => e.key),
+    (panel.earlier?.entries ?? [])
+      .filter((e) => e.status === 'fixed')
+      .flatMap((e) => [e.key, ...(e.alsoKeys ?? [])]),
   )
   const rests = (one: Parameters<typeof keyOf>[0]): boolean =>
     requestKeys.includes(keyOf(one)) && !fixed.has(keyOf(one))
@@ -1070,6 +1203,8 @@ async function takeBackRequest(
     // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
     // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
     fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
+    // a second reading that did not finish is not grounds to take anything back; what was answered fixed is kept
+    if (input.panel.deepTrace === 'failed') return false
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
       requestLevels: settings.requestLevels,
@@ -1084,6 +1219,16 @@ async function takeBackRequest(
     if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
       return false
     }
+    // nor on a commit that a review already on the pull request says the scan matched
+    if (input.state.login === null) return false
+    const seen = await findViewerReviews(
+      input.http,
+      repo,
+      job.number,
+      input.state.login,
+      job.headSha,
+    )
+    if (seen.scanHeld || seen.pending.kind === 'unreadable') return false
     const done =
       (await requests.clear(row, standing.fixed > 0 ? 'fixed' : 'owner_dismissed')).kind ===
       'cleared'
@@ -1109,16 +1254,13 @@ type Look =
       /** null when the owner's switch could not be read: an approval takes that for "off", a Comment does not need it. */
       ownerSwitch: boolean | null
       settings: PostSettings
-      requested: boolean
-      /** The owner's own request stands behind this review although GitHub does not list them: see `standsInFor`. */
-      standsIn: boolean
     }
 
 /**
  * Reads what both last looks need, once: PRowlet is not paused (an unreadable switch is not an answer), the
- * configuration (read again), the owner's switch and whether the owner is still a requested reviewer.
+ * configuration (read again) and the owner's switch.
  */
-async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> {
+async function readLook(input: PublishStepInput): Promise<Look> {
   let paused: boolean
   try {
     paused = input.pausedNow()
@@ -1133,32 +1275,10 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
   } catch {
     // an unreadable switch is off for an approval
   }
-  const owner = { login: input.state.login, teamIds: input.state.teamIds }
-  // a team counts as the owner's request only when the owner's teams can be listed
-  const requested = stillRequested(live, owner, true)
-  const standsIn = requested ? false : await standsInFor(input, input.state.login)
-  return { readable: true, paused, ownerSwitch, settings, requested, standsIn }
+  return { readable: true, paused, ownerSwitch, settings }
 }
 
-/**
- * Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again,
- * or this is a follow-up to a review they had asked for whose Comment or approval took them off the list. The second
- * holds only while nothing of the owner's own came after PRowlet's last review of theirs: a review they wrote by hand
- * since ends it, as does a history that cannot be read. It is read once, and only when a follow-up needs it.
- */
-async function standsInFor(input: PublishStepInput, owner: string): Promise<boolean> {
-  const { job } = input
-  if (job.asked > 0) return true
-  if (job.followUp !== true) return false
-  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-  return (await ownerHasNotReviewedSince(input.http, repo, job.number, owner, job.headSha)) === true
-}
-
-/**
- * The Comment's last look over what was read: still posting, not paused, no skip label or author now, the owner still
- * asked. A review the owner asked for again is asked for by that very request: GitHub drops the owner from the
- * requested reviewers once they have reviewed, so being off the list does not hold it back.
- */
+/** The Comment's last look over what was read: still posting, not paused, no skip label or author now. */
 function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
   if (look.paused) return 'paused'
@@ -1166,7 +1286,7 @@ function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
   if (onSkipList(look.settings, { labels: live.labels, authorLogin: live.author.login })) {
     return 'skipped'
   }
-  return look.requested || look.standsIn ? null : 'not_requested'
+  return null
 }
 
 /**
@@ -1180,6 +1300,7 @@ export async function approvalLook(
   look: Look,
   live: LivePull,
 ): Promise<ApprovalHold | null> {
+  if (p.commentOnly !== undefined) return { why: 'taken_off' }
   if (!look.readable || look.ownerSwitch === null) return { why: 'unreadable' }
   if (input.dismissalsStandNow !== undefined) {
     let stands = false
@@ -1228,10 +1349,6 @@ export async function approvalLook(
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
-      // A review the owner asked for again is asked for by that very request, and a follow-up to a review the owner had
-      // asked for stands on that earlier request while they have not reviewed since: GitHub drops the owner from the
-      // requested reviewers once they have reviewed, so being off the list does not hold the approval back.
-      requested: look.requested || look.standsIn,
       viewerLogin: input.state.login,
       ownRequestStands: own.stands,
       ownRequestIds: own.ids,
@@ -1241,20 +1358,48 @@ export async function approvalLook(
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
       sensitiveKind: p.sensitiveKind,
       hiddenInCode: p.hidden !== null,
+      lightRead: p.verdict?.lightRead === true,
+      unfinishedRead: p.verdict?.unfinishedRead === true,
+      scanMatched: p.scanHold !== undefined,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,
     }),
   )
+  // a reason that lifts by itself leaves a hold, and none is made over a review of the owner's own
+  if (why === null || liftsByItself(why)) {
+    const held = await ownWords(input, repo)
+    if (held !== null && (why === null || held.why === 'own_review')) return { why: held.why }
+  }
   if (why === null) return null
   return why === 'state' && state !== null
     ? { why, notes: stateNotes(state, look.settings.acceptStaleApproval) }
     : { why }
 }
 
+/** Holds an approval or a request back where the owner's own review stands, or where that could not be read. */
+async function ownWords(
+  input: DecisionInput,
+  repo: string,
+): Promise<{ why: 'own_review' | 'unreadable'; cut?: 'reviews_cut' | 'reviews_partial' } | null> {
+  const { login, teamIds } = input.state
+  if (login === null) return { why: 'unreadable' }
+  const stands = await ownReviewStands(
+    input.http,
+    repo,
+    input.job.number,
+    { login, teamIds },
+    input.job.claimedAt ?? Number.POSITIVE_INFINITY,
+  )
+  if (stands === false) return null
+  if (stands === true) return { why: 'own_review' }
+  if (stands === null) return { why: 'unreadable' }
+  return { why: 'unreadable', cut: stands === 'cut' ? 'reviews_cut' : 'reviews_partial' }
+}
+
 /**
  * The request's last look over the same read: the Comment's own look first (an unreadable read, the pause, the setting,
- * the skip lists, the owner still asked), then the owner's switch, the repository's own entry (read again), a request
+ * the skip lists), then the owner's switch, the repository's own entry (read again), a request
  * of PRowlet's own that stands or could not be taken back, the repository's identity, and what the owner set aside
  * since the review began. Anything that cannot be read is a no, and a no sends the review out as the Comment it would
  * have been. The pull request's open state, draft state and head are the publisher's own checks, made just before this.
@@ -1268,6 +1413,7 @@ export async function requestLook(
   const comment = commentLook(look, live)
   if (comment !== null) return comment
   if (!look.readable) return 'unreadable'
+  if (p.commentOnly !== undefined) return 'taken_off'
   if (p.hidden !== null) return 'hidden_in_code'
   const { requests } = input
   if (requests === undefined) return 'not_opted_in'
@@ -1350,7 +1496,10 @@ export async function requestLook(
       return finding !== undefined && covered(finding)
     },
   })
-  return still ? null : 'dismissed'
+  if (!still) return 'dismissed'
+  const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
+  const held = await ownWords(input, repo)
+  return held === null ? null : (held.cut ?? held.why)
 }
 
 /**
@@ -1410,6 +1559,8 @@ function posted(
   // held back: it keeps a hold of its own that approves with those comments once the checks pass and every gate holds.
   const heldMinors = minorsHeldByChecks(input, p, notApprovedWhy, checksRunningOnly)
   const holds =
+    p.scanHold === undefined &&
+    p.commentOnly === undefined &&
     p.sensitiveKind === null &&
     input.job.asked === 0 &&
     (heldMinors !== null ||
@@ -1418,7 +1569,10 @@ function posted(
           (decision.kind === 'comment' && liftsByItself(decision.notApproved)))))
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
-  const told = withRedactionClause(
+  // A second reading that stopped at the budget names the setting here, to the owner alone.
+  const budgetStop = input.panel.deepTraceBudget
+  const budgetClause = budgetStop === undefined ? '' : secondTraceBudgetClause(budgetStop)
+  const said = withRedactionClause(
     notRequested === 'refused'
       ? REQUEST_REFUSED_SENTENCE
       : notRequested === 'not_sent'
@@ -1429,15 +1583,23 @@ function posted(
             ? toldBefore(input)
               ? undefined
               : REQUEST_TOO_MANY_REVIEWS_SENTENCE
-            : notRequested !== undefined
+            : notRequested !== undefined && notRequested !== 'taken_off'
               ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
               : decision.kind === 'comment' && decision.requestStands === true
                 ? standsSummary(input, p)
-                : notApprovedText === undefined
+                : notApprovedText === undefined ||
+                    notApprovedWhy === 'scan_signal' ||
+                    notApprovedWhy === 'taken_off' ||
+                    notRequested === 'taken_off'
                   ? undefined
-                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
+                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
     p,
   )
+  // said on its own where the summary is about something else
+  const told =
+    budgetClause === '' || said?.includes(budgetClause) === true
+      ? said
+      : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -1601,7 +1763,7 @@ function keptAsDraft(
     notification: reviewNotification(input, reviewId, {
       kind: 'needs_you',
       counts: countsOf(p.findings),
-      summary: withHiddenNotice(NOT_POSTED_SUMMARIES[why], p),
+      summary: withHeldNotices(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
     note: `the Comment was not posted (${why}); left a private draft as review ${reviewId}`,
@@ -1657,15 +1819,49 @@ function heldPending(
   }
 }
 
+/**
+ * The plan of a review of a commit an earlier review said the scan matched: the text may have been edited since, the
+ * commit is the same, so this review says so too and is neither an approval nor a request.
+ */
+function heldByEarlierScan(p: Plan): Plan {
+  if (p.scanHold !== undefined || p.verdict === undefined) return p
+  return { ...p, decision: heldByScan(p.decision, p.verdict), scanHold: { places: null } }
+}
+
+/**
+ * A reason that lifts by itself would leave a held approval. None is made over a review of the owner's own, and that
+ * review is then the reason the owner is told. It is also the reason where no second reading was paid for because of it.
+ */
+async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): Promise<Plan> {
+  const { decision } = p
+  if (decision.kind !== 'comment') return p
+  if (!liftsByItself(decision.notApproved) && decision.notApproved !== 'not_reread') return p
+  if ((await ownWords(input, repo))?.why !== 'own_review') return p
+  return { ...p, decision: { ...decision, notApproved: 'own_review' } }
+}
+
 async function liveEffect(
   input: PublishStepInput,
-  p: Plan,
-  trace: { reviewId: number | null; body?: string },
+  planned: Plan,
+  trace: { reviewId: number | null; body?: string; scanHeld?: boolean },
   tookBack: boolean,
 ): Promise<PublishStepResult> {
-  const { decision, findings } = p
   const { job, http, notified, now } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  // What the owner already has on the pull request for this head: asked before writing and after a lost answer.
+  const viewerName = planned.viewer
+  const owned = () =>
+    findViewerReviews(http, repo, job.number, viewerName ?? '', job.headSha, null, job.asked)
+  const writes =
+    viewerName !== null &&
+    (planned.decision.kind === 'comment' ||
+      planned.decision.kind === 'approve' ||
+      planned.decision.kind === 'request-changes')
+  const before = writes ? await owned() : null
+  const scanned = before?.scanHeld === true ? heldByEarlierScan(planned) : planned
+  const p = writes ? await heldByOwnReview(input, repo, scanned) : scanned
+  trace.scanHeld = p.scanHold !== undefined
+  const { decision, findings } = p
   switch (decision.kind) {
     case 'silent':
       return decision.noFindingsDue
@@ -1712,6 +1908,7 @@ async function liveEffect(
     diagrams: input.diagrams,
     redacted: p.redactions > 0,
     ...(p.hidden === null ? {} : { hidden: p.hidden }),
+    ...(p.scanHold === undefined ? {} : { scanHold: p.scanHold }),
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ...(p.since === undefined ? {} : { since: p.since }),
@@ -1720,9 +1917,6 @@ async function liveEffect(
     readPull: (r: string, n: number) => readLivePull(http, r, n, input.sleep),
   }
   const viewer = p.viewer
-  // What the owner already has on the pull request for this head: asked before writing and after a lost answer.
-  const owned = () =>
-    findViewerReviews(http, repo, job.number, viewer, job.headSha, null, job.asked)
   let result: PublishOutcome
   if (
     decision.kind === 'comment' ||
@@ -1731,7 +1925,7 @@ async function liveEffect(
   ) {
     // Never post beside a review that is already there: a Comment, an approval or a request a crash lost the record of,
     // or a pending review (this head's own, an earlier head's, or the owner's own in progress).
-    const earlier = await owned()
+    const earlier = before ?? (await owned())
     if (earlier.postedForHead !== null) {
       trace.reviewId = earlier.postedForHead
       // A request the ledger wrote before a crash is recorded as the standing request it is.
@@ -1770,9 +1964,9 @@ async function liveEffect(
     }
     // Both last looks share one read of the pause, the configuration and the request.
     let looked: Promise<Look> | undefined
-    const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
+    const look = (): Promise<Look> => (looked ??= readLook(input))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(live), live)
+      commentLook(await look(), live)
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
     // A list that was cut, or a page that could not be read, never says "none": the request may be in the part not seen.
     const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
@@ -1818,7 +2012,7 @@ async function liveEffect(
         decision,
         writer: input.writer(),
         requestWriter: requestWriter(),
-        beforeRequest: async (live) => requestLook(input, p, await look(live), live),
+        beforeRequest: async (live) => requestLook(input, p, await look(), live),
         logRequest: (keys) =>
           Promise.resolve().then(() => requests.log({ repositoryId, findingKeys: keys })),
         beforeSubmit: beforeSubmitLook,
@@ -1854,7 +2048,7 @@ async function liveEffect(
         ...shared,
         decision,
         writer: input.writer(),
-        beforeApprove: async (live) => approvalLook(input, p, await look(live), live),
+        beforeApprove: async (live) => approvalLook(input, p, await look(), live),
         logApproval: async () => input.approval.logApproval(),
         beforeSubmit: beforeSubmitLook,
         lookUpPosted,
@@ -2019,11 +2213,8 @@ async function liveEffect(
         'the publisher refused its input: this is a PRowlet fault, not a pull request one',
       ])
     case 're_review_needed':
-      // The head moved while a review the owner asked for again was running: the job goes back to the queue, and its
-      // claim carries the ask to the new head.
-      return input.job.asked > 0
-        ? { ...quiet(result.sentence), moved: true }
-        : quiet(result.sentence)
+      // The head moved while the review ran: the job goes back to the queue, and its claim carries it to the new head.
+      return { ...quiet(result.sentence), moved: true }
     case 'own_pull_request':
     case 'closed':
     case 'now_a_draft':
@@ -2041,7 +2232,7 @@ async function liveEffect(
  * fault inside it ends as a needs-you notice (naming the pending review, if one was already made).
  */
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
-  const trace: { reviewId: number | null; body?: string } = { reviewId: null }
+  const trace: { reviewId: number | null; body?: string; scanHeld?: boolean } = { reviewId: null }
   try {
     // a request the owner dismissed on GitHub is settled before anything is decided or said of it
     if (!input.dry) {
@@ -2056,11 +2247,14 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     // the request back, and then it is decided again so it can approve in the same breath.
     let tookBack = false
     const fixed: Parameters<typeof takeBackRequest>[1] = {}
-    if (!input.dry && goesOutOnItsFindings(p.decision) && (await takeBackRequest(input, fixed))) {
+    if (!input.dry && goesOutOnItsFindings(p) && (await takeBackRequest(input, fixed))) {
       tookBack = true
       p = await plan(input)
     }
-    const found = p.scan === undefined ? {} : { scan: p.scan }
+    const found = {
+      ...(p.scan === undefined ? {} : { scan: p.scan }),
+      ...(p.scanHold === undefined ? {} : { scanHeld: true as const }),
+    }
     if (input.dry) return { ...dryEffect(input, p), ...found }
     const step = { ...(await liveEffect(input, p, trace, tookBack)), ...found }
     // What a checked review answered fixed is kept whether or not its Comment could be written: the next review is asked
@@ -2072,7 +2266,8 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
         // the keys are only a help for the next review: the row is as it was
       }
     }
-    return trace.body === undefined ? step : { ...step, draftText: trace.body }
+    const held = trace.scanHeld === true ? { ...step, scanHeld: true as const } : step
+    return trace.body === undefined ? held : { ...held, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)
   }

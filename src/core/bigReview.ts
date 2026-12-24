@@ -12,8 +12,9 @@
 // (or `review_budget_usd` when that is lower) and at most `review_budget_usd`; what a part leaves rolls to the
 // next. So a few parts are read properly rather than many badly. A pass that hits its share ends that pass only.
 // A part ends when its money is gone, and no part after the first starts with less than its least share left. The
-// glance needs only $0.30, taken from what is kept aside when the parts used up theirs. The trace of a part runs
-// at medium effort.
+// glance needs only $0.30, taken from what is kept aside when the parts used up theirs.
+// The trace of a part, and the pass across, run at `approval_trace_effort`, not `trace_effort`: a big review is
+// read once, so that one reading is the one an approval rests on.
 // Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
 // which no finder of any part finished. When any pass of such a run ran out of money the failure is `budget`, which
 // is not retried and names the setting to raise. Three failed passes in a row that are not about money also end it while
@@ -53,7 +54,6 @@ import {
 import type { IntentInput, PromptNote, TopUpTarget } from './prompts.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
-import { EFFORT_LEVELS } from './usage.js'
 import type { Effort } from './usage.js'
 import type { ReviewMd } from './watch-types.js'
 
@@ -66,8 +66,6 @@ export type BigOptions = BigBar & {
 export const BIG_RESERVE_SHARE = 0.25
 /** A part's least share, and the least money left for one more part to start: about what one real review costs. */
 export const PART_LEAST_USD = 6
-/** The effort the trace of one part runs at, unless `trace_effort` is lower. */
-export const PART_TRACE_EFFORT: Effort = 'medium'
 /** The least a part is said to need when every part ran out of money. */
 const PART_WANTS_USD = 10
 /** The least the glance over the skimmed files is started with, from what is kept aside if need be. */
@@ -168,7 +166,10 @@ export type BigContext = {
   reviewMd: ReviewMd | null
   notes: readonly PromptNote[]
   memory: readonly RepoMemoryText[]
+  /** The whole diff, not a part's: a finding about a file of another part is inside it. */
   diff: ParsedDiff
+  /** The commit's paths in comparable form, for a finding about a file the diff does not change. */
+  inCommit: ReadonlySet<string>
   models: { lens: string | null; trace: string | null }
   efforts: { lens: Effort; trace: Effort }
   timeouts: { traceMs: number; lensMs: number; topupMs: number }
@@ -259,9 +260,6 @@ function partsOf(plan: BigPlan, trace: boolean): Part[] {
   ]
 }
 
-const lowerEffort = (one: Effort, other: Effort): Effort =>
-  EFFORT_LEVELS.indexOf(one) <= EFFORT_LEVELS.indexOf(other) ? one : other
-
 const cents = (usd: number): number => Math.round(usd * 100) / 100
 
 /** What to raise, and to about what, when `parts` parts could spend `cap` each and none finished a pass. */
@@ -346,7 +344,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     }
     inARow = 0
     entry.costUsd += ran.chargedUsd
-    const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens })
+    const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens }, ctx.inCommit)
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
       missed()
@@ -544,7 +542,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         pass === 'trace'
           ? {
               model: ctx.models.trace,
-              effort: lowerEffort(PART_TRACE_EFFORT, ctx.efforts.trace),
+              effort: ctx.efforts.trace,
               timeoutMs: ctx.timeouts.traceMs,
             }
           : pass === 'skimmed'
