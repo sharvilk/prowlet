@@ -100,12 +100,15 @@ function searchedFolder(pattern: string): string {
   return special === -1 ? pattern : pattern.slice(0, pattern.lastIndexOf('/', special) + 1)
 }
 
+/** Claude trims the folder it searches from, so a `..` with white space behind it still climbs. */
+const PADDED_CLIMB = /(^|\/)\.\.\s+(\/|$)/
+
 function globOutside(call: ToolCall, roots: readonly string[]): boolean {
   if (call.patternTooLong === true) return true
   if (call.pattern === undefined) return false
   const pattern = call.pattern.trim()
   const folder = pattern.startsWith('/') ? searchedFolder(pattern) : ''
-  if (folder !== '' && outsideOf(folder, roots)) return true
+  if (folder !== '' && (PADDED_CLIMB.test(folder) || outsideOf(folder, roots))) return true
   // What follows the folder, with no `..`, no `~` and no `/` at its start or at the start of a `{a,b}` alternative, stays
   // under it whatever the alternatives are, so it needs no expansion (and no cap).
   if (!canLeave(pattern.slice(folder.length))) return false

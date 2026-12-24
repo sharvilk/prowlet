@@ -109,6 +109,7 @@ describe('the tripwire: what counts as outside the checkout', () => {
     assert.equal(tripped([glob(`${ROOT}/tests/{${names}}*.ts`)]), 0)
     assert.equal(tripped([glob(`${ROOT}/{a,b,c}/{d,e,f}/{g,h,i}/{j,k,l}/{m,n,o}/*.ts`)]), 0)
     assert.equal(tripped([glob(ROOT), glob(`${ROOT}/`), glob(`${ROOT}/src/a.ts`)]), 0)
+    assert.equal(tripped([glob(`${ROOT}/src/.. /*`), glob(`${ROOT}/a.. /*`)]), 1, 'only a whole ..')
   })
 
   it('judges the folder an absolute pattern is searched from, however its braces read', () => {
@@ -121,6 +122,10 @@ describe('the tripwire: what counts as outside the checkout', () => {
       `${above}/*`,
       `${ROOT}/../*`,
       `${ROOT}-other/*`,
+      `${ROOT}/.. /*`,
+      `${ROOT}/.. /x`,
+      `${ROOT}/..\u00a0/**`,
+      `${ROOT}/..\n/{a,b,c,d,e}{a,b,c,d,e}{a,b,c,d,e}`,
       '/*',
     ]) {
       assert.equal(tripped([glob(pattern)]), 1, pattern)
@@ -146,6 +151,8 @@ describe('the tripwire: what counts as outside the checkout', () => {
       fill(`x/../${six}`, '/', 'x'),
       fill(`${ROOT}/${six}`, '/a/..'),
       fill('', '../'),
+      fill(`${ROOT}/`, '.. ', 'x'),
+      fill(`${ROOT}/..`, ' ', 'x'),
     ].map((pattern) => glob(pattern))
     const start = performance.now()
     for (let i = 0; i < 10; i++) tripped(calls)
