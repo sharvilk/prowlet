@@ -10,6 +10,7 @@
 
 import { REASON_MAX } from './findingDismissals.js'
 import type { Key } from './tui-keys.js'
+import type { DraftRef } from './postDraft.js'
 import { groupsOf } from './tui-data.js'
 import type { DashboardData, Group } from './tui-data.js'
 import { plainTitle } from './views.js'
@@ -25,8 +26,8 @@ export type Snapshot = {
   pulls: Record<string, PullView>
   /** Which of those pull requests have more records than were read: their older ones are not shown. */
   pullsTruncated: Record<string, boolean>
-  /** The commit of PRowlet's private draft on each pull request where one waits, by `owner/name#number`. */
-  drafts: Record<string, string>
+  /** PRowlet's private draft on each pull request where one waits, by `owner/name#number`. */
+  drafts: Record<string, DraftRef>
   /** What the dashboard and the "reviewing now" lines are made from. */
   dashboard: DashboardData
 }
@@ -55,8 +56,8 @@ export type FindingTarget = {
 
 export type Confirm =
   | { action: 'dismiss' | 'review'; item: InboxItem }
-  /** `head` is the commit of the draft the question names: another one is never posted on this yes. */
-  | { action: 'post-draft'; item: InboxItem; head: string }
+  /** `draft` is the one the question is about: another one is never posted on this yes. */
+  | { action: 'post-draft'; item: InboxItem; draft: DraftRef }
   | ({ action: 'dismiss-finding'; reason: string } & FindingTarget)
   | ({ action: 'undismiss-finding' } & FindingTarget)
 
@@ -102,7 +103,7 @@ export type Action =
   | { kind: 'refresh' }
   | { kind: 'dismiss'; item: InboxItem }
   | { kind: 'review'; item: InboxItem }
-  | { kind: 'post-draft'; item: InboxItem; head: string }
+  | { kind: 'post-draft'; item: InboxItem; draft: DraftRef }
   | { kind: 'dismiss-finding'; target: FindingTarget; reason: string }
   | { kind: 'undismiss-finding'; target: FindingTarget }
   | { kind: 'pause' }
@@ -319,8 +320,8 @@ const goTo = (state: UiState, screen: ScreenName): UiState => ({ ...state, scree
 
 const ITEM_KEYS: readonly Key[] = ['d', 'R', 'P', 'c', 'o']
 
-/** The commit of PRowlet's draft that waits on an item's pull request; undefined when there is none to post. */
-export function draftOf(snapshot: Snapshot, item: InboxItem): string | undefined {
+/** PRowlet's draft that waits on an item's pull request; undefined when there is none to post. */
+export function draftOf(snapshot: Snapshot, item: InboxItem): DraftRef | undefined {
   if (item.repo === null || item.number === null || item.url === null) return undefined
   return snapshot.drafts[pullKey(item.repo, item.number)]
 }
@@ -354,10 +355,10 @@ function onItem(state: UiState, key: Key): Step | undefined {
         return { state: withNotice(state, 'this item has no pull request to review') }
       return { state: { ...state, confirm: { action: 'review', item } } }
     case 'P': {
-      const head = draftOf(state.snapshot, item)
-      if (head === undefined)
+      const draft = draftOf(state.snapshot, item)
+      if (draft === undefined)
         return { state: withNotice(state, 'there is no PRowlet draft waiting on this item') }
-      return { state: { ...state, confirm: { action: 'post-draft', item, head } } }
+      return { state: { ...state, confirm: { action: 'post-draft', item, draft } } }
     }
     case 'c':
       if (item.url === null) return { state: withNotice(state, 'this item has no link') }
@@ -399,7 +400,7 @@ function answer(state: UiState, key: Key, confirm: Confirm): Step {
       case 'post-draft':
         return {
           state: cleared,
-          action: { kind: 'post-draft', item: confirm.item, head: confirm.head },
+          action: { kind: 'post-draft', item: confirm.item, draft: confirm.draft },
         }
       case 'dismiss-finding':
         return {

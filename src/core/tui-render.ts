@@ -721,7 +721,11 @@ function detailLines(state: UiState, width: number): Line[] {
   const draft = draftOf(state.snapshot, item)
   if (draft !== undefined) {
     lines.push(
-      ...labeled('draft', `private, on commit ${shortSha(draft)}; P posts it as a Comment`, width),
+      ...labeled(
+        'draft',
+        `private, on commit ${shortSha(draft.head)}; P posts it as a Comment, with any comment you added to it on GitHub`,
+        width,
+      ),
     )
   }
   if (item.review !== null) lines.push(...labeled('review', reviewNowWords(item.review), width))
@@ -798,7 +802,7 @@ const HELP: readonly (readonly [string, string])[] = [
   ],
   [
     'P',
-    "post PRowlet's private draft on the pull request as a Comment review, from your GitHub account; asks y/n",
+    "post PRowlet's private draft on the pull request, with any comment you added to it, as a Comment review from your GitHub account; asks y/n",
   ],
   [
     '[ ] x u',
@@ -951,9 +955,9 @@ function confirmText(state: UiState, width: number): string | null {
     confirm.action === 'post-draft'
       ? [
           'Post the draft on ',
-          ` as a Comment review, from your GitHub account, with any comment you added to it (commit ${shortSha(confirm.head)})? (y/n)`,
-          ` as a Comment review from your account (commit ${shortSha(confirm.head)})? (y/n)`,
-          ' as a Comment? (y/n)',
+          ` as a Comment review, from your GitHub account, with any comment you added to it (commit ${shortSha(confirm.draft.head)})? (y/n)`,
+          ` as a Comment, with any comment you added to it (commit ${shortSha(confirm.draft.head)})? (y/n)`,
+          ` as a Comment (${shortSha(confirm.draft.head)})? (y/n)`,
         ]
       : confirm.action === 'dismiss'
         ? [
@@ -1107,7 +1111,9 @@ function paint(line: Line, width: number, color: ColorMode): string {
   return `${spans.map((s) => `${sgr(s.tone, color)}${s.text}`).join('')}${RESET}`
 }
 
-const tooSmall = (view: View): boolean => view.columns < MIN_COLUMNS || view.rows < MIN_ROWS
+/** Whether the window is too small to draw anything but the sentence that says so. */
+export const tooSmall = (view: Pick<View, 'columns' | 'rows'>): boolean =>
+  view.columns < MIN_COLUMNS || view.rows < MIN_ROWS
 
 function bodyLines(state: UiState, width: number): Line[] | null {
   switch (state.screen) {

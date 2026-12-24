@@ -168,7 +168,9 @@ describe('the inbox screen, plain', () => {
 
   it('asks before it posts a draft, always naming it as a Comment, and shows the draft on the detail screen', () => {
     const key = `${NEEDS_FIRST.repo}#${NEEDS_FIRST.number}`
-    const base = initialState(snapshot({ drafts: { [key]: 'abc1234'.padEnd(40, '0') } }))
+    const base = initialState(
+      snapshot({ drafts: { [key]: { head: 'abc1234'.padEnd(40, '0'), reviewId: 5150 } } }),
+    )
     const asked = (width: number): string =>
       render(keys(base, 'P'), plainView(width, 12)).at(-1) ?? ''
     assert.equal(
@@ -176,13 +178,17 @@ describe('the inbox screen, plain', () => {
       ' Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)? (y/n)',
     )
     assert.equal(
-      asked(100),
-      ' Post the draft on acme/api#412 as a Comment review from your account (commit abc1234)? (y/n)',
+      asked(110),
+      ' Post the draft on acme/api#412 as a Comment, with any comment you added to it (commit abc1234)? (y/n)',
     )
-    assert.equal(asked(60), ' Post the draft on acme/api#412 as a Comment? (y/n)')
-    const detail = render(keys(base, 'enter'), plainView(100, 30))
+    // the commit is named at every width an owner is likely to have, the name cut from its start before it
+    assert.equal(asked(80), ' Post the draft on acme/api#412 as a Comment (abc1234)? (y/n)')
+    assert.equal(asked(60), ' Post the draft on …e/api#412 as a Comment (abc1234)? (y/n)')
+    const detail = render(keys(base, 'enter'), plainView(120, 30))
     assert.ok(
-      detail.includes('  draft         private, on commit abc1234; P posts it as a Comment'),
+      detail.includes(
+        '  draft         private, on commit abc1234; P posts it as a Comment, with any comment you added to it on GitHub',
+      ),
       detail.join('\n'),
     )
     const without = render(keys(inbox(), 'enter'), plainView(100, 30))
@@ -195,7 +201,7 @@ describe('the inbox screen, plain', () => {
       snapshot({
         needsYou: [long],
         recent: [],
-        drafts: { 'octo/insights-dashboard-web#1234': 'a'.repeat(40) },
+        drafts: { 'octo/insights-dashboard-web#1234': { head: 'a'.repeat(40), reviewId: 1 } },
       }),
     )
     for (const key of ['d', 'R', 'P']) {

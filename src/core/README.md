@@ -5956,7 +5956,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `d`, `R`, `P`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
-| `P` | inbox, detail | on a pull request where PRowlet's draft waits (`waitingDraft`, the rule the window's button follows): asks `y`/`n` ("Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)?"; a narrow window drops the explanation, never the word Comment), then `post-draft` with the commit the question named. Anywhere else: "there is no PRowlet draft waiting on this item" |
+| `P` | inbox, detail | on a pull request where PRowlet's draft waits (`waitingDraft`, the rule the window's button follows): asks `y`/`n` ("Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)?"; a narrow window drops the explanation, never the word Comment or the commit), then `post-draft` with that draft's commit and review id. Anywhere else: "there is no PRowlet draft waiting on this item" |
 | `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
 | `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
 | `u` | detail | on the chosen dismissed finding: asks `y`/`n`, then `undismiss-finding`. On one that is not dismissed: a notice |
@@ -5964,7 +5964,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |
 | Enter, Esc, Backspace | while a reason is being typed | Enter asks to confirm (a blank reason is refused with a notice), Esc cancels, Backspace deletes; at most 300 characters |
-| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
+| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when they arrive alone in their input chunk, after the question was drawn (chunks are numbered as they arrive, and the number is noted when the question is drawn), in a window large enough to show it: a paste such as `dy`, a later piece of a long paste (macOS hands over about 1,000 characters at a time), or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
 | `q` | everywhere but a question or a reason being typed | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |
 
@@ -5979,14 +5979,15 @@ id for an item with no pull request), `pause` and `resume` run `pauseCommand` an
 of writing it. The last line it printed, without its `prowlet: ` lead and cleaned, becomes the notice (so the screen says
 exactly what the command line says: `dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); ...`, `queued ...`, `... is not on the
 allow-list ...`). Then the store is read again. `review` is a re-ask: it queues the job (see `prowlet review`) and never
-starts a review itself. `post-draft` runs `postDraftCommand` with `{ where: 'terminal', head }` (see [Post the
+starts a review itself. `post-draft` runs `postDraftCommand` with `{ where: 'terminal', draft }` (see [Post the
 draft](#post-the-draft)): the one action that asks GitHub, uses the token and writes there. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
 macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
 
 Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command. When the
 refresh after an action fails, the notice keeps the action's own answer and adds the failure after it. Once the screen
 has been given back (any way out), nothing is drawn and no queued job starts; a job already running finishes without
-drawing.
+drawing. A draft being posted at that moment is the exception: once the terminal is back, `prowlet: the draft was being
+posted; waiting for the answer (Ctrl-C again leaves without it)` and then the command's answer are printed.
 
 ### The terminal
 
@@ -6317,8 +6318,8 @@ sentence for a failed one, else null).
 `postDraft.ts` is the one code that submits a draft PRowlet already left. The window's button and the `P` key of
 `prowlet tui` run it, each after a question the owner answers; there is no command for it, because a command line asks
 nobody. It is the only write to GitHub either of them can cause, and it is the owner's own act: it is allowed on a
-repository left on `publish = "draft"`. The terminal also hands over the commit of the draft its question named, so a
-draft that took its place in between is not posted.
+repository left on `publish = "draft"`. The terminal also hands over the commit and the review id of the draft its question
+was about, so a draft that took its place in between is not posted.
 
 ```text
  pull request ─► store: newest outcome is a draft (or a needs-you item that left one) with a review id
@@ -6327,8 +6328,8 @@ draft that took its place in between is not posted.
       │   3 PRowlet is not paused                        else  "PRowlet is paused; resume it first"
       │   4 the service has a stored login               else  "PRowlet has not signed in to GitHub yet, ..."
       │   5 the stored login is the pinned account       else  "GitHub is answering as another account than ..."
-      │   6 it is the draft the question named           else  "PRowlet has left another draft since you were asked; ..."
-      │            (the terminal's question names its commit)
+      │   6 it is the draft the question was about          else  "PRowlet has left another draft since you were asked; ..."
+      │            (the terminal hands over its commit and review id)
       │            (1 to 6 ask GitHub nothing; the first that fails is the sentence, and an earlier one never gives way to a later one)
       ▼
  GitHub, read only:  the pull request is open and still at the draft's commit

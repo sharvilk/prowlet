@@ -32,16 +32,16 @@ const press = (state: UiState, ...keys: string[]): Step => {
 const at = (...keys: string[]): UiState => press(initialState(snapshot()), ...keys).state
 
 describe('posting a draft', () => {
-  const HEAD = 'c'.repeat(40)
+  const DRAFT = { head: 'c'.repeat(40), reviewId: 5150 }
   const first = `${NEEDS_FIRST.repo}#${NEEDS_FIRST.number}`
-  const withDraft = initialState(snapshot({ drafts: { [first]: HEAD } }))
+  const withDraft = initialState(snapshot({ drafts: { [first]: DRAFT } }))
 
   it('P asks first, y posts the draft the question named, n and Esc post nothing', () => {
     const asked = reduce(withDraft, 'P')
     assert.equal(asked.action, undefined)
-    assert.deepEqual(asked.state.confirm, { action: 'post-draft', item: NEEDS_FIRST, head: HEAD })
+    assert.deepEqual(asked.state.confirm, { action: 'post-draft', item: NEEDS_FIRST, draft: DRAFT })
     const yes = reduce(asked.state, 'y')
-    assert.deepEqual(yes.action, { kind: 'post-draft', item: NEEDS_FIRST, head: HEAD })
+    assert.deepEqual(yes.action, { kind: 'post-draft', item: NEEDS_FIRST, draft: DRAFT })
     assert.equal(yes.state.confirm, null)
     for (const no of ['n', 'escape']) {
       const step = reduce(asked.state, no)
@@ -57,10 +57,10 @@ describe('posting a draft', () => {
 
   it('a refresh with another draft leaves the open question as it was asked', () => {
     const asked = reduce(withDraft, 'P').state
-    const later = withData(asked, snapshot({ drafts: { [first]: 'd'.repeat(40) } }))
+    const later = withData(asked, snapshot({ drafts: { [first]: { ...DRAFT, reviewId: 5151 } } }))
     const { action } = reduce(later, 'y')
     assert.ok(action?.kind === 'post-draft')
-    assert.equal(action.head, HEAD)
+    assert.deepEqual(action.draft, DRAFT)
   })
 
   it('says so where there is no draft, and on a group header', () => {

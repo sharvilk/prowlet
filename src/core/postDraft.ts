@@ -5,7 +5,7 @@
 //
 //   pull request ─► store: newest outcome is a draft with a review id ─► the repository is allow-listed
 //        │             no administrator's switch-off ─► PRowlet is not paused ─► the stored login is the pinned account
-//        │             it is the draft the question named, when the question named its commit
+//        │             from the terminal: it is the draft the question was about
 //        ▼
 //   GitHub (read): the pull request is open and still at the draft's head
 //                  the viewer's pending review for that head carries PRowlet's marker and is the recorded review
@@ -36,8 +36,11 @@ import {
 
 const SYNOPSIS = 'post-draft <owner/repo#N | link>'
 
-/** Where the owner said yes; from the terminal with the commit of the draft its question named. */
-export type PostedFrom = { where: 'window' } | { where: 'terminal'; head: string }
+/** A private draft PRowlet left: its commit and its review id on GitHub. */
+export type DraftRef = { head: string; reviewId: number }
+
+/** Where the owner said yes; from the terminal with the draft its question was about. */
+export type PostedFrom = { where: 'window' } | { where: 'terminal'; draft: DraftRef }
 
 /** The refusals, in the words the owner reads. */
 export const POST_REFUSALS = {
@@ -92,10 +95,7 @@ function recordPost(
   }
 }
 
-export async function postDraftCommand(
-  context: CommandContext,
-  from: PostedFrom = { where: 'window' },
-): Promise<number> {
+export async function postDraftCommand(context: CommandContext, from: PostedFrom): Promise<number> {
   const [text, ...rest] = context.args
   if (rest.length > 0) return usage(context, SYNOPSIS)
   const ref = readPullRef(context, text, SYNOPSIS)
@@ -118,7 +118,10 @@ export async function postDraftCommand(
     if (state.login.toLowerCase() !== config.github.account.toLowerCase()) {
       return refuse(POST_REFUSALS.wrongAccount)
     }
-    if (from.where === 'terminal' && from.head !== waiting.headSha) {
+    if (
+      from.where === 'terminal' &&
+      (from.draft.head !== waiting.headSha || from.draft.reviewId !== waiting.reviewId)
+    ) {
       return refuse(POST_REFUSALS.changed)
     }
 

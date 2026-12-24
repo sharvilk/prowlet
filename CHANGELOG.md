@@ -16,6 +16,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   posts the draft as a Comment review from your GitHub account. It is what the window's **Post as a Comment review**
   does, with the same checks. If PRowlet has left another draft since the question, nothing is posted.
 
+### Security
+
+- `prowlet tui`: a long paste could answer an open question, since the terminal delivers it in pieces and a `y` in a
+  later piece counted. It could dismiss an item or queue a review. A `y` or `n` now counts only when it arrives alone.
+
 ### Changed
 
 - The menu bar owl has new pictures and ten states: it now also shows needs-you with a review running, waiting for

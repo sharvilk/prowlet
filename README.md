@@ -1574,7 +1574,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
-| `P` | post PRowlet's private draft on the pull request as a Comment review, from your GitHub account (asks `y`/`n`, naming the pull request and the draft's commit). The same checks and the same sentences as **Post as a Comment review** in the window, and one more: if PRowlet has left another draft since the question, nothing is posted. `p` is pause |
+| `P` | post PRowlet's private draft on the pull request as a Comment review, from your GitHub account (asks `y`/`n`, naming the pull request and the draft's commit). Comments you added to that draft on GitHub go out with it. The same checks and the same sentences as **Post as a Comment review** in the window, and one more: if PRowlet has left another draft since the question, nothing is posted. When you leave the screen while it posts, the answer is printed in the terminal. `p` is pause |
 | `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
 | `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
 | `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
@@ -1584,8 +1584,8 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 
 The screen reads PRowlet's own records and writes nothing except through the actions: each refresh opens the records
 the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It asks GitHub
-and uses your token only when you post a draft and say `y`. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
-ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
+and uses your token only when you post a draft and say `y`. A `y` or `n` counts as an answer only when it arrives alone, after the question was drawn, so a paste (a long one
+arrives in pieces) or a key typed ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
 (`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
 green palette (key hints in a lighter green than the rules, so they stay readable); `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
 say it has true colour gets the nearest 256-colour palette.

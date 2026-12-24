@@ -1041,6 +1041,67 @@ describe('prowlet tui: posting the draft', () => {
     await rig.stop()
   })
 
+  it('a long paste, which arrives in several pieces, posts nothing', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    const text = 'Please check why the retry loop never ends, and say why you think so. '.repeat(30)
+    for (let at = 0; at < text.length; at += 1022) {
+      rig.screen.press(text.slice(at, at + 1022))
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.ok(text.slice(1022).includes('y'), 'a later piece holds a y')
+    assert.deepEqual(github.calls, [])
+    assert.deepEqual(writer.calls, [])
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    await rig.stop()
+  })
+
+  it('takes no answer while the window is too small to show the question', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(19, 30)
+    rig.screen.press('P')
+    await shows(rig, 'the window is')
+    rig.screen.press('y')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(writer.calls, [])
+    rig.screen.resize(150, 30)
+    await shows(rig, '(commit aaaaaaa)? (y/n)')
+    rig.screen.press('n')
+    await rig.stop()
+  })
+
+  it('left while the draft is being posted, it says in the terminal how the post ended', async () => {
+    const { github, writer } = drafted()
+    let answer!: () => void
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    const real = writer.writer.submitPendingReview
+    writer.writer.submitPendingReview = async (input) => {
+      const result = await real(input)
+      await held
+      return result
+    }
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.press('P')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await waitFor(() => writer.submitted().length === 1, 'the post to start')
+    rig.screen.press('\u0003')
+    await waitFor(() => rig.out.length === 1, 'the line that it waits')
+    assert.equal(rig.screen.rawOn, false, 'the terminal is given back first')
+    answer()
+    assert.equal(await rig.done, 130)
+    assert.deepEqual(rig.out, [
+      'prowlet: the draft was being posted; waiting for the answer (Ctrl-C again leaves without it)\n',
+      'prowlet: posted the draft on acme/api#412 as a Comment review (commit aaaaaaa)\n',
+    ])
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'posted')
+  })
+
   it('a y typed ahead with the P posts nothing', async () => {
     const { github, writer } = drafted()
     const rig = await start({ github, writer })

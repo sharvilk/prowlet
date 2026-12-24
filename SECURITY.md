@@ -64,7 +64,7 @@ Comment review. A report is in scope when it concerns:
   approve one it should not (a request that came through a team may be approved: that is intended), request changes where it should not (no opt-in, a finding that is not confirmed or below the configured level, a second request on one pull request, while a gate does not hold), post a
   review on a repository whose `publish` is not `post` on its own (or while PRowlet is paused), or write to GitHub beyond
   its review calls, the dismissal of its own approval and the owner's own Post of a draft as a Comment. The owner's own
-  click on Post is allowed on a repository left on `publish = "draft"`, because it is the owner choosing to send their
+  click on Post, or the `P` key of `prowlet tui` and the `y` that answers its question, is allowed on a repository left on `publish = "draft"`, because it is the owner choosing to send their
   own waiting draft; it is refused when the repository is switched off, PRowlet is paused or switched off by an
   administrator, or the signed-in account is not the pinned one.
 - **The approval and its withdrawal**: any way to make PRowlet dismiss a review that is not its own approval or its own
