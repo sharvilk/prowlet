@@ -30,6 +30,8 @@ import {
   PLAIN_429,
   OPUS_LIMIT,
   PRE_WARNING,
+  RECORDED_PRINT_LIMIT,
+  RECORDED_RESETS_AT_S,
   SESSION_LIMIT,
   SESSION_LIMIT_WITH_ZONE,
   WEEKLY_LIMIT,
@@ -173,6 +175,24 @@ describe('recognising a usage limit (synthetic, unverified wording)', () => {
     })
   }
 
+  it('reads the limit recorded from claude -p, and waits past the moment its event names', () => {
+    const lines = RECORDED_PRINT_LIMIT.stdout.trim().split('\n')
+    const parsed = parseEnvelope({ ...RECORDED_PRINT_LIMIT, stdout: lines.at(-1) ?? '' })
+    assert.ok(!parsed.ok)
+    assert.equal(parsed.failure.kind, 'usage-limit')
+    const hit = parsed.failure.limit
+    assert.ok(hit)
+    assert.equal(hit.scope, '5-hour')
+    const { until } = pauseAfterLimit({
+      hit,
+      now: at('2026-12-24T09:38:00Z'),
+      ownerTimeZone: LA,
+      previous: null,
+      rng: NO_JITTER,
+    })
+    assert.equal(until, RECORDED_RESETS_AT_S * 1000 + RESET_MARGIN_MIN_MS)
+  })
+
   it('does not mistake an ordinary non-JSON success for a limit', () => {
     const parsed = parseEnvelope(ranWith({ code: 0, stdout: 'hello' }))
     assert.equal(parsed.ok, false)
@@ -273,6 +293,41 @@ describe('the pause a limit starts', () => {
       DEFAULT_RETRIES.usageLimitRepeats + 2,
       'every hit after the first is a re-limit',
     )
+  })
+
+  it('counts a limit met again while its own wait is in force once, with the later end', () => {
+    const stated = 'You’ve hit your session limit · resets 3:45pm'
+    const first = pause(stated, '2026-11-26T20:00:00Z')
+    const again = pause('You’ve hit your session limit', '2026-11-26T20:01:00Z', first)
+    assert.deepEqual(
+      [again.hits, again.relimits, again.until, again.source, again.resetText],
+      [1, 0, first.until, first.source, first.resetText],
+    )
+    const short = pause('You’ve hit your session limit', '2026-11-26T20:00:00Z')
+    const longer = pause(stated, '2026-11-26T20:01:00Z', short)
+    assert.deepEqual([longer.hits, longer.relimits, longer.until], [1, 0, first.until])
+  })
+
+  it('names the limit whose end stands, and keeps what the early checks learned', () => {
+    const weekly = 'You’ve hit your weekly limit · resets Monday 12am'
+    const first = { ...pause(weekly, '2026-11-26T20:00:00Z'), early: 3 }
+    const again = pause('You’ve hit your session limit', '2026-11-26T20:01:00Z', first)
+    assert.deepEqual([again.scope, again.until], [first.scope, first.until])
+    assert.match(first.scope, /week/)
+    assert.equal(again.early, 3)
+  })
+
+  it('counts a limit met after the wait ended as one more in a row', () => {
+    const first = pause('You’ve hit your session limit', '2026-11-26T20:00:00Z')
+    const after = new Date(first.until + 1000).toISOString()
+    const second = pause('You’ve hit your session limit', after, first)
+    assert.deepEqual([second.hits, second.relimits], [2, 1])
+    // a wait a check ended early is over too
+    const cleared = pause('You’ve hit your session limit', '2026-11-26T20:01:00Z', {
+      ...first,
+      cleared: true,
+    })
+    assert.deepEqual([cleared.hits, cleared.relimits], [2, 1])
   })
 
   describe('a stated time that cannot be believed', () => {

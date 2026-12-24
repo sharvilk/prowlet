@@ -46,6 +46,7 @@ import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
+import type { Aside } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
@@ -55,7 +56,7 @@ import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
-import type { WatchDeps } from './watcher.js'
+import type { Beside, WatchDeps } from './watcher.js'
 import { usage } from './command-common.js'
 import type { State } from './command-common.js'
 import { attemptGate } from './stopGate.js'
@@ -124,6 +125,9 @@ async function reread({ context }: State): Promise<Reread> {
     return { kind: 'unreadable' }
   }
 }
+
+const sameSettings = (a: ProwletConfig, b: ProwletConfig): boolean =>
+  JSON.stringify(a) === JSON.stringify(b)
 
 async function start(first: State, stop: AbortSignal, dry: boolean): Promise<number> {
   const { store, context } = first
@@ -195,7 +199,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     }
     unreadable = false
     const config = read.config
-    if (JSON.stringify(config) === JSON.stringify(state.config)) return
+    if (sameSettings(config, state.config)) return
     const scheduleChanged =
       JSON.stringify(schedulingInputs(config)) !== JSON.stringify(schedulingInputs(state.config))
     const previous = state.config
@@ -302,7 +306,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       logBoundFailed = true
     }
   }
-  // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
+  // The head-move pass runs inside the watch turn (a gap's included), at most once per HEAD_MOVE_EVERY_MS.
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
   say(`prowlet: watching${dry ? ` (${DRY_NOTE}; no notifications sent)` : ''}; Ctrl-C stops it`)
@@ -359,6 +363,122 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   const answering = asks.run()
 
+  /** While the reserve holds until `reset`, a pass waits for it, but wakes for the next head-move pass on the way. */
+  const secondsUntilReset = (reset: number): number =>
+    Math.max(1, Math.ceil((Math.min(reset, nextHeadMoveAt) - clock.now()) / 1000))
+
+  /** The head-move pass when it is due, leaving out the pull requests under review. */
+  const moveHeads = async (
+    leave: NonNullable<WatchDeps['leave']> = [],
+    rereview: State['config']['rereview'] = state.config.rereview,
+  ): Promise<void> => {
+    if (clock.now() < nextHeadMoveAt) return
+    nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
+    await headMovePass({
+      http: deps.http,
+      reserve: { heldUntil: reserve.heldUntil, approvedHttp: observed },
+      store,
+      clock,
+      dry,
+      account: state.config.github.account,
+      limits: state.config.limits,
+      onNewCommits: rereview.onNewCommits,
+      quietMinutes: rereview.quietMinutes,
+      memory: headMoveMemory,
+      leave,
+      approval: {
+        writer: () => {
+          // A pass writes as soon as it has the writer, so a stop already asked for is its whole check.
+          const gate = attemptGate(stop)
+          if (!gate.admit()) throw new Error('a stop was requested')
+          return app.approvalWriter(gate)
+        },
+        readState: (repo, number) =>
+          readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
+        readSettings: (repo) => postSettingsNow(state, repo),
+        // A review is given only the newest notes of a repository, so a note beyond that cap reads as gone here and
+        // a held approval that rested on it ends: the safe direction.
+        readNoteIds: async (repo) => {
+          const owned = await notesForReview(app.profile, repo)
+          return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null
+        },
+        sleep: (ms) => sleeper.sleep(ms, stop),
+      },
+      ...(context.ports.approvalSwitchOverride === undefined
+        ? {}
+        : { approvalSwitchOverride: context.ports.approvalSwitchOverride }),
+    })
+  }
+
+  // What one big review's gaps run (loop.ts). The settings in force are never replaced here, so the account and the
+  // limits the big review started under stay as they were until it has posted. A gap starts a review only while
+  // config.toml still reads as those settings: the loop applies a change before it claims anything.
+  const standingAside = (): Aside => {
+    let beside: Beside = { tried: new Set(), big: new Set() }
+    return {
+      async watch() {
+        const failedBefore = store.getState().lastFailure?.kind
+        const underReview = store.listJobs(['reviewing'])
+        const report =
+          syncReserve() === null ? await watchOnce({ ...deps, leave: underReview }) : null
+        if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
+        const holding = syncReserve()
+        const reserveStopped =
+          holding !== null && (report === null || report.failure?.reserved === true)
+        // Approvals are taken back in a gap as between reviews, and a follow-up is queued only as config.toml asks for
+        // it now. Not while the file names another account: the loop signs that one in before anything more is written.
+        const read = await reread(state)
+        const otherAccount =
+          read.kind === 'text' &&
+          !sameLogin(read.config.github.account, state.config.github.account)
+        if ((report?.failure === undefined || reserveStopped) && !otherAccount)
+          await moveHeads(underReview, read.kind === 'text' ? read.config.rereview : undefined)
+        if (report !== null) for (const event of passEvents(report)) logEvent(state, event)
+        if (reserveStopped) return { pollSeconds: secondsUntilReset(holding) }
+        if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
+        if (report.failure !== undefined) say(`pass failed: ${watchFailureDetail(report.failure)}`)
+        return {
+          pollSeconds: report.pollSeconds,
+          ...(report.failure === undefined ? {} : { failure: report.failure }),
+        }
+      },
+      async next(jobId) {
+        const read = await reread(state)
+        // changed or unreadable: nothing starts under settings the owner may have moved on from
+        if (read.kind !== 'text' || !sameSettings(read.config, state.config))
+          return { action: 'idle' }
+        syncReserve()
+        return scheduling.nextAction(jobId)
+      },
+      review(first) {
+        if (first) beside = { tried: new Set(), big: beside.big }
+        return claimAndReview(
+          state,
+          deps,
+          scheduling,
+          'a large review stands aside',
+          stop,
+          dry,
+          observed,
+          { beside },
+        )
+      },
+      end(jobId, ran) {
+        const big = store.listJobs(['reviewing']).find((job) => job.id === jobId)
+        if (ran === 0 || big === undefined || stop.aborted) return
+        const detail = `the large review goes on: it stood aside for ${ran} ${ran === 1 ? 'review' : 'reviews'}`
+        logEvent(state, {
+          kind: 'review_started',
+          repo: big.repo,
+          number: big.number,
+          headSha: big.headSha,
+          detail,
+        })
+        say(`${big.repo}#${big.number}: ${detail}`)
+      },
+    }
+  }
+
   await runLoop({
     clock,
     rng,
@@ -379,47 +499,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       if (!dry) sweeper.run()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
-      if ((report?.failure === undefined || reserveStopped) && clock.now() >= nextHeadMoveAt) {
-        nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
-        await headMovePass({
-          http: deps.http,
-          reserve: { heldUntil: reserve.heldUntil, approvedHttp: observed },
-          store,
-          clock,
-          dry,
-          account: state.config.github.account,
-          limits: state.config.limits,
-          onNewCommits: state.config.rereview.onNewCommits,
-          quietMinutes: state.config.rereview.quietMinutes,
-          memory: headMoveMemory,
-          approval: {
-            writer: () => {
-              // A pass writes as soon as it has the writer, so a stop already asked for is its whole check.
-              const gate = attemptGate(stop)
-              if (!gate.admit()) throw new Error('a stop was requested')
-              return app.approvalWriter(gate)
-            },
-            readState: (repo, number) =>
-              readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
-            readSettings: (repo) => postSettingsNow(state, repo),
-            // A review is given only the newest notes of a repository, so a note beyond that cap reads as gone here and
-            // a held approval that rested on it ends: the safe direction.
-            readNoteIds: async (repo) => {
-              const owned = await notesForReview(app.profile, repo)
-              return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null
-            },
-            sleep: (ms) => sleeper.sleep(ms, stop),
-          },
-          ...(context.ports.approvalSwitchOverride === undefined
-            ? {}
-            : { approvalSwitchOverride: context.ports.approvalSwitchOverride }),
-        })
-      }
+      if (report?.failure === undefined || reserveStopped) await moveHeads()
       if (reserveStopped) {
         // Not a failure of the pass: it waits for the reset, but wakes for the next head-move pass on the way.
         if (report !== null) for (const event of passEvents(report)) logEvent(state, event)
-        const wakeAt = Math.min(holding, nextHeadMoveAt)
-        return { pollSeconds: Math.max(1, Math.ceil((wakeAt - clock.now()) / 1000)) }
+        return { pollSeconds: secondsUntilReset(holding) }
       }
       if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
       for (const event of passEvents(report)) logEvent(state, event)
@@ -438,7 +522,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       syncReserve()
       return scheduling.nextAction()
     },
-    review: () => claimAndReview(state, deps, scheduling, prefix, stop, dry, observed),
+    review: (standAside) =>
+      claimAndReview(state, deps, scheduling, prefix, stop, dry, observed, {
+        ...(standAside === undefined ? {} : { standAside }),
+      }),
+    // A dry run is left as it is: a big one there runs to its end.
+    ...(dry ? {} : { aside: standingAside }),
   }).finally(async () => {
     window.close()
     stop.removeEventListener('abort', onStop)

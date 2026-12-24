@@ -480,7 +480,9 @@ from now (`readUsagePause(value, now)`), so a pause whose recorded time lies in 
 that was far ahead) cannot slip past the first cap. With no usable time it backs off: 15 minutes, doubling for each limit in a row, up to 3 hours; limits more than a day apart are not "in a row", and
 when a stated reset keeps being hit straight away the longer back-off wins, so a misread time cannot make the queue
 spin. The back-off stops growing at 3 hours; what ends the waiting is the fifth re-limit in a row (below). The back-off
-count ends when a review works or when 24 hours pass between hits. The
+count ends when a review works or when 24 hours pass between hits. A limit met while the wait an earlier hit began is still
+in force (a review that was already running beside it) is the same limit: it is not counted again, and the later of the two
+ends stands. The
 pause, the job going back to `queued` and today's count taken back are written in one transaction
 (`holdForUsageLimit`). The pause is the state key
 `usageLimit` ([../ports/README.md](../ports/README.md)): a restart keeps it, and a stored value that is not a whole
@@ -790,14 +792,18 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
 
 `start` also runs the head-move pass ([below](#the-head-move-pass-headmovepassts)) from inside the watch step: after a
 watch pass that worked, when the clock has reached the pass's own next time (every 5 minutes; the first one right
-after the start). `run --once` never runs it.
+after the start). The gaps of a big review run it too, on the same clock. `run --once` never runs it.
 
 `start` also looks at the service log (`app.boundLog()`) in the watch step: the first turn, then once a day (and at once when the clock reads earlier than it did at the last look, so a clock set back never holds the next look), in a `--dry` service too: the log is the service's own
 housekeeping. A log over
 5 MB is cut down to `prowlet.log.1` (its newest 1 MB) and emptied in place. A failure is said once, in one line that
 names the file and not the error, and the loop goes on; it is tried again the next day without saying so again.
 
-Properties the tests pin: one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
+The review step is also handed the hook a big review uses to let ordinary ones pass
+([above](#a-big-review-lets-ordinary-ones-pass-loopts-bigreviewts-panelts)); the loop runs each gap with the same poll
+times and claim back-off.
+
+Properties the tests pin: one pass of one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
 scheduler call; a computed sleep or deadline that is not a number counts as the default poll interval, and no deadline
@@ -1313,6 +1319,81 @@ The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletion
 one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours or the owner
 asked for it. A first review still waiting for its head to stand still stays in the queue.
 
+### A big review lets ordinary ones pass (`loop.ts`, `bigReview.ts`, `panel.ts`)
+
+Reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
+waits for the part that is running and not for the rest, the loop hands the review it starts a hook, and a big review
+calls it in three places: between two parts (the glance over skimmed files counts as a part), before the pass across,
+and before each deep reading an approval needs. An ordinary review never calls it.
+
+```text
+ big review:  diagnosis ─► part 1 ─► gap ─► part 2 ─► gap ─► pass across ─► checks ─► gap ─► deep reading ─► ...
+                                      │
+                                      ▼  one gap, in the same process; no pass of the big review runs meanwhile
+     stopped? ─ yes ─► back
+        │ no
+     poll due? ─ yes ─► watcher pass, and the head-move pass when it is due, both leaving the
+        │                pull requests under review alone ─ watcher pass failed ─► back
+        │
+     config.toml still reads as the settings in force? ─ no ─► back
+        │ yes
+     scheduler: run? (the big job does not count as running) ─ no ─► back
+        │ yes
+     claim an ordinary job ─► review it to its end, posted ─► again, at most 3 times ─► back
+                └─ nothing to claim ─► back
+```
+
+**What may start in a gap** is what the loop would start now: the same scheduler decision (paused, quiet hours, the
+daily cap, a usage limit, a throttle, the circuit breaker, the request reserve, an open session, a stop) and the same
+claim, asked-for jobs first. Three things differ (`claimReviewJob` with `Beside`):
+
+- a big pull request is never claimed beside another, whether it was asked for or has waited for 6 hours: it goes back;
+- no job of a pull request under review is claimed, and the watcher pass of a gap leaves that pull request pending
+  (`WatchDeps.leave`), so a head that moved is queued by a later pass, as when no pass could run during a review;
+- a job claimed once in a gap is not claimed again in it, so one that failed waits for the next gap.
+
+At most 3 (`ASIDE_MOST`) run in one gap, and a gap is followed by a pass of the big review (a part there is no money for
+opens none), so the big one always moves on; the fourth and later wait for the next gap. A
+new pull request still waits `first_review_wait_minutes` for its head to stand still, and one that is not ready at a
+gap waits for the next. A pull request is found by the gap's watcher pass only when a poll is due (GitHub's poll
+interval), so one that arrived in the last seconds of a part may wait one part more.
+
+**Approvals and settings in a gap.** With the watcher pass the gap runs the head-move pass when it is due, on the same
+5-minute clock as the loop's, so an approval given in one gap is taken back in a later one once its head has moved. The
+pull request under review is left out of it (`HeadMovePassDeps.leave`). While `config.toml` names another account than
+the one in force, the gap runs no head-move pass. The retention sweep waits for the loop. The settings in force are never
+replaced in a gap, so the big review ends under the ones it started with, and no review starts under settings the owner
+has changed: before every claim the gap reads `config.toml`, and when it differs from the settings in force, or cannot be
+read, nothing starts. For example, `approval_mode` goes from `balanced` to `strict` during part 2: the gap after it starts
+nothing, and the loop applies `strict` before it reviews the waiting pull request.
+
+**Who gets no gap.** `run --once` (one review and no more), any `--dry` run, and a big review reached without the loop.
+
+**What stays each review's own.** Both jobs are `reviewing` during a gap. Each has its own checkout, hold refs in the
+clone, money, usage rows, count for the day, published review and notifications. The big review's pool of money is in
+its own panel run, so the ordinary one's cost never counts against it, nor the reverse. No pass of the big review is
+running during a gap, and time limits are per pass, so none of its own runs out. The head is asked about before its
+next pass by the rule between any two passes (`headWatch.ts`), which asks nothing once half the budget is spent. Before
+a deep reading it is also asked again after the gap, however much is spent, and a head that moved gets no more readings:
+the review stands as one whose second reading did not finish. The
+clone is not tidied while the big review uses it. Nothing about standing aside is written to the database.
+
+| What happens in a gap | What becomes of the big review |
+| --- | --- |
+| The ordinary review fails, or its pull request moved | goes on; the failure counts as any other does |
+| It meets the usage limit | goes on and meets the limit at its next pass, if it is still there; nothing else starts while the queue is paused. When the big one meets it too while that wait is in force, it is the same limit and counts once. A big review that finishes all the same clears the pause, as any review that works does |
+| It trips the circuit breaker | goes on; nothing else starts in the hold |
+| An error nothing expected is thrown | goes on to its end and is posted; then the error ends the service, as it would have. If the big review then throws too, both errors are reported, one `prowlet: failed unexpectedly (<code>)` line each |
+| `config.toml` changes or stops reading | goes on under the settings it started with; nothing more starts in its gaps |
+| A stop request | both end and both go back to the queue |
+| The process is killed | at the next start both go back to the queue, once each, and their count comes off the day |
+
+`prowlet status` then reads `2 reviewing`, the menu bar `Reviewing 2 pull requests`, and the window lists both. The
+history of the ordinary one reads `review started while a large review stands aside`, and after a gap that ran
+reviews the big one's reads `the large review goes on: it stood aside for N reviews`. `doctor` and `service install`
+take a claimed job for life only within the longest review at the configured timeouts; a gap's watcher pass records
+`lastPassAt`, which they read as life too.
+
 ## The pre-trust scan (`pretrust.ts`)
 
 `scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
@@ -1492,11 +1573,11 @@ match costs the pull request its approval at that commit, and a hit inside `REVI
 ### The cap
 
 Each source is read up to a cap and a longer one raises `scan-truncated`, which counts as a hit, so a large pull
-request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; each commit
-message 20,000 and all commit messages together 500,000; the diff text 4,000,000 (counted on the whole diff, context
+request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; all commit
+messages together 500,000 (one message may use the whole of it); the diff text 4,000,000 (counted on the whole diff, context
 and removed lines included). These are protective bounds against hostile input, not limits on a review, and no setting
 raises them. Because a cut is a hit that can never be posted, the review runner applies the same sizes earlier: a diff
-over 4,000,000 characters, or commit text over 500,000 in all or 20,000 for one message, ends as `too-big` before any
+over 4,000,000 characters, or commit text over 500,000 in all, ends as `too-big` before any
 paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule is a length compare against
 `DEFAULT_LIMITS.diffChars`). Git is ended at four bytes a character of the smaller of `max_diff_chars` and the scan's
 diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
@@ -3844,7 +3925,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | link | id>`, the store only (below)
- command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
+ command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json --states 2` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's twelve actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
@@ -6928,7 +7009,13 @@ the owner's own stands or a review already on the pull request carries the scan'
 are read for this. The posted review and the notification then give that reason, not the missing second reading (`not_reread`
 becomes `taken_off` or `own_review`). Otherwise it asks the publish step's decision over facts it reads itself, and it says yes
 whenever one of them cannot be read (the pull request, its commit list, its state) or the call throws: the step reads
-them again and decides on what it reads. The step takes PRowlet's own standing request back when nothing asks for changes
+them again and decides on what it reads.
+
+It answers no as well where the base branch has a merge rule PRowlet cannot judge (code scanning, required
+deployments, a workflows rule it cannot read): no approval can come of the review, so no second reading is paid for.
+The Comment and the owner's notice still give the rule as the reason, as they would after a second reading. No held
+approval is left, so removing the rule later approves nothing: the commit was never read as an approval needs. Asking
+for the review again, or a new commit, reads it afresh. The step takes PRowlet's own standing request back when nothing asks for changes
 any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
 asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
 A review the owner asked for again after their own is not such a case: the ask is read here by the same rule as in the
@@ -7265,7 +7352,8 @@ are listed and counted apart.
 **A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
 opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
 full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
-and it follows the rules of any optional pass: a hard failure ends the review; anything else leaves the first answers,
+and it follows the rules of any optional pass, with one exception: a hard failure ends the review; anything else leaves
+the first answers (a prompt too large for this second try included, which on the first try ends the review),
 so the finding stays open, and the lens record still says the check ran.
 
 **What is kept of the answers.** `PanelResult.earlier.checked`, stored as `coverage.followUp` and added to the
@@ -7805,17 +7893,17 @@ external integration is involved. Only macOS has it; Windows and Linux answer "t
 system" and change nothing.
 
 ```text
-  every 30 s                         PRowlet.app  (AppleScriptObjC, stay-open, an agent app: no Dock tile)
+  when something changed             PRowlet.app  (AppleScriptObjC, stay-open, an agent app: no Dock tile)
  ┌────────────────────────────┐        │  runs, as a file and an argument list (NSTask), never through a shell:
- │ launchd user agent         │        │     node <prowlet> menubar model --json     ◄── the poll; one JSON line
+ │ launchd user agent         │        │     node <prowlet> menubar model --json …   ◄── the question; one JSON line
  │ dev.prowlet.menubar        │ login  │     node <prowlet> open | pause | resume    ◄── a click on those rows
  │ RunAtLoad, KeepAlive off   ├───────►│     node <prowlet> menubar link <url>       ◄── a click on a pull request row
  └────────────────────────────┘        │  poll ─► icon, count, spoken name, stored model      (never the menu)
                                         │  menu about to open (NSMenuDelegate menuNeedsUpdate:) ─► rows from the stored model
                                         ▼
-   prowlet menubar model --json ──► withState ──► readInbox (the view `prowlet inbox --json` prints)
+   prowlet menubar model --json --states 2 ──► withState ──► readInbox (the view `prowlet inbox --json` prints)
                                         └──► buildMenuModel (menubar-model.ts, pure)
-                                                 { icon, countText, spoken, rows[ { title, spoken, action } ] }
+                                                 { icon, countText, spoken, rows[ { title, spoken, action } ], refreshAt }
 
    prowlet menubar link <url> ──► isPullPageUrl? ──no──► one line, exit 1, nothing started
                                         └─yes─► links.open(url, open_links_with)   (the owner's opener setting)
@@ -7836,22 +7924,43 @@ latest one, in memory, for the next time the menu opens. On disk there are only 
 | `<state folder>/menubar/removed-by-owner` | written by `menubar remove`; while it is there `init` does not offer the owl, until `menubar install` takes it away |
 | `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries exactly these environment variables and no others: `PATH` (Node's folder, the owner's absolute `PATH` entries, then the system's), `HOME`, `USER` and `LOGNAME` (the shell's, else the account's name), `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` when set to a usable path, and `PROWLET_HOME` when the owner moved the state folder; never a token |
 
-**The model (`menubar-model.ts`).** Pure, fixed wording: `buildMenuModel({ inbox, windowEnabled, dailyCap, drawCount, reviewing?, githubFailure? })`.
-`reviewing` (the pull requests being reviewed now) and `githubFailure` (why the last watch pass failed) are not in the
-inbox document, so `prowlet menubar model --json` reads them from the state database beside it.
+**The model (`menubar-model.ts`).** Pure, fixed wording:
+`buildMenuModel({ inbox, windowEnabled, dailyCap, states?, reviewing?, githubFailure?, noRepos?, approvals?, quietStartsAt? })`.
+The inbox document does not carry the pull requests being reviewed now, why the last watch pass failed, when each approval
+that still stands was given, or when quiet hours next begin, so `prowlet menubar model` reads them from the state database and
+the settings beside it.
 
-- *Icon:* one of 15 tile states (`ICON_STATES`, one picture each in `src/menubar-tiles/`). A problem (the service is not
-  running, Claude switched off for the account, reviews failing in a row, GitHub sign-in expired or answering as another
-  account) wins over a pause (by the owner, by PRowlet, or the Claude usage limit), which wins over what needs the owner,
-  which wins over a review in progress. `needs-1` to `needs-9` and `needs-9plus` draw the count in the tile; macOS writes
-  the count as text beside the plain `needs` tile (`99+` above 99).
+- *Icon:* one of ten states (`ICON_STATES`, two pictures each in `src/menubar-tiles/`). The first that is true:
+
+  | Order | State | True when |
+  | --- | --- | --- |
+  | 1 | `problem` | the service is not running, Claude is switched off for the account, reviews are failing in a row, the GitHub sign-in expired or answers as another account |
+  | 2 | `paused` | the owner paused reviewing, or PRowlet paused itself because the usage limit kept coming back: either way only `prowlet resume` ends it |
+  | 3 | `waiting` | the Claude usage limit, which PRowlet waits out by itself |
+  | 4 | `needs`, or `needs-reviewing` while a review runs | something needs the owner |
+  | 5 | `approved` | an approval of PRowlet's was given less than a minute ago (`APPROVED_SHOWN_MS`; not when its notification went out, which can be later) and still stands: one withdrawn or found dismissed does not count, nor one dated in the future |
+  | 6 | `reviewing` | a review runs |
+  | 7 | `retrying` | GitHub unreachable or rate limiting, Claude throttling, or the request reserve holding |
+  | 8 | `quiet` | quiet hours |
+  | 9 | `idle` | none of these |
+
+  The count is never drawn into a picture: macOS writes it as text beside the icon (`99+` above 99).
+- *Two versions.* The applet asks with `menubar model --json --states 2` and gets `"version":2`. The applet is built once
+  on the owner's Mac and calls whatever `prowlet` is installed later, so `menubar model --json` without it still answers
+  `"version":1` with only the states an older applet has a picture for, and the names it spoke for them:
+  `needs-reviewing` is `needs`, `waiting` is `paused`, and `retrying`, `quiet` and `approved` are `reviewing` or `idle`
+  by whether a review runs. It has no `refreshAt`. The words of its rows are the current ones.
+- *`refreshAt`:* whole seconds since 1970 (rounded up), or null: the earliest future moment at which the answer changes
+  with nothing written anywhere. That is the end of the approval minute, the end of quiet hours or their next start, and
+  the end of the usage limit, of a throttle or of the request reserve's hold.
 - *Spoken name:* made with the icon from the same facts, so they cannot drift ("PRowlet, 2 pull requests need you", "PRowlet,
   paused by you, 2 need you", "PRowlet, problem: service is not running"). Rows say "pull request 412", never "#412"; a
   Recent row says how long ago in words ("12 minutes ago").
 - *Attention:* `attention` is `problem`, `needs` (something waits, even while paused) or `none`. The applet announces to
   VoiceOver only when it changes into `needs` or `problem`.
 - *Status line* (the first row, which opens the window while the window is on and the service runs), the first that
-  applies: "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
+  applies (after the pause and retrying lines, "Quiet hours until 07:00" comes before the daily limit while no review
+  runs; the date is written too when they end on another day): "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
   sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
   ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
   usage limit · resumes in 3 h or sooner" (checks during the wait can end it early), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
@@ -7861,8 +7970,8 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   is named), "Window is off · 7 of
   10 reviews today", "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of
   10 reviews today". The sign-in and account lines are problems (problem icon, a row "Open PRowlet to see why"); the
-  "retrying" lines are notices: they change only this line, never the icon or the spoken name, because they clear by
-  themselves. The ages of a pause and the time to a usage limit's end are counted from the inbox document's time.
+  "retrying" lines are notices: they clear by themselves, so they change the icon to `retrying` and the spoken name only
+  when nothing above it in the order is true, and they are never announced. The ages of a pause and the time to a usage limit's end are counted from the inbox document's time.
 - *Under the status line:* "Resume reviewing" while paused, else "Check now" (action `resume`) while a usage-limit
   wait holds. Then, when no row can help, what to run: "Run prowlet
   service install in Terminal" while the service is stopped, "Run prowlet doctor in Terminal" for a problem with the
@@ -7893,17 +8002,25 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
 sign-in expired" (a failed review does not tell a sign-in from another cause); a Recent row "Withdrew approval" (the inbox
 keeps approved, commented, no findings and failed only); "Read the diff only, not the repo" (nothing produces it); "Review
 text was redacted" (not a needs-you reason in the code); greyed last-known rows while the poll fails (the owl says "Can't
-reach PRowlet" instead); times recomputed at every open (rows show the age as of the last poll, at most 30 seconds old);
+reach PRowlet" instead); times recomputed at every open (rows show the age as of the last question, at most about 30 seconds old);
 dates ("Dec 4") for waits of two weeks or more (they read "2 wk"); and the Windows and Linux wording ("Exit owl", "tray").
 
-**The applet (`menubar-applet.ts`).** `appletSource` writes the AppleScriptObjC text; the only values in it are two absolute
-paths that PRowlet found (node and the `prowlet` command, written as escaped string literals; a path holding a control,
-format, separator, private-use or unassigned character is refused before any text is made), a fixed fallback menu, the 15
-icon names and the poll interval. It sets the accessory activation policy from inside (`setActivationPolicy:` accessory),
-so no Dock tile appears, and builds the status item with one menu whose delegate is the applet itself.
+**The applet (`menubar-applet.ts`).** `appletSource` writes the AppleScriptObjC text; the only values in it are three
+absolute paths that PRowlet found (node, the `prowlet` command and the state folder, written as escaped string literals;
+a path holding a control, format, separator, private-use or unassigned character is refused before any text is made), a
+fixed fallback menu, the ten icon names and the intervals. It sets the accessory activation policy from inside
+(`setActivationPolicy:` accessory), so no Dock tile appears, and builds the status item with one menu whose delegate is
+the applet itself.
 
 ```text
- on idle (every 30 s) ─► start `prowlet menubar model --json`; a 0.25 s timer, only while a command runs, looks at it
+ on idle, every 2 s (WATCH_SECONDS): read the size and change time of state.db and state.db-wal (no program is started)
+        changed since the last question, and 3 s or more since it (CHANGE_GAP_SECONDS) ──► ask
+        the moment the last answer named (refreshAt) has passed ─────────────────────────► ask, once for that moment
+        30 s since the last question (POLL_SECONDS), or the clock was set back ──────────► ask
+        a question is already running ───────────────────────────────────────────────────► nothing
+ the Mac woke (NSWorkspaceDidWakeNotification), or a click's command ended ───────────────► ask (or right after the running one)
+
+ ask = start `prowlet menubar model --json --states 2`; a 0.25 s timer, only while a command runs, looks at it
         finished in time, status 0 ─► parse ─► icon, count, spoken name ─► store the model ─► announce if attention moved
         failed, or still running after 10 s (ended) ─► the fixed fallback model, the same way
  menu about to open ─► menuNeedsUpdate: empties the menu and fills it from the stored model (or the fallback)
@@ -7912,8 +8029,24 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
         ended, either way ─► ask again;  still running after 60 s (`CLICK_SECONDS`) ─► ended, no alert
 ```
 
+- *The question never counts as a change.* What the applet compares is the size and change time of the two files, and a
+  file that is missing and one that is empty read the same: a reader that is the only connection creates an empty
+  write-ahead log and removes it again. The files are noted before the question starts, so a write that lands while it
+  runs is asked about next. One exception, once: when a killed service left a write-ahead log with writes in it, the next
+  question folds it into `state.db`, which the applet sees as a change and asks once more.
+- *A named moment that does not move forward* is not asked about again, so it cannot make a loop.
+- *What it costs:* two file reads every 2 seconds, and about 0.2 s of processor time for each question (measured on a
+  Mac with a small database). While PRowlet writes continuously, as during a review, that is at most one question every 3
+  seconds.
+- *How fast it shows:* something PRowlet writes, within about 5 s; a named time and waking, within about 2 s; a PRowlet
+  that died writes nothing, so that shows at the 30-second question. Measured on a Mac's real menu bar over 18 changes, every
+  state among them: 0.1 to 3.6 s, half of them under 1.7 s; at rest the app used about 0.1% of one core.
+  macOS does not slow the timers of an app without a Dock tile (App Nap), which this one is.
+- *Every file is closed.* Each question, and each click, opens a pipe to read the command's output. `letGo` closes it once
+  it has been read, and, for a command that had to be ended, when that read ends. Nothing else would: left open, a file
+  for each question reaches macOS's limit of open files within a day, and from then on no command can be started.
 - *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
-  built when the menu is about to open, from the model the last poll stored (at most 30 seconds old), because a rebuild
+  built when the menu is about to open, from the model the last question stored, because a rebuild
   drops VoiceOver's place in an open menu.
 - *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
   loop (a nested handler gets its own copy of the variables). A `prowlet` command that has not finished in 10 seconds
@@ -7933,15 +8066,21 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
 - *The pipe is drained.* The model's output is read to its end in the background while the command runs
   (`readToEndOfFileInBackgroundAndNotify`), so a large output cannot fill the pipe and block `prowlet`. The only bound is
   the 10 seconds above.
-- *VoiceOver.* The status item's button gets the spoken name as its label and the tile's description, and "Opens the
+- *VoiceOver.* The status item's button gets the spoken name as its label and the picture's description, and "Opens the
   PRowlet menu" as its help; each row has its spoken text as its label. VoiceOver does not speak a changed name, so when the
   model's `attention` moves into `needs` or `problem` the applet posts an announcement request with the spoken name
   (`NSAccessibilityPostNotificationWithUserInfo`, medium priority) once, on the poll that sees it; the first poll after
   launch records where things stand and says nothing, and a poll that changes nothing says nothing. The call itself
   resolves and runs on a Mac; whether VoiceOver speaks it from a status item button of an agent app is not verified here,
   so it sits in a `try` and a refusal is not an error.
-- *Which picture:* the name the model gives is checked against the 15 icon names before it joins a path (anything else
-  draws the problem tile), and the 36-pixel file is drawn at 18 points, uncoloured by macOS.
+- *Which picture:* the name the model gives is checked against the ten icon names before it joins a path (anything else
+  draws the problem owl). The applet makes one `NSImage` of 20 by 20 points holding both files of the state, the 20 and
+  the 40 pixel one, so each menu bar is drawn from the sharp one; it is not a template image, so macOS does not recolour
+  it.
+- *An applet built by an older version* asks without `--states` and gets the states it knows, with the older
+  pictures and every 30 seconds, until `prowlet menubar install` rebuilds it. One from 0.1.0-beta.19 or before also
+  leaves a file open for each question, so after about a day it shows a problem that is not there. `menubar status` and `doctor` say that it was built
+  by another PRowlet and name that command, because the source on disk is not the one this version would write.
 - Launching the applet again (Finder, Spotlight) runs `prowlet open`. `plistEdits` are the `plutil` edits that make it an
   agent app named PRowlet (`LSUIElement`), and the bundle is signed after the last edit, so the signature covers the
   edited file.
@@ -8004,7 +8143,7 @@ that file aside, not to run `install` (which would refuse it).
 | `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
 | `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
 | The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
-| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet", "Run prowlet doctor in Terminal" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
+| The applet cannot run or read `prowlet menubar model --json --states 2` (a moved Node, an unusable config.toml, an older `prowlet` installed over a newer applet) | a problem owl, "Can't reach PRowlet", "Run prowlet doctor in Terminal" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
 | A click's command fails (for example `prowlet open` while no service runs) | an alert with the command's sentence (see "A failed click" above) |
 | The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
 
@@ -8013,11 +8152,11 @@ that file aside, not to run `install` (which would refuse it).
 **Worked example.** One pull request waits (a fork) and a review of another was approved 12 minutes ago:
 
 ```text
- prowlet menubar model --json ─► {"version":1,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
+ prowlet menubar model --json --states 2 ─► {"version":2,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
    "rows":[ {"title":"Running · 7 of 10 reviews today","action":{"type":"open"}}, {"kind":"separator"},
             {"kind":"heading","title":"Needs you (1)"},
             {"title":"acme/api #412 · From a fork · 2 h","action":{"type":"link","url":"https://github.com/acme/api/pull/412"}},
-            {"kind":"heading","title":"Recent"}, {"title":"Approved · acme/auth #31 · 12 min", ...}, ... ]}
+            {"kind":"heading","title":"Recent"}, {"title":"Approved · acme/auth #31 · 12 min", ...}, ... ], "refreshAt":null}
 ```
 
 A click on the "acme/api #412" row runs `prowlet menubar link https://github.com/acme/api/pull/412`, which opens it as

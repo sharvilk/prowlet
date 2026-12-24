@@ -53,6 +53,12 @@ const TOOL_NAME_MAX = 40
 /** The longest path kept in a record. A longer one is recorded as too long and is never taken to cover a file. */
 export const PATH_MAX = 512
 
+/**
+ * The longest Glob pattern kept in a record. A pattern may name many files at once (`tests/{a,b,...}.ts` with twenty
+ * names passes 500 characters), and one too long to keep cannot be judged, so the tripwire has to take it for a way out.
+ */
+export const PATTERN_MAX = 8_192
+
 /** What a run is told when a call to a tool outside the sandbox's tools was not refused. */
 export const FORBIDDEN_UNREFUSED_DETAIL =
   'the stream shows a call to a tool the sandbox does not allow that was not refused'
@@ -64,9 +70,9 @@ export type ToolCall = {
   path: string | null
   /** The call named a path longer than PATH_MAX characters: it is not kept and covers nothing. Only set when true. */
   pathTooLong?: true
-  /** A Glob's `pattern`, kept up to PATH_MAX characters; only set on a Glob call that gave one. A longer one is recorded as `patternTooLong`. */
+  /** A Glob's `pattern`, kept up to PATTERN_MAX characters; only set on a Glob call that gave one. A longer one is recorded as `patternTooLong`. */
   pattern?: string
-  /** The Glob named a pattern longer than PATH_MAX characters: it is not kept. Only set when true. */
+  /** The Glob named a pattern longer than PATTERN_MAX characters: it is not kept. Only set when true. */
   patternTooLong?: true
   /** A Read's first line (1-based), when the call gave one. */
   offset: number | null
@@ -149,7 +155,7 @@ function callOf(block: Record<string, unknown>): ToolCall {
     }
     if (typeof path === 'string' && path.length > PATH_MAX) call.pathTooLong = true
     if (block.name === 'Glob' && typeof input.pattern === 'string') {
-      if (input.pattern.length <= PATH_MAX) call.pattern = input.pattern
+      if (input.pattern.length <= PATTERN_MAX) call.pattern = input.pattern
       else call.patternTooLong = true
     }
     if (block.name === 'Read') {

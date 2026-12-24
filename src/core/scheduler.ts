@@ -322,6 +322,19 @@ export function quietUntil(now: number, quiet: QuietHours | null, timeZone: stri
   })
 }
 
+/** When quiet hours next begin after `now`; null with none set. */
+export function nextQuietStart(
+  now: number,
+  quiet: QuietHours | null,
+  timeZone: string,
+): number | null {
+  if (quiet === null) return null
+  return nextLocalTime(now, timeZone, {
+    hour: Math.floor(quiet.startMinute / 60),
+    minute: quiet.startMinute % 60,
+  })
+}
+
 export function decide(input: DecideInput): NextAction {
   const { now, config } = input
   if (input.running) return { action: 'wait', until: null, reason: 'already-running' }

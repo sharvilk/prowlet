@@ -188,6 +188,12 @@ export type PanelOptions = {
    * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
    */
   headMoved?: () => Promise<string | null>
+  /**
+   * Called by a big review between its parts, before the pass across them and between its deep readings: it resolves
+   * when the ordinary reviews that were waiting have run. No pass of this review is running meanwhile, and none of its
+   * time limits or money is used. Absent means the review never gives way, and an ordinary review never calls it.
+   */
+  standAside?: () => Promise<void>
   lensTimeoutMs: number
   topupTimeoutMs: number
   crossTimeoutMs: number
@@ -1058,13 +1064,19 @@ async function runPasses(
     model?: string | null,
     effort?: Effort,
     noteUnfinished = true,
+    /** A failure that would end the review, but ends only this pass. */
+    endsItself?: FailureKind,
   ): Promise<
     | { stop: PanelReviewResult }
     | { ran: Extract<Awaited<ReturnType<typeof run>>, { ok: true }>; answer: A }
     | null
   > {
     const ran = await run(name, prompt, timeoutMs, ahead, model, effort)
-    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+    if (
+      !ran.ok &&
+      HARD_OPTIONAL_FAILURES.has(ran.failure.kind) &&
+      ran.failure.kind !== endsItself
+    ) {
       return { stop: { ok: false, stage: name, failure: ran.failure } }
     }
     const answer = ran.ok ? parse(ran.value.text) : null
@@ -1254,6 +1266,7 @@ async function runPasses(
       reads: (calls) => coverageCalls.push(...calls),
       coverage: () => coverageOf(coverageCalls),
       after: [...fu, 'cross', 'verifier', ...tb],
+      standAside: async () => options.standAside?.(),
       found,
       records: lensRecords,
     })
@@ -1474,8 +1487,10 @@ async function runPasses(
           ),
         undefined,
         undefined,
-        // A second try that does not finish is not the check failing: its first answers stand.
+        // A second try that does not finish is not the check failing: its first answers stand, a prompt too large for
+        // it included.
         mustOpen === undefined,
+        mustOpen === undefined ? undefined : 'prompt-too-large',
       )
     const followup = await followUpPass(asked)
     if (followup !== null && 'stop' in followup) return followup.stop
@@ -2045,14 +2060,16 @@ async function runPasses(
     return null
   }
 
-  // A head that moved is not approved whatever the second reading says, so it is not paid for.
-  let moved: string | null = null
-  try {
-    moved = (await options.headMoved?.()) ?? null
-  } catch {
-    // a head that cannot be read is a head that did not move
+  // A head that moved is not approved whatever the second reading says, so it is not paid for: asked before the first
+  // reading and again after each gap. A head that cannot be read is a head that did not move.
+  const headGone = async (): Promise<boolean> => {
+    try {
+      return ((await options.headMoved?.()) ?? null) !== null
+    } catch {
+      return false
+    }
   }
-  if (moved !== null) return unread()
+  if (await headGone()) return unread()
 
   const added: typeof work = []
   let costUsd = 0
@@ -2064,6 +2081,13 @@ async function runPasses(
       overBudget = true
       whole = false
       break
+    }
+    if (big !== null && options.standAside !== undefined) {
+      await options.standAside()
+      if (await headGone()) {
+        whole = false
+        break
+      }
     }
     // A big review keeps a share for the checks, so a last part that fails leaves them something.
     const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
