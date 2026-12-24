@@ -1,8 +1,8 @@
-# Product decisions
+# How PRowlet decides
 
-How PRowlet decides to behave, and why. Each entry says what was decided and the reason and, where there is one, what it was
-measured on and the setting that changes it, so anyone can judge the choice. The [README](README.md) says how each thing
-works in detail; this page says why it is that way.
+The product decisions behind PRowlet, and why they were made. Each entry says what was decided and the reason and, where
+there is one, what it was measured on and the setting that changes it, so anyone can judge the choice. The
+[README](README.md) says how each thing works in detail; this page says why it is that way.
 
 Think a decision is wrong, or have a case it handles badly? Open an issue and name the entry.
 
