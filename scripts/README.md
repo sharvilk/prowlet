@@ -73,16 +73,29 @@ nothing and `git push` works as usual.
 pnpm push
 ```
 
-`pnpm push`, on a clean branch that contains `origin/main`:
+`pnpm push` is for maintainers of the repository (it pushes branches to `origin` and runs CI there with the
+repository's secrets). It takes no argument but `--help`. On a clean branch that contains `origin/main`:
 
-1. When GitHub already has passing checks for the commit, pushes it at once.
-2. Else pushes it to `try/<branch>-<short sha>` and waits, up to 30 minutes, for the run `try-start.yml` starts,
-   printing a line when something changes. A run of the same commit that was there before is not taken for this one.
-3. Green: pushes exactly that commit (not one made while it waited) to the branch, never forcing, and prints the pull
+1. Refuses a branch that belongs to another remote: its `pushRemote` or `remote` is set and is not `origin`,
+   `remote.pushDefault` names another remote, or it follows a `refs/pull/...` ref. That is what `gh pr checkout` leaves
+   for a fork's pull request, whose code would otherwise run in this repository with the leak scan's secret. The
+   branch's settings are never rewritten.
+2. When GitHub already has passing checks for the commit, pushes it at once.
+3. Else pushes it to `try/<branch>-<short sha>` and waits for the run `try-start.yml` starts, at most 30 minutes in
+   all, printing a line when something changes. A finished run of the same commit that was there before is not taken
+   for this one; an unfinished one (an earlier `pnpm push` of the commit) is waited for instead of starting another.
+   - No run listed after 3 minutes: it stops and names `try-start.yml`.
+   - GitHub had no runner for any failed job: it deletes the trial branch and pushes it again a minute later, at most
+     5 times. `ci-rerun.yml` cannot do this: GitHub tells no workflow about a run the robot started.
+4. Green: pushes exactly that commit (not one made while it waited) to the branch, never forcing, and prints the pull
    request's link. Red: prints each failed job, its failed step, the names of the failed tests from the log and the
-   run's link, and leaves the branch alone.
-4. Deletes the trial branch, also after Ctrl-C, SIGTERM or a closed terminal. A run that is still going goes on; once
-   it passed, `pnpm push` pushes the commit at once.
+   run's link, and leaves the branch alone. Either way, a commit that is on the branch in the end (someone else pushed
+   it) is success.
+5. Deletes the trial branch, also after Ctrl-C, SIGTERM or a closed terminal, and looks again a few seconds later,
+   because a push that was stopped can still arrive. A run that is still going goes on; once it passed, `pnpm push`
+   pushes the commit at once. Stopped during the last push, it says whether the branch has the commit.
+
+No push it makes sends a tag along, whatever `push.followTags` says.
 
 A commit has passed when, for each of `build & test (node 22)`, `build & test (node 24)` and
 `leak scan (tracked files)`, the latest finished run by GitHub Actions on exactly that commit, cancelled and skipped
@@ -98,6 +111,13 @@ Messages of `pnpm push` (each starts with `push:`, exit 1 unless said):
 | --- | --- |
 | `there are changes that are not committed ...` | commit them or move them away; untracked files count |
 | `HEAD is detached ...`, `this is main ...`, `<b> is a trial branch ...` | switch to the pull request's branch |
+| `<b> belongs to <remote or refs/pull/...>, not to origin ...` | review it as a pull request; code you have read and want as your own goes on a new branch (`git switch --no-track -c ...`) |
+| `usage: pnpm push [--help] ...` | it got an argument; exit 2, or 0 for `--help` alone |
+| `GitHub never started a job; trying again (<n> of 5) ...` | nothing to do; it goes on |
+| `no CI run started within 3 minutes ...` | see `gh run list --workflow try-start.yml` |
+| `<sha> is already being tried on <t> ...` | nothing to do; it waits for that run |
+| `origin/<b> has <sha>.` (and `: the push got there.`), `origin/<b> does not have <sha>; run pnpm push again.`, `whether origin/<b> has <sha> could not be read ...` | what is on the branch after a refused or stopped push |
+| `the pull request could not be looked up (gh pr view).` | the push is done |
 | `<b> does not contain origin/main. Bring main in first ...` | merge `origin/main` |
 | `origin/<b> has commits this branch does not have ... never forces` | pull them in |
 | `origin has no main branch.`, `origin is not a github.com repository` | the clone's `origin` is not the one this is for |
@@ -106,11 +126,12 @@ Messages of `pnpm push` (each starts with `push:`, exit 1 unless said):
 | `CI passed without running <check> ...` | a required job is missing from the run |
 | `CI has not finished after 30 minutes ...` | the run's link follows, or `no run was started` with where to look |
 | `git push to <b> was refused; nothing was forced ...` | the branch moved on origin while CI ran, or git refused for the reason shown |
-| `stopped by SIGINT.` | exit 130 (SIGHUP 129, SIGTERM 143); the trial branch is deleted |
+| `stopped by SIGINT.` | exit 130 (SIGHUP 129, SIGTERM 143); the trial branch is deleted, or during the last push the branch is looked at |
 | `trial branch <t> may still be on origin (...)` | delete it with the command shown |
 
 The pre-push hook, where `prowlet.tryFirst` is true, judges every branch of `origin` in the push (named or by URL)
-except `try/**`; tags, deletions and other remotes are let through. It says these on stderr and refuses the whole push:
+except `try/**`; tags, deletions and other remotes are let through. `origin` is known by host and path, so the ssh
+and https spellings of one repository are the same. It says these on stderr and refuses the whole push:
 
 | Message | Meaning |
 | --- | --- |
@@ -119,9 +140,17 @@ except `try/**`; tags, deletions and other remotes are let through. It says thes
 | `pre-push: refusing to push: ...` | git's input or `origin` could not be read |
 | `pre-push: git config prowlet.tryFirst cannot be read ...` | set it to `true` or `false`, or unset it |
 
-Known limits: a pull request's own run tests its merge with `main`, so `main` moving in between can still make it
-fail (that is why `pnpm push` wants `main` in the branch first); the macOS check runs on `main` only, so a trial says
-nothing about macOS; `git push --no-verify` and a push from a clone without the setting are not stopped.
+Known limits:
+
+- A pull request's own run tests its merge with `main`, so `main` moving in between can still make it fail (that is why
+  `pnpm push` wants `main` in the branch first).
+- A trial runs `ci.yml` alone. The macOS check runs on `main` only, and CodeQL and the pull request text check
+  (`pr-text.yml`) first run on the pull request.
+- The hook is a file of the checked-out branch (`core.hooksPath` is `.githooks`), so a branch older than the hook has
+  none and `git push` there is not stopped. `git push --no-verify` and a push from a clone without the setting are not
+  stopped either.
+- A fork's code fetched by hand into a branch with no remote set (`git fetch origin pull/<n>/head:<name>`) looks like
+  your own to `pnpm push`.
 
 ### The test runner
 

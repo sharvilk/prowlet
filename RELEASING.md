@@ -56,10 +56,10 @@ section instead.
    `0.1.0-beta.4`, and so on) and give `CHANGELOG.md` a heading `## [<version>] - <the day you tag>`, with the changes in
    user terms, moving anything from `## [Unreleased]` and leaving an empty `## [Unreleased]` above it. The release
    notes are that section: a tag with no section, or an empty one, publishes nothing.
-2. Push the branch with `pnpm push` (see `scripts/README.md`), open the pull request, and squash-merge it once CI is green and it is approved.
-3. Once CI on `main` is green for the merge commit, macOS included, tag that commit by its SHA, so a pull request that lands after it
-   cannot take the tag, and push the tag (the
-   pre-push hook lets tags through):
+2. Push the branch with `pnpm push` (see `scripts/README.md`), open the pull request, and squash-merge it once CI is
+   green and it is approved.
+3. Once CI on `main` is green for the merge commit, macOS included, tag that commit by its SHA, so a pull request that
+   lands after it cannot take the tag, and push the tag (the pre-push hook lets tags through):
 
    ```bash
    git fetch origin
