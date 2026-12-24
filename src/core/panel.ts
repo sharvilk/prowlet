@@ -50,6 +50,7 @@ import { scanPreTrust } from './pretrust.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import type { LookupFacts } from './lookupFacts.js'
+import type { PullEnd } from './headWatch.js'
 import { lookupBlock, passHistory, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
@@ -195,6 +196,13 @@ export type PanelOptions = {
    * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
    */
   headMoved?: () => Promise<string | null>
+  /**
+   * Asked before each pass after the first, whatever the review has spent: whether the pull request was closed without
+   * merging, merged, or neither. `closed` ends the review there with `pull-request-closed`. `merged` lets it go on, with
+   * no head check and without what only an approval needs: the second reading, the pass over documents and tests, and a
+   * top-up set to `for_approval`. Absent, or a question that fails, counts as neither.
+   */
+  pullEnded?: () => Promise<PullEnd | null>
   /**
    * Called by a big review between its parts, before the pass across them and between its deep readings: it resolves
    * when the ordinary reviews that were waiting have run. No pass of this review is running meanwhile, and none of its
@@ -377,6 +385,7 @@ const LENSES: readonly LensName[] = [...ALWAYS_ON_LENSES, RISK_LENS]
 const HARD_OPTIONAL_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
   'head-moved',
+  'pull-request-closed',
   'outside-read',
   'forbidden-tool',
   'prompt-too-large',
@@ -642,6 +651,7 @@ function repeats(finding: Finding, earlier: readonly PanelFinding[]): boolean {
  */
 const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
+  'pull-request-closed',
   'outside-read',
   'forbidden-tool',
   'usage-limit',
@@ -922,6 +932,19 @@ async function runPasses(
     }
   }
 
+  /** How the pull request ended, as far as it can be told; a question that fails is a pull request still open. */
+  const endedNow = async (): Promise<PullEnd | null> => {
+    try {
+      return (await options.pullEnded?.()) ?? null
+    } catch {
+      return null
+    }
+  }
+  const mergedNow = async (): Promise<boolean> => (await endedNow()) === 'merged'
+  /** A top-up that runs only for an approval opens nothing on a merged pull request. */
+  const topUpMoot = async (): Promise<boolean> =>
+    (options.topup ?? 'for_approval') === 'for_approval' && (await mergedNow())
+
   async function run(
     pass: PassName,
     prompt: string,
@@ -942,33 +965,39 @@ async function runPasses(
       }
   > {
     const total = options.totalBudgetUsd
-    // Between passes, a review that has spent less than half of its budget stops when its head moved on. Nothing has
-    // been started for this pass, so there is nothing to end and nothing more to pay.
-    if (
-      options.headMoved !== undefined &&
-      passUsage.length > 0 &&
-      request.signal?.aborted !== true &&
-      !halfSpent({
-        totalUsd: total,
-        spentUsd,
-        ran: passUsage.map((used) => used.pass),
-        ahead,
-      })
-    ) {
-      let moved: string | null = null
-      try {
-        moved = await options.headMoved()
-      } catch {
-        // a head that cannot be read is a head that did not move
+    // Between passes a review stops when its pull request was closed, whatever it has spent, and, while it has spent
+    // less than half of its budget, when the head of one still open moved on. Nothing has been started for this pass, so
+    // there is nothing to end and nothing more to pay.
+    if (passUsage.length > 0 && request.signal?.aborted !== true) {
+      const ended = await endedNow()
+      let stop: { kind: 'pull-request-closed' | 'head-moved'; detail: string } | null =
+        ended === 'closed'
+          ? { kind: 'pull-request-closed', detail: 'the pull request was closed during the review' }
+          : null
+      if (
+        ended === null &&
+        options.headMoved !== undefined &&
+        !halfSpent({
+          totalUsd: total,
+          spentUsd,
+          ran: passUsage.map((used) => used.pass),
+          ahead,
+        })
+      ) {
+        let moved: string | null = null
+        try {
+          moved = await options.headMoved()
+        } catch {
+          // a head that cannot be read is a head that did not move
+        }
+        if (moved !== null) {
+          stop = { kind: 'head-moved', detail: 'the pull request moved on during the review' }
+        }
       }
-      if (moved !== null) {
+      if (stop !== null) {
         return {
           ok: false,
-          failure: {
-            kind: 'head-moved',
-            detail: 'the pull request moved on during the review',
-            ...(spentUsd > 0 ? { spentUsd } : {}),
-          },
+          failure: { ...stop, ...(spentUsd > 0 ? { spentUsd } : {}) },
           chargedUsd: 0,
           forbiddenRefused: 0,
           record: { pass, costUsd: 0, readCalls: 0, forbiddenRefused: 0, outsideRefused: 0 },
@@ -1373,6 +1402,7 @@ async function runPasses(
       },
       trace: options.trace !== false,
       topUp: options.topup !== 'never' && options.approvalPossible !== false,
+      topUpMoot,
       keep: keepNotesPrivate,
       addSignals: (added) => {
         signals = addSignals(signals, added)
@@ -1448,7 +1478,7 @@ async function runPasses(
     !afterLenses.required.some((file) => file.unreadable !== undefined)
   const cannotHelp =
     mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
-  if (targets.length > 0 && !cannotHelp && big === null) {
+  if (targets.length > 0 && !cannotHelp && big === null && !(await topUpMoot())) {
     // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
     // the files stay reported as unread, and the lenses' findings stand.
     const topUp = await optionalPass(
@@ -2070,7 +2100,7 @@ async function runPasses(
           changedFilesOf(request.diff),
           await documentTexts(coverageOf(coverageCalls)),
         )
-  if (reading !== null) {
+  if (reading !== null && !(await mergedNow())) {
     const ran = await run(
       'reading',
       readPrompt(reading),
@@ -2132,6 +2162,8 @@ async function runPasses(
   }
   const done = (panel: PanelResult): PanelReviewResult => ({ ok: true, diff: request.diff, panel })
   if (options.wouldApprove === undefined || deepReads.length === 0) return done(assembled())
+  // nothing approves a merged pull request
+  if (await mergedNow()) return done({ ...assembled(), deepTrace: 'not_run' })
 
   let approvable = true
   try {
@@ -2202,7 +2234,7 @@ async function runPasses(
     }
     if (big !== null && options.standAside !== undefined) {
       await options.standAside()
-      if (await headGone()) {
+      if ((await headGone()) || (await mergedNow())) {
         whole = false
         break
       }

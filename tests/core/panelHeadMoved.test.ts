@@ -209,3 +209,98 @@ describe('a review stops between passes when its head moved', () => {
     assert.ok(result.ok || result.failure.kind !== 'head-moved')
   })
 })
+
+/** A watch that answers how the pull request ended with the given function of the question's number. */
+function ending(answer: (n: number) => 'closed' | 'merged' | null) {
+  const calls = { n: 0 }
+  return { calls, pullEnded: async () => answer(++calls.n) }
+}
+
+describe('a review whose pull request was closed or merged', () => {
+  it('stops before the next pass when it was closed, and keeps what was spent', async () => {
+    const watch = ending(() => 'closed')
+    const { result, passes } = await run(['src/a.ts'], { pullEnded: watch.pullEnded })
+    assert.equal(passes(), 1)
+    assert.ok(!result.ok && result.failure.kind === 'pull-request-closed')
+    assert.equal(result.failure.spentUsd, 0.1)
+  })
+
+  it('stops for a close however much of the budget was spent, where a moved head would not', async () => {
+    const watch = ending((n) => (n === 2 ? 'closed' : null))
+    const head = asked(() => null)
+    const { result, passes } = await run(['src/a.ts'], {
+      pullEnded: watch.pullEnded,
+      headMoved: head.headMoved,
+      totalBudgetUsd: 0.2,
+    })
+    assert.ok(!result.ok && result.failure.kind === 'pull-request-closed')
+    assert.equal(passes(), 2)
+    assert.equal(head.calls.n, 0, 'past half of the budget the head is not asked about')
+  })
+
+  it('stops an optional pass too', async () => {
+    const watch = ending((n) => (n >= 3 ? 'closed' : null))
+    const { result } = await run(['docs/guide.md'], {
+      pullEnded: watch.pullEnded,
+      totalBudgetUsd: 100,
+      readDocsAndTests: true,
+      approvalPossible: true,
+    })
+    assert.ok(!result.ok && result.failure.kind === 'pull-request-closed')
+  })
+
+  it('goes on when it was merged, without the head check and without the read pass', async () => {
+    const head = asked(() => NEW)
+    const docs = { totalBudgetUsd: 100, readDocsAndTests: true, approvalPossible: true }
+    const open = await run(['docs/guide.md'], docs)
+    const merged = await run(['docs/guide.md'], {
+      ...docs,
+      pullEnded: ending(() => 'merged').pullEnded,
+      headMoved: head.headMoved,
+    })
+    assert.ok(open.result.ok && merged.result.ok)
+    assert.equal(merged.passes(), open.passes() - 1, 'the read pass was not started')
+    assert.equal(head.calls.n, 0)
+  })
+
+  it('drops a top-up that only an approval needs, and keeps one set to always run', async () => {
+    const two = ['src/a.ts', 'src/b.ts']
+    const merged = ending(() => 'merged').pullEnded
+    const lenses = (await run(two, { topup: 'never' })).passes()
+    for (const [topup, extra] of [
+      ['for_approval', 0],
+      ['always', 1],
+    ] as const) {
+      const options = { topup, approvalPossible: true }
+      assert.equal((await run(two, options)).passes(), lenses + 1, `${topup}, open`)
+      const after = await run(two, { ...options, pullEnded: merged })
+      assert.equal(after.passes(), lenses + extra, `${topup}, merged`)
+    }
+  })
+
+  it('pays for no second reading of a merged one', async () => {
+    let would = 0
+    const { result, passes } = await run(['src/a.ts'], {
+      trace: true,
+      traceEffort: 'low',
+      approvalTraceEffort: 'xhigh',
+      wouldApprove: async () => {
+        would++
+        return true
+      },
+      pullEnded: ending(() => 'merged').pullEnded,
+    })
+    assert.ok(result.ok)
+    assert.equal(would, 0)
+    assert.equal(result.panel.deepTrace, 'not_run')
+    assert.equal(passes(), 4, 'the trace and the three lenses')
+  })
+
+  it('counts a watch that fails as open', async () => {
+    const { result, passes } = await run(['src/a.ts'], {
+      pullEnded: () => Promise.reject(new Error('GitHub is down')),
+    })
+    assert.ok(result.ok)
+    assert.equal(passes(), 3)
+  })
+})

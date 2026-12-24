@@ -166,3 +166,72 @@ describe('headWatch', () => {
     assert.equal(timerSignal?.aborted, true)
   })
 })
+
+describe('headWatch: a pull request that ended', () => {
+  const merged = { state: 'closed', merged: true, head: { sha: NEW } }
+  const closed = { state: 'closed', merged: false, head: { sha: NEW } }
+
+  it('says closed without merging, merged or neither, from the same read', async () => {
+    const cases: [object, 'closed' | 'merged' | null][] = [
+      [closed, 'closed'],
+      [merged, 'merged'],
+      [{ state: 'open', merged: false, head: { sha: OLD } }, null],
+      [{ state: 'closed', head: { sha: OLD } }, null],
+      [{ head: { sha: OLD } }, null],
+    ]
+    for (const [body, expected] of cases) {
+      const gh = new FakeGithub().on(`${PATH}$`, json(200, body))
+      assert.equal(await watchOf(gh).ended(), expected, JSON.stringify(body))
+    }
+  })
+
+  it('never says a head moved on a pull request that ended, so a merged review goes on', async () => {
+    for (const body of [merged, closed]) {
+      const gh = new FakeGithub().on(`${PATH}$`, json(200, body))
+      assert.equal(await watchOf(gh)(), null)
+    }
+  })
+
+  it('counts a read that fails as open and unchanged', async () => {
+    for (const answer of [json(500, closed), json(404, merged), json(200, null)]) {
+      const gh = new FakeGithub().on(`${PATH}$`, answer)
+      assert.equal(await watchOf(gh).ended(), null)
+    }
+    const thrown: GithubHttp = { get: () => Promise.reject(new Error('network down')) }
+    assert.equal(await watchOf(thrown).ended(), null)
+  })
+
+  it('keeps what it last saw across a 304, so a second question hears the same', async () => {
+    for (const body of [closed, { state: 'open', merged: false, head: { sha: NEW } }]) {
+      const gh = new FakeGithub().on(`${PATH}$`, (_path, options) =>
+        options.etag === 'W/"x"' ? json(304, null) : json(200, body, { etag: 'W/"x"' }),
+      )
+      const ask = watchOf(gh)
+      const first = [await ask.ended(), await ask()]
+      assert.deepEqual([await ask.ended(), await ask()], first)
+    }
+  })
+
+  it('asks no more once it saw the merge, which cannot be undone', async () => {
+    const gh = new FakeGithub().on(`${PATH}$`, json(200, merged))
+    const ask = watchOf(gh)
+    assert.equal(await ask.ended(), 'merged')
+    assert.equal(await ask.ended(), 'merged')
+    assert.equal(await ask(), null)
+    assert.equal(gh.calls.length, 1)
+  })
+
+  it('ends its timer and its request after a question about the end too', async () => {
+    const signals: AbortSignal[] = []
+    const gh = new FakeGithub().on(`${PATH}$`, json(200, closed))
+    const sleeper: Sleeper['sleep'] = (ms, signal) => {
+      signals.push(signal)
+      return endsOnAbort(ms, signal)
+    }
+    await watchOf(gh, undefined, sleeper).ended()
+    assert.deepEqual(
+      signals.map((s) => s.aborted),
+      [true],
+    )
+  })
+})

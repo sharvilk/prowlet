@@ -1,12 +1,15 @@
-// The question a running review asks between its passes: has the pull request's head moved on? One conditional GET of
-// the pull request per question, which GitHub answers with a free 304 while nothing about the pull request changed.
-// A read that fails for any reason, takes longer than its own short timeout, or answers something that is not a commit
-// id counts as "not moved": a review is never stopped on a guess, and a slow GitHub costs seconds between passes, not
-// the port's 30-second read timeout for each of up to ten checks. The request goes through the read port, so it keeps
-// the request reserve.
+// The question a running review asks between its passes: has the pull request's head moved on, or has it ended? One
+// conditional GET of the pull request per question, which GitHub answers with a free 304 while nothing about the pull
+// request changed, and then the last answer still holds. A read that fails for any reason or takes longer than its own
+// short timeout counts as "open and unchanged": a review is never stopped on a guess, and a slow GitHub costs seconds
+// between passes, not the port's 30-second read timeout for each check. The request goes through the read port, so it
+// keeps the request reserve.
 //
-//   before pass 2 ─► GET pulls/N ─► 200, head is another commit ─► the new commit id (the panel stops the review)
-//                                ─► 200, same head / 304 / any failure / too slow ─► null (the review goes on)
+//   before pass 2 ─► GET pulls/N ─► 200, closed and not merged ─► 'closed' (the panel stops the review)
+//                                ─► 200, merged ─► 'merged' (it goes on; nothing is asked again)
+//                                ─► 200, open, head is another commit ─► the new commit id (the panel stops it)
+//                                ─► 200, open, same head / any failure / too slow ─► null (the review goes on)
+//                                ─► 304 ─► what the last 200 said
 
 import { forwardAbort } from './forwardAbort.js'
 import type { Sleeper } from './ports.js'
@@ -18,9 +21,32 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 /** How long one check may take. */
 export const HEAD_CHECK_TIMEOUT_MS = 5_000
 
+/** How a pull request ended while it was being reviewed. */
+export type PullEnd = 'closed' | 'merged'
+
+type Seen = { moved: string | null; ended: PullEnd | null }
+
+const UNCHANGED: Seen = { moved: null, ended: null }
+
+/** The question about the head (the call itself) and about the pull request's end, over one remembered answer. */
+export type HeadWatch = (() => Promise<string | null>) & { ended: () => Promise<PullEnd | null> }
+
+/** What one answer of `GET pulls/N` says, for a review of `reviewed`. */
+function seenIn(body: unknown, reviewed: string): Seen {
+  const pull = body as
+    { state?: unknown; merged?: unknown; head?: { sha?: unknown } } | null | undefined
+  if (pull?.merged === true) return { moved: null, ended: 'merged' }
+  if (pull?.state === 'closed' && pull.merged === false) return { moved: null, ended: 'closed' }
+  const head = pull?.head?.sha
+  if (typeof head !== 'string') return UNCHANGED
+  const sha = head.toLowerCase()
+  return { moved: COMMIT.test(sha) && sha !== reviewed ? sha : null, ended: null }
+}
+
 /**
- * Returns the function a panel calls before each pass after the first: the new head's commit id when the head moved,
- * null otherwise. It remembers GitHub's ETag between calls, so a pull request nobody touched costs no quota.
+ * Returns the function a panel calls before each pass after the first: the new head's commit id when the head of an open
+ * pull request moved, null otherwise; its `ended` says whether the pull request was closed or merged. It remembers
+ * GitHub's ETag and what that answer said, so a pull request nobody touched costs no quota.
  */
 export function headWatch(input: {
   http: GithubHttp
@@ -34,12 +60,15 @@ export function headWatch(input: {
   signal?: AbortSignal
   /** How long one check may take; absent means `HEAD_CHECK_TIMEOUT_MS`. */
   timeoutMs?: number
-}): () => Promise<string | null> {
+}): HeadWatch {
   const path = `/repos/${input.owner}/${input.name}/pulls/${input.number}`
   const reviewed = input.head.toLowerCase()
   const timeoutMs = input.timeoutMs ?? HEAD_CHECK_TIMEOUT_MS
   let etag: string | undefined
-  return async () => {
+  let last = UNCHANGED
+  const look = async (): Promise<Seen> => {
+    // a merge cannot be undone, so there is nothing left to ask
+    if (last.ended === 'merged') return last
     // One controller per question: the stop signal and the timeout end it, and it is given back when the question ends.
     const request = new AbortController()
     const release = input.signal === undefined ? undefined : forwardAbort(input.signal, request)
@@ -52,19 +81,21 @@ export function headWatch(input: {
       // A read that loses the race and fails later must not become an unhandled rejection.
       read.catch(() => undefined)
       const res = await Promise.race([read, over])
-      if (res === null || res.status !== 200) return null
+      if (res?.status === 304) return last
+      if (res === null || res.status !== 200) return UNCHANGED
       const tag = res.headers['etag']
       if (typeof tag === 'string' && tag !== '') etag = tag
-      const head = (res.body as { head?: { sha?: unknown } } | null | undefined)?.head?.sha
-      if (typeof head !== 'string') return null
-      const sha = head.toLowerCase()
-      return COMMIT.test(sha) && sha !== reviewed ? sha : null
+      last = seenIn(res.body, reviewed)
+      return last
     } catch {
-      return null
+      return UNCHANGED
     } finally {
       // Ends the timer when the read won, and the read when the timer did.
       request.abort()
       release?.()
     }
   }
+  return Object.assign(async () => (await look()).moved, {
+    ended: async () => (await look()).ended,
+  })
 }
