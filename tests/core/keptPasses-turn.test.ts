@@ -82,4 +82,40 @@ describe('a turn and the passes a review keeps', () => {
     }
     assert.ok(await reviewed(limited))
   })
+
+  it('says in the history and the record how many passes were taken', async () => {
+    const big = (): PanelReviewResult => {
+      const result = panelReview({})
+      assert.ok(result.ok)
+      return {
+        ...result,
+        panel: {
+          ...result.panel,
+          big: {
+            shape: 'parts',
+            byFolder: false,
+            lines: [],
+            hold: null,
+            partial: null,
+            nothingLooked: false,
+            inPart: [],
+            unread: [],
+            outOfMoney: false,
+            groups: 2,
+            notReached: [],
+            skimmed: [],
+            reused: 9,
+          },
+        },
+      }
+    }
+    await reviewed(big)
+    const store = w.opened.at(-1)!
+    const lines = store.listPullEvents('acme/api', 2, 100).map((event) => event.detail)
+    assert.ok(
+      lines.some((line) => line.includes('; 9 passes were taken from an earlier review of it')),
+      lines.join('\n'),
+    )
+    assert.equal(store.getLatestReviewRecord('acme/api', 2)?.coverage.big?.reused, 9)
+  })
 })
