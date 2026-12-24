@@ -1,0 +1,91 @@
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:48:00.0501238Z   ✖ has a phrase of its own, short enough to show whole (67.763343ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:48:00.0501775Z   ✔ is whole in its row and spoken text, whatever the repository, the draft and the wait (180.011484ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:48:00.0502195Z   ✔ says a notice about PRowlet itself in a phrase, with no cut title (0.533419ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:48:00.0502479Z ✖ every reason an item can wait (740.503394ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:48:00.0502698Z ▶ each state, from stored facts
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9110168Z ▶ the zone times are shown in
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9110440Z   ✔ moves every time to the configured zone, whatever zone the computer is in (19.498674ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9110610Z   ✔ names the zone once, in the status bar (0.729582ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9110836Z   ✔ keeps the zone it has when told one the browser does not know (0.206549ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9110992Z ✔ the zone times are shown in (21.596754ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111085Z ℹ tests 11712
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111169Z ℹ suites 1843
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111261Z ℹ pass 11708
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111347Z ℹ fail 2
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111432Z ℹ cancelled 0
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111524Z ℹ skipped 1
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111609Z ℹ todo 1
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111719Z ℹ duration_ms 142547.386385
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111731Z 
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111831Z ✖ failing tests:
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9111838Z 
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9112040Z test at .test-dist/tests/core/crash-recovery.test.js:203:5
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9112840Z ⚠ after a Comment was posted, before it was recorded: the Comment is found and recorded as posted (42.442074ms) # documented gap: no record is written before a Comment, so nothing marks the job
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113024Z   AssertionError [ERR_ASSERTION]: the posted Comment is recorded
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113116Z   + actual - expected
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113193Z   
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113263Z   + []
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113335Z   - [
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113411Z   -   [
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113488Z   -     'posted',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113568Z   -     9000
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113642Z   -   ]
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113713Z   - ]
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9113778Z   
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114143Z       at TestContext.<anonymous> (file:///home/runner/work/prowlet/prowlet/.test-dist/tests/core/crash-recovery.test.js:210:16)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114304Z       at async Test.run (node:internal/test_runner/test:1439:7)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114527Z       at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114621Z     generatedMessage: false,
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114706Z     code: 'ERR_ASSERTION',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114784Z     actual: [],
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9114891Z     expected: [ [ 'posted', 9000 ] ],
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115000Z     operator: 'deepStrictEqual',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115078Z     diff: 'simple'
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115145Z   }
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115151Z 
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115338Z test at .test-dist/tests/core/menubar-reasons.test.js:114:5
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115583Z ✖ has a phrase of its own, short enough to show whole (67.763343ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9115840Z   AssertionError [ERR_ASSERTION]: no menu phrase for: PRowlet approves nothing above a nit here.
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9116175Z       at TestContext.<anonymous> (file:///home/runner/work/prowlet/prowlet/.test-dist/tests/core/menubar-reasons.test.js:117:20)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9116348Z       at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9116491Z       at Test.run (node:internal/test_runner/test:1432:25)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9116788Z       at Suite.processPendingSubtests (node:internal/test_runner/test:1004:18)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117043Z       at Test.postRun (node:internal/test_runner/test:1572:19)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117181Z       at Test.run (node:internal/test_runner/test:1497:12)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117286Z       at async Promise.all (index 0)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117434Z       at async Suite.run (node:internal/test_runner/test:1935:7)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117659Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117749Z     generatedMessage: false,
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117833Z     code: 'ERR_ASSERTION',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117909Z     actual: false,
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9117990Z     expected: true,
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118071Z     operator: '==',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118144Z     diff: 'simple'
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118217Z   }
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118227Z 
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118396Z test at .test-dist/tests/core/ownerNotes.test.js:109:5
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118690Z ✖ leaves every prompt byte for byte as it was when there are no notes (1.880055ms)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118809Z   AssertionError [ERR_ASSERTION]: followup
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118894Z   + actual - expected
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9118967Z   
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9119147Z   + '189909181e7b8e2b14b9f2e4876e770ae6bdbe759978fa7b8b30d750ab9ea763'
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9119336Z   - 'adb533d8cdb9e310ed5424345d9edaf10b1469f13de2545be615a57e2dab8982'
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9119410Z   
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9119756Z       at TestContext.<anonymous> (file:///home/runner/work/prowlet/prowlet/.test-dist/tests/core/ownerNotes.test.js:113:24)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9119942Z       at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9120084Z       at Test.run (node:internal/test_runner/test:1432:25)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9120283Z       at Suite.processPendingSubtests (node:internal/test_runner/test:1004:18)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9120531Z       at Test.postRun (node:internal/test_runner/test:1572:19)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9120669Z       at Test.run (node:internal/test_runner/test:1497:12)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9120777Z       at async Promise.all (index 0)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9120930Z       at async Suite.run (node:internal/test_runner/test:1935:7)
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121143Z       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121233Z     generatedMessage: false,
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121318Z     code: 'ERR_ASSERTION',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121524Z     actual: '189909181e7b8e2b14b9f2e4876e770ae6bdbe759978fa7b8b30d750ab9ea763',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121741Z     expected: 'adb533d8cdb9e310ed5424345d9edaf10b1469f13de2545be615a57e2dab8982',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121830Z     operator: 'strictEqual',
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121909Z     diff: 'simple'
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9121976Z   }
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9122206Z  ELIFECYCLE  Test failed. See above for more details.
+build & test (node 24)	UNKNOWN STEP	2026-12-24T20:49:37.9131227Z ##[error]Process completed with exit code 1.

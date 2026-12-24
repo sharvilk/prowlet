@@ -2,7 +2,13 @@
 # request. macOS, which the full product needs, has a workflow of its own (macos.yml): when this one passes on main,
 # macos-start.yml starts it. GitHub's free macOS pool is often out of capacity, and a job it cannot place fails its run
 # after 15 minutes; kept apart, that neither holds up a pull request nor fails a run in a person's name.
-# ci-rerun.yml re-runs a run of this workflow whose only failures are jobs GitHub never started.
+# ci-rerun.yml re-runs a run of this workflow whose only failures are jobs GitHub never started, but not a trial's: see
+# below.
+#
+# It can also be started on a branch by hand (workflow_dispatch), with the same jobs. try-start.yml does so for every
+# try/** branch `pnpm push` makes: a commit is tried there first, in a run that is the robot's, and only a commit that
+# passed goes to a pull request's branch. GitHub tells no other workflow when a run the robot started ends, so it is
+# `pnpm push` that starts a trial again when GitHub had no runner for it.
 #
 # GitHub-hosted runners everywhere, with no switch to run on a machine of our own: a pull request from a fork
 # would run its code there.
@@ -13,6 +19,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,9 +27,9 @@ permissions:
 # A pull request keeps one run: a new push cancels its older run. Every commit on main gets a run of its own (there the
 # group is the commit), because GitHub keeps only one waiting run per group: with one group for main, a merge dropped
 # the run of the merge before it while that run still waited to start, and a release's tagged commit could be left
-# without its checks.
+# without its checks. The event is in the group, so a run started by hand never shares one with a push or a pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -58,8 +65,9 @@ jobs:
       - run: pnpm build
 
   # Every tracked file against the private needles (a repository secret), with the package gate's own matcher. Its own
-  # job and no install: it runs one script. A pull request from this repository and every push to main must have the
-  # needles; a fork's pull request and dependabot's get no secret, and the scan then passes with a notice.
+  # job and no install: it runs one script. A pull request from this repository, every push to main and every run
+  # started by hand or by try-start.yml must have the needles; a fork's pull request and dependabot's get no secret,
+  # and the scan then passes with a notice.
   leak-scan:
     name: leak scan (tracked files)
     runs-on: ubuntu-latest
@@ -75,5 +83,5 @@ jobs:
       - name: Scan the tracked files
         env:
           LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
-          REQUIRE_NEEDLES: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+          REQUIRE_NEEDLES: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
         run: node scripts/leak-scan.mjs

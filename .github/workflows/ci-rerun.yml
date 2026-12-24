@@ -5,6 +5,7 @@
 # superseded only when GitHub lists a CI run for the same branch created after it; the list can leave the run itself
 # out, so the first run listed is not proof of a newer one. At most 3 re-runs: it acts only on attempts 1 to 3.
 # When someone re-ran the run first, GitHub refuses the second re-run; that is the wanted outcome and not a failure.
+# It never acts on a run the robot started, a trial of `pnpm push` included: GitHub sends no event for those.
 #
 # Only `gh` and the run's own token (`actions: write`, to re-run); no checkout and no third-party action. Every value
 # from the event goes in through `env`, never into the script: this workflow also fires for a pull request from a fork.

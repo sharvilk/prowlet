@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+# Runs before each push, and does nothing unless this clone says `git config prowlet.tryFirst true`
+# (./scripts/setup.sh --maintainer sets it), so a contributor's clone pushes as usual. With it, a branch of origin
+# other than try/** takes only a commit whose CI has passed on GitHub; `pnpm push` gets it there. Deletions and tags
+# are let through. A setting that is not true or false refuses the push. The rule is in scripts/pre-push.mjs.
+set -eu
+status=0
+on="$(git config --type=bool --get prowlet.tryFirst)" || status=$?
+if [ "$status" -eq 1 ]; then
+  exit 0
+fi
+if [ "$status" -ne 0 ]; then
+  echo "pre-push: git config prowlet.tryFirst cannot be read; set it to true or false, or unset it" >&2
+  exit 1
+fi
+if [ "$on" != true ]; then
+  exit 0
+fi
+exec node "$(dirname "$0")/../scripts/pre-push.mjs" "$@"

@@ -24,9 +24,21 @@ Everything run by hand or by CI that is not the product itself.
                          scripts/install-check.mjs   (by hand: pack, install offline, run the command)
 ```
 
+```text
+ pnpm push ──► scripts/push.mjs ──► try/<branch>-<sha> on origin ──► try-start.yml ──► ci.yml (run by the robot)
+                    │                                                                      │
+                    │ green: git push of that commit to <branch> ◄─────────────────────────┤
+                    │ red: the failed jobs and tests, <branch> unchanged ◄─────────────────┘
+                    ▼ either way: the try/ branch is deleted
+ git push ──► .githooks/pre-push ──► scripts/pre-push.mjs   (only with `git config prowlet.tryFirst true`)
+```
+
 | Script | What it does | Stores | Fails with |
 | --- | --- | --- | --- |
-| `setup.sh` | once per clone: points git at `.githooks/` | one git config line | nothing to fail |
+| `setup.sh [--maintainer]` | once per clone: points git at `.githooks/`. With `--maintainer` it also sets `prowlet.tryFirst`, which turns the pre-push hook on; without it that setting is left as it is | one or two git config lines | `usage: ./scripts/setup.sh [--maintainer]`, exit 2 |
+| `push.mjs`, as `pnpm push` | pushes the current branch only once CI has passed on the commit; see "Try first" below | a `try/` branch on origin while it runs | see "Try first" below |
+| `.githooks/pre-push` and `pre-push.mjs` | refuses a push of an untried commit, where the clone asks for it; see "Try first" below | nothing | see "Try first" below |
+| `push-lib.mjs` | what the two above share: running `git` and `gh`, reading their answers, the required checks (also the ones `check-repo-settings.mjs` expects on `main`) | nothing | an answer it cannot read is a `CannotAsk`, never a pass |
 | `.githooks/pre-commit` | the commit gate: a pass means CI's lint, format check and typecheck pass on the commit. The doc checks run on every commit in a repository that has `scripts/checks/`. `prettier --check --ignore-unknown` runs on every staged file except the never-formatted ones (`docs/`, `*.md`, `*.py`, `*.sh`, `*.txt`, `LICENSE`, `NOTICE`, `pnpm-lock.yaml`, `.gitignore`, `.nvmrc`, `.githooks/`), so prettier decides what it covers and a new file type is checked, not skipped. `eslint --max-warnings 0 --no-warn-ignored` runs on staged `ts`, `tsx`, `mts`, `cts`, `js`, `jsx`, `mjs` and `cjs` files. `pnpm typecheck` runs when the commit stages code: one of those files (a deletion counts, since the file may still be imported), a `tsconfig*.json`, `package.json`, `pnpm-lock.yaml` or a lint or format setting (`eslint.config.js`, `.prettierrc.json`, `.prettierignore`, `.editorconfig`). When a setting, `package.json` or `pnpm-lock.yaml` is staged, the full `pnpm lint` and `pnpm format:check` run instead of the staged-file checks, because those changes can fail files the commit does not touch. A commit that stages none of these (markdown, `docs/`, `LICENSE`, `NOTICE`, scripts in other languages) needs no `node_modules` and runs only the doc checks, where there are any. Because the tools read the disk, the hook first refuses a commit where the disk is not the commit: a staged file that also has unstaged changes, or, when code is staged, unstaged or untracked changes (markdown aside) under `src/`, `tests/`, `bin/`, `scripts/` or the root config files. It reads these lists from git's own index before clearing git's variables (`git rev-parse --local-env-vars`), so `git commit -a` works, and it never installs anything. About 5 seconds with code staged, 10 to 20 with a setting staged, under a second otherwise. Tests, build and the package gate stay in CI and `pnpm check` | nothing | the failing tool's own output, exit 1; `pre-commit: a staged file also has unstaged changes ...`; `pre-commit: code is staged and ... unstaged or untracked changes ...`; `pre-commit: node_modules is missing ... run pnpm install` |
 | `probes/p1/` | the hostile pull request probe: builds a hostile pull request and runs one `claude -p` review on it (see its README) | a scratch folder under `/tmp` | one summary file per run |
 | `probes/engine-live/run-live.mjs` | one live run of the real `claude` through the review panel on that hostile repository (see its README) | a scratch folder under `/tmp`, removed by the next run | exits 2 on a bad scratch path; otherwise prints the runner's result as JSON, a runner failure included (exit 0, so read `result.ok`); exits 1 with the error if the hostile repository cannot be built or git fails |
@@ -48,6 +60,99 @@ Everything run by hand or by CI that is not the product itself.
 | `check-release-gate.mjs` | the release environment check, run by the `release-gate` job of `release.yml`, which `publish` needs: reads `GET /repos/{repo}/environments/release` and `.../deployment-branch-policies` from `api.github.com` (repository and owner from `RELEASE_GATE_REPO` and `RELEASE_GATE_OWNER`, the token from `GITHUB_TOKEN` when set; a refused token is retried anonymously, the repository being public) and fails unless the environment exists, a required-reviewers rule lists the owner as its one and only reviewer (a user, no second user and no team) and does not prevent self review, `can_admins_bypass` is false, `deployment_branch_policy` is exactly `protected_branches: false, custom_branch_policies: true`, and the policies are exactly one `tag` policy named `v*.*.*`. Anything missing or extra is a problem. `checkReleaseGate` is the pure function the tests and `check-repo-settings.mjs` use | nothing | one line per problem on stderr, exit 1: `the environment "release" does not exist`, `... has no required reviewers rule`, `the required reviewers do not list the owner <login>`, `the required reviewers must be the owner <login> alone, found <n> reviewers`, `the required reviewers rule prevents self review (prevent_self_review must be false for a solo release)`, `administrators can bypass the environment rules ...`, `deployments are not limited to custom policies ...`, `the environment has <n> deployment policies, expected exactly one`, `the deployment policy is not a tag policy`, `the deployment policies could not be read`, `no owner login was given, so the required reviewer cannot be checked`, `... is for the tag pattern "<x>", expected "v*.*.*"`; exit 2 with `release-gate: <path> answered HTTP <status>` (a non-200, optionally followed by `with a body that is not JSON`), `could not fetch <path>: <reason>` or the usage line when the two variables are unset or malformed; exit 0 prints `release-gate: the "release" environment is configured as expected` |
 | `check-repo-settings.mjs [owner/repo]` | the read-only settings check, run by the owner by hand with their own `gh` login at go-public and after each release (default: the identity file's repository, read when the command runs; an unreadable identity file exits 2 with one sentence): reads through `gh api -i` (an argument array, no shell, GETs only) and prints `ok` or `MISMATCH` per item. Items: `repo` (public; squash merge on, merge commit and rebase off; delete branch on merge; secret scanning, push protection and Dependabot security updates enabled), `actions/permissions` (`sha_pinning_required`), `actions/permissions/workflow` (read-only default token that cannot approve pull requests), `fork-pr-contributor-approval` (`all_external_contributors`), `about (description and topics)` (both non-empty), `community files` (README, LICENSE, code of conduct, CONTRIBUTING and a pull request template in the community profile, `SECURITY.md` and a file under `.github/ISSUE_TEMPLATE` read from the contents API, since the profile leaves out `SECURITY.md` and has no entry for YAML issue forms), `admins` (the owner is the only administrator; listing them needs a `gh` login with push access), `vulnerability-alerts` (HTTP 204), `private-vulnerability-reporting` (enabled), the rulesets `main` (branch, `~DEFAULT_BRANCH`, active, no bypass actors, exactly the rules deletion, non_fast_forward, pull_request squash-only and the three required checks `build & test (node 22)`, `build & test (node 24)` and `leak scan (tracked files)`; `build & test (macOS)` is a MISMATCH there, because GitHub's macOS pool is often out of capacity and the release's ci-gate requires it instead) and `release tags` (tag, `refs/tags/v*`, active, exactly creation, update and deletion, bypass only the Admin role, `RepositoryRole` 5), and `environment "release"` (through `checkReleaseGate`). `checkSettings` is pure; `ghGet` is the only part that starts `gh` | nothing | `MISMATCH  <item>: <what differs>` lines (`<field> is <actual>, expected <expected>` for the repo, Actions and reporting fields and for a ruleset's `target` and `enforcement`; `the description is empty`, `there are no topics`, `the community profile has no <file>`, `SECURITY.md is not on the default branch (HTTP <status>)`, `.github/ISSUE_TEMPLATE has no files`, `the administrators are [<logins>], expected only <owner>`, `HTTP <status>, expected 204 (enabled)`, `<n> rulesets are named "<name>", expected one`, `conditions must include exactly <ref> and exclude nothing`, `rules are [...], expected [...]`, `bypass_actors must be an empty list`, `bypass_actors must be exactly the Admin role (RepositoryRole 5)`, `pull_request allowed_merge_methods is ..., expected ["squash"]`, `required checks are [...], expected [...]`, and every message of the release gate row for the environment), exit 1 and `check-repo-settings: <n> item(s) with a MISMATCH`; a 404 for the environment, its deployment policies, `SECURITY.md` or `.github/ISSUE_TEMPLATE` is a MISMATCH, not a read failure; exit 2 with `check-repo-settings: <path> answered HTTP <status>` (any other status than 200, except 204 or 404 for `vulnerability-alerts`), `... answered HTTP 200 with a body that is not JSON`, `could not run gh: <reason>`, `gh api <path> gave no HTTP response (<first stderr line>)` (gh missing or not logged in), `<path> answered HTTP <403 or 404>: this gh login cannot list the repository's collaborators (it needs push access)`, `<path> answered HTTP <status> without a list`, `<repo path>/rulesets did not return a list`, or the usage line for a bad argument; a read failure wins over a mismatch; exit 0 prints `check-repo-settings: all items ok`. The real responses it was written against are in `tests/fixtures/release/` |
 | `run-tests.mjs [node --test arguments]` | run by `pnpm test` (so by `pnpm check` and CI, on Linux and macOS): runs the built suite so that a run leaves nothing behind, and fails the run that does. Details in "The test runner" below. With no arguments it runs every built test with `--test-concurrency=4`; arguments go to `node --test`, keeping the default glob and concurrency unless they name test files or a concurrency (see below) | `<os temp>/prowlet-tests/run-<pid>-<random>/`, removed at the end | exit 1 with `run-tests: the suite left N item(s) in its temp folder:` and one path per line; exit 1 with `run-tests: the suite left N process(es) running: <pids>; ending them`; `run-tests: could not start node: <message>`; otherwise the suite's own exit code |
+
+### Try first
+
+A failed CI run of a pull request mails the maintainer, and some tests fail only on GitHub's machines. So a commit is
+tried on a branch of its own first, in a run started by `github-actions[bot]`, which mails nobody, and only a commit
+that passed goes to the pull request's branch. Contributors need none of this: without the setting the hook does
+nothing and `git push` works as usual.
+
+```bash
+./scripts/setup.sh --maintainer
+pnpm push
+```
+
+`pnpm push` is for maintainers of the repository (it pushes branches to `origin` and runs CI there with the
+repository's secrets). It takes no argument but `--help`. On a clean branch that contains `origin/main`:
+
+1. Refuses a branch that belongs to another remote: its `pushRemote` or `remote` is set and is not `origin`,
+   `remote.pushDefault` names another remote, or it follows a `refs/pull/...` ref. That is what `gh pr checkout` leaves
+   for a fork's pull request, whose code would otherwise run in this repository with the leak scan's secret. The
+   branch's settings are never rewritten.
+2. When GitHub already has passing checks for the commit, pushes it at once.
+3. Else pushes it to `try/<branch>-<short sha>` and waits for the run `try-start.yml` starts, at most 30 minutes in
+   all, printing a line when something changes. A finished run of the same commit that was there before is not taken
+   for this one; an unfinished one (an earlier `pnpm push` of the commit) is waited for instead of starting another.
+   - No run listed after 3 minutes: it stops and names `try-start.yml`.
+   - GitHub had no runner for any failed job: it deletes the trial branch and pushes it again a minute later, at most
+     5 times. `ci-rerun.yml` cannot do this: GitHub tells no workflow about a run the robot started.
+4. Green: pushes exactly that commit (not one made while it waited) to the branch, never forcing, and prints the pull
+   request's link. Red: prints each failed job, its failed step, the names of the failed tests from the log and the
+   run's link, and leaves the branch alone. Either way, a commit that is on the branch in the end (someone else pushed
+   it) is success.
+5. Deletes the trial branch, also after Ctrl-C, SIGTERM or a closed terminal, and looks again a few seconds later,
+   because a push that was stopped can still arrive. A run that is still going goes on; once it passed, `pnpm push`
+   pushes the commit at once. Stopped during the last push, it says whether the branch has the commit.
+
+No push it makes sends a tag along, whatever `push.followTags` says.
+
+A commit has passed when, for each of `build & test (node 22)`, `build & test (node 24)` and
+`leak scan (tracked files)`, the latest finished run by GitHub Actions on exactly that commit, cancelled and skipped
+ones aside, succeeded.
+
+What it needs: `gh` signed in, `origin` on github.com, `try-start.yml` and `ci.yml`'s `workflow_dispatch` on the
+default branch and in the branch being pushed. A killed process (SIGKILL) leaves its trial branch: delete it with
+`git push origin --delete <try branch>`; the next `pnpm push` of the same commit replaces it itself.
+
+Messages of `pnpm push` (each starts with `push:`, exit 1 unless said):
+
+| Message | Meaning |
+| --- | --- |
+| `there are changes that are not committed ...` | commit them or move them away; untracked files count |
+| `HEAD is detached ...`, `this is main ...`, `<b> is a trial branch ...` | switch to the pull request's branch |
+| `<b> belongs to <remote or refs/pull/...>, not to origin ...` | review it as a pull request; code you have read and want as your own goes on a new branch (`git switch --no-track -c ...`) |
+| `usage: pnpm push [--help] ...` | it got an argument; exit 2, or 0 for `--help` alone |
+| `GitHub never started a job; trying again (<n> of 5) ...` | nothing to do; it goes on |
+| `no CI run started within 3 minutes ...` | see `gh run list --workflow try-start.yml` |
+| `<sha> is already being tried on <t> ...` | nothing to do; it waits for that run |
+| `origin/<b> has <sha>.` (and `: the push got there.`), `origin/<b> does not have <sha>; run pnpm push again.`, `whether origin/<b> has <sha> could not be read ...` | what is on the branch after a refused or stopped push |
+| `the pull request could not be looked up (gh pr view).` | the push is done |
+| `<b> does not contain origin/main. Bring main in first ...` | merge `origin/main` |
+| `origin/<b> has commits this branch does not have ... never forces` | pull them in |
+| `origin has no main branch.`, `origin is not a github.com repository` | the clone's `origin` is not the one this is for |
+| `gh ... failed: ...`, `git ... failed: ...`, `... did not finish: ...`, `the ... cannot be read`, `... is not JSON` | GitHub or origin could not be asked; the branch was not pushed. While waiting for a run it says so and keeps trying |
+| `CI failed for <sha> ...` (or `ended as cancelled`) | the failed jobs and tests follow |
+| `CI passed without running <check> ...` | a required job is missing from the run |
+| `CI has not finished after 30 minutes ...` | the run's link follows, or `no run was started` with where to look |
+| `git push to <b> was refused; nothing was forced ...` | the branch moved on origin while CI ran, or git refused for the reason shown |
+| `stopped by SIGINT.` | exit 130 (SIGHUP 129, SIGTERM 143); the trial branch is deleted, or during the last push the branch is looked at |
+| `trial branch <t> may still be on origin (...)` | delete it with the command shown |
+
+The pre-push hook, where `prowlet.tryFirst` is true, judges every branch of `origin` in the push (named or by URL)
+except `try/**`; tags, deletions and other remotes are let through. `origin` is known by host and path, so the ssh
+and https spellings of one repository are the same. It says these on stderr and refuses the whole push:
+
+| Message | Meaning |
+| --- | --- |
+| `pre-push: refusing to push <sha> to <b>: CI has not passed for this commit`, then each check with `no run`, `still running` or its conclusion, then `pre-push: use pnpm push: ...` | run `pnpm push` |
+| `pre-push: refusing to push <sha> to <b>: GitHub could not be asked whether CI passed (...)` | try again when GitHub answers |
+| `pre-push: refusing to push: ...` | git's input or `origin` could not be read |
+| `pre-push: git config prowlet.tryFirst cannot be read ...` | set it to `true` or `false`, or unset it |
+
+Known limits:
+
+- A pull request's own run tests its merge with `main`, so `main` moving in between can still make it fail (that is why
+  `pnpm push` wants `main` in the branch first).
+- A trial runs `ci.yml` alone. The macOS check runs on `main` only, and CodeQL and the pull request text check
+  (`pr-text.yml`) first run on the pull request.
+- The hook is a file of the checked-out branch (`core.hooksPath` is `.githooks`), so a branch older than the hook has
+  none and `git push` there is not stopped. `git push --no-verify` and a push from a clone without the setting are not
+  stopped either.
+- A fork's code fetched by hand into a branch with no remote set (`git fetch origin pull/<n>/head:<name>`) looks like
+  your own to `pnpm push`. So does a fork's branch that `gh pr checkout` merged into one of yours of the same name.
+- Two `pnpm push` of the same commit within a second can each take the other's trial for its own. Both may then stop
+  with nothing pushed; one of them alone goes through.
 
 ### The test runner
 
@@ -179,7 +284,7 @@ A root `npm publish --dry-run` is not a check: npm's dry run never reaches the s
 
 The tests under `tests/package/` cover the package: `tarball.test.ts` plants a file for every gate rule (and a needle through `LEAK_SCAN_EXTRA`, with an invented value) (and the look-alikes that must pass), stages the real package, and checks npm's file list against the one computed from the folder; `readme.test.ts` checks that every command and flag the public README names is in the help text, that its table of contents lists every section, and that no shell code block in any README in the repository, or in `RELEASING.md`, carries a `#` comment, read with micromark as GitHub renders it, because macOS's default zsh passes a pasted comment on as arguments; `nodeGuard.test.ts` covers the Node version guard (`bin/node-version.mjs`).
 
-`tests/hooks/preCommit.test.ts` runs the hook through a real `git commit` in a scratch repository with recording stand-ins for pnpm and python3: which checks run for which staged files, that a failing check stops the commit, that a code commit without `node_modules` is refused, that a commit whose disk differs from the commit (an imported new file never added, a staged file changed again, a deleted module) is refused or typechecked, that `git commit -a` reads git's temporary index, and that no git variable reaches a check. `tests/ci/workflow.test.ts` reads the workflows under `.github/workflows/` as text and pins what must not drift: the triggers, the runners, the permissions of every job and which job may publish. The release steps are in the root `RELEASING.md`.
+`tests/hooks/preCommit.test.ts` runs the hook through a real `git commit` in a scratch repository with recording stand-ins for pnpm and python3: which checks run for which staged files, that a failing check stops the commit, that a code commit without `node_modules` is refused, that a commit whose disk differs from the commit (an imported new file never added, a staged file changed again, a deleted module) is refused or typechecked, that `git commit -a` reads git's temporary index, and that no git variable reaches a check. `tests/ci/workflow.test.ts` reads the workflows under `.github/workflows/` as text and pins what must not drift: the triggers, the runners, the permissions of every job and which job may publish. `tests/ci/push.test.ts` and `tests/ci/prePush.test.ts` run `pnpm push` and the pre-push hook on temporary repositories with a stand-in `gh` that answers from `tests/fixtures/try-first/`. The release steps are in the root `RELEASING.md`.
 
 Example:
 

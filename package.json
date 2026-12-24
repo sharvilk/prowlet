@@ -52,6 +52,7 @@
     "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node scripts/run-tests.mjs",
     "window:flows": "rm -rf .test-dist && tsc -p tsconfig.test.json && node .test-dist/tests/window/flows/run.js",
     "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/copy-window.mjs && node scripts/smoke.mjs",
+    "push": "node scripts/push.mjs",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
     "stage": "pnpm check && node scripts/stage-package.mjs --require-needles",
     "prepublishOnly": "pnpm check && node scripts/stage-package.mjs --refuse-root"

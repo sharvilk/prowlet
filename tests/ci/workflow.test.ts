@@ -104,9 +104,12 @@ const code = (text: string): string =>
     .join('\n')
 
 describe('ci.yml', () => {
-  it('runs on push to main and on pull_request, nothing else', () => {
-    assert.equal(triggers(CI).trim(), 'push:\n    branches: [main]\n  pull_request:')
-    assert.doesNotMatch(code(CI), /pull_request_target|workflow_run|workflow_dispatch|schedule:/)
+  it('runs on push to main, on pull_request and when started on a branch, nothing else', () => {
+    assert.equal(
+      triggers(CI).trim(),
+      'push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:',
+    )
+    assert.doesNotMatch(code(CI), /pull_request_target|workflow_run|schedule:/)
   })
 
   it('has the Linux build job and the leak scan, on GitHub-hosted runners only; macOS is a workflow of its own', () => {
@@ -155,11 +158,11 @@ describe('ci.yml', () => {
     for (const key of jobKeys(CI)) hasNoPermissionsKey(job(CI, key), key)
     assert.match(
       CI,
-      /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref == 'refs\/heads\/main' && github\.sha \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m,
+      /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name \}\}-\$\{\{ github\.ref == 'refs\/heads\/main' && github\.sha \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m,
     )
   })
 
-  it('scans the tracked files for private needles, requiring them on a push and on a pull request from this repository', () => {
+  it('scans the tracked files for private needles, requiring them on a push, a run started on a branch and a pull request from this repository', () => {
     const scan = job(CI, 'leak-scan')
     assert.match(scan, /^ {4}runs-on: ubuntu-latest$/m)
     assert.match(scan, /^ {4}timeout-minutes: \d+$/m)
@@ -167,7 +170,7 @@ describe('ci.yml', () => {
     assert.match(scan, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
     assert.match(
       scan,
-      /^ {10}REQUIRE_NEEDLES: \$\{\{ github\.event_name == 'push' \|\| \(github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]'\) \}\}$/m,
+      /^ {10}REQUIRE_NEEDLES: \$\{\{ github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' \|\| \(github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]'\) \}\}$/m,
     )
     assert.match(scan, /^ {8}run: node scripts\/leak-scan\.mjs$/m)
     assert.doesNotMatch(
@@ -571,6 +574,129 @@ describe('macos.yml and macos-start.yml', () => {
       })
       assert.equal(r.code, 0, r.stderr)
       assert.equal(r.asked, 2)
+    })
+  })
+})
+
+describe('try-start.yml', () => {
+  const TRY_START = read('try-start.yml')
+  const script = TRY_START.slice(TRY_START.indexOf('        run: |\n') + '        run: |\n'.length)
+    .split('\n')
+    .map((line) => line.slice(10))
+    .join('\n')
+
+  it('starts CI on a push to a trial branch only, with gh alone, the run token and actions: write', () => {
+    assert.equal(triggers(TRY_START).trim(), "push:\n    branches: ['try/**']")
+    assert.deepEqual(topPermissions(TRY_START), ['actions: write'])
+    assert.deepEqual(jobKeys(TRY_START), ['start'])
+    hasNoPermissionsKey(job(TRY_START, 'start'), 'start')
+    assert.doesNotMatch(code(TRY_START), /\buses:|actions\/checkout|secrets\./)
+    assert.match(TRY_START, /^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'the robot starts it')
+    assert.match(TRY_START, /^ {10}BRANCH: \$\{\{ github\.ref_name \}\}$/m)
+    const scripts = runScripts(code(TRY_START))
+    assert.ok(scripts.length > 5, 'control: the run script was found')
+    for (const line of scripts) assert.doesNotMatch(line, /\$\{\{/, line)
+    assert.match(script, /gh workflow run ci\.yml --repo "\$REPO" --ref "\$BRANCH"/)
+  })
+
+  it('does nothing when the push deleted the trial branch', () => {
+    assert.match(job(TRY_START, 'start'), /^ {4}if: \$\{\{ github\.event\.deleted != true \}\}$/m)
+  })
+
+  it('cannot start the Mac check: that waits for CI from a push to main, and nothing else reacts to try/**', () => {
+    assert.match(
+      job(MACOS_START, 'start'),
+      /workflow_run\.event == 'push' && .*head_branch == 'main'/,
+    )
+    const others = readdirSync(WORKFLOWS).filter((name) => name !== 'try-start.yml')
+    for (const name of others) {
+      const on = triggers(read(name))
+      assert.doesNotMatch(on, /try\//, name)
+      if (/^ {2}push:/m.test(on))
+        assert.match(on, /^ {2}push:\n {4}(branches: \[main\]|tags: \['v\*\.\*\.\*'\])$/m, name)
+    }
+  })
+
+  describe('the script itself, with a stand-in gh', () => {
+    /** Runs the script; `start` is what the stand-in does when asked to start CI. */
+    async function ran(branch: string, start: string, there: boolean | 'unreadable' = true) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-try-start-'))
+      try {
+        const gh = `#!/bin/bash\nprintf '%s\\n' "$*" >> "$RUNNER_TEMP/asked"\n${start}\n`
+        writeFileSync(join(dir, 'gh'), gh, { mode: 0o755 })
+        // a bare repository stands for the one on GitHub the step asks whether the branch is still there
+        const origin = join(dir, 'origin.git')
+        const git = async (...args: string[]) => {
+          const done = await nodeProcesses.run('git', args, {
+            cwd: dir,
+            env: { PATH: process.env['PATH'] ?? '', HOME: dir, GIT_CONFIG_NOSYSTEM: '1' },
+            timeoutMs: 20_000,
+          })
+          assert.equal(done.exit.code, 0, done.stderr)
+          return done.stdout.trim()
+        }
+        await git('init', '-q', '--bare', '-b', 'main', 'origin.git')
+        if (there === 'unreadable') rmSync(origin, { recursive: true })
+        else if (there) {
+          const tree = await git('-C', origin, 'write-tree')
+          const commit = await git(
+            ...['-C', origin, '-c', 'user.name=a', '-c', 'user.email=a@example.invalid'],
+            ...['commit-tree', '-m', 'one', tree],
+          )
+          await git('-C', origin, 'update-ref', `refs/heads/${branch}`, commit)
+        }
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env['PATH'] ?? ''}`,
+            RUNNER_TEMP: dir,
+            REPO: 'acme/api',
+            BRANCH: branch,
+            RETRY_SECONDS: '0',
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
+            GIT_CONFIG_VALUE_0: 'https://github.com/acme/api.git',
+          },
+          timeoutMs: 20_000,
+        })
+        const asked = readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n')
+        const left = readdirSync(dir)
+          .filter((name) => name !== 'origin.git')
+          .sort()
+        return { code: result.exit.code, asked, left, out: result.stdout }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('starts ci.yml on the branch once, whatever its name holds', async () => {
+      const branch = 'try/x-$(touch pwned);`id`'
+      // no branch can have this name, and the script asks nothing when the start works
+      const r = await ran(branch, 'exit 0', false)
+      assert.equal(r.code, 0)
+      assert.deepEqual(r.asked, [`workflow run ci.yml --repo acme/api --ref ${branch}`])
+      assert.deepEqual(r.left, ['asked', 'gh'], 'nothing in the name was run')
+    })
+
+    it('tries three times, then fails', async () => {
+      const r = await ran('try/x', 'exit 1')
+      assert.equal(r.code, 1)
+      assert.equal(r.asked.length, 3)
+    })
+
+    it('takes a repository it cannot read for no answer, not for a branch that is gone', async () => {
+      const r = await ran('try/x', 'exit 1', 'unreadable')
+      assert.equal(r.code, 1)
+      assert.equal(r.asked.length, 3)
+      assert.doesNotMatch(r.out, /no longer exists/)
+    })
+
+    it('ends with a notice, not a failure, when the branch is gone already', async () => {
+      const r = await ran('try/x', 'exit 1', false)
+      assert.equal(r.code, 0)
+      assert.equal(r.asked.length, 1)
+      assert.match(r.out, /^::notice::try\/x no longer exists/m)
     })
   })
 })
@@ -1085,8 +1211,11 @@ describe('every workflow', () => {
       const uses = [...code(read(name)).matchAll(/^\s*- uses: (\S+)|^\s+uses: (\S+)/gm)].map(
         (m) => m[1] ?? m[2] ?? '',
       )
-      // These two run only gh, so they have no action to pin; their tests pin that they have none.
-      assert.ok(uses.length > 0 || ['ci-rerun.yml', 'macos-start.yml'].includes(name), name)
+      // These three run only gh, so they have no action to pin; their tests pin that they have none.
+      assert.ok(
+        uses.length > 0 || ['ci-rerun.yml', 'macos-start.yml', 'try-start.yml'].includes(name),
+        name,
+      )
       for (const action of uses)
         assert.match(action, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action}`)
     }
@@ -1118,10 +1247,11 @@ describe('every workflow', () => {
     for (const name of files) assert.doesNotMatch(code(read(name)), /pull_request_target/, name)
   })
 
-  it('has read-only top-level permissions in every workflow, and nothing else at the top; only the two that start runs get actions: write', () => {
+  it('has read-only top-level permissions in every workflow, and nothing else at the top; only the three that start runs get actions: write', () => {
     const more: Record<string, string[]> = {
       'ci-rerun.yml': ['actions: write'],
       'macos-start.yml': ['actions: write', 'contents: read'],
+      'try-start.yml': ['actions: write'],
     }
     for (const name of files) {
       assert.deepEqual(topPermissions(read(name)), more[name] ?? ['contents: read'], name)
