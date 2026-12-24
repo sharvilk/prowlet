@@ -12,6 +12,7 @@
 import { NO_ACCOUNT_SENTENCE } from './account.js'
 import { describeIssue, describeLinks, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
+import { lookupChecks } from './doctor-lookups.js'
 import { approvalChecks } from './doctor-approval.js'
 import { requestChecks } from './doctor-request.js'
 import { menubarChecks } from './doctor-menubar.js'
@@ -796,6 +797,7 @@ export async function runDoctor(
     ...(await fileChecks(ports, store)),
     ...(await approvalChecks(ports)),
     ...(await requestChecks(ports, store)),
+    ...(await lookupChecks(ports)),
     await shimCheck(ports, context),
     ...(await settingsChecks(ports.setup)),
     ...(await versionChecks(ports, context)),

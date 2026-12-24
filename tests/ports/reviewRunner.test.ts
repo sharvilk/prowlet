@@ -283,6 +283,24 @@ const fetchedTip = (call: Call): boolean =>
 const entries = (path: string): Promise<string[]> => readdir(path).catch(() => [])
 
 describe('running the engine on a queued job', () => {
+  it('reads the comments and the checks for the lookup tools, only when lookups are on', async () => {
+    for (const lookups of [false, true]) {
+      const w = await world(`lookup-facts-${lookups}`)
+      const gh = githubFor()
+      gh.on('/repos/acme/api/issues/7/comments', json(200, []))
+      gh.on('/repos/acme/api/pulls/7/comments', json(200, []))
+      gh.on(`/repos/acme/api/commits/${w.head}/`, json(200, { check_runs: [], statuses: [] }))
+      const runner = w.runner({
+        github: () => gh,
+        lookupProgram: { file: '/nonexistent', args: [] },
+      })
+      const result = await runner(w.job(), { ...DEFAULT_PANEL_OPTIONS, lookups })
+      assert.ok(result.ok, JSON.stringify(result))
+      assert.equal(gh.paths('/repos/acme/api/issues/7/comments').length, lookups ? 1 : 0)
+      assert.equal(gh.paths(`/repos/acme/api/commits/${w.head}/`).length, lookups ? 2 : 0)
+    }
+  })
+
   it('clones the repository into the clone store on first use, fetches the pull request head, and finishes', async () => {
     const w = await world('first-use')
     const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
