@@ -64,6 +64,9 @@ warnings allowed on the staged code, and the typecheck when code is staged, so a
 same checks in CI. It never installs anything, and it refuses a commit whose files on disk differ from what is staged,
 because the tools would then judge something else. Never skip it with `--no-verify`.
 
+Contributors need nothing for the pre-push hook: it does nothing unless a clone turns it on. The maintainer does, with
+`./scripts/setup.sh --maintainer`, and pushes with `pnpm push` ([`scripts/README.md`](scripts/README.md)).
+
 ## Commits, branches and pull requests
 
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`,
