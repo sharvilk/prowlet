@@ -3990,6 +3990,16 @@ describe('the review panel in the run loop', () => {
     assert.ok(body.includes('Reviewed from the diff only: none.'), body)
   })
 
+  it('[publishing] footer_style reaches the draft the run loop writes', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[publishing]\nfooter_style = "one_line"\n`
+    enqueue(1)
+    withPanel(r, { kept: [finding('f1')] })
+    await r.run('run', '--once')
+    const body = r.writerDouble.created()[0]?.body ?? ''
+    assert.match(body, /checked and sent by @\S+ · reviewed at [0-9a-f]{40}\n\n<!-- /, body)
+  })
+
   it('a repository that says publish = "post" gets a Comment review, announced as posted; one that says draft gets a draft', async () => {
     const post = rig()
     post.state.config = `${CONFIG}[repos."acme/api"]\npublish = "post"\n`

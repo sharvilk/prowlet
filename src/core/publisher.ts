@@ -251,7 +251,6 @@ export type HowRead = Pick<
   'lines' | 'notReached' | 'outOfMoney' | 'partial' | 'nothingLooked' | 'unread'
 >
 
-/** The passes of a large review, in words: the footer names them apart from the lenses. */
 const NOTHING_LOOKED = 'Nothing of this large pull request was looked at.'
 
 type Shared = {
