@@ -270,6 +270,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
     fixFirstNote(f.fixFirst),
+    f.canFollow === true ? h('p', { class: 'finding-note' }, FOLLOWS_WORDS) : null,
     f.countsAsMinor === true ? h('p', { class: 'finding-note' }, COUNTS_WORDS) : null,
     h(
       'div',
@@ -288,6 +289,8 @@ function holdNotes({ f, doc, head, now }, dismissed) {
     ),
   ]
 }
+
+const FOLLOWS_WORDS = 'Can follow later: it does not hold the approval.'
 
 const COUNTS_WORDS =
   'A question rated minor: it holds the approval only when it must be fixed before merging, and under strict any minor holds it.'
@@ -389,7 +392,13 @@ function holdingBlock(doc, now, shown) {
     h(
       'div',
       { class: 'review-title' },
-      h('h2', { id: 'holding-h' }, 'Findings holding the approval'),
+      h(
+        'h2',
+        { id: 'holding-h' },
+        apart.length > 0 && apart.every((f) => f.canFollow === true)
+          ? 'Findings that can follow later'
+          : 'Findings holding the approval',
+      ),
       h('span', { class: 'note' }, `commit ${short(found.head)}`),
     ),
     apart.map((f) => holdingCard(f, doc, found.head, now)),

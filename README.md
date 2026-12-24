@@ -1715,7 +1715,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   a Comment review** sits beside it (below). A value PRowlet did not store is left out, never guessed: there is no code
   excerpt on a finding, no per-pass result for the trace, top-up and follow-up passes, and no changed-line counts.
   **Findings holding the approval** lists, below the review, each finding of the newest review that stops PRowlet
-  approving, with **Dismiss finding** (a dialog asks why, and names any findings with the same title in the same file that
+  approving, and each that can follow later and says so, with **Dismiss finding** (a dialog asks why, and names any findings with the same title in the same file that
   the dismissal would also reach, which you must tick) and, once dismissed, the reason and **Undo dismissal**.
   **Ask** is the chat about this pull request (below). The tabs are a
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.

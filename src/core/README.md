@@ -5332,8 +5332,8 @@ not hold the approval.`, or `2 findings you dismissed are listed` with, for bloc
 review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
 several).
 
-**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval": each
-finding with its id, the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
+**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval" (or "what can follow later" when nothing does): each
+finding with its id, one that holds nothing with "can follow later", the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
 choose, `x` dismisses the chosen holding finding: the footer becomes `Why is F1 of <pull> not a problem? <text>`, every
 key is text (`q` is not quit; only Ctrl-C leaves), Backspace deletes, Esc cancels, Enter with no text says a reason is
 needed, Enter with text asks `Dismiss F1 (<title>) of <pull> because "<reason>" on this Mac only? A review of it is queued.

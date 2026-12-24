@@ -679,6 +679,22 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /It clears when the file is changed .* maintainer dismisses it\./)
   })
 
+  it('says which findings can follow later, and never that they hold the approval', () => {
+    const withFollowing = (ids: readonly string[]): string => {
+      const state = detail()
+      const found = state.snapshot.pulls['acme/api#412']?.findings
+      assert.ok(found)
+      for (const f of found.holding) if (ids.includes(f.id)) f.canFollow = true
+      return text(state)
+    }
+    const one = withFollowing(['F2'])
+    assert.match(one, /what holds the approval/)
+    assert.equal(one.split('can follow later: it does not hold the approval').length, 2)
+    const all = withFollowing(['F1', 'F2'])
+    assert.match(all, /what can follow later/)
+    assert.doesNotMatch(all, /what holds the approval/)
+  })
+
   it('shows a minor question as counted toward the limit, with the strict note', () => {
     const state = detail(']')
     const pull = state.snapshot.pulls['acme/api#412']

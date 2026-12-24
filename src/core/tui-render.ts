@@ -631,7 +631,9 @@ function findingLines(
   now: number,
   width: number,
 ): Line[] {
-  const lines: Line[] = [blank(), [span(`${MARGIN}what holds the approval`, 'normal')]]
+  const follows = findings.holding.length > 0 && findings.holding.every((f) => f.canFollow === true)
+  const heading = follows ? 'what can follow later' : 'what holds the approval'
+  const lines: Line[] = [blank(), [span(`${MARGIN}${heading}`, 'normal')]]
   if (findings.holding.length === 0 && findings.gone.length === 0) {
     return [...lines, [span(`${MARGIN}  no finding holds it in the newest review`, 'dim')]]
   }
@@ -641,6 +643,7 @@ function findingLines(
       what: `${f.severity}  ${placeWords(f.path, f.outside)}  ${plainTitle(f.title)}`,
       countsAsMinor: f.countsAsMinor,
       fixFirst: f.fixFirst,
+      canFollow: f.canFollow === true,
       outside: f.outside !== undefined,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,
@@ -652,6 +655,7 @@ function findingLines(
       setAsideByNote: null,
       countsAsMinor: false,
       fixFirst: null,
+      canFollow: false,
       outside: false,
     })),
   ]
@@ -664,6 +668,16 @@ function findingLines(
     if (entry.fixFirst !== null) {
       const why = entry.fixFirst.why === '' ? '' : `: ${safe(entry.fixFirst.why)}`
       lines.push(...paragraph(`fix before merging${why}`, 'normal', width, `${MARGIN}      `))
+    }
+    if (entry.canFollow) {
+      lines.push(
+        ...paragraph(
+          'can follow later: it does not hold the approval',
+          'normal',
+          width,
+          `${MARGIN}      `,
+        ),
+      )
     }
     if (entry.outside) {
       lines.push(...paragraph(OUTSIDE_CLEARS, 'normal', width, `${MARGIN}      `))
