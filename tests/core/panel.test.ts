@@ -828,20 +828,20 @@ describe('runPanel: a failed pass fails the whole review', () => {
     ['the intent pass hits its budget', [normal, budget], 'intent', 'budget'],
     [
       'a lens answers something that is not findings',
-      [normal, built('nope', 0.1, [])],
+      [normal, built('nope', 0.1, []), built('nope', 0.1, [])],
       'intent',
       'bad-findings',
     ],
     ['claude cannot be started', [new Error('boom')], 'correctness', 'spawn-failed'],
     [
       'the cross-examination answers badly',
-      [major, normal, built('{"assessments":[]}', 0.1, [])],
+      [major, normal, built('{"assessments":[]}', 0.1, []), built('{"assessments":[]}', 0.1, [])],
       'cross',
       'bad-cross',
     ],
     [
       'the verifier answers badly',
-      [major, normal, agree, built('{"verdicts":5}', 0.1, [])],
+      [major, normal, agree, built('{"verdicts":5}', 0.1, []), built('{"verdicts":5}', 0.1, [])],
       'verifier',
       'bad-verdicts',
     ],
@@ -865,9 +865,24 @@ describe('runPanel: a failed pass fails the whole review', () => {
   }
 
   for (const [stage, replies] of [
-    ['intent', [normal, built('nope intent answer', 0.1, [])]],
-    ['cross', [major, normal, built('nope cross answer', 0.1, [])]],
-    ['verifier', [major, normal, agree, built('nope verifier answer', 0.1, [])]],
+    [
+      'intent',
+      [normal, built('nope intent answer', 0.1, []), built('nope intent answer', 0.1, [])],
+    ],
+    [
+      'cross',
+      [major, normal, built('nope cross answer', 0.1, []), built('nope cross answer', 0.1, [])],
+    ],
+    [
+      'verifier',
+      [
+        major,
+        normal,
+        agree,
+        built('nope verifier answer', 0.1, []),
+        built('nope verifier answer', 0.1, []),
+      ],
+    ],
   ] as const) {
     it(`keeps the unusable ${stage} answer in the failure's tail`, async () => {
       const { deps } = setup([...replies])
@@ -947,16 +962,18 @@ describe('runPanel: a failed scrutiny run fails the review', () => {
   const budget = JSON.stringify({ type: 'result', subtype: 'error_max_budget_usd', is_error: true })
   for (const [name, reply, kind] of [
     ['hits its budget', budget, 'budget'],
-    ['answers something that is not findings', built('nope', 0.1, []), 'bad-findings'],
+    ['answers something that is not findings twice', built('nope', 0.1, []), 'bad-findings'],
     ['is cut', '{"type":"sys', 'not-json'],
   ] as const) {
     it(`fails with ${kind} at scrutiny when the scrutiny pass ${name}`, async () => {
-      const { deps, calls, left } = setup([ok, ok, reply])
+      // an unreadable answer is asked for once more, so it takes two
+      const again = kind === 'bad-findings' ? [reply] : []
+      const { deps, calls, left } = setup([ok, ok, reply, ...again])
       const result = await runPanel(deps, risky)
       assert.ok(!result.ok)
       if (result.ok) return
       assert.deepEqual([result.stage, result.failure.kind], ['scrutiny', kind])
-      assert.equal(calls.length, 3)
+      assert.equal(calls.length, 3 + again.length)
       assert.equal(left(), 0)
     })
   }
@@ -3892,7 +3909,7 @@ describe('runPanel: the lenses’ reading discipline and the security lens', () 
 })
 
 describe('runPanel: the refuter’s verdicts', () => {
-  const majorFirst = (verdict: string) => setup([major, normal, agree, verdict])
+  const majorFirst = (...verdict: string[]) => setup([major, normal, agree, ...verdict])
 
   it('drops a finding the refuter refuted after reading the file, with a reason', async () => {
     const { deps } = majorFirst(
@@ -4184,13 +4201,12 @@ describe('runPanel: the refuter’s verdicts', () => {
   })
 
   it('refuses a correction with a severity that is not one', async () => {
-    const { deps } = majorFirst(
-      built(
-        '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"huge","reason":"x"}]}',
-        0.1,
-        ['src/a.ts'],
-      ),
+    const bad = built(
+      '{"verdicts":[{"id":"F1","rests_on":"code","verdict":"confirmed_with_corrections","severity":"huge","reason":"x"}]}',
+      0.1,
+      ['src/a.ts'],
     )
+    const { deps } = majorFirst(bad, bad)
     const result = await runPanel(deps, request)
     assert.ok(!result.ok)
     if (!result.ok) assert.equal(result.failure.kind, 'bad-verdicts')
