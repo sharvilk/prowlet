@@ -454,11 +454,7 @@ describe('macos.yml and macos-start.yml', () => {
     })
 
     it('starts nothing after a real failure, or a job a person stopped', async () => {
-      for (const said of [
-        '',
-        'Process completed with exit code 1.',
-        'The run was canceled by @x.',
-      ]) {
+      for (const said of ['Process completed with exit code 1.', 'The run was canceled by @x.']) {
         const r = await ran({ said })
         assert.deepEqual([r.code, r.asked], [0, []], said)
       }
@@ -480,6 +476,8 @@ describe('macos.yml and macos-start.yml', () => {
     it('fails when GitHub cannot be read three times, and on a try that is no number', async () => {
       const unread = await ran({ reads: 'false' })
       assert.deepEqual([unread.code, unread.asked], [1, []])
+      const silent = await ran({ said: '' })
+      assert.deepEqual([silent.code, silent.asked], [1, []], 'a job that did not succeed has words')
       const odd = await ran({ at: '1; echo x' })
       assert.deepEqual([odd.code, odd.asked], [1, []])
     })
@@ -671,10 +669,72 @@ describe('release.yml', () => {
     }
     assert.match(
       gate,
-      /select\(\.name == \$n and \.status == "completed"\)\] \| sort_by\(\.completed_at\) \| last/,
+      /select\(\.name == \$n and \.status == "completed" and \.conclusion != "cancelled"\)\] \| sort_by\(\.completed_at\) \| last/,
     )
     assert.match(gate, /if \[ "\$conclusion" != success \]; then/)
     for (const line of runScripts(code(gate))) assert.doesNotMatch(line, /\$\{\{/, line)
+  })
+
+  describe('the gate itself, over the check runs of a commit', () => {
+    const script = runScripts(job(RELEASE, 'ci-gate')).join('\n')
+    const MAC = 'build & test (macOS)'
+    const others = ['build & test (node 22)', 'build & test (node 24)', 'leak scan (tracked files)']
+
+    /** The gate's exit code and words when macOS ended as `mac` says, in that order. */
+    async function judged(mac: (string | null)[]) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-ci-gate-'))
+      try {
+        const run = (name: string, conclusion: string | null, minute: number) => ({
+          name,
+          status: conclusion === null ? 'in_progress' : 'completed',
+          conclusion,
+          completed_at: conclusion === null ? null : `2026-01-01T00:${10 + minute}:00Z`,
+        })
+        const check_runs = [
+          ...others.map((name) => run(name, 'success', 0)),
+          ...mac.map((conclusion, at) => run(MAC, conclusion, at + 1)),
+        ]
+        writeFileSync(join(dir, 'answer'), JSON.stringify({ check_runs }))
+        writeFileSync(join(dir, 'gh'), '#!/bin/bash\ncat "$RUNNER_TEMP/answer"\n', { mode: 0o755 })
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env['PATH'] ?? ''}`,
+            RUNNER_TEMP: dir,
+            REPO: 'acme/api',
+            SHA: 'aaa',
+          },
+          timeoutMs: 20_000,
+        })
+        return { code: 'code' in result.exit ? result.exit.code : null, said: result.stdout }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('passes when macOS passed, whatever cancelled runs surround it', async () => {
+      for (const mac of [
+        ['success'],
+        ['cancelled', 'success'],
+        ['success', 'cancelled'],
+        ['success', null],
+      ])
+        assert.equal((await judged(mac)).code, 0, String(mac))
+    })
+
+    it('refuses when macOS is missing, only cancelled, or failed last', async () => {
+      const cases: [(string | null)[], RegExp][] = [
+        [[], /is missing/],
+        [['cancelled', 'cancelled'], /is missing/],
+        [['success', 'failure'], /is failure/],
+        [['failure', 'cancelled'], /is failure/],
+      ]
+      for (const [mac, words] of cases) {
+        const { code: exit, said } = await judged(mac)
+        assert.equal(exit, 1, String(mac))
+        assert.match(said, words, String(mac))
+      }
+    })
   })
 
   it('keeps verify from restoring a package cache: it runs the repository code and then packs the release', () => {

@@ -75,7 +75,7 @@ jobs:
           esac
           for call in 1 2 3; do
             if job="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.name == "build & test (macOS)") | .id')" &&
-              said="$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')" &&
+              said="$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')" && [ -n "$said" ] &&
               tip="$(gh api "repos/$REPO/commits/$REF" --jq .sha)"; then
               case "$said" in
                 *'was not acquired by Runner of type hosted'*) ;;
