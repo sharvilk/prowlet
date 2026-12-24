@@ -345,6 +345,55 @@ describe('a pull request merged or closed between the last look and the write', 
     })
   }
 
+  for (const name of RECORDED) {
+    it(`writes nothing for ${name} on a commit nobody read, or a draft now, with no record`, async () => {
+      for (const [then, kind] of [
+        [{ ...open, headSha: LATER }, 're_review_needed'],
+        [{ ...open, draft: true }, 'now_a_draft'],
+      ] as const) {
+        const { input, w, asked } = changes(name, then)
+        assert.equal((await publish(input)).kind, kind)
+        assert.deepEqual(writes(w), [])
+        assert.ok(!asked.includes('logApproval') && !asked.includes('logRequest'), String(asked))
+      }
+    })
+
+    it(`asks the last look of ${name} again when the labels changed, and only then`, async () => {
+      const before = name === 'request' ? 'beforeRequest' : 'beforeApprove'
+      const times = async (first: string[], then: string[], says: 'go' | 'no') => {
+        const made = build(name, open)
+        let reads = 0
+        let looks = 0
+        const no = name === 'request' ? 'skipped' : { why: 'label' }
+        const input = {
+          ...made.input,
+          readPull: () => Promise.resolve({ ...open, labels: ++reads === 1 ? first : then }),
+          [before]: (live: LivePull) => {
+            looks++
+            return Promise.resolve(says === 'no' && live.labels.includes('stop') ? no : null)
+          },
+        } as PublishInput
+        const result = await publish(input)
+        const logged = made.asked.includes('logApproval') || made.asked.includes('logRequest')
+        return { looks, kind: result.kind, logged }
+      }
+      const written = name === 'request' ? 'requested' : 'approved'
+      assert.deepEqual(await times(['a', 'b'], ['b', 'a'], 'no'), {
+        looks: 1,
+        kind: written,
+        logged: true,
+      })
+      assert.deepEqual(await times([], ['a'], 'no'), { looks: 2, kind: written, logged: true })
+      assert.deepEqual(await times([], ['stop'], 'no'), { looks: 2, kind: 'posted', logged: false })
+    })
+  }
+
+  it('says why a decided request was not made when the second read fails', async () => {
+    const result = await publish(changes('request', 'throws').input)
+    assert.ok(result.kind === 'posted')
+    assert.equal(result.notRequested, 'unread_before_write')
+  })
+
   it('reads once for a Comment and a draft, and twice for an open approval or request', async () => {
     for (const [name, expected] of [
       ['comment', 1],
@@ -365,6 +414,55 @@ describe('a pull request merged or closed between the last look and the write', 
 })
 
 describe('what a merged Comment keeps', () => {
+  it('leaves out the state read for an approval before the merge was seen', async () => {
+    let reads = 0
+    const made = build('approve', open)
+    const input = {
+      ...made.input,
+      readPull: () => Promise.resolve(++reads === 1 ? open : merged),
+      beforeApprove: () =>
+        Promise.resolve({
+          why: 'state',
+          notes: [
+            { text: 'The checks fail right now.', blocks: true, ownerSide: false, ownLimit: false },
+          ],
+        }),
+    } as unknown as PublishInput
+    await publish(input)
+    const body = made.w.commented()[0]?.body ?? ''
+    assert.match(body, /merged while PRowlet was reading it/)
+    assert.doesNotMatch(body, /checks/)
+  })
+
+  it('lists what the owner dismissed without a word on an approval', async () => {
+    const note = {
+      title: 'a',
+      path: 'src/a.ts',
+      severity: 'minor',
+      security: false,
+      date: '2026-12-01',
+    }
+    const since = {
+      fixed: [],
+      open: [],
+      moreFixed: 0,
+      moreOpen: 0,
+      dismissed: [note, { ...note, title: 'b', raised: 'severity', was: 'nit' }],
+      moreDismissed: 0,
+    }
+    for (const [live, says] of [
+      [open, true],
+      [merged, false],
+    ] as const) {
+      const made = build('comment', live)
+      await publish({ ...made.input, since } as unknown as PublishInput)
+      const body = made.w.commented()[0]?.body ?? ''
+      assert.match(body, /\*\*Dismissed by @octocat/)
+      assert.match(body, /but not any more/)
+      assert.equal(/hold the approval/.test(body), says)
+    }
+  })
+
   it('is marked merged also when its answer was lost and it was found', async () => {
     const { input, w } = build('comment', mergedLater)
     w.commentWith(() => ({ ok: false, kind: 'server', message: 'no' }))

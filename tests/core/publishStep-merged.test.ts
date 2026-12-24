@@ -150,6 +150,18 @@ describe('a pull request already merged when the publish step first reads it', (
 const SECRETS = { ...NO_SIGNALS, secrets: 2, redactionKinds: { 'github-token': 1, secret: 1 } }
 const withSecrets = () => outcomeOf({ kept: [major(), nit()], signals: SECRETS })
 
+/** A change that adds an invisible character to code. */
+const HIDDEN_DIFF = [
+  'diff --git a/tests/bom.test.ts b/tests/bom.test.ts',
+  'index 111..222 100644',
+  '--- a/tests/bom.test.ts',
+  '+++ b/tests/bom.test.ts',
+  '@@ -4,1 +4,2 @@',
+  ' import x',
+  `+const BOM = '${String.fromCharCode(0xfeff)}'`,
+  '',
+].join('\n')
+
 /** The sentences an open pull request's owner is told beside a review, and a merged one's must be told too. */
 const KEPT: [string, (t: ReturnType<typeof build>) => void, Setup, RegExp][] = [
   ['the replaced secrets', () => {}, { outcome: withSecrets() }, /replaced with markers/],
@@ -195,6 +207,29 @@ describe('the owner of a merged pull request is told what an open one tells him'
     }
   })
 
+  it('says the split severity', async () => {
+    for (const publish of ['post', 'draft'] as const) {
+      const outcome = outcomeOf({ kept: [major()] })
+      const [split] = outcome.panel.blocking
+      assert.ok(split)
+      split.split = true
+      outcome.panel.reasons = ['severity_split', 'surviving_finding']
+      const t = build({ publish, outcome, pull: MERGED })
+      const step = await publishStep(t.input)
+      assert.match(step.notification?.summary ?? '', /The checks disagreed whether one finding/)
+    }
+  })
+
+  it('keeps the replaced secrets when every warning is due', async () => {
+    const diff = HIDDEN_DIFF
+    const t = build({ outcome: { ...withSecrets(), diff }, pull: MERGED })
+    t.input.earlierScan = () => ({ signals: [], total: 0 })
+    const summary = (await publishStep(t.input)).notification?.summary ?? ''
+    assert.match(summary, /looked like secrets were replaced with markers/)
+    assert.match(summary, /safety scan matched text/)
+    assert.ok(summary.length <= 300)
+  })
+
   it('puts the replaced secrets before the reason, which goes last, and cuts no word', async () => {
     const t = build({
       outcome: withSecrets(),
@@ -237,16 +272,7 @@ describe('the owner of a merged pull request is told what an open one tells him'
   })
 
   it('warns of hidden characters on a posted and on an unposted one, without a word on approving', async () => {
-    const diff = [
-      'diff --git a/tests/bom.test.ts b/tests/bom.test.ts',
-      'index 111..222 100644',
-      '--- a/tests/bom.test.ts',
-      '+++ b/tests/bom.test.ts',
-      '@@ -4,1 +4,2 @@',
-      ' import x',
-      `+const BOM = '${String.fromCharCode(0xfeff)}'`,
-      '',
-    ].join('\n')
+    const diff = HIDDEN_DIFF
     for (const publish of ['post', 'draft'] as const) {
       const outcome = { ...outcomeOf({ kept: [nit()] }), diff }
       const summary = (await publishStep(build({ publish, outcome, pull: MERGED }).input))
@@ -274,6 +300,43 @@ describe('the menu row and the other notices of a merged pull request', () => {
     t.w.commentWith(() => ({ ok: false, kind: 'commit_not_in_pull_request', message: 'x' }))
     const step = await publishStep(t.input)
     assert.match(step.notification?.summary ?? '', merged)
+  })
+
+  it('says it first when GitHub refuses the write and the merge was seen only at the last look', async () => {
+    const t = mergedAfter({ publish: 'post' })
+    t.w.commentWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    const step = await publishStep(t.input)
+    assert.match(step.notification?.summary ?? '', merged)
+  })
+
+  it('does not wait for the owner when it found nothing above a nit, unless something warns', async () => {
+    for (const dry of [false, true]) {
+      const nits = await publishStep(
+        build({ dry, outcome: outcomeOf({ kept: [nit(), nit('n2')] }), pull: MERGED }).input,
+      )
+      assert.equal(nits.notification?.kind, 'no_findings', String(dry))
+      assert.match(nits.notification?.summary ?? '', merged)
+      assert.match(nits.notification?.summary ?? '', /nothing above a nit/)
+      assert.equal(nits.notification?.counts?.nit, 2)
+      assert.equal(nits.notification?.dry, dry)
+    }
+    const waits: [string, Setup][] = [
+      ['replaced secrets', { outcome: outcomeOf({ kept: [nit()], signals: SECRETS }) }],
+      ['hidden characters', { outcome: { ...outcomeOf({ kept: [nit()] }), diff: HIDDEN_DIFF } }],
+      ['a finding', { outcome: outcomeOf({ kept: [major()] }) }],
+      ['a question', { outcome: outcomeOf({ disputed: [major('q')] }) }],
+      [
+        'an author who is not a member',
+        {
+          outcome: outcomeOf({ kept: [nit()] }),
+          pull: { ...MERGED, association: 'CONTRIBUTOR' },
+        },
+      ],
+    ]
+    for (const [what, over] of waits) {
+      const step = await publishStep(build({ pull: MERGED, ...over }).input)
+      assert.equal(step.notification?.kind, 'needs_you', what)
+    }
   })
 
   it('says it first when the review needs the owner and may leave no draft', async () => {

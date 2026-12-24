@@ -15,8 +15,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A pull request merged while PRowlet was reading it is no longer dropped in silence. Where the repository posts, the
   review goes out as an ordinary Comment that says so (never an approval or a request for changes), also when it was
   merged with a later commit than the one read. Where the review would have been a private draft, you are told it was
-  merged and how many findings there are (`prowlet findings` shows those above a nit). One closed without merging stops the review before its
-  next pass, with nothing posted.
+  merged and how many findings there are (`prowlet findings` shows those above a nit); with nothing above a nit it does
+  not wait for you. One closed without merging stops the review before its next pass, with nothing posted.
+- Right before an approval or a request for changes is written, PRowlet reads the pull request once more. A new commit, a
+  change back to a draft, or a `no-ai-approve` or skip label that arrived in that moment now stops the write.
 
 ## [0.1.0-beta.21] - 2026-12-24
 

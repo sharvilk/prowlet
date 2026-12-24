@@ -1117,9 +1117,10 @@ already on the pull request and records it as it always does. The head-move pass
 request merged: nothing is approved and nothing is told.
 
 **An approval and a request for changes read the pull request twice.** After their own last look and right before their
-record is written, `publisher.ts` reads it again. Merged by then: the merged path above. Closed: nothing is written. A
-read that fails holds the approval or the request back, and the review goes out as the Comment. A Comment and a draft
-are read once.
+record is written, `publisher.ts` reads it again (`changedSince`). Merged by then: the merged path above. Closed, a new
+commit, or a draft now: nothing is written, as at the first read. Other labels: the last look is asked once more with
+them, so a `no-ai-approve` or a skip label set in that moment counts. A read that fails holds the approval or the
+request back, and the review goes out as the Comment. A Comment and a draft are read once.
 
 | What the review would be | Open | Merged (same or later commit) | Closed without merging |
 | --- | --- | --- | --- |
@@ -1138,11 +1139,13 @@ Either one then says what an open pull request's review would have told: the sca
 earlier findings; the reason it needed you comes last. A line longer than 300 characters is cut between words. Every
 other notice of a merged pull request (a write GitHub refused, as for the read commit after a force-push; a pending
 review in the way; needs-you with no draft) starts with the same words, and the menu bar row says `Merged meanwhile`. A
-posted one is an ordinary posted review and does not wait for you. A dry run records what would happen: the Comment that
+posted one is an ordinary posted review and does not wait for you. Nor does one with nothing above a nit, no question, no
+warning and no reason you were needed: it is a `no_findings` notice with its nits counted. A dry run records what would happen: the Comment that
 says it was merged, or nothing where a draft would be.
 
 **Known limit.** A merged pull request whose review does not finish (it fails or is stopped) is dropped when it is next
-read, with no notice unless you asked for the review.
+read, with no notice, whether or not you asked for it; the history (`prowlet log`) says the pull request is closed or
+merged.
 
 ## A killed service's leftovers (`passRecovery.ts`)
 
@@ -3225,6 +3228,7 @@ owner's notice says why.
 | `hidden_in_code` | the change adds hidden characters to code (the policy already returns the Comment; the last look reads the same fact again) | `... the change adds invisible characters to code (the review says where).` |
 | `refused` | not a last-look reason: the request was written and GitHub refused it for certain, and the reviews showed none | `PRowlet could not request changes: GitHub refused it.` (below) |
 | `not_sent` | the same, but the writer refused to send it (`bad_request`): GitHub was never asked | `PRowlet could not send the request for changes.` |
+| `unread_before_write` | the pull request's second read, right before the ledger row, failed | `... PRowlet could not read the pull request again right before requesting them.` |
 
 ### The order of writes, and what a crash leaves
 

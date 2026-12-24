@@ -180,6 +180,7 @@ export type NotRequestedWhy =
   | 'taken_off'
   | 'refused'
   | 'not_sent'
+  | 'unread_before_write'
 
 /** The pull request as GitHub shows it now. `null` from the reader means it no longer exists. */
 export type LivePull = Pick<
@@ -1187,9 +1188,14 @@ export const noteAsideLine = (count: number): string =>
 /**
  * The "since the last review" section: the counts, then each earlier finding by title with its status; the
  * owner dismissed findings of this pull request, the ones this review re-reported, under `dismissedHeading`; and how
- * many findings one of the owner's notes set aside.
+ * many findings one of the owner's notes set aside. Nothing holds an approval of a merged pull request, so there the
+ * headings do not speak of one.
  */
-export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'): string[] {
+export function sinceLines(
+  since: Since,
+  dismissedHeading = 'Dismissed by you',
+  merged = false,
+): string[] {
   const counts = sinceCounts(since)
   const more = since.moreFixed + since.moreOpen
   const lines: string[] =
@@ -1213,7 +1219,7 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
   if (raised.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(
-      `**${dismissedHeading}, but not any more**, so they hold the approval:`,
+      `**${dismissedHeading}, but not any more**${merged ? '' : ', so they hold the approval'}:`,
       ...raised.map(
         (entry) =>
           `${listing(entry)} (dismissed ${entry.date}${
@@ -1228,7 +1234,7 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
   if (reached.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(
-      `**${dismissedHeading}**, so they do not hold the approval:`,
+      `**${dismissedHeading}**${merged ? '' : ', so they do not hold the approval'}:`,
       ...reached.map((entry) => `${listing(entry)} (dismissed ${entry.date})`),
       ...(left > 0 ? [`- and ${left} more`] : []),
     )
@@ -1313,6 +1319,7 @@ function render(
     const section = sinceLines(
       input.since,
       posted ? `Dismissed by @${input.ownerLogin}` : undefined,
+      input.merged !== null,
     )
     if (section.length > 0) lines.push('', ...section)
   }
@@ -2084,18 +2091,56 @@ async function readAgain(
   return live
 }
 
+const labelsOf = (live: LivePull): string => JSON.stringify([...live.labels].sort())
+
+/** What changed on the pull request since `first` was read; null when nothing that matters here did. */
+type ChangedSince =
+  | { merged: LivePull }
+  | { relabelled: LivePull }
+  | 'closed'
+  | 're_review_needed'
+  | 'now_a_draft'
+  | 'unreadable'
+  | null
+
 /**
- * The second read of an approval or a request for changes, right before its record: a merge takes the merged path, a
- * close writes nothing, and `unreadable` when it cannot be told, which holds the approval or the request back.
+ * The second read of an approval or a request for changes, right before its record. A merge takes the merged path; a
+ * close, a new commit and a draft end as they do at the first read; other labels are looked at again, since one may
+ * forbid the write; and `unreadable`, when it cannot be told, holds the approval or the request back.
  */
-async function endedSince(
-  input: ReadInput,
-): Promise<{ merged: LivePull } | 'closed' | 'unreadable' | null> {
+async function changedSince(input: ReadInput, first: LivePull): Promise<ChangedSince> {
   const live = await readAgain(input)
   if (live === 'pull_request_gone') return 'closed'
   if (typeof live === 'string') return 'unreadable'
   if (live.merged) return { merged: live }
-  return live.state === 'open' ? null : 'closed'
+  if (live.state !== 'open') return 'closed'
+  if (live.draft) return 'now_a_draft'
+  if (live.headSha !== input.reviewedHead) return 're_review_needed'
+  return labelsOf(live) === labelsOf(first) ? null : { relabelled: live }
+}
+
+/** The approval's own last look; a look that fails is a reason to hold it back. */
+async function approvalHoldNow(
+  approval: NonNullable<ReadInput['approval']>,
+  live: LivePull,
+): Promise<ApprovalHold | null> {
+  try {
+    return await approval.before(live)
+  } catch {
+    return { why: 'unreadable' }
+  }
+}
+
+/** The request's own last look; a look that fails is a reason to hold it back. */
+async function requestHoldNow(
+  changes: NonNullable<ReadInput['changes']>,
+  live: LivePull,
+): Promise<NotRequestedWhy | null> {
+  try {
+    return await changes.before(live)
+  } catch {
+    return 'unreadable'
+  }
 }
 
 /**
@@ -2149,20 +2194,19 @@ export async function publish(
   let approvalWhy: NotApprovedWhy | null = null
   let notesNow: readonly StateNote[] | undefined
   if (input.approval !== null) {
-    try {
-      const hold = await input.approval.before(live)
-      approvalWhy = hold === null ? null : hold.why
-      notesNow = hold?.notes
-    } catch {
-      approvalWhy = 'unreadable'
-    }
-    const since = await endedSince(input)
-    if (since === 'closed') return outcome('closed')
-    if (since === 'unreadable') approvalWhy ??= 'unreadable'
-    else if (since !== null) {
+    let hold = await approvalHoldNow(input.approval, live)
+    const since = await changedSince(input, live)
+    if (since === 'unreadable') hold ??= { why: 'unreadable' }
+    else if (typeof since === 'string') return outcome(since)
+    else if (since !== null && 'relabelled' in since) {
+      live = since.relabelled
+      hold ??= await approvalHoldNow(input.approval, live)
+    } else if (since !== null) {
       live = since.merged
       input = onMerged(input, live)
     }
+    approvalWhy = hold?.why ?? null
+    notesNow = hold?.notes
     if (approvalWhy === null && input.approval !== null) {
       try {
         if ((await input.approval.log()) === 'already') return outcome('approval_unconfirmed')
@@ -2177,11 +2221,7 @@ export async function publish(
   // written first; when one of those does not hold, the review goes out as the Comment the policy would have chosen.
   let requestWhy: NotRequestedWhy | null = afterRefusal ?? null
   if (input.changes !== null && afterRefusal === undefined) {
-    try {
-      requestWhy = await input.changes.before(live)
-    } catch {
-      requestWhy = 'unreadable'
-    }
+    requestWhy = await requestHoldNow(input.changes, live)
     if (requestWhy === null) {
       const keys = findingKeys(input)
       // The row is written after the body is known to fit, in both layouts the write may use, so a review that cannot be
@@ -2209,10 +2249,13 @@ export async function publish(
         if (orphan === 'unreadable') requestWhy = 'unreadable'
       }
     }
-    const since = await endedSince(input)
-    if (since === 'closed') return outcome('closed')
-    if (since === 'unreadable') requestWhy ??= 'unreadable'
-    else if (since !== null) {
+    const since = await changedSince(input, live)
+    if (since === 'unreadable') requestWhy ??= 'unread_before_write'
+    else if (typeof since === 'string') return outcome(since)
+    else if (since !== null && 'relabelled' in since) {
+      live = since.relabelled
+      requestWhy ??= await requestHoldNow(input.changes, live)
+    } else if (since !== null) {
       live = since.merged
       input = onMerged(input, live)
     }
@@ -2530,7 +2573,8 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'own_review' ||
     why === 'taken_off' ||
     why === 'refused' ||
-    why === 'not_sent'
+    why === 'not_sent' ||
+    why === 'unread_before_write'
   )
 }
 
