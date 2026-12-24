@@ -172,14 +172,23 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const aside = deps.aside?.()
     if (aside === undefined) return deps.review()
     let broke: { error: unknown } | undefined
-    const turn = await deps.review(async (jobId) => {
+    const standAside: StandAside = async (jobId) => {
       if (broke !== undefined) return
       try {
         await gap(aside, jobId)
       } catch (error) {
         broke = { error }
       }
-    })
+    }
+    let turn: Turn
+    try {
+      turn = await deps.review(standAside)
+    } catch (error) {
+      if (broke === undefined) throw error
+      throw new AggregateError([broke.error, error], 'a gap and then the big review failed', {
+        cause: error,
+      })
+    }
     if (broke !== undefined) throw broke.error
     return turn
   }

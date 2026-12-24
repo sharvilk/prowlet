@@ -364,6 +364,27 @@ describe('a big review lets ordinary ones pass', () => {
     assert.equal(w.count('COMMENTED'), 1)
   })
 
+  it('reports both when a gap throws and the large review then throws too', async () => {
+    const run = scripted({
+      ordinary: () => {
+        throw Object.assign(new Error('the disk is gone'), { code: 'EIO' })
+      },
+    })
+    const booted = await boot(w, {
+      reviewer: async (given) => {
+        const result = await run.reviewer(given)
+        if (given.number === 1) throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+        return result
+      },
+    })
+    bigFirst()
+    queued(2)
+    const { code, out } = await booted.start(NOW, 3)
+    assert.equal(code, 1)
+    assert.match(out, /failed unexpectedly \(EIO\)/)
+    assert.match(out, /failed unexpectedly \(ENOSPC\)/)
+  })
+
   it('ends both on a stop, and both go back to the queue once', async () => {
     const stop = { now: (): void => undefined }
     const run = scripted({
