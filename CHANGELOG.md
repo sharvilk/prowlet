@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- A review with something that holds its approval starts with **Fix before merging (N)**, each finding with the reason
+  it cannot wait, then says how many can follow later; an inline comment of the first kind says so in its heading.
+  `prowlet findings`, the window and the terminal screen mark the same findings. `[publishing] fix_first = false` turns
+  the list off.
+
 - `[review] lookups = true` (off unless set) lets the passes that look for problems look things up with four read-only
   tools of PRowlet's own: the commits that changed a file, who last changed each line, the checks on the commit with the
   end of a failed GitHub Actions log, and the comments and reviews on the pull request. What they look up goes to
@@ -23,6 +28,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   does, with the same checks. If PRowlet has left another draft since the question, nothing is posted.
 
 ### Changed
+
+- Under `approval_mode = "balanced"` no number of minor findings decides an approval any more. The verifier says for
+  each finding whether it must be fixed before merging; one minor that must, or that nobody answered for, holds the
+  approval, and any number that can follow are listed with it. An approval that was waiting for checks when you upgrade
+  is not sent; the next review decides. `strict` and `lenient` are unchanged.
 
 - A pull request left for you to review now says so when a private draft is waiting: "Draft ready, your own review
   needed" instead of "Needs you". With or without a draft the reason comes first, then the title and the counts. The
