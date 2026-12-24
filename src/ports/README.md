@@ -489,14 +489,16 @@ finished").
 
 | Column | |
 | --- | --- |
-| `repo`, `number`, `hash` | the pull request and the hash of what the pass was sent; together the key |
+| `repo`, `number`, `hash` | the pull request and the hash that tells the pass apart (for a pass of a part, its prompt without the map of the other parts and, for the trace, the commit messages; for the plan, no prompt), with model, effort, tools and version; together the key |
 | `pass`, `commit_sha`, `cost_usd`, `created_at` | which pass, the commit it read, what it cost, when (milliseconds) |
-| `body` | JSON: the parsed answer (findings with what the cleaner removed, or the plan) and the tool calls: tool, path opened, line range. Never a prompt or a diff |
+| `body` | JSON: the parsed answer (findings with what the cleaner removed, or the plan: its groups of paths) and the tool calls: tool, path opened, place searched, line range. Never a prompt or a diff |
 
 `saveKeptPass` replaces the row of the same key and then removes the oldest rows past 100 for the pull request and 400 in
-all. Rows go with `finish(done)`, with `retire(dropped)`, when `noteHeadSeen` reads `closed` or `merged`, when
-`saveCheck` skips the pull request as `not_open` or `repo_not_allowed`, with `clearKeptPasses` (`prowlet reset` calls it
-before the history is put aside), and in the sweep after two days.
+all. Rows go with `finish(done)`, with `retire(dropped)` for any reason but `not_open`, when `noteHeadSeen` reads
+`closed`, when `saveCheck` skips the pull request as `repo_not_allowed`, with `forgetKeptPasses` (the watcher calls it
+for a pull request it reads as closed without merging), with `clearKeptPasses` (`prowlet reset` calls it before the
+history is put aside), and in the sweep after two days or once `head_seen` says `closed`. A merged pull request's rows
+stay until its review ends or they are two days old.
 
 ### What is kept, and for how long
 

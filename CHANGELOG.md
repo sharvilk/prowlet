@@ -21,8 +21,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Changed
 
 - A big review that a usage limit, a restart or a new commit stopped keeps the parts it finished: the next review of
-  the pull request does not pay again for a pass that would be sent the same text and whose files are unchanged. The
-  history line says how many were taken. The state database gains a table, so an older PRowlet does not open it.
+  the pull request pays for the parts that changed, the pass across and the checks, and keeps the earlier grouping of
+  the files. The history line says how many passes were taken. The state database gains a table, so an older PRowlet
+  does not open it.
 - Under `approval_mode = "balanced"` no number of minor findings decides an approval any more. The verifier says for
   each finding whether it must be fixed before merging; one minor that must, or that nobody answered for, holds the
   approval, and any number that can follow are listed with it. That now includes a minor of the intent lens, which held
