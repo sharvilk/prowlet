@@ -8,6 +8,7 @@
 import type { EngineFailure } from './engineTypes.js'
 import type { PanelOptions, PanelReviewResult } from './panel.js'
 import type { PanelResult } from './panelResult.js'
+import type { GithubHttp } from './watch-ports.js'
 import type { ReviewJob } from './watch-types.js'
 
 export type ReviewRecord =
@@ -43,4 +44,6 @@ export type ReviewRunner = (
   job: ReviewJob,
   options: PanelOptions,
   signal?: AbortSignal,
+  /** For reads the review can do without: the port the request reserve guards. Left out, the runner's own. */
+  optionalReads?: GithubHttp,
 ) => Promise<PanelReviewResult>

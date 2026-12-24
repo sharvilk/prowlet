@@ -246,6 +246,7 @@ export function panelOptionsFor(
     approvalTraceEffort: review.approvalTraceEffort,
     tiebreakEffort: review.tiebreakEffort,
     lensesDisagree: review.lensesDisagree,
+    ...(review.lookups ? { lookups: true } : {}),
     big: {
       minLines: review.bigMinLines,
       minFiles: review.bigMinFiles,

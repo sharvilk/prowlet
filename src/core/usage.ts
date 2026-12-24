@@ -44,6 +44,8 @@ export type RunUsage = {
 export type PassUsage = {
   pass: PassName
   usage: RunUsage
+  /** Calls to PRowlet's lookup tools; absent when the pass made none. Not stored with the usage figures. */
+  lookups?: number
   /** The pass ran a second time, this being that run, because its first answer could not be read. Not stored. */
   askedAgain?: true
 }

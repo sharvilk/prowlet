@@ -16,6 +16,8 @@
 //                                               is reviewed in parts                              3000
 //              big_min_files  the same          from this many changed files                      100
 //              big_review_budget_usd  dollars, 0 for none  all of one big pull request            30
+//              lookups       true or false      the passes that look for problems may look up the      false
+//                                               history of a file, the checks and the comments
 //   [needs_you] lenses_disagree  "tiebreak" or "hold"
 //                                               what happens to findings the lenses rated on both sides of the
 //                                               nit line: a tie-break pass settles them, or none runs and
@@ -65,6 +67,8 @@ export type ReviewSettings = {
   bigMinFiles: number | null
   /** The dollars all of one big review may spend; null for no limit. */
   bigReviewBudgetUsd: number | null
+  /** Passes get PRowlet's read-only lookup tools (lookups.ts). */
+  lookups: boolean
 }
 
 export type LensesDisagree = 'tiebreak' | 'hold'
@@ -81,6 +85,7 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   bigMinLines: 3000,
   bigMinFiles: 100,
   bigReviewBudgetUsd: 30,
+  lookups: false,
 }
 
 /** The `trace_model` and `tiebreak_model` value that makes the pass run on the lenses' model. */
@@ -97,6 +102,7 @@ export const REVIEW_KEYS = [
   'big_min_lines',
   'big_min_files',
   'big_review_budget_usd',
+  'lookups',
 ] as const
 
 /** Each bar of `[review]` with the setting it fills. */
@@ -123,6 +129,11 @@ export function resolveReview(table: TomlTable | undefined, say: Say): ReviewSet
   if (trace !== undefined) {
     if (typeof trace === 'boolean') review.trace = trace
     else say('review.trace', 'must be true or false (without quotes)')
+  }
+  const lookups = table['lookups']
+  if (lookups !== undefined) {
+    if (typeof lookups === 'boolean') review.lookups = lookups
+    else say('review.lookups', 'must be true or false (without quotes)')
   }
   const model = table['trace_model']
   if (model !== undefined) {
@@ -182,6 +193,9 @@ export function resolveNeedsYou(table: TomlTable | undefined, say: Say): LensesD
 export function describeReview(review: ReviewSettings): string[] {
   const set: string[] = []
   if (review.trace !== DEFAULT_REVIEW_SETTINGS.trace) set.push(`review.trace = ${review.trace}`)
+  if (review.lookups !== DEFAULT_REVIEW_SETTINGS.lookups) {
+    set.push(`review.lookups = ${review.lookups}`)
+  }
   if (review.traceModel !== DEFAULT_REVIEW_SETTINGS.traceModel) {
     set.push(`review.trace_model = "${review.traceModel ?? FOLLOW_REVIEW_MODEL}"`)
   }

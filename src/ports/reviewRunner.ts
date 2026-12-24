@@ -35,6 +35,8 @@ import { createHash } from 'node:crypto'
 
 import { fail } from '../core/engineTypes.js'
 import { numstatTotals, pastBar } from '../core/bigFacts.js'
+import { gatherLookupFacts } from '../core/lookupFacts.js'
+import type { LookupProgram } from '../core/lookups.js'
 import { runPanel } from '../core/panel.js'
 import type { PanelOptions } from '../core/panel.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
@@ -118,6 +120,8 @@ export function gitReviewRunner(deps: {
   /** Waits before the one retry of a transient read; a timer unless a test hands in another. */
   sleep?: Sleep
   claudeFile?: string
+  /** How the lookup tool server is started; absent means reviews have no lookup tools. */
+  lookupProgram?: LookupProgram
   /** Where each `claude` run is written down while it runs, with the job it belongs to. */
   passes?: PassLedger
   /** PRowlet's state folder, which no pass may read; each pass is started with a deny rule for it. */
@@ -185,7 +189,7 @@ export function gitReviewRunner(deps: {
     }
   }
 
-  return async (job, options, signal) => {
+  return async (job, options, signal, optionalReads) => {
     const cancelled = () => ({
       stage: 'workspace' as const,
       ...fail('aborted', 'the review was cancelled'),
@@ -431,6 +435,7 @@ export function gitReviewRunner(deps: {
           programs: deps.programs,
           rng: deps.rng,
           ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
+          ...(deps.lookupProgram === undefined ? {} : { lookupProgram: deps.lookupProgram }),
           ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),
           ...(real === undefined ? {} : { stateFolderReal: real }),
           ...(ledger === undefined ? {} : { passes: forJob(ledger, job.jobId) }),
@@ -450,6 +455,23 @@ export function gitReviewRunner(deps: {
           reviewMd,
           repoMemory,
           ...(signal === undefined ? {} : { signal }),
+          ...(options.lookups === true
+            ? {
+                lookupFacts: () =>
+                  gatherLookupFacts(
+                    optionalReads ?? deps.github(),
+                    {
+                      repo: `${job.repo.owner}/${job.repo.name}`.toLowerCase(),
+                      number: job.number,
+                      commit: job.headSha,
+                      base: job.baseSha,
+                      author: job.author,
+                      reviewer: deps.account(),
+                    },
+                    signal,
+                  ),
+              }
+            : {}),
         },
         withPullText(options, { body: text.body, commitMessages }),
       )

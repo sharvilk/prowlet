@@ -42,6 +42,7 @@ import { createRepoAccess } from './repoAccess.js'
 import { nodePassLedger, PASSES_FOLDER } from './passLedger.js'
 import { reclaimOrHold } from './passReclaim.js'
 import { forJob, gitReviewRunner } from './reviewRunner.js'
+import { lookupProgram } from './lookupProgram.js'
 import { openWatchStateReadOnly, openWatchStore } from './watch-store.js'
 import { makeCheckFolder, nodeWorkspace, workspaceLeftovers } from './workspace.js'
 
@@ -311,6 +312,7 @@ export function nodeApp(deps: {
         stateFolder: paths.folder,
         stateFolderReal: () => realStateFolder(paths.folder),
         passes: ledger,
+        lookupProgram: lookupProgram(),
         maxClonesBytes: config.clones.maxGib === null ? null : config.clones.maxGib * 1024 ** 3,
         limits: config.limits,
         timeouts: config.timeouts,

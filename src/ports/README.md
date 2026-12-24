@@ -1700,6 +1700,22 @@ inside the owner's Claude terminal, that terminal's `claude` is its ancestor, no
 Recorded process ids and groups are pruned against each table: one that is gone, or whose process is not a `claude`, is
 not treated as PRowlet's own.
 
+## lookupServer.ts, lookupProgram.ts: the lookup tool server
+
+`prowlet lookup-server <run folder>` is a hidden command (in no help) that `claude` starts for one pass when
+`[review] lookups` is on. It opens neither PRowlet's state nor GitHub. It reads `facts.json` in the folder
+(`WorkspacePort.shareWithLookups` writes it, mode 0600, with where the clone's objects are; it is removed with the run
+folder), answers line-delimited JSON-RPC on standard input and output one request at a time, and writes nothing else to
+standard output. A line over 256 KiB is dropped. It ends when its input closes, on SIGINT or SIGTERM, or when the
+process that started it is gone: the running git is ended and the tool calls still waiting are dropped. git is not started in a group of its own, so it ends with the pass. `PROWLET_LOOKUP_TOOLS` names the pass's tools; it
+lists and answers no others. `PROWLET_LOOKUP_HISTORY` is `marked` or, for anything else, bare: how the history tools
+show the pull request's own commits (see `core/README.md`, "Lookups"). `lookupProgram.ts` says how it is started: the running Node on `bin/prowlet.mjs`. What the
+tools answer is in `core/lookupServer.ts`.
+
+```text
+printf '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' | PROWLET_LOOKUP_TOOLS=git_log prowlet lookup-server <run folder>
+```
+
 ## Tests
 
 `tests/ports/` runs these against fakes and real SQLite; `tests/lint/github-read-only.test.ts` reads the source and

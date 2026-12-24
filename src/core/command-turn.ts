@@ -1137,6 +1137,8 @@ export async function claimAndReview(
         }),
     },
     stop,
+    // Observed and guarded like the watch pass's reads, so the reserve holds them back and learns from them.
+    deps.http,
   )
   const record = summarizeReview(result)
   const now = clock.now()
@@ -1162,7 +1164,9 @@ export async function claimAndReview(
     if (attempt > 0) {
       const totals = sumUsage(passes.map((p) => p.usage))
       const again = passes.filter((p) => p.askedAgain === true).map((p) => p.pass)
-      const detail = attemptSentence(attempt, totals, again)
+      const lookups = passes.reduce((sum, pass) => sum + (pass.lookups ?? 0), 0)
+      const asked = lookups === 0 ? '' : `, ${lookups} ${lookups === 1 ? 'lookup' : 'lookups'}`
+      const detail = `${attemptSentence(attempt, totals, again)}${asked}`
       log({ kind: 'review_usage', ...target, detail })
     }
   })
