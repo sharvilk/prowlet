@@ -69,13 +69,13 @@ export type MenuRow =
       key?: string
     }
 
-/** What a change of should be spoken aloud: something waits for the owner, or PRowlet has a problem. */
+/** What a change should be spoken aloud for: something waits for the owner, or PRowlet has a problem. */
 export type Attention = 'none' | 'needs' | 'problem'
 
 export type MenuModel = {
   version: StatesVersion
   icon: IconState
-  /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause hides the count's tile, not the need). */
+  /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause changes the owl, not the need). */
   attention: Attention
   /** The count shown beside the icon; empty when nothing needs the owner. */
   countText: string
@@ -94,8 +94,8 @@ export type MenuInput = {
   dailyCap: number | null
   /** Which states the asker knows; 2 when not said. */
   states?: StatesVersion
-  /** The recent items (by id) whose approval was withdrawn or found dismissed; the inbox document does not say. */
-  withdrawn?: ReadonlySet<number>
+  /** When each recent approval that still stands was given, by the item's id, in ms; the inbox document does not say. */
+  approvals?: ReadonlyMap<number, number>
   /** When quiet hours next begin (ms); null or absent when none are set. */
   quietStartsAt?: number | null
   /** The pull requests being reviewed right now; the inbox document does not name them. */
@@ -513,7 +513,8 @@ function pausedCondition(
   const saidAgo = ms === null ? '' : ` ${ageSpoken(ms)} ago`
   const saidWaiting = queued > 0 ? `${plural(queued, 'review', 'reviews')} waiting` : 'reviews wait'
   return {
-    kind: paused.by === 'you' ? 'paused' : 'waiting',
+    // Either way it stands until the owner resumes it: PRowlet pausing itself is not a wait that ends by itself.
+    kind: 'paused',
     line: `Paused${ago}${limit} · ${waiting}`,
     spoken: paused.by === 'you' ? 'paused by you' : 'paused, usage limit reached',
     said: `Paused${paused.by === 'you' ? ' by you' : ' for the usage limit'}${saidAgo}, ${saidWaiting}`,
@@ -658,12 +659,15 @@ function attentionOf(condition: Condition | null, needs: number): Attention {
   return needs > 0 ? 'needs' : 'none'
 }
 
-/** When the newest approval that still stands was posted, if that was under a minute ago; null otherwise. */
-function approvedAt(inbox: InboxDocument, withdrawn: ReadonlySet<number>): number | null {
+/**
+ * When the newest approval that still stands was given, if that was under a minute ago; null otherwise. Not when its
+ * notification went out: one that could not be sent goes out later, and the approval is then no news.
+ */
+function approvedAt(inbox: InboxDocument, approvals: ReadonlyMap<number, number>): number | null {
   const now = Date.parse(inbox.generatedAt)
   for (const item of inbox.recent) {
-    if (item.kind !== 'approved' || withdrawn.has(item.id)) continue
-    const at = Date.parse(item.at)
+    const at = item.kind === 'approved' ? approvals.get(item.id) : undefined
+    if (at === undefined) continue
     // a time in the future (the clock was set back) is not "a moment ago"
     if (at <= now && now - at < APPROVED_SHOWN_MS) return at
   }
@@ -770,7 +774,7 @@ export function buildMenuModel(input: MenuInput): MenuModel {
   const reviewing = inbox.health.queue.reviewing > 0
   const condition = conditionOf(inbox, input.githubFailure)
   const states = input.states ?? MENU_MODEL_VERSION
-  const approval = approvedAt(inbox, input.withdrawn ?? new Set())
+  const approval = approvedAt(inbox, input.approvals ?? new Map())
   const facts: IconFacts = {
     condition: condition?.kind ?? null,
     needs: total,

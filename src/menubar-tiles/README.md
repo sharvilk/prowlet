@@ -20,7 +20,7 @@ PNGs. They are copied into the built package (`dist/menubar-tiles`, by `scripts/
 | `retrying` | eyes looking aside | GitHub or Claude does not answer or slows PRowlet down; it tries again by itself | nothing |
 | `quiet` | green, asleep under a moon | the quiet hours, in which it starts no review | nothing |
 | `approved` | happy eyes | PRowlet approved a pull request less than a minute ago | nothing |
-| `paused` | grey, eyes closed | the owner paused it | resume it |
+| `paused` | grey, eyes closed | the owner paused it, or PRowlet paused itself because the usage limit kept coming back | resume it |
 | `problem` | rose, crossed eyes | it does not run, Claude is off for the account, reviews keep failing, or the GitHub sign-in ended | fix it; the menu says what |
 
 **Colour says how much it matters, the eyes say what it is.** Green: all is well, even when something waits. Grey: no

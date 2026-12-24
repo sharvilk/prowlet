@@ -93,15 +93,14 @@ async function model(context: CommandContext, states: StatesVersion): Promise<nu
       firstReviewWaits(store, config.watch, now).until,
       quietHours,
     )
-    const withdrawn = view.recent.flatMap((item) =>
-      item.kind === 'approved' && item.jobId !== null && store.isApprovalSettled(item.jobId)
-        ? [item.id]
-        : [],
+    const approvals = view.recent.filter(
+      (item) =>
+        item.kind === 'approved' && (item.jobId === null || !store.isApprovalSettled(item.jobId)),
     )
     const menu = buildMenuModel({
       inbox: inboxDocument(view),
       states,
-      withdrawn: new Set(withdrawn),
+      approvals: new Map(approvals.map((item) => [item.id, item.raisedAt])),
       quietStartsAt: nextQuietStart(now, quietHours, timeZone),
       windowEnabled: config.window.enabled,
       dailyCap: config.schedule.dailyCap,

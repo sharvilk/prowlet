@@ -38,6 +38,11 @@ export class OldAppKept extends Error {
     this.path = path
   }
 }
+/**
+ * The SHA-256 of the pictures' names and bytes, written into the source as a comment: an installed app whose pictures are
+ * older then differs from what this version would write, and `status` and `doctor` say so. A test holds it to the files.
+ */
+export const PICTURES_MARK = '15a6b6de7e34037f7346c6ed7b01e7d55a60f74a8c9d28927faf5a712f1ece09'
 /** The folder, in the applet's resources, that holds the tile pictures. */
 export const TILES_FOLDER = 'tiles'
 /** The priority of the VoiceOver announcement: medium. */
@@ -123,6 +128,7 @@ export function appletSource(input: AppletInput): string {
   const icons = ICON_STATES.map((name) => appleScriptString(name)).join(', ')
   const watched = WATCHED_FILES.map((name) => appleScriptString(name)).join(', ')
   return `${SOURCE_MARKER}
+-- Pictures ${PICTURES_MARK}
 use AppleScript version "2.4"
 use framework "Foundation"
 use framework "AppKit"
@@ -300,15 +306,29 @@ on startPoll()
 		set pollDeadline to current application's NSDate's dateWithTimeIntervalSinceNow:commandSeconds
 		my armTimer()
 	else
-		my forgetPoll()
+		outPipe's fileHandleForWriting()'s closeFile()
+		my letGo(outHandle, false)
 		my showFallback()
 	end if
 end startPoll
 
--- Only the poll's own observer: the clicks still running are watched by the same object.
-on forgetPoll()
-	current application's NSNotificationCenter's defaultCenter()'s removeObserver:me |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:pollHandle
-end forgetPoll
+-- Done with a command's output: its observer goes, and the file is closed. Nothing else closes it, and the app runs for
+-- weeks: at the limit of open files no command can be started any more. A file still being read (its command was ended)
+-- must not be closed under the reader, so it is closed when the read ends. Only this file's own observer is touched: the
+-- other commands still running are watched by the same object.
+on letGo(aHandle, wasRead)
+	set theCentre to current application's NSNotificationCenter's defaultCenter()
+	theCentre's removeObserver:me |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:aHandle
+	if wasRead then
+		aHandle's closeFile()
+	else
+		theCentre's addObserver:me selector:"readLate:" |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:aHandle
+	end if
+end letGo
+
+on readLate:aNote
+	my letGo(aNote's object(), true)
+end readLate:
 
 on outputRead:aNote
 	set pollData to aNote's userInfo()'s objectForKey:(current application's NSFileHandleNotificationDataItem)
@@ -320,17 +340,18 @@ on checkPoll()
 	set expired to ((pollDeadline's timeIntervalSinceNow()) as real) is less than 0
 	if (not finished) and (not expired) then return
 	if not finished then pollTask's terminate()
-	my forgetPoll()
+	my letGo(pollHandle, pollDone)
 	set theModel to missing value
 	if finished and pollData is not missing value then
 		if ((pollTask's terminationStatus()) as integer) is 0 then set theModel to my parseModel(pollData)
 	end if
 	set pollTask to missing value
 	set pollData to missing value
-	if theModel is missing value then
-		my showFallback()
-	else
+	if theModel is not missing value then
 		my render(theModel)
+	else if not pollAgain then
+		-- with another question due at once (the Mac woke in the middle of this one), that answer decides
+		my showFallback()
 	end if
 	if pollAgain then my startPoll()
 end checkPoll
@@ -358,7 +379,8 @@ on startCommand(arguments)
 		clickDeadlines's addObject:(current application's NSDate's dateWithTimeIntervalSinceNow:clickSeconds)
 		my armTimer()
 	else
-		current application's NSNotificationCenter's defaultCenter()'s removeObserver:me |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:errorHandle
+		errorPipe's fileHandleForWriting()'s closeFile()
+		my letGo(errorHandle, false)
 		my showAlert(${appleScriptString(ALERT_NOT_STARTED)})
 	end if
 end startCommand
@@ -384,7 +406,7 @@ on reapClicks()
 			set errorData to clickErrors's objectForKey:errorKey
 			-- the error stream may be read a moment after the command ends
 			if (not failed) or errorData is not missing value or expired then
-				current application's NSNotificationCenter's defaultCenter()'s removeObserver:me |name|:(current application's NSFileHandleReadToEndOfFileCompletionNotification) object:errorHandle
+				my letGo(errorHandle, errorData is not missing value)
 				clickErrors's removeObjectForKey:errorKey
 				clickTasks's removeObjectAtIndex:i
 				clickPipes's removeObjectAtIndex:i
@@ -471,7 +493,9 @@ on parseModel(rawData)
 	set parsed to current application's NSJSONSerialization's JSONObjectWithData:rawData options:0 |error|:(missing value)
 	if parsed is missing value then return missing value
 	if not ((parsed's isKindOfClass:(current application's NSDictionary)) as boolean) then return missing value
-	if ((parsed's objectForKey:"version") as integer) is not modelVersion then return missing value
+	set theVersion to parsed's objectForKey:"version"
+	if theVersion is missing value then return missing value
+	if (theVersion as integer) is not modelVersion then return missing value
 	return parsed
 end parseModel
 
@@ -600,6 +624,8 @@ export function plistEdits(): string[][] {
   return [
     ['-replace', 'LSUIElement', '-bool', 'true'],
     ['-replace', 'NSHighResolutionCapable', '-bool', 'true'],
+    // macOS slows the timers of an app nobody looks at; this one looks every few seconds and does almost nothing.
+    ['-replace', 'NSAppSleepDisabled', '-bool', 'true'],
     ['-replace', 'CFBundleIdentifier', '-string', BUNDLE_ID],
     ['-replace', 'CFBundleName', '-string', 'PRowlet'],
     ['-replace', 'CFBundleDisplayName', '-string', 'PRowlet'],

@@ -51,23 +51,24 @@ async function ask(config: string, args = ['--states', '2']): Promise<MenuModel>
   return JSON.parse(out.join('')) as MenuModel
 }
 
+const NOTIFICATION: NewNotification = {
+  kind: 'needs_you',
+  jobId: null,
+  repo: 'acme/api',
+  number: 412,
+  headSha: 'a'.repeat(40),
+  title: 'Add retry to the uploader',
+  summary: 'The pull request comes from a fork, so it needs your own review.',
+  counts: null,
+  reviewId: null,
+  condition: null,
+  episode: null,
+  dry: false,
+  createdAt: T0,
+}
+
 function notify(over: Partial<NewNotification>, sentAt: number): number {
-  const id = store.raiseNotification({
-    kind: 'needs_you',
-    jobId: null,
-    repo: 'acme/api',
-    number: 412,
-    headSha: 'a'.repeat(40),
-    title: 'Add retry to the uploader',
-    summary: 'The pull request comes from a fork, so it needs your own review.',
-    counts: null,
-    reviewId: null,
-    condition: null,
-    episode: null,
-    dry: false,
-    createdAt: sentAt,
-    ...over,
-  })
+  const id = store.raiseNotification({ ...NOTIFICATION, createdAt: sentAt, ...over })
   assert.notEqual(id, null)
   store.markSent(id as number, sentAt)
   return id as number
@@ -208,11 +209,12 @@ describe('each state, from stored facts', () => {
     })
   }
 
-  it('waits for Claude too when PRowlet paused itself because the limit kept coming back', async () => {
+  it('is paused, not waiting, when PRowlet paused itself: that lasts until the owner resumes it', async () => {
     store.patchState({ paused: true, pausedAt: T0 - MIN, pausedFor: 'usage-limit' })
     const model = await ask(BASE)
-    assert.equal(model.icon, 'waiting')
-    assert.equal(model.spoken, 'PRowlet, waiting for Claude, usage limit reached')
+    assert.equal(model.icon, 'paused')
+    assert.equal(model.spoken, 'PRowlet, paused, usage limit reached')
+    assert.equal(model.refreshAt, null)
     assert.equal((await ask(BASE, [])).spoken, 'PRowlet, paused, usage limit reached')
   })
 
@@ -269,7 +271,7 @@ describe('each state, from stored facts', () => {
 })
 
 describe('just approved', () => {
-  it('lasts one minute from when the approval was posted', async () => {
+  it('lasts one minute from when the approval was given', async () => {
     for (const [ago, icon] of [
       [0, 'approved'],
       [APPROVED_SHOWN_MS - 1, 'approved'],
@@ -281,6 +283,18 @@ describe('just approved', () => {
       approve(T0 - ago)
       assert.equal((await ask(BASE)).icon, icon, `${ago} ms ago`)
     }
+  })
+
+  it('counts from the approval, not from a notification that went out late', async () => {
+    const id = store.raiseNotification({
+      ...NOTIFICATION,
+      kind: 'approved',
+      number: 31,
+      summary: null,
+      createdAt: T0 - 9 * HOUR,
+    })
+    store.markSent(id as number, T0 - 5000)
+    assert.equal((await ask(BASE)).icon, 'idle')
   })
 
   it('is not said of an approval that was withdrawn, a forgotten outcome included', async () => {

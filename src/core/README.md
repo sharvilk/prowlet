@@ -7837,9 +7837,9 @@ latest one, in memory, for the next time the menu opens. On disk there are only 
 | `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries exactly these environment variables and no others: `PATH` (Node's folder, the owner's absolute `PATH` entries, then the system's), `HOME`, `USER` and `LOGNAME` (the shell's, else the account's name), `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` when set to a usable path, and `PROWLET_HOME` when the owner moved the state folder; never a token |
 
 **The model (`menubar-model.ts`).** Pure, fixed wording:
-`buildMenuModel({ inbox, windowEnabled, dailyCap, states?, reviewing?, githubFailure?, noRepos?, withdrawn?, quietStartsAt? })`.
-The inbox document does not carry the pull requests being reviewed now, why the last watch pass failed, which approvals
-have been withdrawn, or when quiet hours next begin, so `prowlet menubar model` reads them from the state database and
+`buildMenuModel({ inbox, windowEnabled, dailyCap, states?, reviewing?, githubFailure?, noRepos?, approvals?, quietStartsAt? })`.
+The inbox document does not carry the pull requests being reviewed now, why the last watch pass failed, when each approval
+that still stands was given, or when quiet hours next begin, so `prowlet menubar model` reads them from the state database and
 the settings beside it.
 
 - *Icon:* one of ten states (`ICON_STATES`, two pictures each in `src/menubar-tiles/`). The first that is true:
@@ -7847,10 +7847,10 @@ the settings beside it.
   | Order | State | True when |
   | --- | --- | --- |
   | 1 | `problem` | the service is not running, Claude is switched off for the account, reviews are failing in a row, the GitHub sign-in expired or answers as another account |
-  | 2 | `paused` | the owner paused reviewing |
-  | 3 | `waiting` | the Claude usage limit (waiting it out, or PRowlet paused itself because it kept coming back) |
+  | 2 | `paused` | the owner paused reviewing, or PRowlet paused itself because the usage limit kept coming back: either way only `prowlet resume` ends it |
+  | 3 | `waiting` | the Claude usage limit, which PRowlet waits out by itself |
   | 4 | `needs`, or `needs-reviewing` while a review runs | something needs the owner |
-  | 5 | `approved` | an approval of PRowlet's was posted less than a minute ago (`APPROVED_SHOWN_MS`) and still stands: one withdrawn or found dismissed does not count, nor one dated in the future |
+  | 5 | `approved` | an approval of PRowlet's was given less than a minute ago (`APPROVED_SHOWN_MS`; not when its notification went out, which can be later) and still stands: one withdrawn or found dismissed does not count, nor one dated in the future |
   | 6 | `reviewing` | a review runs |
   | 7 | `retrying` | GitHub unreachable or rate limiting, Claude throttling, or the request reserve holding |
   | 8 | `quiet` | quiet hours |
@@ -7951,8 +7951,12 @@ the applet itself.
   Mac with a small database). While PRowlet writes continuously, as during a review, that is at most one question every 3
   seconds.
 - *How fast it shows:* something PRowlet writes, within about 5 s; a named time and waking, within about 2 s; a PRowlet
-  that died writes nothing, so that shows at the 30-second question. These follow from the intervals; macOS can delay
-  the timers of a background app, which has not been measured.
+  that died writes nothing, so that shows at the 30-second question. Measured on a Mac's real menu bar over 18 changes, every
+  state among them: 0.1 to 3.6 s, half of them under 1.7 s; at rest the app used about 0.1% of one core. macOS may slow the
+  timers of an app nobody looks at, so its Info.plist asks for that not to happen (`NSAppSleepDisabled`).
+- *Every file is closed.* Each question, and each click, opens a pipe to read the command's output. `letGo` closes it once
+  it has been read, and, for a command that had to be ended, when that read ends. Nothing else would: left open, a file
+  for each question reaches macOS's limit of open files within a day, and from then on no command can be started.
 - *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
   built when the menu is about to open, from the model the last question stored, because a rebuild
   drops VoiceOver's place in an open menu.

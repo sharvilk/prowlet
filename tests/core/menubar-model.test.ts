@@ -103,12 +103,12 @@ describe('the icon state', () => {
     assert.equal(m.spoken, 'PRowlet, 2 need you, reviewing a pull request')
   })
 
-  it('shows paused for a pause by you, and waiting for a pause PRowlet made or the usage limit', () => {
+  it('shows paused for either pause, which lasts until resumed, and waiting for the usage limit, which ends by itself', () => {
     const paused = (by: 'you' | 'prowlet'): Partial<ReturnType<typeof health>> => ({
       paused: { by, since: null },
     })
     assert.equal(model({ health: paused('you') }).icon, 'paused')
-    assert.equal(model({ health: paused('prowlet') }).icon, 'waiting')
+    assert.equal(model({ health: paused('prowlet') }).icon, 'paused')
     assert.equal(
       model({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }).icon,
       'waiting',

@@ -2,7 +2,16 @@
 // source in a temporary folder (nothing is installed, loaded or started).
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -19,6 +28,7 @@ import {
   CHANGE_GAP_SECONDS,
   CLICK_SECONDS,
   COMMAND_SECONDS,
+  PICTURES_MARK,
   POLL_SECONDS,
   WATCHED_FILES,
   WATCH_SECONDS,
@@ -298,11 +308,27 @@ describe('the applet source', () => {
   })
 })
 
+describe('the pictures', () => {
+  it('are the ones the source names, so an installed app with older ones is noticed', () => {
+    const folder = join(ROOT, 'src', 'menubar-tiles')
+    const hash = createHash('sha256')
+    for (const name of readdirSync(folder).sort()) {
+      if (name.endsWith('.png')) hash.update(`${name}\0`).update(readFileSync(join(folder, name)))
+    }
+    assert.equal(PICTURES_MARK, hash.digest('hex'), 'the pictures changed: update PICTURES_MARK')
+    assert.ok(appletSource(INPUT).split('\n').includes(`-- Pictures ${PICTURES_MARK}`))
+  })
+})
+
 describe('the Info.plist edits', () => {
   const flat = plistEdits().map((edit) => edit.join(' '))
 
   it('make it an agent app, so macOS gives it no Dock tile and no menu bar of its own', () => {
     assert.ok(flat.includes('-replace LSUIElement -bool true'))
+  })
+
+  it('ask macOS not to slow its timers when nobody looks at it', () => {
+    assert.ok(flat.includes('-replace NSAppSleepDisabled -bool true'))
   })
 
   it('name it PRowlet, with its own identifier', () => {

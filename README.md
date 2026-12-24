@@ -1890,7 +1890,7 @@ you can fix it.
 | eyes looking aside | Trying again | GitHub or Claude does not answer or slows PRowlet down; it retries by itself |
 | asleep under a moon | Quiet hours | the hours in which you told it not to review |
 | happy eyes | Just approved | for a minute after PRowlet approved a pull request |
-| grey, eyes closed | Paused | you paused it |
+| grey, eyes closed | Paused | you paused it, or the usage limit kept coming back and PRowlet paused itself; it waits for you to resume it |
 | rose, crossed eyes | Problem | it does not run, Claude is off for your account, reviews keep failing, or GitHub signed you out |
 
 When two are true at once, the owl shows the more pressing one: a problem, then a pause or the wait for Claude, then what
@@ -1902,7 +1902,7 @@ starts no program, and asks for the menu when they changed, when a time it was t
 limit, the minute after an approval), when the Mac wakes, after a click, and at least every 30 seconds. Each question
 costs about 0.2 seconds of processor time.
 
-After you upgrade PRowlet, run `prowlet menubar install`: the app that draws the owl is rebuilt only by that command, so
+After you upgrade PRowlet, run `prowlet menubar install`: the app that draws the owl is rebuilt only by that command (and by `prowlet init`), so
 an older one keeps its pictures and its 30-second updates until then. `prowlet menubar status` and `prowlet doctor` say
 when it is out of date.
 

@@ -196,6 +196,148 @@ end run
     }
   })
 
+  it('closes every file it opened, whatever became of the command', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-watch-files-'))
+    try {
+      const stand = join(folder, 'stand.mjs')
+      writeFileSync(
+        stand,
+        `const word = process.argv[2]
+if (word === 'menubar') process.stdout.write('{"version":2,"refreshAt":null}')
+if (word === 'fail') { process.stderr.write('prowlet: no'); process.exitCode = 1 }
+if (word === 'slow') setTimeout(() => undefined, 60_000)
+`,
+      )
+      const slow = join(folder, 'slow.mjs')
+      writeFileSync(slow, 'setTimeout(() => undefined, 60_000)\n')
+      const source = appletHandlers([], {
+        nodePath: process.execPath,
+        cliPath: stand,
+        stateFolder: folder,
+      })
+        .replace('on render(theModel)', 'on drawModel(theModel)')
+        .replace('end render\n', 'end drawModel\n')
+        .replace('on showAlert(theMessage)', 'on realAlert(theMessage)')
+        .replace('end showAlert\n', 'end realAlert\n')
+        .replace('on askSoon()', 'on realAskSoon()')
+        .replace('end askSoon\n', 'end realAskSoon\n')
+      const printed = await osascript(
+        `${source}
+on render(theModel)
+end render
+
+on showAlert(theMessage)
+end showAlert
+
+on askSoon()
+end askSoon
+
+on openFiles()
+\treturn ((current application's NSFileManager's defaultManager()'s contentsOfDirectoryAtPath:"/dev/fd" |error|:(missing value))'s |count|()) as integer
+end openFiles
+
+on breathe(howLong)
+\tcurrent application's NSRunLoop's currentRunLoop()'s runUntilDate:(current application's NSDate's dateWithTimeIntervalSinceNow:howLong)
+end breathe
+
+on question(cutShort)
+\tmy startPoll()
+\tif cutShort then set pollDeadline to current application's NSDate's dateWithTimeIntervalSinceNow:-1
+\trepeat 200 times
+\t\tif pollTask is missing value then exit repeat
+\t\tmy breathe(0.02)
+\t\tmy checkPoll()
+\tend repeat
+end question
+
+on click(theWord, cutShort)
+\tmy startCommand({theWord})
+\tif cutShort then clickDeadlines's replaceObjectAtIndex:0 withObject:(current application's NSDate's dateWithTimeIntervalSinceNow:-1)
+\trepeat 200 times
+\t\tif ((clickTasks's |count|()) as integer) is 0 then exit repeat
+\t\tmy breathe(0.02)
+\t\tmy reapClicks()
+\tend repeat
+end click
+
+on run argv
+\tset pollTask to missing value
+\tset pollAgain to false
+\tset refreshAt to missing value
+\tset refreshAsked to 0
+\tset timerArmed to true
+\tset clickTasks to current application's NSMutableArray's array()
+\tset clickPipes to current application's NSMutableArray's array()
+\tset clickDeadlines to current application's NSMutableArray's array()
+\tset clickErrors to current application's NSMutableDictionary's dictionary()
+\tset out to {}
+\tmy question(false)
+\tmy click("open", false)
+\tset atFirst to my openFiles()
+\trepeat 6 times
+\t\tmy question(false)
+\tend repeat
+\tmy breathe(0.3)
+\tset end of out to "answered " & ((my openFiles()) - atFirst)
+\trepeat 6 times
+\t\tmy click("open", false)
+\t\tmy click("fail", false)
+\tend repeat
+\tmy breathe(0.3)
+\tset end of out to "clicked " & ((my openFiles()) - atFirst)
+\trepeat 6 times
+\t\tmy click("slow", true)
+\tend repeat
+\tmy breathe(0.5)
+\tset end of out to "click ended " & ((my openFiles()) - atFirst)
+\tset prowletCli to item 1 of argv
+\trepeat 6 times
+\t\tmy question(true)
+\tend repeat
+\tmy breathe(0.5)
+\tset end of out to "ended " & ((my openFiles()) - atFirst)
+\tset prowletNode to item 2 of argv
+\trepeat 6 times
+\t\tmy question(false)
+\t\tmy click("open", false)
+\tend repeat
+\tmy breathe(0.5)
+\tset end of out to "not started " & ((my openFiles()) - atFirst)
+\tset AppleScript's text item delimiters to linefeed
+\treturn out as text
+end run
+`,
+        [slow, join(folder, 'no-such-program')],
+      )
+      const left = printed.split('\n').map((line) => {
+        const at = line.lastIndexOf(' ')
+        return [line.slice(0, at), Number(line.slice(at + 1))] as const
+      })
+      assert.deepEqual(
+        left.map(([what]) => what),
+        ['answered', 'clicked', 'click ended', 'ended', 'not started'],
+      )
+      // each step opens at least 6 files; macOS itself may open one or two for its own use
+      for (const [what, more] of left) assert.ok(more < 4, `${what}: ${more} files left open`)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
+  it('takes no answer that does not say its version', async () => {
+    const printed = await osascript(`${appletHandlers()}
+on taken(json)
+\tset theData to (current application's NSString's stringWithString:json)'s dataUsingEncoding:(current application's NSUTF8StringEncoding)
+\treturn (my parseModel(theData)) is not missing value
+end taken
+
+on run
+\treturn ((my taken("{\\"version\\":2}")) as text) & "," & (my taken("{\\"version\\":1}")) & "," & (my taken("{}")) & "," & (my taken("[]"))
+end run
+`)
+    assert.equal(printed, 'true,false,false,false')
+  })
+
   it('reads the moment the answer names, and none from a null or an older answer', async () => {
     const printed = await osascript(`${appletHandlers()}
 on moment(json)
