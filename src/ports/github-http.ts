@@ -10,10 +10,31 @@ import type { GetOptions, GithubHttp, HttpResponse, TokenSource } from '../core/
 export const GITHUB_API = 'https://api.github.com'
 const API_VERSION = '2022-11-28'
 const REQUEST_TIMEOUT_MS = 30_000
+/** The most of a log downloaded before the read is given up: only its end is kept. */
+const MAX_LOG_BYTES = 200 * 1024 * 1024
 /** The largest response read; GitHub's own pages are far smaller. */
 const MAX_BODY_CHARS = 8 * 1024 * 1024
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>
+
+/** The last `keep` bytes of a response, read as it arrives so a huge log is never held whole. */
+async function tailOf(res: Response, keep: number): Promise<string> {
+  if (res.body === null) return ''
+  let chunks: Uint8Array[] = []
+  let held = 0
+  let total = 0
+  for await (const chunk of res.body) {
+    total += chunk.length
+    if (total > MAX_LOG_BYTES) throw new Error('the log is too large')
+    chunks.push(chunk)
+    held += chunk.length
+    if (held > keep * 2) {
+      chunks = [Buffer.concat(chunks).subarray(-keep)]
+      held = keep
+    }
+  }
+  return Buffer.concat(chunks).subarray(-keep).toString('utf8')
+}
 
 export function githubHttp(options: {
   tokens: TokenSource
@@ -49,10 +70,22 @@ export function githubHttp(options: {
       try {
         res = await fetchImpl(`${baseUrl}${path}`, {
           method: 'GET',
-          redirect: get.noRedirect === true ? 'manual' : 'follow',
+          redirect: get.noRedirect === true || get.logTail !== undefined ? 'manual' : 'follow',
           headers,
           signal: request.signal,
         })
+        if (get.logTail !== undefined && res.status === 302) {
+          // The address carries its own short-lived signature: it gets no token, and nothing else of this request.
+          const location = res.headers.get('location') ?? ''
+          if (!location.startsWith('https://')) throw new Error('the log has no https address')
+          const log = await fetchImpl(location, {
+            method: 'GET',
+            redirect: 'error',
+            headers: { 'user-agent': 'prowlet' },
+            signal: request.signal,
+          })
+          return { status: log.status, headers: {}, body: await tailOf(log, get.logTail) }
+        }
         text = res.status === 304 ? '' : await res.text()
       } catch {
         throw new GithubError('network', 'could not reach GitHub; will try again')

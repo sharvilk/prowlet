@@ -1,6 +1,8 @@
 // The exact `claude` argument vector for a review pass. The prompt is not in it: it goes in on
 // standard input, so a large diff never meets the argument-size limit.
 
+import { allowedName, lookupMcpConfig } from './lookups.js'
+import type { PassLookups } from './lookups.js'
 import { aliasesOf } from './pathAliases.js'
 import { REVIEW_MODEL, isEffort } from './usage.js'
 import type { Effort } from './usage.js'
@@ -16,6 +18,8 @@ export type EngineLimits = {
   effort: Effort
   /** The pass is given no tools at all: it answers from its prompt alone. */
   noTools?: boolean
+  /** PRowlet's own lookup tools for this pass: the server and the tools it may call. Absent means no server. */
+  lookups?: PassLookups
 }
 
 /** One home-folder path no review may read, and why it is on the list. A folder's path ends in a slash. */
@@ -198,6 +202,7 @@ export function buildClaudeArgs(limits: EngineLimits): string[] {
     )
   }
   if (!isEffort(limits.effort)) throw new Error('the engine needs a known effort level')
+  const lookups = limits.noTools === true ? undefined : limits.lookups
   return [
     '-p',
     '--setting-sources',
@@ -206,9 +211,10 @@ export function buildClaudeArgs(limits: EngineLimits): string[] {
     settingsJson(limits.readDeny),
     '--strict-mcp-config',
     '--mcp-config',
-    '{"mcpServers":{}}',
+    lookups === undefined ? '{"mcpServers":{}}' : lookupMcpConfig(lookups),
     '--tools',
     limits.noTools === true ? '' : 'Read,Grep,Glob',
+    ...(lookups === undefined ? [] : ['--allowedTools', lookups.tools.map(allowedName).join(',')]),
     '--permission-mode',
     'dontAsk',
     ...(budget === null ? [] : ['--max-budget-usd', String(budget)]),

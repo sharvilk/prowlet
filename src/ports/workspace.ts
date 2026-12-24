@@ -12,6 +12,7 @@ import {
   rename,
   rm,
   unlink,
+  writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -37,6 +38,8 @@ import { INSTRUCTION_NAMES } from '../core/sanitize.js'
 import { rejectTempRoot } from '../core/tempRoot.js'
 import type { SanitizeAction, TreeEntry } from '../core/sanitize.js'
 import { folderBytes } from './cloneStore.js'
+import { FACTS_FILE } from './lookupServer.js'
+import type { StoredFacts } from './lookupServer.js'
 
 /** The folder under the temp location that holds every run's workspace. */
 export const WORKSPACE_FOLDER = 'prowlet-workspaces'
@@ -428,6 +431,34 @@ export function nodeWorkspace(
           await rename(from, to)
         }
       }
+    },
+
+    async shareWithLookups(root, repoDir, facts) {
+      const runDir = dirname(root)
+      if (
+        basename(root) !== TREE_NAME ||
+        dirname(runDir) !== base ||
+        !basename(runDir).startsWith(RUN_PREFIX)
+      ) {
+        throw new Error('not a folder this workspace made')
+      }
+      const command = objectsDirCommand(
+        repoDir,
+        gitEnv(env, { indexFile: join(runDir, 'index'), home: runDir }),
+      )
+      const ran = await processes.run('git', command.args, {
+        cwd: runDir,
+        env: command.env,
+        timeoutMs: GIT_TIMEOUT_MS,
+        group: true,
+      })
+      const objects = ran.stdout.trim()
+      if (ran.timedOut || ran.truncated || ran.exit.code !== 0 || objects === '') {
+        throw new Error('git did not say where the objects are')
+      }
+      const stored: StoredFacts = { ...facts, objectsDir: resolve(repoDir, objects) }
+      await writeFile(join(runDir, FACTS_FILE), JSON.stringify(stored), { mode: 0o600, flag: 'wx' })
+      return runDir
     },
 
     async dispose(root) {

@@ -1,0 +1,260 @@
+// What `ci_log` and `pr_comments` answer from: the pull request's comments and the checks of the commit under
+// review, read from GitHub by PRowlet before the first pass and written to `facts.json` in the run's own folder.
+// The tool server reads that file and nothing else from the network. Every read is a GET through the port handed
+// in; one that fails leaves its part marked unread, and never fails the review. Every text is cleaned here.
+//
+//   issues/{n}/comments, pulls/{n}/comments ─► comments (the newest MAX_COMMENTS)
+//   commits/{sha}/check-runs, commits/{sha}/status ─► checks (the newest of each name)
+//   failed checks only: check-runs/{id}/annotations, and for GitHub Actions actions/jobs/{id}/logs
+
+import { readConversationComments, readLineComments } from './askReads.js'
+import type { CommentEntry } from './askReads.js'
+import { eachPage, readGithub } from './github-api.js'
+import { arr, splitRepoKey } from './github-parse.js'
+import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
+import { cleanLine, cleanOutside, plainText } from './lookupText.js'
+import { latestByName, parseCheckRunsPage, parseStatusesPage } from './prStateChecks.js'
+import type { CheckEntry, Outcome } from './prStateChecks.js'
+import type { GithubHttp } from './watch-ports.js'
+import type { RepoKey } from './watch-types.js'
+
+export const MAX_COMMENTS = 200
+export const COMMENT_CHARS = 4000
+export const MAX_CHECKS = 100
+export const SUMMARY_CHARS = 3000
+export const MAX_ANNOTATED = 10
+export const MAX_ANNOTATIONS = 20
+export const MAX_LOGS = 5
+/** The bytes of a failed job's log that are downloaded and kept, from its end. */
+export const LOG_TAIL_BYTES = 40_000
+export const LOG_CHARS = 16_000
+const CHECK_PAGES = 3
+
+export type FactComment = {
+  /** The login, or `someone`. */
+  who: string
+  /** True when the pull request's author wrote it. */
+  author: boolean
+  /** Milliseconds since 1970; null when GitHub gave none. */
+  at: number | null
+  path: string | null
+  line: number | null
+  text: string
+}
+
+export type FactCheck = {
+  name: string
+  result: Outcome
+  summary: string
+  annotations: string[]
+  /** The end of a failed GitHub Actions job's log; null when there is none or it was not read. */
+  log: string | null
+  /** A log or an annotation list that was asked for could not be read. */
+  unread: boolean
+}
+
+/** A part that could not be read is `ok: false`; `complete` is false when only some of it was read. */
+export type Part<T> = { ok: true; complete: boolean; entries: T[] } | { ok: false }
+
+export type LookupFacts = {
+  /** The commit under review: the only history the git tools show. */
+  commit: string
+  comments: Part<FactComment>
+  checks: Part<FactCheck>
+}
+
+export type LookupTarget = {
+  repo: RepoKey
+  number: number
+  commit: string
+  /** The pull request's author. */
+  author: string
+}
+
+async function comments(http: GithubHttp, target: LookupTarget): Promise<Part<FactComment>> {
+  try {
+    const talk = await readConversationComments(http, target.repo, target.number)
+    const lines = await readLineComments(http, target.repo, target.number)
+    const all: CommentEntry[] = [...talk.entries, ...lines.entries]
+      .filter((entry) => entry.body.trim() !== '')
+      .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+    const kept = all.slice(-MAX_COMMENTS)
+    return {
+      ok: true,
+      complete: talk.complete && lines.complete && kept.length === all.length,
+      entries: kept.map((entry) => ({
+        who: entry.login ?? 'someone',
+        author: entry.login?.toLowerCase() === target.author.toLowerCase(),
+        at: entry.at,
+        path: entry.path,
+        line: entry.line,
+        text: cleanOutside(entry.body, COMMENT_CHARS),
+      })),
+    }
+  } catch {
+    return { ok: false }
+  }
+}
+
+/** What GitHub says beside a check's name and result, kept under the same identity the latest-run rule keeps. */
+type Detail = { entry: CheckEntry; summary: string; jobId: number | null; annotated: boolean }
+
+const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+/** The Actions job a check run is: the number its page's address ends with, else the run's own id. */
+function jobOf(raw: Record<string, unknown>): number | null {
+  if (optionalRecord(raw, 'app')?.['slug'] !== 'github-actions') return null
+  const named = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(text(raw['details_url']))
+  return named === null ? wholeNumber(raw['id'], 1) : wholeNumber(Number(named[1]), 1)
+}
+
+async function listChecks(
+  http: GithubHttp,
+  target: LookupTarget,
+): Promise<{ details: Detail[]; complete: boolean; read: boolean }> {
+  const { owner, name } = splitRepoKey(target.repo)
+  const base = `/repos/${owner}/${name}/commits/${target.commit}`
+  const found: Detail[] = []
+  let complete = false
+  let read = false
+  try {
+    const end = await eachPage(
+      http,
+      (page) => `${base}/check-runs?per_page=100&page=${page}`,
+      (body) => {
+        const entries = parseCheckRunsPage(body).entries
+        const raw = arr((body as Record<string, unknown>)['check_runs'], 'check_runs')
+        entries.forEach((entry, index) => {
+          const one = raw[index]
+          if (!isRecord(one)) return
+          const output = optionalRecord(one, 'output')
+          const count = output === null ? null : wholeNumber(output['annotations_count'])
+          found.push({
+            entry,
+            summary: [text(output?.['title']), text(output?.['summary'])]
+              .filter((part) => part !== '')
+              .join('\n'),
+            jobId: jobOf(one),
+            annotated: (count ?? 0) > 0,
+          })
+        })
+      },
+      CHECK_PAGES,
+    )
+    complete = end === 'last'
+    read = true
+  } catch {
+    // the commit statuses are still read
+  }
+  try {
+    const res = await readGithub(http, `${base}/status?per_page=100`)
+    const entries = parseStatusesPage(res.body).entries
+    const raw = arr((res.body as Record<string, unknown>)['statuses'], 'statuses')
+    entries.forEach((entry, index) => {
+      const one = raw[index]
+      if (isRecord(one)) {
+        found.push({ entry, summary: text(one['description']), jobId: null, annotated: false })
+      }
+    })
+    read = true
+  } catch {
+    complete = false
+  }
+  return { details: found, complete, read }
+}
+
+async function annotations(
+  http: GithubHttp,
+  target: LookupTarget,
+  checkRunId: number,
+): Promise<string[]> {
+  const { owner, name } = splitRepoKey(target.repo)
+  const res = await readGithub(
+    http,
+    `/repos/${owner}/${name}/check-runs/${checkRunId}/annotations?per_page=${MAX_ANNOTATIONS}`,
+  )
+  return arr(res.body, 'annotations')
+    .filter(isRecord)
+    .map((one) => {
+      const line = wholeNumber(one['start_line'], 1)
+      const place = `${text(one['path'])}${line === null ? '' : `:${line}`}`
+      return cleanLine(`${place} ${text(one['annotation_level'])}: ${text(one['message'])}`, 600)
+    })
+}
+
+/**
+ * The end of a job's log. The port follows GitHub's redirect to where the log is stored without the token. The
+ * first line is dropped when the log was cut, since it may start in the middle of anything.
+ */
+async function jobLog(http: GithubHttp, target: LookupTarget, jobId: number): Promise<string> {
+  const { owner, name } = splitRepoKey(target.repo)
+  const res = await readGithub(http, `/repos/${owner}/${name}/actions/jobs/${jobId}/logs`, {
+    logTail: LOG_TAIL_BYTES,
+  })
+  if (typeof res.body !== 'string') throw new Error('the log was not text')
+  let tail = plainText(res.body).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, '')
+  if (Buffer.byteLength(res.body) >= LOG_TAIL_BYTES - 3) tail = tail.slice(tail.indexOf('\n') + 1)
+  // The end is what says why it failed, so the cut is made at the start.
+  return cleanOutside(tail.slice(-LOG_CHARS), LOG_CHARS + 200)
+}
+
+async function checks(
+  http: GithubHttp,
+  target: LookupTarget,
+  stopped: () => boolean,
+): Promise<Part<FactCheck>> {
+  const listed = await listChecks(http, target)
+  if (!listed.read) return { ok: false }
+  const latest = new Set(latestByName(listed.details.map((detail) => detail.entry)))
+  // Failures first, so the limit never drops one for a passing check.
+  const kept = listed.details
+    .filter((detail) => latest.has(detail.entry) && detail.entry.name !== null)
+    .sort((a, b) => Number(b.entry.outcome === 'fail') - Number(a.entry.outcome === 'fail'))
+  let annotated = 0
+  let logs = 0
+  const entries: FactCheck[] = []
+  for (const detail of kept.slice(0, MAX_CHECKS)) {
+    const check: FactCheck = {
+      name: cleanLine(detail.entry.name ?? '', 200),
+      result: detail.entry.outcome,
+      summary: cleanOutside(detail.summary, SUMMARY_CHARS),
+      annotations: [],
+      log: null,
+      unread: false,
+    }
+    const failed = detail.entry.outcome === 'fail' && !stopped()
+    if (failed && detail.annotated && annotated < MAX_ANNOTATED) {
+      annotated++
+      try {
+        check.annotations = await annotations(http, target, detail.entry.id)
+      } catch {
+        check.unread = true
+      }
+    }
+    if (failed && detail.jobId !== null && logs < MAX_LOGS) {
+      logs++
+      try {
+        check.log = await jobLog(http, target, detail.jobId)
+      } catch {
+        check.unread = true
+      }
+    }
+    entries.push(check)
+  }
+  return { ok: true, complete: listed.complete && kept.length <= MAX_CHECKS, entries }
+}
+
+/** Reads everything the two GitHub tools answer from. A part that cannot be read says so; this never rejects. */
+export async function gatherLookupFacts(
+  http: GithubHttp,
+  target: LookupTarget,
+  signal?: AbortSignal,
+): Promise<LookupFacts> {
+  const stopped = (): boolean => signal?.aborted === true
+  const unread = { ok: false } as const
+  return {
+    commit: target.commit,
+    comments: stopped() ? unread : await comments(http, target),
+    checks: stopped() ? unread : await checks(http, target, stopped).catch(() => unread),
+  }
+}

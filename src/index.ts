@@ -6,10 +6,12 @@ import { homedir, userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 import { EXIT, main } from './core/cli.js'
+import { LOOKUP_COMMAND, LOOKUP_TOOLS_ENV } from './core/lookups.js'
 import type { Io } from './core/commands.js'
 import { nodeApp, StateHomeError } from './ports/app.js'
 import { systemClock } from './ports/clock.js'
 import { nodeFiles } from './ports/files.js'
+import { serveLookups } from './ports/lookupServer.js'
 import { nodeProcesses } from './ports/process.js'
 import { createNotifier } from './ports/notifier.js'
 import { nodeProgramFinder } from './ports/program.js'
@@ -41,6 +43,22 @@ export function run(
     home: homedir(),
   },
 ): Promise<number> {
+  // The tool server a review pass starts (lookups). Not a command a person runs: it is in no help and no table,
+  // and it opens neither PRowlet's state nor GitHub.
+  if (argv[0] === LOOKUP_COMMAND) {
+    const folder = argv[1]
+    if (argv.length !== 2 || folder === undefined) return Promise.resolve(EXIT.usage)
+    return serveLookups(folder, {
+      processes: nodeProcesses,
+      env: shell.env,
+      input: process.stdin,
+      output: process.stdout,
+      tools: shell.env[LOOKUP_TOOLS_ENV],
+    }).then(() => {
+      process.stdin.destroy()
+      return EXIT.ok
+    })
+  }
   // A reader that stops early (`prowlet --help | head -1`) or a closed terminal ends the output
   // quietly rather than with a crash.
   const io = shell.io ?? { out: quietWriter(process.stdout), err: quietWriter(process.stderr) }

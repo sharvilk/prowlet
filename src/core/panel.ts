@@ -47,6 +47,8 @@ import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
 import { scanPreTrust } from './pretrust.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
+import type { LookupFacts } from './lookupFacts.js'
+import { lookupBlock, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
@@ -153,6 +155,8 @@ export type PanelOptions = {
    * then `totalBudgetUsd` bounds each part. Absent means every review is the ordinary one.
    */
   big?: BigOptions
+  /** Give the passes that look for problems the lookup tools (lookups.ts). Absent means no pass has them. */
+  lookups?: boolean
   /** The model the trace pass runs on; absent means the built-in `opus`, null means `model`. */
   traceModel?: string | null
   /** How long the trace pass may run; absent means the built-in time. */
@@ -323,6 +327,8 @@ export type PanelRequest = {
    */
   repoMemory?: RepoMemory | null
   signal?: AbortSignal
+  /** Reads what the lookup tools answer from on GitHub; asked once, before the first pass, only when `lookups` is on. */
+  lookupFacts?: () => Promise<LookupFacts>
 }
 
 export type PanelDeps = ReviewDeps & {
@@ -634,6 +640,12 @@ const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
   'admin-pause',
 ])
 
+/** The lookup calls of one pass, as a field its records carry only when it made any. */
+function lookupCount(calls: readonly ToolCall[]): { lookups?: number } {
+  const lookups = calls.filter((call) => call.lookup === true).length
+  return lookups === 0 ? {} : { lookups }
+}
+
 /** The lenses' own cost, Reads and findings, for the record. */
 function readCount(calls: readonly ToolCall[]): number {
   return calls.filter((call) => call.tool === 'Read').length
@@ -884,6 +896,23 @@ async function runPasses(
   // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
   const spellings = realRoot === undefined ? root : [root, realRoot]
 
+  // Read and written once, before the first pass. Without it the review runs as it would with the tools off.
+  let lookupDir: string | null = null
+  const program = deps.lookupProgram
+  if (
+    options.lookups === true &&
+    program !== undefined &&
+    request.lookupFacts !== undefined &&
+    deps.workspace.shareWithLookups !== undefined
+  ) {
+    try {
+      const facts = await request.lookupFacts()
+      lookupDir = await deps.workspace.shareWithLookups(root, request.repoDir, facts)
+    } catch {
+      // the tools only add to a review: none is better than no review
+    }
+  }
+
   async function run(
     pass: PassName,
     prompt: string,
@@ -949,11 +978,24 @@ async function runPasses(
         : total === null
           ? null
           : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
+    const tools = lookupDir === null || noTools ? [] : passTools(pass)
+    const lookups =
+      lookupDir === null || program === undefined || tools.length === 0
+        ? undefined
+        : { program, runDir: lookupDir, tools }
     const ran = await runPass(
       deps,
       claudeFile,
       root,
-      { prompt, budgetUsd, timeoutMs, model, effort, ...(noTools ? { noTools } : {}) },
+      {
+        prompt: lookups === undefined ? prompt : `${prompt}${lookupBlock(tools)}`,
+        budgetUsd,
+        timeoutMs,
+        model,
+        effort,
+        ...(noTools ? { noTools } : {}),
+        ...(lookups === undefined ? {} : { lookups }),
+      },
       {
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         ...(realRoot === undefined ? {} : { realRoot }),
@@ -968,7 +1010,11 @@ async function runPasses(
     if (!ran.ok) {
       const { toolCalls, ...failure } = ran.failure
       // Every pass that ran is recorded; one cut off before claude reported has no figures.
-      passUsage.push({ pass, usage: failure.usage ?? NO_USAGE })
+      passUsage.push({
+        pass,
+        usage: failure.usage ?? NO_USAGE,
+        ...lookupCount(toolCalls ?? []),
+      })
       const charged = spentUsd + (failure.spentUsd ?? 0)
       const outsideCalls = outsideTouches(toolCalls ?? [], spellings)
       const reported = failure.spentUsd
@@ -983,6 +1029,7 @@ async function runPasses(
         pass,
         costUsd: ownUsd,
         readCalls: readCount(toolCalls ?? []),
+        ...lookupCount(toolCalls ?? []),
         forbiddenRefused: refused,
         outsideRefused: outsideCalls.refused,
       }
@@ -1013,7 +1060,7 @@ async function runPasses(
     const reported = ran.value.costUsd
     const costUsd =
       reported !== null && Number.isFinite(reported) && reported >= 0 ? reported : (budgetUsd ?? 0)
-    passUsage.push({ pass, usage: ran.value.usage })
+    passUsage.push({ pass, usage: ran.value.usage, ...lookupCount(ran.value.toolCalls) })
     const outside = outsideTouches(ran.value.toolCalls, spellings)
     if (outside.succeeded > 0) {
       const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
@@ -1022,6 +1069,7 @@ async function runPasses(
         pass,
         costUsd,
         readCalls: readCount(ran.value.toolCalls),
+        ...lookupCount(ran.value.toolCalls),
         forbiddenRefused: ran.value.forbiddenRefused,
         outsideRefused: outside.refused,
       }
@@ -1038,6 +1086,7 @@ async function runPasses(
       pass,
       costUsd,
       readCalls: readCount(ran.value.toolCalls),
+      ...lookupCount(ran.value.toolCalls),
       forbiddenRefused: ran.value.forbiddenRefused,
       outsideRefused: outside.refused,
     })

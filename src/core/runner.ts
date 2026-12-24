@@ -16,6 +16,9 @@ import { engineEnv } from './engineEnv.js'
 import type { Timeouts } from './giveUp.js'
 import { buildClaudeArgs, readDenyRules } from './engineArgs.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
+import type { LookupFacts } from './lookupFacts.js'
+import { allowedName } from './lookups.js'
+import type { LookupProgram, PassLookups } from './lookups.js'
 import type { Effort } from './usage.js'
 import { errorCodeOf, fail } from './engineTypes.js'
 import type { EngineFailure, Result } from './engineTypes.js'
@@ -77,6 +80,12 @@ export type WorkspacePort = {
    */
   readText?(root: string, path: string, maxBytes: number): Promise<string | null>
   apply(root: string, actions: readonly SanitizeAction[]): Promise<void>
+  /**
+   * Writes what the lookup tools answer from into the run folder of the checkout `root` made (outside the files
+   * the model reads, mode 0600), with where the objects of `repoDir` are, and returns that folder. Absent on a
+   * port that cannot: the review then runs without the tools.
+   */
+  shareWithLookups?(root: string, repoDir: string, facts: LookupFacts): Promise<string>
   /** Removes the folder `checkout` made, and only such a folder. */
   dispose(root: string): Promise<void>
 }
@@ -107,6 +116,8 @@ export type ReviewDeps = {
   programs: ProgramFinder
   /** The program to start: an absolute path as it is, a name looked up on PATH. Default `claude`. */
   claudeFile?: string
+  /** How the lookup tool server is started; absent means no pass is given lookup tools. */
+  lookupProgram?: LookupProgram
   /** PRowlet's state folder, which no pass may read; left out, no rule names it. */
   stateFolder?: string
   /** The state folder's real path when `stateFolder` is a link; it gets its own deny rule. */
@@ -143,9 +154,11 @@ function passArgs(
   model: string | null,
   effort: Effort,
   noTools = false,
+  lookups?: PassLookups,
 ): string[] {
   return buildClaudeArgs({
     ...(noTools ? { noTools } : {}),
+    ...(lookups === undefined ? {} : { lookups }),
     maxBudgetUsd,
     model,
     effort,
@@ -186,6 +199,8 @@ export type Pass = {
   effort: Effort
   /** The pass is given no tools. */
   noTools?: boolean
+  /** PRowlet's own lookup tools this pass may call. */
+  lookups?: PassLookups
 }
 
 export async function runPass(
@@ -208,6 +223,7 @@ export async function runPass(
         pass.model ?? null,
         pass.effort,
         pass.noTools === true,
+        pass.lookups,
       ),
       {
         cwd: root,
@@ -222,7 +238,7 @@ export async function runPass(
         ...(signal === undefined ? {} : { signal }),
       },
     )
-    return parseStream(ran)
+    return parseStream(ran, pass.lookups?.tools.map(allowedName) ?? [])
   } catch (error) {
     return fail('spawn-failed', `could not start claude (${errorCodeOf(error)})`)
   } finally {

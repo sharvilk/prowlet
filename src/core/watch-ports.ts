@@ -52,6 +52,11 @@ export type GetOptions = {
   signal?: AbortSignal
   /** Do not follow a redirect: the 301, 302, 307 or 308 comes back as the answer. */
   noRedirect?: boolean
+  /**
+   * The answer is a log, which GitHub serves from another host: its redirect is followed there without the
+   * token, and the body is the last this many bytes of the text.
+   */
+  logTail?: number
 }
 
 /**

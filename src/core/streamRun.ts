@@ -76,6 +76,8 @@ export type ToolCall = {
   ok: boolean | null
   /** The call is to a tool outside Read, Grep and Glob. Only set when true; no path or arguments are kept. */
   forbidden?: true
+  /** The call is to one of the lookup tools this pass was given. Only set when true; its arguments are not kept. */
+  lookup?: true
   /** A Read gave an offset or limit that is present but not a usable number: it covers nothing. Only set when true. */
   invalidWindow?: true
 }
@@ -135,7 +137,7 @@ function isStreamTool(name: unknown): name is StreamTool {
 }
 
 /** The record of one `tool_use` block: a Read, Grep or Glob with its path (and pattern), or a forbidden call with only its name. */
-function callOf(block: Record<string, unknown>): ToolCall {
+function callOf(block: Record<string, unknown>, allowed: readonly string[]): ToolCall {
   let call: ToolCall
   if (isStreamTool(block.name)) {
     const input = isRecord(block.input) ? block.input : {}
@@ -160,13 +162,15 @@ function callOf(block: Record<string, unknown>): ToolCall {
       if (offset.invalid || limit.invalid) call.invalidWindow = true
     }
   } else {
+    const name = toolNameOf(block.name)
+    const given = typeof block.name === 'string' && allowed.includes(block.name)
     call = {
-      tool: toolNameOf(block.name),
+      tool: name,
       path: null,
       offset: null,
       limit: null,
       ok: null,
-      forbidden: true,
+      ...(given ? { lookup: true as const } : { forbidden: true as const }),
     }
   }
   return call
@@ -177,7 +181,7 @@ function callOf(block: Record<string, unknown>): ToolCall {
  * objects are skipped (a stream cut by a time limit ends in half a line), a repeated id keeps both calls, and a
  * result for an unknown id is ignored. A call with no result stays `ok: null`. Only the tripwire reads these.
  */
-function lenientCalls(stdout: string): ToolCall[] {
+function lenientCalls(stdout: string, allowed: readonly string[]): ToolCall[] {
   const calls: ToolCall[] = []
   // Per tool id, fail closed: every call with the id counts as worked if ANY result said it worked, as refused only if
   // EVERY result refused, and has no result (which trips) if none came, before or after the call.
@@ -194,7 +198,7 @@ function lenientCalls(stdout: string): ToolCall[] {
     if (!isRecord(line)) continue
     for (const block of contentOf(line)) {
       if (line.type === 'assistant' && block.type === 'tool_use') {
-        const call = callOf(block)
+        const call = callOf(block, allowed)
         calls.push(call)
         if (typeof block.id === 'string') {
           const entry = byId.get(block.id) ?? { calls: [], worked: false, refused: false }
@@ -220,7 +224,11 @@ function lenientCalls(stdout: string): ToolCall[] {
  * made any: a pass that read outside the checkout and then timed out, overflowed or errored is still seen by the
  * tripwire.
  */
-export function parseStream(ran: Ran): Result<StreamRun> {
+export function parseStream(
+  ran: Ran,
+  /** The tools beyond Read, Grep and Glob this run was given, by their full names; a call to any other is forbidden. */
+  allowed: readonly string[] = [],
+): Result<StreamRun> {
   // A prompt the model could not take whole is deterministic: whatever else the run did, the review is
   // partial and is sent to the owner, never retried. The panel turns it into `forbidden-tool` instead when the
   // stream also holds a forbidden call the sandbox did not refuse.
@@ -229,13 +237,13 @@ export function parseStream(ran: Ran): Result<StreamRun> {
         'prompt-too-large',
         'the pull request was too large to send to the model in full, so the answer would be partial',
       )
-    : parseStreamStrict(ran)
+    : parseStreamStrict(ran, allowed)
   if (parsed.ok) return parsed
-  const toolCalls = lenientCalls(ran.stdout)
+  const toolCalls = lenientCalls(ran.stdout, allowed)
   return toolCalls.length === 0 ? parsed : { ok: false, failure: { ...parsed.failure, toolCalls } }
 }
 
-function parseStreamStrict(ran: Ran): Result<StreamRun> {
+function parseStreamStrict(ran: Ran, allowed: readonly string[]): Result<StreamRun> {
   const early = ranFailure(ran)
   if (early !== null) return early
 
@@ -281,7 +289,7 @@ function parseStreamStrict(ran: Ran): Result<StreamRun> {
     if (line.type === 'assistant') {
       for (const block of contentOf(line)) {
         if (block.type !== 'tool_use') continue
-        const call = callOf(block)
+        const call = callOf(block, allowed)
         if (typeof block.id === 'string' && callIndex.has(block.id)) {
           return noResult(ran, 'the stream has two tool calls with one id', scanOf(), own)
         }

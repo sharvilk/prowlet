@@ -41,7 +41,12 @@ export type RunUsage = {
 }
 
 /** One pass of a review attempt and what it used. */
-export type PassUsage = { pass: PassName; usage: RunUsage }
+export type PassUsage = {
+  pass: PassName
+  usage: RunUsage
+  /** Calls to PRowlet's lookup tools; absent when the pass made none. Not stored with the usage figures. */
+  lookups?: number
+}
 
 /** The most models kept for one run: a real run names one or two. */
 const MAX_MODELS = 8

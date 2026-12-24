@@ -138,6 +138,8 @@ export type PassRecord = {
   pass: PassName
   costUsd: number
   readCalls: number
+  /** Calls to PRowlet's lookup tools; absent when the pass made none. */
+  lookups?: number
   /** Calls to a forbidden tool that the sandbox refused. */
   forbiddenRefused: number
   /** Reads, Greps and Globs that named a path outside the checkout and were refused (a call that worked ends the review instead). */

@@ -1145,7 +1145,13 @@ export async function claimAndReview(
     )
     if (attempt > 0) {
       const totals = sumUsage(passes.map((p) => p.usage))
-      log({ kind: 'review_usage', ...target, detail: attemptSentence(attempt, totals) })
+      const lookups = passes.reduce((sum, pass) => sum + (pass.lookups ?? 0), 0)
+      const asked = lookups === 0 ? '' : `, ${lookups} ${lookups === 1 ? 'lookup' : 'lookups'}`
+      log({
+        kind: 'review_usage',
+        ...target,
+        detail: `${attemptSentence(attempt, totals)}${asked}`,
+      })
     }
   })
 
