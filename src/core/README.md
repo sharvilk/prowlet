@@ -3942,7 +3942,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 ### Naming a pull request or a repository (`github-ref.ts`, `readPullRef`)
 
 Every command that takes a pull request (`review`, `dismiss`, `findings`, `dismiss-finding`, `undismiss-finding`, and
-the window's post-draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
+posting a draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
 keeps a pattern of its own. Every place that takes a repository (`init --repos` and its question) reads each entry with
 `parseRepoReference`. Both are pure: no file, no network. Owner, repository and number follow one set of rules (owner 1
 to 39 letters, digits or hyphens, starting with a letter or digit; repository 1 to 100 of letters, digits, `.`, `_`, `-`,
@@ -5844,15 +5844,15 @@ same figures as `prowlet memory`, the guards and that the slice holds only reads
 
 The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
 reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
-inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`. The
-screen is three pure pieces and a thin runner:
+inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`, the
+two finding commands, and posting a draft. The screen is three pure pieces and a thin runner:
 
 ```text
   terminal ──bytes──► parseKeys ──keys──► reduce(state, key) ──► { state, action? }
   (ports.screen)      tui-keys.ts         tui-state.ts              │          │
        ▲                                                            │          └─► the runner carries out the action
        │ one write per change                                       ▼
-       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review
+       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review · post-draft
                      tui-render.ts: `rows` strings, each ≤ `columns` cells       pause · resume · copy
   timer (ports.sleeper, every 7 s) ─► refresh ─► loadSnapshot(store) ─► withData(state, snapshot)
 ```
@@ -5874,6 +5874,7 @@ screen is three pure pieces and a thin runner:
               the selected item shows why under it) · reviewing now · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
  dashboard    `t`: boxes (queue · today · outcomes today · needs you by reason · arrived and reviewed per hour); `t` or Esc goes back
  detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
+              PRowlet's private draft with its commit while one waits (`draftOf`), its review now,
               what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
  activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
  help         `?`: every key
@@ -5926,13 +5927,14 @@ repository counts for today's results. A refresh keeps the screen the person is 
 
 The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too; the refresh reads the newest 500 notification rows once and hands them to both `readInbox` and the dashboard), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
-test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
+test counts the token reads over a whole session, with every action but one). The one exception is posting a draft, after
+its `y`. A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
 is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
 question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
-`space fold`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
-narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
+`space fold`, `P post draft`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
+narrower than 20 columns. The question for `d`, `R` and `P` always ends with `(y/n)`: when space is short it drops its
 explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
@@ -5951,9 +5953,10 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `a` | inbox, detail, activity, dashboard | the activity screen (it leaves the dashboard) |
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
-| `d`, `R`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
+| `d`, `R`, `P`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `P` | inbox, detail | on a pull request where PRowlet's draft waits (`waitingDraft`, the rule the window's button follows): asks `y`/`n` ("Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)?"; a narrow window drops the explanation, never the word Comment), then `post-draft` with the commit the question named. Anywhere else: "there is no PRowlet draft waiting on this item" |
 | `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
 | `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
 | `u` | detail | on the chosen dismissed finding: asks `y`/`n`, then `undismiss-finding`. On one that is not dismissed: a notice |
@@ -5976,7 +5979,8 @@ id for an item with no pull request), `pause` and `resume` run `pauseCommand` an
 of writing it. The last line it printed, without its `prowlet: ` lead and cleaned, becomes the notice (so the screen says
 exactly what the command line says: `dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); ...`, `queued ...`, `... is not on the
 allow-list ...`). Then the store is read again. `review` is a re-ask: it queues the job (see `prowlet review`) and never
-starts a review itself. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
+starts a review itself. `post-draft` runs `postDraftCommand` with `{ where: 'terminal', head }` (see [Post the
+draft](#post-the-draft)): the one action that asks GitHub, uses the token and writes there. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
 macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
 
 Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command. When the
@@ -6022,7 +6026,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 | bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
 | a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
 | raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
-| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss) | its own sentence as the notice |
+| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss, a draft that may not be posted) | its own sentence as the notice |
 
 No alert watches it: it runs only when someone opens it.
 
@@ -6095,7 +6099,7 @@ for it), and it holds no token source, so the GitHub token cannot reach a body. 
 The twelve actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
 (`WindowActions`), which `command-window.ts` builds from `enqueueAsk` and the store's cancel (`ask`, `cancelAsk`; see "Asking from the window") and, for the other ten, `pauseCommand`, `resumeCommand`, `reviewCommand`,
 `dismissCommand`, `dismissFindingCommand`, `undismissFindingCommand`, `rememberCommand` and `memoryCommand` with `remove` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember` and `memory remove` and the terminal UI call) and
-`postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each of those ten
+`postDraftCommand` (`postDraft.ts`, which the terminal UI's `P` runs too; see "Post the draft" below). Each of those ten
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. The one exception is a dismissal that also keeps
 a note (`--remember`): its last line is the note's, so when the line before it said no review could be queued, that
@@ -6310,9 +6314,11 @@ sentence for a failed one, else null).
 
 ### Post the draft
 
-`postDraft.ts` is the one code that submits a draft PRowlet already left. It is the window's own action (there is no
-terminal command for it), the only write to GitHub the window can cause, and it is the owner's own click: it is allowed
-on a repository left on `publish = "draft"`.
+`postDraft.ts` is the one code that submits a draft PRowlet already left. The window's button and the `P` key of
+`prowlet tui` run it, each after a question the owner answers; there is no command for it, because a command line asks
+nobody. It is the only write to GitHub either of them can cause, and it is the owner's own act: it is allowed on a
+repository left on `publish = "draft"`. The terminal also hands over the commit of the draft its question named, so a
+draft that took its place in between is not posted.
 
 ```text
  pull request ─► store: newest outcome is a draft (or a needs-you item that left one) with a review id
@@ -6321,7 +6327,9 @@ on a repository left on `publish = "draft"`.
       │   3 PRowlet is not paused                        else  "PRowlet is paused; resume it first"
       │   4 the service has a stored login               else  "PRowlet has not signed in to GitHub yet, ..."
       │   5 the stored login is the pinned account       else  "GitHub is answering as another account than ..."
-      │            (1 to 5 ask GitHub nothing; the first that fails is the sentence, and an earlier one never gives way to a later one)
+      │   6 it is the draft the question named           else  "PRowlet has left another draft since you were asked; ..."
+      │            (the terminal's question names its commit)
+      │            (1 to 6 ask GitHub nothing; the first that fails is the sentence, and an earlier one never gives way to a later one)
       ▼
  GitHub, read only:  the pull request is open and still at the draft's commit
                      the viewer's pending review for that commit carries PRowlet's marker and is the recorded review
@@ -6329,7 +6337,7 @@ on a repository left on `publish = "draft"`.
  writer.submitPendingReview({ repo, number, reviewId, commitId })     event fixed to COMMENT
       │   ok, and GitHub says this review is now commented, on the commit named
       ▼
- outcome ─► `posted`, the waiting notices touched (one not sent yet is marked handled, so it is never sent later), one history line ("you posted the draft as a Comment review from the window")
+ outcome ─► `posted`, the waiting notices touched (one not sent yet is marked handled, so it is never sent later), one history line ("you posted the draft as a Comment review from the window", or "from the terminal")
 ```
 
 - **What does not stop it.** The approvals switch (`prowlet approvals off`), the no-approve label and a repository's
@@ -6344,7 +6352,7 @@ on a repository left on `publish = "draft"`.
   "; look at the pull request on GitHub before trying again". If the post went out and the local record then cannot be
   updated (the store throws, or the outcome is no longer a draft), the answer still says it posted and adds that the
   record on this Mac could not be updated, so the pull request may stay in the inbox until PRowlet next looks.
-- **Blast radius.** A holder of a window session can post a draft that is waiting, as a Comment, in the owner's name,
+- **Blast radius.** A holder of a window session (or of the owner's terminal, who could run `gh` anyway) can post a draft that is waiting, as a Comment, in the owner's name,
   once per waiting draft; it cannot write the text, name another review, or approve.
 - **Tests.** `tests/core/postDraft.test.ts` (every refusal and its order, the zero GitHub requests before the local
   refusals, the success, the ambiguous failures, the record that cannot be updated; the writer is always a fake),

@@ -1,12 +1,13 @@
-// `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
-// GitHub, never the token), writes only through the actions, and refreshes itself every few seconds; the keys that
-// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume`, `prowlet review`,
-// `prowlet dismiss-finding` and `prowlet undismiss-finding`.
+// `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records, writes only
+// through the actions, and refreshes itself every few seconds; the keys that change anything run the very same commands
+// as `prowlet dismiss`, `prowlet pause`, `prowlet resume`, `prowlet review`, `prowlet dismiss-finding` and
+// `prowlet undismiss-finding`. Only posting a draft (`postDraft.ts`, the code the window's button runs) asks GitHub and
+// uses the token, after a yes to a question that names the pull request and the draft's commit.
 //
 //   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
 //                               │ action
 //                               ▼
-//             quit · refresh · dismiss · review · dismiss-finding · undismiss-finding · pause · resume · copy · open
+//             quit · refresh · dismiss · review · post-draft · dismiss-finding · undismiss-finding · pause · resume · copy · open
 //                                                                                     (this file runs them)
 //   timer (the sleeper port) ─► refresh: loadSnapshot reads the store, `withData` keeps the selection
 //
@@ -28,6 +29,8 @@ import { dismissCommand } from './command-dismiss.js'
 import { dismissFindingCommand, undismissFindingCommand } from './command-findings.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
+import { postDraftCommand } from './postDraft.js'
+import { waitingDraft } from './pullDetail.js'
 import { errorCodeOf } from './engineTypes.js'
 import { findingsViewOf, holdSettingsOf } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
@@ -125,6 +128,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
     const waits = firstReviewWaits(store, config.watch, now).until
     const pulls: Record<string, PullView> = {}
     const pullsTruncated: Record<string, boolean> = {}
+    const drafts: Record<string, string> = {}
     for (const item of [...inbox.needsYou, ...inbox.recent]) {
       if (item.repo === null || item.number === null || item.url === null) continue
       const key = pullKey(item.repo, item.number)
@@ -137,13 +141,16 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         store.listPullEvents(item.repo, item.number, PULL_EVENT_ROWS + 1),
         PULL_EVENT_ROWS,
       )
+      const outcomes = store.listOutcomes(item.repo, item.number)
+      const draft = waitingDraft(outcomes)
+      if (draft !== null) drafts[key] = draft.headSha
       pulls[key] = pullView({
         repo: item.repo,
         number: item.number,
         notifications: notifications.rows,
         jobs,
         firstWaits: waits,
-        outcomes: store.listOutcomes(item.repo, item.number),
+        outcomes,
         events: pullEvents.rows,
         state,
         now,
@@ -163,6 +170,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       activityTruncated: events.length > ACTIVITY_ROWS,
       pulls,
       pullsTruncated,
+      drafts,
       dashboard: dashboardData({
         jobs,
         notifications: rows,
@@ -353,6 +361,15 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
         if (item.repo === null || item.number === null)
           return show('this item has no pull request to review')
         await runCommand(reviewCommand, [pullKey(item.repo, item.number)])
+        return
+      }
+      case 'post-draft': {
+        const { item, head } = action
+        if (item.repo === null || item.number === null) return show('this item has no pull request')
+        await runCommand(
+          (context) => postDraftCommand(context, { where: 'terminal', head }),
+          [pullKey(item.repo, item.number)],
+        )
         return
       }
     }

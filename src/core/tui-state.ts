@@ -25,6 +25,8 @@ export type Snapshot = {
   pulls: Record<string, PullView>
   /** Which of those pull requests have more records than were read: their older ones are not shown. */
   pullsTruncated: Record<string, boolean>
+  /** The commit of PRowlet's private draft on each pull request where one waits, by `owner/name#number`. */
+  drafts: Record<string, string>
   /** What the dashboard and the "reviewing now" lines are made from. */
   dashboard: DashboardData
 }
@@ -53,6 +55,8 @@ export type FindingTarget = {
 
 export type Confirm =
   | { action: 'dismiss' | 'review'; item: InboxItem }
+  /** `head` is the commit of the draft the question names: another one is never posted on this yes. */
+  | { action: 'post-draft'; item: InboxItem; head: string }
   | ({ action: 'dismiss-finding'; reason: string } & FindingTarget)
   | ({ action: 'undismiss-finding' } & FindingTarget)
 
@@ -98,6 +102,7 @@ export type Action =
   | { kind: 'refresh' }
   | { kind: 'dismiss'; item: InboxItem }
   | { kind: 'review'; item: InboxItem }
+  | { kind: 'post-draft'; item: InboxItem; head: string }
   | { kind: 'dismiss-finding'; target: FindingTarget; reason: string }
   | { kind: 'undismiss-finding'; target: FindingTarget }
   | { kind: 'pause' }
@@ -312,7 +317,13 @@ function groupOfRow(state: UiState, itemId: number): string | undefined {
 
 const goTo = (state: UiState, screen: ScreenName): UiState => ({ ...state, screen, scroll: 0 })
 
-const ITEM_KEYS: readonly Key[] = ['d', 'R', 'c', 'o']
+const ITEM_KEYS: readonly Key[] = ['d', 'R', 'P', 'c', 'o']
+
+/** The commit of PRowlet's draft that waits on an item's pull request; undefined when there is none to post. */
+export function draftOf(snapshot: Snapshot, item: InboxItem): string | undefined {
+  if (item.repo === null || item.number === null || item.url === null) return undefined
+  return snapshot.drafts[pullKey(item.repo, item.number)]
+}
 
 /** What a key does on the list or on the detail screen, where an item is selected. */
 function onItem(state: UiState, key: Key): Step | undefined {
@@ -342,6 +353,12 @@ function onItem(state: UiState, key: Key): Step | undefined {
       if (item.url === null)
         return { state: withNotice(state, 'this item has no pull request to review') }
       return { state: { ...state, confirm: { action: 'review', item } } }
+    case 'P': {
+      const head = draftOf(state.snapshot, item)
+      if (head === undefined)
+        return { state: withNotice(state, 'there is no PRowlet draft waiting on this item') }
+      return { state: { ...state, confirm: { action: 'post-draft', item, head } } }
+    }
     case 'c':
       if (item.url === null) return { state: withNotice(state, 'this item has no link') }
       return { state, action: { kind: 'copy', url: item.url } }
@@ -379,6 +396,11 @@ function answer(state: UiState, key: Key, confirm: Confirm): Step {
       case 'dismiss':
       case 'review':
         return { state: cleared, action: { kind: confirm.action, item: confirm.item } }
+      case 'post-draft':
+        return {
+          state: cleared,
+          action: { kind: 'post-draft', item: confirm.item, head: confirm.head },
+        }
       case 'dismiss-finding':
         return {
           state: cleared,

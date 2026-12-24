@@ -330,6 +330,41 @@ describe('Post the draft: the argument', () => {
   })
 })
 
+describe('Post the draft: from the terminal', () => {
+  const fromTerminal = async (head: string): Promise<{ code: number; out: string }> => {
+    const out: string[] = []
+    const say = (text: string): void => void out.push(text)
+    const code = await postDraftCommand(
+      { args: ['acme/api#412'], io: { out: say, err: say }, ports: ports() },
+      { where: 'terminal', head },
+    )
+    return { code, out: out.join('') }
+  }
+
+  it('posts the draft the question named, and the history says where from', async () => {
+    reviewed()
+    github()
+    assert.equal((await fromTerminal(HEAD)).code, 0)
+    assert.equal(writer.submitted().length, 1)
+    assert.equal(
+      store.listEvents(10).find((e) => e.kind === 'posted_draft')?.detail,
+      'you posted the draft as a Comment review from the terminal',
+    )
+  })
+
+  it('posts nothing, and asks GitHub nothing, when another draft took its place since the question', async () => {
+    reviewed()
+    github()
+    assert.deepEqual(await fromTerminal(sha(0xa2)), {
+      code: 1,
+      out: `prowlet: ${POST_REFUSALS.changed}\n`,
+    })
+    assert.deepEqual(writer.calls, [])
+    assert.deepEqual(gh.calls, [])
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'draft')
+  })
+})
+
 describe('Post the draft: the success path', () => {
   it('submits the recorded review as a Comment, records the outcome, touches the notice and logs it', async () => {
     const jobId = reviewed()

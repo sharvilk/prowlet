@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
 import { DISMISS_LOG_DETAIL } from '../../src/core/command-dismiss.js'
+import { markerFor } from '../../src/core/marker.js'
 import {
   ACTIVITY_ROWS,
   NO_TERMINAL_LINE,
@@ -27,6 +28,9 @@ import type {
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { fakeLinks, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
+import { fakeWriter } from '../fakeWriter.js'
+import type { FakeWriter } from '../fakeWriter.js'
+import { pullJson } from '../fixtures/github.js'
 import { PALETTE_ESCAPE, escapesOf, hasControl, stripEscapes } from '../tuiFixtures.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
@@ -203,6 +207,7 @@ async function start(
     config?: { kind: 'unreadable' } | { kind: 'text'; text: string }
     inspect?: () => Promise<{ held: true; pid: number }>
     github?: FakeGithub
+    writer?: FakeWriter
   } = {},
 ): Promise<Rig> {
   const base = fakePorts({ clock: fixedClock(T0) })
@@ -240,6 +245,9 @@ async function start(
         Promise.resolve(options.config ?? { kind: 'text' as const, text: WATCH_ALL }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       ...(options.github === undefined ? {} : { github: () => options.github as FakeGithub }),
+      ...(options.writer === undefined
+        ? {}
+        : { submitWriter: () => (options.writer as FakeWriter).writer }),
       lock: {
         ...base.app.lock,
         inspect: options.inspect ?? (() => Promise.resolve({ held: true as const, pid: 4123 })),
@@ -936,6 +944,110 @@ describe('prowlet tui: review again at the same head', () => {
     store.claimNext(T0)
     rig.screen.press('r')
     await shows(rig, 'Reviewing now')
+    await rig.stop()
+  })
+})
+
+describe('prowlet tui: posting the draft', () => {
+  const HEAD = 'a'.repeat(40)
+  const drafted = (): { github: FakeGithub; writer: FakeWriter } => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 3 * HOUR,
+        fingerprint: null,
+        detail: null,
+      },
+      job(412, { state: 'queued' }),
+    )
+    const claimed = store.claimNext(T0 - 3 * HOUR)
+    assert.ok(claimed)
+    store.finish(
+      claimed.id,
+      'done',
+      T0 - 2 * HOUR,
+      1,
+      false,
+      row({ jobId: claimed.id, reviewId: '5150' }),
+      { kind: 'needs_you', reviewId: 5150, postedHead: HEAD, repositoryId: '5001' },
+    )
+    store.patchState({ login: 'octo-owner' })
+    const github = new FakeGithub()
+    github.on(
+      '/repos/acme/api/pulls/412$',
+      json(200, pullJson({ repo: 'acme/api', number: 412, head: HEAD })),
+    )
+    github.on(
+      '/repos/acme/api/pulls/412/reviews',
+      json(200, [
+        {
+          id: 5150,
+          user: { login: 'octo-owner' },
+          state: 'PENDING',
+          body: `Findings.\n\n${markerFor(HEAD)}`,
+        },
+      ]),
+    )
+    return { github, writer: fakeWriter() }
+  }
+
+  it('P asks with the pull request and the commit; n posts nothing; y posts it as a Comment and the item leaves the list', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(150, 30)
+    rig.screen.press('P')
+    await shows(
+      rig,
+      'Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit aaaaaaa)? (y/n)',
+    )
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    assert.deepEqual(github.calls, [], 'GitHub is asked nothing before a yes')
+    assert.deepEqual(writer.calls, [])
+    rig.screen.press('P')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'posted the draft on acme/api#412 as a Comment review (commit aaaaaaa)')
+    assert.deepEqual(writer.submitted(), [
+      { repo: 'acme/api', number: 412, reviewId: 5150, commitId: HEAD },
+    ])
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'posted')
+    assert.equal(store.listInboxCandidates(10).length, 0)
+    await rig.stop()
+  })
+
+  it('a y typed ahead with the P posts nothing', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.press('Py')
+    await shows(rig, 'press y or n')
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    assert.deepEqual(writer.calls, [])
+    await rig.stop()
+  })
+
+  it('shows the refusal in one line when the pull request moved, and writes nothing', async () => {
+    const { github, writer } = drafted()
+    github.on(
+      '/repos/acme/api/pulls/412$',
+      json(200, pullJson({ repo: 'acme/api', number: 412, head: 'f'.repeat(40) })),
+    )
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(150, 30)
+    rig.screen.press('P')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'the pull request has a newer commit than the draft; review it again instead')
+    assert.deepEqual(writer.calls, [])
     await rig.stop()
   })
 })

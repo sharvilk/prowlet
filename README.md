@@ -1574,6 +1574,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
+| `P` | post PRowlet's private draft on the pull request as a Comment review, from your GitHub account (asks `y`/`n`, naming the pull request and the draft's commit). The same checks and the same sentences as **Post as a Comment review** in the window, and one more: if PRowlet has left another draft since the question, nothing is posted. `p` is pause |
 | `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
 | `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
 | `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
@@ -1582,12 +1583,12 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `q`, Ctrl-C | quit |
 
 The screen reads PRowlet's own records and writes nothing except through the actions: each refresh opens the records
-the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It never asks
-GitHub and never reads your token. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
+the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It asks GitHub
+and uses your token only when you post a draft and say `y`. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
 ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
 (`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
 green palette (key hints in a lighter green than the rules, so they stay readable); `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
-say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.
+say it has true colour gets the nearest 256-colour palette.
 
 ## The window
 
@@ -1659,7 +1660,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   Undo dismissal) for a finding that has keyboard focus. Each action asks the same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly twelve things. Eleven are the very command the terminal runs (or, for a question, the half of it that stores it), with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
+**What the window can do** is exactly twelve things. Eleven are the very command the terminal runs (or, for a question, the half of it that stores it), with the same checks; **Post as a Comment review** (also the `P` key of `prowlet tui`) is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
@@ -1672,7 +1673,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | **Remove note** | on the note's row on the Memory page, after a confirmation that shows the note | `prowlet memory remove <id>` | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." |
 | **Send** | the input of a pull request's Ask tab | `prowlet ask` | the question and, when it is answered, the answer; a refusal (one already pending, not on the allow-list, no review, your daily limit) is one sentence under the input, and the question stays there |
 | **Cancel** | beside a pending question | Ctrl-C on `prowlet ask` | the question shows "Cancelled." |
-| **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none (the window only) | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
+| **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none; the `P` key of `prowlet tui` | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
 
 **Copy link** and the two tabs themselves are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
 address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
@@ -1688,14 +1689,14 @@ an approval; an administrator's switch-off of Claude for your account does (belo
 everything that could have changed since the draft, and refuses, writing nothing, with one of these sentences:
 "there is no PRowlet draft waiting on this pull request"; "PRowlet is switched off for this repository" (the whole sentence is "PRowlet is switched off for this repository; add it under [repos] in config.toml first": the
 repository is not on the allow-list); "Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works"; "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
-this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "GitHub could not be asked just now;
+this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "PRowlet has left another draft since you were asked; look at it first" (the terminal's only); "GitHub could not be asked just now;
 try again in a minute"; "the pull request no longer exists on GitHub"; "the pull request is closed or merged, so the draft
 is not posted"; "the pull request has a newer commit than the draft; review it again instead"; "the draft is no longer on
 GitHub (it was posted or deleted)"; "the pending review on GitHub is not the draft PRowlet left for this commit" (it has
 no PRowlet marker for this head, is not the recorded review, or was not written by your account). When GitHub's answer to
 the write itself is unclear (a network error, a server error), the sentence adds "look at the pull request on GitHub before
 trying again". After a post the newest outcome becomes "Posted a comment review", the item leaves Needs you, and the
-history says "you posted the draft as a Comment review from the window". If the post went out but the record on this
+history says "you posted the draft as a Comment review from the window" (or "from the terminal"). If the post went out but the record on this
 Mac could not be updated, the answer still says it posted and adds that the record could not be updated, so the pull
 request may stay in your inbox until PRowlet next looks.
 

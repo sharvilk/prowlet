@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet tui` can post PRowlet's private draft: `P` on a pull request asks, naming it and the draft's commit, and `y`
+  posts the draft as a Comment review from your GitHub account. It is what the window's **Post as a Comment review**
+  does, with the same checks. If PRowlet has left another draft since the question, nothing is posted.
+
 ### Changed
 
 - The menu bar owl has new pictures and ten states: it now also shows needs-you with a review running, waiting for

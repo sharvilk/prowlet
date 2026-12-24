@@ -15,12 +15,13 @@
 //                                       it. This lint cannot see the writer carried under another name (for example
 //                                       `deps.w`), so the review of a change that hands it on checks it
 //   dismissReview                       + the withdrawal (core/withdraw.ts),                 + the port that hands it out
-//   submitPendingReview                 the writer and its type, the port that hands it out, and the window's post
+//   submitPendingReview                 the writer and its type, the port that hands it out, and the owner's post
 //                                       action (core/postDraft.ts)
 //   submitWriter                        the port type, the port, and the post action
 //   postHeldApproval                    approvalHolds.ts only (it defines it and its pass uses it)
-//   postDraftCommand                    postDraft.ts (it defines it) and command-window.ts (the window's own action);
-//                                       registering it as a command line command would trip the test
+//   postDraftCommand                    postDraft.ts (it defines it), command-window.ts (the window's button) and
+//                                       command-ui.ts (the P key of `prowlet tui`): both ask the owner first. Registering
+//                                       it as a command line command, which asks nobody, would trip the test
 //   approvalWriter                    the port type, the port, and the two commands that give it to the publish step and the pass
 //
 // Lexical limits, stated so nobody mistakes this for a proof: it matches the plain word on a line of code. It does
@@ -76,7 +77,11 @@ export const GUARDED: Record<string, ReadonlySet<string>> = {
   ]),
   dismissReview: new Set([...WRITER_FILES, join('core', 'withdraw.ts'), join('ports', 'app.ts')]),
   postHeldApproval: new Set([join('core', 'approvalHolds.ts')]),
-  postDraftCommand: new Set([join('core', 'postDraft.ts'), join('core', 'command-window.ts')]),
+  postDraftCommand: new Set([
+    join('core', 'postDraft.ts'),
+    join('core', 'command-window.ts'),
+    join('core', 'command-ui.ts'),
+  ]),
   approvalWriter: new Set([
     join('core', 'ports.ts'),
     join('ports', 'app.ts'),
@@ -242,7 +247,7 @@ describe('no code but the writer and its one user each names submit, dismiss, de
     }
   })
 
-  it('lets the post command be named by the window action only, not by a command-line registry', () => {
+  it('lets the post command be named by the two actions that ask first, not by a command-line registry', () => {
     const registration = '  post: postDraftCommand,'
     assert.equal(namesForbiddenCall(join('core', 'commands.ts'), registration).length, 1)
     assert.equal(
@@ -253,6 +258,8 @@ describe('no code but the writer and its one user each names submit, dismiss, de
       1,
     )
     assert.deepEqual(namesForbiddenCall(join('core', 'command-window.ts'), registration), [])
+    assert.deepEqual(namesForbiddenCall(join('core', 'command-ui.ts'), registration), [])
+    assert.equal(namesForbiddenCall(join('core', 'command-review.ts'), registration).length, 1)
   })
 
   it('leaves honest code, comments and the two allowed files alone', () => {
