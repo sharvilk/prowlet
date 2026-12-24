@@ -4,8 +4,13 @@
 #   a push to main ─► CI passes on Linux ─► macos-start.yml starts this workflow, as github-actions[bot]
 #                                                │
 #                     GitHub has no Mac free ◄───┴───► the job runs: passed or failed
-#                     ci-rerun.yml tries again,
-#                     3 times at most
+#                     the `again` job below starts
+#                     this workflow once more, 12
+#                     tries at most (about 3 hours)
+#
+# The tries are new runs, not re-runs: a run cannot re-run itself, and GitHub tells no other workflow (ci-rerun.yml) when a
+# run ends that the robot started. Starting a workflow is what the robot's token may do. release.yml looks at the newest
+# run of the check on the commit, so the try that gets a Mac is the one that counts.
 #
 # It is started by the robot, not by the push, because GitHub mails a failed run to whoever started it, and a run fails
 # also when no Mac was free. So nobody is mailed about a real failure either: it shows on the commit, and it stops the
@@ -18,6 +23,11 @@ name: macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      try:
+        description: Which try this is, counted by the workflow itself when no Mac was free
+        type: string
+        default: '1'
 
 permissions:
   contents: read
@@ -38,3 +48,53 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+
+  again:
+    name: start again when no Mac was free
+    needs: build-test-macos
+    if: ${{ always() && needs.build-test-macos.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Start this workflow again, unless the job ran, a person stopped it, or the branch has moved on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          REF: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+          TRY: ${{ inputs.try }}
+        run: |
+          case "$TRY" in
+            '' | *[!0-9]*) echo "unexpected try '$TRY'"; exit 1 ;;
+          esac
+          for call in 1 2 3; do
+            if job="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.name == "build & test (macOS)") | .id')" &&
+              said="$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')" && [ -n "$said" ] &&
+              tip="$(gh api "repos/$REPO/commits/$REF" --jq .sha)"; then
+              case "$said" in
+                *'was not acquired by Runner of type hosted'*) ;;
+                *) echo "GitHub does not say that no Mac was free: not starting it again"; exit 0 ;;
+              esac
+              if [ "$tip" != "$HEAD_SHA" ]; then
+                echo "$REF moved on from $HEAD_SHA to $tip: not starting it again"
+                exit 0
+              fi
+              if [ "$TRY" -ge 12 ]; then
+                echo "no Mac was free in $TRY tries: start it by hand with gh workflow run macos.yml --ref $REF"
+                exit 0
+              fi
+              if gh workflow run macos.yml --repo "$REPO" --ref "$REF" -f "try=$((TRY + 1))"; then
+                echo "started try $((TRY + 1)) for $HEAD_SHA"
+                exit 0
+              fi
+            fi
+            echo "call $call did not work"
+            sleep "${RETRY_SECONDS:-20}"
+          done
+          exit 1
