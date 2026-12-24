@@ -232,6 +232,117 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
 request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook.
 
+### Big pull requests
+
+A pull request of 3,000 changed lines or more, or 100 changed files or more (`[review] big_min_lines` and
+`big_min_files`), is read in parts instead of all at once. Under both sizes nothing changes. Either set to 0 turns that
+size off, and both at 0 turn this off.
+
+```text
+ 1  by code: each file is read in full, lightly (tests, documents) or only skimmed
+ 2  one short pass with no tools reads the list of files, the title and the description, and groups them
+ 3  each group: the trace and the lenses on its own part of the diff, with a list of the other parts
+ 4  tests and documents: a pass of their own.  Skimmed files: one look at names, sizes and a few samples
+ 5  one pass across the groups, then the usual cross-examination, verifier and tie-break, and one review
+```
+
+**What is only skimmed**, and nothing else:
+
+| Skimmed | |
+| --- | --- |
+| Recorded data | `.json`, `.jsonl`, `.ndjson`, `.csv`, `.txt`, `.snap`, `.har` files, and `.har`, `.snap`, `.pcap`, `.pcapng` files git calls binary, inside a folder named `test`, `tests`, `__tests__`, `__fixtures__`, `testdata`, `test-data`, `__snapshots__` or `cassettes`, or a `fixture`, `fixtures` or `recordings` folder below one of those, `spec` or `e2e` |
+| Recorded markup | `.html` and `.xml` only under `__snapshots__` or `cassettes` |
+| Lockfiles and installed packages | a lockfile; anything under `node_modules` that is not below `src/` |
+
+A data file is read in full after all when another changed file that is not data names it or its folder (its file name,
+or the last two parts of its folder's path, as plain text): data the program or a test uses is not skipped over. Such
+data is read after the code and the tests. A bare `fixtures` or `recordings` folder is read, since a framework can load
+it in production (`users/fixtures/groups.json`); so is an API contract directly under `spec/` or `e2e/`.
+
+Limit: the name search is plain text. A loader that names only a data file's last folder (`//go:embed recordings`), or
+builds the name at run time, is not seen, and that data stays skimmed.
+
+Never skimmed, whatever folder it is in: anything under `db/`, `config/`, `deploy/`, `public/`, `static/`, `infra*/`,
+`k8s/` or `helm/` at any depth; YAML, TOML, INI and `.env*` files, `CMakeLists.txt`, `package.json`, `tsconfig*.json`
+and other tool configuration; anything on the risk list but a lockfile; an executable or a link. `vendor/` and
+`third_party/` are ordinary code, and so is source inside `__snapshots__`. A file that says a tool generated it
+(`@generated`, `Code generated ... DO NOT EDIT`) is read like any other; a large one is only read last. Skimmed files
+are still read whole by the pre-trust scan.
+
+The grouping pass can ask for a file to be read more closely, never less. Skimmed files it asks for go last, in one
+group at most; what does not fit stays skimmed. A file it forgets, or an answer that makes no
+sense, is grouped by folder. A group takes at most 200,000 characters of diff and 60 files; a file longer than that is
+cut into pieces over several groups, so its removed lines are read too. Small groups are joined. With no code at all
+(tests or documents only), those are traced and checked for intent beside their own pass.
+
+**Money, not size.** `[review] big_review_budget_usd` (30; 0 for none) bounds the whole review, and a quarter of it is
+kept for the pass across and the checks. A part gets what is left shared over the parts still to run, but at least $6,
+about what one ordinary review costs (`[schedule] review_budget_usd` when that is lower, and never more than it). So a
+few parts are read properly rather than many badly: **$30 buys about three parts of code, up to 60 files each**, the
+riskiest first. What a part does not spend rolls on, so cheap parts leave room for more. A pass that spends its share
+ends only itself; a part ends when its money is gone; no part after the first starts with less than its least share
+left. A part is traced at `trace_effort`, the pass across runs at the deeper of that and `approval_trace_effort`. When
+everything was read and the review would be approved, each part, the tests and documents included, is first
+[read once more](#what-it-costs) at `approval_trace_effort`. That uses what is left of the whole review's money
+(`review_budget_usd` does not bound it, and with `big_review_budget_usd = 0` nothing does); without enough of it there is
+a Comment. The limit can be passed by a few dollars: a pass is stopped only after the turn that spent its share. The one glance at the skimmed
+files needs only $0.30, taken from what is kept aside when the parts used up theirs.
+
+```text
+ $30 ─┬─ $7.50 kept: the pass across, cross-examination, verifier, tie-break
+      └─ $22.50 for the parts ─► part 1: max($6, 22.50 / parts left), at most review_budget_usd
+                               ─► part 2: the same rule on what is left ─► ... until less than $6 is left
+```
+
+When every pass of every part that started ran out of money, nothing is posted and nothing is tried again by itself:
+PRowlet tells you once, naming the setting that held the parts and about what to set it to. The same holds when
+nothing finished and only some of the passes ran out of money: it is never tried again by itself.
+
+**When passes fail.** A part that fails leaves the others standing. Three failed passes in a row that are not about
+money (a sign-out, no network, the Mac asleep) mean Claude stopped answering. If nothing was read by then, or if no part
+finishes at all and money ran out in none of its passes, the review fails and is tried again, with nothing posted. If something was read, no more parts are
+started: the pass across and the checks still run, and what was read is posted, saying that Claude stopped answering
+part way and which folders were not read. It is never approved. A usage limit or a new commit in the middle is handled
+as in any other review.
+
+**Approval.** Only when every file that is not skimmed was opened, every changed line was in some prompt, every pass of
+every part, the trace, the pass across, the cross-examination and the verifier finished, no file under `node_modules` changed, and every
+ordinary approval rule holds. Otherwise it is a Comment. You are told the first of these that applies: it is only
+recorded data, lock files or installed packages; Claude stopped answering part way; something was not reached or shown;
+some files were not opened (or only in part); installed packages changed; a check did not finish; the trace is off
+(`trace = false`). A pull request of recorded data alone is always a Comment, also when the glance at it failed, and
+then it says that nothing was looked at. A review that did not read everything never says it found nothing blocking in
+the pull request, only in what it read.
+
+**The safety scan first.** The whole text of a big pull request is scanned before anything is paid for. A match of the
+scan's phrases or hidden characters is dealt with when the review is posted, as in any review; text that cannot be read
+whole ends the review as too big, and more matches than the scan keeps (100) ends it with that said to you (not that
+it is too big), with nothing spent either way.
+
+**The posted review** says how it was read in one line, counted from what was opened, and names no setting:
+
+```text
+A large pull request, reviewed in parts: 112 files read in full in 2 groups, 4 files read in part, 180 not reached,
+past the reviewer's limit for one review: `src/jobs/` 140 of 140, `src/cli/` 40 of 40.
+```
+
+(one line in the review; wrapped here). A file is "read in full" only when it was opened whole and its part's
+correctness pass finished (the lighter pass, for a test or document). At most 12 folders are named, then "and N more
+folders". The reason it was not approved says no more than was missed: "too large to read whole" only when money or size
+kept files from being read, "a part could not be read" when a part failed or Claude stopped; files that were shown and
+not opened are "reviewed from the diff only", as in any review; a pass that failed while everything was read is "one of
+the checks did not finish". "Lenses that ran" names a lens only when a pass of it finished; the other passes are "tests
+and documents, lighter", "recorded data, samples" and "across the parts". `prowlet findings` and the window list the
+files not reached, read in part and only skimmed; the window and the activity line also say what the grouping pass made
+of the pull request, or that it was grouped by folder instead.
+
+**The queue.** A big pull request waits while an ordinary one is waiting, for at most 6 hours. One you asked for
+yourself (`prowlet review`) does not wait.
+
+**Limits.** A usage limit, a restart or a new commit in the middle of a big review starts it again from the beginning.
+`max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
+[What stays fixed](#what-stays-fixed).
+
 ### What gets posted
 
 ```text
@@ -767,7 +878,8 @@ not run the second reading: it says so, and asking again runs it. No second trac
 `approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. Nor does it run where the commit can
 only get a Comment whatever it finds: the safety scan matched (in this review or an earlier one of the commit), a
 review of your own stands on the pull request, or the review may only comment because you were taken off. An approval always rests on a trace that
-finished. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
+finished. In a [big pull request](#big-pull-requests) the second reading goes part by part, on what is left of
+`big_review_budget_usd`, and a part whose first trace did not finish keeps it from being approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
 it, and `trace_effort` does not matter then.
 
 Before the second reading PRowlet looks whether an approval is possible at all. That costs a repository that approves and
@@ -809,7 +921,7 @@ refused.
 
 | Table | Key | What it does |
 | --- | --- | --- |
-| `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
+| `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you, a big pull request included |
 | | `max_verified_findings` | the verifier checks at most this many findings above a nit, the most severe first; the rest stay blocking, unverified |
 | | `max_commits` | a pull request with more commits is not reviewed |
 | | `prompt_repo_memory_chars` | the repository's own instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING`, `.github/CONTRIBUTING.md`, `README`) are cut to this many characters in all in the finders' prompts; 24,000 until you set it, 0 for no limit |
@@ -826,8 +938,10 @@ refused.
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
+| `[review]` | `big_min_lines` (3000), `big_min_files` (100) | from this many changed lines or files a pull request is reviewed in parts (see [Big pull requests](#big-pull-requests)); 0 turns that size off |
+| | `big_review_budget_usd` (30) | what one big pull request may spend in all; 0 for no limit. 30 buys about three parts of code of up to 60 files each: a part gets at least $6, and at most `[schedule] review_budget_usd` |
 | `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
-| | `effort` (`"medium"`), `trace_effort` (`"medium"`), `approval_trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the traces and the tie-break, chat answers and the usage-limit check. `approval_trace_effort` is the second trace a review that would be approved gets first. See [What it costs](#what-it-costs) |
+| | `effort` (`"medium"`), `trace_effort` (`"medium"`), `approval_trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the traces and the tie-break, chat answers and the usage-limit check. `approval_trace_effort` is the second trace a review that would be approved gets first. In a [big pull request](#big-pull-requests) that second trace goes part by part. See [What it costs](#what-it-costs) |
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |
 | `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `tiebreak_minutes` (10), `ask_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
@@ -846,7 +960,9 @@ A pull request is written by someone else and can be made as large as its author
 check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
 diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
 description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
-text goes to you, and that review is never posted. So a pull request past the diff or commit sizes goes to you as
+text goes to you, and that review is never posted. A [big pull request](#big-pull-requests) has no diff size: the scan
+reads it in slices of that size, and nothing is cut (at most 256 MiB of diff is read, a bound on memory, and 64 MiB of
+file names). Otherwise a pull request past the diff or commit sizes goes to you as
 needs-you ("too big for one review"; a private notice and no draft) **before any paid pass**, instead of spending your
 seat on a review that could never be posted. The output of every program PRowlet starts other than git's diff is cut at
 1 MiB, except the review passes' own output (32 MiB) and `git log`, which is allowed 4 bytes for each character of the scan's commit size plus 2 for each commit. The local `git diff` and `git log` keep a fixed 2-minute timeout that is not in `[timeouts]`. `config.toml` may be at most 256 KiB.

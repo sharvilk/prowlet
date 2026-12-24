@@ -58,6 +58,7 @@ import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
 import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
+import type { BigRead, FolderCount } from './panelResult.js'
 import type { StateNote } from './prState.js'
 import type {
   ApprovalWriter,
@@ -241,6 +242,21 @@ export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
   open: since.open.length + since.moreOpen,
 })
 
+/** What the posted review says of how a big pull request was read, and what it left out. */
+export type HowRead = Pick<
+  BigRead,
+  'lines' | 'notReached' | 'outOfMoney' | 'partial' | 'nothingLooked' | 'unread'
+>
+
+/** The passes of a large review, in words: the footer names them apart from the lenses. */
+const LENS_LABELS: Readonly<Record<string, string>> = {
+  lighter: 'tests and documents, lighter',
+  skimmed: 'recorded data, samples',
+  across: 'across the parts',
+}
+
+const NOTHING_LOOKED = 'Nothing of this large pull request was looked at.'
+
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
   reviewedHead: string
@@ -260,6 +276,8 @@ type Shared = {
   openedOnly?: readonly string[]
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
+  /** For a big pull request, how it was read. */
+  howRead?: HowRead
   /**
    * `[publishing] fold_nits`: a posted review lists every nit as one line in a closed section at the end of the body and
    * posts none inline (true, the default); false posts them as inline comments and a list in the open body. A draft never
@@ -904,21 +922,46 @@ function footerFiles(input: ReadInput): string[] {
 /** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
 function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   const lenses =
-    input.lensesRan.length === 0 ? 'none' : input.lensesRan.map((lens) => shown(lens)).join(', ')
+    input.lensesRan.length === 0
+      ? 'none'
+      : input.lensesRan.map((lens) => shown(LENS_LABELS[lens] ?? lens)).join(', ')
   const all = footerFiles(input)
-  const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, fit))
+  // A large review says by folder what it read; its footer names only a few files.
+  const most = input.howRead === undefined ? all.length : MAX_FOLDERS
+  const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, most, fit))
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+  // A large review never says "none": it has said by folder what was read and what was not.
+  const untrue = all.length === 0 && input.howRead !== undefined
   return [
     footerFirstLine(input.ownerLogin, input.reviewedHead, posted),
     `Lenses that ran: ${lenses}.`,
-    `Reviewed from the diff only: ${files}.`,
+    ...(untrue ? [] : [`Reviewed from the diff only: ${files}.`]),
   ]
 }
 
 const TITLES_ONLY_NOTICE = (n: number): string =>
   `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`
+
+/** The most folders a large review names as not read, and files its footer names. */
+const MAX_FOLDERS = 12
+
+/**
+ * How a big pull request was read, in one line: the counts, then the folders not reached, since a list of
+ * hundreds of paths tells nobody anything. A folder's name is the author's, so it is shown as any other.
+ */
+function howReadLines(read: HowRead): string[] {
+  const [counts = '', ...rest] = read.lines
+  const past = read.outOfMoney ? ", past the reviewer's limit for one review" : ''
+  const named = read.unread
+    .slice(0, MAX_FOLDERS)
+    .map((one) => `${shown(one.folder)} ${one.count} of ${one.of}`)
+  const more = read.unread.length - named.length
+  if (more > 0) named.push(`and ${plural(more, 'more folder', 'more folders')}`)
+  const folders = named.length === 0 ? '' : `: ${named.join(', ')}`
+  return [`${counts.replace(/\.$/, '')}${past}${folders}.`, ...rest]
+}
 
 /** The one line that says why a review was made for a request that came through a team. */
 function teamLine(team: { slug: string | null }): string {
@@ -940,6 +983,10 @@ const requestGoesAwayLine = (ownerLogin: string): string =>
 /** The headline of a request for changes. Only a count is put in it: never text from the pull request or the model. */
 export const requestHeadline = (ownerLogin: string, problems: number): string =>
   `${REQUEST_HEADLINE_PREFIX}${ownerLogin}, found ${plural(problems, 'problem', 'problems')} it double-checked and requests changes.`
+
+/** "the 12 files read", and never "the 0 files read": a review may have read parts of files only. */
+const readSoFar = (files: number): string =>
+  files === 0 ? 'what was read' : `the ${plural(files, 'file', 'files')} read`
 
 /** The line for a review that is not approved only for want of the second reading, or null for any other reason. */
 function secondReadingLine(why: NotApprovedWhy | 'unspecified'): string | null {
@@ -963,15 +1010,22 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   }
   if (input.headline !== 'findings') {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
-    const said = (posted ? publicNotApprovedSentence : notApprovedSentence)(
-      input.notApproved,
-      input.stateNotes,
-    )
+    const said = posted
+      ? publicNotApprovedSentence(input.notApproved, input.stateNotes, input.howRead?.outOfMoney)
+      : notApprovedSentence(input.notApproved, input.stateNotes)
     const unread = input.notOpened.length
+    // Files a large review was shown and did not open are told as in any other review.
     const sentence =
-      input.notApproved === 'unread' && unread > 0
+      (input.notApproved === 'unread' || input.notApproved === 'big_unopened') && unread > 0
         ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
         : said
+    const partial = input.howRead?.partial ?? null
+    // A review that did not read everything never says there is nothing blocking in the pull request.
+    const found = input.howRead?.nothingLooked
+      ? NOTHING_LOOKED
+      : partial === null
+        ? 'No blocking findings.'
+        : `Nothing blocking was found in ${readSoFar(partial)}; the rest of this large pull request was not read.`
     // with a scan match the reason is the section right below; the owner's own review, or their being taken off the
     // reviewers, is between the owner and PRowlet
     const quiet =
@@ -979,8 +1033,8 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
       input.notApproved === 'own_review' ||
       input.notApproved === 'taken_off'
     const why = secondReadingLine(input.notApproved) ?? `Not approved because: ${sentence}.`
-    const short = quiet ? 'No blocking findings.' : `No blocking findings. ${why}`
-    const lines = input.headline === 'approved' ? [APPROVED_HEADLINE] : [short]
+    const lines =
+      input.headline === 'approved' ? [APPROVED_HEADLINE] : [quiet ? found : `${found} ${why}`]
     const { nits } = input.findings
     if (nits.length > 0) {
       lines.push(
@@ -996,7 +1050,13 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
     return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
   }
   if (blocking.length + questions.length + nits.length + input.findings.dropped.length === 0) {
-    return ['PRowlet found no findings.']
+    const partial = input.howRead?.partial ?? null
+    if (input.howRead?.nothingLooked) return [NOTHING_LOOKED]
+    return [
+      partial === null
+        ? 'PRowlet found no findings.'
+        : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
+    ]
   }
   const reading = secondReadingLine(input.notApproved)
   return [
@@ -1222,12 +1282,17 @@ function render(
   }
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
+  if (input.howRead !== undefined) lines.push('', ...howReadLines(input.howRead))
   // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
   const notes = posted
     ? publicStateLines(
         input.stateNotes,
         input.headline === 'short'
-          ? publicNotApprovedSentence(input.notApproved, input.stateNotes)
+          ? publicNotApprovedSentence(
+              input.notApproved,
+              input.stateNotes,
+              input.howRead?.outOfMoney,
+            )
           : '',
       )
     : input.stateNotes.map((note) => note.text)
@@ -1538,6 +1603,19 @@ function stringList(value: unknown): string[] | null {
   return copy.every((entry) => typeof entry === 'string') ? (copy as string[]) : null
 }
 
+/** A copy of a list of folder counts, or null. */
+function folderCounts(value: unknown): FolderCount[] | null {
+  if (!Array.isArray(value)) return null
+  const out: FolderCount[] = []
+  for (const one of [...value] as unknown[]) {
+    if (!isRecord(one)) return null
+    const { folder, count, of } = one
+    if (typeof folder !== 'string' || !isCount(count) || !isCount(of)) return null
+    out.push({ folder, count: count as number, of: of as number })
+  }
+  return out
+}
+
 /** A copy of a list of findings the cleaning guard made, or null. */
 function cleanedList(value: unknown): CleanedFinding[] | null {
   if (!Array.isArray(value)) return null
@@ -1704,6 +1782,27 @@ function readInput(given: PublishInput): ReadInput | null {
     if (redacted !== undefined && typeof redacted !== 'boolean') return null
     const hiddenIn = hidden === undefined ? null : readHidden(hidden)
     if (hidden !== undefined && hiddenIn === null) return null
+    const { howRead } = given as unknown as Record<string, unknown>
+    let read: HowRead | undefined
+    if (howRead !== undefined) {
+      if (!isRecord(howRead)) return null
+      const lines = stringList(howRead.lines)
+      const notReached = stringList(howRead.notReached)
+      const { outOfMoney, partial, nothingLooked } = howRead
+      if (lines === null || notReached === null || typeof outOfMoney !== 'boolean') return null
+      if (typeof nothingLooked !== 'boolean') return null
+      if (partial !== null && partial !== 0 && !isCount(partial)) return null
+      const unread = folderCounts(howRead.unread)
+      if (unread === null) return null
+      read = {
+        lines,
+        notReached,
+        outOfMoney,
+        partial: partial as number | null,
+        nothingLooked,
+        unread,
+      }
+    }
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -1784,6 +1883,7 @@ function readInput(given: PublishInput): ReadInput | null {
       binary: media,
       openedOnly: opened,
       footerFiles: footerFiles ?? null,
+      ...(read === undefined ? {} : { howRead: read }),
       foldNits: foldNits ?? true,
       nitDetail: nitDetail ?? 'title',
       diagrams: diagrams ?? true,

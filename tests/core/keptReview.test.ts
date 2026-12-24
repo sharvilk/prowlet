@@ -88,6 +88,62 @@ describe('the record of a finished review', () => {
     assert.equal(rec.costPartial, false)
   })
 
+  it('keeps how a big pull request was read, with the paths cut and counted', () => {
+    const { panel } = panelRun({ kept: [finding('f1')] })
+    panel.big = {
+      lines: [],
+      hold: 'big_not_reached',
+      shape: 'removal',
+      byFolder: false,
+      nothingLooked: false,
+      inPart: [],
+      unread: [],
+      partial: 1,
+      outOfMoney: true,
+      groups: 3,
+      notReached: Array.from({ length: 250 }, (_, i) => `a${i}.ts`),
+      skimmed: ['tests/fixtures/d.json'],
+    }
+    const { big } = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 }).coverage
+    assert.deepEqual(
+      [big?.groups, big?.notReached.length, big?.notReachedCount, big?.skimmed],
+      [3, 200, 250, ['tests/fixtures/d.json']],
+    )
+    assert.deepEqual([big?.shape, big?.byFolder], ['removal', false])
+  })
+
+  it('lists a file of a big review once: not reached, read in part, or read', () => {
+    const { panel } = panelRun({ kept: [], read: ['src/a.ts', 'src/half.ts'] })
+    panel.coverage = {
+      ...panel.coverage,
+      filesCovered: ['src/a.ts', 'src/half.ts'],
+      filesPartial: [],
+      filesNotRead: ['src/far.ts', 'src/cut.ts'],
+    }
+    panel.big = {
+      lines: [],
+      hold: 'big_not_reached',
+      shape: 'removal',
+      byFolder: false,
+      nothingLooked: false,
+      inPart: ['src/half.ts', 'src/cut.ts'],
+      unread: [],
+      partial: 1,
+      outOfMoney: true,
+      groups: 1,
+      notReached: ['src/far.ts'],
+      skimmed: [],
+    }
+    const { coverage } = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    assert.deepEqual(coverage.readInFull, ['src/a.ts'])
+    assert.deepEqual(coverage.diffOnly, [])
+    assert.deepEqual(coverage.big?.notReached, ['src/far.ts'])
+    assert.deepEqual(
+      [coverage.big.inPart, coverage.big.inPartCount],
+      [['src/half.ts', 'src/cut.ts'], 2],
+    )
+  })
+
   it('keeps a diagram apart, marks a dismissed finding, and keeps the fold setting it was written with', () => {
     const { panel } = panelRun({ kept: [finding('f1', { diagram: 'a \\/ b' })] })
     const first = panel.blocking[0]

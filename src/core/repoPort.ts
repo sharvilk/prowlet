@@ -35,6 +35,8 @@ export type RepoReader = {
     head: string,
     maxDiffChars: number | null,
     signal?: AbortSignal,
+    /** A big pull request: the diff is read whole, past what an ordinary review stops at. */
+    whole?: boolean,
   ): Promise<RepoOutcome<string>>
   /** The changed files, as git lists them. */
   changedFiles(
@@ -42,5 +44,7 @@ export type RepoReader = {
     base: string,
     head: string,
     signal?: AbortSignal,
+    /** Read a list longer than the ordinary cap. */
+    whole?: boolean,
   ): Promise<RepoOutcome<string[]>>
 }

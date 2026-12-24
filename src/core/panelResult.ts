@@ -22,6 +22,8 @@ import type { RepoMemoryRecord } from './repoMemory.js'
 import type { Coverage } from './coverage.js'
 import type { PassName } from './budget.js'
 import type { Verdict } from './engineTypes.js'
+import type { BigHold } from './approvalGates.js'
+import type { Shape } from './bigPlan.js'
 import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -36,6 +38,10 @@ export type LensName =
   | 'top-up'
   | 'followup'
   | 'tiebreak'
+  // the passes only a large pull request has
+  | 'lighter'
+  | 'skimmed'
+  | 'across'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
@@ -230,11 +236,46 @@ export type NoteRefusalReason =
 /** A citation of a note that was refused; the finding it was on holds. */
 export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefusalReason }
 
+/** `count` of the `of` files a large pull request changes in one folder. */
+export type FolderCount = { folder: string; count: number; of: number }
+
+export type BigRead = {
+  /** What the diagnosis made of it, and whether folders were used instead of its plan. */
+  shape: Shape
+  byFolder: boolean
+  /** The plain lines the posted review says about how it was read. */
+  lines: string[]
+  /** The first reason, in order of weight, that it may not be approved; null when none. */
+  hold: BigHold | null
+  /** When a part of it was not read: the number of files that were; null when every part was. */
+  partial: number | null
+  /** Nothing at all was looked at: the files are only skimmed ones, and that pass did not finish. */
+  nothingLooked: boolean
+  /** Files that were reached but not read in full: not opened, or the part's main pass did not finish. */
+  inPart: string[]
+  /** What was not reached, by folder, the riskiest first. */
+  unread: FolderCount[]
+  /** Money kept something from being read: a part never started, or spent its share and finished no pass. */
+  outOfMoney: boolean
+  /** The groups of code in which a pass finished. */
+  groups: number
+  /** The paths of files no pass was shown. */
+  notReached: string[]
+  /** The paths of files the model was only given the names and a few samples of. */
+  skimmed: string[]
+}
 /**
  * The second, deeper reading an approval needs. `not_run`: the review would not have been approved when it was asked.
  * `failed`: it was needed and did not finish, or the head moved first. Only `done` leaves the review approvable.
  */
 export type DeepTrace = 'done' | 'not_run' | 'failed'
+
+/** The money a second reading had and the whole it was part of, with the setting that says how much that is. */
+export type DeepTraceBudget = {
+  leftUsd: number
+  totalUsd: number
+  setting: 'review_budget_usd' | 'big_review_budget_usd'
+}
 
 export type PanelResult = {
   /** Absent when the trace already read at the effort an approval needs, so there is no second reading. */
@@ -243,7 +284,7 @@ export type PanelResult = {
    * Set when `deepTrace` is `failed` because of the review's budget: what was left of it for the second reading, and the
    * whole of it. For the owner's eyes only; nothing posted names it.
    */
-  deepTraceBudget?: { leftUsd: number; totalUsd: number }
+  deepTraceBudget?: DeepTraceBudget
   /**
    * Required files only the reading pass opened (the lenses and the top-up did not): the gate counts them as read, but the
    * review worked from the diff alone for them, so the footer and the kept review list them as opened, not reviewed.
@@ -304,6 +345,8 @@ export type PanelResult = {
   noteAside?: NoteAsideFinding[]
   /** The citations of a note that were refused, so the finding holds. Absent when there were none. */
   noteRefused?: NoteRefusal[]
+  /** How a big pull request was read; absent for an ordinary one. */
+  big?: BigRead
   /** What happened to each of the repository's own instruction files this review read: status and rule codes, never text. Absent when the review read none. */
   repoMemory?: RepoMemoryRecord
 }
@@ -364,6 +407,7 @@ export function makePanelResult(parts: PanelParts): PanelResult {
     fileListMismatch,
     changedFiles,
     nothingToRead:
+      rest.big === undefined &&
       rest.coverage.required.length === 0 &&
       !rest.coverage.notOpened.some((file) => file.reason === 'deleted'),
     forbiddenRefused: rest.forbiddenRefused,

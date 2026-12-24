@@ -146,14 +146,14 @@ rate limit, a refused sign-in, no network); then, aligned to the right, "Last Gi
 never shrinks or drops, the freshness: "updated 3 s ago" (the page's last contact), "Stale: last read 24 s ago" in
 amber while the poll fails (the age of the last read of the documents that worked) or "Could not read the page:
 retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
-check, only as far as the room needs; GitHub
+check, then "Usage limit: clear" (a limit that holds stays), only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
 out otherwise), the usage-limit state ("Usage limit: clear" or "until Dec 26, 12:02 AM zone or sooner"; "or sooner" while PRowlet keeps checking, so not while it is paused or stopped), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
 **Usage limit until Dec 26, 12:02 AM zone** (with its day: a weekly limit ends days from now), **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
-counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
-cost stay.
+counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, a usage limit that holds and the
+cost stay. At 560 px and under the time zone and "Usage limit: clear" are hidden too, so the bar takes two rows, not three.
 
 **The brand.** The top bar's lockup is the owl's face beside the wordmark "PRowlet" in bold JetBrains Mono. The palette is
 tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green `#5CF25C` (the
@@ -781,7 +781,7 @@ No alert watches the tab: it runs in the owner's browser, and the service logs i
 | Home, a finished list cut at 10 (**fixed**) | "Showing the newest 10 of N. View all lists the rest." under the list | `says older entries are not shown when a cap cut...` |
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
-| Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
+| Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; for a pull request reviewed in parts, Files read also lists the files not reached, read in part and only skimmed, each file in one list (with how many groups of code ran), and the pass panel names the diagnosis, the tests and documents, the skimmed files and the pass across the groups; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
 | Pull page, findings hold the approval | "Findings holding the approval": a card for each finding of the newest review that holds it (severity, file, id such as F1, title), with **Dismiss finding** and **Remember this**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |

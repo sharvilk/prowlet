@@ -137,6 +137,7 @@ const ENGINE_GROUPS: Record<EngineFailureKind, GroupId> = {
   'spawn-failed': 'other',
   'pull-unreadable': 'other',
   'review-md-hit': 'untrusted',
+  'scan-overflow': 'untrusted',
   'outside-read': 'other',
 }
 

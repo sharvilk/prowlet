@@ -69,6 +69,10 @@ export const PASS_WORDS = {
   security: 'Security',
   scrutiny: 'Scrutiny',
   'top-up': 'Top-up',
+  diagnosis: 'Diagnosis',
+  lighter: 'Tests and documents',
+  skimmed: 'Skimmed files',
+  across: 'Across the groups',
   followup: 'Follow-up',
   cross: 'Cross-exam',
   verifier: 'Verifier',
@@ -508,9 +512,17 @@ function usagePanel(detail) {
 
 /** "Files read": which changed files the review read in full and which it knew from the diff alone; folded to one line. */
 function filesPanel(detail) {
+  const big = detail.big ?? null
   const total = detail.filesInFull.length + detail.filesDiffOnly.length
-  if (total === 0) return null
+  const inPart = big?.inPart ?? []
+  const inPartCount = big?.inPartCount ?? 0
+  const leftOut = big === null ? 0 : big.notReachedCount + big.skimmedCount + inPartCount
+  if (total + leftOut === 0) return null
+  const out = (paths, what) =>
+    paths.map((f) => h('li', {}, h('code', {}, f), h('span', { class: 'quiet' }, ` ${what}`)))
   const rows = [
+    ...(big === null ? [] : out(big.notReached, 'not reached')),
+    ...out(inPart, 'read in part'),
     ...detail.filesInFull.map((f) => h('li', {}, h('code', {}, f))),
     ...detail.filesDiffOnly.map((f) =>
       h(
@@ -524,7 +536,14 @@ function filesPanel(detail) {
         ),
       ),
     ),
+    ...(big === null ? [] : out(big.skimmed, 'only skimmed')),
   ]
+  const cut =
+    detail.filesCut ||
+    (big !== null &&
+      (big.notReachedCount > big.notReached.length ||
+        inPartCount > inPart.length ||
+        big.skimmedCount > big.skimmed.length))
   return h(
     'details',
     { class: 'panel files-fold fold' },
@@ -535,11 +554,24 @@ function filesPanel(detail) {
       h(
         'span',
         { class: 'count' },
-        `${detail.filesInFull.length} in full, ${detail.filesDiffOnly.length} from the diff alone`,
+        `${detail.filesInFull.length} in full, ${detail.filesDiffOnly.length} from the diff alone${
+          big === null
+            ? ''
+            : `${inPartCount > 0 ? `, ${inPartCount} read in part` : ''}, ${big.notReachedCount} not reached, ${big.skimmedCount} only skimmed`
+        }`,
       ),
     ),
     h('ul', { class: 'files' }, rows),
-    detail.filesCut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
+    big === null
+      ? null
+      : h(
+          'p',
+          { class: 'quiet' },
+          `A large pull request, reviewed in parts: ${plural(big.groups, 'group', 'groups')} of code ran.${
+            big.planned === undefined ? '' : ` It was ${big.planned}.`
+          }`,
+        ),
+    cut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
   )
 }
 

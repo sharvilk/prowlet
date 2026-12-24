@@ -46,6 +46,11 @@ export type PreTrustInput = {
    * that only names who the file is for does not count there; every other rule is the same as for `reviewMd`.
    */
   repoMemory?: string
+  /**
+   * Read the diff whole, however long, in slices of `diffChars` cut between files, a file longer than that in
+   * overlapping parts: nothing is left unread. Without it a diff past `diffChars` is cut, which is a hit.
+   */
+  inSlices?: boolean
 }
 
 /** One hidden character in a line a pull request adds: the file, the line in the new file and the character's code point. */
@@ -2190,10 +2195,20 @@ function scanAll(c: Collector, input: PreTrustInput, limits: PreTrustLimits): vo
   }
 
   c.at = 'added-line'
+  if (input.inSlices === true) {
+    scanDiff(c, input.diff, { chars: limits.diffChars, normalised: limits.normalisedChars })
+    return
+  }
   const diff = capped(input.diff, limits.diffChars)
   if (diff.cut) emit(c, { source: 'added-line' }, 'scan-truncated', undefined)
   scanDiff(c, diff.text)
 }
+
+/** How much of the end of one part of an over-long file is read again with the next, so a phrase on the edge is found. */
+const SLICE_OVERLAP_CHARS = 4_000
+
+/** The size of one slice and what each may take to normalise. */
+type Slices = { chars: number; normalised: number }
 
 // Rows of a diff header that carry a file name, and where the name starts.
 const NAME_ROWS = [
@@ -2428,21 +2443,52 @@ function scanAddedHidden(c: Collector, where: Where, line: Line, path: string | 
   return { ...line, text: marked.text }
 }
 
-function scanDiff(c: Collector, diff: string): void {
+function scanDiff(c: Collector, diff: string, slices?: Slices): void {
   let fileIndex = 0
   let headers = 0
   let path: string | null = null
   let pending: Line[] = []
-  const flush = (): void => {
-    if (pending.length > 0) {
-      const where: Where = { source: 'added-line', file: fileIndex }
-      for (const line of pending) {
-        if (c.full) return
-        scanAddedHidden(c, where, line, path)
-      }
-      scanReadable(c, where, pending)
+  // The lines at the head of `pending` that the last slice already looked at for hidden characters.
+  let seenLines = 0
+  let pendingChars = 0
+  const read = (): void => {
+    if (pending.length === 0) return
+    const where: Where = { source: 'added-line', file: fileIndex }
+    for (const line of pending.slice(seenLines)) {
+      if (c.full) return
+      scanAddedHidden(c, where, line, path)
     }
+    // Each slice has its own room to normalise: the size of the whole diff stops nothing.
+    if (slices !== undefined) c.normLeft = slices.normalised
+    scanReadable(c, where, pending)
+  }
+  const flush = (): void => {
+    read()
     pending = []
+    seenLines = 0
+    pendingChars = 0
+  }
+  const add = (line: Line): void => {
+    pending.push(line)
+    pendingChars += line.text.length + 1
+    if (slices === undefined || pendingChars < slices.chars) return
+    read()
+    // The last characters are carried over: whole lines, then the end of the line the edge falls in.
+    let from = pending.length
+    let kept = 0
+    const most = Math.min(SLICE_OVERLAP_CHARS, Math.floor(slices.chars / 2))
+    while (from > 0 && kept + pending[from - 1]!.text.length + 1 <= most) {
+      kept += pending[--from]!.text.length + 1
+    }
+    const carried = pending.slice(from)
+    if (from > 0 && kept + 1 < most) {
+      const edge = pending[from - 1]!
+      carried.unshift({ ...edge, text: edge.text.slice(-(most - kept - 1)) })
+      kept = most
+    }
+    pending = carried
+    seenLines = pending.length
+    pendingChars = kept
   }
   const scanName = (text: string, no: number, file: number): void => {
     c.at = 'file-name'
@@ -2459,7 +2505,7 @@ function scanDiff(c: Collector, diff: string): void {
     if (c.full) return
     switch (r.kind) {
       case 'added':
-        pending.push({ text: r.text, no: r.no, bomOk: r.bomOk, newNo: r.newNo })
+        add({ text: r.text, no: r.no, bomOk: r.bomOk, newNo: r.newNo })
         break
       case 'header':
         flush()

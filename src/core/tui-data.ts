@@ -49,6 +49,7 @@ const UNTRUSTED_SENTENCES: readonly string[] = [
   NEEDS_YOU_SUMMARIES.pretrust_hit,
   SCAN_UNREAD_SUMMARY,
   failureSentence(engineReason('review-md-hit')),
+  failureSentence(engineReason('scan-overflow')),
 ]
 
 function draftGroup(item: InboxItem): GroupId {

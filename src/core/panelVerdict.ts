@@ -396,6 +396,7 @@ export function panelVerdict(
       redactions: secrets + homePaths,
       redactionKinds: panel.signals.redactionKinds,
       tooBig: false,
+      ...(panel.big?.hold == null ? {} : { bigHold: panel.big.hold }),
     },
   }
 }

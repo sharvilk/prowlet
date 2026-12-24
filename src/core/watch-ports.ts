@@ -213,6 +213,23 @@ export type KeptCoverage = {
   openedOnly?: string[]
   deleted: string[]
   binary: string[]
+  /** How a big pull request was read; absent for an ordinary one, and on a record made before this was kept. */
+  big?: KeptBig
+}
+
+/** The groups that ran of a big review, and the files it left out: at most 200 paths of each, with the whole count. */
+export type KeptBig = {
+  /** What the diagnosis made of it, and whether folders were used instead. Absent on an older record. */
+  shape?: string
+  byFolder?: boolean
+  groups: number
+  notReached: string[]
+  notReachedCount: number
+  /** Files reached but not read in full. Absent on a record made before they were kept. */
+  inPart?: string[]
+  inPartCount?: number
+  skimmed: string[]
+  skimmedCount: number
 }
 
 export type KeptLens = { lens: string; ran: boolean; findings: number | null; why: string | null }
@@ -871,6 +888,8 @@ export type WatchStore = NotificationStore & {
       notification?: NewNotification
     },
   ): 'requeued' | 'failed'
+  /** A claim taken back before anything started: queued again where it stood, with nothing counted. */
+  unclaim(id: number, now: number): void
   /** Turns a backlog entry into a queued job (the owner asked for it). Returns false when there is none. */
   promoteBacklog(repo: string, number: number, now: number): boolean
   /**

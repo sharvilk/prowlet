@@ -3457,7 +3457,7 @@ describe('the frame as built', () => {
           ['2 queued', 'sb-seg q'],
           ['0 backlog', 'sb-seg q'],
           ['0 failed jobs', 'sb-seg q'],
-          ['Usage limit: clear', 'sb-seg'],
+          ['Usage limit: clear', 'sb-seg sb-clear'],
         ],
       )
     })

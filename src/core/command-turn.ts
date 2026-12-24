@@ -22,6 +22,7 @@
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
+import { shapeSentence } from './bigPlan.js'
 import { sameLogin } from './account.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
@@ -32,6 +33,7 @@ import { GithubError, TokenUnavailableError } from './github-errors.js'
 import {
   APPROVAL_UNRECORDED_REASON,
   APPROVAL_UNTOLD_REASON,
+  bigBudgetReason,
   budgetReason,
   engineReason,
   failureSentence,
@@ -50,6 +52,7 @@ import {
   outsideReadNotification,
   promptTooLargeNotification,
   reviewMdHitNotification,
+  scanOverflowNotification,
   tooBigNotification,
   unreadableTreeNotification,
 } from './notifications.js'
@@ -110,6 +113,9 @@ const FINDER_LENSES: readonly string[] = [
   'intent',
   'security',
   'scrutiny',
+  'lighter',
+  'skimmed',
+  'across',
 ]
 
 /** Whether at least one pass that is told the notes actually ran. */
@@ -1327,6 +1333,9 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
+      (record.panel.big === undefined
+        ? ''
+        : `; large pull request, ${shapeSentence(record.panel.big.shape, record.panel.big.byFolder)}`) +
       followUpNote(record.panel.earlier?.checked) +
       (record.panel.deepTraceBudget === undefined
         ? ''
@@ -1396,6 +1405,7 @@ export async function claimAndReview(
   }
   if (
     failure.kind === 'too-big' ||
+    failure.kind === 'scan-overflow' ||
     failure.kind === 'prompt-too-large' ||
     failure.kind === 'review-md-hit' ||
     failure.kind === 'unreadable-tree' ||
@@ -1417,9 +1427,11 @@ export async function claimAndReview(
           ? promptTooLargeNotification(notified, now, dry)
           : failure.kind === 'review-md-hit'
             ? reviewMdHitNotification(notified, now, dry)
-            : failure.kind === 'outside-read'
-              ? outsideReadNotification(notified, now, dry)
-              : unreadableTreeNotification(notified, failure.kind, now, dry),
+            : failure.kind === 'scan-overflow'
+              ? scanOverflowNotification(notified, now, dry)
+              : failure.kind === 'outside-read'
+                ? outsideReadNotification(notified, now, dry)
+                : unreadableTreeNotification(notified, failure.kind, now, dry),
     )
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
     say(`${prefix}; review: ${label} failed: ${failureSentence(engineReason(failure.kind))}`)
@@ -1430,8 +1442,12 @@ export async function claimAndReview(
     // the breaker (for failures that hit every review) never hears of it. A new push, a changed
     // `review_budget_usd` (the next start queues it again) or `prowlet review` tries again.
     const budgetUsd = config.schedule.reviewBudgetUsd
-    const reason = budgetReason(budgetUsd)
-    store.releaseClaim(job.jobId, now, reason, 1, budgetNotification(notified, budgetUsd, now, dry))
+    // A large pull request says which setting held its parts; nothing queues it again but the owner.
+    const reason = failure.big ? bigBudgetReason(failure.big) : budgetReason(budgetUsd)
+    store.releaseClaim(job.jobId, now, reason, 1, {
+      ...budgetNotification(notified, budgetUsd, now, dry),
+      summary: failureSentence(reason),
+    })
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failureSentence(reason)}` })
     say(`${prefix}; review: ${label} failed: ${failureSentence(reason)}`)
     return { code: EXIT_FAILED, ran: true }

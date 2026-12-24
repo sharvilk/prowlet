@@ -96,6 +96,7 @@ import type {
 } from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
+import type { HowRead } from './publisher.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { RedactionKinds } from './redact.js'
@@ -620,6 +621,8 @@ type Plan = {
   /** The lenses that ran and the files the review did not open: the footer says both. */
   lensesRan: readonly string[]
   notOpened: readonly string[]
+  /** How a big pull request was read; absent for an ordinary one. */
+  howRead?: HowRead
   /** Deleted files and exempt binary files, named as such in the footer. */
   deleted: readonly string[]
   binary: readonly string[]
@@ -751,6 +754,8 @@ async function plan(input: DecisionInput): Promise<Plan> {
     body: details.rawBody,
     commitMessages: commits.messages,
     diff: input.diff,
+    // A big pull request's diff is past no limit: the scan reads all of it.
+    ...(input.panel.big === undefined ? {} : { inSlices: true }),
   })
   // The text can change between the panel's read and this one: a hit in either counts.
   const earlier =
@@ -873,6 +878,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
     deleted: verdict.deleted,
     binary: verdict.binary,
     openedOnly: verdict.openedNotReviewed,
+    ...(input.panel.big === undefined ? {} : { howRead: input.panel.big }),
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     verdict: verdict.verdict,
@@ -1896,7 +1902,12 @@ async function liveEffect(
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
-    notOpened: p.notOpened,
+    // A file named as not reached is not also listed as read from the diff.
+    notOpened:
+      p.howRead === undefined
+        ? p.notOpened
+        : p.notOpened.filter((file) => !p.howRead!.notReached.includes(file)),
+    ...(p.howRead === undefined ? {} : { howRead: p.howRead }),
     deleted: p.deleted,
     binary: p.binary,
     ...(p.openedOnly === undefined ? {} : { openedOnly: p.openedOnly }),

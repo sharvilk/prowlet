@@ -246,6 +246,11 @@ export function panelOptionsFor(
     approvalTraceEffort: review.approvalTraceEffort,
     tiebreakEffort: review.tiebreakEffort,
     lensesDisagree: review.lensesDisagree,
+    big: {
+      minLines: review.bigMinLines,
+      minFiles: review.bigMinFiles,
+      budgetUsd: review.bigReviewBudgetUsd,
+    },
     ...(timeouts.traceMs === undefined ? {} : { traceTimeoutMs: timeouts.traceMs }),
     ...(timeouts.tiebreakMs === undefined ? {} : { tiebreakTimeoutMs: timeouts.tiebreakMs }),
     lensTimeoutMs: timeouts.lensMs,

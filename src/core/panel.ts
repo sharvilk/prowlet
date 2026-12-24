@@ -43,6 +43,9 @@
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
+import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
+import { scanPreTrust } from './pretrust.js'
+import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
@@ -145,6 +148,11 @@ const COMMIT = /^[0-9a-f]{40}$/
 export type PanelOptions = {
   /** Run the trace pass first. Absent means yes. */
   trace?: boolean
+  /**
+   * When a pull request is large enough to be reviewed in parts, and what the whole of one may spend (bigReview.ts);
+   * then `totalBudgetUsd` bounds each part. Absent means every review is the ordinary one.
+   */
+  big?: BigOptions
   /** The model the trace pass runs on; absent means the built-in `opus`, null means `model`. */
   traceModel?: string | null
   /** How long the trace pass may run; absent means the built-in time. */
@@ -823,6 +831,36 @@ async function runPasses(
     if (facts.executable) executable.add(key)
   }
 
+  const big = bigRunOf(
+    options.big,
+    options.totalBudgetUsd,
+    request.diff,
+    request.changedFiles,
+    diff,
+  )
+  if (big !== null) {
+    options = { ...options, totalBudgetUsd: big.totalUsd }
+    // The text is read before anything is paid for: what the scan cannot read whole could never be posted.
+    // A match does not stop the review here.
+    const scan = scanPreTrust({
+      title: request.title,
+      body: request.body,
+      commitMessages: [...request.commitMessages],
+      diff: request.diff,
+      inSlices: true,
+    })
+    const limits = scan.signals.filter((signal) => signal.kind === 'limit')
+    if (limits.length > 0) {
+      // More matches than it keeps is its own reason: the pull request is not too big.
+      const { failure } = limits.every((signal) => signal.code === 'signal-limit')
+        ? fail('scan-overflow', 'the safety scan found more matches than it can list')
+        : fail(
+            'too-big',
+            'the text of this large pull request could not be scanned whole for hidden or steering text',
+          )
+      return { ok: false, stage: 'correctness', failure }
+    }
+  }
   const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
   const earlier = options.earlier ?? []
   const asked = askedOf(earlier)
@@ -832,7 +870,7 @@ async function runPasses(
   let spentUsd = 0
   let forbiddenRefused = 0
   let signals: TextSignals = NO_SIGNALS
-  /** The second reading before an approval has begun. */
+  /** The second reading before an approval has begun: what fails from here on is told as its failure. */
   let rereading = false
   /** The findings the refuter was asked about whose answer did not count. */
   const unjudged = new Set<PanelFinding>()
@@ -853,6 +891,7 @@ async function runPasses(
     ahead: PassName[],
     model: string | null = options.model ?? null,
     effort: Effort = options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
+    noTools = false,
   ): Promise<
     | { ok: true; value: StreamRun; chargedUsd: number }
     | {
@@ -898,12 +937,23 @@ async function runPasses(
         }
       }
     }
-    const budgetUsd = total === null ? null : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
+    // A part of a big review shares out its own money, not the whole review's.
+    const scope = big?.scope ?? null
+    const budgetUsd =
+      scope !== null
+        ? passBudgetUsd({
+            totalUsd: scope.totalUsd,
+            spentUsd: spentUsd - scope.startSpent,
+            ahead,
+          })
+        : total === null
+          ? null
+          : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
     const ran = await runPass(
       deps,
       claudeFile,
       root,
-      { prompt, budgetUsd, timeoutMs, model, effort },
+      { prompt, budgetUsd, timeoutMs, model, effort, ...(noTools ? { noTools } : {}) },
       {
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         ...(realRoot === undefined ? {} : { realRoot }),
@@ -1032,8 +1082,8 @@ async function runPasses(
 
   const coverageOf = (toolCalls: readonly ToolCall[]): Coverage =>
     computeCoverage({
-      changedPaths: request.changedFiles,
-      diff,
+      changedPaths: big?.paths ?? request.changedFiles,
+      diff: big?.diff ?? diff,
       toolCalls,
       root: spellings,
       regularFiles: new Set(regularFiles.keys()),
@@ -1045,7 +1095,9 @@ async function runPasses(
   const paths = coverageOf([])
     .required.filter((file) => file.unreadable === undefined)
     .map((file) => file.path)
-  const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
+  // A big pull request has its own finders (bigReview.ts), so none of the three steps below runs for it.
+  const lensesToRun: LensName[] =
+    big !== null ? [] : risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
   const authorText = {
@@ -1075,22 +1127,24 @@ async function runPasses(
       : (options.traceModel ?? options.model ?? null)
   const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
   const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
-  const traceRun = (pass: 'trace' | 'deep-trace', ahead: PassName[], effort: Effort) =>
-    run(
-      pass,
-      tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
-      options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
-      ahead,
-      traceModel,
-      effort,
-    )
+  const traceIsDeep = !isLighterEffort(traceEffort, approvalEffort)
+  const wholeTrace = (): string =>
+    tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
+  const traceRun = (
+    pass: 'trace' | 'deep-trace',
+    prompt: string,
+    ahead: PassName[],
+    effort: Effort,
+  ) =>
+    run(pass, prompt, options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs, ahead, traceModel, effort)
 
   // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
   // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
   // an ordinary way the review goes on without it and the lens record says so.
-  if (options.trace !== false) {
+  if (options.trace !== false && big === null) {
     const ran = await traceRun(
       'trace',
+      wholeTrace(),
       ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
       traceEffort,
     )
@@ -1121,12 +1175,6 @@ async function runPasses(
       lensRecords.push({ lens: 'trace', ran: false, why: 'did not finish' })
     }
   }
-
-  // With no first trace (off, or one that did not finish), an approval still needs one, whatever the two efforts say.
-  const readsTwice =
-    options.wouldApprove !== undefined &&
-    (!lensRecords.some((one) => one.lens === 'trace' && one.ran) ||
-      isLighterEffort(traceEffort, approvalEffort))
 
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
@@ -1164,6 +1212,79 @@ async function runPasses(
   }
   if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
 
+  let bigDone: BigDone | null = null
+  if (big !== null) {
+    const done = await runBigFinders({
+      big,
+      run,
+      charge: (failed) => {
+        spentUsd += failed.chargedUsd
+        forbiddenRefused += failed.forbiddenRefused
+        passRecords.push(failed.record)
+      },
+      spentUsd: () => spentUsd,
+      hard: HARD_OPTIONAL_FAILURES,
+      author: authorText,
+      reviewMd: request.reviewMd ?? null,
+      notes: noteFacts,
+      memory: memoryText,
+      diff,
+      inCommit,
+      models: {
+        lens: options.model ?? null,
+        trace: traceModel,
+      },
+      efforts: {
+        lens: options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
+        trace: traceEffort,
+        across: traceIsDeep ? traceEffort : approvalEffort,
+      },
+      traceIsDeep,
+      timeouts: {
+        traceMs: options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
+        lensMs: options.lensTimeoutMs,
+        topupMs: options.topupTimeoutMs,
+      },
+      trace: options.trace !== false,
+      topUp: options.topup !== 'never' && options.approvalPossible !== false,
+      keep: keepNotesPrivate,
+      addSignals: (added) => {
+        signals = addSignals(signals, added)
+      },
+      reads: (calls) => coverageCalls.push(...calls),
+      coverage: () => coverageOf(coverageCalls),
+      after: [...fu, 'cross', 'verifier', ...tb],
+      found,
+      records: lensRecords,
+    })
+    if ('stop' in done) return { ok: false, ...done.stop }
+    bigDone = done
+  }
+  // What an approval needs read deeply and was not: the whole diff where no trace as deep as that finished, or each such
+  // part of a big review.
+  const traced = lensRecords.some((one) => one.lens === 'trace' && one.ran)
+  const deepReads =
+    options.wouldApprove === undefined
+      ? []
+      : (bigDone?.deepReads ?? (traced && traceIsDeep ? [] : [wholeTrace()]))
+  /** The text a pass that judges is given: for a big review only the diff of the files it is asked about. */
+  const judging = (named: readonly string[]): typeof authorText =>
+    big === null ? authorText : { ...authorText, diff: judgeDiff(big, named) }
+  /** A big review is not thrown away for a check that failed: its findings stay as they are and it is not approved. */
+  let unchecked = false
+  const kept = (failed: Awaited<ReturnType<typeof run>>): boolean => {
+    if (rereading) return false
+    if (big === null || (!failed.ok && HARD_OPTIONAL_FAILURES.has(failed.failure.kind)))
+      return false
+    if (!failed.ok) {
+      spentUsd += failed.chargedUsd
+      forbiddenRefused += failed.forbiddenRefused
+      passRecords.push(failed.record)
+    }
+    unchecked = true
+    return true
+  }
+
   // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
   // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
   // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
@@ -1200,7 +1321,7 @@ async function runPasses(
     !afterLenses.required.some((file) => file.unreadable !== undefined)
   const cannotHelp =
     mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
-  if (targets.length > 0 && !cannotHelp) {
+  if (targets.length > 0 && !cannotHelp && big === null) {
     // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
     // the files stay reported as unread, and the lenses' findings stand.
     const topUp = await optionalPass(
@@ -1322,6 +1443,9 @@ async function runPasses(
     cited: string,
     opened: ReadonlySet<string>,
   ): boolean => partsOf(earlierOne).every((part) => stands(part, cited, opened))
+  /** The files the findings of one follow-up try are about, by the names this diff gives them. */
+  const filesAsked = (subjects: readonly EarlierFinding[]): string[] =>
+    subjects.flatMap(partsOf).map((part) => newPath(part.path))
   if (asked.length > 0) {
     const reported = work
       .map((item) => item.finding)
@@ -1336,7 +1460,7 @@ async function runPasses(
     const followUpPass = (subjects: readonly EarlierFinding[], mustOpen?: readonly string[]) =>
       optionalPass(
         'followup',
-        followupPrompt(authorText, forFollowup(subjects.map(placedNow)), {
+        followupPrompt(judging(filesAsked(subjects)), forFollowup(subjects.map(placedNow)), {
           found: reported,
           ...(mustOpen === undefined ? {} : { mustOpen }),
         }),
@@ -1431,26 +1555,32 @@ async function runPasses(
         ...item.finding,
         severity: item.finding.lensSeverity,
       }))
-      const ran = await run('cross', crossPrompt(authorText, prompted), options.crossTimeoutMs, [
+      const about = judging(work.map((item) => item.finding.path))
+      const ran = await run('cross', crossPrompt(about, prompted), options.crossTimeoutMs, [
         'cross',
         'verifier',
         ...tb,
       ])
-      if (!ran.ok) return failed('cross', ran)
-      const answer = parseCrossExam(
-        ran.value.text,
-        work.map((item) => item.finding.id),
-      )
-      if (!answer.ok) {
-        return { stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
-      }
-      signals = addSignals(signals, answer.value.signals)
-      for (const item of items) {
-        const assessment = answer.value.byId.get(item.finding.id)
-        if (assessment === undefined) continue
-        const examiner: Examiner = { ...assessment }
-        item.finding.examiner = examiner
-        settle(item)
+      const answer = ran.ok
+        ? parseCrossExam(
+            ran.value.text,
+            work.map((item) => item.finding.id),
+          )
+        : null
+      if (ran.ok && answer?.ok) {
+        signals = addSignals(signals, answer.value.signals)
+        for (const item of items) {
+          const assessment = answer.value.byId.get(item.finding.id)
+          if (assessment === undefined) continue
+          const examiner: Examiner = { ...assessment }
+          item.finding.examiner = examiner
+          settle(item)
+        }
+      } else if (!kept(ran)) {
+        if (!ran.ok) return failed('cross', ran)
+        if (answer !== null && !answer.ok) {
+          return { stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
+        }
       }
     }
 
@@ -1471,32 +1601,34 @@ async function runPasses(
       const findings = toVerify.map((item) => item.finding)
       // The refuter is shown each lens's own severity, never the examiner's opinion.
       const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
-      const ran = await run(
+      const about = judging(findings.map((finding) => finding.path))
+      const ran = await run('verifier', disprovePrompt(about, shown), options.verifyTimeoutMs, [
         'verifier',
-        disprovePrompt(authorText, shown),
-        options.verifyTimeoutMs,
-        ['verifier', ...(splitCanForm(work.map((item) => item.finding)) ? tb : [])],
-      )
-      if (!ran.ok) return failed('verifier', ran)
-      const answer = parseVerdicts(ran.value.text, findings)
-      if (!answer.ok) {
-        return { stage: 'verifier', failure: withAnswerTail(answer.failure, ran.value.text) }
+        ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
+      ])
+      const answer = ran.ok ? parseVerdicts(ran.value.text, findings) : null
+      if (ran.ok && answer?.ok) {
+        signals = addSignals(signals, answer.value.signals)
+        const opened = filesRead(ran.value.toolCalls, spellings)
+        const again: PanelFinding[] = []
+        for (const [index, finding] of findings.entries()) {
+          const verdict = answer.value.verdicts[index]
+          if (verdict === undefined)
+            return {
+              stage: 'verifier',
+              failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
+            }
+          if (lostUnopened(finding, verdict, opened)) again.push(finding)
+          applyVerdict(finding, verdict, opened)
+        }
+        const broke = await verifyAgain(again)
+        if (broke !== null) return broke
+      } else if (!kept(ran)) {
+        if (!ran.ok) return failed('verifier', ran)
+        if (answer !== null && !answer.ok) {
+          return { stage: 'verifier', failure: withAnswerTail(answer.failure, ran.value.text) }
+        }
       }
-      signals = addSignals(signals, answer.value.signals)
-      const opened = filesRead(ran.value.toolCalls, spellings)
-      const again: PanelFinding[] = []
-      for (const [index, finding] of findings.entries()) {
-        const verdict = answer.value.verdicts[index]
-        if (verdict === undefined)
-          return {
-            stage: 'verifier',
-            failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
-          }
-        if (lostUnopened(finding, verdict, opened)) again.push(finding)
-        applyVerdict(finding, verdict, opened)
-      }
-      const broke = await verifyAgain(again)
-      if (broke !== null) return broke
     }
     return null
   }
@@ -1591,7 +1723,7 @@ async function runPasses(
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
     const ran = await run(
       'verifier',
-      disprovePrompt(authorText, shown, {
+      disprovePrompt(judging(findings.map((finding) => finding.path)), shown, {
         mustOpen: [...new Set(findings.map((finding) => finding.path))],
       }),
       options.verifyTimeoutMs,
@@ -1599,7 +1731,7 @@ async function runPasses(
         'verifier',
         ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
         // The reading an approval needs keeps its share: it matters more than this try.
-        ...(readsTwice && !rereading ? (['deep-trace'] as const) : []),
+        ...(deepReads.length > 0 && !rereading ? (['deep-trace'] as const) : []),
       ],
     )
     if (!ran.ok) {
@@ -1684,7 +1816,7 @@ async function runPasses(
     // `lenses_disagree = "hold"`.
     const tie = await optionalPass(
       'tiebreak',
-      tiebreakPrompt(authorText, shown),
+      tiebreakPrompt(judging(units.map((unit) => unit.path)), shown),
       options.tiebreakTimeoutMs ?? DEFAULT_TIMEOUTS.tiebreakMs,
       ['tiebreak'],
       (text) =>
@@ -1791,6 +1923,7 @@ async function runPasses(
   // the coverage proof sees a successful Read of every changed hunk. A pass that fails in an ordinary way counts nothing.
   const budgetLeft = options.totalBudgetUsd === null || spentUsd < options.totalBudgetUsd
   const reading =
+    big !== null ||
     options.readDocsAndTests === false ||
     options.approvalPossible === false ||
     forbiddenRefused > 0 ||
@@ -1827,6 +1960,7 @@ async function runPasses(
     const { settled, aside, setAside, byNotes, noteAside, blocking, dropped, groups } = now
     return makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
+      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked) }),
       ...gateFacts,
       head: request.commit,
       ...(request.textHash === undefined ? {} : { textHash: request.textHash }),
@@ -1864,11 +1998,11 @@ async function runPasses(
     })
   }
   const done = (panel: PanelResult): PanelReviewResult => ({ ok: true, diff: request.diff, panel })
-  if (!readsTwice) return done(assembled())
+  if (options.wouldApprove === undefined || deepReads.length === 0) return done(assembled())
 
   let approvable = true
   try {
-    approvable = await options.wouldApprove!({ panel: assembled(), diff: request.diff })
+    approvable = await options.wouldApprove({ panel: assembled(), diff: request.diff })
   } catch {
     // not knowing is not a no: the second reading runs
   }
@@ -1889,12 +2023,18 @@ async function runPasses(
       ...assembled(),
       deepTrace: 'failed',
       ...(overBudget && total !== null && leftUsd !== null
-        ? { deepTraceBudget: { leftUsd, totalUsd: total } }
+        ? {
+            deepTraceBudget: {
+              leftUsd,
+              totalUsd: total,
+              setting: big === null ? 'review_budget_usd' : 'big_review_budget_usd',
+            },
+          }
         : {}),
     })
   }
-  /** A pass that failed here ends the review only when it must; otherwise it is charged and recorded. */
-  const softly = (stage: PanelStage, ran: FailedRun): PanelReviewResult => {
+  /** A pass that failed here ends the review only when it must (what is returned); otherwise it is charged and recorded. */
+  const charged = (stage: PanelStage, ran: FailedRun): PanelReviewResult | null => {
     if (HARD_SECOND_READING_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage, failure: ran.failure }
     }
@@ -1902,7 +2042,7 @@ async function runPasses(
     forbiddenRefused += ran.forbiddenRefused
     passRecords.push(ran.record)
     if (ran.failure.kind === 'budget') overBudget = true
-    return unread()
+    return null
   }
 
   // A head that moved is not approved whatever the second reading says, so it is not paid for.
@@ -1914,35 +2054,58 @@ async function runPasses(
   }
   if (moved !== null) return unread()
 
-  if (nothingLeft()) {
-    overBudget = true
-    return unread()
-  }
-  const second = await traceRun('deep-trace', ['deep-trace'], approvalEffort)
-  if (!second.ok) return softly('deep-trace', second)
-  const again = parseFindings(
-    second.value.text,
-    diff,
-    { pass: 'reviewer', lens: 'trace' },
-    inCommit,
-  )
-  if (!again.ok) return unread()
-  signals = addSignals(signals, again.value.signals)
-  const added = shuffled(
-    itemsOf([
-      {
-        lens: 'trace',
-        findings: keepNotesPrivate(again.value.findings).filter((one) => !repeats(one, all)),
-      },
-    ]),
-    deps.rng,
-  )
-  for (const item of added) {
-    locate(item.finding, diff, inCommit)
-    item.finding.id = `F${work.length + 1}`
-    settle(item)
-    work.push(item)
-    all.push(item.finding)
+  const added: typeof work = []
+  let costUsd = 0
+  let readCalls = 0
+  /** Every reading finished. When one of a big review's did not, what the earlier ones found is still checked below. */
+  let whole = true
+  for (const [at, prompt] of deepReads.entries()) {
+    if (nothingLeft()) {
+      overBudget = true
+      whole = false
+      break
+    }
+    // A big review keeps a share for the checks, so a last part that fails leaves them something.
+    const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
+    const ahead = [...deepReads.slice(at).map((): PassName => 'deep-trace'), ...checks]
+    const second = await traceRun('deep-trace', prompt, ahead, approvalEffort)
+    if (!second.ok) {
+      const ended = charged('deep-trace', second)
+      if (ended !== null) return ended
+      whole = false
+      break
+    }
+    const again = parseFindings(
+      second.value.text,
+      diff,
+      { pass: 'reviewer', lens: 'trace' },
+      inCommit,
+    )
+    if (!again.ok) {
+      whole = false
+      break
+    }
+    signals = addSignals(signals, again.value.signals)
+    costUsd += second.chargedUsd
+    readCalls += readCount(second.value.toolCalls)
+    const fresh = shuffled(
+      itemsOf([
+        {
+          lens: 'trace',
+          findings: keepNotesPrivate(again.value.findings).filter((one) => !repeats(one, all)),
+        },
+      ]),
+      deps.rng,
+    )
+    // They count from here on: one that cannot be checked stays, and blocks.
+    for (const item of fresh) {
+      locate(item.finding, diff, inCommit)
+      item.finding.id = `F${work.length + 1}`
+      settle(item)
+      work.push(item)
+      all.push(item.finding)
+      added.push(item)
+    }
   }
   const left =
     options.maxVerifiedFindings === null
@@ -1956,7 +2119,8 @@ async function runPasses(
   const broke = await judge(added, left)
   if (broke !== null) {
     // what it found is kept, unchecked, so it blocks as a finding past the verifier's cap does
-    return broke.ran === undefined ? unread() : softly(broke.stage, broke.ran)
+    const ended = broke.ran === undefined ? null : charged(broke.stage, broke.ran)
+    return ended ?? unread()
   }
   const settledAgain = await tiebreak(new Set(added.map((item) => item.finding)))
   if (settledAgain === 'unfinished') return unread()
@@ -1964,12 +2128,13 @@ async function runPasses(
     const hard = !settledAgain.ok && HARD_SECOND_READING_FAILURES.has(settledAgain.failure.kind)
     return hard ? settledAgain : unread()
   }
+  if (!whole) return unread()
   lensRecords.push({
     lens: 'deep-trace',
     ran: true,
     findings: added.length,
-    costUsd: second.chargedUsd,
-    readCalls: readCount(second.value.toolCalls),
+    costUsd,
+    readCalls,
   })
   now = standing()
   return done({ ...assembled(), deepTrace: 'done' })

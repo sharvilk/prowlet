@@ -26,6 +26,10 @@ export type PassName =
   | 'verifier'
   | 'tiebreak'
   | 'reading'
+  | 'diagnosis'
+  | 'lighter'
+  | 'skimmed'
+  | 'across'
 
 export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   trace: 4,
@@ -40,6 +44,10 @@ export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   verifier: 2,
   tiebreak: 2,
   reading: 1,
+  diagnosis: 1,
+  lighter: 2,
+  skimmed: 1,
+  across: 3,
 }
 
 /** The least a pass is given, in US dollars. */

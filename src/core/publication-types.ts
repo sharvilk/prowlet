@@ -1,12 +1,14 @@
 // The types of the publication policy: what it is given and what it decides. No behaviour here.
 
-import type { NotApprovedWhy } from './approvalGates.js'
+import type { BigHold, NotApprovedWhy } from './approvalGates.js'
 import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
 import type { RedactionKinds } from './redact.js'
 import type { ApprovalMode, PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
+  /** Why a big pull request was not reviewed as it should be; then it is never approved. */
+  bigHold?: BigHold
   /** Compared exactly; anything but PASS, REVISE or STOP is treated as unknown. */
   gate: string
   /**

@@ -2084,6 +2084,36 @@ describe('prowlet run --once', () => {
     ])
   })
 
+  it('says in the activity line what the plan made of a large pull request', async () => {
+    const h = harness()
+    enqueue(1)
+    h.setReviewer(() => {
+      const result = okResult(2)
+      assert.ok(result.ok)
+      result.panel.big = {
+        shape: 'mostly_data',
+        byFolder: false,
+        lines: [],
+        hold: null,
+        partial: null,
+        nothingLooked: false,
+        inPart: [],
+        unread: [],
+        outOfMoney: false,
+        groups: 1,
+        notReached: [],
+        skimmed: [],
+      }
+      return Promise.resolve(result)
+    })
+    await h.run('run', '--once')
+    assert.ok(
+      store
+        .listEvents(9)
+        .some((e) => e.detail.includes('; large pull request, planned as mostly recorded data')),
+    )
+  })
+
   it('reviews only one job per run and posts and notifies nothing', async () => {
     const h = harness()
     enqueue(1)

@@ -1548,6 +1548,36 @@ describe('the circuit breaker', () => {
     assert.deepEqual(store.getState().breaker, before, 'a second too-big job leaves it alone too')
   })
 
+  describe('a large review whose every part ran out of money', () => {
+    it('is told once with the setting and what it would take, and is not retried by itself', async () => {
+      const r = rig()
+      r.state.config = `${CONFIG}review_budget_usd = 3\n`
+      enqueue(1)
+      r.state.reviewer = () =>
+        Promise.resolve({
+          ...fail('budget', 'the spending cap was reached'),
+          failure: {
+            kind: 'budget',
+            detail: 'the spending cap was reached',
+            big: { setting: 'big_review_budget_usd', budgetUsd: 30, partUsd: 6, needUsd: 45 },
+          },
+        } as const)
+      const { out } = await r.run('run', '--once')
+      const sentence =
+        'every part of this large pull request ran out of money before it finished: each had at most $6. Raise `big_review_budget_usd` (now $30) to about $45, then run `prowlet review`, or review it yourself'
+      assert.ok(out.endsWith(`acme/api#1 failed: ${sentence}\n`), out)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.attempts, j.failure]),
+        [['failed', 1, 'engine:big-budget:big_review_budget_usd:30:6:45']],
+      )
+      assert.deepEqual(
+        store.listRecent(10).map((n) => [n.kind, n.summary]),
+        [['failed', sentence]],
+      )
+      assert.equal(store.requeueBudgetFailures(null, T0), 0)
+    })
+  })
+
   describe('a review that ran past its budget', () => {
     const SENTENCE =
       'the review ran past its budget (`review_budget_usd` = $10, shared by its passes): this pull request is too big for it. Raise the budget in config.toml, or review it yourself'
@@ -3898,6 +3928,7 @@ describe('the review panel in the run loop', () => {
       approvalTraceEffort: 'xhigh',
       tiebreakEffort: 'xhigh',
       lensesDisagree: 'tiebreak',
+      big: { minLines: 3000, minFiles: 100, budgetUsd: 30 },
       tiebreakTimeoutMs: 10 * MIN,
     } as const
     assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })

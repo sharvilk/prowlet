@@ -30,7 +30,7 @@ import { isAbsolute } from 'node:path'
 
 import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
-import type { PullCommits, RepoFailure, RepoReader } from '../core/repoPort.js'
+import type { PullCommits, RepoFailure, RepoOutcome, RepoReader } from '../core/repoPort.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder } from '../core/ports.js'
@@ -41,6 +41,12 @@ import { backOff, backedOff, enter, firstFailure, leave } from './cloneUse.js'
 const GIT_TIMEOUT_MS = 2 * 60_000
 /** The most bytes one UTF-8 character takes: a diff of `n` characters is never longer than this times `n`. */
 const MAX_UTF8_BYTES = 4
+/**
+ * The most bytes read of a big pull request's diff, and of a long list of file names: a bound on memory, far past
+ * any change a review's money reaches.
+ */
+export const BIG_DIFF_BYTES = 256 * 1024 * 1024
+const BIG_NAMES_BYTES = 64 * 1024 * 1024
 export const HEX40 = /^[0-9a-f]{40}$/
 /** Git's own settings, over the clone's: nothing the clone names may start a program. */
 const GIT_SAFE = [
@@ -160,6 +166,13 @@ export type RepoAccessDeps = {
 }
 
 export type RepoAccess = RepoReader & {
+  /** `git diff --numstat -z` of the two commits: how large a diff is without reading it. */
+  numstat(
+    dir: string,
+    base: string,
+    head: string,
+    signal?: AbortSignal,
+  ): Promise<RepoOutcome<string>>
   /** The clone's folder, or null when the repository name cannot be used for one. */
   dirFor(owner: string, name: string): string | null
   /** One git command, run the way every clone command is. `dir` is null for a command naming its own target. */
@@ -581,15 +594,18 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     }
   }
 
-  const diff: RepoAccess['diff'] = async (dir, base, head, maxDiffChars, signal) => {
+  const diff: RepoAccess['diff'] = async (dir, base, head, maxDiffChars, signal, whole) => {
     // The diff is the text under review, so its output is not held to the port's 1 MiB cap. Git is ended
     // once its output cannot fit under the smaller of `max_diff_chars` and the size the pre-trust scan
     // reads (past that the scan cuts the diff, which is a hit and can never be posted), so the read has an
     // end and the model is never paid for a diff that could not be posted.
+    // A big pull request is scanned in slices, so only the owner's limit and the memory bound end its diff.
     const ownerLimit =
-      maxDiffChars !== null && maxDiffChars <= SCAN_LIMITS.diffChars ? maxDiffChars : null
-    const diffChars = ownerLimit ?? SCAN_LIMITS.diffChars
-    const diffBytes = diffChars * MAX_UTF8_BYTES
+      maxDiffChars !== null && (whole === true || maxDiffChars <= SCAN_LIMITS.diffChars)
+        ? maxDiffChars
+        : null
+    const diffChars = ownerLimit ?? (whole === true ? BIG_DIFF_BYTES : SCAN_LIMITS.diffChars)
+    const diffBytes = Math.min(diffChars * MAX_UTF8_BYTES, BIG_DIFF_BYTES)
     const pastLimit = (size: string): { ok: false; failure: RepoFailure } => ({
       ok: false,
       failure: { kind: 'diff-past-limit', size, ownerLimit: ownerLimit !== null },
@@ -607,7 +623,27 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     return { ok: true, value: ran.stdout }
   }
 
-  const changedFiles: RepoAccess['changedFiles'] = async (dir, base, head, signal) => {
+  const numstat: RepoAccess['numstat'] = async (dir, base, head, signal) => {
+    const ran = await git(
+      dir,
+      [
+        'diff',
+        '--numstat',
+        '-z',
+        '--no-renames',
+        '--no-ext-diff',
+        '--no-textconv',
+        `${base}...${head}`,
+        '--',
+      ],
+      { ...(signal ? { signal } : {}), stdoutCap: BIG_NAMES_BYTES },
+    )
+    if (ran.aborted || signal?.aborted) return cancelled
+    if (ran.truncated || ran.code !== 0) return refuse('git could not count the changed lines')
+    return { ok: true, value: ran.stdout }
+  }
+
+  const changedFiles: RepoAccess['changedFiles'] = async (dir, base, head, signal, whole) => {
     const names = await git(
       dir,
       [
@@ -620,7 +656,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
         `${base}...${head}`,
         '--',
       ],
-      { ...(signal ? { signal } : {}) },
+      { ...(signal ? { signal } : {}), ...(whole === true ? { stdoutCap: BIG_NAMES_BYTES } : {}) },
     )
     if (names.aborted || signal?.aborted) return cancelled
     // A name list cut at the output cap means thousands of changed files, more than one review can take.
@@ -653,6 +689,7 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     prepare,
     release,
     diff,
+    numstat,
     changedFiles,
   }
 }

@@ -418,9 +418,8 @@ claude -p, one pass
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
 
-The effort is `[review] effort` for every pass but the trace (`trace_effort`), the second trace before an approval
-(`approval_trace_effort`) and the tie-break (`tiebreak_effort`),
-and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
+The effort is `[review] effort` for every pass but the trace (`trace_effort`), the second trace before an approval and
+the pass across the parts of a big review (`approval_trace_effort`) and the tie-break (`tiebreak_effort`), and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
 
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
@@ -1187,6 +1186,133 @@ stream shape, the per-pass 32 MiB output cap, the coverage rules and every failu
 
 The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPayload.ts`, `reminder.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
 
+## Big pull requests (`bigFacts.ts`, `bigSplit.ts`, `bigPlan.ts`, `bigPrompts.ts`, `bigDeclarations.ts`, `bigReview.ts`)
+
+`runPanel` asks `bigRunOf` once: a pull request at either bar of `[review]` (`big_min_lines`, `big_min_files`) gets the
+finders of `runBigFinders` in place of the trace, lenses, top-up and reading pass; everything after them (follow-up,
+cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same code. Under both bars nothing differs.
+
+```text
+ bigFacts ── kind and level of every file, by code (full | lighter | skimmed)
+    │
+ diagnosis (no tools) ──► planBig: every file in a group; a level only rises; folders when it fails;
+    │                     small groups joined; risk groups first; large generated files last;
+    │                     data the change names, then skimmed files it asks for (one group at most), go last
+    │                     (bigSplit: a diff longer than a pass is cut into pieces, over several groups)
+    ├─ each group: trace, correctness, intent, security, scrutiny (risk files), then top-up
+    ├─ lighter batches: the lighter pass (with trace and intent when there is no code), top-up
+    ├─ skimmed: one pass with no tools: names, sizes, samples
+    └─ across: the judge model; the findings, and the names each group changes (no diff)
+    │
+ the shared tail: the passes that judge are given only the diff of the files their findings name
+```
+
+**What each pass is given** besides its files: the lenses as in an ordinary review; the lighter and across passes
+`REVIEW.md`, the owner's notes and the repository's instruction files, as the correctness lens; the skimmed pass the
+notes as background; the judging passes none. A group's prompts carry a map of the other parts. The across pass has its
+own introduction and gets, per group, the added, removed and edited declarations and exported names read by code from
+the hunk headers and `+`/`-` lines (`bigDeclarations.ts`, at most 100,000 characters, risk files first).
+
+**Levels.** `skimmed` is only: recorded data in a data folder that is, or lies below, a test folder (`test`, `tests`,
+`__tests__`, `spec`, `e2e`, `testdata`, `test-data`, `__fixtures__`, `__snapshots__`, `cassettes`; a bare `fixtures`,
+`fixture` or `recordings` folder is read, and `spec` or `e2e` alone holds no skimmed data), lockfiles,
+`node_modules` not below `src/`. Markup (`.html`, `.xml`) only under `__snapshots__` or `cassettes`. A data file is
+`full` when the changed lines or context of a file that is not skimmed hold its name or the last two parts of its
+folder's path (`readNamedData`; diff headers are not searched, so a file does not name itself). This is a plain text
+search: a loader that names only the folder's last part is not seen. Named data keeps its kind, is marked `named` and
+is grouped after the code and the tests, in as many parts as it takes. Anything under `db`, `config`, `deploy`, `public`,
+`static`, `infra*`, `k8s` or `helm`, any configuration file, anything on the risk list but a lockfile, an executable and
+a link are `full`. A test or document is `lighter`, the rest `full`. A skimmed file the diagnosis names in `closer`
+goes into one last group (`data: true`) while it fits one pass, in the diagnosis's order; the rest stay skimmed.
+Coverage is computed from the whole diff without the files that are still skimmed, so a raised file has to be opened.
+
+**The scan first.** For a big pull request `runPanel` runs `scanPreTrust` with `inSlices` before the first pass. Any
+signal of kind `limit` ends the review with nothing paid: `scan-overflow` when it is only `signal-limit` (more matches
+than the result keeps), else `too-big` (`scan-truncated`, `scan-error`);
+steering and hidden-character matches do not stop it here, and the publish step scans again as for any review.
+
+**Money.** The diagnosis takes at most $2 (5%). `BIG_RESERVE_SHARE` (a quarter) is kept for the pass across and the
+checks. `least` is `min($6, review_budget_usd)` (`PART_LEAST_USD`: about one real review). Before each part its cap is
+`min(review_budget_usd, max(least, left for parts / parts still to run))`, never more than what is left; after the first
+part, none starts with less than `least`. So $30 runs about three parts of code. The glance is the exception: it takes
+what is left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`) while the whole review still has that.
+Inside a part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends
+when its cap is spent, and a pass with no reported cost is charged its share. Coverage leaves the skimmed files out, so they are not
+"unread".
+
+When no part finished a pass and any pass ran out of money, whatever the others did, the failure is `budget` with the
+sum spent in `spentUsd` and `big = { setting, budgetUsd, partUsd, needUsd }`. The job is failed at once with
+`engine:big-budget:<setting>:<value>:<part>:<need>`, the owner is told once ("every part of this large pull request ran
+out of money before it finished: each had at most $6. Raise `big_review_budget_usd` (now $30) to about $50, then run
+`prowlet review`, or review it yourself"), and `requeueBudgetFailures` never queues it again.
+
+**Read again before an approval, part by part.** A part is traced at `trace_effort`; the pass across runs at the deeper of
+that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for each part that was read and had no trace
+as deep as an approval needs, the lighter batches included (skimmed files are never in it). The second reading of the
+panel ("The second trace before an approval") runs those one after another instead of one prompt with the whole diff, each
+with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
+review with a hold (`big_*`) never pays for it.
+
+```text
+ trace api (medium) · trace web (medium) · lighter tests · across (xhigh) ─► nothing holds it?
+      │ no: Comment, `deepTrace` = `not_run`
+      ▼ yes
+ deep-trace api ─► deep-trace web ─► deep-trace tests ─► what they add is checked once, together ─► `done`
+      └ one fails or the money ends ─► what the earlier ones found is checked while money is left ─► `failed`
+```
+
+A part whose first trace did not finish holds an approval (`big_pass_failed`). In this reading a check that fails is told
+as in an ordinary review (`failed`, with `deepTraceBudget` when it was the money), not kept as one of the big review's own.
+A pass that ends without saying what it cost is charged its whole share, so after a tie-break that timed out the owner can
+read that nothing was left of the money although less was really used. `reviewLimitMs` does not count parts: a big review
+longer than it can make `doctor` say the service has had no recent check.
+
+**After the finders** a big review goes on as any review does (follow-up, both of its tries, cross-examination,
+verifier, tie-break), with two differences. Each of those passes is given only the diff of the files it is asked about
+(`judgeDiff`, at most `JUDGE_CHARS`), never the whole diff. And a finding about a file the diff does not change is told
+from one about another part's file by the whole diff, so only the first is marked as outside the diff (see "Findings
+outside the diff").
+
+**The result** carries `big = { shape, byFolder, lines, hold, partial, nothingLooked, inPart, unread, outOfMoney, groups,
+notReached, skimmed }`. `shape` is what the diagnosis answered and `byFolder` that its plan was not used; both are kept
+in the record and said in words (`shapeSentence`) in the activity line and the window. `lines` and the counts come from
+what was opened: a file is "read in full" only when it was opened whole and the correctness pass of its part (the
+lighter pass, for a test or document) finished, else it is in `inPart`. `unread` is what was not reached, by folder
+(`{ folder, count, of }`), which the posted review puts on the line of counts. A lens record is filed under the pass
+that ran, so `lighter`, `skimmed` and `across` are not called `correctness`; their findings are. `hold` is the first
+reason it may not be approved, each with its own owner sentence in `approvalGates.ts`. It wins over "the intent check
+did not run".
+
+| `hold` | When | What a posted Comment says |
+| --- | --- | --- |
+| `big_data_only` | only skimmed files; no pass across runs. With no lens run it is still posted | it is only recorded data, lock files or installed packages |
+| `big_stopped` | Claude stopped answering after something was read, so no more parts were started | a part could not be read |
+| `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
+| `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
+| `big_installed` | a changed path under `node_modules` | it changes installed packages |
+| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish | one of the checks did not finish |
+| `big_trace_off` | `trace = false` | approving is left to the reviewer |
+
+`partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read,
+also when the safety scan matched and the summary gives no reason.
+The record keeps `coverage.big` (shape, groups, and at most 200 paths each of the files not reached, read in part and skimmed,
+with their counts) for `prowlet findings` and the window; a file is in one of the record's lists only.
+
+| What goes wrong | What happens |
+| --- | --- |
+| The diagnosis fails or answers nonsense | grouped by folder |
+| A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
+| Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
+| The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
+| No part finished, and no pass ran out of money | a failed review, tried again |
+| No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |
+| Cross-examination or verifier fails | findings stay unverified; not approved |
+| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |
+
+The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletions` and `changed_files`, and takes a big
+one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours or the owner
+asked for it. A first review still waiting for its head to stand still stays in the queue.
+
 ## The pre-trust scan (`pretrust.ts`)
 
 `scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
@@ -1374,6 +1500,11 @@ over 4,000,000 characters, or commit text over 500,000 in all or 20,000 for one 
 paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule is a length compare against
 `DEFAULT_LIMITS.diffChars`). Git is ended at four bytes a character of the smaller of `max_diff_chars` and the scan's
 diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
+
+With `inSlices: true` (a big pull request, see `bigReview.ts`) the diff has no size: it is read in slices of
+`diffChars`, each file a unit, a file longer than a slice in parts. At least the last 4,000 characters are carried over
+each edge (whole lines, then the end of the line the edge falls in), so a phrase on the edge is still found, and
+`normalisedChars` applies to each slice.
 
 NFKC can expand a character many times (U+FDFA becomes 18), so text is normalised in chunks of 64 Ki characters
 against a budget of `normalisedChars` (10,000,000) for the whole scan;
@@ -6776,7 +6907,7 @@ reading pass, plus the trace, cross, twice verify and tie-break limits again for
 
 ```text
  runPanel: ... the gate ─► result
-      │  no first trace that finished, or trace_effort below approval_trace_effort,
+      │  no first trace that finished, or trace_effort below approval_trace_effort (in a big review: such a part),
       │  and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
       ▼
  wouldApprove(result)     the publish step's own decision over the same facts (`publishStep.ts`): an approval, or a
@@ -6784,7 +6915,7 @@ reading pass, plus the trace, cross, twice verify and tie-break limits again for
       ▼ yes               your own standing request) or a state that could not be read
  head moved? ─yes─► `failed`, nothing paid
       ▼
- the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`)
+ the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`; a big review: once for each part)
       │ fails, times out, over budget, unusable ─► `failed`
       ▼
  what it adds: cross-examination ─► refuter ─► tie-break ─► `done`
@@ -6816,7 +6947,7 @@ nor lowered) is one finding. Its findings are lens `trace` in every rule, so a r
 **The budget.** The second trace is given all of `review_budget_usd` that the passes before it left, and the
 cross-examination, refuter and tie-break of what it adds share what is left after it. With less than a cent left, the
 trace is not started, or its findings are not checked. The result then carries `deepTraceBudget` (what was left for the
-second reading, and the whole budget), which only the owner's notice and history line read. `secondTraceRoom`
+second reading, the whole budget and the setting that bounds it), which only the owner's notice and history line read. `secondTraceRoom`
 (`usage.ts`) words the line `status` and `doctor` add when a budget is set; its figure is the dearest recorded
 `deep-trace` pass, and there is none without a record.
 

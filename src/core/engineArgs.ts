@@ -14,6 +14,8 @@ export type EngineLimits = {
   model?: string | null
   /** How hard the model works on this run, passed as `--effort`, so the owner's own effort setting does not decide it. */
   effort: Effort
+  /** The pass is given no tools at all: it answers from its prompt alone. */
+  noTools?: boolean
 }
 
 /** One home-folder path no review may read, and why it is on the list. A folder's path ends in a slash. */
@@ -206,7 +208,7 @@ export function buildClaudeArgs(limits: EngineLimits): string[] {
     '--mcp-config',
     '{"mcpServers":{}}',
     '--tools',
-    'Read,Grep,Glob',
+    limits.noTools === true ? '' : 'Read,Grep,Glob',
     '--permission-mode',
     'dontAsk',
     ...(budget === null ? [] : ['--max-budget-usd', String(budget)]),

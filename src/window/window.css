@@ -1196,6 +1196,14 @@ dialog p {
   }
 }
 
+/* The bar wraps here, and each row is taken from the page: what is no news goes. A limit that holds stays. */
+@media (max-width: 560px) {
+  .statusbar > .sb-zone,
+  .statusbar > .sb-clear {
+    display: none;
+  }
+}
+
 /* Too narrow for the tabs beside the controls: they get a row of their own. */
 @media (max-width: 719px) {
   .topbar {
@@ -3286,6 +3294,9 @@ dialog.palette .palette-keys {
 }
 .fold > .files {
   padding: var(--space-8) var(--space-16);
+}
+.files-fold > p {
+  padding: 0 var(--space-16) var(--space-8);
 }
 .timeline .tl-kind {
   color: var(--text-3);

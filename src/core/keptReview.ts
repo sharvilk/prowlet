@@ -20,6 +20,7 @@ import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
 import { sumUsage } from './usage.js'
 import type {
+  KeptBig,
   KeptCoverage,
   KeptFinding,
   KeptLens,
@@ -155,6 +156,29 @@ function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
   return keys.length === 0 ? {} : { answeredFixed: keys }
 }
 
+/** The most paths of each list of a big review that are kept. */
+export const BIG_PATHS_KEPT = 200
+
+function bigOf(panel: PanelResult): { big?: KeptBig } {
+  if (panel.big === undefined) return {}
+  const kept = (paths: readonly string[]): string[] =>
+    paths.slice(0, BIG_PATHS_KEPT).map(cleanForRecord)
+  const { groups, notReached, skimmed, inPart, shape, byFolder } = panel.big
+  return {
+    big: {
+      shape,
+      byFolder,
+      groups,
+      inPart: kept(inPart),
+      inPartCount: inPart.length,
+      notReached: kept(notReached),
+      notReachedCount: notReached.length,
+      skimmed: kept(skimmed),
+      skimmedCount: skimmed.length,
+    },
+  }
+}
+
 function coverageOf(
   panel: PanelResult,
   foldDuplicates: boolean | undefined,
@@ -164,6 +188,10 @@ function coverageOf(
   const { coverage } = panel
   const opened = new Set(panel.openedNotReviewed ?? [])
   const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
+  // A file of a large review is in one list: not reached, read in part, or one of the two below.
+  const elsewhere = new Set([...(panel.big?.notReached ?? []), ...(panel.big?.inPart ?? [])])
+  const own = (list: readonly string[]): string[] =>
+    paths(list.filter((path) => !elsewhere.has(path)))
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
@@ -171,14 +199,15 @@ function coverageOf(
     ...answeredFixedOf(panel),
     ...followUpOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
-    readInFull: paths(coverage.filesCovered.filter((path) => !opened.has(path))),
-    diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
+    readInFull: own(coverage.filesCovered.filter((path) => !opened.has(path))),
+    diffOnly: own([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
     ...(opened.size === 0 ? {} : { openedOnly: paths([...opened]) }),
     deleted: paths(coverage.notOpened.filter((f) => f.reason === 'deleted').map((f) => f.path)),
     binary: paths(coverage.notOpened.filter((f) => f.reason === 'binary').map((f) => f.path)),
     ...(Object.keys(panel.signals.redactionKinds).length === 0
       ? {}
       : { redactionKinds: { ...panel.signals.redactionKinds } }),
+    ...bigOf(panel),
     ...refusedCoverage(panel),
     ...scanOf(scan),
     ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),

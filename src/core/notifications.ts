@@ -178,6 +178,20 @@ export function reviewMdHitNotification(
   }
 }
 
+/** A large pull request whose text holds more matches than the safety scan keeps: no review ran. The sentence is fixed. */
+export function scanOverflowNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason('scan-overflow')),
+    dry,
+  }
+}
+
 /** A pull request whose own files stop PRowlet from checking it out or making the checkout safe: no review ran and none will for this head. The sentence is fixed. */
 export function unreadableTreeNotification(
   job: NotifiedJob,

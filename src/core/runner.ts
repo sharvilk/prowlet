@@ -142,8 +142,10 @@ function passArgs(
   maxBudgetUsd: number | null,
   model: string | null,
   effort: Effort,
+  noTools = false,
 ): string[] {
   return buildClaudeArgs({
+    ...(noTools ? { noTools } : {}),
     maxBudgetUsd,
     model,
     effort,
@@ -182,6 +184,8 @@ export type Pass = {
   model?: string | null
   /** How hard the model works on this pass. */
   effort: Effort
+  /** The pass is given no tools. */
+  noTools?: boolean
 }
 
 export async function runPass(
@@ -197,7 +201,14 @@ export async function runPass(
     const checkout = options.realRoot === undefined ? root : [root, options.realRoot]
     const ran = await deps.processes.run(
       file,
-      passArgs(deps, checkout, pass.budgetUsd, pass.model ?? null, pass.effort),
+      passArgs(
+        deps,
+        checkout,
+        pass.budgetUsd,
+        pass.model ?? null,
+        pass.effort,
+        pass.noTools === true,
+      ),
       {
         cwd: root,
         env: engineEnv(deps.env),

@@ -12,6 +12,10 @@
 //              approval_trace_effort  the same levels
 //                                               the second trace, run only before an approval       "xhigh"
 //              tiebreak_effort  the same levels  the tie-break pass                               "xhigh"
+//              big_min_lines  a whole number, 0 for off  from this many changed lines a pull request
+//                                               is reviewed in parts                              3000
+//              big_min_files  the same          from this many changed files                      100
+//              big_review_budget_usd  dollars, 0 for none  all of one big pull request            30
 //   [needs_you] lenses_disagree  "tiebreak" or "hold"
 //                                               what happens to findings the lenses rated on both sides of the
 //                                               nit line: a tie-break pass settles them, or none runs and
@@ -28,9 +32,12 @@
 // The trace reads at `trace_effort`. A review that would be approved is not approved on that reading: the trace runs
 // once more at `approval_trace_effort` and what it finds counts. With `trace_effort` at or above it, the first reading
 // is already that deep and there is no second one.
+//
+// A pull request reviewed in parts (the two `big_min_*` bars) follows the same rule part by part, its tests and documents
+// included. The pass across the parts always runs at the deeper of the two.
 
 import type { TomlTable } from './toml.js'
-import { rejectUnknownKeys } from './limits.js'
+import { readCount, rejectUnknownKeys } from './limits.js'
 import type { Say } from './limits.js'
 import { EFFORT_LEVELS, REVIEW_MODEL, isEffort } from './usage.js'
 import type { Effort } from './usage.js'
@@ -52,6 +59,12 @@ export type ReviewSettings = {
   tiebreakEffort: Effort
   /** What happens to findings the lenses rated on both sides of the nit line: a tie-break pass, or the review stops. */
   lensesDisagree: LensesDisagree
+  /** From this many changed lines a pull request is reviewed in parts; null for no such bar. */
+  bigMinLines: number | null
+  /** From this many changed files; null for no such bar. */
+  bigMinFiles: number | null
+  /** The dollars all of one big review may spend; null for no limit. */
+  bigReviewBudgetUsd: number | null
 }
 
 export type LensesDisagree = 'tiebreak' | 'hold'
@@ -65,6 +78,9 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   approvalTraceEffort: 'xhigh',
   tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
+  bigMinLines: 3000,
+  bigMinFiles: 100,
+  bigReviewBudgetUsd: 30,
 }
 
 /** The `trace_model` and `tiebreak_model` value that makes the pass run on the lenses' model. */
@@ -78,6 +94,15 @@ export const REVIEW_KEYS = [
   'trace_effort',
   'approval_trace_effort',
   'tiebreak_effort',
+  'big_min_lines',
+  'big_min_files',
+  'big_review_budget_usd',
+] as const
+
+/** Each bar of `[review]` with the setting it fills. */
+const BAR_KEYS = [
+  ['big_min_lines', 'bigMinLines'],
+  ['big_min_files', 'bigMinFiles'],
 ] as const
 
 /** Each effort key of `[review]` with the setting it fills. */
@@ -120,6 +145,16 @@ export function resolveReview(table: TomlTable | undefined, say: Say): ReviewSet
         'must be "review_model" (the lenses\' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"',
       )
   }
+  for (const [key, setting] of BAR_KEYS) {
+    const read = readCount(table, key, say, 'review')
+    if (read !== undefined) review[setting] = read
+  }
+  const budget = table['big_review_budget_usd']
+  if (budget !== undefined) {
+    if (typeof budget === 'number' && Number.isFinite(budget) && budget >= 0)
+      review.bigReviewBudgetUsd = budget === 0 ? null : budget
+    else say('review.big_review_budget_usd', 'must be a number of dollars, or 0 for no limit')
+  }
   for (const [key, setting] of EFFORT_KEYS) {
     const value = table[key]
     if (value === undefined) continue
@@ -152,6 +187,14 @@ export function describeReview(review: ReviewSettings): string[] {
   }
   if (review.tiebreakModel !== DEFAULT_REVIEW_SETTINGS.tiebreakModel) {
     set.push(`review.tiebreak_model = "${review.tiebreakModel ?? FOLLOW_REVIEW_MODEL}"`)
+  }
+  for (const [key, setting] of BAR_KEYS) {
+    if (review[setting] !== DEFAULT_REVIEW_SETTINGS[setting]) {
+      set.push(`review.${key} = ${review[setting] ?? 0}`)
+    }
+  }
+  if (review.bigReviewBudgetUsd !== DEFAULT_REVIEW_SETTINGS.bigReviewBudgetUsd) {
+    set.push(`review.big_review_budget_usd = ${review.bigReviewBudgetUsd ?? 0}`)
   }
   for (const [key, setting] of EFFORT_KEYS) {
     if (review[setting] !== DEFAULT_REVIEW_SETTINGS[setting]) {

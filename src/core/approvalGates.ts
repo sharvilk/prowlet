@@ -58,6 +58,9 @@ export const isOwnApprovalBody = (body: string): boolean => {
 /** The label that keeps a pull request from being approved. */
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 
+/** Why a big pull request may not be approved. */
+export type BigHold = Extract<NotApprovedWhy, `big_${string}`>
+
 /** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped` and `lowered`, the publisher `not_logged`). */
 export const NOT_APPROVED_WHY = [
   'switch_off',
@@ -69,6 +72,13 @@ export const NOT_APPROVED_WHY = [
   'label',
   'lens',
   'unread',
+  'big_data_only',
+  'big_stopped',
+  'big_not_reached',
+  'big_unopened',
+  'big_installed',
+  'big_pass_failed',
+  'big_trace_off',
   'sensitive_files',
   'deletions_unsearched',
   'hidden_in_code',
@@ -119,6 +129,15 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
+  big_data_only:
+    'this large pull request is only recorded data, lock files or installed packages, which are only skimmed',
+  big_stopped: 'Claude stopped answering part way through the review of this large pull request',
+  big_not_reached:
+    'some of this large pull request was not reached or shown (`[review] big_review_budget_usd` sets what one may spend)',
+  big_unopened: 'some files of this large pull request were not opened, or only in part',
+  big_installed: 'this large pull request changes installed packages (`node_modules`)',
+  big_pass_failed: 'a check of this large pull request did not finish',
+  big_trace_off: 'this is a large pull request and the trace pass is turned off (`[review] trace`)',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
   deletions_unsearched: 'no check searched for remaining uses of the deleted files',
@@ -190,6 +209,13 @@ export const NOT_APPROVED_VOICE: Readonly<
   label: 'author',
   lens: 'left_to_reviewer',
   unread: 'author',
+  big_data_only: 'left_to_reviewer',
+  big_stopped: 'left_to_reviewer',
+  big_not_reached: 'left_to_reviewer',
+  big_unopened: 'left_to_reviewer',
+  big_installed: 'left_to_reviewer',
+  big_pass_failed: 'left_to_reviewer',
+  big_trace_off: 'left_to_reviewer',
   sensitive_files: 'left_to_reviewer',
   deletions_unsearched: 'left_to_reviewer',
   hidden_in_code: 'author',
@@ -230,6 +256,8 @@ export type ApprovalGateFacts = {
   deletionsUnsearched: boolean
   /** The pre-trust scan found hidden characters in lines the change adds: such a change is never approved, whatever any setting says. */
   hiddenInCode: boolean
+  /** Why a big pull request was not reviewed as it should be; absent or null means it was, or it is not big. */
+  bigHold?: BigHold | null
   /** The pre-trust scan matched in the pull request's text: such a commit is never approved, whatever any setting says. */
   scanMatched: boolean
   /** The pull request is closed or merged. */
@@ -280,10 +308,13 @@ export function changeApprovalBlock(
     | 'sensitiveKind'
     | 'deletionsUnsearched'
     | 'hiddenInCode'
+    | 'bigHold'
     | 'scanMatched'
   >,
 ): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
+  // A large review's own reason says more than that one of its passes, the intent check, did not run.
+  if (f.bigHold != null) return f.bigHold
   if (!f.intentRan) return 'lens'
   if (f.unreadHolds) return 'unread'
   if (f.sensitiveKind !== null) return 'sensitive_files'
@@ -365,6 +396,8 @@ export type ApprovalFactsInput = {
   sensitiveKind?: SensitiveKind | null
   /** Absent means false: only the decision knows, and the later looks follow a decision that already held this gate. */
   deletionsUnsearched?: boolean
+  /** Why a big pull request was not reviewed as it should be. Absent means nothing: only the decision knows. */
+  bigHold?: BigHold | null
   /** Hidden characters were found in added lines. Absent means false: only the decision knows, and it never approves such a change, so no later look has one to re-decide. */
   hiddenInCode?: boolean
   /**
@@ -393,6 +426,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     sensitiveKind: i.sensitiveKind ?? null,
     deletionsUnsearched: i.deletionsUnsearched === true,
     hiddenInCode: i.hiddenInCode === true,
+    bigHold: i.bigHold ?? null,
     lightRead: i.lightRead === true,
     unfinishedRead: i.unfinishedRead === true,
     scanMatched: i.scanMatched === true,
@@ -450,10 +484,29 @@ export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNo
  * otherwise a neutral clause that names no setting. For `state` it is the first clause about the pull
  * request itself, or the neutral clause when every blocking note is a limit of PRowlet's own reading.
  */
+const TOO_LARGE = "this pull request is too large to read whole within the reviewer's limits"
+const PART_UNREAD = 'a part of this large pull request could not be read'
+
+/** What a posted Comment says of a large review: its author should know why it was left to the reviewer. */
+const PUBLIC_BIG: Partial<Record<NotApprovedWhy, string>> = {
+  big_data_only:
+    'it is only recorded data, lock files or installed packages, which are only skimmed',
+  big_stopped: PART_UNREAD,
+  big_not_reached: PART_UNREAD,
+  big_unopened: PART_UNREAD,
+  big_installed:
+    'it changes installed packages (`node_modules`), so approving is left to the reviewer',
+  big_pass_failed: 'one of the checks did not finish',
+}
+
 export function publicNotApprovedSentence(
   why: NotApprovedWhy,
   notes: readonly StateNote[],
+  tooLarge = true,
 ): string {
+  // Only money or size makes it too large; a part that failed is a part not read.
+  const big = why === 'big_not_reached' && tooLarge ? TOO_LARGE : PUBLIC_BIG[why]
+  if (big !== undefined) return big
   const voice = NOT_APPROVED_VOICE[why]
   if (voice !== 'author') return PUBLIC_CLAUSES[voice]
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]

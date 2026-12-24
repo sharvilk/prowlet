@@ -317,7 +317,10 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
   if (verdict.gate !== 'PASS' && verdict.gate !== 'REVISE' && verdict.gate !== 'STOP') {
     return needsYou('unknown_gate')
   }
-  if (verdict.lensesRan.length === 0) return needsYou('no_lenses')
+  // A large pull request of recorded data alone, whose glance failed, is posted: it says nothing was looked at.
+  if (verdict.lensesRan.length === 0 && verdict.bigHold !== 'big_data_only') {
+    return needsYou('no_lenses')
+  }
   if (input.files.length === 0) return needsYou('files_unknown')
 
   const untrusted = untrustedReason(input)
@@ -441,6 +444,7 @@ function gatesOf(
     sensitiveKind: firstSensitiveKind(input.files),
     deletionsUnsearched: verdict.deletionsUnsearched,
     hiddenInCode: input.preTrust.hidden !== undefined,
+    bigHold: verdict.bigHold ?? null,
     lightRead: verdict.lightRead === true,
     unfinishedRead: verdict.unfinishedRead === true,
     scanMatched: scanVerdict(input.preTrust) === 'matched',

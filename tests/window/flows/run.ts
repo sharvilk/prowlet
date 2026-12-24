@@ -414,6 +414,32 @@ flow(
       ])
         await has(page, text)
     })
+    await step('a large review names its passes and what it left out', async () => {
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      await page.click('#passes-h')
+      await page.click('#files-h')
+      for (const text of [
+        'Diagnosis',
+        'Tests and documents',
+        'Skimmed files',
+        'Across the groups',
+        '1 read in part, 1 not reached, 1 only skimmed',
+        'src/export/rows.ts',
+        'src/export/totals.ts',
+        'reviewed in parts: 2 groups of code ran. It was planned as mostly recorded data.',
+      ])
+        await has(page, text)
+      // The picture is of what a person sees: the panel scrolled clear of the status bar.
+      await page.eval("document.querySelector('.files-fold').scrollIntoView({ block: 'center' })")
+      assert.ok(
+        await page.eval<boolean>(
+          "document.querySelector('.files-fold').getBoundingClientRect().bottom <= document.getElementById('statusbar').getBoundingClientRect().top",
+        ),
+        'the "Files read" panel is not covered by the status bar',
+      )
+      await page.shotOf('big-review-files', '.files-fold')
+      await page.shotOf('big-review-passes', '.passes')
+    })
     await step('Review again asks first, runs, and says what happened', async () => {
       await go(page, '#/pull/acme/api/124', title('Add a timeout to the client'))
       await page.click('button[data-key="review-pull"]')
