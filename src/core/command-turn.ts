@@ -728,12 +728,13 @@ export type TurnResult = {
 /** What the publish step reads of the watcher's state; a database that cannot be read gives "unknown", which the policy sends to the owner. */
 function watcherState(store: State['store'], account: string): PublishStepInput['state'] {
   try {
-    const { login, teamIds, paused } = store.getState()
+    const { login, teamIds, paused, ownAsks } = store.getState()
     // A login that is not the pinned account's is unknown, which the policy sends to the owner.
-    if (login !== null && !sameLogin(login, account)) return { login: null, teamIds: null, paused }
-    return { login, teamIds, paused }
+    if (login !== null && !sameLogin(login, account))
+      return { login: null, teamIds: null, paused, ownAsks: {} }
+    return { login, teamIds, paused, ownAsks }
   } catch {
-    return { login: null, teamIds: null, paused: false }
+    return { login: null, teamIds: null, paused: false, ownAsks: {} }
   }
 }
 
@@ -1107,6 +1108,7 @@ export async function claimAndReview(
       wouldApprove: (look) =>
         wouldApprove({
           job,
+          clock,
           ...look,
           ...decisionFacts(),
           approval: approvalStepInput(
@@ -1199,6 +1201,7 @@ export async function claimAndReview(
       foldNits: config.publishing.foldNits,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
+      clock,
       dry,
       approval: {
         ...approval,

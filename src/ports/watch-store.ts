@@ -1648,6 +1648,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     return state as WatchState
   }
 
+  /** Records when the owner's own ask started a job's review; null drops it, as for a job queued by something else. */
+  const noteOwnAsk = (jobId: number, at: number | null): void => {
+    const { [jobId]: earlier, ...others } = readState().ownAsks
+    if (at === null && earlier === undefined) return
+    writeState({ ownAsks: at === null ? others : { ...others, [jobId]: at } })
+  }
+
   return {
     setRetention(limits) {
       keep.historyRowsKept = limits.historyRowsKept
@@ -1818,7 +1825,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         )
         if (existing !== undefined) {
           // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
-          // old, superseded or dropped row is waiting again.
+          // old, superseded or dropped row is waiting again, and not at the owner's ask.
+          noteOwnAsk(existing['id'] as number, null)
           run(
             `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), entered_backlog = MAX(entered_backlog, ?), updated_at = ? WHERE id = ?`,
             state,
@@ -3253,7 +3261,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row['outcome'] === 'approved' ? null : (row['head_sha'] as string)
     },
 
-    requestReview(repo, number, now, draft) {
+    requestReview(repo, number, now, draft, ownAsk = false) {
       return transaction(() => {
         // The owner asking for a review lets PRowlet request changes again after they dismissed its request, whatever
         // state the head is in (the ask looks at the live row first, so a dismissal made before it is already marked).
@@ -3285,6 +3293,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             row['id'] as number,
           )
           owner.asked()
+          if (ownAsk) noteOwnAsk(row['id'] as number, now)
           return 'moved-up'
         }
         if (state === 'reviewing') {
@@ -3340,6 +3349,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
           owner.asked()
+          noteOwnAsk(id, ownAsk ? now : null)
           return 'again'
         }
         // The owner asking for this head is their own request for it, so it counts as requested and as standing in for the list.
@@ -3349,6 +3359,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           row['id'] as number,
         )
         owner.asked()
+        noteOwnAsk(row['id'] as number, ownAsk ? now : null)
         return 'queued'
       })
     },
@@ -3667,15 +3678,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     requeueDryReviews(now) {
-      return run(
-        `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?,
-           revived_at = ?
-         WHERE state = 'done' AND dry = 1
-           AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
-                     ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)`,
-        now,
-        now,
-      )
+      return transaction(() => {
+        const queued = all(
+          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?,
+             revived_at = ?
+           WHERE state = 'done' AND dry = 1
+             AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
+                       ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)
+           RETURNING id`,
+          now,
+          now,
+        )
+        // an ask answered by the dry run is not an ask for the live review
+        for (const row of queued) noteOwnAsk(row['id'] as number, null)
+        return queued.length
+      })
     },
 
     requeueBudgetFailures(current, now) {

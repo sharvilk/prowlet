@@ -1,6 +1,5 @@
-// The command table. The help, the router and the "not built yet" answer are all made from it, so
-// nothing can name a command the router does not know. A command joins the table with a
-// `handler` when it is built; until then it is listed and answers that it is not built.
+// The command table. The help and the router are both made from it, so nothing can name a command
+// the router does not know. A command joins the table when it is built.
 
 import { approvalsCommand } from './command-approvals.js'
 import { requestChangesCommand } from './command-request-changes.js'
@@ -56,8 +55,7 @@ export type Command = {
   options?: { synopsis: string; summary: string }
   /** The first argument must be one of these. */
   choices?: readonly string[]
-  /** Absent until the command is built. */
-  handler?: Handler
+  handler: Handler
 }
 
 export const COMMANDS: readonly Command[] = [
@@ -255,11 +253,6 @@ export const COMMANDS: readonly Command[] = [
     handler: askCommand,
   },
   {
-    name: 'replies',
-    synopsis: 'replies',
-    summary: 'list author replies waiting for you',
-  },
-  {
     name: 'pause',
     synopsis: 'pause',
     summary: 'stop starting reviews (requests are still found and queued)',
@@ -292,11 +285,6 @@ export const COMMANDS: readonly Command[] = [
     handler: logCommand,
   },
   {
-    name: 'stats',
-    synopsis: 'stats',
-    summary: 'how it went, and what it cost',
-  },
-  {
     name: 'doctor',
     synopsis: 'doctor',
     summary: 'check the logins, token scopes, service and Claude Code version',
@@ -305,15 +293,5 @@ export const COMMANDS: readonly Command[] = [
       summary: 'print the results as JSON',
     },
     handler: doctorCommand,
-  },
-  {
-    name: 'eval',
-    synopsis: 'eval <repo> [--last <n>]',
-    summary: 'replay merged pull requests and score the reviews',
-  },
-  {
-    name: 'self-review',
-    synopsis: 'self-review',
-    summary: 'review your own branch with the same rules, before you ask',
   },
 ]

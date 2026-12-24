@@ -1,6 +1,6 @@
 // Runs the built `prowlet` bin as a person would: the help lists the commands, a built command works
-// against an empty state folder (never the real one), and a command that is not built yet answers on
-// stderr with a non-zero exit, and the setup commands and `doctor` refuse a bad command line. Run by `pnpm build` after it compiles.
+// against an empty state folder (never the real one), an unknown command exits 2, and the setup commands and
+// `doctor` refuse a bad command line. Run by `pnpm build` after it compiles.
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -91,10 +91,6 @@ try {
 } finally {
   rmSync(home, { recursive: true, force: true })
 }
-
-const unbuilt = run('replies')
-if (unbuilt.status === 0) fail('an unbuilt command exited 0')
-if (!unbuilt.stderr.includes('not built yet')) fail('an unbuilt command did not say so')
 
 const unknown = run('nope')
 if (unknown.status !== 2) fail(`an unknown command exited ${unknown.status}, not 2`)

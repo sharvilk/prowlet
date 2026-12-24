@@ -285,6 +285,30 @@ describe('prowlet findings', () => {
   })
 })
 
+describe('the owner’s own ask', () => {
+  it('`prowlet review` and the window’s Review again record it; a dismissal’s own ask does not', async () => {
+    enqueue(412)
+    await run('review', 'acme/api#412')
+    assert.deepEqual(Object.values(store.getState().ownAsks ?? {}), [T0])
+
+    store.patchState({ ownAsks: {} })
+    await windowActions({
+      args: [],
+      io: { out: () => undefined, err: () => undefined },
+      ports: ports(),
+    }).reviewAgain('acme/api', 412)
+    assert.deepEqual(Object.values(store.getState().ownAsks ?? {}), [T0])
+  })
+
+  it('a dismissal queues a review without recording an ask of the owner’s own', async () => {
+    enqueue(412)
+    store.saveReviewRecord(record())
+    const { out } = await run('dismiss-finding', 'acme/api#412', 'f1', '--reason', 'by design')
+    assert.match(out, /already queued; it now goes ahead/)
+    assert.deepEqual(store.getState().ownAsks ?? {}, {})
+  })
+})
+
 describe('prowlet dismiss-finding', () => {
   it('dismisses one finding on this Mac only, says what happens next, writes one log line and queues a review', async () => {
     seedPull()

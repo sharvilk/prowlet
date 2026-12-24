@@ -19,7 +19,7 @@ Layers (derived from the code)
         ▼
  ┌─ src/core/ ────────────────────────────────────────────────────────────┐   PURE: no I/O, no time,
  │  cli.ts       router: argv ──► command table ──► handler | error       │   no randomness, no
- │  commands.ts  the command table (name, synopsis, summary, handler?)    │   timers, no node:*
+ │  commands.ts  the command table (name, synopsis, summary, handler)     │   timers, no node:*
  │  help.ts      --help text, generated from the table                    │   imports (ESLint
  │  ports.ts     TYPES ONLY: Clock, Rng, ProcessPort, ProgramFinder, Ports│   enforces it)
  │  runner.ts    the review engine's sequence (see "The review engine")   │
@@ -90,11 +90,10 @@ prowlet <first> [args]
  <first> not in the table      prowlet: unknown command 'x'; see prowlet --help   exit 2
  <first> has choices and
    args[0] is not one of them  prowlet: usage: prowlet service install|remove     exit 2
- <first> has no handler        prowlet: 'stats' is not built yet                  exit 1
  otherwise                     handler({ args, io, ports }) returns the exit code
 ```
 
-Exit codes (EXIT in `core/cli.ts`): 0 done, 1 failed or not built yet, 2 a command line PRowlet does not
+Exit codes (EXIT in `core/cli.ts`): 0 done, 1 failed, 2 a command line PRowlet does not
 understand, or an environment it refuses (a relative `PROWLET_HOME`). A usage error is always one stderr line that says what to do. `run --once` also exits 130 after a
 Ctrl-C (SIGINT), 143 after a `kill` (SIGTERM) and 129 after the terminal is closed (SIGHUP), when the signal is
 seen (`start` returns 0 when the lock is held, 1 on a failure at the start or an unexpected exception, 2 for usage, and 129, 130 or 143 after a signal): Node handles a signal only while the run waits (on git, GitHub, `claude` or the process table), so one that lands
@@ -1102,7 +1101,7 @@ warning about a cron line next to the service.
 
 ## Adding a command
 
-Give its entry in `core/commands.ts` a `handler`. The handler receives the arguments, the output and the ports
+Add its entry to `core/commands.ts`, with a `handler`. The handler receives the arguments, the output and the ports
 (`Ports`), and returns an exit code. The help and the router change with the table; nothing else lists commands.
 
 ## The ports
