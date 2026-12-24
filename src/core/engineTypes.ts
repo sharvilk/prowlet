@@ -1,7 +1,7 @@
 // The small types the engine's callers build on. The finding itself, and the checks that make a
 // model's answer into findings, are in findings.ts.
 
-import type { Finding, Severity } from './findings.js'
+import type { Finding, Severity, MustFix } from './findings.js'
 import type { FailureTail } from './limitSignals.js'
 import type { ToolCall } from './streamRun.js'
 import type { RunUsage } from './usage.js'
@@ -15,6 +15,8 @@ export type FindingVerdict = {
   verdict: Verdict
   reason: string
   severity?: Severity
+  /** Whether it must be fixed before the merge; absent when the answer did not say with a boolean, or refuted it. */
+  mustFix?: MustFix
   /** Set when the refuter confirmed the finding but it rests on something the checkout does not show: it is then "unsure". */
   outside?: true
 }
@@ -40,6 +42,7 @@ export type FailureKind =
   | 'checkout-failed'
   | 'pull-request-moved'
   | 'head-moved'
+  | 'pull-request-closed'
   | 'too-big'
   // a large pull request whose text holds more matches than the safety scan keeps
   | 'scan-overflow'

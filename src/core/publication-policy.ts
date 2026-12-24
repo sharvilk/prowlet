@@ -47,9 +47,6 @@ export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
 /** The lens whose run a fully confident review needs. */
 const INTENT_LENS = 'intent'
 
-/** The most minors a `balanced` approval carries, after findings of one root cause are counted once. */
-export const MAX_APPROVED_MINORS = 5
-
 /** The gate reason that says the model attempted a tool call it was forbidden. */
 const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
 
@@ -235,6 +232,16 @@ function wellFormedInput(input: PolicyInput): boolean {
   )
 }
 
+/** The counts of "must this be fixed before merging?" answers: whole numbers, never more than the plain minors. */
+function malformedAnswers(v: ReviewVerdict): boolean {
+  const { minorsCleared = 0, minorsUnanswered = 0 } = v
+  return (
+    !count(minorsCleared) ||
+    !count(minorsUnanswered) ||
+    minorsCleared + minorsUnanswered > v.blockingMinors + (v.questionMinors ?? 0)
+  )
+}
+
 function malformed(v: ReviewVerdict, currentHead: string): boolean {
   return (
     !isObject(v) ||
@@ -251,6 +258,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.questions) ||
     (v.questionMinors !== undefined &&
       (!count(v.questionMinors) || v.questionMinors > v.questions)) ||
+    malformedAnswers(v) ||
     !count(v.nits) ||
     !count(v.earlierFixed) ||
     !count(v.earlierStill) ||
@@ -478,7 +486,7 @@ type MinorsSettings = Pick<
 >
 
 /** The repository's approval mode: absent is `balanced`, and any value that is not one of the three is `strict`. */
-function approvalModeOf(approval: MinorsSettings | null): ApprovalMode {
+export function approvalModeOf(approval: { approvalMode?: unknown } | null): ApprovalMode {
   const mode: unknown = approval?.approvalMode
   if (mode === undefined) return 'balanced'
   return mode === 'balanced' || mode === 'lenient' ? mode : 'strict'
@@ -508,9 +516,10 @@ const loweredHoldsOf = (approval: MinorsSettings | null): boolean =>
  * Whether a review whose findings above a nit are all minors may still approve under the mode: no major or blocker,
  * no finding of the security lens, no intent finding (from the intent lens, or a major or blocker tagged by any pass as an unmet claim), no open
  * question that is not a plain minor (a minor question counts as one minor), nothing the verifier dropped that holds an
- * approval and no lowered finding that holds one; `balanced` also needs at most `MAX_APPROVED_MINORS` minors, the
- * questions among them. A REVISE has minors of its own; a PASS can only qualify through its minor questions. This
- * is the review's part of the answer: the approval gates and the repository's other settings come before it.
+ * approval and no lowered finding that holds one; `balanced` also needs every one of those minors answered "no" to
+ * "must this be fixed before merging?", however many there are. A REVISE has minors of its own; a PASS can only
+ * qualify through its minor questions. This is the review's part of the answer: the approval gates and the
+ * repository's other settings come before it.
  */
 export function approvesWithMinors(
   verdict: ReviewVerdict,
@@ -528,7 +537,7 @@ export function approvesWithMinors(
   }
   if (verdict.questions > minorQuestions || holdingDroppedOf(verdict, approval) > 0) return false
   if (verdict.lowered > 0 && loweredHoldsOf(approval)) return false
-  return mode === 'lenient' || minors <= MAX_APPROVED_MINORS
+  return mode === 'lenient' || (verdict.minorsCleared ?? 0) === minors
 }
 
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */

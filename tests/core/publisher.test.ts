@@ -428,7 +428,7 @@ describe('publish: the pull request is read again first', () => {
   const cases: [string, LivePull | null | 'throw', string][] = [
     ['the head moved', { ...open, headSha: 'f'.repeat(40) }, 're_review_needed'],
     ['it is closed', { ...open, state: 'closed' }, 'closed'],
-    ['it is merged', { ...open, state: 'closed', merged: true }, 'closed'],
+    ['it is merged', { ...open, state: 'closed', merged: true }, 'merged_not_posted'],
     ['it is a draft now', { ...open, draft: true }, 'now_a_draft'],
     ['it is gone', null, 'pull_request_gone'],
     ['the reader answered for another repository', { ...open, repo: 'octo/other' }, 'facts_failed'],

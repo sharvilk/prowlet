@@ -449,12 +449,7 @@ describe('the last look before the Comment is posted', () => {
   })
 
   it('a head that moved, or a pull request that closed or became a draft, writes nothing and is not asked', async () => {
-    for (const change of [
-      { headSha: MOVED },
-      { state: 'closed' as const },
-      { merged: true },
-      { draft: true },
-    ]) {
+    for (const change of [{ headSha: MOVED }, { state: 'closed' as const }, { draft: true }]) {
       const w = fakeWriter()
       const { input, asked } = comment(
         { readPull: () => Promise.resolve({ ...open, ...change }) },

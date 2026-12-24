@@ -95,16 +95,16 @@ export function weighsAsSecurity(
 }
 
 /**
- * Whether a finding about the pull request's own text weighs as intent in an approval: the intent lens reported it at
- * any severity, or it is tagged as an unmet claim of the text and is a major or a blocker. A claim-tagged minor from
- * any other lens keeps the weight of its own severity.
+ * Whether a finding about the pull request's own text weighs as intent in an approval, so that it holds in every mode:
+ * the intent lens reported it, or it is tagged as an unmet claim of the text, and it is a major or a blocker. A minor
+ * keeps the weight of a minor whichever pass reported it.
  */
 export function isIntentFinding(
   lens: string | undefined,
   claim: boolean | undefined,
   severity: string,
 ): boolean {
-  return lens === 'intent' || (claim === true && (severity === 'major' || severity === 'blocker'))
+  return (lens === 'intent' || claim === true) && (severity === 'major' || severity === 'blocker')
 }
 
 /**
@@ -164,6 +164,20 @@ export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
 /** Which pass and lens produced a finding. Set by PRowlet, never read from the model's answer. */
 export type FindingSource = { pass: 'reviewer'; lens: string }
 
+/**
+ * The verifier's answer to "must this be fixed before merging?": `must`, and one cleaned sentence (empty when it gave
+ * none that can be shown).
+ */
+export type MustFix = {
+  must: boolean
+  why: string
+  /**
+   * The commit, and the pull request's title and description, the answer was last given for. A kept answer keeps it;
+   * absent on a record made before it was kept.
+   */
+  at?: { head: string; text?: string }
+}
+
 export type Finding = {
   /** Unique within one answer. */
   id: string
@@ -188,6 +202,8 @@ export type Finding = {
    * description or commit messages claim. Only the value `true` counts; anything else is false.
    */
   claim?: boolean
+  /** Set by the verifier or the follow-up check, never by a finder. Absent: nobody answered, which is never "no". */
+  mustFix?: MustFix
   /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the

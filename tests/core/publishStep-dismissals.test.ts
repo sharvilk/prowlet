@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { noteAsideLine } from '../../src/core/publisher.js'
-import { finding } from '../findingFixtures.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
 import { CLEAR_STATE, build, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
@@ -217,7 +217,10 @@ describe('a finding an owner’s note set aside, through the publish step', () =
     it('approves with comments and says so', async () => {
       const t = build({
         ...OFF,
-        outcome: outcomeOf({ noteAside: aside, kept: [finding('M1', { severity: 'minor' })] }),
+        outcome: outcomeOf({
+          noteAside: aside,
+          kept: [finding('M1', { severity: 'minor', mustFix: FOLLOWS })],
+        }),
       })
       await t.step()
       assert.equal(t.w.approved().length, 1)

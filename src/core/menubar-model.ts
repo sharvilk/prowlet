@@ -160,6 +160,7 @@ const CHECK_REQUEST = 'Check requested changes'
  * publisher's, the head-move and request passes', and the reviews that could not run.
  */
 const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
+  ['Merged while PRowlet was reading it', 'Merged meanwhile'],
   ['There was nothing PRowlet could read', 'No readable files'],
   ['PRowlet could not decide what to post', 'What to post is unclear'],
   ['The review could not be written', "Couldn't post the review"],

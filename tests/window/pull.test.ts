@@ -1587,10 +1587,10 @@ describe('a question that counts as a minor', () => {
 
   it('says it counts toward the limit, and that strict holds on any minor, only on such a question', () => {
     const counted = textOf(pull.findingCard(finding({ verdict: 'unsure' }), holdOf(true)))
-    assert.ok(counted.includes('counts as one minor toward the limit'), counted)
-    assert.ok(counted.includes('under strict any minor holds the approval'), counted)
+    assert.ok(counted.includes('A question rated minor'), counted)
+    assert.ok(counted.includes('under strict any minor holds it'), counted)
     const holding = textOf(pull.findingCard(finding(), holdOf(false)))
-    assert.ok(!holding.includes('counts as one minor'), holding)
+    assert.ok(!holding.includes('A question rated minor'), holding)
   })
 })
 

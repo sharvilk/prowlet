@@ -777,7 +777,7 @@ describe('a claim-tagged minor from the correctness lens', () => {
     ),
     verify: answer(
       reads('src/a.ts'),
-      '{"verdicts":[{"id":"F1","verdict":"confirmed","rests_on":"code","reason":"it is real"}]}',
+      '{"verdicts":[{"id":"F1","verdict":"confirmed","rests_on":"code","reason":"it is real","must_fix":false}]}',
     ),
   }
 

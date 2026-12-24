@@ -50,6 +50,7 @@ import { scanPreTrust } from './pretrust.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import type { LookupFacts } from './lookupFacts.js'
+import type { PullEnd } from './headWatch.js'
 import { lookupBlock, passHistory, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
@@ -59,6 +60,7 @@ import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
+  answerAfter,
   askedOf,
   carryEarlier,
   countFixed,
@@ -72,6 +74,7 @@ import {
   setAsideDismissed,
   settleEarlier,
   isSerious,
+  sinceAnswered,
   sinceRaised,
   unmetDismissedEarlier,
 } from './earlierFindings.js'
@@ -91,11 +94,10 @@ import {
   SEVERITIES,
   addSignals,
   isAboveNit,
-  isIntentFinding,
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
-import type { Finding, Severity, TextSignals } from './findings.js'
+import type { Finding, MustFix, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
 import type { FollowupAnswer } from './passOutput.js'
@@ -195,6 +197,13 @@ export type PanelOptions = {
    * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
    */
   headMoved?: () => Promise<string | null>
+  /**
+   * Asked before each pass after the first, whatever the review has spent: whether the pull request was closed without
+   * merging, merged, or neither. `closed` ends the review there with `pull-request-closed`. `merged` lets it go on, with
+   * no head check and without what only an approval needs: the second reading, the pass over documents and tests, and a
+   * top-up set to `for_approval`. Absent, or a question that fails, counts as neither.
+   */
+  pullEnded?: () => Promise<PullEnd | null>
   /**
    * Called by a big review between its parts, before the pass across them and between its deep readings: it resolves
    * when the ordinary reviews that were waiting have run. No pass of this review is running meanwhile, and none of its
@@ -377,6 +386,7 @@ const LENSES: readonly LensName[] = [...ALWAYS_ON_LENSES, RISK_LENS]
 const HARD_OPTIONAL_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
   'head-moved',
+  'pull-request-closed',
   'outside-read',
   'forbidden-tool',
   'prompt-too-large',
@@ -400,8 +410,8 @@ function topUpTargets(coverage: Coverage): TopUpTarget[] {
 
 /**
  * Whether the findings that stand would still let a review approve, as far as what the read pass could change: under
- * `strict` any finding above a nit holds, otherwise only a major, a blocker, a finding of
- * the security lens or an intent finding does.
+ * `strict` any finding above a nit holds, otherwise only a major, a blocker or a finding of
+ * the security lens does.
  * Only a guess to keep the pass from being paid for in vain; the publication policy decides for real.
  */
 function findingsAllowApproval(blocking: readonly PanelFinding[], mode: ApprovalMode): boolean {
@@ -409,8 +419,7 @@ function findingsAllowApproval(blocking: readonly PanelFinding[], mode: Approval
   return blocking.every(
     (finding) =>
       finding.severity === 'minor' &&
-      !weighsAsSecurity(finding.category, finding.lens, finding.severity) &&
-      !isIntentFinding(finding.lens, finding.claim, finding.severity),
+      !weighsAsSecurity(finding.category, finding.lens, finding.severity),
   )
 }
 
@@ -642,6 +651,7 @@ function repeats(finding: Finding, earlier: readonly PanelFinding[]): boolean {
  */
 const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
+  'pull-request-closed',
   'outside-read',
   'forbidden-tool',
   'usage-limit',
@@ -922,6 +932,25 @@ async function runPasses(
     }
   }
 
+  // What was last asked about the end, good until a pass or a gap has gone by: one read for everything asked between.
+  let lastEnd: { ended: PullEnd | null } | null = null
+  /** How the pull request ended, as far as it can be told; a question that fails is a pull request still open. */
+  const endedNow = async (): Promise<PullEnd | null> => {
+    if (lastEnd !== null) return lastEnd.ended
+    let ended: PullEnd | null = null
+    try {
+      ended = (await options.pullEnded?.()) ?? null
+    } catch {
+      // still open
+    }
+    lastEnd = { ended }
+    return ended
+  }
+  const mergedNow = async (): Promise<boolean> => (await endedNow()) === 'merged'
+  /** A top-up that runs only for an approval opens nothing on a merged pull request. */
+  const topUpMoot = async (): Promise<boolean> =>
+    (options.topup ?? 'for_approval') === 'for_approval' && (await mergedNow())
+
   async function run(
     pass: PassName,
     prompt: string,
@@ -942,39 +971,46 @@ async function runPasses(
       }
   > {
     const total = options.totalBudgetUsd
-    // Between passes, a review that has spent less than half of its budget stops when its head moved on. Nothing has
-    // been started for this pass, so there is nothing to end and nothing more to pay.
-    if (
-      options.headMoved !== undefined &&
-      passUsage.length > 0 &&
-      request.signal?.aborted !== true &&
-      !halfSpent({
-        totalUsd: total,
-        spentUsd,
-        ran: passUsage.map((used) => used.pass),
-        ahead,
-      })
-    ) {
-      let moved: string | null = null
-      try {
-        moved = await options.headMoved()
-      } catch {
-        // a head that cannot be read is a head that did not move
+    // Between passes a review stops when its pull request was closed, whatever it has spent, and, while it has spent
+    // less than half of its budget, when the head of one still open moved on. Nothing has been started for this pass, so
+    // there is nothing to end and nothing more to pay.
+    if (passUsage.length > 0 && request.signal?.aborted !== true) {
+      const ended = await endedNow()
+      let stop: { kind: 'pull-request-closed' | 'head-moved'; detail: string } | null =
+        ended === 'closed'
+          ? { kind: 'pull-request-closed', detail: 'the pull request was closed during the review' }
+          : null
+      if (
+        ended === null &&
+        options.headMoved !== undefined &&
+        !halfSpent({
+          totalUsd: total,
+          spentUsd,
+          ran: passUsage.map((used) => used.pass),
+          ahead,
+        })
+      ) {
+        let moved: string | null = null
+        try {
+          moved = await options.headMoved()
+        } catch {
+          // a head that cannot be read is a head that did not move
+        }
+        if (moved !== null) {
+          stop = { kind: 'head-moved', detail: 'the pull request moved on during the review' }
+        }
       }
-      if (moved !== null) {
+      if (stop !== null) {
         return {
           ok: false,
-          failure: {
-            kind: 'head-moved',
-            detail: 'the pull request moved on during the review',
-            ...(spentUsd > 0 ? { spentUsd } : {}),
-          },
+          failure: { ...stop, ...(spentUsd > 0 ? { spentUsd } : {}) },
           chargedUsd: 0,
           forbiddenRefused: 0,
           record: { pass, costUsd: 0, readCalls: 0, forbiddenRefused: 0, outsideRefused: 0 },
         }
       }
     }
+    lastEnd = null
     // A part of a big review shares out its own money, not the whole review's.
     const scope = big?.scope ?? null
     const budgetUsd =
@@ -1373,6 +1409,7 @@ async function runPasses(
       },
       trace: options.trace !== false,
       topUp: options.topup !== 'never' && options.approvalPossible !== false,
+      topUpMoot,
       keep: keepNotesPrivate,
       addSignals: (added) => {
         signals = addSignals(signals, added)
@@ -1448,7 +1485,7 @@ async function runPasses(
     !afterLenses.required.some((file) => file.unreadable !== undefined)
   const cannotHelp =
     mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
-  if (targets.length > 0 && !cannotHelp && big === null) {
+  if (targets.length > 0 && !cannotHelp && big === null && !(await topUpMoot())) {
     // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
     // the files stay reported as unread, and the lenses' findings stand.
     const topUp = await optionalPass(
@@ -1513,25 +1550,33 @@ async function runPasses(
       missing: !inCommit.has(comparablePath(newPath(part.path))),
       changed: diffPaths,
     })
-  /** What changed since each raising commit, read once each; null for one that could not be read. */
+  /** What changed since each commit a finding was raised or answered at, read once each; null when unreadable. */
   const changes = new Map<string, ReadonlySet<string> | null>()
   async function readChanges(subjects: readonly EarlierFinding[]): Promise<void> {
     for (const part of subjects.flatMap(partsOf)) {
-      const from = part.raised?.head
-      if (!isSerious(part) || from === undefined || changes.has(from)) continue
-      let paths: readonly string[] | null = []
-      if (from !== request.commit) {
-        try {
-          paths = (await request.changedSince?.(from)) ?? null
-        } catch {
-          paths = null
+      const marked = isSerious(part) || part.mustFix?.must === true ? part.raised?.head : undefined
+      for (const from of [marked, part.mustFix?.at?.head]) {
+        if (from === undefined || changes.has(from)) continue
+        let paths: readonly string[] | null = []
+        if (from !== request.commit) {
+          try {
+            paths = (await request.changedSince?.(from)) ?? null
+          } catch {
+            paths = null
+          }
         }
+        changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
       }
-      changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
     }
   }
-  const since = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): SinceRaised =>
+  const since = (
+    part: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+    whatever = false,
+  ): SinceRaised =>
     sinceRaised({
+      whatever,
       part,
       cited,
       opened,
@@ -1540,13 +1585,42 @@ async function runPasses(
       textHash: request.textHash,
       changed: changes.get(part.raised?.head ?? '') ?? null,
     })
+  /**
+   * What changed for a `fixed`: since the finding was raised, and for a minor that must be fixed first also since that
+   * "yes" was given, so that asking again about the same code never clears it.
+   */
+  const sinceCleared = (
+    part: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): SinceRaised => {
+    const raised = since(part, cited, opened)
+    if (raised !== 'changed' || part.severity !== 'minor' || part.mustFix?.must !== true) {
+      return raised
+    }
+    const { at, ...answer } = part.mustFix
+    if (at === undefined) return 'unread'
+    return since({ ...part, raised: at, mustFix: answer }, cited, opened, true)
+  }
+  const sinceItsAnswer = (part: EarlierFinding): SinceRaised =>
+    sinceAnswered({
+      part,
+      fate: fateOf(diff, part.path),
+      textHash: request.textHash,
+      changed: changes.get(part.mustFix?.at?.head ?? '') ?? null,
+    })
+  /** What a fresh answer is given for. */
+  const answeredNow = {
+    head: request.commit,
+    ...(request.textHash === undefined ? {} : { text: request.textHash }),
+  }
   /** The worst of an entry's parts: each needs its own reason. */
   const entrySince = (
     entry: EarlierFinding,
     cited: string,
     opened: ReadonlySet<string>,
   ): SinceRaised => {
-    const found = partsOf(entry).map((part) => since(part, cited, opened))
+    const found = partsOf(entry).map((part) => sinceCleared(part, cited, opened))
     if (found.includes('unread')) return 'unread'
     return found.includes('unchanged') ? 'unchanged' : 'changed'
   }
@@ -1573,6 +1647,8 @@ async function runPasses(
   /** The files the findings of one follow-up try are about, by the names this diff gives them. */
   const filesAsked = (subjects: readonly EarlierFinding[]): string[] =>
     subjects.flatMap(partsOf).map((part) => newPath(part.path))
+  // Before the follow-up check, so that a check that fails leaves stored answers judged by what really changed.
+  await readChanges(earlier)
   if (asked.length > 0) {
     const reported = work
       .map((item) => item.finding)
@@ -1623,11 +1699,24 @@ async function runPasses(
       }
       lensRecords.push(record)
 
-      // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try.
+      // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try, and so does an
+      // "it can follow" from a check that did not see the file, where that answer would change something: neither counts
+      // as it is.
       const openedFor = new Map<string, ReadonlySet<string>>()
+      /** The diff each pass was shown. */
+      const firstShown = judging(filesAsked(asked)).diff
+      const shownFor = new Map<string, string>()
       const again = asked.filter((one) => {
         const given = first.get(one.id)
-        if (given?.answer !== 'fixed' || !canBeOpened(one)) return false
+        if (given === undefined || !canBeOpened(one)) return false
+        if (given.answer !== 'fixed') {
+          return (
+            given.mustFix?.must === false &&
+            !sawAll(one, followupOpened, firstShown) &&
+            partsOf(one).some(followingCounts) &&
+            !partsOf(one).some(deletedUnseen)
+          )
+        }
         return (
           given.cited === '' ||
           !fixAccepted(one, given.citedAsWritten ?? given.cited, followupOpened)
@@ -1647,13 +1736,25 @@ async function runPasses(
           record.costUsd += second.ran.chargedUsd
           record.readCalls += readCount(second.ran.value.toolCalls)
           const opened = filesRead(second.ran.value.toolCalls, spellings)
+          const shown = judging(filesAsked(again)).diff
           for (const [id, answer] of second.answer.byId) {
             byId.set(id, answer)
             openedFor.set(id, opened)
+            shownFor.set(id, shown)
           }
         }
       }
-      await readChanges(asked.filter((one) => byId.get(one.id)?.answer === 'fixed'))
+      // As with the refuter: "it can follow" counts only from a check that opened every file the finding names, or was
+      // shown the whole of one the change deletes.
+      for (const one of asked) {
+        const given = byId.get(one.id)
+        if (given?.mustFix?.must !== false) continue
+        const opened = openedFor.get(one.id) ?? followupOpened
+        if (sawAll(one, opened, shownFor.get(one.id) ?? firstShown)) continue
+        const unanswered = { ...given }
+        delete unanswered.mustFix
+        byId.set(one.id, unanswered)
+      }
       checked = countFixed({
         asked,
         first,
@@ -1668,6 +1769,44 @@ async function runPasses(
     }
   }
 
+  /** Whether "it can follow" would change what stands of an earlier finding: only of a minor nothing else holds. */
+  function followingCounts(part: EarlierFinding): boolean {
+    if (part.severity !== 'minor' || weighsAsSecurity(part.category, part.lens, part.severity)) {
+      return false
+    }
+    const after = (fresh: MustFix | undefined): boolean | undefined =>
+      answerAfter(part.mustFix, fresh, () => sinceItsAnswer(part))?.must
+    return after({ must: false, why: '' }) !== after(undefined)
+  }
+
+  /** A binary file the change deletes: no try can open it, and its diff shows nothing. */
+  function deletedUnseen(part: EarlierFinding): boolean {
+    return (
+      fateOf(diff, part.path).kind === 'deleted' && findDiffFile(diff, part.path)?.binary !== false
+    )
+  }
+
+  /** Whether a follow-up try opened every file the finding names, or was shown the whole of one the change deletes. */
+  function sawAll(one: EarlierFinding, opened: ReadonlySet<string>, shown: string): boolean {
+    return partsOf(one).every(
+      (part) => deletedInFull(part.path, shown) || opened.has(comparablePath(newPath(part.path))),
+    )
+  }
+
+  /**
+   * Whether a pass shown `shown` saw everything of a file the change deletes: nothing is left to open. A binary file's
+   * diff holds none of it, and a large review's may be cut.
+   */
+  function deletedInFull(path: string, shown: string): boolean {
+    if (fateOf(diff, path).kind !== 'deleted' || findDiffFile(diff, path)?.binary !== false) {
+      return false
+    }
+    if (big === null) return true
+    const wanted = comparablePath(path)
+    return big.files.some(
+      (file) => comparablePath(file.path) === wanted && shown.includes(file.section),
+    )
+  }
   let toVerifyCount = 0
   /** Why a judging pass ended early; `ran` is there when the pass itself failed, and not when its answer was unusable. */
   type JudgeStop = { stage: PassName; failure: EngineFailure; ran?: FailedRun }
@@ -1752,7 +1891,7 @@ async function runPasses(
               failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
             }
           if (lostUnopened(finding, verdict, opened)) again.push(finding)
-          applyVerdict(finding, verdict, opened)
+          applyVerdict(finding, verdict, opened, about.diff)
         }
         const broke = await verifyAgain(again)
         if (broke !== null) return broke
@@ -1777,6 +1916,7 @@ async function runPasses(
   ): boolean {
     const softens =
       verdict.verdict !== 'confirmed' ||
+      verdict.mustFix?.must === false ||
       (verdict.severity !== undefined &&
         SEVERITIES.indexOf(verdict.severity) < SEVERITIES.indexOf(finding.severity))
     const path = comparablePath(finding.path)
@@ -1793,7 +1933,17 @@ async function runPasses(
     finding: PanelFinding,
     verdict: FindingVerdict,
     opened: ReadonlySet<string>,
+    shown: string,
   ): void {
+    // "It can follow" counts only from a pass that opened the file, or was shown the whole of a deleted one; "fix it first" holds, so it needs no proof. A
+    // later answer replaces an earlier one, and one that says nothing leaves nothing.
+    delete finding.mustFix
+    const read =
+      deletedInFull(finding.path, shown) ||
+      (!unopenable(finding) && opened.has(comparablePath(finding.path)))
+    if (verdict.mustFix !== undefined && (verdict.mustFix.must || read)) {
+      finding.mustFix = { ...verdict.mustFix, at: answeredNow }
+    }
     // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
     // only applies, when the verifier read the file it names and said why. Without both it stays blocking
     // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
@@ -1826,6 +1976,8 @@ async function runPasses(
             : null
     if (unfounded === null || verdict.verdict === 'confirmed') unjudged.delete(finding)
     else unjudged.add(finding)
+    // A verdict thrown away takes its answer with it.
+    if (unfounded !== null && verdict.verdict !== 'confirmed') delete finding.mustFix
     if (unfounded === null) {
       finding.verdict = verdict.verdict
       finding.verifierReason = verdict.reason
@@ -1854,9 +2006,10 @@ async function runPasses(
     const total = options.totalBudgetUsd
     if (findings.length === 0 || (total !== null && spentUsd >= total)) return null
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
+    const about = judging(findings.map((finding) => finding.path))
     const ran = await run(
       'verifier',
-      disprovePrompt(judging(findings.map((finding) => finding.path)), shown, {
+      disprovePrompt(about, shown, {
         mustOpen: [...new Set(findings.map((finding) => finding.path))],
       }),
       options.verifyTimeoutMs,
@@ -1886,7 +2039,7 @@ async function runPasses(
       if (verdict === undefined) continue
       const confirms = verdict.verdict === 'confirmed' && verdict.outside !== true
       const founded = opened.has(comparablePath(finding.path)) && verdict.reason.trim() !== ''
-      if (confirms || founded) applyVerdict(finding, verdict, opened)
+      if (confirms || founded) applyVerdict(finding, verdict, opened, about.diff)
     }
     return null
   }
@@ -1999,8 +2152,10 @@ async function runPasses(
         const entry =
           earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
         const opened = openedByFinding.get(entry.id) ?? followupOpened
-        return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
+        return stands(part, cited, opened) && sinceCleared(part, cited, opened) === 'changed'
       },
+      answered: sinceItsAnswer,
+      mark: answeredNow,
     })
     const lists = grouped()
     let { groups } = lists
@@ -2070,7 +2225,7 @@ async function runPasses(
           changedFilesOf(request.diff),
           await documentTexts(coverageOf(coverageCalls)),
         )
-  if (reading !== null) {
+  if (reading !== null && !(await mergedNow())) {
     const ran = await run(
       'reading',
       readPrompt(reading),
@@ -2139,7 +2294,8 @@ async function runPasses(
   } catch {
     // not knowing is not a no: the second reading runs
   }
-  if (!approvable) return done({ ...assembled(), deepTrace: 'not_run' })
+  // nothing approves a merged pull request either
+  if (!approvable || (await mergedNow())) return done({ ...assembled(), deepTrace: 'not_run' })
 
   // What is left of the review's budget is the second reading's: the whole of it for the trace, then what that left
   // for the checks of what it found.
@@ -2181,6 +2337,8 @@ async function runPasses(
   // A head that moved is not approved whatever the second reading says, so it is not paid for: asked before the first
   // reading and again after each gap. A head that cannot be read is a head that did not move.
   const headGone = async (): Promise<boolean> => {
+    // the end is asked first, so the two share one read
+    await endedNow()
     try {
       return ((await options.headMoved?.()) ?? null) !== null
     } catch {
@@ -2202,7 +2360,8 @@ async function runPasses(
     }
     if (big !== null && options.standAside !== undefined) {
       await options.standAside()
-      if (await headGone()) {
+      lastEnd = null
+      if ((await mergedNow()) || (await headGone())) {
         whole = false
         break
       }

@@ -89,7 +89,7 @@ function approval(
 }
 
 describe('an approval', () => {
-  it('is read, looked at, recorded and then posted, in that order, as one request', async () => {
+  it('is read, looked at, read again, recorded and then posted, in that order, as one request', async () => {
     const { input, w, order } = approval()
     w.approveWith((i) => {
       order.push('post')
@@ -97,7 +97,7 @@ describe('an approval', () => {
       return { ok: true, reviewId: 4242 }
     })
     const r = await publish(input)
-    assert.deepEqual(order, ['read', 'look', 'log', 'post'])
+    assert.deepEqual(order, ['read', 'look', 'read', 'log', 'post'])
     assert.equal(r.kind, 'approved')
     assert.equal(r.sentence, SENTENCES.approved)
     assert.deepEqual([w.created(), w.commented(), w.dismissed()], [[], [], []])
@@ -118,7 +118,6 @@ describe('an approval', () => {
     for (const live of [
       { ...OPEN, headSha: 'f'.repeat(40) },
       { ...OPEN, state: 'closed' as const },
-      { ...OPEN, merged: true },
       { ...OPEN, draft: true },
       { ...OPEN, author: { login: 'Owl-Owner', isBot: false } },
     ]) {
@@ -144,7 +143,7 @@ describe('an approval', () => {
         notApproved: why,
         notApprovedSentence: notApprovedSentence(why, []),
       })
-      assert.deepEqual(order, ['read', 'commentLook'], why)
+      assert.deepEqual(order, ['read', 'read', 'commentLook'], why)
       assert.deepEqual(w.approved(), [])
       assert.ok((w.commented()[0]?.body ?? '').includes('Not approved because:'), why)
     }

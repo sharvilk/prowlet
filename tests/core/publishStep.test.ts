@@ -821,7 +821,6 @@ describe('publishing a review: facts and failures', () => {
     const cases: [string, Setup['after'], RegExp][] = [
       ['reread throws', 'throws', /could not be read again/],
       ['closed', { head: HEAD, state: 'closed' }, /closed or merged/],
-      ['merged', { head: HEAD, state: 'closed', merged: true }, /closed or merged/],
       ['now a draft', { head: HEAD, draft: true }, /a draft now/],
       ['gone', 'gone', /could not be found/],
     ]
@@ -923,7 +922,8 @@ describe('publishing a review: facts and failures', () => {
     })
     t.w.createWith(() => ({ ok: false, kind: 'rejected', message: evil }))
     const step = await t.step()
-    assert.equal(JSON.stringify(step).includes(evil), false)
+    // the review's own text names its findings by title; no sentence to the owner does
+    assert.equal(JSON.stringify({ ...step, draftText: undefined }).includes(evil), false)
   })
 })
 

@@ -31,7 +31,7 @@ import {
   isSecurityFinding,
   scrubText,
 } from './findings.js'
-import type { Category, Severity } from './findings.js'
+import type { Category, MustFix, Severity } from './findings.js'
 import { linkedSets } from './linkedSets.js'
 import type { SamePair } from './linkedSets.js'
 import type { FollowupAnswer } from './passOutput.js'
@@ -83,6 +83,8 @@ export type EarlierFinding = {
   raised?: Raised
   /** The id of the owner's note that set this finding aside in that review, when one did. */
   asideNote?: string
+  /** Its "must this be fixed before merging?" answer; absent when no record holds one. */
+  mustFix?: MustFix
   /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
   storedIds?: readonly string[]
   /**
@@ -181,13 +183,26 @@ function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   }
   // Findings joined into one entry stay set aside only when every one of them was set aside by the same note.
   if (base.asideNote === undefined || base.asideNote !== other.asideNote) delete joined.asideNote
+  const answer = joinedAnswer(base.mustFix, other.mustFix)
+  if (answer === undefined) delete joined.mustFix
+  else joined.mustFix = answer
   return joined
+}
+
+/** The answer of two records of one finding: "fix it first" from either, "it can follow" only from both. */
+function joinedAnswer(a: MustFix | undefined, b: MustFix | undefined): MustFix | undefined {
+  if (a?.must === true) return a
+  if (b?.must === true) return b
+  if (a === undefined || b === undefined) return undefined
+  // Of two "no", one that does not say what it was given for is taken as out of date, for both.
+  return a.at === undefined ? a : b.at === undefined ? b : a
 }
 
 /** The settings of the repository that decide which dropped findings and lowered nits held an approval. */
 export type HoldSettings = {
   refutedHoldsApproval?: unknown
   loweredHoldsApproval?: unknown
+  approvalMode?: unknown
 }
 
 /** The fingerprint a stored finding has among the findings that hold an approval (the same one `earlierFindingsOf` gives it). */
@@ -238,6 +253,36 @@ function raisedOf(
   return { head: from.headSha, ...(text === undefined ? {} : { text }) }
 }
 
+/**
+ * The "must_fix" a record holds; a record without one, or with something else there, gives no answer. A "yes" that does
+ * not say what it was given for was given for its record's commit; a "no" that does not is taken as out of date.
+ */
+function storedAnswer(stored: unknown, record: EarlierRecord): { mustFix?: MustFix } {
+  if (typeof stored !== 'object' || stored === null) return {}
+  const { must, why, at } = stored as Record<string, unknown>
+  if (typeof must !== 'boolean') return {}
+  const mark = markOf(at) ?? (must ? markOf(reviewedAt(record)) : undefined)
+  return {
+    mustFix: {
+      must,
+      why: typeof why === 'string' ? line(why, '') : '',
+      ...(mark === undefined ? {} : { at: mark }),
+    },
+  }
+}
+
+const reviewedAt = (record: EarlierRecord): unknown => ({
+  head: record.headSha,
+  text: record.coverage?.textHash,
+})
+
+function markOf(value: unknown): Raised | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { head, text } = value as Record<string, unknown>
+  if (typeof head !== 'string' || !COMMIT_ID.test(head)) return undefined
+  return { head, ...(typeof text === 'string' ? { text } : {}) }
+}
+
 export function earlierFindingsOf(
   record: EarlierRecord | null,
   settings: HoldSettings = {},
@@ -279,6 +324,7 @@ export function earlierFindingsOf(
       deletedBefore: deleted.has(comparablePath(kept.file)),
       ...(raised === undefined ? {} : { raised }),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
+      ...storedAnswer(kept.mustFix, record),
     }
     const seen = candidates.find(
       (candidate) => candidate.earlier.key === key && joins(candidate, kept, earlier.body),
@@ -431,9 +477,22 @@ export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPromp
         }),
   }))
 
-/** The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. */
+const allAnswered = (earlier: EarlierFinding): boolean =>
+  partsOf(earlier).every((part) => part.mustFix !== undefined)
+
+/**
+ * The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. Among equals, one that
+ * nobody answered "must it be fixed first?" for comes first (one of linked findings is enough): with more findings than
+ * the cap it would never be asked.
+ */
 export const askedOf = (earlier: readonly EarlierFinding[]): EarlierFinding[] =>
-  earlier.slice(0, MAX_EARLIER_ASKED)
+  [...earlier]
+    .sort(
+      (a, b) =>
+        SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
+        Number(allAnswered(a)) - Number(allAnswered(b)),
+    )
+    .slice(0, MAX_EARLIER_ASKED)
 
 /** A citation as it is kept and shown: one clean line, cut short. */
 export function citedText(text: string): string {
@@ -573,6 +632,8 @@ export type SinceRaised = 'changed' | 'unchanged' | 'unread'
  * it says so, and neither another file nor a corrected description supplies what that file was missing.
  */
 export function sinceRaised(input: {
+  /** Look for a change whatever the finding is, not only for a serious one. */
+  whatever?: boolean
   part: EarlierFinding
   cited: string
   opened: ReadonlySet<string>
@@ -585,7 +646,7 @@ export function sinceRaised(input: {
   changed: ReadonlySet<string> | null
 }): SinceRaised {
   const { part, changed, textHash, fate } = input
-  if (!isSerious(part)) return 'changed'
+  if (input.whatever !== true && !isSerious(part)) return 'changed'
   if (changed === null) return 'unread'
   const own = [part.path, ...(fate.kind === 'renamed' ? [fate.to] : [])].map(comparablePath)
   if (part.wasOutside === true) {
@@ -616,6 +677,46 @@ export type EarlierLink = {
 }
 
 /**
+ * Whether what an answer was given for has changed: a file the finding names, or, for a finding about what the pull
+ * request says, the title or description. `unread` when git could not say, or the text then or now is not known.
+ */
+export function sinceAnswered(input: {
+  part: EarlierFinding
+  fate: PathFate
+  textHash: string | undefined
+  /** The paths changed since the answer's commit (comparable); null when unknown. */
+  changed: ReadonlySet<string> | null
+}): SinceRaised {
+  const { part, fate, textHash, changed } = input
+  if (changed === null) return 'unread'
+  const own = [part.path, ...(fate.kind === 'renamed' ? [fate.to] : [])].map(comparablePath)
+  if (own.some((path) => changed.has(path))) return 'changed'
+  if (!aboutText(part)) return 'unchanged'
+  const before = part.mustFix?.at?.text
+  if (before === undefined || textHash === undefined) return 'unread'
+  return before === textHash ? 'unchanged' : 'changed'
+}
+
+/**
+ * The "must this be fixed before merging?" answer of an earlier finding that is still open: an answer counts for the
+ * code it was given for. A fresh "yes" always wins. A stored "yes" stays until a fresh "no" comes after a change. A
+ * stored "no" that nobody repeats stays only while nothing changed. What cannot be read is no change for a "yes" and a
+ * change for a "no".
+ */
+export function answerAfter(
+  stored: MustFix | undefined,
+  fresh: MustFix | undefined,
+  since: () => SinceRaised,
+): MustFix | undefined {
+  if (fresh !== undefined) {
+    if (fresh.must || stored?.must !== true) return fresh
+    return since() === 'changed' ? fresh : stored
+  }
+  if (stored === undefined || stored.must) return stored
+  return since() === 'unchanged' ? stored : undefined
+}
+
+/**
  * How each earlier finding stands. `answers` is null when the follow-up pass did not run or finished without a usable
  * answer, which leaves every finding open. `founded` says whether a `fixed` with that citation, as the pass wrote it,
  * may stand for the finding (see `fixStands`).
@@ -624,6 +725,10 @@ export function settleEarlier(input: {
   earlier: readonly EarlierFinding[]
   answers: ReadonlyMap<string, FollowupAnswer> | null
   founded: (earlier: EarlierFinding, cited: string) => boolean
+  /** Whether what a part's stored answer was given for changed (`sinceAnswered`); absent means unknown. */
+  answered?: (part: EarlierFinding) => SinceRaised
+  /** The commit, and the title and description, a fresh answer is given for. */
+  mark?: Raised
 }): Settled {
   const settled: Settled = { entries: [], open: [], links: [], taken: [] }
   for (const earlier of input.earlier) {
@@ -656,6 +761,12 @@ export function settleEarlier(input: {
     if (status === 'fixed') continue
     for (const part of parts) {
       const carried = carriedFinding(part, status === 'unsure')
+      const said = given?.mustFix
+      const fresh =
+        said === undefined || input.mark === undefined ? said : { ...said, at: input.mark }
+      const answer = answerAfter(part.mustFix, fresh, () => input.answered?.(part) ?? 'unread')
+      if (answer === undefined) delete carried.mustFix
+      else carried.mustFix = answer
       // The parts are linked, not rewritten: posting folds them and weighs the entry as the heaviest of them.
       if (part.id !== earlier.id) carried.sameAs = earlier.id
       settled.open.push(carried)
@@ -729,6 +840,7 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     evidence: null,
     suggestion: null,
     ...(earlier.claim ? { claim: true } : {}),
+    ...(earlier.mustFix === undefined ? {} : { mustFix: earlier.mustFix }),
     anchor: 'general',
     ...(earlier.raised === undefined ? {} : { raised: earlier.raised }),
     source: { pass: 'reviewer', lens: earlier.lens },
@@ -848,6 +960,13 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
     }
     if (earlier.claim === true) same.claim = true
     if (earlier.wasOutside === true) same.wasOutside = true
+    // "Fix it first" from either is kept, the new finding's before the earlier one's, since it was given for this commit;
+    // else the one answer there is, in the same order.
+    const answer =
+      earlier.mustFix?.must === true && same.mustFix?.must !== true
+        ? earlier.mustFix
+        : (same.mustFix ?? earlier.mustFix)
+    if (answer !== undefined) same.mustFix = answer
     // The same problem reported again was still first raised when the earlier one was.
     if (earlier.raised !== undefined) same.raised = earlier.raised
     same.lens = lensOfSet([same, earlier], same.lens)

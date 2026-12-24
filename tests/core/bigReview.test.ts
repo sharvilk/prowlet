@@ -215,6 +215,26 @@ describe('a big pull request', () => {
     assert.equal(calls.length, 4)
   })
 
+  it('stops between parts when the pull request was closed, and goes on when it was merged', async () => {
+    let asked = 0
+    const closed = await review(
+      TWO_GROUPS,
+      { ...BIG_OPTIONS, pullEnded: async () => (++asked > 3 ? 'closed' : null) },
+      planned,
+    )
+    assert.ok(!closed.result.ok && closed.result.failure.kind === 'pull-request-closed')
+    assert.equal(closed.calls.length, 4)
+
+    const open = await review(TWO_GROUPS, BIG_OPTIONS, planned)
+    const merged = await review(
+      TWO_GROUPS,
+      { ...BIG_OPTIONS, pullEnded: async () => 'merged' },
+      planned,
+    )
+    assert.ok(merged.result.ok)
+    assert.equal(merged.calls.length, open.calls.length)
+  })
+
   it('is a failed review, not a posted one, when no pass finished', async () => {
     const { result } = await review(TWO_GROUPS, BIG_OPTIONS, () => ({
       over: { exit: { code: 1, signal: null } },

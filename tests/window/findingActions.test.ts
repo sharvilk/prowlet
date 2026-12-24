@@ -127,6 +127,21 @@ const buttons = (nodes: Node[]): Node[] =>
   nodesOf(nodes, (n) => n.tag === 'button' && n.attrs['data-finding'] !== undefined)
 
 describe('the findings that hold the approval, on the pull request page', () => {
+  it('says which findings can follow later, and heads a list of only those so', () => {
+    const headed = (...list: Record<string, unknown>[]): string =>
+      pull
+        .pullView(doc({ findings: findings({ holding: list }) }), NOW)
+        .map(textOf)
+        .join(' ')
+    const follows = holding({ id: 'F2', severity: 'minor', canFollow: true })
+    const mixed = headed(holding(), follows)
+    assert.match(mixed, /Findings holding the approval/)
+    assert.equal(mixed.split('Can follow later: it does not hold the approval.').length, 2)
+    const only = headed(follows)
+    assert.match(only, /Findings that can follow later/)
+    assert.doesNotMatch(only, /Findings holding the approval/)
+  })
+
   it('draws a card for each with its severity, file, id and title, and a Dismiss button carrying what it was drawn from', () => {
     const nodes = pull.pullView(doc(), NOW)
     const [card] = cards(nodes)

@@ -29,6 +29,8 @@ import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
 import { draftOf, entriesOf, pullKey, selectedRow } from './tui-state.js'
 import { formatCount, formatUsd } from './usage.js'
+import { HOLDS_NOTHING } from './findingDismissals.js'
+import type { HoldingFinding } from './findingDismissals.js'
 import { INBOX_CANDIDATE_LIMIT, plainTitle } from './views.js'
 import type { InboxItem, PullView, ReviewNow } from './views.js'
 
@@ -631,7 +633,14 @@ function findingLines(
   now: number,
   width: number,
 ): Line[] {
-  const lines: Line[] = [blank(), [span(`${MARGIN}what holds the approval`, 'normal')]]
+  const all = (is: (f: HoldingFinding) => boolean): boolean =>
+    findings.holding.length > 0 && findings.holding.every(is)
+  const heading = all((f) => f.canFollow === true)
+    ? 'what can follow later'
+    : all((f) => f.canFollow === true || f.holdsNothing === true)
+      ? 'what does not hold the approval'
+      : 'what holds the approval'
+  const lines: Line[] = [blank(), [span(`${MARGIN}${heading}`, 'normal')]]
   if (findings.holding.length === 0 && findings.gone.length === 0) {
     return [...lines, [span(`${MARGIN}  no finding holds it in the newest review`, 'dim')]]
   }
@@ -640,6 +649,9 @@ function findingLines(
       id: f.id,
       what: `${f.severity}  ${placeWords(f.path, f.outside)}  ${plainTitle(f.title)}`,
       countsAsMinor: f.countsAsMinor,
+      fixFirst: f.fixFirst,
+      canFollow: f.canFollow === true,
+      holdsNothing: f.holdsNothing === true,
       outside: f.outside !== undefined,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,
@@ -650,6 +662,9 @@ function findingLines(
       dismissed: { reason: f.reason, at: f.at },
       setAsideByNote: null,
       countsAsMinor: false,
+      fixFirst: null,
+      canFollow: false,
+      holdsNothing: false,
       outside: false,
     })),
   ]
@@ -659,13 +674,30 @@ function findingLines(
       span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
       span(safe(`${entry.id}  ${entry.what}`), 'text'),
     ])
+    if (entry.fixFirst !== null) {
+      const why = entry.fixFirst.why === '' ? '' : `: ${safe(entry.fixFirst.why)}`
+      lines.push(...paragraph(`fix before merging${why}`, 'normal', width, `${MARGIN}      `))
+    }
+    if (entry.canFollow) {
+      lines.push(
+        ...paragraph(
+          'can follow later: it does not hold the approval',
+          'normal',
+          width,
+          `${MARGIN}      `,
+        ),
+      )
+    }
     if (entry.outside) {
       lines.push(...paragraph(OUTSIDE_CLEARS, 'normal', width, `${MARGIN}      `))
     }
-    if (entry.countsAsMinor) {
+    if (entry.holdsNothing) {
+      lines.push(...paragraph(HOLDS_NOTHING, 'normal', width, `${MARGIN}      `))
+    }
+    if (entry.countsAsMinor && !entry.holdsNothing) {
       lines.push(
         ...paragraph(
-          'a question: it counts as one minor toward the limit of the approval mode (under strict, any minor holds the approval)',
+          'a question rated minor: it holds the approval only when it must be fixed before merging (under strict, any minor holds it)',
           'normal',
           width,
           `${MARGIN}      `,

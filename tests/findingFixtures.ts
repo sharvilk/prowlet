@@ -42,6 +42,9 @@ export const rawFinding = (id: string, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+/** The verifier's "no" to "must this be fixed before merging?": a minor that carries it lets a balanced approval pass. */
+export const FOLLOWS = { must: false, why: '' } as const
+
 export const finding = (id: string, over: Partial<Finding> = {}): Finding => ({
   id,
   severity: 'major',
