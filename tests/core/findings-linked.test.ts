@@ -387,9 +387,21 @@ describe('the display changes nothing else', () => {
         ]),
       )
       const strip = (rows: ReturnType<typeof holdingFindingsOf>): unknown[] =>
-        rows.map(({ sameProblemWith: _a, sameProblemAs: _b, ...rest }) => rest)
+        rows.map(({ sameProblemWith: _a, sameProblemAs: _b, fixFirst: _c, ...rest }) => rest)
       const unlinked = holdingFindingsOf(plain, {}, [])
-      if (unlinked.length === list.length) assert.deepEqual(strip(list), strip(unlinked))
+      if (unlinked.length === list.length) {
+        assert.deepEqual(strip(list), strip(unlinked))
+        // linked findings are one entry of the review: one to fix first marks them all, and nothing else does
+        const alone = new Map(unlinked.map((row) => [row.id, row.fixFirst !== null]))
+        for (const row of list) {
+          const group = [row.id, ...row.sameProblemWith]
+          assert.equal(
+            row.fixFirst !== null,
+            group.some((id) => alone.get(id) === true),
+            row.id,
+          )
+        }
+      }
       const view = findingsViewOf(rec, {}, [])
       assert.deepEqual(
         view?.holding.map((f) => f.id),
