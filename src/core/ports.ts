@@ -409,10 +409,10 @@ export type LiveTerminal = {
   /** Calls `tick` every `ms` and on a resize, until the returned function is called; it never keeps the process running. */
   every(ms: number, tick: () => void): () => void
   /**
-   * Calls `restore` if the process ends before the returned function is called: on exit, and with `signals` also on
-   * Ctrl-C, `kill` and a closed terminal, after which the process ends by that signal.
+   * Calls `restore` if the process ends before the returned function is called: on exit, and on Ctrl-C, `kill` and a
+   * closed terminal when nothing else listens for them, after which the process ends by that signal.
    */
-  guard(restore: () => void, options: { signals: boolean }): () => void
+  guard(restore: () => void): () => void
 }
 
 /** The full-screen terminal the `tui` command draws on. */

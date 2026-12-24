@@ -8,8 +8,8 @@
 //                                             being waited for are dropped, since the list says it
 //
 // The terminal is given back on every way out: `finish`, `dispose`, the process exiting (a thrown error too) and,
-// unless the command handles stop requests itself, Ctrl-C, `kill` and a closed terminal, after which the process ends
-// by that same signal. The timer behind the moving eyes never keeps the process running.
+// while the command does not listen for them itself, Ctrl-C, `kill` and a closed terminal, after which the process
+// ends by that same signal. The timer behind the moving eyes never keeps the process running.
 
 import type { Io } from './commands.js'
 import type { Clock, LiveTerminal, SetupPorts } from './ports.js'
@@ -117,8 +117,6 @@ type Options = {
   env: SetupPorts['env']
   terminal: LiveTerminal | undefined
   plain: boolean
-  /** The command catches Ctrl-C and `kill` itself, so the drawing must not end the process on them. */
-  ownsSignals?: boolean
 }
 
 export function progress(options: Options): Progress {
@@ -238,13 +236,10 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
     if (release !== null) return
     terminal.write(HIDE_CURSOR)
     const stopTimer = terminal.every(REDRAW_MS, draw)
-    const unguard = terminal.guard(
-      () => {
-        end()
-        flush()
-      },
-      { signals: options.ownsSignals !== true },
-    )
+    const unguard = terminal.guard(() => {
+      end()
+      flush()
+    })
     release = () => {
       stopTimer()
       unguard()

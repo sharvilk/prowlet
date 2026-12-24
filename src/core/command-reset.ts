@@ -33,10 +33,13 @@ import {
   usage,
 } from './command-common.js'
 import { releaseInterruptedReviews } from './command-turn.js'
+import { progress, shortReason, takePlain } from './progress.js'
+import type { Progress, StepSpec } from './progress.js'
 import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
 import type { CarriedSwitches, OldHistory, StartOptions, UnrecordedApproval } from './ports.js'
 import {
+  BOOTOUT_TIMEOUT_MS,
   describeLiveness,
   recoverService,
   startService,
@@ -97,8 +100,9 @@ type Renewed =
   | { ok: false; sentence: string; stuck: boolean; cancelled?: true }
 
 export async function resetCommand(context: CommandContext): Promise<number> {
-  const { args, io, ports } = context
+  const { io, ports } = context
   const { app, setup } = ports
+  const { plain, args } = takePlain(context.args)
   let confirmed = false
   for (const arg of args) {
     if (arg !== '--yes') return usage(context, SYNOPSIS)
@@ -161,10 +165,30 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       unsubscribe()
     },
   }
+  const view = progress({
+    io,
+    clock: ports.clock,
+    env: setup.env,
+    terminal: ports.live,
+    plain,
+  })
+  // on a terminal, whatever is printed while the list is up follows it
+  const beside: CommandContext = view.live
+    ? {
+        ...context,
+        io: {
+          out: (text) => view.line(text.replace(/\n$/, '')),
+          err: (text) => view.error(text.replace(/\n$/, '')),
+        },
+      }
+    : context
   let code: number
   try {
-    code = await carryOut(context, held)
+    view.begin('Resetting PRowlet', resetSteps(setup.heartbeat.waitMs))
+    code = await carryOut(beside, held, view)
+    view.finish(code, { title: 'PRowlet starts fresh' })
   } finally {
+    view.dispose()
     held.release()
   }
   const signal = signals[0]
@@ -175,6 +199,25 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       : `prowlet: ${signal} was received while the reset ran; it was held until the end, and the lines above say what state the files and the service are in\n`,
   )
   return code === EXIT_OK ? (SIGNAL_CODES[signal] ?? EXIT_FAILED) : code
+}
+
+function resetSteps(firstCheckMs: number): StepSpec[] {
+  return [
+    {
+      id: 'stop',
+      name: 'Stop the service',
+      why: 'It finishes what it is writing to GitHub first.',
+      maxMs: BOOTOUT_TIMEOUT_MS,
+    },
+    { id: 'move', name: 'Move the history aside' },
+    { id: 'start', name: 'Start it again' },
+    {
+      id: 'look',
+      name: 'First look at GitHub',
+      why: 'Reading which pull requests ask for you.',
+      maxMs: firstCheckMs,
+    },
+  ]
 }
 
 /** The stop signals caught from the stop on, and when to stop catching them. */
@@ -192,7 +235,7 @@ const SIGNAL_CODES: Record<string, number> = {
 }
 
 /** Everything from the stop to the start: no stop signal ends it part-way (the caller holds them). */
-async function carryOut(context: CommandContext, held: Held): Promise<number> {
+async function carryOut(context: CommandContext, held: Held, view: Progress): Promise<number> {
   const { io } = context
   const { app } = context.ports
   const ports = context.ports
@@ -210,9 +253,10 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     return EXIT_FAILED
   }
 
+  view.start('stop')
   const stopped = await stopService(tools, {
     onStop: () =>
-      say(
+      view.chatter(
         'Stopping the background service; it first finishes any GitHub write it is in the middle of, which can take a few minutes...',
       ),
   })
@@ -227,10 +271,20 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
   }
   if (stopped.ok === 'foreground') return stop(heldSentence(stopped.pid))
   const serviceWas: Stopped = stopped.state === 'stopped' ? stopped : null
+  view.done(
+    'stop',
+    stopped.state === 'stopped'
+      ? 'stopped'
+      : stopped.state === 'idle'
+        ? 'was not running'
+        : 'none set up here',
+  )
 
   /** Starts a service this command stopped; with `wait`, waits for its first check. */
   const bringBack = async (wait: boolean): Promise<{ line: string; ok: boolean }> => {
     if (serviceWas === null) {
+      view.done('start', 'not needed')
+      view.done('look', 'not needed')
       return {
         ok: true,
         line:
@@ -239,28 +293,35 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
             : 'No background service is set up here, so none was stopped or started.',
       }
     }
-    say('Starting the background service again...')
+    view.chatter('Starting the background service again...')
+    view.start('start')
     const since = ports.clock.now()
     const started = await startService(tools, serviceWas)
     held.release()
     if (!started.ok) {
+      view.failed('start', shortReason(started.reason))
       return {
         ok: false,
         line: `The background service is stopped (${started.reason}); \`prowlet service install\` starts it.`,
       }
     }
+    view.done('start', 'running')
     if (!wait) return { ok: true, line: 'The background service is running again.' }
-    say(
+    view.start('look')
+    view.chatter(
       `Waiting up to ${Math.round(ports.setup.heartbeat.waitMs / 1000)} seconds for its first check...`,
     )
     const heartbeat = await waitForHeartbeat(ports, since)
     if (heartbeat.kind === 'none') {
+      view.failed('look', 'no check finished yet')
       return {
         ok: false,
         line: `The background service was started but has not finished a check yet; check \`prowlet status\` and ${app.paths.log}.`,
       }
     }
     const alive = describeLiveness(heartbeat, app.paths.log)
+    if (alive.ok) view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
+    else view.failed('look', shortReason(alive.line))
     return {
       ok: alive.ok,
       line: `The background service was stopped and started again. ${alive.line}.`,
@@ -269,6 +330,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
 
   const cancel = async (): Promise<number> => {
     const signal = held.signals[0] ?? ''
+    view.failed('move', 'cancelled; nothing was moved')
     const back = await bringBack(false)
     held.reported = true
     io.err(
@@ -282,19 +344,22 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
   try {
     lock = await app.lock.acquire()
   } catch (error) {
+    view.failed('move', shortReason(lockFailureSentence(error)))
     const back = await bringBack(false)
     return stop(`${lockFailureSentence(error)}; nothing was moved. ${back.line}`)
   }
   if (!lock.ok) {
+    view.failed('move', 'another PRowlet holds the lock')
     const back = await bringBack(false)
     return stop(
       `${serviceWas === null ? heldSentence(lock.heldBy) : stillExitingSentence(lock.heldBy)}. ${back.line}`,
     )
   }
 
+  view.start('move')
   let result: Renewed
   try {
-    result = await moveAndRenew(context, serviceWas !== null, () => held.signals[0])
+    result = await moveAndRenew(context, view, serviceWas !== null, () => held.signals[0])
   } catch (error) {
     result = { ok: false, sentence: `failed unexpectedly (${errorCodeOf(error)})`, stuck: false }
   }
@@ -308,6 +373,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
 
   if (!result.ok) {
     if (result.cancelled) return cancel()
+    view.failed('move', shortReason(result.sentence))
     if (result.stuck) {
       return stop(
         `${result.sentence}${serviceWas === null ? '' : '. The background service was not started'}`,
@@ -316,6 +382,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     const back = await bringBack(false)
     return stop(`${result.sentence}. ${back.line}`)
   }
+  view.done('move', 'kept in backups/')
   const back = await bringBack(true)
   say('Reset done. PRowlet starts from a clean history.')
   say(`  moved to   ${result.folder}/  (${result.moved.join(', ')})`)
@@ -402,6 +469,7 @@ const UNREADABLE_CARRY = (now: number): Partial<CarriedSwitches> => ({
 /** Reads the old database, moves the history aside, opens a fresh database with the switches and copies the standing approvals. */
 async function moveAndRenew(
   context: CommandContext,
+  view: Progress,
   hadService: boolean,
   signalled: () => string | undefined,
 ): Promise<Renewed> {
@@ -431,7 +499,7 @@ async function moveAndRenew(
   if (signalled() !== undefined) {
     return { ok: false, stuck: false, cancelled: true, sentence: 'a stop signal arrived' }
   }
-  context.io.out('Moving the history aside...\n')
+  view.chatter('Moving the history aside...')
   let moved
   try {
     moved = await app.history.moveAside(stampOf(clock.now(), app.systemTimeZone()))

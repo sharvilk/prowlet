@@ -10,7 +10,7 @@ export type FakeLive = LiveTerminal & {
   raw: string[]
   cursorShown(): boolean
   timers: Set<() => void>
-  guards: Set<{ restore: () => void; signals: boolean }>
+  guards: Set<() => void>
   /** Runs every timer once. */
   tick(): void
   resize(columns: number, rows: number): void
@@ -24,7 +24,7 @@ export function fakeLive(columns = 80, rows = 40, tty = true): FakeLive {
   let size = { columns, rows }
   const raw: string[] = []
   const timers = new Set<() => void>()
-  const guards = new Set<{ restore: () => void; signals: boolean }>()
+  const guards = new Set<() => void>()
 
   const write = (text: string): void => {
     raw.push(text)
@@ -63,10 +63,9 @@ export function fakeLive(columns = 80, rows = 40, tty = true): FakeLive {
       timers.add(tick)
       return () => void timers.delete(tick)
     },
-    guard(restore, options) {
-      const guard = { restore, signals: options.signals }
-      guards.add(guard)
-      return () => void guards.delete(guard)
+    guard(restore) {
+      guards.add(restore)
+      return () => void guards.delete(restore)
     },
     text: () => lines.join('\n'),
     cursorShown: () => shown,

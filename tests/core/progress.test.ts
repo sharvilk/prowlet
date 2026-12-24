@@ -15,13 +15,13 @@ const STEPS = [
   { id: 'c', name: 'Three' },
 ]
 
-function made(terminal: FakeLive = fakeLive(), extra: { ownsSignals?: boolean } = {}) {
+function made(terminal: FakeLive = fakeLive()) {
   const clock = fixedClock(0)
   const io = {
     out: (text: string) => terminal.write(text),
     err: (text: string) => terminal.write(text),
   }
-  const view = progress({ io, clock, env: {}, terminal, plain: false, ...extra })
+  const view = progress({ io, clock, env: {}, terminal, plain: false })
   return { view, clock, terminal }
 }
 
@@ -147,17 +147,15 @@ describe('the list on a terminal', () => {
     killed.view.begin('T', STEPS)
     killed.view.start('a')
     killed.view.line('kept')
-    const [guard] = [...killed.terminal.guards]
-    assert.equal(guard?.signals, true)
-    guard.restore()
+    const [restore] = [...killed.terminal.guards]
+    restore?.()
     assert.ok(killed.terminal.text().endsWith('○   Three\nkept\n'))
     given(killed.terminal)
   })
 
-  it('leaves the stop requests to a command that handles them', () => {
-    const { view, terminal } = made(fakeLive(), { ownsSignals: true })
+  it('leaves nothing of a waiting line behind', () => {
+    const { view, terminal } = made()
     view.waiting('x')
-    assert.equal([...terminal.guards][0]?.signals, false)
     view.clear()
     assert.equal(terminal.text(), '')
     given(terminal)

@@ -605,7 +605,10 @@ export type RestartOutcome =
  * left alone with a sentence naming `prowlet service install`: restart never sets one up. So is
  * one whose lock a foreground PRowlet holds (the service is only waiting for it).
  */
-export async function restartService(ports: ServicePorts): Promise<RestartOutcome> {
+export async function restartService(
+  ports: ServicePorts,
+  hooks: { onStop?: () => void } = {},
+): Promise<RestartOutcome> {
   const { setup } = ports
   const manager = await detectManager(setup)
   if (manager.kind === 'none') return { ok: false, reason: manager.why }
@@ -638,6 +641,7 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
   if (held.held && held.pid !== (await servicePid(ports, manager.kind))) {
     return { ok: 'foreground', pid: held.pid }
   }
+  hooks.onStop?.()
   const built = await buildPlan(ports, manager.kind)
   if (built.ok && built.plan.contents !== existing) {
     if (manager.kind === 'systemd') {

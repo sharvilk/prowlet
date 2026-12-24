@@ -42,6 +42,8 @@ import type { Shown, StoredSource } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { ChatTurn, TurnStage, TurnState } from './chatTurns.js'
 import type { CommandContext } from './commands.js'
+import { progress, takePlain } from './progress.js'
+import type { Progress } from './progress.js'
 import { lockHolderKind } from './service.js'
 import { formatUsd } from './usage.js'
 import { cleanText, plainTitle } from './views.js'
@@ -294,16 +296,21 @@ async function serviceRefusal({ store, context }: State): Promise<string | null>
   return started.version === own ? null : versionSentence(started.version, own)
 }
 
-/** The progress line a terminal shows while the command waits: one line, rewritten, and cleared at the end. */
-function progressLine(io: CommandContext['io'], live: boolean) {
+/**
+ * The progress line a terminal shows while the command waits: one line, rewritten, and cleared at the end. Where the
+ * terminal can draw, it has the owl's eyes.
+ */
+function progressLine(io: CommandContext['io'], live: boolean, view: Progress) {
   let shown = false
   return {
     show(text: string): void {
       if (!live) return
+      if (view.live) return view.waiting(text)
       io.out(`\r\x1b[K${text}`)
       shown = true
     },
     clear(): void {
+      view.clear()
       if (shown) io.out('\r\x1b[K')
       shown = false
     },
@@ -311,16 +318,17 @@ function progressLine(io: CommandContext['io'], live: boolean) {
 }
 
 export async function askCommand(context: CommandContext): Promise<number> {
-  const parsed = parse(context.args)
+  const { plain, args } = takePlain(context.args)
+  const parsed = parse(args)
   if (parsed === null) return usage(context, SYNOPSIS)
   const ref = readPullRef(context, parsed.ref, SYNOPSIS)
   if (ref === null) return EXIT_USAGE
-  return withState(context, (state) => ask(state, parsed, ref))
+  return withState(context, (state) => ask(state, { ...parsed, plain }, ref))
 }
 
 async function ask(
   state: State,
-  parsed: Parsed,
+  parsed: Parsed & { plain: boolean },
   ref: { repo: string; number: number },
 ): Promise<number> {
   const { config, store, context } = state
@@ -366,7 +374,14 @@ async function ask(
     received ??= signal
     stop.abort()
   })
-  const line = progressLine(context.io, setup.terminal.interactive && !parsed.json)
+  const view = progress({
+    io: context.io,
+    clock,
+    env: setup.env,
+    terminal: context.ports.live,
+    plain: parsed.plain || parsed.json,
+  })
+  const line = progressLine(context.io, setup.terminal.interactive && !parsed.json, view)
   const deadline = startedAt + askMs + ASK_WAIT_EXTRA_MS
 
   const rowOf = (): ChatTurn | undefined => {
@@ -429,6 +444,7 @@ async function ask(
       }
     }
   } finally {
+    view.dispose()
     unsubscribe()
   }
 }

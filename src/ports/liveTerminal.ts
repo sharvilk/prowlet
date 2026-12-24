@@ -25,7 +25,7 @@ export function nodeLiveTerminal(): LiveTerminal {
         process.stdout.off('resize', tick)
       }
     },
-    guard(restore, { signals }) {
+    guard(restore) {
       const listeners: (readonly [string, () => void])[] = []
       const remove = (): void => {
         for (const [name, listener] of listeners.splice(0)) process.off(name, listener)
@@ -38,15 +38,15 @@ export function nodeLiveTerminal(): LiveTerminal {
         remove()
         restore()
       })
-      if (signals) {
-        for (const name of STOPS) {
-          on(name, () => {
-            remove()
-            restore()
-            // with its listeners gone the signal ends the process as it would have without them
-            process.kill(process.pid, name)
-          })
-        }
+      for (const name of STOPS) {
+        on(name, () => {
+          // a command that listens for the signal itself decides what it does; the drawing goes on until it ends
+          if (process.listenerCount(name) > 1) return
+          remove()
+          restore()
+          // with its listeners gone the signal ends the process as it would have without them
+          process.kill(process.pid, name)
+        })
       }
       return remove
     },

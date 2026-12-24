@@ -13,7 +13,10 @@
 
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, usage } from './command-common.js'
+import { progress, shortReason, takePlain } from './progress.js'
+import type { Progress } from './progress.js'
 import {
+  BOOTOUT_TIMEOUT_MS,
   confirmRunning,
   describeLiveness,
   installService,
@@ -55,30 +58,76 @@ export async function serviceCommand(context: CommandContext): Promise<number> {
 }
 
 export async function restartCommand(context: CommandContext): Promise<number> {
-  const { args, io, ports } = context
+  const { io, ports } = context
+  const { plain, args } = takePlain(context.args)
   if (args.length !== 0) return usage(context, RESTART_SYNOPSIS)
-  const stop = (reason: string): number => {
-    io.err(`prowlet: ${reason}\n`)
+  const view = progress({
+    io,
+    clock: ports.clock,
+    env: ports.setup.env,
+    terminal: ports.live,
+    plain,
+  })
+  let restarted = true
+  try {
+    view.begin('Restarting PRowlet', [
+      {
+        id: 'restart',
+        name: 'Restart the service',
+        why: 'It finishes what it is writing to GitHub first.',
+        maxMs: BOOTOUT_TIMEOUT_MS,
+      },
+      {
+        id: 'look',
+        name: 'First look at GitHub',
+        why: 'Reading which pull requests ask for you.',
+        maxMs: ports.setup.heartbeat.waitMs,
+      },
+    ])
+    const code = await restart(context, view, () => (restarted = false))
+    view.finish(code, restarted ? { title: 'PRowlet is back' } : {})
+    return code
+  } finally {
+    view.dispose()
+  }
+}
+
+async function restart(
+  context: CommandContext,
+  view: Progress,
+  nothingToDo: () => void,
+): Promise<number> {
+  const { ports } = context
+  const stop = (step: string, reason: string): number => {
+    view.failed(step, shortReason(reason))
+    view.error(`prowlet: ${reason}`)
     return EXIT_FAILED
   }
 
+  view.start('restart')
   const since = ports.clock.now()
   const restarted = await restartService(ports)
-  if (restarted.ok === false) return stop(restarted.reason)
+  if (restarted.ok === false) return stop('restart', restarted.reason)
   if (restarted.ok === 'foreground') {
     const held = describeLiveness({ kind: 'foreground', pid: restarted.pid }, ports.app.paths.log)
-    io.out(`${held.line} Nothing was restarted.\n`)
+    view.done('restart', 'left alone')
+    view.line(`${held.line} Nothing was restarted.`)
+    nothingToDo()
     return EXIT_OK
   }
-  io.out(`${restarted.message}\n`)
+  view.chatter(restarted.message)
+  view.done('restart', 'restarted')
+  view.start('look')
   const heartbeat = await waitForHeartbeat(ports, since)
   if (heartbeat.kind === 'none') {
     return stop(
+      'look',
       `restarted, but it has not finished a check or claimed a review yet; check \`prowlet status\` and ${ports.app.paths.log}`,
     )
   }
   const alive = describeLiveness(heartbeat, ports.app.paths.log)
-  if (!alive.ok) return stop(alive.line)
-  io.out(`${alive.line}\n`)
+  if (!alive.ok) return stop('look', alive.line)
+  view.chatter(alive.line)
+  view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
   return EXIT_OK
 }

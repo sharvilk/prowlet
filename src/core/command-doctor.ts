@@ -14,6 +14,10 @@
 // Exit codes: 0 nothing failed; 1 something failed; 2 a usage error.
 
 import { CHOICES, runDoctor } from './doctor-checks.js'
+import type { DoctorStage } from './doctor-checks.js'
+import { CHECK_TIMEOUT_MS } from './init-checks.js'
+import { progress, shortReason, takePlain } from './progress.js'
+import type { Progress, StepSpec } from './progress.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, usage } from './command-common.js'
 import { STATE_UNREADABLE } from './doctor-types.js'
@@ -52,20 +56,81 @@ async function openIfThere(context: CommandContext): Promise<Opened> {
   }
 }
 
+const STAGES: readonly (StepSpec & { id: DoctorStage })[] = [
+  { id: 'mac', name: 'This machine' },
+  {
+    id: 'signIns',
+    name: 'GitHub and Claude',
+    why: 'Asking GitHub and Claude Code who is signed in.',
+    maxMs: 2 * CHECK_TIMEOUT_MS,
+  },
+  { id: 'service', name: 'Background service' },
+  { id: 'settings', name: 'Settings and history' },
+  { id: 'versions', name: 'Versions' },
+  { id: 'menubar', name: 'Menu bar' },
+]
+
+const counted = (warnings: number): string => `${warnings} warning${warnings === 1 ? '' : 's'}`
+
+/** What a group of checks says on its step: its worst news. */
+function verdict(view: Progress, stage: DoctorStage, results: readonly CheckResult[]): void {
+  const failed = results.filter((r) => r.status === 'fail')
+  const warned = results.filter((r) => r.status === 'warn').length
+  if (failed.length > 0) {
+    const first = shortReason(failed[0]?.message ?? '')
+    view.failed(stage, failed.length === 1 ? first : `${failed.length} failed`)
+  } else view.done(stage, warned === 0 ? 'fine' : counted(warned))
+}
+
+const printed = (r: CheckResult): string[] => [
+  `${MARK[r.status]} ${r.message}`,
+  ...r.details.map((line) => `    ${line}`),
+  ...(r.fix === null ? [] : [`    -> ${r.fix}`]),
+]
+
 export async function doctorCommand(context: CommandContext): Promise<number> {
-  const { args, io, ports } = context
+  const { io, ports } = context
+  const { plain, args } = takePlain(context.args)
   const json = args.length === 1 && args[0] === '--json'
   if (args.length > 0 && !json) return usage(context, DOCTOR_SYNOPSIS)
-
-  const { store, failure } = await openIfThere(context)
-  let results: CheckResult[]
+  const view = progress({
+    io,
+    clock: ports.clock,
+    env: ports.setup.env,
+    terminal: ports.live,
+    plain: plain || json,
+  })
   try {
-    results = await runDoctor(ports, store, failure)
+    view.begin('Checking that PRowlet is well', STAGES)
+    const { store, failure } = await openIfThere(context)
+    let results: CheckResult[]
+    try {
+      results = await runDoctor(ports, store, failure, (stage, found) => {
+        if (found === undefined) view.start(stage)
+        else verdict(view, stage, found)
+      })
+    } finally {
+      store?.close()
+    }
+    return report(context, view, results, json)
   } finally {
-    store?.close()
+    view.dispose()
   }
-  const failed = results.filter((r) => r.status === 'fail').length
+}
+
+/** The results in full for a script; on a terminal, what needs the owner, after the list. */
+function report(
+  context: CommandContext,
+  view: Progress,
+  results: readonly CheckResult[],
+  json: boolean,
+): number {
+  const { io } = context
+  const failures = results.filter((r) => r.status === 'fail')
+  const failed = failures.length
   const warned = results.filter((r) => r.status === 'warn').length
+  const code = failed === 0 ? EXIT_OK : EXIT_FAILED
+  const counts = `${results.length - failed - warned} ok, ${counted(warned)}, ${failed} failed`
 
   if (json) {
     io.out(
@@ -81,20 +146,27 @@ export async function doctorCommand(context: CommandContext): Promise<number> {
         choices: CHOICES,
       })}\n`,
     )
-  } else {
+  } else if (view.live) {
     for (const r of results) {
-      io.out(`${MARK[r.status]} ${r.message}\n`)
-      for (const line of r.details) io.out(`    ${line}\n`)
-      if (r.fix !== null) io.out(`    -> ${r.fix}\n`)
+      if (r.status === 'warn') for (const line of printed(r)) view.line(line)
     }
+    view.line('Every check, and the choices that are yours: `prowlet doctor --plain`')
+    for (const r of failures) {
+      view.error(`${r.message}${r.fix === null ? '' : ` ${r.fix}`}`)
+    }
+    view.finish(code, {
+      title: warned === 0 ? 'All is well' : `All is well, with ${counted(warned)}`,
+      rest: `${counts}.`,
+      again: 'prowlet doctor',
+    })
+  } else {
+    for (const r of results) for (const line of printed(r)) io.out(`${line}\n`)
     io.out('\nYour choices (doctor reports them and decides none):\n')
     for (const c of CHOICES) {
       io.out(`  - ${c.message}\n`)
       for (const o of c.options) io.out(`      * ${o}\n`)
     }
-    io.out(
-      `\n${results.length - failed - warned} ok, ${warned} warning${warned === 1 ? '' : 's'}, ${failed} failed\n`,
-    )
+    io.out(`\n${counts}\n`)
   }
-  return failed === 0 ? EXIT_OK : EXIT_FAILED
+  return code
 }
