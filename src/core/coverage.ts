@@ -124,6 +124,13 @@ export type CoverageInput = {
 /** Where a path ends up relative to the checkout: outside, the checkout folder itself, or a file or folder in it (`rel`). */
 export type Placement = { at: 'outside' } | { at: 'root' } | { at: 'inside'; rel: string }
 
+/** A path without the slashes at its end; a loop, since a pattern for it takes the square of a long run's length. */
+function withoutEndSlashes(path: string): string {
+  let end = path.length
+  while (end > 0 && path[end - 1] === '/') end--
+  return path.slice(0, end)
+}
+
 /**
  * Resolves `file` (absolute, or relative to the checkout) against `root`, taking `.` and `..` apart
  * the way a file system would for a path with no links in it. The checkout has none: the sanitizer
@@ -142,10 +149,10 @@ export function placeInRoot(file: string, root: string | readonly string[]): Pla
     }
     return placed
   }
-  const base = root.replace(/\/+$/, '')
+  const base = withoutEndSlashes(root)
   let relative = file
   if (file.startsWith('/')) {
-    if (file.replace(/\/+$/, '') === base) return { at: 'root' }
+    if (withoutEndSlashes(file) === base) return { at: 'root' }
     if (!file.startsWith(`${base}/`)) return { at: 'outside' }
     relative = file.slice(base.length + 1)
   }

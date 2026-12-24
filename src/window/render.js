@@ -309,10 +309,18 @@ export function severityParts(counts) {
   )
 }
 
-/** The tag of a notification: its words, and for a draft how many findings it holds. */
-export function kindTag(kind, counts, why = null) {
+/** Whether a held item's headline is its reason (`[notify] headline = "reason_only"`), which is shown once, as the reason. */
+export const headlineIsReason = (headline, why) =>
+  typeof headline === 'string' && typeof why === 'string' && why.startsWith(headline)
+
+/**
+ * The tag of a notification: its words, and for a draft how many findings it holds. A held item carries its own
+ * words as `headline`; when those are its reason there is no tag, since the reason stands beside it.
+ */
+export function kindTag(kind, counts, why = null, headline = undefined) {
+  if (headlineIsReason(headline, why)) return null
   const shown = shownKind(kind, why)
-  const words = KIND_WORDS[shown] ?? 'Update'
+  const words = headline ?? KIND_WORDS[shown] ?? 'Update'
   const findings = kind === 'draft_ready' ? findingWords(counts) : null
   return h(
     'span',

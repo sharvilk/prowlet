@@ -884,6 +884,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       watchedRepos(config),
       firstReviewWaits(store, config.watch, now).until,
       config.schedule.quietHours,
+      config.notify.headline,
     )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
@@ -1212,6 +1213,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       events: events.rows,
       state: store.getState(),
       now,
+      headline: config.notify.headline,
       findings: findingsViewOf(
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),

@@ -7,7 +7,7 @@ import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { parseEnvelope } from '../../src/core/envelope.js'
 import type { Ran } from '../../src/core/ports.js'
-import { STREAM_OUTPUT_CAP, parseStream } from '../../src/core/streamRun.js'
+import { PATTERN_MAX, STREAM_OUTPUT_CAP, parseStream } from '../../src/core/streamRun.js'
 
 const ROOT = '/tmp/prowlet-ab12'
 const fixture = (name: string): string =>
@@ -599,21 +599,23 @@ describe('parseStream', () => {
   })
 
   it("keeps a Glob's pattern beside its path, and nothing of a Grep's search pattern", () => {
-    const long = `/x/${'a'.repeat(600)}`
+    const long = 'a'.repeat(PATTERN_MAX)
     const stdout = [
       use('a', 'Glob', { pattern: '/Users/x/prowlet-canary*', path: '/Users/x' }),
-      use('b', 'Glob', { pattern: long }),
+      use('b', 'Glob', { pattern: `${long}a` }),
       use('c', 'Grep', { pattern: 'SECRET-WORD', path: '/Users/x' }),
       use('d', 'Glob', {}),
+      use('e', 'Glob', { pattern: long }),
       result(),
     ].join('\n')
     const r = parseStream(ran(stdout))
     assert.ok(r.ok)
     if (!r.ok) return
-    const [a, b, c, d] = r.value.toolCalls
+    const [a, b, c, d, e] = r.value.toolCalls
     assert.equal(a?.pattern, '/Users/x/prowlet-canary*')
     assert.equal(a?.path, '/Users/x')
     assert.deepEqual([b?.pattern, b?.patternTooLong], [undefined, true])
+    assert.equal(e?.pattern, long)
     assert.ok(c !== undefined && !('pattern' in c) && c.path === '/Users/x')
     assert.ok(d !== undefined && !('pattern' in d) && !('patternTooLong' in d))
     assert.ok(!JSON.stringify(r.value.toolCalls).includes('SECRET-WORD'))

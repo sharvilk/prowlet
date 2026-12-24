@@ -95,6 +95,7 @@ function request(over: Partial<ChangesInput> = {}, w: Fake = fakeWriter()) {
     job: { repo: REPO, number: NUMBER, head: HEAD },
     findings: FINDINGS,
     lensesRan: ['correctness'],
+    footerStyle: 'names' as const,
     notOpened: [],
     deleted: [],
     binary: [],

@@ -33,7 +33,7 @@ type Render = {
   limitEnd(iso: unknown, options?: { zone?: string }): string
   findingWords(counts: unknown): string | null
   homeView(inbox: unknown, now: number, ui?: unknown): Node[]
-  kindTag(kind: string, counts: unknown, why?: string | null): Node
+  kindTag(kind: string, counts: unknown, why?: string | null, headline?: string): Node
   shownKind(kind: string, why?: string | null): string
   reviewWords(review: unknown): string | null
   OLDER_NOT_SHOWN: string
@@ -600,6 +600,18 @@ describe('links', () => {
       hrefs.some((x) => x?.startsWith('#/pull/') || x?.startsWith('https://github.com')),
       false,
     )
+  })
+})
+
+describe('a held item’s tag', () => {
+  it('says the item’s own headline, and nothing when that is the reason shown beside it', () => {
+    const why = 'The author is new here.'
+    const tag = render.kindTag('needs_you', null, why, 'Draft ready, your own review needed')
+    assert.equal(
+      build([tag as unknown as Node]).texts.join(''),
+      'Draft ready, your own review needed',
+    )
+    assert.equal(render.kindTag('needs_you', null, why, 'The author is new here'), null)
   })
 })
 

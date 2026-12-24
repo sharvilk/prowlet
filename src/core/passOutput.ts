@@ -40,6 +40,24 @@ export function ambiguousDetail(who: string): string {
   return `the ${who} answer holds more than one JSON answer`
 }
 
+/** What an answer that could not be read looked like. Fixed words only: nothing of the answer is repeated. */
+function shapeOf(text: string, read: { ambiguous?: true }): string {
+  if (read.ambiguous === true) return 'several different JSON objects'
+  const trimmed = text.trim()
+  if (trimmed.search(OBJECT_START) === -1) return 'no JSON object'
+  const spans = objectSpans(trimmed)
+  if (spans.complete && spans.found.length === 0 && spans.tail.length === 0 && !tooDeep(trimmed)) {
+    return 'a JSON object that does not parse'
+  }
+  return 'JSON, but no one object that is plainly the answer'
+}
+
+/** The failure sentence for an answer that could not be read: how long it was and its shape, never its text. */
+export function unreadableDetail(who: string, text: string, read: { ambiguous?: true }): string {
+  const length = `${text.length} ${text.length === 1 ? 'character' : 'characters'}`
+  return `the ${who} answer could not be read (${length}: ${shapeOf(text, read)})`
+}
+
 /** Whether the JSON text nests deeper than `MAX_JSON_DEPTH`. A string-aware loop: brackets inside strings do not count. */
 function tooDeep(text: string): boolean {
   let depth = 0
@@ -267,10 +285,7 @@ export function parseFindings(
 ): Result<ValidatedFindings> {
   const json = readJson(text, hasList('findings'))
   if (!json.ok) {
-    return fail(
-      'bad-findings',
-      json.ambiguous ? ambiguousDetail('reviewer') : 'the reviewer answer is not JSON',
-    )
+    return fail('bad-findings', unreadableDetail("reviewer's", text, json))
   }
   const checked = validateFindings(json.value, diff, source, inCommit)
   if (!checked.ok) {
@@ -296,10 +311,7 @@ export type ParsedVerdicts = { verdicts: FindingVerdict[]; signals: TextSignals 
 export function parseVerdicts(text: string, findings: readonly Finding[]): Result<ParsedVerdicts> {
   const json = readJson(text, hasList('verdicts'))
   if (!json.ok) {
-    return fail(
-      'bad-verdicts',
-      json.ambiguous ? ambiguousDetail('disprove') : 'the disprove answer is not JSON',
-    )
+    return fail('bad-verdicts', unreadableDetail("disprove pass's", text, json))
   }
   if (!isRecord(json.value) || !Array.isArray(json.value.verdicts)) {
     return fail('bad-verdicts', 'the disprove answer has no "verdicts" list')
@@ -397,10 +409,7 @@ export type ParsedTiebreak = { byId: Map<string, TiebreakAnswer>; signals: TextS
 export function parseTiebreak(text: string, unitIds: readonly string[]): Result<ParsedTiebreak> {
   const json = readJson(text, hasList('units'))
   if (!json.ok) {
-    return fail(
-      'bad-verdicts',
-      json.ambiguous ? ambiguousDetail('tie-break') : 'the tie-break answer is not JSON',
-    )
+    return fail('bad-verdicts', unreadableDetail("tie-break's", text, json))
   }
   if (!isRecord(json.value) || !Array.isArray(json.value.units)) {
     return fail('bad-verdicts', 'the tie-break answer has no "units" list')
@@ -472,10 +481,7 @@ export function parseFollowup(
 ): Result<ParsedFollowup> {
   const json = readJson(text, hasList('answers'))
   if (!json.ok) {
-    return fail(
-      'bad-verdicts',
-      json.ambiguous ? ambiguousDetail('follow-up') : 'the follow-up answer is not JSON',
-    )
+    return fail('bad-verdicts', unreadableDetail("follow-up check's", text, json))
   }
   if (!isRecord(json.value) || !Array.isArray(json.value.answers)) {
     return fail('bad-verdicts', 'the follow-up answer has no "answers" list')

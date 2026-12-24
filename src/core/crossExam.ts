@@ -13,7 +13,7 @@ import type { Result } from './engineTypes.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, scrubText } from './findings.js'
 import type { Severity, TextSignals } from './findings.js'
 import { isRecord } from './jsonShape.js'
-import { REASON_LIMIT, ambiguousDetail, readJson } from './passOutput.js'
+import { REASON_LIMIT, readJson, unreadableDetail } from './passOutput.js'
 
 export type Assessment = {
   stance: 'agree' | 'dispute'
@@ -27,12 +27,7 @@ export type ParsedCross = { byId: Map<string, Assessment>; signals: TextSignals 
 export function parseCrossExam(text: string, ids: readonly string[]): Result<ParsedCross> {
   const json = readJson(text, (value) => isRecord(value) && Array.isArray(value.assessments))
   if (!json.ok) {
-    return fail(
-      'bad-cross',
-      json.ambiguous
-        ? ambiguousDetail('cross-examination')
-        : 'the cross-examination answer is not JSON',
-    )
+    return fail('bad-cross', unreadableDetail("cross-examiner's", text, json))
   }
   if (!isRecord(json.value) || !Array.isArray(json.value.assessments)) {
     return fail('bad-cross', 'the cross-examination answer has no "assessments" list')

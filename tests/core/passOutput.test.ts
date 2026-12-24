@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { parseTiebreak, parseVerdicts, readJson } from '../../src/core/passOutput.js'
+import {
+  parseFollowup,
+  parseTiebreak,
+  parseVerdicts,
+  readJson,
+  unreadableDetail,
+} from '../../src/core/passOutput.js'
 
 const value = (text: string): unknown => {
   const r = readJson(text)
@@ -146,7 +152,7 @@ describe('readJson', () => {
       const text = 'Empty form is {"verdicts": []}. ' + code + JSON.stringify(real)
       const r = parseVerdicts(text, [])
       assert.ok(!r.ok)
-      if (!r.ok) assert.equal(r.failure.detail, 'the disprove answer is not JSON')
+      if (!r.ok) assert.match(r.failure.detail, /^the disprove pass's answer could not be read \(/)
     })
 
     it('stays ambiguous when the tail answer differs from the example in the head', () => {
@@ -208,7 +214,7 @@ describe('readJson', () => {
       const text = `Empty would be {"verdicts": []}.\n{"verdicts": [{"id": "f1", "verdict": "confirmed", "reason": "it "spins""}]}`
       const r = parseVerdicts(text, [])
       assert.ok(!r.ok)
-      if (!r.ok) assert.equal(r.failure.detail, 'the disprove answer is not JSON')
+      if (!r.ok) assert.match(r.failure.detail, /^the disprove pass's answer could not be read \(/)
     })
 
     it('fails closed when the real answer sits inside a value that fails the shape check', () => {
@@ -324,7 +330,7 @@ describe('parseTiebreak', () => {
       /two answers/,
     )
     assert.match(bad('{"units":[{"severity":"nit"}]}'), /no id/)
-    assert.match(bad('no idea'), /not JSON/)
+    assert.match(bad('no idea'), /could not be read \(7 characters: no JSON object\)/)
     assert.match(bad('{"verdicts":[]}'), /no "units" list/)
   })
 
@@ -372,5 +378,45 @@ describe('parseVerdicts: what a confirmation rests on', () => {
   it('leaves a refuted or unsure answer as it was', () => {
     assert.equal(first('{"id":"f1","verdict":"refuted","reason":"r"}')?.verdict, 'refuted')
     assert.equal(first('{"id":"f1","verdict":"unsure","reason":"r"}')?.outside, undefined)
+  })
+})
+
+describe('what the failure says of an answer that cannot be read', () => {
+  const shapes: [string, string][] = [
+    ['ZEBRA says hello', 'no JSON object'],
+    ['ZEBRA {"a": ', 'a JSON object that does not parse'],
+    ['ZEBRA {"findings":[]} {"findings":[1]}', 'several different JSON objects'],
+    ['ZEBRA {"findings":[]} {"cut', 'JSON, but no one object that is plainly the answer'],
+    ['ZEBRA {"other":1}', 'JSON, but no one object that is plainly the answer'],
+    // more braces than the reader tries: whether one of them parses is not known
+    [
+      `ZEBRA ${'{ y } '.repeat(150)}{"findings":[]} ${'{ y } '.repeat(150)}`,
+      'JSON, but no one object that is plainly the answer',
+    ],
+  ]
+  for (const [text, shape] of shapes) {
+    it(`says ${shape}, the length, and nothing of the answer`, () => {
+      const read = readJson(
+        text,
+        (value) => typeof value === 'object' && value !== null && 'findings' in value,
+      )
+      assert.ok(!read.ok)
+      assert.equal(
+        unreadableDetail("reviewer's", text, read),
+        `the reviewer's answer could not be read (${text.length} characters: ${shape})`,
+      )
+    })
+  }
+
+  it('says one character, and names the tie-break and the follow-up check', () => {
+    const tie = parseTiebreak('x', [])
+    const follow = parseFollowup('x', [])
+    assert.deepEqual(
+      [!tie.ok && tie.failure.detail, !follow.ok && follow.failure.detail],
+      [
+        "the tie-break's answer could not be read (1 character: no JSON object)",
+        "the follow-up check's answer could not be read (1 character: no JSON object)",
+      ],
+    )
   })
 })

@@ -16,7 +16,14 @@
 import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
-import { cleanLine, describeCounts, headline, isRequestSummary, quoteTitle } from './notifyEvent.js'
+import {
+  cleanLine,
+  describeCounts,
+  inlineHeadline,
+  isRequestSummary,
+  LIMITS,
+  quoteTitle,
+} from './notifyEvent.js'
 import { stillHeadWords } from './stateWords.js'
 import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
@@ -254,10 +261,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     const main: Line = [
       span(selected ? `${lead}${MARKER} ` : `${lead}  `, tone('bright')),
       span(`${name}  `, tone('text')),
-      span(
-        `${headline(item.kind, item.why).toLowerCase()}  `,
-        tone(row.section === 'needs' ? 'bright' : 'normal'),
-      ),
+      span(`${rowHeadline(item)}  `, tone(row.section === 'needs' ? 'bright' : 'normal')),
       span(`${formatAge(item.ageMs)} ago`, tone('normal')),
       span(counts === '' ? '' : `  ${counts}`, tone('normal')),
       span(item.review === null ? '' : `  ${reviewNowWords(item.review)}`, tone('bright')),
@@ -692,6 +696,12 @@ function findingLines(
   return lines
 }
 
+/** The headline in a row or a heading: a reason is cut so the age and the counts stay in view; it is told whole under `why`. */
+function rowHeadline(item: Parameters<typeof inlineHeadline>[0]): string {
+  const { words, isReason } = inlineHeadline(item)
+  return isReason ? cleanLine(words, LIMITS.title) : words
+}
+
 function detailLines(state: UiState, width: number): Line[] {
   const row = selectedRow(state)
   if (row === undefined) return [[span(`${MARGIN}nothing is selected`, 'normal')]]
@@ -705,10 +715,7 @@ function detailLines(state: UiState, width: number): Line[] {
   const lines: Line[] = [
     [
       span(`${MARGIN}${safe(who(item) === '' ? 'PRowlet' : who(item))}`, 'bright'),
-      span(
-        `  ${headline(item.kind, item.why).toLowerCase()}  ${formatAge(item.ageMs)} ago`,
-        'normal',
-      ),
+      span(`  ${rowHeadline(item)}  ${formatAge(item.ageMs)} ago`, 'normal'),
     ],
     ...(title === '' ? [] : paragraph(quoteTitle(title), 'text', width)),
     ...(item.url === null ? [] : paragraph(item.url, 'normal', width)),

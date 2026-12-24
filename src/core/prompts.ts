@@ -673,3 +673,10 @@ export function tiebreakPrompt(input: TraceInput, units: readonly TiebreakUnit[]
     `For every unit give "severity" (one of ${SEVERITIES.map((s) => `"${s}"`).join(', ')}) and "reason": ${TIEBREAK_REASON_WORDS} that name the file and line you opened. A unit whose file you did not open with Read, or with no reason, is left undecided. Do not add units or findings of your own: anything you add makes the answer unusable. Answer with one JSON object and nothing else: {"units":[{"id":"G1","severity":"minor","reason":"what the code at src/a.ts:12 does, and why that is this severity"}]}, with one entry for every unit.`,
   ].join('\n\n')
 }
+
+/**
+ * The prompt of a pass whose answer could not be read, asked once more: the same prompt and one sentence after it.
+ * Nothing of that answer goes into it, since it is untrusted text.
+ */
+export const askAgainPrompt = (prompt: string): string =>
+  `${prompt}\n\nThis is a second run: the answer of the first could not be read, and nothing of it is kept. Do all of the work above again, the reading included, then answer with the one JSON object described above and nothing else.`

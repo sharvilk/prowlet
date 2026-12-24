@@ -124,6 +124,8 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       rows,
       [],
       firstReviewWaits(store, config.watch, now).until,
+      null,
+      config.notify.headline,
     )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
@@ -158,6 +160,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         events: pullEvents.rows,
         state,
         now,
+        headline: config.notify.headline,
         findings: findingsViewOf(
           store.getLatestReviewRecord(item.repo, item.number),
           holdSettingsOf(config, item.repo),

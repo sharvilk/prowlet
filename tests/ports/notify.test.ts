@@ -434,3 +434,26 @@ describe('createNotifier', () => {
     ])
   })
 })
+
+describe('[notify] headline reaches both channels', () => {
+  it('writes the chosen words on the desktop and on the webhook', async () => {
+    for (const [headline, words] of [
+      ['needs_you', 'Needs you'],
+      ['reason_first', 'Draft ready, your own review needed'],
+    ] as const) {
+      const fake = recordingProcesses(() => Promise.resolve(ran()))
+      await withServer(
+        (_hit, res) => res.writeHead(204).end(),
+        async (url, hits) => {
+          await createNotifier(
+            { macos: true, webhook: url, headline },
+            { processes: fake, platform: 'darwin' },
+          ).send({ ...event, draft: true })
+          assert.ok((fake.calls[0] as Call).args.includes(`PRowlet: ${words}`))
+          const sent = JSON.parse(hits[0]?.body ?? '') as { text: string }
+          assert.ok(sent.text.startsWith(`PRowlet: ${words}: `), sent.text)
+        },
+      )
+    }
+  })
+})

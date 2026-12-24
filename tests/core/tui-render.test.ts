@@ -876,3 +876,26 @@ describe('what stopped a review, on the inbox row', () => {
     assert.equal(none?.trim(), HIDDEN_WHY)
   })
 })
+
+describe('a held item’s headline', () => {
+  const why = 'Not approved because: a check is failing and the branch is behind its base branch.'
+  const screen = (headline: string): string =>
+    render(
+      initialState(snapshot({ needsYou: [item({ id: 1, why, headline })] })),
+      plainView(160, 30),
+    ).join('\n')
+
+  it('is shown in the row in lower case', () => {
+    assert.match(
+      screen('Draft ready, your own review needed'),
+      /draft ready, your own review needed {2}2 h ago/,
+    )
+  })
+
+  it('that is the reason keeps its capitals and is cut, so the age stays in view', () => {
+    assert.match(
+      screen(why.replace(/\.$/, '')),
+      /Not approved because: a check is failing[^\n]*\u2026 {2}2 h ago/,
+    )
+  })
+})

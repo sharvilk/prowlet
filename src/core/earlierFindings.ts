@@ -459,17 +459,37 @@ export function fateOf(diff: ParsedDiff, path: string): PathFate {
   return findDiffFile(diff, path)?.status === 'deleted' ? { kind: 'deleted' } : { kind: 'there' }
 }
 
-const LOCATION_SUFFIX = /:\d+(?:[-:]\d+)*$/
-const TRAILING_PUNCTUATION = /[.,;:!?]+$/
-
 const OPENING_BRACKETS = /^[([{<]+/
-const CLOSING_MARKS = /[)\]}>.,;:!?]+$/
+const TRAILING_PUNCTUATION = '.,;:!?'
+const CLOSING_MARKS = `)]}>${TRAILING_PUNCTUATION}`
+
+// The two below read a word once, from its end: a pattern anchored at the end is tried again from every character, and
+// the words are a model's, of any length.
+
+/** `word` without the characters of `marks` at its end. */
+function withoutEnd(word: string, marks: string): string {
+  let end = word.length
+  while (end > 0 && marks.includes(word.charAt(end - 1))) end--
+  return word.slice(0, end)
+}
+
+/** `word` without a line or a range at its end: `:42`, `:42-44`, `:42:7`. */
+function withoutLines(word: string): string {
+  let at = word.length
+  let end = word.length
+  for (;;) {
+    let digits = at
+    while (digits > 0 && /\d/.test(word.charAt(digits - 1))) digits--
+    const before = word.charAt(digits - 1)
+    if (digits === at || digits === 0 || (before !== ':' && before !== '-'))
+      return word.slice(0, end)
+    at = digits - 1
+    if (before === ':') end = at
+  }
+}
 
 const withoutLocation = (word: string): string =>
-  word
-    .replace(TRAILING_PUNCTUATION, '')
-    .replace(LOCATION_SUFFIX, '')
-    .replace(/[.:]+$/, '')
+  withoutEnd(withoutLines(withoutEnd(word, TRAILING_PUNCTUATION)), '.:')
 
 /**
  * The words of a citation that may be paths. It is split twice: at brackets too, and keeping the brackets inside a
@@ -479,7 +499,7 @@ function pathWords(cited: string): string[] {
   const plain = cited.split(/[\s"'`()[\]{},;]+/).map(withoutLocation)
   const bracketed = cited
     .split(/[\s"'`,;]+/)
-    .map((word) => withoutLocation(word.replace(OPENING_BRACKETS, '').replace(CLOSING_MARKS, '')))
+    .map((word) => withoutLocation(withoutEnd(word.replace(OPENING_BRACKETS, ''), CLOSING_MARKS)))
   return [...plain, ...bracketed].filter((word) => word !== '')
 }
 
