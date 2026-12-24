@@ -62,7 +62,7 @@ describe('the lookup tool server over real pipes', () => {
             result: 'fail',
             summary: '2 failed',
             annotations: ['src/a.ts:2 failure: nope'],
-            log: 'AssertionError',
+            log: `AssertionError ${'z'.repeat(30_000)}`,
             unread: false,
           },
         ],
@@ -196,6 +196,8 @@ describe('the lookup tool server over real pipes', () => {
     for (const part of ['2 failed', 'src/a.ts:2 failure: nope', 'AssertionError']) {
       assert.ok(one.text.includes(part), part)
     }
+    assert.ok(one.text.length < 21_000)
+    assert.match(one.text, /the rest is cut/)
     const all = await call('pr_comments')
     assert.ok(all.text.length < 21_000)
     assert.match(all.text, /Only part of the comments/)
@@ -298,6 +300,9 @@ describe('a repository that tries to run something', () => {
       ['alias.blame', `!${script}`],
     ] as const
     for (const [key, value] of set) await git(work, 'config', key, value)
+    // The traps are live: git run in the repository itself springs them.
+    await git(work, 'log', '-p', '-1', '--textconv', '--ext-diff', 'HEAD~1', '--', 'src/a.ts')
+    await access(mark)
     const { runDir } = await prepare(made.root, made.repo, factsFor(head))
     await rm(mark, { force: true })
     // What git would take from its caller's environment or home does not reach the server's git either.
