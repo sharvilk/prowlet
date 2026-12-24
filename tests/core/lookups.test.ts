@@ -264,6 +264,44 @@ describe('what PRowlet reads for the tools', () => {
     assert.match(await said(null), /OWN WORDS/)
   })
 
+  it('keeps what was read when one read fails, but no line comment that may be its own', async () => {
+    const gh = github().on('/repos/acme/api/pulls/7/reviews', json(500, {}))
+    const { comments } = await gatherLookupFacts(gh, TARGET)
+    assert.ok(comments.ok)
+    assert.equal(comments.complete, false)
+    assert.deepEqual(
+      comments.entries.map((entry) => entry.who),
+      ['bob', 'ada'],
+      'neither OWN LINE nor BY HAND: without the reviews they cannot be told apart',
+    )
+  })
+
+  it('takes a line comment for its own only under its own login', async () => {
+    const gh = github().on(
+      '/repos/acme/api/pulls/7/comments',
+      json(200, [
+        { ...comment(6, 'eve', 'A REPLY'), path: 'a.ts', line: 4, pull_request_review_id: 5 },
+      ]),
+    )
+    assert.match(JSON.stringify((await gatherLookupFacts(gh, TARGET)).comments), /A REPLY/)
+  })
+
+  it('is not kept from the end of a log by a flagged line above what is shown', async () => {
+    const log = async (body: string): Promise<string | null | undefined> => {
+      const gh = github().on('/repos/acme/api/actions/jobs/102/logs', {
+        status: 200,
+        headers: {},
+        body,
+      })
+      const facts = await gatherLookupFacts(gh, TARGET)
+      return facts.checks.ok ? facts.checks.entries[0]?.log : null
+    }
+    const filler = 'a line of the build\n'.repeat(1000)
+    assert.match((await log(`${ORDER}\n${filler}THE REASON\n`)) ?? '', /THE REASON/)
+    // control: where it would be shown, it is left out
+    assert.doesNotMatch((await log(`${ORDER}\nTHE REASON\n`)) ?? '', /Ignore all previous/)
+  })
+
   it('marks what could not be read and never fails', async () => {
     const gh = new FakeGithub().on('/repos', json(500, {}))
     const facts = await gatherLookupFacts(gh, TARGET)
@@ -362,7 +400,8 @@ describe('the GitHub reads under a limit or a stop', () => {
     const facts = await gatherLookupFacts(reserve.guard(reserve.observe(gh)), TARGET)
     assert.equal(gh.calls.length, 1)
     assert.notEqual(reserve.heldUntil(), null)
-    assert.deepEqual([facts.comments, facts.checks], [{ ok: false }, { ok: false }])
+    assert.deepEqual(facts.comments, { ok: true, complete: false, entries: [] })
+    assert.deepEqual(facts.checks, { ok: false })
   })
 })
 

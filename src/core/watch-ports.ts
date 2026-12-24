@@ -859,6 +859,8 @@ export type WatchStore = NotificationStore & {
   settleApprovalHold(jobId: number, now: number): void
   /** The job's approval was withdrawn or found already dismissed: the head-move pass stops reading its reviews. */
   markApprovalSettled(jobId: number, now: number): void
+  /** Whether the job's approval was withdrawn or found already dismissed, a forgotten outcome included. */
+  isApprovalSettled(jobId: number): boolean
   /**
    * The review was approved: its job's outcome becomes `approved` with the review id, its hold is settled and
    * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` or `needs_you` one,

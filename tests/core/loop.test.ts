@@ -283,3 +283,90 @@ describe('the loop', () => {
     )
   })
 })
+
+describe('the gaps of a big review', () => {
+  /** One loop turn whose review opens one gap; the gap answers from the script. */
+  async function gapRun(script: {
+    watch?: (call: number) => { pollSeconds: number; failure?: WatchFailure }
+    review?: (call: number) => { ran: boolean; claimFailure?: FailureKind; moved?: boolean }
+    due?: boolean
+    stopInGap?: boolean
+  }) {
+    let claims = 0
+    let polls = 0
+    const ended: number[] = []
+    const r = rig({ next: (n) => (n < 1 ? { action: 'run' } : { action: 'idle' }), turns: 1 })
+    r.deps.aside = () => ({
+      watch: () => {
+        r.log.push('gap watch')
+        return Promise.resolve((script.watch ?? (() => ({ pollSeconds: 60 })))(polls++))
+      },
+      next: () => Promise.resolve({ action: 'run' }),
+      review: () => {
+        r.log.push('gap review')
+        if (script.stopInGap === true) r.stop.abort()
+        return Promise.resolve((script.review ?? (() => ({ ran: true })))(claims++))
+      },
+      end: (_jobId, ran) => void ended.push(ran),
+    })
+    r.deps.review = async (standAside) => {
+      if (script.due !== false) r.clock.set(r.clock.now() + 600 * SEC)
+      await standAside?.(1)
+      return { ran: true }
+    }
+    await runLoop(r.deps)
+    return { ...r, ended, gapLog: r.log.filter((line) => line.startsWith('gap')) }
+  }
+
+  it('polls only when a poll is due, and runs no more than three', async () => {
+    const due = await gapRun({})
+    assert.deepEqual(due.gapLog, ['gap watch', 'gap review', 'gap review', 'gap review'])
+    assert.deepEqual(due.ended, [3])
+    const early = await gapRun({ due: false })
+    assert.deepEqual(early.gapLog, ['gap review', 'gap review', 'gap review'])
+  })
+
+  it('counts one that moved, and ends when nothing was claimed', async () => {
+    const run = await gapRun({
+      due: false,
+      review: (n) => (n === 0 ? { ran: false, moved: true } : { ran: false }),
+    })
+    assert.deepEqual(run.gapLog, ['gap review', 'gap review'])
+    assert.deepEqual(run.ended, [1])
+  })
+
+  it('starts nothing after a pass that failed', async () => {
+    const run = await gapRun({
+      watch: () => ({ pollSeconds: 60, failure: { kind: 'network', message: 'no' } }),
+    })
+    assert.deepEqual(run.gapLog, ['gap watch'])
+  })
+
+  it('ends at a claim that failed, and holds the loop’s next claim back as after its own', async () => {
+    const r = rig({ next: () => ({ action: 'run' }), turns: 1 })
+    let claims = 0
+    r.deps.aside = () => ({
+      watch: () => Promise.resolve({ pollSeconds: 60 }),
+      next: () => Promise.resolve({ action: 'run' }),
+      review: () => {
+        claims++
+        return Promise.resolve({ ran: false, claimFailure: 'network' })
+      },
+      end: () => undefined,
+    })
+    let reviews = 0
+    r.deps.review = async (standAside) => {
+      reviews++
+      await standAside?.(1)
+      return { ran: true }
+    }
+    await runLoop(r.deps)
+    assert.equal(claims, 1)
+    assert.equal(reviews, 1, 'the loop slept instead of claiming at once')
+  })
+
+  it('claims nothing more once a stop was asked for', async () => {
+    const run = await gapRun({ due: false, stopInGap: true })
+    assert.deepEqual(run.gapLog, ['gap review'])
+  })
+})

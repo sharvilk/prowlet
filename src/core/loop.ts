@@ -29,6 +29,17 @@
 // never kept more than its own delay ahead of the clock, so a clock set back by a day costs at most
 // one poll interval, not a day of silence. `beside` is called at the top of every turn and returns at once. A stop request ends a sleep at once and is passed to the review in flight, which ends its
 // `claude` process group and puts the job back; the loop then returns.
+//
+// A big review lets ordinary ones pass. `review` is handed a hook, which the big review calls between
+// its parts, before the pass across them and between its deep readings. One call is one gap, and `next` answers
+// that nothing may run when config.toml no longer reads as the settings in force:
+//
+//   gap ─► stopped? ─► watch (only when a poll is due) ─► scheduler ─► run? ─► claim an ordinary one
+//    ▲                                                                              │
+//    └────────────── until nothing is left to claim, or `ASIDE_MOST` were claimed ◄─┘
+//
+// The same poll times and claim back-off as the loop's, one review at a time. An error thrown in a gap
+// does not reach the big review: it ends the gaps and is thrown once the big review is over.
 
 import { nextDelayMs, DEFAULT_POLL_SECONDS } from './pacing.js'
 import type { Clock, Rng } from './ports.js'
@@ -37,8 +48,34 @@ import type { FailureKind, WatchFailure } from './watch-types.js'
 
 /** The shortest sleep: a deadline that is already due or a few milliseconds away still waits this long. */
 export const MIN_SLEEP_MS = 1000
+/** The most ordinary reviews one gap of a big review runs; a pass of the big one follows each gap, so it moves on. */
+export const ASIDE_MOST = 3
 /** How long the loop waits after a claim that found nothing to review before it asks again. */
 export const NOTHING_CLAIMED_MS = 5000
+
+/** Called by a big review between two of its passes, with its own job's id; it resolves when the gap is over and never rejects. */
+export type StandAside = (jobId: number) => Promise<void>
+
+type Turn = {
+  ran: boolean
+  claimFailure?: FailureKind
+  claimReserved?: true
+  moved?: boolean
+}
+
+type Pass = { pollSeconds: number; failure?: WatchFailure }
+
+/** What one big review's gaps run. A fresh one is made for every review, so it can keep what it has passed over. */
+export type Aside = {
+  /** A watcher pass that leaves the pull requests under review alone. */
+  watch(): Promise<Pass>
+  /** The scheduler's decision, not counting the big review (`jobId`) as the one that is running. */
+  next(jobId: number): Promise<NextAction>
+  /** Claims one ordinary job and reviews it; `first` on the first claim of a gap. */
+  review(first: boolean): Promise<Turn>
+  /** The gap is over; `ran` reviews were claimed in it. */
+  end(jobId: number, ran: number): void
+}
 
 export type LoopDeps = {
   clock: Clock
@@ -49,15 +86,12 @@ export type LoopDeps = {
   /** Called at the top of every turn, before anything else; it must return at once (it starts work in the background, such as the notification sender). */
   beside?(): void
   /** One watcher pass, already logged by the caller: the poll interval to follow, and why it failed if it did. */
-  watch(): Promise<{ pollSeconds: number; failure?: WatchFailure }>
+  watch(): Promise<Pass>
   next(): Promise<NextAction>
-  /** Claims one job and reviews it. */
-  review(): Promise<{
-    ran: boolean
-    claimFailure?: FailureKind
-    claimReserved?: true
-    moved?: boolean
-  }>
+  /** Claims one job and reviews it. `standAside` is given only when `aside` is. */
+  review(standAside?: StandAside): Promise<Turn>
+  /** Absent: a big review runs to its end before anything else does. */
+  aside?(): Aside
 }
 
 export async function runLoop(deps: LoopDeps): Promise<void> {
@@ -78,25 +112,97 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     )
   }
 
+  /** A watcher pass and the next one's time, whoever asked for it; false when it failed. */
+  const poll = async (watch: () => Promise<Pass>): Promise<boolean> => {
+    const pass = await watch()
+    if (stop.aborted) return false
+    pollFailures = pass.failure === undefined ? 0 : pollFailures + 1
+    pollDelayMs = delayOf(
+      nextDelayMs({
+        pollSeconds: pass.pollSeconds,
+        ...(pass.failure === undefined ? {} : { failure: pass.failure }),
+        consecutiveFailures: pollFailures,
+        rng,
+      }),
+    )
+    nextPollAt = clock.now() + pollDelayMs
+    return pass.failure === undefined
+  }
+  /** Holds claims back after one that failed; a claim the request reserve refused has its own wait. */
+  const claimFailed = (turn: Turn): void => {
+    if (turn.claimFailure === undefined) return
+    if (turn.claimReserved === true) {
+      // The request reserve ends at a known time and the scheduler holds claims until then: no back-off of its own.
+      claimFailures = 0
+      return
+    }
+    claimFailures++
+    claimDelayMs = delayOf(
+      nextDelayMs({
+        pollSeconds: DEFAULT_POLL_SECONDS,
+        failure: { kind: turn.claimFailure, message: '' },
+        consecutiveFailures: claimFailures,
+        rng,
+      }),
+    )
+    claimHeldUntil = clock.now() + claimDelayMs
+  }
+  const gap = async (aside: Aside, jobId: number): Promise<void> => {
+    let ran = 0
+    try {
+      while (ran < ASIDE_MOST && !stop.aborted) {
+        deps.beside?.()
+        if (clock.now() >= nextPollAt && !(await poll(() => aside.watch()))) break
+        const action = await aside.next(jobId)
+        if (stop.aborted || action.action !== 'run' || clock.now() < claimHeldUntil) break
+        const turn = await aside.review(ran === 0)
+        claimFailed(turn)
+        // nothing was there to claim
+        if (turn.claimFailure !== undefined || (!turn.ran && turn.moved !== true)) break
+        claimFailures = 0
+        ran++
+      }
+    } finally {
+      // what the last review of the gap left to send goes out now, not when the big one ends
+      deps.beside?.()
+      aside.end(jobId, ran)
+    }
+  }
+  /** One claim and review, with the hook for a big one. */
+  const reviewTurn = async (): Promise<Turn> => {
+    const aside = deps.aside?.()
+    if (aside === undefined) return deps.review()
+    let broke: { error: unknown } | undefined
+    const standAside: StandAside = async (jobId) => {
+      if (broke !== undefined) return
+      try {
+        await gap(aside, jobId)
+      } catch (error) {
+        broke = { error }
+      }
+    }
+    let turn: Turn
+    try {
+      turn = await deps.review(standAside)
+    } catch (error) {
+      if (broke === undefined) throw error
+      throw new AggregateError([broke.error, error], 'a gap and then the big review failed', {
+        cause: error,
+      })
+    }
+    if (broke !== undefined) throw broke.error
+    return turn
+  }
+
   while (!stop.aborted) {
     deps.beside?.()
     const at = clock.now()
     if (nextPollAt > at + pollDelayMs) nextPollAt = at + pollDelayMs
     if (claimHeldUntil > at + claimDelayMs) claimHeldUntil = at + claimDelayMs
     if (clock.now() >= nextPollAt) {
-      const pass = await deps.watch()
+      const ok = await poll(() => deps.watch())
       if (stop.aborted) return
-      pollFailures = pass.failure === undefined ? 0 : pollFailures + 1
-      pollDelayMs = delayOf(
-        nextDelayMs({
-          pollSeconds: pass.pollSeconds,
-          ...(pass.failure === undefined ? {} : { failure: pass.failure }),
-          consecutiveFailures: pollFailures,
-          rng,
-        }),
-      )
-      nextPollAt = clock.now() + pollDelayMs
-      if (pass.failure !== undefined) {
+      if (!ok) {
         await sleepUntil(nextPollAt)
         continue
       }
@@ -115,25 +221,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       continue
     }
 
-    const turn = await deps.review()
+    const turn = await reviewTurn()
     if (stop.aborted) return
     if (turn.claimFailure !== undefined) {
-      if (turn.claimReserved === true) {
-        // The request reserve ends at a known time and the scheduler holds claims until then: no back-off of its own.
-        claimFailures = 0
-        continue
-      }
-      claimFailures++
-      claimDelayMs = delayOf(
-        nextDelayMs({
-          pollSeconds: DEFAULT_POLL_SECONDS,
-          failure: { kind: turn.claimFailure, message: '' },
-          consecutiveFailures: claimFailures,
-          rng,
-        }),
-      )
-      claimHeldUntil = clock.now() + claimDelayMs
-      await sleepUntil(Math.min(claimHeldUntil, nextPollAt))
+      claimFailed(turn)
+      if (turn.claimReserved !== true) await sleepUntil(Math.min(claimHeldUntil, nextPollAt))
       continue
     }
     claimFailures = 0

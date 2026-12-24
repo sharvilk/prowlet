@@ -608,6 +608,8 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
     return decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY
   }
   if (decision.kind !== 'comment') return false
+  // A rule PRowlet cannot judge on the base branch: no approval can come of this review, so no second reading is paid for.
+  if (p.state?.mergeGates === true) return false
   // A PASS with minor questions carries no reason when a gate stops it, so an unread state is looked for on the plan.
   if (p.state === null && verdict !== undefined && approvesWithMinors(verdict, settings))
     return true
@@ -846,7 +848,16 @@ async function plan(input: DecisionInput): Promise<Plan> {
         : { unusualFiles: input.approval.unusualFiles }),
     },
   }
-  const decided = decideWithSwitch(policyInput, codeSwitch(input.approval.switchOverride))
+  // Where no second reading ran because of such a rule, the rule is still what the review is told: the reason is decided
+  // without the light reading. The verdict keeps it, so no hold is left (see `posted`) and nothing approves this commit.
+  const ruled =
+    prState?.mergeGates === true &&
+    job.commentOnly === undefined &&
+    verdict.verdict.unfinishedRead !== true
+  const decided = decideWithSwitch(
+    ruled ? { ...policyInput, verdict: { ...verdict.verdict, lightRead: false } } : policyInput,
+    codeSwitch(input.approval.switchOverride),
+  )
   // When only the commit list was unreadable, the hidden-characters sentence would misstate why.
   const decision: Decision =
     decided.kind === 'needs-you' &&
@@ -1567,7 +1578,9 @@ function posted(
   // The exception is a review whose minors the mode would approve with comments and that only checks still running
   // held back: it keeps a hold of its own that approves with those comments once the checks pass and every gate holds.
   const heldMinors = minorsHeldByChecks(input, p, notApprovedWhy, checksRunningOnly)
+  // A review that was not read again as an approval needs leaves no hold either, whatever its reason reads as.
   const holds =
+    p.verdict?.lightRead !== true &&
     p.scanHold === undefined &&
     p.commentOnly === undefined &&
     p.sensitiveKind === null &&

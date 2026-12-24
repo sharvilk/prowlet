@@ -351,7 +351,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
   return lines.slice(start, start + height)
 }
 
-/** The reviews being run now, one line each, under a title line; PRowlet reviews one pull request at a time. */
+/** The reviews under way, one line each, under a title line: one, or a big one beside the one it stands aside for. */
 function reviewingLines(state: UiState): Line[] {
   const { reviewing } = state.snapshot.dashboard
   const now = state.snapshot.inbox.generatedAt

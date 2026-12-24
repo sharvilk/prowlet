@@ -65,6 +65,11 @@ export type WatchDeps = {
   limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
   /** From this size a pull request waits while an ordinary review is waiting; absent means none does. */
   big?: BigBar
+  /**
+   * Pull requests under review while a big review stands aside: a pass leaves them pending, so nothing is decided
+   * or queued for them until a later pass, as when the watcher could not run during a review.
+   */
+  leave?: readonly { repo: string; number: number }[]
   /** The login PRowlet is pinned to; `/user` must answer as it. */
   account: string
   /** Drops the cached token; called when `/user` answered as another account, so the next pass asks `gh` again. */
@@ -406,6 +411,7 @@ async function confirmAll(
   // because its read failed is waiting for another reason and is not counted.
   const heldBack = store.countPending() - batch.length
   for (const p of batch) {
+    if (deps.leave?.some((l) => l.repo === p.repo && l.number === p.number) === true) continue
     if (await confirmOne(deps, viewer, p, report, fail)) return
   }
   if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
@@ -621,7 +627,11 @@ export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
  * same transaction. `dry` marks that notification as a dry run's, so it is recorded but never
  * sent.
  */
-export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<ReviewJob | undefined> {
+export async function claimReviewJob(
+  deps: WatchDeps,
+  dry = false,
+  beside?: Beside,
+): Promise<ReviewJob | undefined> {
   const sweep = deps.limits.claimSweepJobs ?? Infinity
   // Nothing is claimed under a login that has not been checked against the pin: a pass checks `/user` first.
   const login = deps.store.getState().login
@@ -636,12 +646,11 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const job = deps.store.claimNext(
-      now,
-      takeAny || later.length === 0 ? waits : [...waits, ...later],
-    )
+    const passed = beside === undefined ? [] : passedOver(deps.store, beside)
+    const skip = takeAny || later.length === 0 ? waits : [...waits, ...later]
+    const job = deps.store.claimNext(now, passed.length === 0 ? skip : [...skip, ...passed])
     if (job === undefined) {
-      if (takeAny || later.length === 0) return undefined
+      if (beside !== undefined || takeAny || later.length === 0) return undefined
       takeAny = true
       continue
     }
@@ -649,7 +658,14 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     const ready = await prepareClaimed(deps, job, dry, login, (body) => {
       large = deps.big !== undefined && isLarge(body, deps.big)
     })
+    beside?.tried.add(job.id)
     if (ready === null) continue
+    // Beside a big review no other big one is claimed, asked for or not, however long it has waited.
+    if (beside !== undefined && large) {
+      deps.store.unclaim(job.id, now)
+      beside.big.add(job.id)
+      continue
+    }
     // One that has waited long enough takes its turn like any other.
     const askedFor = job.promoted || job.asked > 0
     if (large && !askedFor && !dry && !takeAny && now - job.createdAt < BIG_WAIT_MOST_MS) {
@@ -660,7 +676,7 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     return ready
   }
   // Nothing was claimed while large ones wait (the sweep limit ran out): the first is claimed rather than nothing.
-  if (later.length > 0) {
+  if (beside === undefined && later.length > 0) {
     const now = deps.clock.now()
     const job = deps.store.claimNext(
       now,
@@ -669,6 +685,24 @@ export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<Revi
     if (job !== undefined) return (await prepareClaimed(deps, job, dry, login)) ?? undefined
   }
   return undefined
+}
+
+/** What a claim beside a big review that stands aside passes over, kept between its claims. */
+export type Beside = {
+  /** Claimed in this gap already, so that one that failed is not tried again before the big review goes on. */
+  tried: Set<number>
+  /** Large pull requests: none is claimed beside another. */
+  big: Set<number>
+}
+
+/** The queued jobs a claim beside a big review does not take, among them every job of a pull request under review. */
+function passedOver(store: WatchStore, beside: Beside): number[] {
+  const jobs = store.listJobs(['queued', 'reviewing'])
+  const underReview = jobs.filter((j) => j.state === 'reviewing')
+  const same = jobs.filter((j) =>
+    underReview.some((r) => r.repo === j.repo && r.number === j.number),
+  )
+  return [...beside.tried, ...beside.big, ...same.map((j) => j.id)]
 }
 
 /** How long a large pull request waits for ordinary ones before it takes its turn. */

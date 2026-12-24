@@ -131,29 +131,36 @@ async function reviewBodies(
 }
 
 async function comments(http: GithubHttp, target: LookupTarget): Promise<Part<FactComment>> {
-  try {
-    const talk = await readConversationComments(http, target.repo, target.number)
-    const lines = await readLineComments(http, target.repo, target.number)
-    const reviews = await reviewBodies(http, target)
-    const others = lines.entries.filter((e) => e.reviewId === null || !reviews.own.has(e.reviewId))
-    const all: Said[] = [...talk.entries, ...others, ...reviews.entries]
-      .filter((entry) => entry.body.trim() !== '')
-      .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
-    const kept = all.slice(-MAX_COMMENTS)
-    return {
-      ok: true,
-      complete: talk.complete && lines.complete && reviews.complete && kept.length === all.length,
-      entries: kept.map((entry) => ({
-        who: entry.login ?? 'someone',
-        author: entry.login?.toLowerCase() === target.author.toLowerCase(),
-        at: entry.at,
-        path: entry.path,
-        line: entry.line,
-        text: cleanOutside(entry.body, COMMENT_CHARS),
-      })),
-    }
-  } catch {
-    return { ok: false }
+  const read = <T>(what: Promise<T>): Promise<T | null> => what.catch(() => null)
+  const talk = await read(readConversationComments(http, target.repo, target.number))
+  const lines = await read(readLineComments(http, target.repo, target.number))
+  const reviews = await read(reviewBodies(http, target))
+  if (talk === null && lines === null && reviews === null) return { ok: false }
+  const reviewer = target.reviewer?.toLowerCase()
+  // Without the reviews, which of the reviewer's line comments PRowlet wrote cannot be told: none of them is shown.
+  const own = (entry: CommentEntry): boolean =>
+    entry.login?.toLowerCase() === reviewer &&
+    (reviews === null || (entry.reviewId !== null && reviews.own.has(entry.reviewId)))
+  const all: Said[] = [
+    ...(talk?.entries ?? []),
+    ...(lines?.entries ?? []).filter((entry) => !own(entry)),
+    ...(reviews?.entries ?? []),
+  ]
+    .filter((entry) => entry.body.trim() !== '')
+    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+  const kept = all.slice(-MAX_COMMENTS)
+  const whole = [talk, lines, reviews].every((part) => part?.complete === true)
+  return {
+    ok: true,
+    complete: whole && kept.length === all.length,
+    entries: kept.map((entry) => ({
+      who: entry.login ?? 'someone',
+      author: entry.login?.toLowerCase() === target.author.toLowerCase(),
+      at: entry.at,
+      path: entry.path,
+      line: entry.line,
+      text: cleanOutside(entry.body, COMMENT_CHARS),
+    })),
   }
 }
 

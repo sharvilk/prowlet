@@ -1,31 +1,37 @@
 # src/menubar-tiles: the owl pictures of the menu bar
 
-PRowlet's own artwork for the macOS menu bar: the geometric-face owl in green on a black rounded tile, one picture per
-state, as PNGs. They are copied into the built package (`dist/menubar-tiles`, by `scripts/copy-window.mjs`) and, by
-`prowlet menubar install`, into the applet's resources, where the applet picks the picture for the state it is told.
+PRowlet's own artwork for the macOS menu bar: one owl per state, a sticker with a black outline and nothing behind it, as
+PNGs. They are copied into the built package (`dist/menubar-tiles`, by `scripts/copy-window.mjs`) and, by
+`prowlet menubar install`, into the applet's resources, where the applet picks the pictures of the state it is told.
 
 ```text
- <state>-<pixels>.png      state: idle, needs, needs-1 ... needs-9, needs-9plus, reviewing, paused, problem
-                           pixels: 16, 18, 22 (1x) and 32, 36, 44 (2x) for 16, 18 and 22 points
+ <state>-<pixels>.png      state: idle, needs, reviewing, needs-reviewing, waiting, retrying, quiet, approved, paused,
+                                  problem
+                           pixels: 20 and 40, for 20 points at one and two pixels a point
 ```
 
-| State | Silhouette (never colour or motion alone) |
-| --- | --- |
-| `idle` | the face, nothing waiting |
-| `needs` | a round bite with a dot: something waits for you (the count is written beside it as text) |
-| `needs-1` to `needs-9`, `needs-9plus` | the count drawn in a green disc, for places that cannot write text beside the icon |
-| `reviewing` | narrowed eyes |
-| `paused` | closed eyes |
-| `problem` | X eyes |
+| State | What it looks like | What it means | What the owner has to do |
+| --- | --- | --- | --- |
+| `idle` | green owl, eyes open | nothing waits, nothing runs | nothing |
+| `needs` | the same eyes, the head tilted | one or more pull requests wait for him; the number stands beside the owl | look |
+| `reviewing` | eyes on its work | a review runs | nothing |
+| `needs-reviewing` | the eyes of reviewing, the head tilted | both at once, with the number | look |
+| `waiting` | grey, one eye open | the Claude usage limit is reached; it goes on by itself | nothing |
+| `retrying` | eyes looking aside | GitHub or Claude does not answer or slows PRowlet down; it tries again by itself | nothing |
+| `quiet` | green, asleep under a moon | the quiet hours, in which it starts no review | nothing |
+| `approved` | happy eyes | PRowlet approved a pull request less than a minute ago | nothing |
+| `paused` | grey, eyes closed | the owner paused it, or PRowlet paused itself because the usage limit kept coming back | resume it |
+| `problem` | rose, crossed eyes | it does not run, Claude is off for the account, reviews keep failing, or the GitHub sign-in ended | fix it; the menu says what |
 
-The picture is chosen by `core/menubar-model.ts` (the states are `ICON_STATES`); the applet loads the 36-pixel file at
-18 points, so it is sharp on a Retina bar.
+**Colour says how much it matters, the eyes say what it is.** Green: all is well, even when something waits. Grey: no
+reviews run now. Rose: only the owner can fix it. The eyes or the tilt differ in every state, so the colour is never the
+only sign.
 
-**Which of the 90 macOS loads today: five.** The macOS applet writes the count as text beside the plain `needs` tile and
-draws every picture from its 36-pixel file, so it loads `idle-36`, `needs-36`, `reviewing-36`, `paused-36` and
-`problem-36`. The other 85 are reserved for the Windows and Linux trays to come: those cannot write text beside an icon, so
-they will use the `needs-1` to `needs-9plus` tiles that draw the count in, and the sizes a tray icon is drawn at (16, 18
-and 22 pixels, and twice that on a high-density screen). They ship now so the package gate, which allows exactly these 90
-names and no other binary file, does not change when those trays arrive. Every picture is as wide and as high as the
-number in its name (a test reads each file's header). The tiles carry their own contrast, so macOS does not tint them (they are not
-template images). They are PRowlet's own brand artwork; nothing here is a stock icon.
+**When two are true**, `core/menubar-model.ts` shows the first of: problem; paused; waiting; needs (with or without a
+review); approved; reviewing; retrying; quiet; idle.
+
+**How they are drawn.** Every picture is the same canvas at the same scale, so the owl never changes size, tilted or not.
+One picture serves a light menu bar and a dark one: the black outline gives the owl its edge on a light bar. The pictures
+are not template images, so macOS does not recolour them. Each is as wide and as high as the number in its name, and is a
+plain PNG with no text chunk (tests read the headers, and the package gate allows exactly these twenty names and no other
+binary file here). They are PRowlet's own brand artwork; nothing here is a stock icon.

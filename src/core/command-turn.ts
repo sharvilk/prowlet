@@ -78,8 +78,9 @@ import { attemptSentence, sumUsage, secondTraceBudgetClause } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
+import type { StandAside } from './loop.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
-import type { WatchDeps } from './watcher.js'
+import type { Beside, WatchDeps } from './watcher.js'
 import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
@@ -133,6 +134,8 @@ export const NOTES_CAPPED =
 export const NOTE_QUOTED =
   'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
+/** Added to the history line of a review that started while a big one stood aside. */
+export const BESIDE_A_BIG_ONE = 'while a large review stands aside'
 
 /** What became of the follow-up check's "fixed" answers, in words; nothing when it gave no answers. */
 export function followUpNote(checked: FixedCounts | undefined): string {
@@ -942,6 +945,12 @@ export async function claimAndReview(
   dry: boolean,
   /** What the publish step reads and posts with: the review just paid for is never held back by the request reserve, which guards `deps.http` only. */
   publishHttp: GithubHttp = deps.http,
+  aside: {
+    /** The hook a big review calls between its passes; absent, it runs to its end without a gap. */
+    standAside?: StandAside
+    /** Set when this review runs beside a big one that stands aside: it claims only what `Beside` allows. */
+    beside?: Beside
+  } = {},
 ): Promise<TurnResult> {
   const { config, store, context } = state
   const { clock, app } = context.ports
@@ -950,7 +959,7 @@ export async function claimAndReview(
 
   let job
   try {
-    job = await claimReviewJob(deps, dry)
+    job = await claimReviewJob(deps, dry, aside.beside)
   } catch (error) {
     let kind: FailureKind
     if (error instanceof GithubError) kind = error.kind
@@ -981,7 +990,9 @@ export async function claimAndReview(
       say(`${prefix}; stopped before a review started`)
       return { code: STOPPED, ran: false }
     }
-    say(`${prefix}; no review: the queued pull requests are no longer to be reviewed`)
+    // beside a big review, finding nothing that may run now is the ordinary end of a gap
+    if (aside.beside === undefined)
+      say(`${prefix}; no review: the queued pull requests are no longer to be reviewed`)
     return { code: EXIT_OK, ran: false }
   }
 
@@ -1003,15 +1014,18 @@ export async function claimAndReview(
   const keep = (): void => settle(() => void (dry || store.markBegan(job.jobId)))
   const owned = await notesForReview(context.ports.app.profile, target.repo)
   const notes = owned.ok ? owned.notes.map((note) => shownNote(note, 'repository', owned.repo)) : []
+  const started =
+    aside.beside === undefined ? 'review started' : `review started ${BESIDE_A_BIG_ONE}`
   log({
     kind: 'review_started',
     ...target,
     detail: !owned.ok
-      ? `review started; ${NOTES_UNREAD}`
+      ? `${started}; ${NOTES_UNREAD}`
       : owned.capped
-        ? `review started; ${NOTES_CAPPED}`
-        : 'review started',
+        ? `${started}; ${NOTES_CAPPED}`
+        : started,
   })
+  const { standAside } = aside
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
   /** What the publish step decides from, read as they are when asked: before a second reading, and again at the end. */
@@ -1075,6 +1089,8 @@ export async function claimAndReview(
     job,
     {
       ...scheduling.panelOptions(),
+      // a dry run is one review asked for as it is: it does not give way
+      ...(standAside === undefined || dry ? {} : { standAside: () => standAside(job.jobId) }),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
       ...(notes.length === 0

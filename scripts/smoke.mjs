@@ -63,8 +63,20 @@ if (windowModule.DEFAULT_PAGE_FOLDER !== `${dist}window/`)
 const tiles = await import(pathToFileURL(`${dist}ports/menubar.js`).href)
 if (tiles.DEFAULT_TILES_FOLDER !== `${dist}menubar-tiles/`)
   fail('the menu bar looks for its pictures somewhere other than dist/menubar-tiles')
-for (const name of ['idle', 'needs', 'needs-9plus', 'reviewing', 'paused', 'problem']) {
-  for (const size of [16, 18, 22, 32, 36, 44]) {
+const owls = [
+  'idle',
+  'needs',
+  'reviewing',
+  'needs-reviewing',
+  'waiting',
+  'retrying',
+  'quiet',
+  'approved',
+  'paused',
+  'problem',
+]
+for (const name of owls) {
+  for (const size of [20, 40]) {
     if (!existsSync(`${dist}menubar-tiles/${name}-${size}.png`))
       fail(`dist/menubar-tiles/${name}-${size}.png is missing`)
   }

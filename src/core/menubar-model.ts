@@ -2,16 +2,20 @@
 // spoken name and the menu rows out. Pure and fixed-wording; the applet only draws what this returns and runs the
 // action a row names, so every word and every decision about a click is here and tested.
 //
-//   InboxDocument + { window on?, daily cap } ─► buildMenuModel ─► { icon, countText, spoken, rows[] }
+//   InboxDocument + { window on?, daily cap } ─► buildMenuModel ─► { icon, countText, spoken, rows[], refreshAt }
 //
-//   icon      one of the 15 tile states; the count is drawn in only where `drawCount` says so (macOS writes the
-//             count as text beside the icon, so it asks for the plain `needs` tile)
+//   icon      one of ten states; the count is never drawn in, macOS writes it as text beside the icon. The first that
+//             is true: problem, paused by the owner, waiting for Claude, needs (with or without a review), approved a
+//             moment ago, reviewing, retrying, quiet hours, idle. An applet of an older version is answered with the
+//             states it knows (`states: 1`)
+//   refreshAt the next moment at which the answer changes with nothing written anywhere, for the applet to ask again
 //   rows      a status line (then Resume while paused, or what to run when no row can help), "Needs you" rows (at most
 //             five, then "See all"), "Recent" (at most three), then the fixed actions; an action is one of open, link,
 //             pause, resume, quit; a row is at most 50 characters and a reason in it is never cut
 //   attention what the applet announces to VoiceOver when it changes: none, needs (something waits) or problem
 //   link      only `https://github.com/<owner>/<repo>/pull/<n>`; any other address makes the row open the window
 
+import { absoluteLocal } from './askNotes.js'
 import type { InboxDocument } from './views.js'
 import { NEEDS_YOU_SUMMARIES, isUnlistedExtensionSentence } from './publication-policy.js'
 import type { NeedsYouReason } from './publication-types.js'
@@ -20,28 +24,30 @@ import type { NotifyKind } from './notifyEvent.js'
 import { isPullPageUrl } from './openLinks.js'
 import type { FailureKind } from './watch-types.js'
 
-export const MENU_MODEL_VERSION = 1
+/** The model the applet of this build asks for (`menubar model --json --states 2`). */
+export const MENU_MODEL_VERSION = 2
+/** The model `menubar model --json` answers: an applet installed by an older version asks without `--states`. */
+export const LEGACY_MODEL_VERSION = 1
+export type StatesVersion = typeof MENU_MODEL_VERSION | typeof LEGACY_MODEL_VERSION
 
-/** The 15 tiles, one per state; the names are the bundled files' names. */
+/** The ten states of the owl; each name is also the name of its two pictures. */
 export const ICON_STATES = [
   'idle',
   'needs',
-  'needs-1',
-  'needs-2',
-  'needs-3',
-  'needs-4',
-  'needs-5',
-  'needs-6',
-  'needs-7',
-  'needs-8',
-  'needs-9',
-  'needs-9plus',
   'reviewing',
+  'needs-reviewing',
+  'waiting',
+  'retrying',
+  'quiet',
+  'approved',
   'paused',
   'problem',
 ] as const
 
 export type IconState = (typeof ICON_STATES)[number]
+
+/** How long after PRowlet posted an approval the owl shows it. */
+export const APPROVED_SHOWN_MS = 60_000
 
 export type MenuAction =
   | { type: 'open' }
@@ -63,19 +69,21 @@ export type MenuRow =
       key?: string
     }
 
-/** What a change of should be spoken aloud: something waits for the owner, or PRowlet has a problem. */
+/** What a change should be spoken aloud for: something waits for the owner, or PRowlet has a problem. */
 export type Attention = 'none' | 'needs' | 'problem'
 
 export type MenuModel = {
-  version: typeof MENU_MODEL_VERSION
+  version: StatesVersion
   icon: IconState
-  /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause hides the count's tile, not the need). */
+  /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause changes the owl, not the need). */
   attention: Attention
   /** The count shown beside the icon; empty when nothing needs the owner. */
   countText: string
   /** The icon's spoken name, which also says the count. */
   spoken: string
   rows: MenuRow[]
+  /** Whole seconds since 1970 at which the answer changes by itself, or null; version 2 only. */
+  refreshAt?: number | null
 }
 
 export type MenuInput = {
@@ -84,8 +92,12 @@ export type MenuInput = {
   windowEnabled: boolean
   /** `max_reviews_per_day`, or null for no cap. */
   dailyCap: number | null
-  /** True where the count is drawn into the tile (not macOS, which writes it as text). */
-  drawCount: boolean
+  /** Which states the asker knows; 2 when not said. */
+  states?: StatesVersion
+  /** When each recent approval that still stands was given, by the item's id, in ms; the inbox document does not say. */
+  approvals?: ReadonlyMap<number, number>
+  /** When quiet hours next begin (ms); null or absent when none are set. */
+  quietStartsAt?: number | null
   /** The pull requests being reviewed right now; the inbox document does not name them. */
   reviewing?: readonly { repo: string; number: number }[]
   /** Why the last watch pass failed, when it did (the inbox document does not carry it). */
@@ -428,7 +440,7 @@ function recentRow(item: Item, windowEnabled: boolean): MenuRow {
  * only a status line (GitHub slow to answer, which clears by itself): the icon and the spoken name stay as they were.
  */
 type Condition = {
-  kind: 'problem' | 'paused' | 'notice'
+  kind: 'problem' | 'paused' | 'waiting' | 'notice'
   line: string
   spoken: string
   /** The label of the row that opens the window while this stands. */
@@ -501,6 +513,7 @@ function pausedCondition(
   const saidAgo = ms === null ? '' : ` ${ageSpoken(ms)} ago`
   const saidWaiting = queued > 0 ? `${plural(queued, 'review', 'reviews')} waiting` : 'reviews wait'
   return {
+    // Either way it stands until the owner resumes it: PRowlet pausing itself is not a wait that ends by itself.
     kind: 'paused',
     line: `Paused${ago}${limit} · ${waiting}`,
     spoken: paused.by === 'you' ? 'paused by you' : 'paused, usage limit reached',
@@ -544,7 +557,7 @@ function conditionOf(
   if (health.usageLimit !== null) {
     const left = Date.parse(health.usageLimit.until) - Date.parse(inbox.generatedAt)
     return {
-      kind: 'paused',
+      kind: 'waiting',
       line:
         left >= 60_000
           ? `Paused · usage limit · resumes in ${ageShort(left)} or sooner`
@@ -576,19 +589,34 @@ function conditionOf(
   return null
 }
 
-/** The icon for a condition and a count: a problem wins, then a pause, then what needs the owner, then a review in progress (a notice changes none of it). */
-export function iconFor(
-  condition: 'problem' | 'paused' | 'notice' | null,
-  needs: number,
-  reviewing: boolean,
-  drawCount: boolean,
-): IconState {
+/** What decides the icon, each a fact of the inbox or of its condition. */
+export type IconFacts = {
+  condition: 'problem' | 'paused' | 'waiting' | 'notice' | null
+  needs: number
+  approved: boolean
+  reviewing: boolean
+  quiet: boolean
+}
+
+/** The first state that is true, in the order the states are listed here. Only the owner ends a pause; a wait ends by itself. */
+export function iconFor(facts: IconFacts): IconState {
+  const { condition, needs, reviewing } = facts
   if (condition === 'problem') return 'problem'
   if (condition === 'paused') return 'paused'
-  if (needs > 0) {
-    if (!drawCount) return 'needs'
-    return needs > 9 ? 'needs-9plus' : (`needs-${needs}` as IconState)
-  }
+  if (condition === 'waiting') return 'waiting'
+  if (needs > 0) return reviewing ? 'needs-reviewing' : 'needs'
+  if (facts.approved) return 'approved'
+  if (reviewing) return 'reviewing'
+  if (condition === 'notice') return 'retrying'
+  return facts.quiet ? 'quiet' : 'idle'
+}
+
+/** The icon for an applet of an older version, which knows these states only: a wait is a pause to it. */
+export function legacyIconFor(facts: IconFacts): IconState {
+  const { condition, needs, reviewing } = facts
+  if (condition === 'problem') return 'problem'
+  if (condition === 'paused' || condition === 'waiting') return 'paused'
+  if (needs > 0) return 'needs'
   return reviewing ? 'reviewing' : 'idle'
 }
 
@@ -597,22 +625,67 @@ export function countText(needs: number): string {
   return needs > COUNT_TEXT_MAX ? `${COUNT_TEXT_MAX}+` : String(needs)
 }
 
-/** The icon's name for a screen reader: the product first, then the most important fact, then the mode. */
-export function spokenName(condition: Condition | null, needs: number, reviewing: boolean): string {
+const WAITING_SPOKEN = 'waiting for Claude, usage limit reached'
+
+/**
+ * The icon's name for a screen reader: the product first, then the most important fact, then the mode. It says what the
+ * icon shows, so a state an older applet cannot draw is not named to it either.
+ */
+export function spokenName(
+  icon: IconState,
+  condition: Condition | null,
+  needs: number,
+  reviewing: boolean,
+): string {
   const needsWords = needs === 1 ? '1 pull request needs you' : `${needs} pull requests need you`
   const short = `${needs} ${needs === 1 ? 'needs' : 'need'} you`
-  if (condition !== null) {
-    return `PRowlet, ${condition.spoken}${needs > 0 ? `, ${short}` : ''}`
+  // A passing notice is named only when it is what the icon shows.
+  if (condition !== null && condition.kind !== 'notice') {
+    const words = icon === 'waiting' ? WAITING_SPOKEN : condition.spoken
+    return `PRowlet, ${words}${needs > 0 ? `, ${short}` : ''}`
   }
   if (needs > 0)
     return reviewing ? `PRowlet, ${short}, reviewing a pull request` : `PRowlet, ${needsWords}`
-  return reviewing ? 'PRowlet, reviewing a pull request' : 'PRowlet, all clear'
+  if (icon === 'approved') return 'PRowlet, just approved a pull request'
+  if (reviewing) return 'PRowlet, reviewing a pull request'
+  if (icon === 'retrying' && condition !== null) return `PRowlet, ${condition.spoken}`
+  if (icon === 'quiet') return 'PRowlet, quiet hours'
+  return 'PRowlet, all clear'
 }
 
 /** What the applet announces: a problem first, then something waiting; a pause or a quiet notice announces nothing. */
 function attentionOf(condition: Condition | null, needs: number): Attention {
   if (condition?.kind === 'problem') return 'problem'
   return needs > 0 ? 'needs' : 'none'
+}
+
+/**
+ * When the newest approval that still stands was given, if that was under a minute ago; null otherwise. Not when its
+ * notification went out: one that could not be sent goes out later, and the approval is then no news.
+ */
+function approvedAt(inbox: InboxDocument, approvals: ReadonlyMap<number, number>): number | null {
+  const now = Date.parse(inbox.generatedAt)
+  for (const item of inbox.recent) {
+    const at = item.kind === 'approved' ? approvals.get(item.id) : undefined
+    if (at === undefined) continue
+    // a time in the future (the clock was set back) is not "a moment ago"
+    if (at <= now && now - at < APPROVED_SHOWN_MS) return at
+  }
+  return null
+}
+
+/** The earliest moment after the answer at which it changes with nothing written: in whole seconds, rounded up. */
+function refreshAtOf(input: MenuInput, approval: number | null): number | null {
+  const { health, generatedAt } = input.inbox
+  const now = Date.parse(generatedAt)
+  const moments = [
+    approval === null ? null : approval + APPROVED_SHOWN_MS,
+    input.quietStartsAt ?? null,
+    ...[health.quietHours, health.usageLimit, health.throttle, health.reserve].map((held) =>
+      held === null ? null : Date.parse(held.until),
+    ),
+  ].filter((at): at is number => at !== null && at > now)
+  return moments.length === 0 ? null : Math.ceil(Math.min(...moments) / 1000)
 }
 
 type StatusFacts = {
@@ -634,6 +707,12 @@ function statusLine(facts: StatusFacts): string {
 function statusText(facts: StatusFacts): string {
   const { inbox, condition, windowEnabled, dailyCap } = facts
   if (condition !== null) return condition.line
+  const { quietHours, zone } = inbox.health
+  // said while nothing is under review: a review asked for directly may run inside quiet hours
+  if (quietHours !== null && !facts.reviewingNow) {
+    const until = Date.parse(quietHours.until)
+    return `Quiet hours until ${absoluteLocal(until, Date.parse(inbox.generatedAt), zone)}`
+  }
   const done = inbox.health.today.reviews
   if (dailyCap !== null && done >= dailyCap) return `Daily limit reached (${done} of ${dailyCap})`
   if (facts.reviewingNow) {
@@ -694,9 +773,16 @@ export function buildMenuModel(input: MenuInput): MenuModel {
   const total = Math.max(inbox.counts.needsYou, needs.length)
   const reviewing = inbox.health.queue.reviewing > 0
   const condition = conditionOf(inbox, input.githubFailure)
-  // A passing notice changes the status line only; the icon and the spoken name stay as they were.
-  const standing = condition?.kind === 'notice' ? null : condition
-  const icon = iconFor(condition?.kind ?? null, total, reviewing, input.drawCount)
+  const states = input.states ?? MENU_MODEL_VERSION
+  const approval = approvedAt(inbox, input.approvals ?? new Map())
+  const facts: IconFacts = {
+    condition: condition?.kind ?? null,
+    needs: total,
+    approved: approval !== null,
+    reviewing,
+    quiet: inbox.health.quietHours !== null,
+  }
+  const icon = states === LEGACY_MODEL_VERSION ? legacyIconFor(facts) : iconFor(facts)
   const recent = inbox.recent.slice(0, RECENT_ROWS_MAX)
   const firstRun =
     inbox.health.today.reviews === 0 &&
@@ -785,12 +871,13 @@ export function buildMenuModel(input: MenuInput): MenuModel {
   rows.push({ kind: 'item', title: QUIT_LABEL, spoken: QUIT_LABEL, action: { type: 'quit' } })
 
   return {
-    version: MENU_MODEL_VERSION,
+    version: states,
     icon,
-    attention: attentionOf(standing, total),
+    attention: attentionOf(condition, total),
     countText: countText(total),
-    spoken: spokenName(standing, total, reviewing),
+    spoken: spokenName(icon, condition, total, reviewing),
     rows,
+    ...(states === LEGACY_MODEL_VERSION ? {} : { refreshAt: refreshAtOf(input, approval) }),
   }
 }
 
@@ -799,6 +886,7 @@ export function unreachableModel(): MenuModel {
   const line = "Can't reach PRowlet"
   return {
     version: MENU_MODEL_VERSION,
+    refreshAt: null,
     icon: 'problem',
     attention: 'problem',
     countText: '',

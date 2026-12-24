@@ -74,7 +74,6 @@ describe('the menu bar', () => {
       inbox: inbox({ recent: [item({ number: 5, kind, why, counts: { major: 1 } })] }),
       windowEnabled: true,
       dailyCap: 10,
-      drawCount: true,
     }).rows
 
   const recentTitle = (list: MenuRow[]): string =>
@@ -92,13 +91,11 @@ describe('the menu bar', () => {
       inbox: inbox({ recent: [] }),
       windowEnabled: true,
       dailyCap: 10,
-      drawCount: true,
     })
     const withRequest = buildMenuModel({
       inbox: inbox({ recent: [item({ number: 5, kind: 'posted', why: REQUEST })] }),
       windowEnabled: true,
       dailyCap: 10,
-      drawCount: true,
     })
     assert.equal(withRequest.icon, base.icon)
     assert.equal(withRequest.countText, base.countText)

@@ -21,25 +21,28 @@ export function plainText(text: string): string {
   return text.replace(NOISE, '').replace(/\r\n?/g, '\n')
 }
 
-/** The whole text, scanned and redacted. */
-function safeText(text: string): string {
-  const plain = plainText(text)
+const redacted = (plain: string): string => redactHomePaths(redactSecrets(plain).text).text
+
+/** What the safety scan leaves of text that is about to be shown. */
+function scanned(plain: string): string {
   if (plain.trim() === '') return ''
-  const scanned = scanRepoFile(plain)
-  if (scanned.kind === 'refused') return LEFT_OUT
-  return redactHomePaths(redactSecrets(scanned.text).text).text
+  const result = scanRepoFile(plain)
+  return result.kind === 'refused' ? LEFT_OUT : result.text
 }
 
 /** The scanned and redacted text, at most `max` characters from its start. */
 export function cleanOutside(text: string, max: number): string {
-  const safe = safeText(text)
+  const safe = redacted(scanned(plainText(text)))
   if (safe.length <= max) return safe
   return `${headOf(safe, max)}\n[cut: ${safe.length - max} more characters]`
 }
 
-/** The same, keeping the end: for a log, where the end says why it failed. */
+/**
+ * The same, keeping the end: for a log, where the end says why it failed. Only what is shown is scanned, so a line
+ * nobody would see does not hide the rest.
+ */
 export function cleanTail(text: string, max: number): string {
-  return endOf(safeText(text), max)
+  return scanned(endOf(redacted(plainText(text)), max))
 }
 
 /** The last `max` characters of text that is already safe to show, after a line saying its start is cut. */
