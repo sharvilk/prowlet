@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
+  what each found, how long a slow one has run and may take, and after a failure the commands to type. `init` asks its
+  questions before it starts. `prowlet ask` waits with the same owl eyes. In a pipe or a script, and with `NO_COLOR`,
+  `CI` set, `TERM=dumb` or `--json`, the output is what it was; `--plain` asks for that output at a terminal.
+- At a terminal, Ctrl-C or Ctrl-D at one of `prowlet init`'s questions stops it (exit code 130 or 1) and it says what
+  was written; before, it was read as "no" and the setup went on.
+
 ## [0.1.0-beta.22] - 2026-12-24
 
 ### Added
@@ -48,12 +57,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   not wait for you. One closed without merging stops the review before its next pass, with nothing posted.
 - Right before an approval or a request for changes is written, PRowlet reads the pull request once more. A new commit, a
   change back to a draft, or a `no-ai-approve` or skip label that arrived in that moment now stops the write.
-- At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
-  what each found, how long a slow one has run and may take, and after a failure the commands to type. `init` asks its
-  questions before it starts. `prowlet ask` waits with the same owl eyes. In a pipe or a script, and with `NO_COLOR`,
-  `CI` set, `TERM=dumb` or `--json`, the output is what it was; `--plain` asks for that output at a terminal.
-- At a terminal, Ctrl-C or Ctrl-D at one of `prowlet init`'s questions stops it (exit code 130 or 1) and it says what
-  was written; before, it was read as "no" and the setup went on.
 
 ## [0.1.0-beta.21] - 2026-12-24
 
