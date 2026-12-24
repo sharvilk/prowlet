@@ -70,11 +70,11 @@ describe('when every pass of every part ran out of money', () => {
     })
   })
 
-  it('stays an ordinary failure when a pass failed for another reason', async () => {
+  it('is still a budget failure when another pass failed for another reason', async () => {
     const { result } = await review(many(2), ROOMY, (pass) =>
       pass === 'trace' ? { over: { timedOut: true } } : partsOnly(pass) ? spent : {},
     )
     assert.ok(!result.ok)
-    assert.equal(result.failure.kind, 'timeout')
+    assert.equal(result.failure.kind, 'budget')
   })
 })

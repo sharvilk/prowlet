@@ -75,7 +75,7 @@ describe('every changed line of a big pull request reaches a pass, or it is not 
 
   it('is not approved when a line is too long to be shown whole', async () => {
     const { result } = await reviewDiff(cutDiff('z'.repeat(GROUP_CHARS + 10)), ['src/server.ts'])
-    assert.equal(panelOf(result).big?.hold, 'big_lines')
+    assert.equal(panelOf(result).big?.hold, 'big_not_reached')
   })
 })
 
@@ -105,19 +105,19 @@ describe('the reason a big pull request is not approved', () => {
     ],
     [
       'the pass across failed',
-      'big_across',
+      'big_pass_failed',
       BIG_OPTIONS,
       (pass) => (pass === 'across' ? { over: { timedOut: true } } : {}),
     ],
     [
       'the cross-examination failed',
-      'big_checks',
+      'big_pass_failed',
       BIG_OPTIONS,
       (pass) => (pass === 'across' ? found : pass === 'cross' ? { text: 'no' } : {}),
     ],
     [
       'the verifier failed',
-      'big_checks',
+      'big_pass_failed',
       BIG_OPTIONS,
       (pass) => (pass === 'across' ? found : pass === 'verifier' ? { text: 'no' } : {}),
     ],
@@ -134,7 +134,7 @@ describe('the reason a big pull request is not approved', () => {
       pass === 'skimmed' ? { over: { timedOut: true } } : {},
     )
     const big = panelOf(result).big!
-    assert.equal(big.hold, 'big_skim')
+    assert.equal(big.hold, 'big_not_reached')
     assert.match(
       big.lines[0]!,
       /1 file of recorded data, lock files or installed packages not looked at/,
@@ -190,8 +190,8 @@ describe('the money of a big pull request', () => {
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.match(body, /money set by `big_review_budget_usd` ran out:/)
-    assert.match(body, /^and 14 more folders$/m)
+    assert.match(body, /26 not reached, past the reviewer's limit for one review: /)
+    assert.match(body, /, and 14 more folders\.$/m)
   })
 
   it('gives the glance $0.30 from what is set aside when the parts used up theirs', async () => {
@@ -221,7 +221,7 @@ describe('the money of a big pull request', () => {
       outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
     })
     await t.step()
-    assert.match(t.w.commented()[0]?.body ?? '', /money set by `big_review_budget_usd` ran out/)
+    assert.match(t.w.commented()[0]?.body ?? '', /past the reviewer's limit for one review/)
   })
 
   it('is a budget failure when no part finished for lack of money', async () => {
@@ -244,17 +244,6 @@ describe('a pass of a group that timed out and reported no cost', () => {
     assert.equal(traces.length, 2)
     // The web group is capped at $5 and the trace's weight in it is 4 of 11.
     assert.equal(traces[1]!.costUsd, 1.82)
-  })
-})
-
-describe('a second review of the same commit', () => {
-  it('starts with what the first did not reach', async () => {
-    const options: PanelOptions = {
-      ...BIG_OPTIONS,
-      big: { ...BIG_OPTIONS.big!, first: ['web/b.ts'] },
-    }
-    const { calls } = await review(TWO, options)
-    assert.ok(isWeb(calls[1]!.prompt))
   })
 })
 
@@ -294,7 +283,7 @@ describe('when Claude stops answering part way through', () => {
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     assert.match(body, /Claude stopped answering part way/)
-    assert.match(body, /^- `web\/`: 1 of 1 files not read\n- `zed\/`: 1 of 1 files not read$/m)
+    assert.match(body, /2 not reached: `web\/` 1 of 1, `zed\/` 1 of 1\.$/m)
   })
 
   it('still ends the review for a usage limit', async () => {

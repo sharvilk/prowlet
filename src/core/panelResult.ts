@@ -23,6 +23,7 @@ import type { Coverage } from './coverage.js'
 import type { PassName } from './budget.js'
 import type { Verdict } from './engineTypes.js'
 import type { BigHold } from './approvalGates.js'
+import type { Shape } from './bigPlan.js'
 import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -209,6 +210,9 @@ export type NoteRefusal = { findingId: string; noteId: string; reason: NoteRefus
 export type FolderCount = { folder: string; count: number; of: number }
 
 export type BigRead = {
+  /** What the diagnosis made of it, and whether folders were used instead of its plan. */
+  shape: Shape
+  byFolder: boolean
   /** The plain lines the posted review says about how it was read. */
   lines: string[]
   /** The first reason, in order of weight, that it may not be approved; null when none. */
@@ -221,10 +225,6 @@ export type BigRead = {
   inPart: string[]
   /** What was not reached, by folder, the riskiest first. */
   unread: FolderCount[]
-  /** What each part that ran was shown, by folder. */
-  parts: FolderCount[][]
-  /** On a second review of a commit: what it read that the last one did not reach. */
-  again: FolderCount[]
   /** A part never started because the money for the whole ran out. */
   outOfMoney: boolean
   /** The groups of code in which a pass finished. */

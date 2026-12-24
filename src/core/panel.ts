@@ -38,6 +38,7 @@
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
+import { scanPreTrust } from './pretrust.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { halfSpent, passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
@@ -765,7 +766,25 @@ async function runPasses(
     request.changedFiles,
     diff,
   )
-  if (big !== null) options = { ...options, totalBudgetUsd: big.totalUsd }
+  if (big !== null) {
+    options = { ...options, totalBudgetUsd: big.totalUsd }
+    // The text is read before anything is paid for: what the scan cannot read whole could never be posted.
+    // A match does not stop the review here.
+    const scan = scanPreTrust({
+      title: request.title,
+      body: request.body,
+      commitMessages: [...request.commitMessages],
+      diff: request.diff,
+      inSlices: true,
+    })
+    if (scan.signals.some((signal) => signal.kind === 'limit')) {
+      const { failure } = fail(
+        'too-big',
+        'the text of this large pull request could not be scanned whole for hidden or steering text',
+      )
+      return { ok: false, stage: 'correctness', failure }
+    }
+  }
   const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
   const earlier = options.earlier ?? []
   const asked = askedOf(earlier)
@@ -1565,7 +1584,7 @@ async function runPasses(
     diff: request.diff,
     panel: makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
-      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked, big?.first) }),
+      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked) }),
       ...gateFacts,
       head: request.commit,
       blocking,

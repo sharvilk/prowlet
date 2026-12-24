@@ -12,6 +12,7 @@
 
 import type { PassName } from './budget.js'
 import { authorMarkdown } from './authorText.js'
+import { shapeSentence } from './bigPlan.js'
 import { keyOfKept } from './earlierFindings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import type {
@@ -128,7 +129,7 @@ export type PullDetail = {
   filesOpenedOnly: string[]
   filesCut: boolean
   /** How a big pull request was read; null for an ordinary one. */
-  big: KeptBig | null
+  big: (KeptBig & { planned?: string }) | null
   /** Where the pre-trust scan hit when it stopped this review; null when it did not, and on a record made before the places were kept. */
   scan: ScanStops | null
   /** The findings the author would be told, as Markdown to paste to them; null when the review wrote nothing for the author to be told or has none to tell. */
@@ -300,11 +301,14 @@ function passesOf(record: StoredReviewRecord, usage: readonly StoredPassUsage[])
 }
 
 /** The stored big-review facts, cut to what the page lists. */
-const bigView = (big: KeptBig | undefined): KeptBig | null =>
+const bigView = (big: KeptBig | undefined): PullDetail['big'] =>
   big === undefined
     ? null
     : {
         ...big,
+        ...(big.shape === undefined
+          ? {}
+          : { planned: shapeSentence(big.shape, big.byFolder === true) }),
         notReached: big.notReached.slice(0, DETAIL_FILES),
         ...(big.inPart === undefined ? {} : { inPart: big.inPart.slice(0, DETAIL_FILES) }),
         skimmed: big.skimmed.slice(0, DETAIL_FILES),

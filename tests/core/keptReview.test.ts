@@ -93,11 +93,11 @@ describe('the record of a finished review', () => {
     panel.big = {
       lines: [],
       hold: 'big_not_reached',
+      shape: 'removal',
+      byFolder: false,
       nothingLooked: false,
       inPart: [],
       unread: [],
-      parts: [],
-      again: [],
       partial: 1,
       outOfMoney: true,
       groups: 3,
@@ -109,6 +109,7 @@ describe('the record of a finished review', () => {
       [big?.groups, big?.notReached.length, big?.notReachedCount, big?.skimmed],
       [3, 200, 250, ['tests/fixtures/d.json']],
     )
+    assert.deepEqual([big?.shape, big?.byFolder], ['removal', false])
   })
 
   it('lists a file of a big review once: not reached, read in part, or read', () => {
@@ -122,11 +123,11 @@ describe('the record of a finished review', () => {
     panel.big = {
       lines: [],
       hold: 'big_not_reached',
+      shape: 'removal',
+      byFolder: false,
       nothingLooked: false,
       inPart: ['src/half.ts', 'src/cut.ts'],
       unread: [],
-      parts: [],
-      again: [],
       partial: 1,
       outOfMoney: true,
       groups: 1,

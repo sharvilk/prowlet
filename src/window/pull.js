@@ -551,7 +551,9 @@ function filesPanel(detail) {
       : h(
           'p',
           { class: 'quiet' },
-          `A large pull request, reviewed in parts: ${plural(big.groups, 'group', 'groups')} of code ran.`,
+          `A large pull request, reviewed in parts: ${plural(big.groups, 'group', 'groups')} of code ran.${
+            big.planned === undefined ? '' : ` It was ${big.planned}.`
+          }`,
         ),
     cut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
   )

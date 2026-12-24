@@ -22,6 +22,7 @@
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
+import { shapeSentence } from './bigPlan.js'
 import { sameLogin } from './account.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
@@ -983,12 +984,8 @@ export async function claimAndReview(
       { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
     ]),
   )
-  const before = store.getLatestReviewRecord(target.repo, job.number)
-  // A second review of the same commit starts with what the first did not reach.
-  const unreached = before?.headSha === job.headSha ? before.coverage.big?.notReached : undefined
-  const panelOptions = scheduling.panelOptions()
   const split = splitDismissedEarlier(
-    earlierFindingsOf(before, {
+    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
     }),
@@ -1017,10 +1014,7 @@ export async function claimAndReview(
   const result = await app.reviewer(config)(
     job,
     {
-      ...panelOptions,
-      ...(unreached === undefined || unreached.length === 0 || panelOptions.big === undefined
-        ? {}
-        : { big: { ...panelOptions.big, first: unreached } }),
+      ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
       ...(notes.length === 0
@@ -1266,6 +1260,9 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
+      (record.panel.big === undefined
+        ? ''
+        : `; large pull request, ${shapeSentence(record.panel.big.shape, record.panel.big.byFolder)}`) +
       (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
       (asideSentence === '' ? '' : `; ${asideSentence}`) +
       (memorySentence === '' ? '' : `; ${memorySentence}`)

@@ -296,7 +296,7 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
     return needsYou('unknown_gate')
   }
   // A large pull request of recorded data alone, whose glance failed, is posted: it says nothing was looked at.
-  if (verdict.lensesRan.length === 0 && verdict.bigHold !== 'big_nothing') {
+  if (verdict.lensesRan.length === 0 && verdict.bigHold !== 'big_data_only') {
     return needsYou('no_lenses')
   }
   if (input.files.length === 0) return needsYou('files_unknown')

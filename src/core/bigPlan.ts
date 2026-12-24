@@ -7,9 +7,9 @@
 // Every file ends in one group, or in several when its diff is larger than a pass takes (bigSplit.ts). A file
 // the diagnosis forgot, or a diagnosis that failed or made no sense, falls back to grouping by folder. Small
 // groups are joined in the diagnosis's order, so the number of groups is never more than grouping by folder
-// would give plus two. Large files a tool says it generated are read after the others.
+// would give plus two. Large files a tool says it generated are read after the others. Recorded data and other
+// skimmed files that the diagnosis asks to have read go last of all, in one part at most; the rest stay skimmed.
 
-import { LEVELS } from './bigFacts.js'
 import type { BigFile } from './bigFacts.js'
 import { piecesOf } from './bigSplit.js'
 import { isRecord } from './jsonShape.js'
@@ -30,13 +30,34 @@ export type Diagnosis = {
   closer: string[]
 }
 
-export type BigGroup = { name: string; files: BigFile[] }
+export type BigGroup = {
+  name: string
+  files: BigFile[]
+  /** Skimmed files the diagnosis asked to have read: they go after everything else. */
+  data?: true
+}
 
 export type BigPlan = {
   shape: Shape
+  /** The diagnosis was not used: the files are grouped by folder. */
+  byFolder: boolean
   groups: BigGroup[]
   lighter: BigFile[][]
   skimmed: BigFile[]
+}
+
+const SHAPE_WORDS: Readonly<Record<Shape, string>> = {
+  parts: 'a change in several parts',
+  mostly_data: 'mostly recorded data',
+  removal: 'mostly a removal',
+  mechanical: 'one mechanical change in many places',
+}
+
+/** What the diagnosis made of a large pull request, in words; `shape` may come from a stored record. */
+export function shapeSentence(shape: string, byFolder: boolean): string {
+  if (byFolder) return 'no plan could be made, so it was grouped by folder'
+  const known = SHAPES.find((one) => one === shape)
+  return `planned as ${SHAPE_WORDS[known ?? 'parts']}`
 }
 
 const strings = (value: unknown): string[] =>
@@ -114,11 +135,31 @@ function joinSmall(groups: readonly BigGroup[]): BigGroup[] {
 /** A group with a file of the risk list is read before one without: the money may run out. */
 const risky = (group: BigGroup): boolean => group.files.some((file) => file.kind === 'sensitive')
 
+/** The skimmed files the diagnosis asked for that fit one part, in its order. */
+function raisedData(files: readonly BigFile[], closer: readonly string[]): BigFile[] {
+  const skimmed = new Map(
+    files.filter((file) => file.level === 'skimmed').map((file) => [file.path, file]),
+  )
+  const taken: BigFile[] = []
+  for (const path of new Set(closer)) {
+    const file = skimmed.get(path)
+    if (file === undefined || taken.length >= GROUP_FILES) continue
+    if (charsOf(taken) + file.section.length <= GROUP_CHARS) {
+      taken.push({ ...file, level: 'full' })
+    }
+  }
+  return taken
+}
+
 export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null): BigPlan {
   const closer = new Set(diagnosis?.closer ?? [])
-  const raised = files.map((file): BigFile =>
-    closer.has(file.path) ? { ...file, level: LEVELS[LEVELS.length - 1]! } : file,
-  )
+  const data = raisedData(files, diagnosis?.closer ?? [])
+  const asData = new Set(data.map((file) => file.path))
+  const raised = files.flatMap((file): BigFile[] => {
+    if (asData.has(file.path)) return []
+    // A test or document may be asked for too; a skimmed file that did not fit stays skimmed.
+    return [file.level === 'lighter' && closer.has(file.path) ? { ...file, level: 'full' } : file]
+  })
   const full = raised
     .filter((file) => file.level === 'full')
     .flatMap((file) => piecesOf(file, GROUP_CHARS))
@@ -143,14 +184,22 @@ export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null):
   const generated = byFolder(last)
   let groups = [...joinSmall(proposed), ...generated]
   // However the diagnosis cut it, there are never many more groups than folders alone would give.
-  if (groups.length > byFolder(full).length + 2) groups = [...byFolder(first), ...generated]
+  const tooMany = groups.length > byFolder(full).length + 2
+  if (tooMany) groups = [...byFolder(first), ...generated]
   const inOrder = [
     ...groups.filter((group) => !generated.includes(group)),
     ...groups.filter((group) => generated.includes(group)),
   ]
   return {
     shape: diagnosis?.shape ?? 'parts',
-    groups: [...inOrder.filter(risky), ...inOrder.filter((group) => !risky(group))],
+    byFolder: diagnosis === null || tooMany,
+    groups: [
+      ...inOrder.filter(risky),
+      ...inOrder.filter((group) => !risky(group)),
+      ...(data.length === 0
+        ? []
+        : [{ name: 'recorded data the plan asked for', files: data, data: true as const }]),
+    ],
     lighter: inRuns(
       raised
         .filter((file) => file.level === 'lighter')

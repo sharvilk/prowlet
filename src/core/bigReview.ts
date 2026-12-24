@@ -15,7 +15,7 @@
 // glance needs only $0.30, taken from what is kept aside when the parts used up theirs. The trace of a part runs
 // at medium effort.
 // Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
-// which no finder of any part finished. When every one of those ran out of money the failure is `budget`, which
+// which no finder of any part finished. When any pass of such a run ran out of money the failure is `budget`, which
 // is not retried and names the setting to raise. Three failed passes in a row that are not about money also end it while
 // nothing has been read; after that, no more parts start, and what was read is posted and never approved.
 
@@ -60,8 +60,6 @@ import type { ReviewMd } from './watch-types.js'
 export type BigOptions = BigBar & {
   /** The dollars the whole review may spend; null for no limit. */
   budgetUsd: number | null
-  /** The files an earlier review of this same commit did not reach: their parts run first. */
-  first?: readonly string[]
 }
 
 /** The share of the money kept for the pass across the groups and the checks of the findings. */
@@ -89,10 +87,11 @@ export type BigRun = {
   files: BigFile[]
   groupUsd: number | null
   totalUsd: number | null
-  first: ReadonlySet<string>
   /** The files a review is expected to read, and the diff of those alone: coverage is worked out from these. */
   paths: string[]
   diff: ParsedDiff
+  /** The diff of every file, which `diff` is filtered from. */
+  whole: ParsedDiff
   /** The budget of the part being reviewed now; null while the whole review's applies. */
   scope: Scope | null
 }
@@ -111,9 +110,9 @@ export function bigRunOf(
     files,
     groupUsd,
     totalUsd: options.budgetUsd,
-    first: new Set((options.first ?? []).map(comparablePath)),
     paths: [],
     diff,
+    whole: diff,
     scope: null,
   }
   readOnly(run, new Set(files.filter((f) => f.level === 'skimmed').map((f) => f.path)))
@@ -124,7 +123,10 @@ export function bigRunOf(
 function readOnly(run: BigRun, skimmed: ReadonlySet<string>): void {
   const out = new Set([...skimmed].map(comparablePath))
   run.paths = run.files.map((f) => f.path).filter((path) => !skimmed.has(path))
-  run.diff = { ...run.diff, files: run.diff.files.filter((f) => !out.has(comparablePath(f.path))) }
+  run.diff = {
+    ...run.whole,
+    files: run.whole.files.filter((f) => !out.has(comparablePath(f.path))),
+  }
 }
 
 /** The diff of the files the findings (or the units) name, for a pass that judges them: never the whole of it. */
@@ -199,8 +201,6 @@ export type BigDone = {
   skimmedSeen: boolean
   /** Paths in a part whose correctness (or lighter) pass did not finish. */
   inPart: string[]
-  /** The paths of each part a pass finished for, in the order the parts ran. */
-  parts: string[][]
   acrossDone: boolean
   traceOff: boolean
 }
@@ -217,7 +217,7 @@ type Part = {
 }
 
 /** The parts in the order they run: the groups of code, then tests and documents, then the glance. */
-function partsOf(plan: BigPlan, trace: boolean, first: ReadonlySet<string>): Part[] {
+function partsOf(plan: BigPlan, trace: boolean): Part[] {
   const traced: PassName[] = trace ? ['trace'] : []
   const groups = plan.groups.map((group, at): Part => {
     const risk = riskFiles(group.files.map((f) => f.path))
@@ -235,7 +235,7 @@ function partsOf(plan: BigPlan, trace: boolean, first: ReadonlySet<string>): Par
     }
   })
   // With no code at all, the tests and documents are also traced and checked for intent.
-  const alone = plan.groups.length === 0
+  const alone = plan.groups.every((group) => group.data === true)
   const lighter = plan.lighter.map((files, at): Part => {
     const risk = riskFiles(files.map((f) => f.path))
     return {
@@ -247,10 +247,12 @@ function partsOf(plan: BigPlan, trace: boolean, first: ReadonlySet<string>): Par
         : ['lighter'],
     }
   })
-  const due = (part: Part): number =>
-    part.files.some((f) => first.has(comparablePath(f.path))) ? 0 : 1
+  // Data the diagnosis raised goes after the code, the tests and the documents.
+  const data = (part: Part): boolean => part.kind === 'group' && plan.groups[part.at]?.data === true
   return [
-    ...[...groups, ...lighter].sort((a, b) => due(a) - due(b)),
+    ...groups.filter((part) => !data(part)),
+    ...lighter,
+    ...groups.filter(data),
     ...(plan.skimmed.length === 0
       ? []
       : [{ kind: 'skimmed' as const, files: plan.skimmed, at: 0, passes: ['skimmed' as const] }]),
@@ -294,8 +296,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let inARow = 0
   let stopped = false
   let last = null as { failure: EngineFailure; stage: PassName } | null
-  /** The last failure of a part's pass that was not about money: then money is not why nothing was read. */
-  let other = null as { failure: EngineFailure; stage: PassName } | null
+  /** Some pass ran out of money. */
+  let broke = false
 
   const tally = (lens: LensName): Tally => {
     const known = tallies.get(lens) ?? { findings: 0, costUsd: 0, readCalls: 0, ran: 0 }
@@ -330,11 +332,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
       last = { failure: ran.failure, stage: pass }
-      if (ran.failure.kind !== 'budget' && pass !== 'skimmed') other = last
+      broke ||= ran.failure.kind === 'budget'
       missed()
       inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
       if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') {
-        if (finished === 0) return { stop: last }
+        if (finished === 0) return nothingRead()
         stopped = true
       }
       return false
@@ -344,7 +346,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens })
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
-      if (pass !== 'skimmed') other = last
       missed()
       return false
     }
@@ -357,6 +358,30 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     entry.readCalls += ran.value.toolCalls.filter((call) => call.tool === 'Read').length
     finished++
     return true
+  }
+
+  /**
+   * Why nothing of the change was read. Money that ran out in any pass makes it `budget`, whatever the other
+   * passes did, with what was really spent: it is never tried again by itself.
+   */
+  function nothingRead(): BigStop {
+    if (!broke && last !== null) return { stop: last }
+    const { failure } = fail(
+      'budget',
+      'the large pull request ran out of money before a part finished',
+    )
+    const spent = ctx.spentUsd()
+    const code = parts.filter((part) => part.kind !== 'skimmed').length
+    return {
+      stop: {
+        failure: {
+          ...failure,
+          ...(partCap > 0 ? { big: wanted(big, partCap, code) } : {}),
+          ...(spent > 0 ? { spentUsd: spent } : {}),
+        },
+        stage: last?.stage ?? 'correctness',
+      },
+    }
   }
 
   /** Whether the part that is running has spent its money. */
@@ -436,11 +461,12 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       return { stop: { failure: asked.failure, stage: 'diagnosis' } }
     }
     ctx.charge(asked)
+    broke ||= asked.failure.kind === 'budget'
   }
   const plan = planBig(big.files, asked.ok ? parseDiagnosis(asked.value.text) : null)
   readOnly(big, new Set(plan.skimmed.map((f) => f.path)))
 
-  const parts = partsOf(plan, ctx.trace, big.first)
+  const parts = partsOf(plan, ctx.trace)
   const told = { reviewMd: ctx.reviewMd, notes: ctx.notes, memory: ctx.memory }
   /** Paths with lines in a part no pass finished for, and paths a finished pass was shown some of. */
   const unshown = new Set<string>()
@@ -453,7 +479,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   /** The most one part could spend, for the message when none finished a pass within it. */
   let partCap = 0
   const inPart = new Set<string>()
-  const ranParts: string[][] = []
 
   for (const [index, part] of parts.entries()) {
     const hide = (): void => {
@@ -531,7 +556,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     else if (read === 0) hide()
     else {
       partsRan++
-      ranParts.push([...new Set(part.files.map((f) => f.path))])
       if (part.kind === 'group') groupsRan++
       for (const file of part.files) shown.add(file.path)
       const stop = await topUp(part.files, diff)
@@ -539,23 +563,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     }
   }
 
-  // Nothing of the change was read: a failed review, to be tried again, not a review to post.
-  if (partsRan === 0 && parts.some((part) => part.kind !== 'skimmed')) {
-    if (other !== null) return { stop: other }
-    const { failure } = fail('budget', 'every part of the large pull request ran out of money')
-    const spent = ctx.spentUsd()
-    const code = parts.filter((part) => part.kind !== 'skimmed').length
-    return {
-      stop: {
-        failure: {
-          ...failure,
-          ...(partCap > 0 ? { big: wanted(big, partCap, code) } : {}),
-          ...(spent > 0 ? { spentUsd: spent } : {}),
-        },
-        stage: last?.stage ?? 'correctness',
-      },
-    }
-  }
+  // Nothing of the change was read: a failed review, not a review to post.
+  if (partsRan === 0 && parts.some((part) => part.kind !== 'skimmed')) return nothingRead()
 
   big.scope = null
   let acrossDone = false
@@ -606,7 +615,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     stopped,
     skimmedSeen,
     inPart: [...inPart],
-    parts: ranParts,
     acrossDone,
     traceOff: !ctx.trace,
   }
@@ -630,12 +638,7 @@ const many = (n: number, one: string, more: string): string => `${n} ${n === 1 ?
  * What the review says about how it was read, and why it may not be approved. Counted from what was opened;
  * counts and fixed words only, no text of anyone's.
  */
-export function bigRead(
-  done: BigDone,
-  coverage: Coverage,
-  unchecked: boolean,
-  first: ReadonlySet<string> = new Set(),
-): BigRead {
+export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): BigRead {
   const { plan } = done
   const notReached = new Set(done.notReached.map(comparablePath))
   const opened = new Set(coverage.filesCovered.map(comparablePath))
@@ -660,11 +663,8 @@ export function bigRead(
     else if (opened.has(key) && !half.has(key)) counts[file.level === 'full' ? 'full' : 'lighter']++
     else inPart.push(file.path)
   }
-  let openedInPart = 0
   for (const file of coverage.required) {
-    if (file.covered || notReached.has(comparablePath(file.path))) continue
-    if (file.read) openedInPart++
-    else unopened++
+    if (!file.covered && !notReached.has(comparablePath(file.path))) unopened++
   }
   const skimmed = plan.skimmed.length
   const said = [
@@ -699,42 +699,30 @@ export function bigRead(
   ]
   const nothingClose = files.size === 0
   const nothingLooked = nothingClose && !done.skimmedSeen
+  const unseen = skimmed > 0 && !done.skimmedSeen
+  const installed = [...files.keys(), ...plan.skimmed.map((f) => f.path)].some((path) =>
+    path.split('/').includes('node_modules'),
+  )
+  const unfinished = done.unfinished || (!nothingClose && !done.acrossDone) || unchecked
   const holds: [boolean, BigHold][] = [
-    [nothingLooked, 'big_nothing'],
     [nothingClose, 'big_data_only'],
     [done.stopped, 'big_stopped'],
-    [done.notReached.length > 0, 'big_not_reached'],
-    [done.linesNotShown.length > 0, 'big_lines'],
+    [done.notReached.length > 0 || done.linesNotShown.length > 0 || unseen, 'big_not_reached'],
     [unopened > 0, 'big_unopened'],
-    [openedInPart > 0, 'big_opened_part'],
-    [done.unfinished, 'big_pass_failed'],
+    [installed, 'big_installed'],
+    [unfinished, 'big_pass_failed'],
     [done.traceOff, 'big_trace_off'],
-    [!done.acrossDone, 'big_across'],
-    [unchecked, 'big_checks'],
-    [skimmed > 0 && !done.skimmedSeen, 'big_skim'],
   ]
   const readCount = counts.full + counts.lighter + counts.deleted
-  const partial =
-    done.notReached.length > 0 ||
-    done.linesNotShown.length > 0 ||
-    inPart.length > 0 ||
-    (skimmed > 0 && !done.skimmedSeen)
+  const partial = done.notReached.length > 0 || done.linesNotShown.length > 0 || unseen
   const totals = new Map<string, number>()
   for (const path of files.keys()) {
     totals.set(folderOfFile(path), (totals.get(folderOfFile(path)) ?? 0) + 1)
   }
-  const againRead = [...new Set(done.parts.flat())].filter(
-    (path) => first.has(comparablePath(path)) && !half.has(comparablePath(path)),
-  )
   return {
+    shape: plan.shape,
+    byFolder: plan.byFolder,
     unread: byFolderOf(done.notReached, totals),
-    parts: done.parts.map((paths) =>
-      byFolderOf(
-        paths.filter((path) => !notReached.has(comparablePath(path))),
-        totals,
-      ),
-    ),
-    again: byFolderOf(againRead, totals),
     lines,
     hold: holds.find(([applies]) => applies)?.[1] ?? null,
     partial: partial ? readCount : null,

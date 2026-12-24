@@ -196,6 +196,9 @@ export type KeptCoverage = {
 
 /** The groups that ran of a big review, and the files it left out: at most 200 paths of each, with the whole count. */
 export type KeptBig = {
+  /** What the diagnosis made of it, and whether folders were used instead. Absent on an older record. */
+  shape?: string
+  byFolder?: boolean
   groups: number
   notReached: string[]
   notReachedCount: number

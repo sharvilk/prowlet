@@ -746,20 +746,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     deleted: verdict.deleted,
     binary: verdict.binary,
     openedOnly: verdict.openedNotReviewed,
-    ...(input.panel.big === undefined
-      ? {}
-      : {
-          howRead: {
-            lines: input.panel.big.lines,
-            notReached: input.panel.big.notReached,
-            outOfMoney: input.panel.big.outOfMoney,
-            partial: input.panel.big.partial,
-            nothingLooked: input.panel.big.nothingLooked,
-            unread: input.panel.big.unread,
-            parts: input.panel.big.parts,
-            again: input.panel.big.again,
-          },
-        }),
+    ...(input.panel.big === undefined ? {} : { howRead: input.panel.big }),
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     verdict: verdict.verdict,
