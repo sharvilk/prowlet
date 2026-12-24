@@ -631,8 +631,8 @@ newest review, in either of two ways:
   nothing for it.
 
 A review of yours written after you asked, while PRowlet reads, wins again: a Comment. Your own request for changes, while
-it stands, is not lifted by an ask on this Mac where the repository has `hold_for_others = true` (the default): dismiss it,
-approve, or ask on GitHub. Every other rule still applies (the safety scan, a review that may only comment, the checks).
+it stands, is never approved over because of an ask on this Mac, whatever `hold_for_others` says: dismiss it, approve, or
+ask on GitHub. Every other rule still applies (the safety scan, a review that may only comment, the checks).
 Where your reviews or the pull request's history cannot be read, PRowlet posts the Comment.
 
 **Follow-ups stop when you are taken off.** GitHub takes a team off the requested reviewers as soon as one of its members

@@ -3633,8 +3633,8 @@ PRowlet sends no approval and no request for changes over a review of the owner'
         none ─► does not stand (no timeline read)
         one submitted after the review was claimed (ReviewJob.claimedAt; for a hold, when it was made) ─► stands
         else the owner asked for this job's review on this Mac in a later second than the newest of them
-             (WatchState.ownAsks[jobId]) ─► does not stand (no timeline read), unless hold_for_others is true,
-             this is an approval and their standing opinion is a request for changes
+             (WatchState.ownAsks[jobId]) ─► does not stand (no timeline read), unless this is an approval and
+             their standing opinion is a request for changes
         else the newest of them is not older than the newest review_requested for the owner or a team of theirs ─► stands
                                                   older than it (asked again since) ─► does not stand
  reviews unreadable or cut, or the timeline unreadable ─► cannot say: held the same way
@@ -3663,9 +3663,9 @@ Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follo
 GitHub at 10:30 it may approve. With Review again at 11:30 instead, the review that click starts may approve, and the
 follow-up of a 12:00 push posts a Comment again.
 
-`hold_for_others = false` lets an ask on this Mac lift the owner's own request for changes too, as it lets PRowlet approve
-over anyone else's. Without an ask, that request holds in both settings. A request for changes of PRowlet's own is never
-held back by the owner's.
+An ask on this Mac never lets PRowlet approve over the owner's own request for changes, whatever `hold_for_others` says:
+an approval under the same account would replace it. A request for changes of PRowlet's own is not held back by the
+owner's.
 
 | Road to an approval or a request | What looks | Held |
 | --- | --- | --- |

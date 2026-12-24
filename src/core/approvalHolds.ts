@@ -747,7 +747,7 @@ export async function reDecideHold(
         hold.number,
         { login: env.login, teamIds: watcher.teamIds },
         hold.heldAt,
-        { at: watcher.ownAsks[hold.jobId], requestHolds: local.settings.holdForOthers },
+        { at: watcher.ownAsks[hold.jobId], requestHolds: true },
       )
   if (typeof words !== 'boolean') {
     defer()

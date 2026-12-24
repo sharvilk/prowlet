@@ -112,10 +112,10 @@ describe('the owner asked for the review again themselves', () => {
     }
   })
 
-  it('with hold_for_others = false the ask lets PRowlet approve over it', async () => {
+  it('hold_for_others = false does not let the ask approve over it either', async () => {
     const t = run({ ...approving, ...changes, holdForOthers: false })
     const step = await t.step()
-    assert.equal(t.w.approved().length, 1, step.note)
+    assert.deepEqual(wrote(t), COMMENT_ONLY, step.note)
   })
 
   it('a request they dismissed or followed with an approval no longer holds', async () => {

@@ -1274,7 +1274,7 @@ export async function approvalLook(
   )
   // a reason that lifts by itself leaves a hold, and none is made over a review of the owner's own
   if (why === null || liftsByItself(why)) {
-    const held = await ownWords(input, repo, look.settings.holdForOthers)
+    const held = await ownWords(input, repo, true)
     if (held !== null && (why === null || held.why === 'own_review')) return { why: held.why }
   }
   if (why === null) return null
@@ -1285,7 +1285,7 @@ export async function approvalLook(
 
 /**
  * Holds an approval or a request back where the owner's own review stands, or where that could not be read.
- * `requestHolds`: their own request for changes holds although they asked for this review afterwards.
+ * `requestHolds`, for an approval: their own request for changes holds although they asked for this review afterwards.
  */
 async function ownWords(
   input: PublishStepInput,
@@ -1738,7 +1738,7 @@ function heldByEarlierScan(p: Plan): Plan {
 async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): Promise<Plan> {
   const { decision } = p
   if (decision.kind !== 'comment' || !liftsByItself(decision.notApproved)) return p
-  const held = await ownWords(input, repo, input.approval.holdForOthers)
+  const held = await ownWords(input, repo, true)
   if (held?.why !== 'own_review') return p
   return { ...p, decision: { ...decision, notApproved: 'own_review' } }
 }
