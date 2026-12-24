@@ -373,7 +373,9 @@ one stood aside. `run --once` and dry runs do not stand aside.
 
 **What is not paid twice.** When a usage limit, a restart or a new commit stops a big review, the next one takes the
 passes that had finished, for up to two days: after a new commit, those of the parts it left alone, except the one that
-compares the commit messages with the code. The checks and the pass across always run again.
+compares the commit messages with the code. The checks and the pass across always run again, and before an approval so
+does the trace of any part whose trace came from an earlier commit. A review that keeps its passes stops at a new commit
+however much it has spent, unless you asked for it or it is a dry run.
 
 **Limits.** `max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
 [What stays fixed](#what-stays-fixed).
@@ -979,7 +981,8 @@ not run the second reading: it says so, and asking again runs it. No second trac
 only get a Comment whatever it finds: the safety scan matched (in this review or an earlier one of the commit), a
 review of your own stands on the pull request, or the review may only comment because you were taken off. An approval always rests on a trace that
 finished. In a [big pull request](#big-pull-requests) the second reading goes part by part, on what is left of
-`big_review_budget_usd`, and a part whose first trace did not finish keeps it from being approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
+`big_review_budget_usd`, a part whose trace was taken from a review of an earlier commit included, and a part whose
+first trace did not finish keeps it from being approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
 it, and `trace_effort` does not matter then.
 
 Before the second reading PRowlet looks whether an approval is possible at all. That costs a repository that approves and

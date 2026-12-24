@@ -1015,11 +1015,13 @@ before the write keeps the day's review count (it ran); one the owner asked for 
 
 A review that nobody asked for by hand checks, before each pass after the first, whether its pull request's head is
 still the commit under review. When the head moved and the review has spent less than half of its budget, the review
-stops there and its pull request goes to the new head; the passes that would have followed are never paid for. Before
+stops there and its pull request goes to the new head; the passes that would have followed are never paid for. A big
+review that keeps its finished passes stops however much it has spent, for it loses nothing by
+stopping ("A big review keeps the passes it finished"). Before
 this a review whose head moved ran every pass and was thrown away at the publish step.
 
 ```text
- pass 1 ─► [spent less than half?] ─ no ─► pass 2 ─► ... (as always; the publish step still looks at the head)
+ pass 1 ─► [spent less than half, or keeping passes?] ─ no ─► pass 2 ─► ... (the publish step still looks)
                  │ yes
                  ▼
           GET the pull request (conditional) ─ same head, 304, any failure ─► pass 2 ─► ...
@@ -1038,7 +1040,7 @@ this a review whose head moved ran every pass and was thrown away at the publish
   question sends the ETag of its last answer, so a pull request nobody touched is answered with a free 304. One request goes
   out per pass boundary and answers both questions, the head and the end. It goes out at every boundary, also once half
   of the budget is spent, because a close is looked for however much was spent (see "Closed or merged while it is
-  read"); only the head's answer is ignored from there on. Before a big or a second reading the head is asked about once
+  read"); only the head's answer is ignored from there on, unless the review keeps its passes. Before a big or a second reading the head is asked about once
   more, as below.
 - **A failed read never stops a review.** A thrown error, a read past its timeout, a status other than 200 or 304,
   the request reserve refusing (it refuses without sending anything and throws `rate_limited`), or a body whose
@@ -1321,6 +1323,8 @@ out of money before it finished: each had at most $6. Raise `big_review_budget_u
 **Read again before an approval, part by part.** A part is traced at `trace_effort`; the pass across runs at the deeper of
 that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for each part that was read and had no trace
 as deep as an approval needs, the lighter batches included (skimmed files are never in it). The second reading of the
+It also holds one for a part whose trace was taken from a review of an earlier commit, however deep it was: a reading
+of another commit is not the second reading of this one ("A big review keeps the passes it finished"). The second reading of the
 panel ("The second trace before an approval") runs those one after another instead of one prompt with the whole diff, each
 with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
 review with a hold (`big_*`) never pays for it.
@@ -1407,9 +1411,26 @@ of the same pull request pays for the parts that changed, the pass across and th
 ```
 
 **What may be taken:** the plan and each part's trace, correctness, intent, security, scrutiny, lighter and skimmed
-pass. Nothing else, so a review that takes passes decides what one that runs them all would decide, given the same
-answers: the checks that drop or keep a finding always run on the newest commit. A kept finding is placed on the new
-diff and sent to the verifier like a fresh one, so one that a commit fixed elsewhere can be refuted there.
+pass. Everything else runs again, so the checks that drop or keep a finding always read the newest commit. A kept
+finding is placed on the new diff and sent to the verifier like a fresh one, so one that a commit fixed elsewhere can be
+refuted there.
+
+**Nothing becomes easier to approve.** Two rules see to what a kept pass or a kept plan did not look at:
+
+- A trace taken from a review of an **earlier commit** does not count as the reading an approval rests on, also where
+  `trace_effort` is as deep as `approval_trace_effort`. Its part is traced again before an approval, on the commit under
+  review. One taken from a review of the same commit counts.
+- The kept plan was made without the **files added since**. When some of them would be read only in part or skimmed
+  (tests, documents, recorded data and the like), the diagnosis is asked again (and paid for), and only its request for a closer read of those
+  files is used; the groups stay. Its answer is kept with the plan, at the plan's age, so the same files are not asked
+  about twice. An answer that cannot be read is not kept, and the question is asked again the next time.
+
+```text
+ kept plan has seen:  a.ts  b.ts
+ new commit adds:     tests/fixtures/customers.json     (skimmed unless someone asks)
+ next review:         diagnosis asked again ─► "closer": [customers.json] ─► read in full
+                      the groups of a.ts and b.ts are untouched
+```
 
 **What makes a pass the same.** The hash is over the prompt built without the map of the other parts, and, for the
 trace only, without the commit messages. The pass itself is still sent both.
@@ -1450,23 +1471,34 @@ one can move files between batches.
 **Searches.** A Grep or Glob limited to a file or a folder counts as opening every file under it that changed; for a
 Glob that is its `path` and the folders its pattern names before the first wildcard. A search of the whole checkout is
 not compared: nearly every pass makes one, so comparing it would run everything after any commit. What such a search
-showed may be out of date, and the pass across and the checks, which run on the newest commit, are what cover that.
+showed a taken pass may be out of date. The pass across and the checks run on the newest commit, and before an approval
+a part with a taken trace is traced again; a correctness or security pass taken after such a search is not run again.
 What a lookup tool showed a pass is not compared either.
 
 **What is stored** is the answer as parsed and cleaned (no more code than its findings quote), or the plan's groups and
-paths; the paths and line ranges opened, the places searched, the cost, the commit and the hash. Never the text a pass
-was sent, so never a prompt or a diff. A pass whose answer still holds something redaction would take out, that was
-refused a tool, or whose text is over 500,000 characters is not kept.
+paths; the paths and line ranges opened, the places searched, the commit and the hash. Never the text a pass was sent,
+so never a prompt or a diff. A pass is not kept when its answer still holds something redaction would take out, when it
+was refused a tool or worked on a place outside the checkout, when a path or a Glob pattern it used was too long to
+record, or when its text is over 500,000 characters.
 
-**Money.** A taken pass is charged nothing: not to this review, not to today, not to the big review's budget, so the
-budget reaches further. The history line of the review, the record and the window say how many passes were taken.
+**Money.** A taken pass is charged nothing: not to this review, not to today, not to the big review's budget. The kept
+passes are looked up before any money is counted, so a part with nothing left to pay is taken whole whether or not money
+is left, and what is left is shared among the parts that still have a pass to pay for. The history line of the review,
+the record and the window say how many passes were taken.
 
-**When rows go:** the review of the pull request finishes, posted or recorded, a dry run too (so "Review again" on the
-same commit after it starts from nothing); the pull request is read as closed without merging; its job is dropped for
-another reason; its repository is no longer on the watch list, at the next check of it; `prowlet reset`; the retention
-sweep after two days. A merged pull request keeps its rows until its review ends or the two days are over. At most 100
-rows are held for one pull request and 400 in all, the oldest going first: a very large pull request needs some 60, and
-the limits keep a file of stopped reviews from growing without bound.
+**A moved head.** A review that keeps its passes stops at a moved head before the next pass it would pay for, however
+much it has spent: what it finished is not lost. A head that moved only by the time of publishing leaves the rows too.
+
+**When rows go:** the review of the pull request finishes on the commit that is still its head, posted or recorded, a
+dry run too (so "Review again" on the same commit after it starts from nothing); the pull request is read as closed
+without merging; its job is dropped for another reason; its repository is no longer on the watch list, at the next
+check of it; `prowlet reset`; the retention sweep after two days. A merged pull request keeps its rows until its review
+ends or the two days are over.
+
+**Limits.** One pull request holds at most 126 rows (the plan and five passes for each of 25 parts), all pull requests
+together 400 rows and 50,000,000 characters of text. Past a limit the row longest unused goes first, taking a row being
+a use of it, and a plan goes only after every other row. The sizes this gives on disk, and what a save costs there, are
+in [`ports/README.md`](../ports/README.md), "Kept finder passes".
 
 | What goes wrong | What happens |
 | --- | --- |
@@ -1476,6 +1508,7 @@ the limits keep a file of stopped reviews from growing without bound.
 | git cannot say what changed since the row's commit (a force-push dropped it) | a pass that opened or searched a place runs |
 | A file was renamed out of the way in the checkout (an instruction file) and any such name changed | a pass that opened it runs |
 | A pass opened or searched a place outside the checkout | it is not kept |
+| A limit on rows or characters is reached | the rows longest unused go; their passes run again |
 
 The review shows no error for any of these; it costs what a review that keeps nothing costs. No alert watches this:
 nothing here can stop a review or change what it decides.
