@@ -51,6 +51,8 @@ const NOT_A_REASON = new Set([
   'REQUEST_REFUSED_SENTENCE',
   'REQUEST_TOO_MANY_REVIEWS_SENTENCE',
   'HIDDEN_IN_CODE_NOTICE',
+  // said only after `MERGED_SUMMARY`, which is the reason a row shows
+  'MERGED_NOTICES',
 ])
 
 /** The text a constant holds: a literal, a template (its values as `x`), a sum of those, or an object of them. */
@@ -135,6 +137,7 @@ describe('every reason an item can wait', () => {
       'REQUEST_NOTICES',
       'PRETRUST_SENTENCE',
       'UNEXPECTED_SUMMARY',
+      'MERGED_SUMMARY',
     ]) {
       assert.ok(names.has(name), name)
     }

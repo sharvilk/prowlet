@@ -2713,6 +2713,11 @@ describe('prowlet run --once', () => {
         [],
       )
       assert.equal(store.listJobs()[0]?.attempts, 0)
+      assert.equal(store.countPending(), 1, 'the pull request is read again')
+      assert.deepEqual(
+        store.listUsage(null).map((row) => row.outcome),
+        ['stopped'],
+      )
 
       // the next pass reads the closed pull request and retires the job: no second review is paid for
       let again = 0

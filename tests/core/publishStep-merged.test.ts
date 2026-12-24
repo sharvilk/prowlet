@@ -5,10 +5,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { NO_SIGNALS } from '../../src/core/findings.js'
+import { shortReason } from '../../src/core/menubar-model.js'
 import { publishStep } from '../../src/core/publishStep.js'
-import { CLEAR_STATE, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
+import { markerFor } from '../../src/core/marker.js'
+import { CLEAR_STATE, HEAD, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
-import { sha } from '../fixtures/github.js'
+import { OWNER, sha } from '../fixtures/github.js'
 
 const MERGED: Setup['after'] = { state: 'closed', merged: true }
 const LATER: Setup['after'] = { state: 'closed', merged: true, head: sha(0xc1) }
@@ -142,4 +145,170 @@ describe('a pull request already merged when the publish step first reads it', (
       assert.match(step.notification?.summary ?? '', /^Merged while PRowlet was reading it, so no/)
     })
   }
+})
+
+const SECRETS = { ...NO_SIGNALS, secrets: 2, redactionKinds: { 'github-token': 1, secret: 1 } }
+const withSecrets = () => outcomeOf({ kept: [major(), nit()], signals: SECRETS })
+
+/** The sentences an open pull request's owner is told beside a review, and a merged one's must be told too. */
+const KEPT: [string, (t: ReturnType<typeof build>) => void, Setup, RegExp][] = [
+  ['the replaced secrets', () => {}, { outcome: withSecrets() }, /replaced with markers/],
+  [
+    'being taken off the reviewers',
+    (t) => void (t.input.job = { ...t.input.job, commentOnly: 'removed' }),
+    { outcome: withFindings() },
+    /taken off the reviewers by hand/,
+  ],
+]
+
+describe('the owner of a merged pull request is told what an open one tells him', () => {
+  for (const [what, tweak, over, said] of KEPT) {
+    for (const publish of ['post', 'draft'] as const) {
+      it(`says ${what}, publish = ${publish}`, async () => {
+        for (const pull of [undefined, MERGED, LATER]) {
+          const t = build({ publish, ...over, ...(pull === undefined ? {} : { pull }) })
+          tweak(t)
+          const step = await publishStep(t.input)
+          assert.match(step.notification?.summary ?? '', said, JSON.stringify(pull))
+        }
+      })
+    }
+  }
+
+  it('says the earlier findings and the split severity', async () => {
+    for (const publish of ['post', 'draft'] as const) {
+      const outcome = outcomeOf({ kept: [major()] })
+      const t = build({ publish, outcome, pull: MERGED })
+      t.input.panel = {
+        ...t.input.panel,
+        earlier: {
+          entries: [
+            { title: 'an old one', path: 'src/a.ts', severity: 'major', status: 'still' },
+          ] as never,
+        },
+      }
+      const step = await publishStep(t.input)
+      assert.match(
+        step.notification?.summary ?? '',
+        /Since the last review: fixed 0, still open 1\./,
+      )
+    }
+  })
+
+  it('puts the replaced secrets before the reason, which goes last, and cuts no word', async () => {
+    const t = build({
+      outcome: withSecrets(),
+      pull: { ...MERGED, association: 'CONTRIBUTOR' },
+    })
+    const step = await publishStep(t.input)
+    const summary = step.notification?.summary ?? ''
+    assert.match(summary, /^Merged while PRowlet was reading it, so no draft was made\./)
+    const secrets = summary.indexOf('replaced with markers')
+    const reason = summary.indexOf('The author')
+    assert.ok(secrets > 0 && reason > secrets, summary)
+    assert.ok(summary.length <= 300)
+    assert.match(summary, /(\.|\u2026)$/)
+  })
+
+  it('counts no refuted finding, and gives the reason a review needed the owner', async () => {
+    const t = build({
+      outcome: outcomeOf({ kept: [major()], dropped: [major('r')] }),
+      pull: { ...MERGED, association: 'CONTRIBUTOR' },
+    })
+    const summary = (await publishStep(t.input)).notification?.summary ?? ''
+    assert.match(summary, /The review found 1 major finding;/)
+    assert.doesNotMatch(summary, /refuted/)
+    assert.ok(summary.includes('The author'), summary)
+  })
+
+  it('keeps the scan and hidden-character warnings on a posted one, without a word on approving', async () => {
+    const t = build({
+      publish: 'post',
+      outcome: outcomeOf({ kept: [major()] }),
+      pull: MERGED,
+    })
+    t.input.earlierScan = () => ({ signals: [], total: 0 })
+    const summary = (await publishStep(t.input)).notification?.summary ?? ''
+    assert.deepEqual(writes(t), ['createCommentReview'])
+    assert.match(summary, /safety scan matched text/)
+    assert.match(summary, /a person should look/)
+    assert.doesNotMatch(summary, /approv/i)
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /approv/i)
+  })
+})
+
+describe('the menu row and the other notices of a merged pull request', () => {
+  const merged = /^Merged while PRowlet was reading it/
+
+  it('says so in a few words, and a posted one does not wait', async () => {
+    const drafted = await publishStep(build({ outcome: withFindings(), pull: MERGED }).input)
+    assert.equal(shortReason(drafted.notification?.summary ?? ''), 'Merged meanwhile')
+    const posted = await publishStep(
+      build({ publish: 'post', outcome: withFindings(), pull: MERGED }).input,
+    )
+    assert.equal(posted.notification?.kind, 'posted')
+  })
+
+  it('says it first when GitHub refuses the commit that was read after a force-push', async () => {
+    const t = build({ publish: 'post', outcome: withFindings(), pull: LATER })
+    t.w.commentWith(() => ({ ok: false, kind: 'commit_not_in_pull_request', message: 'x' }))
+    const step = await publishStep(t.input)
+    assert.match(step.notification?.summary ?? '', merged)
+  })
+
+  it('says it first when the review needs the owner and may leave no draft', async () => {
+    // no findings to draft, from an author who is not a member
+    const t = build({ publish: 'post', pull: { ...MERGED, association: 'CONTRIBUTOR' } })
+    const step = await publishStep(t.input)
+    assert.deepEqual(writes(t), [])
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.match(step.notification?.summary ?? '', merged)
+  })
+
+  for (const [what, body, head] of [
+    ['a review of the owner in progress', 'my own notes', HEAD],
+    ['an earlier PRowlet draft', `x\n\n${markerFor(sha(0x99))}`, sha(0x99)],
+  ] as const) {
+    it(`says it first when ${what} is in the way`, async () => {
+      const t = build({
+        publish: 'post',
+        outcome: withFindings(),
+        pull: LATER,
+        reviews: [
+          {
+            id: 9,
+            state: 'PENDING',
+            user: { login: OWNER },
+            body,
+            commit_id: head,
+            submitted_at: null,
+          },
+        ],
+      })
+      const step = await publishStep(t.input)
+      assert.deepEqual(writes(t), [])
+      assert.match(step.notification?.summary ?? '', merged)
+    })
+  }
+})
+
+describe('a dry run on a merged pull request', () => {
+  it('says what would really happen', async () => {
+    const cases: [Setup, string][] = [
+      [{ publish: 'post' }, 'would post a Comment review that says it was merged meanwhile'],
+      [
+        { publish: 'post', approve: true, prState: CLEAR_STATE },
+        'would post a Comment review that says it was merged meanwhile',
+      ],
+      [{}, 'would write nothing: merged meanwhile, so no draft is made'],
+    ]
+    for (const [over, words] of cases) {
+      const t = build({ ...over, dry: true, outcome: withFindings(), pull: LATER })
+      const step = await publishStep(t.input)
+      assert.ok(step.note.startsWith(words), step.note)
+      assert.match(step.notification?.summary ?? '', /^Merged while PRowlet was reading it/)
+      assert.notEqual(step.notification?.kind, 'approved')
+      assert.equal(step.notification?.dry, true)
+    }
+  })
 })

@@ -28,7 +28,10 @@ type Seen = { moved: string | null; ended: PullEnd | null }
 
 const UNCHANGED: Seen = { moved: null, ended: null }
 
-/** The question about the head (the call itself) and about the pull request's end, over one remembered answer. */
+/**
+ * The question about the head (the call itself) and about the pull request's end, over one read: asked together, the
+ * end first, they cost one GET.
+ */
 export type HeadWatch = (() => Promise<string | null>) & { ended: () => Promise<PullEnd | null> }
 
 /** What one answer of `GET pulls/N` says, for a review of `reviewed`. */
@@ -95,7 +98,16 @@ export function headWatch(input: {
       release?.()
     }
   }
-  return Object.assign(async () => (await look()).moved, {
-    ended: async () => (await look()).ended,
-  })
+  // one read answers both: what `ended` read is what the next question about the head is answered from
+  let held: Seen | null = null
+  const moved = async (): Promise<string | null> => {
+    const seen = held ?? (await look())
+    held = null
+    return seen.moved
+  }
+  const ended = async (): Promise<PullEnd | null> => {
+    held = await look()
+    return held.ended
+  }
+  return Object.assign(moved, { ended })
 }

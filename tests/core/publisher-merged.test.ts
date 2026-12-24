@@ -300,3 +300,91 @@ describe('property: a merged pull request never reaches an approval or a request
     assert.equal(seen.size, NAMES.length)
   })
 })
+
+describe('a pull request merged or closed between the last look and the write', () => {
+  /** The first read answers open, the one right before the record answers `then`. */
+  const changes = (name: Name, then: LivePull | null | 'throws') => {
+    const made = build(name, open)
+    let reads = 0
+    const input = {
+      ...made.input,
+      readPull: () => {
+        if (++reads === 1) return Promise.resolve(open)
+        return then === 'throws' ? Promise.reject(new Error('boom')) : Promise.resolve(then)
+      },
+    } as PublishInput
+    return { ...made, input, reads: () => reads }
+  }
+  const RECORDED: Name[] = ['approve', 'approveMinors', 'request']
+
+  for (const name of RECORDED) {
+    it(`takes the merged path for ${name}, with no record`, async () => {
+      for (const then of [merged, mergedLater]) {
+        const { input, w, asked, reads } = changes(name, then)
+        const result = await publish(input)
+        assert.equal(result.kind, 'posted')
+        assert.ok(result.kind === 'posted' && result.merged !== undefined)
+        assert.deepEqual(writes(w), ['createCommentReview'])
+        assert.equal(reads(), 2)
+        assert.ok(!asked.includes('logApproval') && !asked.includes('logRequest'), String(asked))
+      }
+    })
+
+    it(`writes nothing for ${name} when it was closed, with no record`, async () => {
+      const { input, w, asked } = changes(name, closed)
+      assert.equal((await publish(input)).kind, 'closed')
+      assert.deepEqual(writes(w), [])
+      assert.ok(!asked.includes('logApproval') && !asked.includes('logRequest'), String(asked))
+    })
+
+    it(`sends ${name} out as a Comment when that read fails`, async () => {
+      const { input, w, asked } = changes(name, 'throws')
+      assert.equal((await publish(input)).kind, 'posted')
+      assert.deepEqual(writes(w), ['createCommentReview'])
+      assert.ok(!asked.includes('logApproval') && !asked.includes('logRequest'), String(asked))
+    })
+  }
+
+  it('reads once for a Comment and a draft, and twice for an open approval or request', async () => {
+    for (const [name, expected] of [
+      ['comment', 1],
+      ['draft', 1],
+      ['approve', 2],
+      ['request', 2],
+    ] as const) {
+      const made = build(name, open)
+      let reads = 0
+      const readPull = () => {
+        reads++
+        return Promise.resolve(open)
+      }
+      await publish({ ...made.input, readPull } as PublishInput)
+      assert.equal(reads, expected, name)
+    }
+  })
+})
+
+describe('what a merged Comment keeps', () => {
+  it('is marked merged also when its answer was lost and it was found', async () => {
+    const { input, w } = build('comment', mergedLater)
+    w.commentWith(() => ({ ok: false, kind: 'server', message: 'no' }))
+    const found = { ...input, lookUpPosted: () => Promise.resolve(808) } as PublishInput
+    const result = await publish(found)
+    assert.ok(result.kind === 'posted' && result.reviewId === 808)
+    assert.deepEqual(result.merged, { laterHead: true })
+  })
+
+  it('says where the scan matched and that a person should look, and nothing about approving', async () => {
+    for (const places of [
+      null,
+      { signals: [{ source: 'title', kind: 'phrase', code: 'x' }], total: 1 },
+    ]) {
+      const made = build('comment', merged)
+      await publish({ ...made.input, scanHold: { places } } as PublishInput)
+      const body = made.w.commented()[0]?.body ?? ''
+      assert.match(body, /The safety scan matched text in this pull request/)
+      assert.match(body, /a person/)
+      assert.doesNotMatch(body, /approv/i)
+    }
+  })
+})

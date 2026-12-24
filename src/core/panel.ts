@@ -932,13 +932,19 @@ async function runPasses(
     }
   }
 
+  // What was last asked about the end, good until a pass or a gap has gone by: one read for everything asked between.
+  let lastEnd: { ended: PullEnd | null } | null = null
   /** How the pull request ended, as far as it can be told; a question that fails is a pull request still open. */
   const endedNow = async (): Promise<PullEnd | null> => {
+    if (lastEnd !== null) return lastEnd.ended
+    let ended: PullEnd | null = null
     try {
-      return (await options.pullEnded?.()) ?? null
+      ended = (await options.pullEnded?.()) ?? null
     } catch {
-      return null
+      // still open
     }
+    lastEnd = { ended }
+    return ended
   }
   const mergedNow = async (): Promise<boolean> => (await endedNow()) === 'merged'
   /** A top-up that runs only for an approval opens nothing on a merged pull request. */
@@ -1004,6 +1010,7 @@ async function runPasses(
         }
       }
     }
+    lastEnd = null
     // A part of a big review shares out its own money, not the whole review's.
     const scope = big?.scope ?? null
     const budgetUsd =
@@ -2162,8 +2169,6 @@ async function runPasses(
   }
   const done = (panel: PanelResult): PanelReviewResult => ({ ok: true, diff: request.diff, panel })
   if (options.wouldApprove === undefined || deepReads.length === 0) return done(assembled())
-  // nothing approves a merged pull request
-  if (await mergedNow()) return done({ ...assembled(), deepTrace: 'not_run' })
 
   let approvable = true
   try {
@@ -2171,7 +2176,8 @@ async function runPasses(
   } catch {
     // not knowing is not a no: the second reading runs
   }
-  if (!approvable) return done({ ...assembled(), deepTrace: 'not_run' })
+  // nothing approves a merged pull request either
+  if (!approvable || (await mergedNow())) return done({ ...assembled(), deepTrace: 'not_run' })
 
   // What is left of the review's budget is the second reading's: the whole of it for the trace, then what that left
   // for the checks of what it found.
@@ -2213,6 +2219,8 @@ async function runPasses(
   // A head that moved is not approved whatever the second reading says, so it is not paid for: asked before the first
   // reading and again after each gap. A head that cannot be read is a head that did not move.
   const headGone = async (): Promise<boolean> => {
+    // the end is asked first, so the two share one read
+    await endedNow()
     try {
       return ((await options.headMoved?.()) ?? null) !== null
     } catch {
@@ -2234,7 +2242,8 @@ async function runPasses(
     }
     if (big !== null && options.standAside !== undefined) {
       await options.standAside()
-      if ((await headGone()) || (await mergedNow())) {
+      lastEnd = null
+      if ((await mergedNow()) || (await headGone())) {
         whole = false
         break
       }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { headWatch } from '../../src/core/headWatch.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelOptions, PanelRequest } from '../../src/core/panel.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
+import { FakeGithub, json } from '../fake-github.js'
 import { plainFile } from '../fakes.js'
 import { readOf, streamOf } from '../tripwireFixtures.js'
 
@@ -291,7 +293,7 @@ describe('a review whose pull request was closed or merged', () => {
       pullEnded: ending(() => 'merged').pullEnded,
     })
     assert.ok(result.ok)
-    assert.equal(would, 0)
+    assert.equal(would, 1)
     assert.equal(result.panel.deepTrace, 'not_run')
     assert.equal(passes(), 4, 'the trace and the three lenses')
   })
@@ -302,5 +304,81 @@ describe('a review whose pull request was closed or merged', () => {
     })
     assert.ok(result.ok)
     assert.equal(passes(), 3)
+  })
+})
+
+/** The real watch over a pull request that stays open and unchanged, with every read counted. */
+function realWatch() {
+  const gh = new FakeGithub().on(
+    '/repos/acme/api/pulls/7$',
+    json(200, { state: 'open', merged: false, head: { sha: SHA } }),
+  )
+  const watch = headWatch({
+    http: gh,
+    sleep: (_ms, signal) =>
+      new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true })),
+    owner: 'acme',
+    name: 'api',
+    number: 7,
+    head: SHA,
+  })
+  return { gh, watch }
+}
+
+describe('what a review of an open pull request reads of GitHub', () => {
+  const cases: [string, readonly string[], Partial<PanelOptions>][] = [
+    ['the lenses', ['src/a.ts'], {}],
+    ['a read pass', ['docs/guide.md'], { readDocsAndTests: true, approvalPossible: true }],
+    ['a top-up', ['src/a.ts', 'src/b.ts'], { topup: 'for_approval', approvalPossible: true }],
+    [
+      'a second reading',
+      ['src/a.ts'],
+      {
+        trace: true,
+        traceEffort: 'low',
+        approvalTraceEffort: 'xhigh',
+        wouldApprove: async () => true,
+      },
+    ],
+  ]
+  for (const [what, files, options] of cases) {
+    it(`is one read per question of its head, as before, with ${what}`, async () => {
+      const alone = realWatch()
+      const both = realWatch()
+      // a budget far from half spent, so that the head is asked about at every boundary in both runs
+      const spend = { ...options, totalBudgetUsd: 100 }
+      await run(files, { ...spend, headMoved: alone.watch })
+      await run(files, { ...spend, headMoved: both.watch, pullEnded: both.watch.ended })
+      assert.ok(alone.gh.calls.length > 0)
+      assert.equal(both.gh.calls.length, alone.gh.calls.length)
+    })
+  }
+
+  it('still stops for a head that moved, from the one read', async () => {
+    const { gh, watch } = realWatch()
+    gh.on(
+      '/repos/acme/api/pulls/7$',
+      json(200, { state: 'open', merged: false, head: { sha: NEW } }),
+    )
+    const { result } = await run(['src/a.ts'], { headMoved: watch, pullEnded: watch.ended })
+    assert.ok(!result.ok && result.failure.kind === 'head-moved')
+    assert.equal(gh.calls.length, 1)
+  })
+})
+
+describe('a pull request closed during the second reading', () => {
+  it('ends the review there', async () => {
+    let passes = 0
+    const { result } = await run(['src/a.ts'], {
+      trace: true,
+      traceEffort: 'low',
+      approvalTraceEffort: 'xhigh',
+      wouldApprove: async () => {
+        passes++
+        return true
+      },
+      pullEnded: async () => (passes > 0 ? 'closed' : null),
+    })
+    assert.ok(!result.ok && result.failure.kind === 'pull-request-closed')
   })
 })
