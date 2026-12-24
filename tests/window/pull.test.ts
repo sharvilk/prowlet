@@ -1714,3 +1714,25 @@ describe('what a finding outside the changed files says of its file', () => {
     assert.doesNotMatch(textOf(pull.findingCard(finding())), /It clears when/)
   })
 })
+
+describe('a large review on the page', () => {
+  const read = (reused?: number): string => {
+    const big = {
+      groups: 3,
+      planned: 'planned as a change in several parts',
+      lines: [],
+      notReached: [],
+      notReachedCount: 0,
+      skimmed: [],
+      skimmedCount: 0,
+      ...(reused === undefined ? {} : { reused }),
+    }
+    return allText(view({ detail: detail({ big }) }))
+  }
+
+  it('says how many passes were taken from an earlier review', () => {
+    assert.ok(read(9).includes(' 9 passes were taken from an earlier review of it.'))
+    assert.ok(read(1).includes(' 1 pass was taken from an earlier review of it.'))
+    assert.ok(!read().includes('earlier review'))
+  })
+})
