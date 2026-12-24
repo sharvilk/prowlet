@@ -8,6 +8,7 @@ import { systemClock } from '../src/ports/clock.js'
 import { nodeLiveTerminal } from '../src/ports/liveTerminal.js'
 import { processSignals } from '../src/ports/signals.js'
 import { systemSleeper } from '../src/ports/sleep.js'
+import { nodeTerminal } from '../src/ports/terminal.js'
 import { PLIST, ran, rig } from './setup-rig.js'
 
 /** How long each stand-in program takes, by its name. */
@@ -27,6 +28,8 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
 async function run(command: string, end: string): Promise<number> {
   const failing = end === 'fail'
   const restart = command === 'restart'
+  // `init-ask` asks its questions, on the real terminal
+  const asks = end === 'ask'
   const r = await rig({
     ...(restart ? { loaded: true, files: { [PLIST]: await installedService() } } : {}),
     ...(command === 'doctor' && end === 'ok' ? { passOnSleep: 1 } : {}),
@@ -47,6 +50,7 @@ async function run(command: string, end: string): Promise<number> {
     clock: systemClock,
     live: nodeLiveTerminal(),
     signals: processSignals,
+    setup: asks ? { ...r.ports.setup, terminal: nodeTerminal() } : r.ports.setup,
     sleeper: {
       async sleep(ms, signal) {
         looked ??= Date.now()
@@ -66,8 +70,9 @@ async function run(command: string, end: string): Promise<number> {
       },
     },
   }
-  const argv =
-    command === 'init'
+  const argv = asks
+    ? ['init']
+    : command === 'init'
       ? ['init', '--yes', '--repos', 'octo/app']
       : command === 'menubar'
         ? ['menubar', 'install']

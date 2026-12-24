@@ -592,7 +592,7 @@ async function restartSystemd(
 
 /** What `restartService` did: restarted the live service, or found nothing to restart and said why. */
 export type RestartOutcome =
-  | { ok: true; message: string; kind: ServiceKind }
+  | { ok: true; message: string; note?: string; kind: ServiceKind }
   | { ok: false; reason: string }
   | { ok: 'foreground'; pid: number }
 
@@ -605,10 +605,7 @@ export type RestartOutcome =
  * left alone with a sentence naming `prowlet service install`: restart never sets one up. So is
  * one whose lock a foreground PRowlet holds (the service is only waiting for it).
  */
-export async function restartService(
-  ports: ServicePorts,
-  hooks: { onStop?: () => void } = {},
-): Promise<RestartOutcome> {
+export async function restartService(ports: ServicePorts): Promise<RestartOutcome> {
   const { setup } = ports
   const manager = await detectManager(setup)
   if (manager.kind === 'none') return { ok: false, reason: manager.why }
@@ -641,7 +638,6 @@ export async function restartService(
   if (held.held && held.pid !== (await servicePid(ports, manager.kind))) {
     return { ok: 'foreground', pid: held.pid }
   }
-  hooks.onStop?.()
   const built = await buildPlan(ports, manager.kind)
   if (built.ok && built.plan.contents !== existing) {
     if (manager.kind === 'systemd') {
@@ -657,13 +653,34 @@ export async function restartService(
   }
   const ran = manager.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
   if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
-  const note = built.ok
-    ? ''
-    : `. The startup file could not be refreshed (${built.reason}); once that is fixed, run \`prowlet service install\``
   return {
     ok: true,
-    message: `Restarted the background service (${file})${note}`,
+    message: `Restarted the background service (${file})`,
+    ...(built.ok
+      ? {}
+      : {
+          note: `The startup file could not be refreshed (${built.reason}); once that is fixed, run \`prowlet service install\``,
+        }),
     kind: manager.kind,
+  }
+}
+
+/** Where the service stands now: its startup file as it is (null without one of PRowlet's) and whether it is loaded. */
+export async function serviceStanding(
+  ports: ServicePorts,
+): Promise<{ file: string | null; loaded: boolean }> {
+  const { setup } = ports
+  const manager = await detectManager(setup)
+  if (manager.kind === 'none') return { file: null, loaded: false }
+  let text: string | undefined
+  try {
+    text = await setup.files.read(serviceFile(setup, manager.kind))
+  } catch {
+    // unreadable: not a startup file PRowlet can vouch for
+  }
+  return {
+    file: text !== undefined && isOurs(text, manager.kind) ? text : null,
+    loaded: (await unitState(ports, manager.kind)).live,
   }
 }
 
@@ -834,7 +851,8 @@ async function rewriteLaunchd(
     if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
     return {
       ok: true,
-      message: `Restarted the background service (${file}) as it was. The startup file has changed, so run \`prowlet restart\` at the screen (not over SSH or from a script) to load it`,
+      message: `Restarted the background service (${file}) as it was`,
+      note: 'The startup file has changed, so run `prowlet restart` at the screen (not over SSH or from a script) to load it',
       kind: 'launchd',
     }
   }

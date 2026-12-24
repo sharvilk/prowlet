@@ -67,6 +67,7 @@ export async function restartCommand(context: CommandContext): Promise<number> {
     env: ports.setup.env,
     terminal: ports.live,
     plain,
+    home: ports.setup.home,
   })
   let restarted = true
   try {
@@ -110,12 +111,13 @@ async function restart(
   if (restarted.ok === false) return stop('restart', restarted.reason)
   if (restarted.ok === 'foreground') {
     const held = describeLiveness({ kind: 'foreground', pid: restarted.pid }, ports.app.paths.log)
-    view.done('restart', 'left alone')
     view.line(`${held.line} Nothing was restarted.`)
     nothingToDo()
     return EXIT_OK
   }
-  view.chatter(restarted.message)
+  const { message, note } = restarted
+  if (view.live && note !== undefined) view.line(`${note}.`)
+  else view.chatter(note === undefined ? message : `${message}. ${note}`)
   view.done('restart', 'restarted')
   view.start('look')
   const heartbeat = await waitForHeartbeat(ports, since)

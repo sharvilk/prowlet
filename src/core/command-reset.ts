@@ -171,6 +171,7 @@ export async function resetCommand(context: CommandContext): Promise<number> {
     env: setup.env,
     terminal: ports.live,
     plain,
+    home: setup.home,
   })
   // on a terminal, whatever is printed while the list is up follows it
   const beside: CommandContext = view.live

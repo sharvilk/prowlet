@@ -82,6 +82,10 @@ function verdict(view: Progress, stage: DoctorStage, results: readonly CheckResu
   } else view.done(stage, warned === 0 ? 'fine' : counted(warned))
 }
 
+/** At a terminal the choices are not printed below, so a sentence that points there says where they are. */
+const besideTheList = (text: string): string =>
+  text.replace('your choice, below.', 'your choice; `prowlet doctor --plain` lists the choices.')
+
 const printed = (r: CheckResult): string[] => [
   `${MARK[r.status]} ${r.message}`,
   ...r.details.map((line) => `    ${line}`),
@@ -99,9 +103,12 @@ export async function doctorCommand(context: CommandContext): Promise<number> {
     env: ports.setup.env,
     terminal: ports.live,
     plain: plain || json,
+    home: ports.setup.home,
   })
   try {
-    view.begin('Checking that PRowlet is well', STAGES)
+    // the menu bar owl is built on macOS only
+    const stages = STAGES.filter((s) => s.id !== 'menubar' || ports.setup.platform === 'darwin')
+    view.begin('Checking that PRowlet is well', stages)
     const { store, failure } = await openIfThere(context)
     let results: CheckResult[]
     try {
@@ -148,11 +155,11 @@ function report(
     )
   } else if (view.live) {
     for (const r of results) {
-      if (r.status === 'warn') for (const line of printed(r)) view.line(line)
+      if (r.status === 'warn') for (const line of printed(r)) view.line(besideTheList(line))
     }
     view.line('Every check, and the choices that are yours: `prowlet doctor --plain`')
     for (const r of failures) {
-      view.error(`${r.message}${r.fix === null ? '' : ` ${r.fix}`}`)
+      view.error(besideTheList(`${r.message}${r.fix === null ? '' : ` ${r.fix}`}`))
     }
     view.end(code, {
       title: warned === 0 ? 'All is well' : `All is well, with ${counted(warned)}`,

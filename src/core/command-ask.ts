@@ -380,6 +380,7 @@ async function ask(
     env: setup.env,
     terminal: context.ports.live,
     plain: parsed.plain || parsed.json,
+    home: setup.home,
   })
   const line = progressLine(context.io, setup.terminal.interactive && !parsed.json, view)
   const deadline = startedAt + askMs + ASK_WAIT_EXTRA_MS

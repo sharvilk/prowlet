@@ -19,6 +19,8 @@ export type Variant = {
   args?: readonly string[]
   env?: Record<string, string>
   ports?: (ports: Ports) => Ports
+  /** Hears each write to standard output and standard error too. */
+  tap?: (text: string) => void
 }
 
 export type Scenario = { name: string; run: (variant: Variant) => Promise<string> }
@@ -46,7 +48,16 @@ async function transcript(
   }
   const code = await main(
     [...argv, ...(variant.args ?? [])],
-    { out: (t) => lines.push(['out', t]), err: (t) => lines.push(['err', t]) },
+    {
+      out: (t) => {
+        lines.push(['out', t])
+        variant.tap?.(t)
+      },
+      err: (t) => {
+        lines.push(['err', t])
+        variant.tap?.(t)
+      },
+    },
     variant.ports?.(asking) ?? asking,
     { version: '0' },
   )

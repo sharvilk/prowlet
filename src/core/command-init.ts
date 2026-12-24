@@ -37,7 +37,7 @@ import { resolveConfig, resolveUnpinnedConfig, describeIssue } from './config.js
 import type { UnpinnedConfig } from './config.js'
 import { INIT_NO_ACCOUNT_SENTENCE } from './account.js'
 import type { CommandContext } from './commands.js'
-import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from './command-common.js'
+import { EXIT_FAILED, EXIT_OK, EXIT_SIGINT, EXIT_USAGE } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
 import { HOST_REFUSED, PULL_LINK_FOR_REPO_REFUSED } from './github-ref.js'
 import { CHECK_TIMEOUT_MS, runChecks } from './init-checks.js'
@@ -57,7 +57,7 @@ import {
   newConfigText,
   parseRepoList,
 } from './init-config.js'
-import { repinStep } from './init-pins.js'
+import { TOTAL_LIMIT_MS, repinStep } from './init-pins.js'
 import { SUGGEST_UNREADABLE, suggestRepos } from './init-suggest.js'
 import {
   BOOTOUT_TIMEOUT_MS,
@@ -66,6 +66,7 @@ import {
   detectManager,
   installService,
   lingerNote,
+  serviceStanding,
 } from './service.js'
 import { watchesNothing } from './watch-scope.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -148,17 +149,67 @@ function once<T>(work: () => Promise<T>): () => Promise<T> {
 type Run = {
   context: CommandContext
   view: Progress
-  /** Whether anything was written, for what a failure says about the rest. */
-  wrote: boolean
+  /** What became of config.toml: not written, written, or an existing one left as it was. */
+  settings: 'none' | 'saved' | 'kept'
+  /** The startup file and the service as they were before the service step; absent when it was never reached. */
+  before?: Standing
   /** Whether the background service was set up, for what can be done next. */
   running: boolean
 }
 
-function ending(run: Run, code: number): Ending {
+type Standing = Awaited<ReturnType<typeof serviceStanding>>
+
+/** A question at a terminal that was cancelled with Ctrl-C, or whose input ended (Ctrl-D): init goes no further. */
+class InitCancelled extends Error {
+  constructor(readonly interrupted: boolean) {
+    super('a question was not answered')
+    this.name = 'InitCancelled'
+  }
+}
+
+/** One question; at a terminal, no answer ends init. */
+async function question(context: CommandContext, prompt: string): Promise<string | null> {
+  const { terminal } = context.ports.setup
+  const answer = await terminal.ask(prompt)
+  if (answer === null && terminal.interactive) {
+    throw new InitCancelled(terminal.interrupted?.() === true)
+  }
+  return answer
+}
+
+const SETTINGS_SAID = {
+  none: null,
+  saved: 'Your settings are saved.',
+  kept: 'Your settings are kept as they were.',
+} as const
+
+/** What a run that did not finish left behind, stage by stage, and whether it wrote anything at all. */
+async function leftBehind(run: Run): Promise<{ wrote: boolean; said: string }> {
+  const { before, settings } = run
+  const parts: string[] = []
+  const about = SETTINGS_SAID[settings]
+  let wrote = settings === 'saved'
+  if (before !== undefined) {
+    const after = await serviceStanding(run.context.ports)
+    wrote ||= after.file !== before.file || (after.loaded && !before.loaded)
+    if (about !== null) parts.push(about)
+    parts.push(
+      `The startup file is ${after.file === null ? 'not ' : ''}in place and the service is ${after.loaded ? '' : 'not '}loaded.`,
+    )
+  } else if (wrote && about !== null) parts.push(about)
+  if (!wrote) parts.unshift('Nothing was written.')
+  return { wrote, said: parts.join(' ') }
+}
+
+async function ending(run: Run, code: number): Promise<Ending> {
   if (code !== EXIT_OK) {
-    return run.wrote
-      ? { rest: 'Your settings are saved.' }
-      : { rest: 'Nothing was written.', again: 'prowlet init' }
+    if (!run.view.live) return {}
+    const { wrote, said } = await leftBehind(run)
+    const log =
+      run.before === undefined
+        ? ''
+        : ` The service's output goes to ${run.context.ports.app.paths.log}.`
+    return { rest: `${said}${log}`, ...(wrote ? {} : { again: 'prowlet init' }) }
   }
   const check: [string, string] = ['Check that all is well', 'prowlet doctor']
   return {
@@ -173,12 +224,27 @@ export async function initCommand(context: CommandContext): Promise<number> {
   const { io, ports } = context
   const { setup } = ports
   const { plain, args } = takePlain(context.args)
-  const view = progress({ io, clock: ports.clock, env: setup.env, terminal: ports.live, plain })
-  const run: Run = { context, view, wrote: false, running: false }
+  const view = progress({
+    io,
+    clock: ports.clock,
+    env: setup.env,
+    terminal: ports.live,
+    plain,
+    home: setup.home,
+  })
+  const run: Run = { context, view, settings: 'none', running: false }
   try {
     const code = await setUp(run, args)
-    view.end(code, ending(run, code))
+    view.end(code, await ending(run, code))
     return code
+  } catch (error) {
+    if (!(error instanceof InitCancelled)) throw error
+    view.dispose()
+    // the prompt line is still open
+    io.out('\n')
+    const { said } = await leftBehind(run)
+    io.err(`prowlet: stopped at a question. ${said}\n`)
+    return error.interrupted ? EXIT_SIGINT : EXIT_FAILED
   } finally {
     view.dispose()
   }
@@ -214,7 +280,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
   let webhookFrom: string | undefined
   let webhookText: string | undefined = flags.webhook
   if (flags.webhook === '-') {
-    const line = await setup.terminal.ask('')
+    const line = await question(context, '')
     if (line === null) {
       fail('prowlet: --webhook - needs the address as one line on standard input')
       return EXIT_USAGE
@@ -269,7 +335,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
   }
 
   if (view.live && !asking) await begin()
-  if (asking) view.waiting('Looking at your sign-ins')
+  if (asking) view.waiting('Looking at your sign-ins', { seconds: true })
   const report = (id: CheckId, found?: Checked): void => {
     if (found === undefined) view.start(id)
     else if (found.ok) view.done(id, found.line.replace(/^(GitHub|Claude): /, ''))
@@ -305,7 +371,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
     if (wantRepos === undefined) {
       // The suggestions are read as the account init is about to pin, not as whichever `gh` has active.
       app.pinAccount(account)
-      view.waiting('Looking for recent review requests')
+      view.waiting('Looking for recent review requests', { seconds: true })
       const suggested = await suggestRepos(ports)
       view.clear()
       if (suggested.kind === 'unreadable') say(SUGGEST_UNREADABLE)
@@ -313,7 +379,8 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
         say('Recent review requests came from:')
         suggested.repos.forEach((s, i) => say(`  ${i + 1}. ${s.repo} (${s.count})`))
       }
-      const answer = await setup.terminal.ask(
+      const answer = await question(
+        context,
         suggested.kind === 'found'
           ? 'Repositories to review (comma-separated owner/name, owner/* or links; Enter = all of these): '
           : 'Repositories to review (comma-separated owner/name, owner/* or links): ',
@@ -332,7 +399,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
       say(WEBHOOK_SENDS)
       for (let tries = 1; wantWebhook === undefined; tries++) {
         const checked = webhookValue(
-          (await setup.terminal.ask('Webhook address (blank = none): ')) ?? '',
+          (await question(context, 'Webhook address (blank = none): ')) ?? '',
         )
         if (checked.ok) wantWebhook = checked.url
         else {
@@ -347,7 +414,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
   // that on a terminal every question comes before the list.
   let webhookInEffect = existing?.notify.webhook ?? ''
   let pinnedTo = existing?.github.account ?? null
-  let write: { text: string; said: string } | null = null
+  let write: { text: string; said: string; changes?: string[] } | null = null
   if (existing === null) {
     webhookInEffect = wantWebhook ?? ''
     const text = newConfigText({
@@ -364,12 +431,16 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
       webhook: wantWebhook,
       account,
     })
+    run.settings = 'kept'
     if (changes.length === 0) view.chatter(`Kept ${app.paths.config}; nothing to change.`)
     else {
-      say(`${app.paths.config} would change:`)
-      for (const line of changes) say(`  - ${line}`)
+      // beside the list nothing is asked with --yes, so the changes are told once they are made
+      if (!(view.live && flags.yes)) {
+        say(`${app.paths.config} would change:`)
+        for (const line of changes) say(`  - ${line}`)
+      }
       const apply =
-        flags.yes || (asking && yes(await setup.terminal.ask('Apply these changes? [y/N] ')))
+        flags.yes || (asking && yes(await question(context, 'Apply these changes? [y/N] ')))
       const edited =
         apply && file.kind === 'text'
           ? applyEdits(
@@ -383,7 +454,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
         fail(`prowlet: ${app.paths.config} could not be edited safely; change it by hand`)
         return EXIT_FAILED
       } else {
-        write = { text: edited, said: 'Changed it.' }
+        write = { text: edited, said: 'Changed it.', changes }
         webhookInEffect = wantWebhook ?? webhookInEffect
         pinnedTo = account
       }
@@ -407,8 +478,13 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
       fail(`prowlet: ${app.paths.config} could not be written (${errorCodeOf(error)})`)
       return EXIT_FAILED
     }
-    run.wrote = true
-    view.chatter(write.said)
+    run.settings = 'saved'
+    if (!view.live || write.changes === undefined) view.chatter(write.said)
+    else if (!flags.yes) say(write.said)
+    else {
+      say(`${app.paths.config} changed:`)
+      for (const line of write.changes) say(`  - ${line}`)
+    }
   }
   const configTouched = write !== null
 
@@ -419,12 +495,16 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
     )
     return EXIT_FAILED
   }
-  view.done('settings', write === null ? 'kept as they were' : 'saved in config.toml')
   say(`GitHub account: PRowlet acts as @${pinnedTo}, even if you switch accounts in gh.`)
-  await repinStep(view.live ? overList(context, view) : context, {
-    yes: flags.yes,
-    account: pinnedTo,
+  // the reads of recorded repository ids can take a while: the step stays running, and says what it does
+  view.start('settings', {
+    why: 'Checking the recorded repository ids with GitHub.',
+    maxMs: TOTAL_LIMIT_MS,
   })
+  await askingStep(context, view, (beside) =>
+    repinStep(beside, { yes: flags.yes, account: pinnedTo }),
+  )
+  view.done('settings', write === null ? 'kept as they were' : 'saved in config.toml')
 
   say('What leaves this machine, the same for every repository:')
   say("  - Code: each review sends the pull request's code to Anthropic through your own `claude`.")
@@ -445,21 +525,38 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
   return backgroundStep(run, await background(), owl, configTouched)
 }
 
-/** The same command beside a drawn list: its lines follow the list, and the list leaves the screen for a question. */
-function overList(context: CommandContext, view: Progress): CommandContext {
+/**
+ * A step that may ask on its own. Beside a drawn list its lines follow the list, and the list leaves the screen for a
+ * question. A question that gets no answer at a terminal ends init once the step has returned.
+ */
+async function askingStep(
+  context: CommandContext,
+  view: Progress,
+  step: (context: CommandContext) => Promise<void>,
+): Promise<void> {
   const { io, ports } = context
+  const real = ports.setup.terminal
+  let cancelled: InitCancelled | undefined
   const terminal = {
-    interactive: ports.setup.terminal.interactive,
-    ask(question: string) {
+    interactive: real.interactive,
+    async ask(prompt: string): Promise<string | null> {
+      if (cancelled !== undefined) return null
       view.pause()
-      return ports.setup.terminal.ask(question)
+      try {
+        return await question(context, prompt)
+      } catch (error) {
+        if (!(error instanceof InitCancelled)) throw error
+        cancelled = error
+        return null
+      }
     },
   }
-  return {
+  await step({
     ...context,
-    io: { err: io.err, out: (text) => view.line(text.replace(/\n$/, '')) },
+    io: view.live ? { err: io.err, out: (text) => view.line(text.replace(/\n$/, '')) } : io,
     ports: { ...ports, setup: { ...ports.setup, terminal } },
-  }
+  })
+  if (cancelled !== undefined) throw cancelled
 }
 
 function initSteps(platform: string, background: boolean, owl: boolean): StepSpec[] {
@@ -503,7 +600,7 @@ async function decideBackground(
   if (manager.kind === 'none') return skip(manager.why, RUN_BY_HAND)
   if (!flags.yes) {
     if (!asking) return skip('not at a terminal, and --yes was not given', LATER)
-    const answer = await setup.terminal.ask('Run PRowlet in the background now? [Y/n] ')
+    const answer = await question(context, 'Run PRowlet in the background now? [Y/n] ')
     if (answer === null || (answer.trim() !== '' && !yes(answer)))
       return skip('you chose not to', LATER)
   }
@@ -531,10 +628,12 @@ async function backgroundStep(
     view.failed(step, shortReason(reason))
     view.error(
       `configured ✔, background ✗: ${reason}. Fix it, then run \`prowlet service install\`.`,
+      `PRowlet is not running in the background yet (${reason}); fix that, then run \`prowlet service install\`.`,
     )
-    view.error(`The service's output goes to ${app.paths.log}`)
+    view.error(`The service's output goes to ${app.paths.log}`, null)
     return EXIT_BACKGROUND_FAILED
   }
+  if (view.live) run.before = await serviceStanding(ports)
   view.start('service')
   const since = ports.clock.now()
   const installed = await installService(ports, {
@@ -551,11 +650,16 @@ async function backgroundStep(
     why: 'Reading which pull requests ask for you.',
     maxMs: setup.heartbeat.waitMs,
   })
-  const alive = describeLiveness(await confirmRunning(ports, since, installed), app.paths.log)
+  const liveness = await confirmRunning(ports, since, installed)
+  const alive = describeLiveness(liveness, app.paths.log)
   if (!alive.ok) return stuck('look', alive.line)
   run.running = true
-  view.chatter(alive.line)
-  view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
+  // another PRowlet holds the lock: nothing to tick, and the sentence is shown whole
+  if (liveness.kind === 'foreground') view.line(alive.line)
+  else {
+    view.chatter(alive.line)
+    view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
+  }
   const written = await app.readConfig()
   const nowConfig =
     written.kind === 'text' ? resolveConfig(written.text, app.systemTimeZone()) : null
@@ -593,7 +697,7 @@ async function decideOwl(context: CommandContext, flags: Flags, asking: boolean)
         'The menu bar owl was not added: not at a terminal, and --yes was not given. `prowlet menubar install` adds it.',
       )
     }
-    const answer = await setup.terminal.ask('Add the PRowlet owl to your menu bar? [Y/n] ')
+    const answer = await question(context, 'Add the PRowlet owl to your menu bar? [Y/n] ')
     if (answer === null || (answer.trim() !== '' && !yes(answer))) {
       return no('Skipped the menu bar owl. `prowlet menubar install` adds it later.')
     }

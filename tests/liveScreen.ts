@@ -11,12 +11,14 @@ export type FakeLive = LiveTerminal & {
   cursorShown(): boolean
   timers: Set<() => void>
   guards: Set<() => void>
+  /** What Ctrl-Z and coming back call, while a guard asks for them. */
+  jobs: Set<{ suspend(): void; resume(): void }>
   /** Runs every timer once. */
   tick(): void
   resize(columns: number, rows: number): void
 }
 
-export function fakeLive(columns = 80, rows = 40, tty = true): FakeLive {
+export function fakeLive(columns = 80, rows = 40, tty = true, errorTty = true): FakeLive {
   const lines: string[] = ['']
   let row = 0
   let col = 0
@@ -25,6 +27,7 @@ export function fakeLive(columns = 80, rows = 40, tty = true): FakeLive {
   const raw: string[] = []
   const timers = new Set<() => void>()
   const guards = new Set<() => void>()
+  const jobs = new Set<{ suspend(): void; resume(): void }>()
 
   const write = (text: string): void => {
     raw.push(text)
@@ -56,6 +59,7 @@ export function fakeLive(columns = 80, rows = 40, tty = true): FakeLive {
 
   return {
     tty,
+    errorTty,
     size: () => size,
     write,
     raw,
@@ -63,14 +67,19 @@ export function fakeLive(columns = 80, rows = 40, tty = true): FakeLive {
       timers.add(tick)
       return () => void timers.delete(tick)
     },
-    guard(restore) {
+    guard(restore, job) {
       guards.add(restore)
-      return () => void guards.delete(restore)
+      if (job !== undefined) jobs.add(job)
+      return () => {
+        guards.delete(restore)
+        if (job !== undefined) jobs.delete(job)
+      }
     },
     text: () => lines.join('\n'),
     cursorShown: () => shown,
     timers,
     guards,
+    jobs,
     tick: () => [...timers].forEach((run) => run()),
     resize(c, r) {
       size = { columns: c, rows: r }

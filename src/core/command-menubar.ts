@@ -102,6 +102,7 @@ async function install(context: CommandContext): Promise<number> {
     env: ports.setup.env,
     terminal: ports.live,
     plain,
+    home: ports.setup.home,
   })
   try {
     if (ports.setup.platform === 'darwin') {

@@ -579,3 +579,30 @@ describe('init with no recorded repository ids', () => {
     assert.deepEqual(gh.paths(`/repos/`), [])
   })
 })
+
+describe('init and a cancelled question about a recorded id', () => {
+  beforeEach(async () => {
+    store.pinRepository(REPO, '5001', NOW)
+    await damage(REPO)
+  })
+
+  it('stops init there, with 130 for Ctrl-C and 1 for Ctrl-D, and records nothing', async () => {
+    for (const [interrupted, expected] of [
+      [true, 130],
+      [false, 1],
+    ] as const) {
+      const r = await rig({
+        store,
+        github: github(json(200, repoBody(9001))),
+        interactive: true,
+        files: { [CONFIG]: CONFIG_TEXT },
+      })
+      r.ports.setup.terminal.interrupted = () => interrupted
+      const { code, out, err } = await r.prowlet('init', '--no-service')
+      assert.equal(code, expected)
+      assert.equal(err, 'prowlet: stopped at a question. Nothing was written.\n')
+      assert.ok(!out.includes('What leaves this machine'), out)
+      assert.equal(store.getPin(REPO), null)
+    }
+  })
+})
