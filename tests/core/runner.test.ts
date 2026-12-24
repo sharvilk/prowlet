@@ -206,11 +206,12 @@ describe('the shared run plumbing, through the panel', () => {
     it(`fails closed in the first lens pass on ${name}, and cleans up`, async () => {
       // an unreadable answer is asked for once more, so it takes two
       const replies = kind === 'bad-findings' ? [reply, reply] : [reply]
+      const most = replies.length
       const { deps, log, calls } = setup(replies)
       const r = await runOn(deps)
       assert.ok(!r.ok && r.stage === 'correctness' && r.failure.kind === kind)
       assert.equal(log.at(-1), 'dispose')
-      assert.ok(calls.length <= replies.length, 'no later pass ran')
+      assert.ok(calls.length <= most, 'no later pass ran')
     })
   }
 
