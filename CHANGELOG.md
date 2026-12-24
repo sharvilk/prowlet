@@ -14,14 +14,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A big pull request (3,000 changed lines or 100 files, set with `big_min_lines` and `big_min_files` under `[review]`)
   is now reviewed in parts instead of being handed back as too big. Code is read in full, tests and documents lightly,
-  and only recorded test data, lockfiles and installed packages are skimmed; one more pass looks across the parts. It
-  is bounded by money, not size: `big_review_budget_usd` (30, 0 for none). Each part gets at least $6, or
-  `review_budget_usd` when that is lower, so $30 buys about three parts of up to 60 files each, the riskiest first, and
-  the trace of a part runs at medium effort. The review says by folder what it read and what it did not, approves only
-  when everything was read, and waits while ordinary reviews are queued (at most 6 hours, not at all when you ask for
-  it). A second review of the same commit starts with what the first did not reach and says what it added. When no part
-  can finish within its money you are told once, with the setting to raise. If Claude stops answering part way, what
-  was read by then is posted and never approved.
+  and only recorded test data that no other changed file names, lockfiles and installed packages are skimmed; one more
+  pass looks across the parts. It is bounded by money, not size: `big_review_budget_usd` (30, 0 for none). Each part
+  gets at least $6, or `review_budget_usd` when that is lower, so $30 buys about three parts of up to 60 files each, the
+  riskiest first, and the trace of a part runs at medium effort. The posted review says in one line what it read and
+  what it did not, approves only when everything was read, never approves a change to committed `node_modules`, and
+  waits while ordinary reviews are queued (at most 6 hours, not at all when you ask for it). The text is scanned for
+  hidden or steering text before anything is paid for. When nothing can finish within its money you are told once, with
+  the setting to raise. If Claude stops answering part way, what was read by then is posted and never approved.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

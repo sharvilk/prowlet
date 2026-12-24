@@ -1165,7 +1165,8 @@ cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same
  bigFacts ── kind and level of every file, by code (full | lighter | skimmed)
     │
  diagnosis (no tools) ──► planBig: every file in a group; a level only rises; folders when it fails;
-    │                     small groups joined; risk groups first; large generated files last
+    │                     small groups joined; risk groups first; large generated files last;
+    │                     skimmed files it asks for: one group at most, after everything else
     │                     (bigSplit: a diff longer than a pass is cut into pieces, over several groups)
     ├─ each group: trace, correctness, intent, security, scrutiny (risk files), then top-up
     ├─ lighter batches: the lighter pass (with trace and intent when there is no code), top-up
@@ -1181,13 +1182,19 @@ notes as background; the judging passes none. A group's prompts carry a map of t
 own introduction and gets, per group, the added, removed and edited declarations and exported names read by code from
 the hunk headers and `+`/`-` lines (`bigDeclarations.ts`, at most 100,000 characters, risk files first).
 
-**Levels.** `skimmed` is only: recorded data in a test or fixture folder, lockfiles, `node_modules` not below `src/`.
-Markup (`.html`, `.xml`) only under `__snapshots__`, `cassettes`, `testdata`, `test-data`, or a `test`/`tests` folder at
-the top of the repository or of a package, never below `src`, `app`, `views`, `templates` or `public`. Below `src` or
-`app`, `fixtures`, `recordings` and `spec` folders skim only `.json`, `.jsonl`, `.ndjson`, `.snap` and `.har`, and not a
-file whose name a source file of the change mentions. Anything under
-`db`, `config`, `deploy`, `public`, `static`, `infra*`, `k8s` or `helm`, any configuration file, anything on the risk
-list but a lockfile, an executable and a link are `full`. A test or document is `lighter`, the rest `full`.
+**Levels.** `skimmed` is only: recorded data in a test or fixture folder (`spec` alone is not one), lockfiles,
+`node_modules` not below `src/`. Markup (`.html`, `.xml`) only under `__snapshots__` or `cassettes`. A data file is
+`full` when the changed lines or context of a file that is not skimmed hold its name or the last two parts of its
+folder's path (`readNamedData`; diff headers are not searched, so a file does not name itself). This is a plain text
+search: a loader that names only the folder's last part is not seen. Anything under `db`, `config`, `deploy`, `public`,
+`static`, `infra*`, `k8s` or `helm`, any configuration file, anything on the risk list but a lockfile, an executable and
+a link are `full`. A test or document is `lighter`, the rest `full`. A skimmed file the diagnosis names in `closer`
+goes into one last group (`data: true`) while it fits one pass, in the diagnosis's order; the rest stay skimmed.
+Coverage is computed from the whole diff without the files that are still skimmed, so a raised file has to be opened.
+
+**The scan first.** For a big pull request `runPanel` runs `scanPreTrust` with `inSlices` before the first pass. Any
+signal of kind `limit` (`scan-truncated`, `signal-limit`, `scan-error`) ends the review as `too-big` with nothing paid;
+steering and hidden-character matches do not stop it here, and the publish step scans again as for any review.
 
 **Money.** The diagnosis takes at most $2 (5%). `BIG_RESERVE_SHARE` (a quarter) is kept for the pass across and the
 checks. `least` is `min($6, review_budget_usd)` (`PART_LEAST_USD`: about one real review). Before each part its cap is
@@ -1199,40 +1206,35 @@ when its cap is spent, and a pass with no reported cost is charged its share. Th
 `PART_TRACE_EFFORT` (medium), or `trace_effort` when lower. Coverage leaves the skimmed files out, so they are not
 "unread".
 
-When no part finished a pass and every failed one ran out of money, the failure is `budget` with `big = { setting,
-budgetUsd, partUsd, needUsd }`. The job is failed at once with `engine:big-budget:<setting>:<value>:<part>:<need>`, the
-owner is told once ("every part of this large pull request ran out of money before it finished: each had at most $6.
-Raise `big_review_budget_usd` (now $30) to about $50, then run `prowlet review`, or review it yourself"), and
-`requeueBudgetFailures` never queues it again.
+When no part finished a pass and any pass ran out of money, whatever the others did, the failure is `budget` with the
+sum spent in `spentUsd` and `big = { setting, budgetUsd, partUsd, needUsd }`. The job is failed at once with
+`engine:big-budget:<setting>:<value>:<part>:<need>`, the owner is told once ("every part of this large pull request ran
+out of money before it finished: each had at most $6. Raise `big_review_budget_usd` (now $30) to about $50, then run
+`prowlet review`, or review it yourself"), and `requeueBudgetFailures` never queues it again.
 
-**The result** carries `big = { lines, hold, partial, nothingLooked, inPart, unread, parts, again, outOfMoney, groups,
-notReached, skimmed }`. `lines` and the counts come from what was opened: a file is "read in full" only when it was
-opened whole and the correctness pass of its part (the lighter pass, for a test or document) finished, else it is in
-`inPart`. `unread`, `parts` and `again` are the same by folder (`{ folder, count, of }`), which the posted review lists.
-A lens record is filed under the pass that ran, so `lighter`, `skimmed` and `across` are not called `correctness`; their
-findings are. `hold` is the first reason it may not be approved, each with its own owner sentence in `approvalGates.ts`
-and a public clause of its own (`publicNotApprovedSentence`). It wins over "the intent check did not run".
+**The result** carries `big = { shape, byFolder, lines, hold, partial, nothingLooked, inPart, unread, outOfMoney, groups,
+notReached, skimmed }`. `shape` is what the diagnosis answered and `byFolder` that its plan was not used; both are kept
+in the record and said in words (`shapeSentence`) in the activity line and the window. `lines` and the counts come from
+what was opened: a file is "read in full" only when it was opened whole and the correctness pass of its part (the
+lighter pass, for a test or document) finished, else it is in `inPart`. `unread` is what was not reached, by folder
+(`{ folder, count, of }`), which the posted review puts on the line of counts. A lens record is filed under the pass
+that ran, so `lighter`, `skimmed` and `across` are not called `correctness`; their findings are. `hold` is the first
+reason it may not be approved, each with its own owner sentence in `approvalGates.ts`. It wins over "the intent check
+did not run".
 
-| `hold` | When |
-| --- | --- |
-| `big_nothing` | only skimmed files, and the glance did not finish (the one review posted with no lens run) |
-| `big_data_only` | only skimmed files; no pass across runs |
-| `big_stopped` | Claude stopped answering after something was read, so no more parts were started |
-| `big_not_reached` | a file no pass was shown (money, or a part that never finished) |
-| `big_lines` | a changed line in no finished pass (a failed piece of a long file, or one line longer than a pass) |
-| `big_unopened` | a file no Read covered |
-| `big_opened_part` | a file opened only in part |
-| `big_pass_failed` | a pass of a part did not finish |
-| `big_trace_off` | `trace = false` |
-| `big_across` | the pass across did not finish |
-| `big_checks` | the cross-examination or verifier did not finish |
-| `big_skim` | the skimmed files were not looked at |
+| `hold` | When | What a posted Comment says |
+| --- | --- | --- |
+| `big_data_only` | only skimmed files; no pass across runs. With no lens run it is still posted | it is only recorded data, lock files or installed packages |
+| `big_stopped` | Claude stopped answering after something was read, so no more parts were started | the review stopped part way through |
+| `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole (files not reached, or money), else a part could not be read |
+| `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
+| `big_installed` | a changed path under `node_modules` | it changes installed packages |
+| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish | one of the checks did not finish |
+| `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
 `partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read.
-The record keeps `coverage.big` (groups, and at most 200 paths each of the files not reached, read in part and skimmed,
-with their counts) for `prowlet findings` and the window; a file is in one of the record's lists only. A second review
-of the same commit passes its `notReached` back as `big.first`: the parts holding those files run first, and `again`
-says which of them were read.
+The record keeps `coverage.big` (shape, groups, and at most 200 paths each of the files not reached, read in part and skimmed,
+with their counts) for `prowlet findings` and the window; a file is in one of the record's lists only.
 
 | What goes wrong | What happens |
 | --- | --- |
@@ -1240,8 +1242,8 @@ says which of them were read.
 | A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
 | Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
 | The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
-| No part finished, and a pass failed for another reason than money | a failed review, tried again |
-| No part finished, and only money stopped each pass | `budget`: failed at once, the owner told once, never queued again by itself |
+| No part finished, and no pass ran out of money | a failed review, tried again |
+| No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |
 | Cross-examination or verifier fails | findings stay unverified; not approved |
 | A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |
 
