@@ -1259,9 +1259,12 @@ async function runPasses(
   /** The text a pass that judges is given: for a big review only the diff of the files it is asked about. */
   const judging = (named: readonly string[]): typeof authorText =>
     big === null ? authorText : { ...authorText, diff: judgeDiff(big, named) }
+  /** The reading an approval needs has begun: what fails from here on is told as its failure. */
+  let rereading = false
   /** A big review is not thrown away for a check that failed: its findings stay as they are and it is not approved. */
   let unchecked = false
   const kept = (failed: Awaited<ReturnType<typeof run>>): boolean => {
+    if (rereading) return false
     if (big === null || (!failed.ok && HARD_OPTIONAL_FAILURES.has(failed.failure.kind)))
       return false
     if (!failed.ok) {
@@ -1926,6 +1929,7 @@ async function runPasses(
   const leftUsd = total === null ? null : Math.max(0, total - spentUsd)
   const nothingLeft = (): boolean => total !== null && total - spentUsd < MIN_PASS_BUDGET_USD
   overBudget = false
+  rereading = true
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
   const unread = (): PanelReviewResult => {
     lensRecords.push({ lens: 'deep-trace', ran: false, why: 'did not finish' })
@@ -1944,8 +1948,8 @@ async function runPasses(
         : {}),
     })
   }
-  /** A pass that failed here ends the review only when it must; otherwise it is charged and recorded. */
-  const softly = (stage: PanelStage, ran: FailedRun): PanelReviewResult => {
+  /** A pass that failed here ends the review only when it must (what is returned); otherwise it is charged and recorded. */
+  const charged = (stage: PanelStage, ran: FailedRun): PanelReviewResult | null => {
     if (HARD_SECOND_READING_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage, failure: ran.failure }
     }
@@ -1953,7 +1957,7 @@ async function runPasses(
     forbiddenRefused += ran.forbiddenRefused
     passRecords.push(ran.record)
     if (ran.failure.kind === 'budget') overBudget = true
-    return unread()
+    return null
   }
 
   // A head that moved is not approved whatever the second reading says, so it is not paid for.
@@ -1968,21 +1972,34 @@ async function runPasses(
   const added: typeof work = []
   let costUsd = 0
   let readCalls = 0
+  /** Every reading finished. When one of a big review's did not, what the earlier ones found is still checked below. */
+  let whole = true
   for (const [at, prompt] of deepReads.entries()) {
     if (nothingLeft()) {
       overBudget = true
-      return unread()
+      whole = false
+      break
     }
-    const ahead = deepReads.slice(at).map((): PassName => 'deep-trace')
+    // A big review keeps a share for the checks, so a last part that fails leaves them something.
+    const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
+    const ahead = [...deepReads.slice(at).map((): PassName => 'deep-trace'), ...checks]
     const second = await traceRun('deep-trace', prompt, ahead, approvalEffort)
-    if (!second.ok) return softly('deep-trace', second)
+    if (!second.ok) {
+      const ended = charged('deep-trace', second)
+      if (ended !== null) return ended
+      whole = false
+      break
+    }
     const again = parseFindings(
       second.value.text,
       diff,
       { pass: 'reviewer', lens: 'trace' },
       inCommit,
     )
-    if (!again.ok) return unread()
+    if (!again.ok) {
+      whole = false
+      break
+    }
     signals = addSignals(signals, again.value.signals)
     costUsd += second.chargedUsd
     readCalls += readCount(second.value.toolCalls)
@@ -1995,7 +2012,7 @@ async function runPasses(
       ]),
       deps.rng,
     )
-    // They count from here on: if a later part cannot be read, these stay, unchecked, and block.
+    // They count from here on: one that cannot be checked stays, and blocks.
     for (const item of fresh) {
       locate(item.finding, diff, inCommit)
       item.finding.id = `F${work.length + 1}`
@@ -2017,7 +2034,8 @@ async function runPasses(
   const broke = await judge(added, left)
   if (broke !== null) {
     // what it found is kept, unchecked, so it blocks as a finding past the verifier's cap does
-    return broke.ran === undefined ? unread() : softly(broke.stage, broke.ran)
+    const ended = broke.ran === undefined ? null : charged(broke.stage, broke.ran)
+    return ended ?? unread()
   }
   const settledAgain = await tiebreak(new Set(added.map((item) => item.finding)))
   if (settledAgain === 'unfinished') return unread()
@@ -2025,6 +2043,7 @@ async function runPasses(
     const hard = !settledAgain.ok && HARD_SECOND_READING_FAILURES.has(settledAgain.failure.kind)
     return hard ? settledAgain : unread()
   }
+  if (!whole) return unread()
   lensRecords.push({
     lens: 'deep-trace',
     ran: true,

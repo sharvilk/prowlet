@@ -280,9 +280,11 @@ about what one ordinary review costs (`[schedule] review_budget_usd` when that i
 few parts are read properly rather than many badly: **$30 buys about three parts of code, up to 60 files each**, the
 riskiest first. What a part does not spend rolls on, so cheap parts leave room for more. A pass that spends its share
 ends only itself; a part ends when its money is gone; no part after the first starts with less than its least share
-left. A part is traced at `trace_effort`, the pass across runs at `approval_trace_effort`. When everything was read and the
-review would be approved, each part, the tests and documents included, is first [read once more](#what-it-costs) at
-`approval_trace_effort` with the money that is left; without enough of it there is a Comment. The one glance at the skimmed
+left. A part is traced at `trace_effort`, the pass across runs at the deeper of that and `approval_trace_effort`. When
+everything was read and the review would be approved, each part, the tests and documents included, is first
+[read once more](#what-it-costs) at `approval_trace_effort`. That uses what is left of the whole review's money
+(`review_budget_usd` does not bound it, and with `big_review_budget_usd = 0` nothing does); without enough of it there is
+a Comment. The limit can be passed by a few dollars: a pass is stopped only after the turn that spent its share. The one glance at the skimmed
 files needs only $0.30, taken from what is kept aside when the parts used up theirs.
 
 ```text
@@ -303,7 +305,7 @@ part way and which folders were not read. It is never approved. A usage limit or
 as in any other review.
 
 **Approval.** Only when every file that is not skimmed was opened, every changed line was in some prompt, every pass of
-every part, the trace, the pass across and the checks finished, no file under `node_modules` changed, and every
+every part, the trace, the pass across, the cross-examination and the verifier finished, no file under `node_modules` changed, and every
 ordinary approval rule holds. Otherwise it is a Comment. You are told the first of these that applies: it is only
 recorded data, lock files or installed packages; Claude stopped answering part way; something was not reached or shown;
 some files were not opened (or only in part); installed packages changed; a check did not finish; the trace is off
@@ -937,7 +939,7 @@ refused.
 | `[review]` | `big_min_lines` (3000), `big_min_files` (100) | from this many changed lines or files a pull request is reviewed in parts (see [Big pull requests](#big-pull-requests)); 0 turns that size off |
 | | `big_review_budget_usd` (30) | what one big pull request may spend in all; 0 for no limit. 30 buys about three parts of code of up to 60 files each: a part gets at least $6, and at most `[schedule] review_budget_usd` |
 | `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
-| | `effort` (`"medium"`), `trace_effort` (`"medium"`), `approval_trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the traces and the tie-break, chat answers and the usage-limit check. `approval_trace_effort` is the second trace a review that would be approved gets first. A [big pull request](#big-pull-requests) is traced at it from the start: `trace_effort` does not apply to one, and it is never read a second time. See [What it costs](#what-it-costs) |
+| | `effort` (`"medium"`), `trace_effort` (`"medium"`), `approval_trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the traces and the tie-break, chat answers and the usage-limit check. `approval_trace_effort` is the second trace a review that would be approved gets first. In a [big pull request](#big-pull-requests) that second trace goes part by part. See [What it costs](#what-it-costs) |
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |
 | `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `tiebreak_minutes` (10), `ask_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |

@@ -106,6 +106,18 @@ describe('a large review is read deeply, part by part, before an approval', () =
     wouldApprove: async (look) => look.panel.big?.hold === null,
   }
   const inWeb = (prompt: string): boolean => prompt.includes('+++ b/web/b.ts')
+  /** What the two checks say of the one finding they are shown, the refuter having opened `path`. */
+  const agreed: Answer = {
+    text: JSON.stringify({
+      assessments: [{ id: 'F1', stance: 'agree', severity: 'major', reason: 'it does' }],
+    }),
+  }
+  const verdict = (path: string, says: 'confirmed' | 'refuted'): Answer => ({
+    text: JSON.stringify({
+      verdicts: [{ id: 'F1', verdict: says, rests_on: 'code', reason: `${path}:3 shows it` }],
+    }),
+    reads: [path],
+  })
   const deepOf = (calls: Call[]): Call[] =>
     calls.slice(passes(calls).indexOf('across') + 1).filter((c) => passOf(c.prompt) === 'trace')
 
@@ -163,6 +175,8 @@ describe('a large review is read deeply, part by part, before an approval', () =
     let across = false
     const { calls, result } = await review(TWO, asked, (pass, prompt) => {
       across ||= pass === 'across'
+      if (pass === 'cross') return agreed
+      if (pass === 'verifier') return verdict('web/b.ts', 'confirmed')
       return across && pass === 'trace' && inWeb(prompt)
         ? found(finding({ path: 'web/b.ts' }))
         : planned(pass)
@@ -178,19 +192,56 @@ describe('a large review is read deeply, part by part, before an approval', () =
     assert.ok(judged.every((c) => inWeb(c.prompt) && !inApi(c.prompt)))
   })
 
-  it('is not approvable when a later part cannot be read deeply, and keeps what the first one found', async () => {
+  describe('a later part cannot be read deeply', () => {
+    const second = async (says: Answer, last: Answer) => {
+      let across = false
+      const { calls, result } = await review(TWO, asked, (pass, prompt) => {
+        across ||= pass === 'across'
+        if (pass === 'cross') return agreed
+        if (pass === 'verifier') return says
+        if (!across || pass !== 'trace') return planned(pass)
+        return inApi(prompt) ? found(finding()) : last
+      })
+      return { calls, panel: panelOf(result) }
+    }
+
+    for (const [name, last] of [
+      ['times out', { over: { timedOut: true } }],
+      ['answers nothing usable', { text: 'no findings' }],
+    ] as const) {
+      it(`${name}: what the first one found is checked, dropped when refuted, and there is no approval`, async () => {
+        const { panel } = await second(verdict('api/a.ts', 'refuted'), last)
+        assert.equal(panel.deepTrace, 'failed')
+        assert.deepEqual(panel.blocking, [])
+        assert.equal(panel.dropped.length, 1)
+      })
+    }
+
+    it('keeps it when it is confirmed', async () => {
+      const { panel } = await second(verdict('api/a.ts', 'confirmed'), {
+        over: { timedOut: true },
+      })
+      assert.equal(panel.deepTrace, 'failed')
+      assert.deepEqual(
+        panel.blocking.map((one) => [one.path, one.verdict]),
+        [['api/a.ts', 'confirmed']],
+      )
+    })
+  })
+
+  it('names the money when it ends in the checks of what a deep reading found', async () => {
     let across = false
     const { result } = await review(TWO, asked, (pass, prompt) => {
       across ||= pass === 'across'
-      if (!across || pass !== 'trace') return planned(pass)
-      return inApi(prompt) ? found(finding()) : { over: { timedOut: true } }
+      if (pass === 'cross') return agreed
+      if (pass === 'verifier') return { subtype: 'error_max_budget_usd' }
+      return across && pass === 'trace' && inApi(prompt) ? found(finding()) : planned(pass)
     })
     const panel = panelOf(result)
     assert.equal(panel.deepTrace, 'failed')
-    assert.deepEqual(
-      panel.blocking.map((one) => [one.path, one.verdict]),
-      [['api/a.ts', 'unverified']],
-    )
+    assert.equal(panel.deepTraceBudget?.setting, 'big_review_budget_usd')
+    assert.equal(panel.big?.hold, null)
+    assert.equal(panel.blocking.length, 1)
   })
 
   it('names the setting of a large review when its money does not reach', async () => {

@@ -1250,7 +1250,7 @@ out of money before it finished: each had at most $6. Raise `big_review_budget_u
 that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for each part that was read and had no trace
 as deep as an approval needs, the lighter batches included (skimmed files are never in it). The second reading of the
 panel ("The second trace before an approval") runs those one after another instead of one prompt with the whole diff, each
-with its share of what is left of `big_review_budget_usd`. It is asked for only when `wouldApprove` says yes, so a big
+with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
 review with a hold (`big_*`) never pays for it.
 
 ```text
@@ -1258,10 +1258,14 @@ review with a hold (`big_*`) never pays for it.
       │ no: Comment, `deepTrace` = `not_run`
       ▼ yes
  deep-trace api ─► deep-trace web ─► deep-trace tests ─► what they add is checked once, together ─► `done`
-      └ one fails or the money ends ─► `failed`: what the earlier ones found stays, unchecked, and blocks
+      └ one fails or the money ends ─► what the earlier ones found is checked while money is left ─► `failed`
 ```
 
-A part whose first trace did not finish holds an approval (`big_pass_failed`).
+A part whose first trace did not finish holds an approval (`big_pass_failed`). In this reading a check that fails is told
+as in an ordinary review (`failed`, with `deepTraceBudget` when it was the money), not kept as one of the big review's own.
+A pass that ends without saying what it cost is charged its whole share, so after a tie-break that timed out the owner can
+read that nothing was left of the money although less was really used. `reviewLimitMs` does not count parts: a big review
+longer than it can make `doctor` say the service has had no recent check.
 
 **After the finders** a big review goes on as any review does (follow-up, both of its tries, cross-examination,
 verifier, tie-break), with two differences. Each of those passes is given only the diff of the files it is asked about

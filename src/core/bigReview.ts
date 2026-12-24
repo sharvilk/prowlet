@@ -13,8 +13,8 @@
 // next. So a few parts are read properly rather than many badly. A pass that hits its share ends that pass only.
 // A part ends when its money is gone, and no part after the first starts with less than its least share left. The
 // glance needs only $0.30, taken from what is kept aside when the parts used up theirs.
-// The trace of a part, and the pass across, run at `approval_trace_effort`, not `trace_effort`: a big review is
-// read once, so that one reading is the one an approval rests on.
+// A part is traced at `trace_effort` and the pass across runs at the deeper of that and `approval_trace_effort`. What an
+// approval needs read deeply is handed back (`deepReads`): the panel reads those parts again only before an approval.
 // Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
 // which no finder of any part finished. When any pass of such a run ran out of money the failure is `budget`, which
 // is not retried and names the setting to raise. Three failed passes in a row that are not about money also end it while
