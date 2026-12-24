@@ -100,12 +100,36 @@ account PRowlet acts as to the one `gh` has active (see "Which GitHub account" b
 (it is signed in only through `GH_TOKEN` or `GITHUB_TOKEN`, or it is too old to list its accounts), `init` stops, writes
 nothing and tells you to run `gh auth login` and try again.
 
+At a terminal, `init` asks its questions first and then runs by itself, showing every step from the start:
+
+```text
+  Setting up PRowlet · 8 steps
+
+    ✔   Tools on this Mac      git, gh, claude found
+    ✔   GitHub sign-in         signed in as @sam
+    ✔   Claude sign-in         signed in as sam@example.com
+    ✔   Your repositories      acme/api
+    ✔   Settings               saved in config.toml
+    ✔   Background service     installed, starts when you log in
+  (● ●) First look at GitHub   12 s, can take up to 90 s
+        Reading which pull requests ask for you.
+    ○   Owl in the menu bar
+```
+
+`restart`, `doctor`, `menubar install` and `reset` show their steps the same way, and `ask` waits with the same owl eyes.
+A step that fails is marked `✖`, followed by why, the commands to type and what happened to the rest. In a pipe or a
+script, with `--plain`, `NO_COLOR` or `TERM=dumb`, and with `--json`, each prints plain lines and draws nothing. A
+terminal narrower than 60 columns, or too short for the list, gets one line for each finished step. Ctrl-C leaves the
+terminal as it was.
+
 ```bash
 prowlet doctor
 ```
 
 `doctor` checks the logins, the token scopes, the Node version, the service, your configuration and the Claude Code
 version, and says what to do about anything that is not right. A warning is advice; a failure makes `doctor` exit with 1.
+At a terminal it shows one line for each group of checks, then only the warnings and failures; `prowlet doctor --plain`
+lists every check and the choices that are yours.
 
 The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and

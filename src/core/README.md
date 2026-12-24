@@ -7,6 +7,42 @@ file covers the files that find the pull requests asking for the owner's review 
 GitHub, the database and the clock as parameters (types in `watch-ports.ts`, `ports.ts`), so every rule can be tested
 at any instant against scripted responses. The impure sides are in [../ports/README.md](../ports/README.md).
 
+## Showing that a command is working (`progress.ts`, `progressView.ts`)
+
+`init`, `restart`, `doctor`, `menubar install`, `reset` and `ask` can wait for minutes. Each reports its steps to one
+small port, `Progress`, and never looks at the terminal itself.
+
+```text
+ command ── line / chatter / error ──► Progress ──► plain (a pipe, --plain, --json, NO_COLOR, TERM=dumb, no terminal)
+    │                                     │            line, chatter ─► io.out     error ─► io.err     steps: nothing
+    └── begin / start / done / failed ────┤
+        pause / waiting / finish          └─────────► live: progressView.ts turns the state into lines,
+                                                       LiveTerminal (ports/liveTerminal.ts) puts them on screen
+```
+
+- `progressView.ts` is pure: the steps, the time and the width go in, lines come out, each narrower than the terminal.
+  A running step has the owl's eyes (about two looks a second), the seconds from the second one, after four seconds the
+  longest it may take when that is 30 s or more (the limit is the constant the code itself enforces), and after two
+  seconds one line saying what it is doing.
+- `line` is what a script reads; on a terminal it is held and follows the list. `chatter` only tells what is being done
+  or was found, which the list already shows, so a terminal drops it. `error` goes to standard error; after a failed
+  command the errors are shown once, after the list, with the commands they name between backticks.
+- `finish(code, ending)` with a code other than 0 marks the running step failed. Step results pass through `cleanText`,
+  so no home folder, token or control character is drawn.
+- The list is rewritten in place only when it changed. Under 60 columns, or with fewer rows than the list needs, each
+  finished step is printed once instead. When the window is made narrower the rewrite counts the rows the old lines now
+  take; a list that has scrolled out of reach is left as it is.
+- The terminal is given back (cursor shown, timer and listeners removed) by `finish`, `dispose`, on process exit, and
+  on Ctrl-C, `kill` or a closed terminal, after which the process ends by that signal. While a command listens for the
+  signal itself (`ask`, `reset`), the drawing leaves it to the command.
+- `init` asks every question before the list starts, after checking the sign-ins, which its repository question needs.
+  The one exception is a recorded repository id that needs the owner's answer: the list leaves the screen for it.
+
+Known limits: a key pressed while the list is up (Enter, for one) is echoed by the terminal and can leave a stray line;
+a warning printed by another module while the list is up is not held.
+
+Nothing is stored. There are no errors of its own: a write to a closed terminal is dropped.
+
 ## What it does
 
 Every pass (about once a minute) it finds pull requests that ask the owner, or one of the owner's teams, for a

@@ -1123,6 +1123,15 @@ dies of an uncaught exception or `process.exit` leaves the shell usable; `tests/
 process that way and checks the sequence was the last thing written. Raw mode turns Ctrl-C into the byte `0x03`, so the
 UI reads it as a key; a SIGTERM or SIGHUP still arrives as a signal through `signals.ts`.
 
+## liveTerminal.ts: standard output as a terminal to draw on
+
+`nodeLiveTerminal()` is the `live` member of `Ports`, used by the commands that show their steps
+([../core/README.md](../core/README.md#showing-that-a-command-is-working-progressts-progressviewts)). `every` runs a
+timer that never keeps the process alive and also redraws on a resize. `guard(restore)` calls `restore` on process exit
+and on SIGINT, SIGTERM and SIGHUP, then sends the signal again so that the process ends by it; when something else
+listens for that signal, the guard does nothing and leaves it to that listener. Both return a function that removes
+every listener they added. `tests/ports/liveTerminal.test.ts` runs a command on a pseudo-terminal and presses Ctrl-C.
+
 ## terminalOutput.ts: writing when the other end is gone
 
 `quietWriter(stream)` returns the function `src/index.ts` gives the commands as `io.out` and `io.err` (one for stdout,

@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
+  what each found, how long a slow one has run and may take, and after a failure the commands to type. `init` asks its
+  questions before it starts. `prowlet ask` waits with the same owl eyes. In a pipe or a script, and with `NO_COLOR`,
+  `TERM=dumb` or `--json`, the output is what it was; `--plain` asks for that output at a terminal.
+
 ## [0.1.0-beta.21] - 2026-12-24
 
 ### Added
