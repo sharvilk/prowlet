@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.22] - 2026-12-24
+
 ### Added
 
 - A review with something that holds its approval starts with **Fix before merging (N)**, with the reason each finding
