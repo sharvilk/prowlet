@@ -506,6 +506,24 @@ describe('a finding carried from an earlier review', () => {
     })
   }
 
+  it('keeps a "yes" at the commit it was last held at, though the file changed since it was raised', async () => {
+    const record = recordOf(YES)
+    const [kept] = record.findings
+    assert.ok(kept)
+    kept.raised = { head: 'b'.repeat(40) }
+    const reply = { id: 'E1', answer: 'still', cited: 'src/a.ts:1', must_fix: false }
+    const at = async (commit: string) => {
+      const { panel } = await panelWith(
+        { followup: answered(JSON.stringify({ answers: [reply] })) },
+        { earlier: earlierFindingsOf(record, {}) },
+        { commit, changedSince: async () => [PATH] },
+      )
+      return panel.blocking[0]?.mustFix?.must
+    }
+    assert.equal(await at(HEAD), true)
+    assert.equal(await at('c'.repeat(40)), false)
+  })
+
   it('keeps a stored "yes" when the "no" comes from a check that did not open the file', async () => {
     assert.equal(await after(YES, false, 'changed', false), true)
   })
