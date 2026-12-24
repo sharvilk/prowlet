@@ -37,7 +37,9 @@
 //   and tie-broken like any other finding ─► decideGate again
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
-// failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
+// failure and the name of the pass; there is never a result from fewer passes. A lens, the cross-examination or the
+// refuter that ended normally with an answer that cannot be read is first asked once more (at most two such passes in
+// a review), and the second answer alone is judged. The exceptions are the trace, the
 // second trace with the checks of what it found (its failure leaves the review complete and not approvable), the
 // top-up, the second try of the follow-up check and of the refuter, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
@@ -114,6 +116,7 @@ import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { LensesDisagree } from './reviewSettings.js'
 import type { ApprovalMode, RefutedHolds, TopupMode } from './watch-scope.js'
 import {
+  askAgainPrompt,
   crossPrompt,
   disprovePrompt,
   followupPrompt,
@@ -131,7 +134,7 @@ import { locateClaude, runPass, withCheckout } from './runner.js'
 import { isLighterEffort } from './usage.js'
 import type { Effort } from './usage.js'
 import type { ReviewDeps } from './runner.js'
-import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from './giveUp.js'
+import { DEFAULT_TIMEOUTS, MAX_PASSES_ASKED_AGAIN, READ_PASS_TIMEOUT_MS } from './giveUp.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
 import { FORBIDDEN_UNREFUSED_DETAIL } from './streamRun.js'
@@ -1050,6 +1053,63 @@ async function runPasses(
     return { ok: true, value: ran.value, chargedUsd: costUsd }
   }
 
+  type OkRun = Extract<Awaited<ReturnType<typeof run>>, { ok: true }>
+  type FailedRun = Extract<Awaited<ReturnType<typeof run>>, { ok: false }>
+  /** How many passes of this review were asked again. */
+  let askedAgain = 0
+  /**
+   * A pass the review cannot do without, with its answer read. One that ended normally but whose answer cannot be read
+   * is run once more on the same prompt, and only that run is judged: `chargedUsd` and `readCalls` are both runs'.
+   * Anything else that ended either run is returned as it is, so a safety failure is never asked again. A big review
+   * and the second reading before an approval go on without a pass, so neither asks again. With no money left for a
+   * second run, or one that stops at its cap, the first answer stands and the review fails on it.
+   */
+  async function readPass<A>(
+    pass: PassName,
+    prompt: string,
+    timeoutMs: number,
+    ahead: PassName[],
+    parse: (text: string) => Result<A>,
+  ): Promise<
+    | { ok: true; ran: OkRun; answer: Result<A>; chargedUsd: number; readCalls: number }
+    | { ok: false; ran: FailedRun }
+  > {
+    const ran = await run(pass, prompt, timeoutMs, ahead)
+    if (!ran.ok) return { ok: false, ran }
+    const first = {
+      ok: true as const,
+      ran,
+      answer: parse(ran.value.text),
+      chargedUsd: ran.chargedUsd,
+      readCalls: readCount(ran.value.toolCalls),
+    }
+    const total = options.totalBudgetUsd
+    if (
+      first.answer.ok ||
+      big !== null ||
+      rereading ||
+      askedAgain >= MAX_PASSES_ASKED_AGAIN ||
+      (total !== null && total - spentUsd < MIN_PASS_BUDGET_USD)
+    ) {
+      return first
+    }
+    askedAgain++
+    const at = passUsage.length
+    const second = await run(pass, askAgainPrompt(prompt), timeoutMs, ahead)
+    const used = passUsage[at]
+    if (used !== undefined) passUsage[at] = { ...used, askedAgain: true }
+    if (!second.ok) {
+      return second.failure.kind === 'budget' ? first : { ok: false, ran: second }
+    }
+    return {
+      ok: true,
+      ran: second,
+      answer: parse(second.value.text),
+      chargedUsd: first.chargedUsd + second.chargedUsd,
+      readCalls: first.readCalls + readCount(second.value.toolCalls),
+    }
+  }
+
   /**
    * An optional pass (the top-up, the follow-up check, the tie-break): a hard failure ends the review, any other failure
    * or an unusable answer is charged, recorded as not finished and returns null, and a usable answer comes back with
@@ -1204,9 +1264,11 @@ async function runPasses(
             ? securityPrompt({ ...input, paths, notes: noteFacts })
             : scrutinyPrompt(input, risk, noteFacts)
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
-    const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
-    if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
-    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens }, inCommit)
+    const read = await readPass(lens, prompt, options.lensTimeoutMs, ahead, (text) =>
+      parseFindings(text, diff, { pass: 'reviewer', lens }, inCommit),
+    )
+    if (!read.ok) return { ok: false, stage: lens, failure: read.ran.failure }
+    const { ran, answer } = read
     if (!answer.ok) {
       return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
     }
@@ -1218,8 +1280,8 @@ async function runPasses(
       lens,
       ran: true,
       findings: lensFindings.length,
-      costUsd: ran.chargedUsd,
-      readCalls: readCount(ran.value.toolCalls),
+      costUsd: read.chargedUsd,
+      readCalls: read.readCalls,
     })
   }
   if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
@@ -1555,7 +1617,6 @@ async function runPasses(
   }
 
   let toVerifyCount = 0
-  type FailedRun = Extract<Awaited<ReturnType<typeof run>>, { ok: false }>
   /** Why a judging pass ended early; `ran` is there when the pass itself failed, and not when its answer was unusable. */
   type JudgeStop = { stage: PassName; failure: EngineFailure; ran?: FailedRun }
   /**
@@ -1571,30 +1632,32 @@ async function runPasses(
         severity: item.finding.lensSeverity,
       }))
       const about = judging(work.map((item) => item.finding.path))
-      const ran = await run('cross', crossPrompt(about, prompted), options.crossTimeoutMs, [
+      const read = await readPass(
         'cross',
-        'verifier',
-        ...tb,
-      ])
-      const answer = ran.ok
-        ? parseCrossExam(
-            ran.value.text,
+        crossPrompt(about, prompted),
+        options.crossTimeoutMs,
+        ['cross', 'verifier', ...tb],
+        (text) =>
+          parseCrossExam(
+            text,
             work.map((item) => item.finding.id),
-          )
-        : null
-      if (ran.ok && answer?.ok) {
-        signals = addSignals(signals, answer.value.signals)
+          ),
+      )
+      if (read.ok && read.answer.ok) {
+        const { value } = read.answer
+        signals = addSignals(signals, value.signals)
         for (const item of items) {
-          const assessment = answer.value.byId.get(item.finding.id)
+          const assessment = value.byId.get(item.finding.id)
           if (assessment === undefined) continue
           const examiner: Examiner = { ...assessment }
           item.finding.examiner = examiner
           settle(item)
         }
-      } else if (!kept(ran)) {
-        if (!ran.ok) return failed('cross', ran)
-        if (answer !== null && !answer.ok) {
-          return { stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
+      } else if (!kept(read.ran)) {
+        if (!read.ok) return failed('cross', read.ran)
+        if (!read.answer.ok) {
+          const failure = withAnswerTail(read.answer.failure, read.ran.value.text)
+          return { stage: 'cross', failure }
         }
       }
     }
@@ -1617,17 +1680,20 @@ async function runPasses(
       // The refuter is shown each lens's own severity, never the examiner's opinion.
       const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
       const about = judging(findings.map((finding) => finding.path))
-      const ran = await run('verifier', disprovePrompt(about, shown), options.verifyTimeoutMs, [
+      const read = await readPass(
         'verifier',
-        ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
-      ])
-      const answer = ran.ok ? parseVerdicts(ran.value.text, findings) : null
-      if (ran.ok && answer?.ok) {
-        signals = addSignals(signals, answer.value.signals)
-        const opened = filesRead(ran.value.toolCalls, spellings)
+        disprovePrompt(about, shown),
+        options.verifyTimeoutMs,
+        ['verifier', ...(splitCanForm(work.map((item) => item.finding)) ? tb : [])],
+        (text) => parseVerdicts(text, findings),
+      )
+      if (read.ok && read.answer.ok) {
+        const { value } = read.answer
+        signals = addSignals(signals, value.signals)
+        const opened = filesRead(read.ran.value.toolCalls, spellings)
         const again: PanelFinding[] = []
         for (const [index, finding] of findings.entries()) {
-          const verdict = answer.value.verdicts[index]
+          const verdict = value.verdicts[index]
           if (verdict === undefined)
             return {
               stage: 'verifier',
@@ -1638,10 +1704,11 @@ async function runPasses(
         }
         const broke = await verifyAgain(again)
         if (broke !== null) return broke
-      } else if (!kept(ran)) {
-        if (!ran.ok) return failed('verifier', ran)
-        if (answer !== null && !answer.ok) {
-          return { stage: 'verifier', failure: withAnswerTail(answer.failure, ran.value.text) }
+      } else if (!kept(read.ran)) {
+        if (!read.ok) return failed('verifier', read.ran)
+        if (!read.answer.ok) {
+          const failure = withAnswerTail(read.answer.failure, read.ran.value.text)
+          return { stage: 'verifier', failure }
         }
       }
     }

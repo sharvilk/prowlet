@@ -620,7 +620,7 @@ stored pause. This replaces the earlier notice after six back-offs.
 
 **What is kept of a failure nobody recognised** (`limitSignals.ts`). When a failed run is neither a usage limit nor an
 administrator's wording (an `exit-code`, `engine-error`, `not-json` or `bad-envelope` failure, or a throttle), the engine
-failure carries a `tail`; so does a pass whose final answer could not be used (`bad-findings`, `bad-cross`, `bad-verdicts`: `panel.ts` keeps the last 4,000 characters of the answer, cleaned the same way, with exit `code 0`); so does a recognised usage limit, which is stored separately (below). An administrator's wording
+failure carries a `tail`; so does a pass whose final answer could not be used (`bad-findings`, `bad-cross`, `bad-verdicts`; a lens, the cross-examination and the refuter are first asked once more, and only the second answer is kept, see [../README.md](../README.md): `panel.ts` keeps the last 4,000 characters of the answer, cleaned the same way, with exit `code 0`); so does a recognised usage limit, which is stored separately (below). An administrator's wording
 carries none. The tail is: the last 4,000 characters of standard error, the last 4,000 characters of the final standard
 output message (the envelope's `result` text when the output is an envelope, else the output), the exit code or signal,
 the envelope's other fields as raw short text (`result` left out), and the `api_retry` and `rate_limit_event` events seen,

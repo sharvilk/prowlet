@@ -41,7 +41,12 @@ export type RunUsage = {
 }
 
 /** One pass of a review attempt and what it used. */
-export type PassUsage = { pass: PassName; usage: RunUsage }
+export type PassUsage = {
+  pass: PassName
+  usage: RunUsage
+  /** The pass ran a second time, this being that run, because its first answer could not be read. Not stored. */
+  askedAgain?: true
+}
 
 /** The most models kept for one run: a real run names one or two. */
 const MAX_MODELS = 8
@@ -352,11 +357,16 @@ export function formatDuration(ms: number): string {
 
 /**
  * The log line for one finished attempt: `used Claude, attempt 2: 3 passes, 30,358 output tokens, $2.70 API-equivalent`.
- * A figure no pass reported is `-`, and passes cut off before `claude` reported are counted.
+ * A figure no pass reported is `-`, and passes cut off before `claude` reported are counted. A pass that was asked
+ * again because its answer could not be read is named at the end: `; the correctness pass was asked again`.
  */
-export function attemptSentence(attempt: number, totals: UsageTotals): string {
+export function attemptSentence(
+  attempt: number,
+  totals: UsageTotals,
+  askedAgain: readonly PassName[] = [],
+): string {
   const passes = `${totals.passes} ${totals.passes === 1 ? 'pass' : 'passes'}`
   const cutOff =
     totals.unreportedPasses === 0 ? '' : `, ${totals.unreportedPasses} reported no figures`
-  return `used Claude, attempt ${attempt}: ${passes}, ${orDash(totals.outputTokens, formatCount)} output tokens, ${orDash(totals.costUsd, formatUsd)} API-equivalent${cutOff}`
+  return `used Claude, attempt ${attempt}: ${passes}, ${orDash(totals.outputTokens, formatCount)} output tokens, ${orDash(totals.costUsd, formatUsd)} API-equivalent${cutOff}${askedAgain.map((pass) => `; the ${pass} pass was asked again`).join('')}`
 }
