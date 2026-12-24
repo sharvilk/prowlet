@@ -48,6 +48,21 @@ describe('the list at the top of a Comment', () => {
     assert.ok(inline.some((b) => b.startsWith('**minor: A name that hides**')))
   })
 
+  it('says "Fix first" on a pull request merged meanwhile, after the line that says so', async () => {
+    const pull = { state: 'closed', merged: true } as const
+    const { body, comments } = await commentOf(MIXED, { pull })
+    assert.match(body, /\*\*Fix first \(3\)\*\*/)
+    assert.match(body, /\*\*Can follow later \(2\)\*\*/)
+    assert.doesNotMatch(body, /before merging/)
+    assert.ok(body.indexOf('was merged while') < body.indexOf('Fix first'))
+    const inline = comments.map((c) => c.body)
+    assert.ok(inline.some((b) => b.startsWith('**major, fix first: Pager')))
+
+    const strict = await commentOf(MIXED, { pull, approve: true, approvalMode: 'strict' })
+    assert.match(strict.body, /\*\*Fix first \(5\)\*\*/)
+    assert.doesNotMatch(strict.body, /approves/)
+  })
+
   it('shows at most twenty lines, then how many more', async () => {
     const many = Array.from({ length: 23 }, (_, i) =>
       of(`F${i}`, `Thing ${i}`, { path: `src/f${i}.ts`, mustFix: YES }),

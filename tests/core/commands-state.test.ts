@@ -2350,6 +2350,7 @@ describe('prowlet run --once', () => {
 
   describe('a review whose head moved while it ran', () => {
     const NEW_HEAD = sha(0xc1)
+    const CLOSED = { state: 'closed', merged: false } as const
     const MOVED = 'the pull request moved on during the review'
 
     /** The pull request's own answer: the claim sees the job's head, every later read sees the new one. */
@@ -2682,6 +2683,75 @@ describe('prowlet run --once', () => {
         )
       },
     )
+
+    it('ends a review of a pull request closed meanwhile: one history line, no failure, no retry', async () => {
+      const h = harness()
+      enqueue(1)
+      let reads = 0
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: sha(0xa1), ...(reads++ === 0 ? {} : CLOSED) })),
+      )
+      h.setReviewer(async (_job, options) => {
+        assert.equal(await options.pullEnded?.(), 'closed')
+        return {
+          ...failResult('pull-request-closed', 'closed'),
+          passUsage: [{ pass: 'correctness', usage: NO_USAGE }],
+        } as PanelReviewResult
+      })
+      const { code, out } = await h.run('run', '--once')
+      assert.equal(code, 0)
+      assert.match(out, /acme\/api#1 .* stopped, the pull request was closed without merging/)
+      assert.deepEqual(
+        store
+          .listEvents(30)
+          .filter((e) => e.detail.startsWith('stopped:'))
+          .map((e) => e.detail),
+        ['stopped: the pull request was closed without merging'],
+      )
+      assert.deepEqual(
+        store.listEvents(30).filter((e) => e.kind === 'review_failed'),
+        [],
+      )
+      assert.equal(store.listJobs()[0]?.attempts, 0)
+      assert.equal(store.countPending(), 1, 'the pull request is read again')
+      assert.deepEqual(
+        store.listUsage(null).map((row) => row.outcome),
+        ['stopped'],
+      )
+
+      // the next pass reads the closed pull request and retires the job: no second review is paid for
+      let again = 0
+      h.setReviewer(() => {
+        again++
+        return Promise.resolve(okResult(0))
+      })
+      await h.run('run', '--once')
+      assert.equal(again, 0)
+      assert.equal(store.listJobs()[0]?.state, 'dropped')
+    })
+
+    it('watches a review the owner asked for, and a dry run, for a close alone', async () => {
+      const h = harness()
+      let state = {}
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: sha(0xa1), ...state })),
+      )
+      const heard: unknown[] = []
+      h.setReviewer(async (_job, options) => {
+        assert.equal(options.headMoved, undefined)
+        for (const next of [CLOSED, { state: 'closed', merged: true } as const]) {
+          state = next
+          heard.push(await options.pullEnded?.())
+        }
+        state = {}
+        return okResult(0)
+      })
+      enqueue(1)
+      await h.run('run', '--once', '--dry')
+      store.requestReview('acme/api', 1, T0)
+      await h.run('run', '--once')
+      assert.deepEqual(heard, ['closed', null, 'closed', null])
+    })
 
     it('asks only a review nobody asked for, and not a dry run', async () => {
       let given: unknown = 'unset'

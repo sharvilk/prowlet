@@ -821,7 +821,6 @@ describe('publishing a review: facts and failures', () => {
     const cases: [string, Setup['after'], RegExp][] = [
       ['reread throws', 'throws', /could not be read again/],
       ['closed', { head: HEAD, state: 'closed' }, /closed or merged/],
-      ['merged', { head: HEAD, state: 'closed', merged: true }, /closed or merged/],
       ['now a draft', { head: HEAD, draft: true }, /a draft now/],
       ['gone', 'gone', /could not be found/],
     ]

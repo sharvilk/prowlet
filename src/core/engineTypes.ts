@@ -42,6 +42,7 @@ export type FailureKind =
   | 'checkout-failed'
   | 'pull-request-moved'
   | 'head-moved'
+  | 'pull-request-closed'
   | 'too-big'
   // a large pull request whose text holds more matches than the safety scan keeps
   | 'scan-overflow'

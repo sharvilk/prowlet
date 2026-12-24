@@ -181,6 +181,8 @@ export type BigContext = {
   timeouts: { traceMs: number; lensMs: number; topupMs: number }
   trace: boolean
   topUp: boolean
+  /** Asked before a part's top-up: true when it would open files for an approval nothing can give any more. */
+  topUpMoot(): Promise<boolean>
   keep(findings: readonly Finding[]): Finding[]
   addSignals(signals: TextSignals): void
   reads(calls: readonly ToolCall[]): void
@@ -415,7 +417,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         path: f.path,
         hunks: f.hunks.filter((h) => !h.covered).map(({ start, end }) => ({ start, end })),
       }))
-    if (targets.length === 0) return null
+    if (targets.length === 0 || (await ctx.topUpMoot())) return null
     const ran = await finder(
       'top-up',
       topUpPrompt({ title: author.title, diff }, targets),

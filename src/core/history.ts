@@ -44,6 +44,7 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
   'checkout-failed': 'the commit could not be checked out',
   'pull-request-moved': 'the pull request moved since it was claimed',
   'head-moved': 'the pull request moved on during the review, so the review was stopped',
+  'pull-request-closed': 'the pull request was closed without merging, so the review was stopped',
   'too-big': 'the pull request is too big for one review; review it yourself',
   'scan-overflow':
     'the safety scan found more matches than it can list in this pull request, so it needs your own review',

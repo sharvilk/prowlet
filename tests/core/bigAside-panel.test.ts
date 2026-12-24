@@ -189,3 +189,45 @@ describe('where a big review gives way', () => {
     })
   }
 })
+
+describe('a big review of a pull request merged meanwhile', () => {
+  it('pays for no deep reading when it was merged in the gap before it', async () => {
+    let merged = false
+    const { result, calls, gaps } = await run(
+      {
+        ...BIG_OPTIONS,
+        wouldApprove: async () => true,
+        pullEnded: async () => (merged ? 'merged' : null),
+      },
+      (at) => {
+        if (at === 4) merged = true
+      },
+    )
+    assert.ok(result.ok)
+    assert.equal(gaps.length, 5)
+    assert.deepEqual(
+      calls.slice(gaps[4]).filter((c) => effortOf(c.args) === 'xhigh'),
+      [],
+    )
+  })
+
+  it('opens nothing with a top-up that only an approval needs, and keeps one set to always run', async () => {
+    const unread = (pass: string): Answer =>
+      pass === 'lighter' || pass === 'top-up' ? { reads: [] } : planned(pass)
+    for (const [topup, merged, expected] of [
+      ['for_approval', false, true],
+      ['for_approval', true, false],
+      ['always', true, true],
+    ] as const) {
+      const { passes } = await run(
+        { ...BIG_OPTIONS, topup, pullEnded: async () => (merged ? 'merged' : null) },
+        undefined,
+        FILES,
+        undefined,
+        false,
+        unread,
+      )
+      assert.equal(passes.includes('top-up'), expected, `${topup}, merged ${merged}`)
+    }
+  })
+})
