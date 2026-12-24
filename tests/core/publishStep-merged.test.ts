@@ -235,6 +235,26 @@ describe('the owner of a merged pull request is told what an open one tells him'
     assert.doesNotMatch(summary, /approv/i)
     assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /approv/i)
   })
+
+  it('warns of hidden characters on a posted and on an unposted one, without a word on approving', async () => {
+    const diff = [
+      'diff --git a/tests/bom.test.ts b/tests/bom.test.ts',
+      'index 111..222 100644',
+      '--- a/tests/bom.test.ts',
+      '+++ b/tests/bom.test.ts',
+      '@@ -4,1 +4,2 @@',
+      ' import x',
+      `+const BOM = '${String.fromCharCode(0xfeff)}'`,
+      '',
+    ].join('\n')
+    for (const publish of ['post', 'draft'] as const) {
+      const outcome = { ...outcomeOf({ kept: [nit()] }), diff }
+      const summary = (await publishStep(build({ publish, outcome, pull: MERGED }).input))
+        .notification?.summary
+      assert.match(summary ?? '', /invisible characters to code.*a person should look/, publish)
+      assert.doesNotMatch(summary ?? '', /approv/i)
+    }
+  })
 })
 
 describe('the menu row and the other notices of a merged pull request', () => {

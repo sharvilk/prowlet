@@ -1032,11 +1032,14 @@ this a review whose head moved ran every pass and was thrown away at the publish
 
 - **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
   request reserve applies, with its own 5-second timeout (`HEAD_CHECK_TIMEOUT_MS`, timed on the `deadlines` port, kept
-  apart from the loop's pacing sleeper; when it elapses, the request and the timer are ended): with GitHub hanging, ten
-  boundaries cost about 50 seconds in all, not ten 30-second reads. PRowlet holds no newer head of its own while a
+  apart from the loop's pacing sleeper; when it elapses, the request and the timer are ended): with GitHub hanging, each
+  boundary costs at most 5 seconds (ten of them about 50), not a 30-second read. PRowlet holds no newer head of its own while a
   review runs (the poll and the review take turns in one process), so a local source would always say "not moved". The
-  question sends the ETag of its last answer, so a pull request nobody touched is answered with a free 304. At most one
-  request goes out per pass boundary, and none once half the budget is spent.
+  question sends the ETag of its last answer, so a pull request nobody touched is answered with a free 304. One request goes
+  out per pass boundary and answers both questions, the head and the end. It goes out at every boundary, also once half
+  of the budget is spent, because a close is looked for however much was spent (see "Closed or merged while it is
+  read"); only the head's answer is ignored from there on. Before a big or a second reading the head is asked about once
+  more, as below.
 - **A failed read never stops a review.** A thrown error, a read past its timeout, a status other than 200 or 304,
   the request reserve refusing (it refuses without sending anything and throws `rate_limited`), or a body whose
   `head.sha` is not a 40-digit or 64-digit commit id (the two the claim accepts) counts as "not moved".
@@ -1054,7 +1057,7 @@ this a review whose head moved ran every pass and was thrown away at the publish
 - **Not stopped.** A review the owner asked for (`prowlet review`, Review now, asking again: the job's `promoted` flag
   or its ask count above 0, carried to the claimed job as `ownerAsked`: a row saved again after a refusal was lifted
   keeps its ask count but is not always promoted, and the ask must not be lost) and a dry run are never stopped by this
-  rule; they run as before.
+  rule, which is about a moved head. A close stops them like any review.
 - **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
   returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed
   and the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the
@@ -1068,6 +1071,19 @@ this a review whose head moved ran every pass and was thrown away at the publish
   its end resets.
   If the owner stops PRowlet just as the answer arrives, the owner's stop wins: the job goes back as for any stop, and
   the run exits as stopped.
+
+- **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
+  (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.
+- **Errors.** None reaches a person: a read that fails is silent by design. The new engine failure kind is `head-moved`
+  (`the pull request moved on during the review, so the review was stopped`); it exists only between the panel and the
+  run loop and is never stored as a job's failure.
+- **What the new head waits for.** Nothing new: the next pass reads the pull request, queues the new head, and the head
+  follows the usual rules for a first review or a follow-up (`quiet_minutes` for a follow-up).
+- **Known limit.** A GitHub replica that briefly answers with an older head than the one under review is a head that
+  "moved", so such an answer can stop a review for nothing; the new head's job is then queued and reviewed again.
+- **Resource impact.** One timer and one controller per question, both given back when it ends (the deadline's timer is
+  ended by aborting the question's controller), and one ETag string for the length of one review. A pull request that
+  stays in the way is bounded by the guard above.
 
 ### Closed or merged while it is read
 
@@ -1094,31 +1110,39 @@ passes) is decided on the commit that was read, so a later commit is never `head
 the commit that was read, after the Comment's own last look. Under its first line it says
 `This pull request was merged while PRowlet was reading it.`, and, when the pull request's head is another commit,
 `The review read <sha7>; later commits were not read.` It says nothing about approving, a standing request or the
-state notes. The approval and request pieces are dropped before anything is asked of them, so no approval record and no
-request row is written, and no approval hold is left.
+state notes, and a scan match says only where the text is and that a person should look. The approval and request
+pieces are dropped before anything is asked of them, so no approval record and no request row is written, and no
+approval hold is left. One case can still leave a hold: a crash lost the record of a Comment, and the next run finds it
+already on the pull request and records it as it always does. The head-move pass ends such a hold when it sees the pull
+request merged: nothing is approved and nothing is told.
+
+**An approval and a request for changes read the pull request twice.** After their own last look and right before their
+record is written, `publisher.ts` reads it again. Merged by then: the merged path above. Closed: nothing is written. A
+read that fails holds the approval or the request back, and the review goes out as the Comment. A Comment and a draft
+are read once.
 
 | What the review would be | Open | Merged (same or later commit) | Closed without merging |
 | --- | --- | --- | --- |
 | Comment, approval, request for changes (`publish = "post"`) | as decided | a Comment that says it was merged | nothing |
 | the same, and the last look says paused, not posting, skipped or unreadable | a private draft | no draft; a notice | nothing |
 | draft, or needs-you with a draft (any repository) | a private draft | no draft; a notice | nothing |
-| needs-you with no draft, silent, your own pull request | as decided | as decided | nothing |
+| needs-you with no draft, or nothing to write | a needs-you or no-findings notice | the same; a needs-you one says it was merged first | the same notice: it is decided without a last look |
+| your own pull request | nothing | nothing | nothing |
 
 The notice starts `Merged while PRowlet was reading it`: `: a Comment review was posted.` for a posted one, else
-`, so no draft was made.` and the count of its findings (`prowlet findings` shows those above a nit). A later commit on a merged
-pull request is no `re_review_needed`: the pull request is done.
-- **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
-  (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.
-- **Errors.** None reaches a person: a read that fails is silent by design. The new engine failure kind is `head-moved`
-  (`the pull request moved on during the review, so the review was stopped`); it exists only between the panel and the
-  run loop and is never stored as a job's failure.
-- **What the new head waits for.** Nothing new: the next pass reads the pull request, queues the new head, and the head
-  follows the usual rules for a first review or a follow-up (`quiet_minutes` for a follow-up).
-- **Known limit.** A GitHub replica that briefly answers with an older head than the one under review is a head that
-  "moved", so such an answer can stop a review for nothing; the new head's job is then queued and reviewed again.
-- **Resource impact.** One timer and one controller per question, both given back when it ends (the deadline's timer is
-  ended by aborting the question's controller), and one ETag string for the length of one review. A pull request that
-  stays in the way is bounded by the guard above.
+`, so no draft was made.` and the count of its findings (`prowlet findings` shows those above a nit). A later commit on
+a merged pull request is no `re_review_needed`: the pull request is done.
+
+Either one then says what an open pull request's review would have told: the scan's and the hidden characters' warnings
+(in words that do not speak of approving), replaced secrets, being taken off the reviewers, a split severity and the
+earlier findings; the reason it needed you comes last. A line longer than 300 characters is cut between words. Every
+other notice of a merged pull request (a write GitHub refused, as for the read commit after a force-push; a pending
+review in the way; needs-you with no draft) starts with the same words, and the menu bar row says `Merged meanwhile`. A
+posted one is an ordinary posted review and does not wait for you. A dry run records what would happen: the Comment that
+says it was merged, or nothing where a draft would be.
+
+**Known limit.** A merged pull request whose review does not finish (it fails or is stopped) is dropped when it is next
+read, with no notice unless you asked for the review.
 
 ## A killed service's leftovers (`passRecovery.ts`)
 
