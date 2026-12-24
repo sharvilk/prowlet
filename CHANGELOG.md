@@ -24,6 +24,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A review was thrown away with "a review pass opened a path outside its checkout" although nothing outside was opened: a
+  search for many files at once, written as one pattern of more than 512 characters, was not looked at and counted as a
+  way out. Patterns are now checked up to 8,192 characters. A longer one still ends the review.
 - After about a day the menu bar owl showed a problem that was not there ("Can't reach PRowlet") and stopped updating:
   every question it asked left a file open until macOS allowed no more. It now closes each one. This is in the app that
   draws the owl, so the fix needs `prowlet menubar install` too; until then, logging out and in clears it.

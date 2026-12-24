@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
+import { PATTERN_MAX } from '../../src/core/streamRun.js'
 import type { ToolCall } from '../../src/core/streamRun.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from '../../src/core/tripwire.js'
 import {
@@ -87,6 +88,35 @@ describe('the tripwire: what counts as outside the checkout', () => {
     assert.equal(tripped([call('Read', { path: null, pathTooLong: true })]), 1)
     assert.equal(tripped([call('Glob', { patternTooLong: true })]), 1)
     assert.equal(tripped([glob('{a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,/c}')]), 1)
+  })
+
+  it('reads a long pattern to its end: twenty file names are no way out, and one that climbs at the end is', () => {
+    const names = Array.from({ length: 20 }, (_, i) => `SomeQuiteLongServiceName${i}.unit.spec.ts`)
+    const inside = `tests/legacy/**/{${names.join(',')}}`
+    assert.ok(inside.length > 512)
+    assert.equal(tripped([glob(inside)]), 0)
+    const many = `src/{${'aaaa,'.repeat(1_600)}b}/*.ts`
+    assert.ok(many.length < PATTERN_MAX)
+    assert.equal(tripped([glob(many)]), 0)
+    for (const last of ['../../x', '/etc/passwd', '~/x', '..']) {
+      assert.equal(tripped([glob(`{${names.join(',')},${last}}`)]), 1, last)
+      assert.equal(tripped([glob(`{${'aaaa,'.repeat(1_600)}${last}}`)]), 1, last)
+    }
+  })
+
+  it('judges the longest pattern of nested or repeated braces at once', () => {
+    const fill = (unit: string): string => unit.repeat(Math.floor(PATTERN_MAX / unit.length) - 1)
+    for (const pattern of [
+      `${'{a,'.repeat(2_000)}../x${'}'.repeat(2_000)}`,
+      `../${fill('{a,b}')}`,
+      `../${fill('{')}`,
+      `${fill('../')}x`,
+      `/${fill('{a,b,c}')}`,
+    ]) {
+      const start = performance.now()
+      assert.equal(tripped([glob(pattern)]), 1, pattern.slice(0, 20))
+      assert.ok(performance.now() - start < 500, `${pattern.slice(0, 20)} took too long`)
+    }
   })
 
   it('counts a refused outside call without tripping on it, and trips on one with no result', () => {
