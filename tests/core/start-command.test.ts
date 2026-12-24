@@ -3934,13 +3934,16 @@ describe('the review panel in the run loop', () => {
       big: { minLines: 3000, minFiles: 100, budgetUsd: 30 },
       tiebreakTimeoutMs: 10 * MIN,
     } as const
-    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
-    assert.deepEqual(seen[5], seen[4])
-    assert.deepEqual(seen[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })
+    // each job's kept passes are bound to its own pull request: functions, compared apart from the values
+    assert.ok(seen.every((options) => options.keptPasses !== undefined))
+    const values = seen.map(({ keptPasses: _, ...options }) => options)
+    assert.deepEqual(values[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
+    assert.deepEqual(values[5], values[4])
+    assert.deepEqual(values[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })
     assert.equal(seen[0]?.totalBudgetUsd, null)
-    assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
-    assert.deepEqual(seen[2], seen[0])
-    assert.deepEqual(seen[3], seen[1])
+    assert.deepEqual(values[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
+    assert.deepEqual(values[2], values[0])
+    assert.deepEqual(values[3], values[1])
   })
 
   it("hands the panel the repository's refuted_holds_approval", async () => {

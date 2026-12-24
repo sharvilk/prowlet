@@ -407,7 +407,7 @@ const HOT_QUERIES = [
 
 describe('migration 26', () => {
   it('adds only the ledger, and the first twenty-five migrations are exactly the released ones', () => {
-    assert.equal(MIGRATIONS.length, 29)
+    assert.equal(MIGRATIONS.length, 30)
     // pinned from the released build's schema: an edit to an old migration changes this and fails here
     const digest = createHash('sha256')
       .update(JSON.stringify(MIGRATIONS.slice(0, 25)))
@@ -484,7 +484,7 @@ describe('migration 26', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      29,
+      30,
     )
     assert.deepEqual(
       dumpOf(after, ['change_requests']),
@@ -503,7 +503,12 @@ describe('migration 26', () => {
       )
     assert.deepEqual(
       sameTable(
-        schemaOf(after, ['change_requests', 'change_requests_live', 'change_requests_due']),
+        schemaOf(after, [
+          'change_requests',
+          'change_requests_live',
+          'change_requests_due',
+          'kept_passes',
+        ]),
       ),
       sameTable(schemaBefore),
     )
@@ -564,7 +569,7 @@ const RELEASED_SCHEMA_DIGEST = '7c0689e8cf973b6a73904b7547e1ee8e09825af833344caf
 
 describe('migration 27', () => {
   it('is only the rebuild of review_records, with the one wider CHECK', () => {
-    assert.equal(MIGRATIONS.length, 29)
+    assert.equal(MIGRATIONS.length, 30)
     const sql = MIGRATIONS[26] ?? ''
     assert.match(sql, /CREATE TABLE review_records_next/)
     assert.match(
@@ -636,7 +641,7 @@ describe('migration 27', () => {
 
 describe('migration 28', () => {
   it('is only the column that keeps which findings of a request are fixed', () => {
-    assert.equal(MIGRATIONS.length, 29)
+    assert.equal(MIGRATIONS.length, 30)
     const sql = MIGRATIONS[27] ?? ''
     assert.match(
       sql,

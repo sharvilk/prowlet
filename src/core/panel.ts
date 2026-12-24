@@ -1053,7 +1053,10 @@ async function runPasses(
         !halfSpent({
           totalUsd: total,
           spentUsd,
-          ran: passRecords.map((record) => record.pass),
+          ran: [
+            ...passUsage.map((used) => used.pass),
+            ...passRecords.filter((record) => record.kept === true).map((record) => record.pass),
+          ],
           ahead,
         })
       ) {
