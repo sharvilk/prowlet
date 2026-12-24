@@ -950,7 +950,8 @@ describe('prowlet tui: review again at the same head', () => {
 
 describe('prowlet tui: posting the draft', () => {
   const HEAD = 'a'.repeat(40)
-  const drafted = (): { github: FakeGithub; writer: FakeWriter } => {
+  /** A finished review that left a draft on the commit. */
+  const reviewedAt = (headSha: string, reviewId: number, at: number): void => {
     store.saveCheck(
       {
         repo: 'acme/api',
@@ -959,23 +960,26 @@ describe('prowlet tui: posting the draft', () => {
         verdict: 'accepted',
         reason: null,
         baseline: false,
-        checkedAt: T0 - 3 * HOUR,
+        checkedAt: at - HOUR,
         fingerprint: null,
         detail: null,
       },
-      job(412, { state: 'queued' }),
+      job(412, { state: 'queued', headSha }),
     )
-    const claimed = store.claimNext(T0 - 3 * HOUR)
+    const claimed = store.claimNext(at - HOUR)
     assert.ok(claimed)
     store.finish(
       claimed.id,
       'done',
-      T0 - 2 * HOUR,
+      at,
       1,
       false,
-      row({ jobId: claimed.id, reviewId: '5150' }),
-      { kind: 'needs_you', reviewId: 5150, postedHead: HEAD, repositoryId: '5001' },
+      row({ jobId: claimed.id, headSha, reviewId: String(reviewId), createdAt: at }),
+      { kind: 'needs_you', reviewId, postedHead: headSha, repositoryId: '5001' },
     )
+  }
+  const drafted = (): { github: FakeGithub; writer: FakeWriter } => {
+    reviewedAt(HEAD, 5150, T0 - 2 * HOUR)
     store.patchState({ login: 'octo-owner' })
     const github = new FakeGithub()
     github.on(
@@ -1019,6 +1023,21 @@ describe('prowlet tui: posting the draft', () => {
     ])
     assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'posted')
     assert.equal(store.listInboxCandidates(10).length, 0)
+    await rig.stop()
+  })
+
+  it('posts nothing when a new review left another draft while the question was open', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(150, 30)
+    rig.screen.press('P')
+    await shows(rig, '(commit aaaaaaa)? (y/n)')
+    reviewedAt('b'.repeat(40), 5151, T0 - HOUR)
+    rig.screen.press('y')
+    await shows(rig, 'PRowlet has left another draft since you were asked; look at it first')
+    assert.deepEqual(github.calls, [])
+    assert.deepEqual(writer.calls, [])
     await rig.stop()
   })
 

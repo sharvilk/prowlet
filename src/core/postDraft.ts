@@ -36,8 +36,8 @@ import {
 
 const SYNOPSIS = 'post-draft <owner/repo#N | link>'
 
-/** Where the owner said yes, and the commit of the draft their question named (the terminal's does). */
-export type PostedFrom = { where: 'window' | 'terminal'; head?: string }
+/** Where the owner said yes; from the terminal with the commit of the draft its question named. */
+export type PostedFrom = { where: 'window' } | { where: 'terminal'; head: string }
 
 /** The refusals, in the words the owner reads. */
 export const POST_REFUSALS = {
@@ -118,7 +118,7 @@ export async function postDraftCommand(
     if (state.login.toLowerCase() !== config.github.account.toLowerCase()) {
       return refuse(POST_REFUSALS.wrongAccount)
     }
-    if (from.head !== undefined && from.head !== waiting.headSha) {
+    if (from.where === 'terminal' && from.head !== waiting.headSha) {
       return refuse(POST_REFUSALS.changed)
     }
 
