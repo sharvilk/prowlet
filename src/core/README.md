@@ -367,7 +367,7 @@ naming its key, never a silent default):
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
-| `ask_stream` | whether a chat answer is written as it arrives; `true` or `false` | true |
+| `ask_stream` | `true` or `false`; kept for a streamed answer, which is not built: an answer is written once, at the end | true |
 | `ask_model` | the model a chat answer runs on, with the same rules as `review_model` | the review model (`review_model`, or your default model) |
 | `ask_budget_usd` | what one chat answer may spend, any amount above 0 | none |
 
@@ -3898,7 +3898,7 @@ wait_for_interactive = false
 interactive_unknown = "run"
 # review_budget_usd = 1.5      # no budget unless set
 # review_model = "sonnet"      # your default Claude model unless set
-# ask_stream = true            # a chat answer is written as it arrives; false writes it once at the end
+# ask_stream = true            # read and checked; changes nothing yet: an answer is written once, at the end
 # ask_model = "sonnet"         # the model a chat answer runs on; the review model unless set
 # ask_budget_usd = 0.5         # what one chat answer may spend; no budget unless set
 
@@ -4007,7 +4007,7 @@ through the structure that table already fills:
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `[schedule] ask_stream` | an answer is written as it arrives; `true` or `false` | `true` |
+| `[schedule] ask_stream` | `true` or `false`; nothing reads it yet: an answer is written once, at the end | `true` |
 | `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
 | `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
 | `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
@@ -4420,8 +4420,8 @@ service ended while it ran has a duration and is counted. A question counts on t
 (`today`), in the last n days, or in all time. These figures are never added into a review attempt's totals.
 
 **Not built yet.** `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the changed files, a
-streamed answer (`ask_stream`) is a later change, and the window's Ask tab (its routes exist, see
-"Asking from the window") and the terminal UI's ask line do not exist. A real run of this against a small pull request with a real
+streamed answer (`ask_stream`) is a later change, so an answer is stored once, at the end, and the terminal UI's ask line
+does not exist. A real run of this against a small pull request with a real
 `claude` has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
 
 ### `open_links_with` (`openLinks.ts`)
@@ -5984,7 +5984,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET`, `POST /api/ask/<owner>/<repo>/<number>`, `POST .../cancel` | a pull request's questions, a new one, and a cancel: see "Asking from the window" |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>`, `POST /api/post-draft/<owner>/<repo>/<number>` | the command's answer (below).  The same session, `Sec-Fetch-Site: same-origin`, JSON content type and `{}` body guards apply to all three, and a refusal of any of them is logged as one of the fixed refusal lines. The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
-| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/ask.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
 | any other path outside `/api` | `404 {"error":"not found"}` |
 | a read that throws | `500 {"error":"the service could not answer"}`, never the error |
 | a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
@@ -6003,7 +6003,7 @@ the window and the terminal always say the same thing:
 
 ### Asking from the window
 
-The window has no screen for this yet; these three routes are what one is built on. A question is stored by the same
+The window's Ask tab (`src/window/README.md`) is built on these three routes. A question is stored by the same
 function `prowlet ask` uses (`enqueueAsk`, `askEnqueue.ts`) and answered by the same worker (see "Asking about a pull
 request").
 
@@ -6162,7 +6162,7 @@ interrupt a synchronous read; it limits a handler that waits.
 ### The window page and how it gets a session
 
 The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`,
-`render.js`, `home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, the two mascot pictures
+`render.js`, `home.js`, `lists.js`, `pull.js`, `ask.js` and `screens.js`, `favicon.svg`, the two mascot pictures
 `mascot-watching.svg` and `mascot-problem.svg`, and the bundled fonts with their two licences under `fonts/`): plain
 HTML, CSS and
 JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
@@ -6246,7 +6246,7 @@ address; `app.js` only calls them.
 `nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
 nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
-and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. Ask shows `ASK_SOON`.
+and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. The Ask tab is `ask.js`.
 
 *The card of a review that ran and left the pull request to its owner* (`stopCard.ts`, `authorText.ts`, `pullStory.ts`). When the
 needs-you notice of the newest review's own commit exists, `story.stop` is `{ stopped, author, approval, todo, again, copy }`, which the

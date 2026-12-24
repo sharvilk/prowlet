@@ -1,8 +1,8 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do ten things
-(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding, Remember this (a dismissal that also keeps the reason as a note), Undo dismissal, Keep a note and Remove a note) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`, `/api/memory`) and asks the service to do twelve things
+(Pause, Resume, Review again, Dismiss, Post as a Comment review, Dismiss finding, Remember this (a dismissal that also keeps the reason as a note), Undo dismissal, Keep a note, Remove a note, ask a question and cancel one) by running the terminal's own commands, except Post, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
 ```
@@ -18,7 +18,7 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
   page's frame, the messages) as pure functions; Activity, Usage, Settings and the palette's data side are in
   `screens.js`, so a test calls them from node; `home.js` holds Home and `lists.js` the list screens, and both
   import the helpers from `render.js` (never the other way; `lists.js` also takes the row menu and the age words from
-  `home.js`). All are page files the service serves, and all ship in the package.
+  `home.js`). `ask.js` holds the Ask tab (below) and `pull.js` draws it. All are page files the service serves, and all ship in the package.
 - `app.js` only connects them to the page: fetch, focus, the dialog, the timer. It has no behavioural test of its own.
   What it decides is in `render.js` and tested there: `fetchJson` (only a `fetch` that rejects is `Unreachable`; a 403 is
   `NeedsOpen`; any other status, unreadable JSON, or a reply the view cannot draw means the service answered, so the banner
@@ -674,6 +674,99 @@ Tests: `tests/window/memory.test.ts` (each state, text-only, the add field and t
 the Remember this button), `tests/core/memoryWrite.test.ts` (every guard on each route, the parity with the terminal,
 the edges) and the flows `memory` and `remember a finding, keep a note and remove one`, which take the screenshots.
 
+## The Ask tab
+
+```
++-- title, buttons, facts, tabs: stay in view ------------------------------------------+
+| This pull request is closed.  /  There are new commits since PRowlet's review: ...    |
+| +-- transcript (role=log): the only part that scrolls --------------------------------+|
+| |                         [Show earlier questions]                                    ||
+| | ------------------------------------ Today ---------------------------------------- ||
+| | | Why does this need me?                                                            ||
+| | You are the code owner of src/upload/, and F1 says the retry never stops.           ||
+| | Sources  [Finding F1 in src/retry.ts]  src/retry.ts:42  A comment                   ||
+| | $0.12 · 6 s                                                                         ||
+| | | What is the riskiest change?                                                      ||
+| | Claude is reading · 8 s  [Cancel]                                                   ||
+| +-------------------------------------------------------------------------------------+|
+| [ Ask about this pull request                                               ] [Send]   |
+| Uses your Claude seat and reads the review, ...; the last answer cost $0.12.          |
++----------------------------------------------------------------------------------------+
+```
+
+```
+ GET  /api/ask/o/r/n ─► readAskReply ─► mergeTurns ─► state ─► askPanel ─► patched into the page
+ Enter ─► canSend ─► POST {"question"} ─► 202: clear the box (only of what was sent) ─► read again
+                                       └─ refused: a sentence under the input, the question stays
+ pending? ─► read again every 500 ms while the tab is on screen and the window visible
+ Cancel ─► POST .../cancel {"turn": <the turn shown>}
+```
+
+- `ask.js` holds the decisions and the words as pure functions (tested in `tests/window/ask.test.ts`); the block headed
+  "The Ask tab" in `app.js` does the requests, the timer and the DOM.
+- **What is remembered** is one state per pull request, for the life of the page: the turns read, where the reader was,
+  and the question typed and not sent. It survives a redraw, a tab switch, Back and another pull request. A reload of the
+  page forgets it; a pending question is stored by the service, so it is picked up when the tab is opened again.
+- **Never sent twice.** The state is marked as sending before the request starts, a pending turn blocks sending, and the
+  service refuses a second question of a pull request or of a window (`409`). A question asked from the terminal or with
+  `prowlet ask` says so beside it.
+- **A send with no answer.** A send or a cancel is given up after 8 seconds (`FETCH_TIMEOUT_MS`). The service may have
+  taken the question all the same, so the conversation is read before anything is said, with Send still off: a question
+  newer than the ones shown that carries the typed words was taken, and the box is cleared. When the read fails too, the
+  tab says the question may have been taken, and the next read that works settles it.
+
+  ```
+  POST ─► no answer ─► GET ─┬─ the question is there ─► clear the box, say nothing
+                            ├─ it is not ─────────────► "was not sent", keep the text
+                            └─ the read fails ────────► "may have been taken", settle on a later read
+  ```
+
+- **Drawing.** A poll patches the transcript, the notes and the lines under the input. A redraw of the whole screen (the
+  minute, a change in the service) patches the tab in place too while it stays on the same pull request: nodes are
+  matched by key, id or class, so the input is never rebuilt, and focus, a selection, the undo history, an input
+  method's composition and a finished question stay. Changing tab or pull request draws it anew from the state. The
+  transcript follows the newest only when the reader was at the bottom.
+- **A refusal ends** when the owner types. "There is nothing to cancel" and "could not cancel" also go once a later read
+  shows nothing pending, and "already being answered" once this pull request's question was seen pending and has ended.
+  When it was about another pull request, only typing ends it. The other refusals are still true and stay.
+- **Recovering.** A failed read stops the 500 ms poll, and every full read of the screen (at most 10 seconds apart)
+  reads the conversation again, so the tab comes back by itself. Retry does it at once.
+- **Read by a screen reader.** The transcript is a log with `aria-live` off, because a poll changes it twice a second;
+  a finished answer (or why it failed) is announced once through the page's own live region. A failed read and a refusal
+  are new lines in a polite live region under the input, so each is read once; the over-length line changes with every
+  key, so the page announces it once, as the text crosses the limit. After Show earlier questions is pressed from the
+  keyboard, focus is on the first question just loaded.
+- **Fitting.** The screen is one screenful and only the transcript scrolls. Below 900 px wide and 700 px high the
+  breadcrumb and the facts under the title are left out on this tab (they are on Detail); where even that is not enough,
+  the screen scrolls, never the page.
+- **Nothing outside is markup.** Questions, answers, notes and sources are text nodes. A file link is built in `ask.js`
+  from the repository, the turn's commit, the encoded path and the line; a comment or review link is used only when it is
+  an address on this pull request on `https://github.com/`; `render.js` drops any other `href`.
+- **The answer arrives whole.** The service stores it once, when it is done; until then the tab shows the stage and a
+  counter.
+
+| What happens | What the tab shows |
+| --- | --- |
+| No review record | "PRowlet has not reviewed this pull request yet. A review must exist before you can ask about it.", Review again, no input |
+| No questions | three starters that add their question to the input, under anything typed, and send nothing |
+| Pending | the stage in words, a counter, Cancel; Send is off |
+| Cancel pressed | the button says "Cancelling..." until the question ends or the cancel fails |
+| Pending, PRowlet out of reach or the conversation unread | the stage "when last read", no counter; out of reach, no Cancel |
+| Pending, PRowlet stopped | "Interrupted", no counter, no Cancel |
+| Failed | the reply's `failure_sentence` (timed out, restarted and the rest), Ask again. For a usage limit the page words the time itself, from the turn's `limit_lifts` note: "3:05 PM", with the date when it is not today |
+| Cancelled | "Cancelled.", Ask again |
+| `409` on send | that a question is already being answered (this pull request's, or this window's about another), and the running question if it is this one's |
+| `422` allow-list / no review | one sentence each; the question stays |
+| `429` (the daily limit, `asks_per_day`) | that the limit is reached and where it is set; nothing is retried |
+| `404`, `400`, `413`, `500` | one sentence each; the question stays |
+| No answer to a send | see "A send with no answer" above |
+| No answer to a cancel | "PRowlet could not cancel the question. Try again." |
+| `404` on Cancel | "There is nothing to cancel: that question has already ended." |
+| A read fails | "Could not read the conversation from PRowlet." and Retry; the 500 ms poll stops until a read works |
+| `403` | the window's "needs a new link" message |
+
+No alert watches the tab: it runs in the owner's browser, and the service logs its own refusals.
+
 ## What each screen shows
 
 | Screen and state                                                 | What it shows                                                                                                                                                                                                                | Test (`tests/window/render.test.ts` unless named)                       |
@@ -710,7 +803,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | Pull page, a reminder                                            | listed under Notices as "Reminder"; never a card on Home                                                                                                                                                                     | `shows a reminder only under Notices on the pull request page` |
 | Pull page, records cut (**fixed**)                               | "Older records are not shown." only when this pull request's own notifications, history or jobs were cut                                                                                                                     | `says "Older records are not shown." on a pull request page only when its own records were cut`; `tests/core/localApi.test.ts` (`/api/pull says...`, three tests) |
 | Pull page, a waiting item older than 500 other rows (**fixed**)  | still waiting, so Dismiss shows, as on Home                                                                                                                                                                                  | `tests/core/localApi.test.ts` (`/api/pull still shows an item that waits on the owner when more than 500 newer rows...`) |
-| Pull page, Ask tab                                               | "Asking about this pull request comes in the next version." (not built)                                                                                                                                                      | `shows the Ask tab as one short line and nothing of the Detail tab` |
+| Pull page, Ask tab | the conversation about the pull request, or why none can be had ("The Ask tab" above) | `tests/window/ask.test.ts`; the `ask` flows |
 | Activity, empty / cut at 200 (**fixed**)                         | "Nothing has happened yet." / "Older entries are not shown."                                                                                                                                                                | `says what an empty Usage and an empty Activity are`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
 | Usage, empty / one attempt / cut at 100 (**fixed**)              | "No review has run in this period." / "1 attempt" / "Older entries are not shown. The totals above count all of them."                                                                                                       | `counts attempts in the singular and the plural`; `says older entries are not shown when a cap cut Activity, Usage or Recent, and only then` |
 | Memory, list / one repository / empty / unreadable folder / unreadable file | the repositories with their note counts / the notes newest first with their figures, the entries not used and the files the last review read / "No notes yet" with how to add one / one sentence and no count / that repository's own sentence | `tests/window/memory.test.ts` |
@@ -817,7 +910,7 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
 GitHub, through every flow (opening, Home, the lists, the pull request page with Review again, Dismiss and Post the
 draft and their refusals, dismissing a finding and undoing it (with the reason, the same-title box, a refusal and the
 palette item), what happened since on Commented and Approved, tabs, the palette, Activity, Usage, Settings, Pause and Resume, the message of an action while the next one runs or on another screen, a lost connection, an error
-reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window, keyboard-only use, and every screen at ten widths from 420 to 1920 px and at 600 and 800 px high: no page scroll, no title column under 120 px, no tab cut), saves a screenshot per step and fails on any
+reply, the Backlog and Review now, the hidden and collapsed checks, a queued-again Home row and the sidebar at 1024, 1440 and 1920 px, a session that ended, a 700 px window, keyboard-only use, and every screen at ten widths from 420 to 1920 px and at 600 and 800 px high: no page scroll, no title column under 120 px, no tab cut, and the Ask tab), saves a screenshot per step and fails on any
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 
@@ -832,7 +925,7 @@ Where the window differs from the design it was built from, each a decision chec
 - The command palette lists views, pull requests and the actions that exist for the selected pull request (Open in
   GitHub and the confirmed actions); it has no per-action key hints and no "Copy link" action. Copy link stays on the
   pull request page.
-- The Ask tab is marked "next version", and Copy as Markdown is not offered.
+- Copy as Markdown is not offered.
 - A keyboard focus ring (a 2 px accent outline) shows on the palette's search box.
 
 ## Known gaps

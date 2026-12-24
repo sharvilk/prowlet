@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { ASK_PROBLEMS, askFlows } from './askFlows.js'
+import { storedTurn } from './asks.js'
 import { engineReason } from '../../../src/core/history.js'
 import { tooBigNotification } from '../../../src/core/notifications.js'
 import type { WatchStore } from '../../../src/core/watch-ports.js'
@@ -3134,7 +3136,14 @@ const LAYOUT_PROBLEMS = `(() => {
   return out
 })()`
 
-flow('window layout', async ({ page }, step) => {
+flow('window layout', async ({ page, server }, step) => {
+  for (let i = 0; i < 6; i++)
+    storedTurn(server.store, 113, {
+      question: `Question ${i + 1}: which caller still reads the dropped column, and what happens to it?`,
+      answer:
+        'The export job reads it every night, so the migration has to wait until that job is changed.',
+      askedAt: Date.now() - (6 - i) * 3_600_000,
+    })
   const LONG_PULL = `#/pull/${LONG_REPO}/151`
   const screens = [
     '#/',
@@ -3176,6 +3185,27 @@ flow('window layout', async ({ page }, step) => {
       }
       assert.deepEqual(problems.slice(0, 6), [])
     })
+  }
+
+  for (const width of [420, 700, 899, 900, 1280, 1920]) {
+    await step(
+      `${width}: the Ask tab keeps the title, the tabs and the input in view`,
+      async () => {
+        await page.viewport(width, 600)
+        await show('#/pull/acme/api/113')
+        await page.click('#tab-ask')
+        await page.waitFor("document.querySelectorAll('.ask-turn').length === 6", 'the questions')
+        await page.shot(`layout-ask-${width}`)
+        assert.deepEqual(
+          [
+            ...(await page.eval<string[]>(LAYOUT_PROBLEMS)),
+            ...(await page.eval<string[]>(ASK_PROBLEMS)),
+          ],
+          [],
+        )
+        await page.click('#tab-detail')
+      },
+    )
   }
 
   const listsOpen = (): Promise<boolean> =>
@@ -4126,6 +4156,8 @@ flow(
 )
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+askFlows(flow)
 
 async function main(): Promise<number> {
   await mkdir(SHOTS_ROOT, { recursive: true })
