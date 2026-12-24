@@ -414,6 +414,15 @@ describe('every stateful command', () => {
 })
 
 describe('prowlet status', () => {
+  it('says that a budget has to leave room for the trace an approval needs', async () => {
+    const h = harness({ kind: 'text', text: `${PIN}[schedule]\nreview_budget_usd = 10\n` })
+    const { out } = await h.run('status')
+    assert.match(
+      out,
+      /trace +at medium effort; at xhigh effort before an approval\. An approval needs room in `review_budget_usd` \(\$10\.00\) for a second trace after the other passes\.\n/,
+    )
+  })
+
   it('shows one screen for a fresh install with nothing watched', async () => {
     const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('status')
@@ -427,6 +436,7 @@ describe('prowlet status', () => {
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
+        '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
         '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',
@@ -763,6 +773,7 @@ describe('prowlet status', () => {
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
+        '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  asks today   0',
         '  ask limits   asks_per_day is 50 until you set it (0 for no limit); ask_budget_usd, ask_diff_chars, ask_conversation_entries and ask_comment_chars are optional settings in config.toml',

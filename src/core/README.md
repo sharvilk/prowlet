@@ -379,7 +379,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
+run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
 
 Every pass asks Claude Code for the 5-minute prompt cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, set in `engineEnv.ts` on top
 of the allow-list). On a subscription Claude Code would ask for the 1-hour cache, and writing to that costs 2 times the
@@ -418,7 +418,8 @@ claude -p, one pass
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
 
-The effort is `[review] effort` for every pass but the trace (`trace_effort`) and the tie-break (`tiebreak_effort`),
+The effort is `[review] effort` for every pass but the trace (`trace_effort`), the second trace before an approval
+(`approval_trace_effort`) and the tie-break (`tiebreak_effort`),
 and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
 
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
@@ -3952,7 +3953,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 # tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
 # effort = "medium"            # "low" "medium" "high" "xhigh" "max": every pass but the next two, chat answers, the clear check
-# trace_effort = "xhigh"       # the trace pass
+# trace_effort = "medium"      # the trace pass
+# approval_trace_effort = "xhigh"  # the second trace before an approval; none when trace_effort is this high
 # tiebreak_effort = "xhigh"    # the tie-break pass
 
 [needs_you]                    # reviewSettings.ts
@@ -6680,7 +6682,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
 | `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass; a split that stays split is counted at the higher of the two severities it was given (a nit against a minor is a minor) and never stops the review or comes to you, in either value. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
 | `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
-| `[review] effort`, `trace_effort`, `tiebreak_effort` | `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
+| `[review] effort`, `trace_effort`, `approval_trace_effort`, `tiebreak_effort` | `"medium"`, `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace, of the second trace before an approval and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
 `review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
@@ -6703,7 +6705,67 @@ The trace is one more pass, on Opus by default, that reads more than a lens: it 
 review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
 refuter, and a tie-break when the lenses disagree, up to 9 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
 A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross,
-verify and tie-break limits.
+verify and tie-break limits, plus the trace, cross, verify and tie-break limits again for a second reading.
+
+### The second trace before an approval
+
+```text
+ runPanel: ... the gate ─► result
+      │  no first trace that finished, or trace_effort below approval_trace_effort,
+      │  and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
+      ▼
+ wouldApprove(result)     the publish step's own decision over the same facts (`publishStep.ts`): an approval, or a
+      │ no ─► `not_run`   Comment whose reason can lift by itself (running checks, another's request for changes,
+      ▼ yes               your own standing request) or a state that could not be read
+ head moved? ─yes─► `failed`, nothing paid
+      ▼
+ the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`)
+      │ fails, times out, over budget, unusable ─► `failed`
+      ▼
+ what it adds: cross-examination ─► refuter ─► tie-break ─► `done`
+```
+
+`wouldApprove` answers no without reading anything where the repository does not approve, does not post,
+`prowlet approvals` is off, or the job may only comment (`commentOnly`). It also answers no where the safety scan matched
+the text or an earlier stored review of the commit says it did, and, once the decision would approve, where a review of
+the owner's own stands or a review already on the pull request carries the scan's sentence: both are only on GitHub and
+are read for this. The posted review and the notification then give that reason, not the missing second reading (`not_reread`
+becomes `taken_off` or `own_review`). Otherwise it asks the publish step's decision over facts it reads itself, and it says yes
+whenever one of them cannot be read (the pull request, its commit list, its state) or the call throws: the step reads
+them again and decides on what it reads. The step takes PRowlet's own standing request back when nothing asks for changes
+any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
+asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
+
+Earlier findings are asked about once, before the second reading. What the second reading adds is linked by the
+cross-examination and folds with a carried finding of the same title and body; a reworded repeat of a carried finding is
+counted beside it, which can only hold an approval back.
+
+With no first trace that finished (`trace = false`, or one that timed out or answered unusably) the second trace runs
+whatever the two efforts are, so an approval never rests on none. A finding the first trace already reported (same
+file, category and title, on the same or overlapping lines or both without a line, no more severe, and neither refuted
+nor lowered) is one finding. Its findings are lens `trace` in every rule, so a refuted one holds nothing under
+`refuted_holds_approval = "lens"`. It adds no Reads to the coverage.
+
+**The budget.** The second trace is given all of `review_budget_usd` that the passes before it left, and the
+cross-examination, refuter and tie-break of what it adds share what is left after it. With less than a cent left, the
+trace is not started, or its findings are not checked. The result then carries `deepTraceBudget` (what was left for the
+second reading, and the whole budget), which only the owner's notice and history line read. `secondTraceRoom`
+(`usage.ts`) words the line `status` and `doctor` add when a budget is set; its figure is the dearest recorded
+`deep-trace` pass, and there is none without a record.
+
+**Never approved on the light reading.** A result whose `deepTrace` is `not_run` or `failed` is marked `lightRead` in
+the verdict (`unfinishedRead` too when `failed`), and the approval gates answer `not_reread` or `light_read` for it.
+That gate is ahead of the ones that lift by themselves, so no hold is left that the head-move pass could approve later. A
+review that waits for running checks was read deeply before its hold was made, so it is not read again when they finish.
+With `deepTrace` `failed`, PRowlet's own standing request for changes is not taken back, though what the review answered
+fixed is kept on its row for the next one.
+
+| What happens | `deepTrace` | What a person sees |
+| --- | --- | --- |
+| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out, exceeds the budget or answers unusably | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the head moved before or during it | `failed` | nothing is posted; the notice says the pull request changed after the review read it, as for any review of an older head |
+| the review became approvable only after `wouldApprove` answered (approvals switched on, a pause lifted) | `not_run` | "Not approved: this review did not run the final, more thorough check that an approval needs. Ask for the review again to run it." |
+| a stop, a read outside the checkout, a forbidden tool that was not refused, a usage limit, a throttle, an administrator's pause | none: the review ends | as from any pass: nothing is posted, and the job goes back to the queue where the pass before would put it |
 
 ### Benchmark
 

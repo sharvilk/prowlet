@@ -150,6 +150,28 @@ describe('an approval while a request of PRowlet’s own stands', () => {
   })
 })
 
+describe('the line about the second reading under a findings headline', () => {
+  const kept = outcomeOf({ kept: [blocker()] })
+  const rows = [
+    ['failed', 'Not approved: the final, more thorough check of this commit did not finish.'],
+    ['done', null],
+  ] as const
+  for (const [deepTrace, line] of rows) {
+    it(`is ${line === null ? 'absent' : 'there'} when the reading is ${deepTrace}`, async () => {
+      const t = build({
+        publish: 'post',
+        approve: true,
+        outcome: { ...kept, panel: { ...kept.panel, deepTrace } },
+      })
+      await t.step()
+      const body = t.w.commented()[0]?.body ?? ''
+      assert.match(body, /PRowlet found 1 blocker/)
+      if (line === null) assert.doesNotMatch(body, /more thorough check/)
+      else assert.ok(body.includes(line), body)
+    })
+  }
+})
+
 describe('what a review that goes out on its findings keeps of the fixed problems', () => {
   const TWO: StoredChangeRequest = { ...ROW, findingKeys: [KEY, KEY2] }
 
@@ -181,6 +203,23 @@ describe('what a review that goes out on its findings keeps of the fixed problem
       t.fixedNoted.map((n) => n.keys),
       [[KEY2]],
     )
+  })
+
+  it('a second reading that did not finish keeps what was answered fixed and takes nothing back', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      requestChanges: true,
+      requestRow: ROW,
+      outcome: { ...FIXED, panel: { ...FIXED.panel, deepTrace: 'failed' } },
+    })
+    await t.step()
+    assert.deepEqual(
+      t.fixedNoted.map((n) => n.keys),
+      [[KEY]],
+    )
+    assert.deepEqual(t.cleared, [])
+    assert.deepEqual(t.w.approved(), [])
   })
 
   it('keeps nothing from a review handed to the owner', async () => {

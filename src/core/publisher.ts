@@ -36,6 +36,7 @@ import {
   AGAIN_LINE,
   APPROVED_HEADLINE,
   APPROVED_WITH_COMMENTS_HEADLINE,
+  NOT_APPROVED_SENTENCES,
   NOT_APPROVED_WHY,
   SCAN_LINE,
   notApprovedSentence,
@@ -940,6 +941,13 @@ const requestGoesAwayLine = (ownerLogin: string): string =>
 export const requestHeadline = (ownerLogin: string, problems: number): string =>
   `${REQUEST_HEADLINE_PREFIX}${ownerLogin}, found ${plural(problems, 'problem', 'problems')} it double-checked and requests changes.`
 
+/** The line for a review that is not approved only for want of the second reading, or null for any other reason. */
+function secondReadingLine(why: NotApprovedWhy | 'unspecified'): string | null {
+  if (why !== 'light_read' && why !== 'not_reread') return null
+  const next = why === 'light_read' ? 'retry' : 'run'
+  return `Not approved: ${NOT_APPROVED_SENTENCES[why]}. Ask for the review again to ${next} it.`
+}
+
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
@@ -966,12 +974,12 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         : said
     // with a scan match the reason is the section right below; the owner's own review, or their being taken off the
     // reviewers, is between the owner and PRowlet
-    const short =
-      input.scanHold === null &&
-      input.notApproved !== 'own_review' &&
-      input.notApproved !== 'taken_off'
-        ? `No blocking findings. Not approved because: ${sentence}.`
-        : 'No blocking findings.'
+    const quiet =
+      input.scanHold !== null ||
+      input.notApproved === 'own_review' ||
+      input.notApproved === 'taken_off'
+    const why = secondReadingLine(input.notApproved) ?? `Not approved because: ${sentence}.`
+    const short = quiet ? 'No blocking findings.' : `No blocking findings. ${why}`
     const lines = input.headline === 'approved' ? [APPROVED_HEADLINE] : [short]
     const { nits } = input.findings
     if (nits.length > 0) {
@@ -990,7 +998,11 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   if (blocking.length + questions.length + nits.length + input.findings.dropped.length === 0) {
     return ['PRowlet found no findings.']
   }
-  return [`PRowlet found ${countLine(input.findings)}; ${where}`]
+  const reading = secondReadingLine(input.notApproved)
+  return [
+    `PRowlet found ${countLine(input.findings)}; ${where}`,
+    ...(reading === null ? [] : [reading]),
+  ]
 }
 
 /**

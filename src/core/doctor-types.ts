@@ -35,6 +35,8 @@ export function result(
 /** What doctor reads of the state database: the values only. */
 export type StateView = {
   getState(): WatchState
+  /** The recorded passes: what a second trace has cost. */
+  listUsage(since: number | null): readonly { pass: string; costUsd: number | null }[]
   listJobs(states: readonly QueueState[]): QueuedJob[]
   /** The requests for changes PRowlet has standing, from the request ledger. */
   listStandingChangeRequests(): { repo: string; number: number }[]

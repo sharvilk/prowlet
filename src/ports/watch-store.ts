@@ -1281,6 +1281,8 @@ export type StateReader = {
   listPins(): RepoPin[]
   /** The requests for changes that stand or are being written, oldest first; none when the file predates the request ledger. */
   listStandingChangeRequests(): StoredChangeRequest[]
+  /** Every stored pass since `since` (null for all time), oldest first; none when the file predates the table. */
+  listUsage(since: number | null): StoredPassUsage[]
   /** The notes ever given to a review, with when and how often; none when the file predates the table. */
   listNoteUse(): NoteUse[]
   /** The repository ids PRowlet's own outcome and approval records carry for `repo`; none when the file predates them. */
@@ -1363,6 +1365,17 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
         ).map(requestOf)
       } catch (error) {
         // A file from before the request ledger has no such table: nothing stands.
+        if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listUsage(since) {
+      try {
+        const rows = db
+          .prepare('SELECT * FROM pass_usage WHERE at >= ? ORDER BY at, id')
+          .all(since ?? 0) as Row[]
+        return rows.map(toPassUsage)
+      } catch (error) {
         if (/no such table/i.test((error as Error).message)) return []
         throw new StoreError('the state database could not be read')
       }

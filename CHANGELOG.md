@@ -33,6 +33,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   draft where the repository does not post), says that PRowlet does not approve the commit and where to look, and is
   never an approval or a request for changes, then or later at the same commit. A fork, an author who is not a member,
   and text the scan could not read whole still go to you.
+- Reviews cost less, and an approval is read twice. The trace, the costliest pass, now reads at `medium` effort. A
+  review that would be approved runs the whole trace again at `xhigh` first, and what that finds counts, so an approval
+  takes longer and costs more than a Comment. When the second reading does not finish, the review is a Comment that says
+  so and no approval is made; with `review_budget_usd` set, the second reading gets what the first passes left, and your
+  notice says when that was not enough. `trace_effort = "xhigh"` under `[review]` reads once, as before;
+  `approval_trace_effort` sets the second reading. `prowlet status` and `prowlet doctor` name both.
 
 ### Fixed
 

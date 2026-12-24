@@ -49,6 +49,7 @@ export const PASS_ORDER: readonly PassName[] = [
   'verifier',
   'tiebreak',
   'reading',
+  'deep-trace',
 ]
 
 export type DetailFinding = {
