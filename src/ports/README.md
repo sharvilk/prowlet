@@ -481,6 +481,23 @@ Retention (`core/retention.ts`) is a pure decision: given now, `[rereview] keep_
 ever) and the rows, `pullsPastRetention` lists the pull requests whose `closed_at` is set and at least that many whole
 days old; the sweep removes their records and questions. The rest is [below](#what-is-kept-and-for-how-long).
 
+### Kept finder passes (version 30)
+
+`kept_passes` holds the passes of a big review that finished, so that the next review of the pull request need not run
+them again (the rules for using one are in [`core/README.md`](../core/README.md), "A big review keeps the passes it
+finished").
+
+| Column | |
+| --- | --- |
+| `repo`, `number`, `hash` | the pull request and the hash of what the pass was sent; together the key |
+| `pass`, `commit_sha`, `cost_usd`, `created_at` | which pass, the commit it read, what it cost, when (milliseconds) |
+| `body` | JSON: the parsed answer (findings with what the cleaner removed, or the plan) and the tool calls: tool, path opened, line range. Never a prompt or a diff |
+
+`saveKeptPass` replaces the row of the same key and then removes the oldest rows past 100 for the pull request and 400 in
+all. Rows go with `finish(done)`, with `retire(dropped)`, when `noteHeadSeen` reads `closed` or `merged`, when
+`saveCheck` skips the pull request as `not_open` or `repo_not_allowed`, with `clearKeptPasses` (`prowlet reset` calls it
+before the history is put aside), and in the sweep after two days.
+
 ### What is kept, and for how long
 
 The state database is bounded: no table grows without a limit. `sweepRetention(now, keepReviewDays)` does all the
@@ -1056,7 +1073,7 @@ with Node 24) started in the same second as the old PRowlet looks live; it holds
 `state.db-wal`, `state.db-shm`, `prowlet.log` and `prowlet.log.1`, in the state folder.
 
 ```text
- readOld    state.db ─► opened read-write (migrations run) ─► the caller's start-up recovery ─► WAL checkpoint (TRUNCATE)
+ readOld    state.db ─► opened read-write (migrations run) ─► the caller's start-up recovery ─► kept finder passes removed ─► WAL checkpoint (TRUNCATE)
               ─► switches read, standing approvals' rows read ─► every handle closed
  moveAside  manifest.txt, then one rename each of the files present
               └──► <state folder>/backups/reset-YYYYMMDD-HHMMSS[-2, -3 ...]/     mode 0700, made fresh (mkdir, never reused)

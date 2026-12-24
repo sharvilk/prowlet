@@ -371,8 +371,11 @@ they would hold any review, and a second big one never starts beside the first. 
 beside it: the change applies once it is over. Meanwhile `prowlet status` shows 2 reviewing, and `prowlet log` says when the big
 one stood aside. `run --once` and dry runs do not stand aside.
 
-**Limits.** A usage limit, a restart or a new commit in the middle of a big review starts it again from the beginning.
-`max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
+**What is not paid twice.** When a usage limit, a restart or a new commit stops a big review, the next one takes the
+passes that had finished and would be sent exactly the same again, for up to two days; after a usage limit or a restart
+that is nearly all of them, after a new commit often few. The checks and the pass across always run again.
+
+**Limits.** `max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
 [What stays fixed](#what-stays-fixed).
 
 ### What gets posted

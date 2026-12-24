@@ -1379,11 +1379,70 @@ with their counts) for `prowlet findings` and the window; a file is in one of th
 | No part finished, and no pass ran out of money | a failed review, tried again |
 | No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |
 | Cross-examination or verifier fails | findings stay unverified; not approved |
-| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |
+| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; the next one of the pull request takes the passes that finished and may be taken (below) |
 
 The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletions` and `changed_files`, and takes a big
 one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours or the owner
 asked for it. A first review still waiting for its head to stand still stays in the queue.
+
+### A big review keeps the passes it finished (`keptPasses.ts`, `panel.ts`, `ports/watch-store.ts`)
+
+A big review takes a long time and real money. When a usage limit, a restart or a new commit stops it, the next review
+of the same pull request does not pay again for a pass that would be sent the same thing.
+
+```text
+ first review:  plan ✓  part 1 ✓ ✓ ✓ ✓   part 2 ✓ ✓ ✓ ✓   part 3 ✗ (usage limit, kill, new commit)
+                  │         └──── each kept the moment its answer was read ────┘
+                  ▼   table kept_passes: hash, pass, commit, cost, parsed answer, paths opened
+ next review:   for each pass of a part, and for the plan:
+                  hash of (pass, exact text, model, effort, tools, PRowlet's version) equal?  no ─► run it
+                  younger than two days?                                                     no ─► run it
+                  every file it opened unchanged between its commit and this one (git)?      no ─► run it
+                  yes ─► its answer goes through the same parser, note cleaning, placing and checks; free
+                always run again: across the parts, follow-up, cross-examination, verifier, tie-break, top-up,
+                                  second reading
+```
+
+**What may be taken:** the plan (the diagnosis) and each part's trace, correctness, intent, security, scrutiny, lighter
+and skimmed pass. Nothing else, so a review that takes passes decides what one that runs them all would decide, given
+the same answers: the checks that drop or keep a finding always run on the newest commit.
+
+**What that saves depends on what changed.** The text of a pass holds more than its files:
+
+| Pass | Its text holds, besides the notes | Same after a new commit? |
+| --- | --- | --- |
+| plan | title, description, every file with its lines and size | no: any change to a file's diff changes it |
+| trace, intent | title, description, commit messages, the part's diff and files, the map of the other parts | no: the commit messages |
+| correctness, security, scrutiny, lighter | title, the part's diff and files, the map (`REVIEW.md` and instruction files for some) | only when the plan is answered as before |
+| skimmed | title, names, sizes and samples of the skimmed files | yes, when those are unchanged |
+
+The map lists the groups under the names the plan gave them. When the plan has to run again and names or groups the
+files differently, every pass that carries the map is sent different text and runs again. So a usage limit or a restart
+on the same commit keeps nearly everything that finished, and a new commit often keeps little.
+
+**What is stored** is the answer as parsed and cleaned (no more code than its findings quote), the paths and line ranges
+it opened, its cost, the commit and the hash. Never the text it was sent, so never a prompt or a diff. A pass whose
+answer still holds something redaction would take out, that was refused a tool, or whose text is over 500,000
+characters is not kept. Which files a pass opened is what its Read calls say; what a Grep or a lookup tool showed it is
+not compared.
+
+**Money.** A taken pass is charged nothing: not to this review, not to today, not to the big review's budget, so the
+budget reaches further. The history line of the review, the record and the window say how many passes were taken.
+
+**When rows go:** the review of the pull request finishes, posted or recorded, a dry run too (so "Review again" on the
+same commit after it starts from nothing); the job is dropped; the pull request is read as closed or merged; its
+repository is no longer on the watch list, at the next check of it; `prowlet reset`; the retention sweep after two days.
+At most 100 rows are held for one pull request and 400 in all, the oldest going first: a very large pull request needs
+some 60, and the limits keep a file of stopped reviews from growing without bound.
+
+| What goes wrong | What happens |
+| --- | --- |
+| The row cannot be read, is not what this version writes, or the parser no longer takes it | it is no row: the pass runs |
+| The store cannot be read or written | the pass runs, or is not kept; the review goes on |
+| git cannot say what changed since the row's commit | a pass that opened a file runs |
+| A file was renamed out of the way in the checkout (an instruction file) and any such name changed | a pass that opened it runs |
+
+No alert watches this: nothing here can stop a review or change what it decides.
 
 ### A big review lets ordinary ones pass (`loop.ts`, `bigReview.ts`, `panel.ts`)
 
