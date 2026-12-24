@@ -398,6 +398,23 @@ export type Terminal = {
   ask(question: string): Promise<string | null>
 }
 
+/** Standard output as a terminal that a waiting command draws on in place. */
+export type LiveTerminal = {
+  /** True when standard output is a terminal. */
+  tty: boolean
+  /** The terminal's size in character cells. */
+  size(): { columns: number; rows: number }
+  /** Writes text to the terminal; it is dropped once the terminal is gone. */
+  write(text: string): void
+  /** Calls `tick` every `ms` and on a resize, until the returned function is called; it never keeps the process running. */
+  every(ms: number, tick: () => void): () => void
+  /**
+   * Calls `restore` if the process ends before the returned function is called: on exit, and with `signals` also on
+   * Ctrl-C, `kill` and a closed terminal, after which the process ends by that signal.
+   */
+  guard(restore: () => void, options: { signals: boolean }): () => void
+}
+
 /** The full-screen terminal the `tui` command draws on. */
 export type Screen = {
   /** True when both standard input and standard output are a terminal. */
@@ -576,6 +593,8 @@ export type Ports = {
   processes: ProcessPort
   /** The full-screen terminal for `prowlet tui`. */
   screen: Screen
+  /** Where waiting commands draw their steps; without it they print plain lines. */
+  live?: LiveTerminal
   signals: SignalSource
   app: AppPorts
   /** The local API's server; used only by `start`. */
