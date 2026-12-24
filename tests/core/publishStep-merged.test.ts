@@ -117,3 +117,29 @@ describe('a pull request closed without merging', () => {
     }
   })
 })
+
+describe('a pull request already merged when the publish step first reads it', () => {
+  // the usual case: it was merged while the passes ran, so even the decision sees it
+  for (const [what, how] of [
+    ['at the commit read', MERGED],
+    ['with a later commit', LATER],
+  ] as const) {
+    it(`posts the Comment, merged ${what}`, async () => {
+      for (const over of [{}, { approve: true, prState: CLEAR_STATE }] as Setup[]) {
+        const t = build({ publish: 'post', outcome: withFindings(), pull: how, ...over })
+        const step = await publishStep(t.input)
+        assert.deepEqual(writes(t), ['createCommentReview'])
+        assert.equal(step.notification?.summary, POSTED)
+        assert.equal(step.outcome?.holdsApproval, undefined)
+        assert.match(t.w.commented()[0]?.body ?? '', /merged while PRowlet was reading it/)
+      }
+    })
+
+    it(`makes no draft and says it was merged, merged ${what}`, async () => {
+      const t = build({ outcome: withFindings(), pull: how })
+      const step = await publishStep(t.input)
+      assert.deepEqual(writes(t), [])
+      assert.match(step.notification?.summary ?? '', /^Merged while PRowlet was reading it, so no/)
+    })
+  }
+})

@@ -811,7 +811,8 @@ async function plan(input: DecisionInput): Promise<Plan> {
   const prState = wantsApproval ? await readStateOf(input, repo) : undefined
   const policyInput: PolicyInput = {
     verdict: verdict.verdict,
-    currentHead: details.pull.headSha,
+    // A merged pull request is done: what was read is what is decided on, and the Comment says of any later commit.
+    currentHead: details.pull.merged ? job.headSha : details.pull.headSha,
     facts,
     optIn: { approve: input.approval.approve, repositoryId: input.approval.repositoryPin },
     labels: [...details.pull.labels],

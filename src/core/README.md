@@ -1087,6 +1087,9 @@ The same question also reads `state` and `merged`, before every pass after the f
 - **Merged.** A merge cannot be undone, so GitHub is not asked again. The publish step then writes a Comment or nothing
   (below). A big review follows the same rules between its passes, and its parts' top-ups follow `topup`.
 
+A pull request that is already merged when the publish step first reads it (the usual case: it was merged during the
+passes) is decided on the commit that was read, so a later commit is never `head_moved`.
+
 **The last look on a merged pull request** (`publisher.ts`). Whatever was decided, only the Comment can be written, on
 the commit that was read, after the Comment's own last look. Under its first line it says
 `This pull request was merged while PRowlet was reading it.`, and, when the pull request's head is another commit,
@@ -3066,7 +3069,7 @@ GitHub is put into one):
 | GitHub refuses the read (a 401, or a 403 that is not a rate limit) | the same, with its own sentence | `GitHub refused PRowlet access to the pull request (a login or permission problem), so it needs your own review.` |
 | the review text will not pass the cleaning a second time, or the panel's result contradicts itself | `needs_you` notice, no outcome row, no read | `The review result could not be read, so it needs your own review.` |
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
-| the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
+| the head of a still open pull request moved before the decision (a merged one is decided on the commit that was read) | `needs_you`, no draft | the policy's `head_moved` sentence |
 | the pull request is closed without merging, a draft, gone, unreadable a second time, or (still open) its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
 | the pull request was merged while it was read (see "Closed or merged while it is read") | `createCommentReview` once, or nothing where the review would be a draft | `posted` with `Merged while PRowlet was reading it: a Comment review was posted.`, or `needs_you` with no review id | `posted` or `needs_you`, never a hold |
 | a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
