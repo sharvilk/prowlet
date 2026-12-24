@@ -13,7 +13,7 @@ at any instant against scripted responses. The impure sides are in [../ports/REA
 small port, `Progress`, and never looks at the terminal itself.
 
 ```text
- command ── line / chatter / error ──► Progress ──► plain (a pipe, --plain, --json, NO_COLOR, TERM=dumb, no terminal)
+ command ── line / chatter / error ──► Progress ──► plain (a pipe, --plain, --json, NO_COLOR, TERM=dumb, CI, no terminal)
     │                                     │            line, chatter ─► io.out     error ─► io.err     steps: nothing
     └── begin / start / done / failed ────┤
         pause / waiting / end             └─────────► live: progressView.ts turns the state into lines,
@@ -26,17 +26,30 @@ small port, `Progress`, and never looks at the terminal itself.
   seconds one line saying what it is doing.
 - `line` is what a script reads; on a terminal it is held and follows the list. `chatter` only tells what is being done
   or was found, which the list already shows, so a terminal drops it. `error` goes to standard error; after a failed
-  command the errors are shown once, after the list, with the commands they name between backticks.
-- `end(code, ending)` with a code other than 0 marks the running step failed. Step results pass through `cleanText`,
-  so no home folder, token or control character is drawn.
+  command the errors are shown once, after the list, with the `prowlet`, `gh` and `claude` commands they name between
+  backticks. A command can give the sentence to show in place of the script's words. When standard error is not a
+  terminal, it gets the script's plain lines and the coloured help goes to standard output.
+- `end(code, ending)` with a code other than 0 marks the running step failed. Everything drawn passes through
+  `cleanText`, after the person's own home folder has been turned into `~`, so no other home folder, token or control
+  character is drawn.
+- A step is ticked only once what it names has happened. When another PRowlet holds the lock, the first look stays
+  open and the sentence about it follows the list whole.
 - The list is rewritten in place only when it changed. Under 60 columns, or with fewer rows than the list needs, each
   finished step is printed once instead. When the window is made narrower the rewrite counts the rows the old lines now
   take; a list that has scrolled out of reach is left as it is.
 - The terminal is given back (cursor shown, timer and listeners removed) by `end`, `dispose`, on process exit, and
-  on Ctrl-C, `kill` or a closed terminal, after which the process ends by that signal. While a command listens for the
-  signal itself (`ask`, `reset`), the drawing leaves it to the command.
+  on Ctrl-C, Ctrl-\, `kill` or a closed terminal, after which the process ends by that signal. While a command listens
+  for the signal itself (`ask`, `reset`), the drawing leaves it to the command. Ctrl-Z takes the drawing off before the
+  process stops, and it is drawn anew when the process goes on.
 - `init` asks every question before the list starts, after checking the sign-ins, which its repository question needs.
   The one exception is a recorded repository id that needs the owner's answer: the list leaves the screen for it.
+- A question cancelled at a terminal ends `init`: exit 130 for Ctrl-C, 1 when the input ends (Ctrl-D), and the line
+  `prowlet: stopped at a question.` followed by what was written. Where the list is drawn, nothing is on disk yet. At a
+  terminal that prints plain lines, the background and owl questions come after `config.toml` is written, and the line
+  says so ("Your settings are saved.").
+- After a failure `init` says what became of the settings (saved, kept as they were), the startup file (in place or
+  not) and the service (loaded or not), and says "Nothing was written." and offers `prowlet init` again only when that
+  is so.
 
 Known limits: a key pressed while the list is up (Enter, for one) is echoed by the terminal and can leave a stray line;
 a warning printed by another module while the list is up is not held.

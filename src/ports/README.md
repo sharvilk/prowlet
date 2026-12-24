@@ -1127,10 +1127,15 @@ UI reads it as a key; a SIGTERM or SIGHUP still arrives as a signal through `sig
 
 `nodeLiveTerminal()` is the `live` member of `Ports`, used by the commands that show their steps
 ([../core/README.md](../core/README.md#showing-that-a-command-is-working-progressts-progressviewts)). `every` runs a
-timer that never keeps the process alive and also redraws on a resize. `guard(restore)` calls `restore` on process exit
-and on SIGINT, SIGTERM and SIGHUP, then sends the signal again so that the process ends by it; when something else
-listens for that signal, the guard does nothing and leaves it to that listener. Both return a function that removes
-every listener they added. `tests/ports/liveTerminal.test.ts` runs a command on a pseudo-terminal and presses Ctrl-C.
+timer that never keeps the process alive and also redraws on a resize. `guard(restore, job)` calls `restore` on process
+exit and on SIGINT, SIGTERM, SIGHUP and SIGQUIT, then sends the signal again so that the process ends by it; when
+something else listens for that signal, the guard does nothing and leaves it to that listener. On SIGTSTP it calls
+`job.suspend` and lets the process stop, and `job.resume` on SIGCONT, or after 100 ms where nothing stopped it (no shell
+with job control). Both return a function that removes every listener they added. `errorTty` says whether standard
+error is a terminal too. `tests/ports/liveTerminal.test.ts` ends a guarded process each way, and runs commands on a
+pseudo-terminal with Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\.
+
+The terminal port's `ask` answers `null` both for Ctrl-C and for an ended input; `interrupted()` tells them apart.
 
 ## terminalOutput.ts: writing when the other end is gone
 

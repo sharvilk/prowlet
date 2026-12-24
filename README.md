@@ -96,13 +96,14 @@ prowlet init
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
 behind your recent review requests and asks which to review, then installs the background service, which starts at
-login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it then offers the owl in
-your menu bar (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
+login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it can also add the owl to
+your menu bar once the service runs (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
 account PRowlet acts as to the one `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can use
 (it is signed in only through `GH_TOKEN` or `GITHUB_TOKEN`, or it is too old to list its accounts), `init` stops, writes
 nothing and tells you to run `gh auth login` and try again.
 
-At a terminal, `init` asks its questions first and then runs by itself, showing every step from the start:
+At a terminal, `init` asks its questions first and then runs by itself, showing every step from the start. Ctrl-C or
+Ctrl-D at a question stops it there (exit code 130 or 1), and it says what, if anything, was written:
 
 ```text
   Setting up PRowlet · 8 steps
@@ -119,10 +120,11 @@ At a terminal, `init` asks its questions first and then runs by itself, showing 
 ```
 
 `restart`, `doctor`, `menubar install` and `reset` show their steps the same way, and `ask` waits with the same owl eyes.
-A step that fails is marked `✖`, followed by why, the commands to type and what happened to the rest. In a pipe or a
-script, with `--plain`, `NO_COLOR` or `TERM=dumb`, and with `--json`, each prints plain lines and draws nothing. A
-terminal narrower than 60 columns, or too short for the list, gets one line for each finished step. Ctrl-C leaves the
-terminal as it was.
+A step that fails is marked `✖`, followed by why, the commands to type and what was left behind. In a pipe or a script,
+with `--plain`, `NO_COLOR`, `TERM=dumb` or `CI` set, and with `--json`, each prints plain lines and draws nothing. With
+standard error redirected, the errors go there as plain lines and nothing coloured does. A terminal narrower than 60
+columns, or too short for the list, gets one line for each finished step. Ctrl-C leaves the terminal as it was, and so
+does Ctrl-Z: the list is drawn again when the command comes back.
 
 ```bash
 prowlet doctor
