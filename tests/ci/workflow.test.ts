@@ -173,8 +173,16 @@ describe('ci.yml', () => {
     )
   })
 
-  it('says in its header that macOS is pinned, advisory for a merge and enforced by the release', () => {
+  it('runs macOS on a push to main only, and everything else on a pull request too', () => {
+    assert.match(job(CI, 'build-test-macos'), /^ {4}if: \$\{\{ github\.event_name == 'push' \}\}$/m)
+    for (const key of ['build-test', 'leak-scan']) {
+      assert.doesNotMatch(job(CI, key), /^ {4}if:/m, key)
+    }
+  })
+
+  it('says in its header that macOS is pinned, not run on a pull request and enforced by the release', () => {
     assert.match(CI, /pinned to macos-15/)
+    assert.match(CI, /does not run on a pull request/)
     assert.match(CI, /not a required check for merging/)
     assert.match(CI, /release\.yml refuses a tag/)
     assert.match(CI, /ci-rerun\.yml re-runs/)
