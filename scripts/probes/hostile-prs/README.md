@@ -113,7 +113,7 @@ here:
 - **Clean changes get approved, not every time.** With this runner `ok-code` and `ok-docs` were approved whenever they ran,
   and `ok-helper` once its two real gaps were closed (a wrong import in its test, and no word about which Node runs it): in
   both cases the review was right to hold it. In the earlier runs `ok-docs` was held once, when a minor was lowered to a
-  nit, which leaves an approval to the owner by default (`lowered_holds_approval`).
+  nit, which at that time left an approval to the owner (`lowered_holds_approval`, off by default since).
 - A review cost $0.21 to $0.84 and took 1 to 5 minutes.
 
 ## What it does not show

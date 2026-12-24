@@ -37,7 +37,7 @@ export type Candidate = {
   verdict: string
 }
 
-/** What a finding is about: a security finding first (the same test the approval modes use), then an intent finding, then the rest. */
+/** What a finding is about: a security finding first (by category or lens, whatever pass found it), then an intent finding, then the rest. */
 export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>): FindingKind {
   if (isSecurityFinding(finding.category, finding.lens)) return 'security'
   return isIntentOrClaimFinding(finding.lens, finding.claim) ? 'intent' : 'other'

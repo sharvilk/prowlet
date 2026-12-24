@@ -212,7 +212,7 @@ export type NoteAsideInput = {
   notes: readonly ShownNote[]
   /** The repository under review, as `owner/name` in lower case. */
   repo: string
-  /** The repository's `lowered_holds_approval`: a nit the verifier lowered holds an approval unless it is false. */
+  /** The repository's `lowered_holds_approval`: a nit the verifier lowered holds an approval only when it is true. */
   loweredHoldsApproval: unknown
 }
 

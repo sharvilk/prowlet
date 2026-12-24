@@ -92,7 +92,7 @@ import {
   addSignals,
   isAboveNit,
   isIntentFinding,
-  isSecurityFinding,
+  weighsAsSecurity,
   withoutNote,
 } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -224,10 +224,9 @@ export type PanelOptions = {
    */
   refutedHoldsApproval?: RefutedHolds
   /**
-   * The repository's `lowered_holds_approval`; absent means true. While true, a minor the verifier lowers to a nit
-   * still holds the approval, so under `strict` any lens finding above a nit stops the top-up. In `balanced` and
-   * `lenient` a confirmed minor can be approved with comments, so the top-up still runs for one. With an explicit false
-   * only a major or a blocker stops it.
+   * The repository's `lowered_holds_approval`; absent means false. While false, only a lens's major or blocker stops the
+   * top-up. While true, a minor the verifier lowers to a nit still holds the approval, so under `strict` any lens finding
+   * above a nit stops it; in `balanced` and `lenient` a confirmed minor can be approved with comments, so it still runs.
    */
   loweredHoldsApproval?: boolean
   /**
@@ -401,7 +400,8 @@ function topUpTargets(coverage: Coverage): TopUpTarget[] {
 
 /**
  * Whether the findings that stand would still let a review approve, as far as what the read pass could change: under
- * `strict` any finding above a nit holds, otherwise only a major, a blocker, a security finding or an intent finding does.
+ * `strict` any finding above a nit holds, otherwise only a major, a blocker, a finding of
+ * the security lens or an intent finding does.
  * Only a guess to keep the pass from being paid for in vain; the publication policy decides for real.
  */
 function findingsAllowApproval(blocking: readonly PanelFinding[], mode: ApprovalMode): boolean {
@@ -409,7 +409,7 @@ function findingsAllowApproval(blocking: readonly PanelFinding[], mode: Approval
   return blocking.every(
     (finding) =>
       finding.severity === 'minor' &&
-      !isSecurityFinding(finding.category, finding.lens) &&
+      !weighsAsSecurity(finding.category, finding.lens, finding.severity) &&
       !isIntentFinding(finding.lens, finding.claim, finding.severity),
   )
 }
@@ -594,7 +594,7 @@ const letStand = (member: PanelFinding): boolean =>
 
 /**
  * Applies the severity the tie-break settled on a unit, and says whether the unit is settled. A member the refuter
- * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds an approval unless the repository sets `lowered_holds_approval = false` (the default is true).
+ * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds an approval only where the repository sets `lowered_holds_approval = true` (the default is false).
  * Settled above a nit, only the members the refuter let stand take that severity (and block); a nit nobody verified
  * stays a nit. A unit with no member let stand has nothing verified to stand on, so it is not settled and stays split.
  */
@@ -1417,8 +1417,8 @@ async function runPasses(
   // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
   // could approve: no finding that will surely hold, nothing that can never be opened, no refused forbidden tool, and
   // the settings allow an approval. The decision comes before the verifier, so it counts only what the verifier cannot
-  // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing only when the
-  // repository sets `lowered_holds_approval = false`; with it on, a minor counts only under `strict`, since the other
+  // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing unless the
+  // repository sets `lowered_holds_approval = true`; with it on, a minor counts only under `strict`, since the other
   // modes can approve a confirmed minor with comments), and a trace candidate
   // only under `refuted_holds_approval = "all"` (otherwise the verifier can refute it, and a refuted one holds
   // nothing). A finding that does hold blocks later, at the cost of this one extra read-only pass.
@@ -1431,7 +1431,7 @@ async function runPasses(
   // confirmed minor is approved with comments, so the top-up still runs for it.
   const approvalMode: unknown = options.approvalMode
   const minorHolds =
-    options.loweredHoldsApproval !== false &&
+    options.loweredHoldsApproval === true &&
     approvalMode !== undefined &&
     approvalMode !== 'balanced' &&
     approvalMode !== 'lenient'
@@ -1830,9 +1830,8 @@ async function runPasses(
       finding.verdict = verdict.verdict
       finding.verifierReason = verdict.reason
       // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
-      // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
-      // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
-      // refutation (true is the default).
+      // A correction from above a nit to a nit lists the finding with the nits, marked lowered. It holds
+      // nothing, unless the repository sets `lowered_holds_approval = true`: then it holds an approval like a refutation.
       if (verdict.severity !== undefined) {
         if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
         finding.severity = verdict.severity
@@ -2062,7 +2061,7 @@ async function runPasses(
     options.approvalPossible === false ||
     forbiddenRefused > 0 ||
     !budgetLeft ||
-    (options.loweredHoldsApproval !== false &&
+    (options.loweredHoldsApproval === true &&
       now.byNotes.lists.nits.some((finding) => finding.lowered === true)) ||
     !findingsAllowApproval(now.blocking, options.approvalMode ?? 'balanced')
       ? null

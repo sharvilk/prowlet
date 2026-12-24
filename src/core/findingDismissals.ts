@@ -17,7 +17,7 @@ import { outsideOf } from './outsideDiff.js'
 import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
-import { isSecurityFinding } from './findings.js'
+import { isSecurityFinding, weighsAsSecurity } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import { postedViewOfRecord } from './postedFindings.js'
 import type { Category, Severity } from './findings.js'
@@ -68,7 +68,7 @@ export type HoldingFinding = {
   /** It is a security finding (security category or lens). */
   security: boolean
   /**
-   * It is a plain minor question: rated minor, not a security finding and not about whether the pull request does what
+   * It is a plain minor question: rated minor, not from the security lens and not about whether the pull request does what
    * it says. An approval counts it as one minor toward the mode's limit; it does not hold the approval by itself.
    */
   countsAsMinor: boolean
@@ -140,7 +140,7 @@ export function holdingFindingsOf(
       countsAsMinor:
         finding.kind === 'question' &&
         finding.severity === 'minor' &&
-        !security &&
+        !weighsAsSecurity(finding.category, finding.lens, finding.severity) &&
         finding.lens !== 'intent' &&
         !finding.claim,
       ref: refOf(finding.key, finding.severity, security),

@@ -107,17 +107,20 @@ describe('what the weight decides under each approval mode', () => {
     )
   })
 
-  it('a claim-tagged security finding stays security', () => {
-    const v = panelVerdict(
-      outcomeOf({
-        kept: [
-          on(finding('F1', { severity: 'minor', claim: true, category: 'security' }), 'trace'),
-        ],
-      }).panel,
-    )
-    assert.ok(v.ok)
-    assert.equal(v.verdict.blockingSecurity, 1)
-    assert.equal(approvesWithMinors(v.verdict, null), false)
+  it('a claim-tagged security major stays security; as a minor it is a minor like any other', () => {
+    const weigh = (severity: Severity) => {
+      const v = panelVerdict(
+        outcomeOf({
+          kept: [on(finding('F1', { severity, claim: true, category: 'security' }), 'trace')],
+        }).panel,
+      )
+      assert.ok(v.ok)
+      return v.verdict
+    }
+    assert.deepEqual([weigh('major').blockingSecurity, weigh('major').blockingIntent], [1, 0])
+    assert.equal(approvesWithMinors(weigh('major'), null), false)
+    assert.deepEqual([weigh('minor').blockingSecurity, weigh('minor').blockingMinors], [0, 1])
+    assert.equal(approvesWithMinors(weigh('minor'), null), true)
   })
 })
 

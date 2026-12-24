@@ -33,6 +33,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The footer of a review and of a private draft now says why each pass ran, on one line: "Lenses: correctness, intent,
   security (always); scrutiny (a lockfile changed)." `[publishing] footer_style = "names"` keeps the earlier line and
   `"one_line"` keeps only the footer's first line.
+- A nit never keeps PRowlet from approving, whatever it was before the checks. Since 0.1.0-beta.16 a finding the checks
+  lowered from above a nit to a nit still held the approval. `lowered_holds_approval = true` brings that
+  back; set it in the entry that says `approve = true`, since a repository with its own entry takes nothing from
+  `owner/*`. Under `approval_mode = "strict"` the pass that opens files left unread now also runs when a lens reported a
+  minor, because that minor may still turn out to be a nit.
+- In the `balanced` and `lenient` approval modes a minor finding, or a minor question, about security holds an approval
+  only when the security lens reported it. One from another pass now counts as one minor like any other (one from the
+  intent lens still holds, as every finding of that lens does). A major or a
+  blocker about security holds the approval whichever pass found it, as before, and requests for changes are unchanged.
 
 ### Fixed
 

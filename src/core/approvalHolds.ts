@@ -107,7 +107,7 @@ const SETTLED_LINES = {
   dismissal:
     'the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again',
   lowered:
-    'the held approval ended: a finding lowered to a nit now holds the approval (lowered_holds_approval is true by default)',
+    'the held approval ended: a finding lowered to a nit holds the approval (lowered_holds_approval is on)',
   noteGone:
     'the held approval ended: a note that set a finding aside is gone, so the finding holds the approval again',
   noteHolds:

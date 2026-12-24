@@ -35,7 +35,8 @@ describe('which questions the panel verdict counts as minor', () => {
     assert.equal(minorsOf({}), 1)
     assert.equal(minorsOf({ severity: 'major' }), 0)
     assert.equal(minorsOf({ severity: 'blocker' }), 0)
-    assert.equal(minorsOf({ category: 'security' }), 0)
+    assert.equal(minorsOf({ category: 'security' }), 1, 'the security lens did not ask it')
+    assert.equal(minorsOf({ category: 'security', severity: 'major' }), 0)
     assert.equal(minorsOf({}, 'security'), 0)
     assert.equal(minorsOf({}, 'intent'), 0)
     assert.equal(minorsOf({ claim: true }), 0)
@@ -194,10 +195,10 @@ describe('the policy: a minor question is one minor', () => {
       COMMENT,
     )
     assert.deepEqual(decide(asked(1, 1, { dropped: 1 })), COMMENT)
-    assert.deepEqual(decide(asked(1, 1, { lowered: 1, nits: 1 })), COMMENT)
+    assert.deepEqual(decide(asked(1, 1, { lowered: 1, nits: 1 })), WITH_COMMENTS)
     assert.deepEqual(
-      decide(asked(1, 1, { lowered: 1, nits: 1 }), { loweredHoldsApproval: false }),
-      WITH_COMMENTS,
+      decide(asked(1, 1, { lowered: 1, nits: 1 }), { loweredHoldsApproval: true }),
+      COMMENT,
     )
     // A note that set a finding aside, or a gate, leaves a PASS with a question the Comment it always was.
     assert.deepEqual(decide(asked(1, 1, { heldByNote: 1 })), COMMENT)

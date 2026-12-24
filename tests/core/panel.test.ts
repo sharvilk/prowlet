@@ -3223,28 +3223,28 @@ describe('runPanel: the top-up pass', () => {
       }
     })
 
-    it('is skipped for a lens minor in strict mode (or a mode it does not know): a lowered nit would still hold', async () => {
+    it('is skipped for a lens minor in strict mode (or a mode it does not know) with lowered_holds_approval on: a lowered nit would still hold', async () => {
       const modes = ['strict', 'bogus'] as unknown as ApprovalMode[]
       for (const approvalMode of modes) {
         const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
-        const panel = panelOf(await runPanel(deps, request, traceOpts({ approvalMode })))
+        const panel = panelOf(
+          await runPanel(deps, request, traceOpts({ approvalMode, loweredHoldsApproval: true })),
+        )
         assert.equal(calls.length, 5, approvalMode)
         assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
         assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
       }
     })
 
-    it('runs for a lens minor in strict mode when lowered_holds_approval = false', async () => {
-      const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
-      const panel = panelOf(
-        await runPanel(
-          deps,
-          request,
-          traceOpts({ approvalMode: 'strict', loweredHoldsApproval: false }),
-        ),
-      )
-      assert.equal(calls.length, 6)
-      assert.deepEqual(panel.coverage.filesNotRead, [])
+    it('runs for a lens minor in strict mode by default and with lowered_holds_approval = false', async () => {
+      for (const over of [{}, { loweredHoldsApproval: false }]) {
+        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
+        const panel = panelOf(
+          await runPanel(deps, request, traceOpts({ approvalMode: 'strict', ...over })),
+        )
+        assert.equal(calls.length, 6)
+        assert.deepEqual(panel.coverage.filesNotRead, [])
+      }
     })
 
     it('is skipped for a lens major or blocker, whatever the settings', async () => {

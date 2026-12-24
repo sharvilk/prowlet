@@ -91,7 +91,7 @@ export type PanelFinding = Finding & {
    * member of a group whose lenses disagree on which side of the nit line it falls.
    */
   split: boolean
-  /** The verifier corrected it from above a nit to a nit, or the tie-break settled it as one: it is listed with the nits and, unless the repository sets `lowered_holds_approval = false`, holds an approval like a refuted finding. */
+  /** The verifier corrected it from above a nit to a nit, or the tie-break settled it as one: it is listed with the nits and holds an approval, like a refuted finding, only where the repository sets `lowered_holds_approval = true`. */
   lowered: boolean
   /**
    * What the tie-break settled this finding's unit as, and why; null when it did not settle one. The owner's record

@@ -63,6 +63,8 @@ type Rig = {
   lens: string
   /** What the correctness lens answers instead, when the test gives it a finding. */
   correctness?: string
+  /** The same for the security lens. */
+  security?: string
   /** The top-up pass, when it runs. */
   topup?: string
   /** The read pass, when it runs. */
@@ -80,6 +82,7 @@ const READING_MARK = 'Do not review them and do not report findings'
 const TOPUP_MARK = 'Your only job is to open them with the Read tool and report'
 const CROSS_MARK = 'Below are findings reported on one pull request'
 const CORRECTNESS_MARK = 'You are reviewing one pull request for correctness'
+const SECURITY_MARK = 'You are reviewing one pull request for security'
 const VERIFY_MARK = 'You are a skeptical checker'
 
 function rigged(rig: Rig, request: PanelRequest) {
@@ -100,6 +103,7 @@ function rigged(rig: Rig, request: PanelRequest) {
       if (prompt.startsWith(CORRECTNESS_MARK) && rig.correctness !== undefined) {
         return pick(rig.correctness)
       }
+      if (prompt.startsWith(SECURITY_MARK) && rig.security !== undefined) return pick(rig.security)
       return pick(rig.lens)
     },
   }
@@ -649,8 +653,8 @@ describe('the read pass: when it must not run', () => {
       ),
     }
 
-    it('does not run by default: the lowered nit holds the approval whatever is read', async () => {
-      const { reading, result } = await run(rig, [SRC, DOC])
+    it('does not run with lowered_holds_approval on: the lowered nit holds the approval whatever is read', async () => {
+      const { reading, result } = await run(rig, [SRC, DOC], { loweredHoldsApproval: true })
       assert.equal(panelOf(result).nits.filter((finding) => finding.lowered).length, 1)
       assert.equal(reading().length, 0)
     })
@@ -659,17 +663,22 @@ describe('the read pass: when it must not run', () => {
       const dismissed = new Map([
         ['src/a.ts|correctness|small', { at: 1, severity: 'minor' as const, security: false }],
       ])
-      const { reading, result } = await run(rig, [SRC, DOC], { dismissed })
+      const { reading, result } = await run(rig, [SRC, DOC], {
+        dismissed,
+        loweredHoldsApproval: true,
+      })
       const panel = panelOf(result)
       assert.equal(panel.nits.filter((finding) => finding.lowered).length, 0)
       assert.equal(reading().length, 1)
       assert.equal(unread(panel), 0)
     })
 
-    it('runs when lowered_holds_approval is false, where the nit holds nothing', async () => {
-      const { reading, result } = await run(rig, [SRC, DOC], { loweredHoldsApproval: false })
-      assert.equal(reading().length, 1)
-      assert.equal(unread(panelOf(result)), 0)
+    it('runs by default and with lowered_holds_approval off, where the nit holds nothing', async () => {
+      for (const over of [{}, { loweredHoldsApproval: false }]) {
+        const { reading, result } = await run(rig, [SRC, DOC], over)
+        assert.equal(reading().length, 1)
+        assert.equal(unread(panelOf(result)), 0)
+      }
     })
   })
 
@@ -712,6 +721,27 @@ describe('the read pass: when it must not run', () => {
     it('runs by default, which is balanced', async () => {
       const { reading } = await run(rig, [SRC, DOC])
       assert.equal(reading().length, 1)
+    })
+
+    it('runs for a minor about security that the security lens did not report: it is one minor', async () => {
+      const about = minor.replace('"category":"correctness"', '"category":"security"')
+      assert.notEqual(about, minor)
+      const { reading, result } = await run(
+        { ...rig, correctness: answer(reads('src/a.ts'), about) },
+        [SRC, DOC],
+      )
+      assert.equal(reading().length, 1)
+      assert.equal(unread(panelOf(result)), 0)
+    })
+
+    it('does not run for a minor the security lens reported: it holds the approval', async () => {
+      const { reading, result } = await run(
+        { ...rig, correctness: LENS, security: answer(reads('src/a.ts'), minor) },
+        [SRC, DOC],
+      )
+      assert.equal(panelOf(result).blocking[0]?.lens, 'security')
+      assert.equal(reading().length, 0)
+      assert.equal(unread(panelOf(result)), 1)
     })
 
     it('does not run under strict, where it could not approve', async () => {

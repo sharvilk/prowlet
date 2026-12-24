@@ -129,6 +129,15 @@ describe('a note setting a finding aside', () => {
     )
   })
 
+  it('never sets aside a minor about security that another pass than the security lens reported', () => {
+    for (const lens of ['trace', 'correctness', 'scrutiny'] as const) {
+      const minor = pf('F1', { severity: 'minor', category: 'security', lens, note: ID })
+      const out = aside(lists([minor]))
+      assert.deepEqual([out.lists.blocking, out.aside], [[minor], []], lens)
+      assert.equal(out.refused[0]?.reason, 'security', lens)
+    }
+  })
+
   it('never sets aside a finding that shares a group with a security finding, whichever of them is listed or cited', () => {
     const plain = pf('F1', { note: ID, group: 'G1' })
     const sec = pf('F2', { category: 'security', group: 'G1' })

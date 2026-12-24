@@ -496,9 +496,9 @@ function holdingDroppedOf(verdict: ReviewVerdict, approval: MinorsSettings | nul
     : verdict.dropped - verdict.refutedTrace
 }
 
-/** Whether a finding lowered to a nit holds an approval: unless `lowered_holds_approval = false`; an absent or unreadable value holds. */
+/** Whether a finding lowered to a nit holds an approval: only with `lowered_holds_approval = true`. Absent is false, as the default is, and an unreadable value holds. */
 export function loweredNitsHold(setting: unknown): boolean {
-  return setting !== false
+  return !(setting === undefined || setting === false)
 }
 
 const loweredHoldsOf = (approval: MinorsSettings | null): boolean =>
@@ -506,7 +506,7 @@ const loweredHoldsOf = (approval: MinorsSettings | null): boolean =>
 
 /**
  * Whether a review whose findings above a nit are all minors may still approve under the mode: no major or blocker,
- * no security finding, no intent finding (from the intent lens, or a major or blocker tagged by any pass as an unmet claim), no open
+ * no finding of the security lens, no intent finding (from the intent lens, or a major or blocker tagged by any pass as an unmet claim), no open
  * question that is not a plain minor (a minor question counts as one minor), nothing the verifier dropped that holds an
  * approval and no lowered finding that holds one; `balanced` also needs at most `MAX_APPROVED_MINORS` minors, the
  * questions among them. A REVISE has minors of its own; a PASS can only qualify through its minor questions. This

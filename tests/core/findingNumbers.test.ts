@@ -243,12 +243,17 @@ describe('a question that counts as a minor', () => {
       [],
     )[0]
 
-  it('is a plain minor question only: not a major one, a security one, an intent one, a claim or a standing finding', () => {
+  it('is a plain minor question only: not a major one, one from the security lens, an intent one, a claim or a standing finding', () => {
     assert.equal(holding({})?.kind, 'question')
     assert.equal(holding({})?.countsAsMinor, true)
     assert.equal(holding({ severity: 'major' })?.countsAsMinor, false)
     assert.equal(holding({ severity: 'blocker' })?.countsAsMinor, false)
-    assert.equal(holding({ category: 'security' })?.countsAsMinor, false)
+    assert.equal(
+      holding({ category: 'security' })?.countsAsMinor,
+      true,
+      'not from the security lens',
+    )
+    assert.equal(holding({ category: 'security', severity: 'major' })?.countsAsMinor, false)
     assert.equal(holding({ lens: 'security' })?.countsAsMinor, false)
     assert.equal(holding({ lens: 'intent' })?.countsAsMinor, false)
     assert.equal(holding({ claim: true })?.countsAsMinor, false)

@@ -50,8 +50,8 @@ export type ReviewVerdict = {
    */
   questions: number
   /**
-   * Of `questions`, the ones that are plain minors: rated minor, not a security finding and not about the pull request
-   * doing what it says. Such a question counts as one minor toward the approval mode's limit and does not stop an
+   * Of `questions`, the ones that are plain minors: rated minor, not from the security lens and not about the pull
+   * request doing what it says. Such a question counts as one minor toward the approval mode's limit and does not stop an
    * approval by itself; every other question does. Absent counts as 0: every question stops the approval.
    */
   questionMinors?: number
@@ -64,7 +64,7 @@ export type ReviewVerdict = {
   earlierFixed: number
   earlierStill: number
   earlierUnsure: number
-  /** Nits the verifier corrected down from a finding above a nit, or the tie-break settled as one: they are in `nits`, and like a dropped finding they keep a review from being approved. */
+  /** Nits the verifier corrected down from a finding above a nit, or the tie-break settled as one: they are in `nits`, and hold an approval only with the repository's `lowered_holds_approval = true`. */
   lowered: number
   /**
    * Findings the owner's notes set aside in this review (absent counts as none). They hold nothing themselves. With
@@ -157,7 +157,7 @@ export type ApprovalInput = {
   reviewedBaseRef: string
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
-  /** The repository's `lowered_holds_approval`; absent counts as true, and any value but an explicit false holds. */
+  /** The repository's `lowered_holds_approval`; absent counts as false, the default. */
   loweredHoldsApproval?: boolean
   /** The repository's `note_aside_holds_approval`; absent counts as true, and any value but an explicit false holds. */
   noteAsideHoldsApproval?: boolean
