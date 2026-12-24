@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- A pull request on a branch whose rules require workflows can be approved. PRowlet approves when the newest run GitHub
+  started for each required file on the head commit succeeded, waits while one is running, and otherwise names the file
+  that has not passed. A file with the same path on the pull request's own branch does not count, and neither does a
+  skipped or neutral run. Before, such a branch was never approved. `prowlet doctor` lists the required files.
+  `code_scanning` and `required_deployments` rules still keep PRowlet from approving.
 - The window's **Ask** tab works. Type a question about a pull request PRowlet has reviewed and press Enter: the tab shows
   the stage and a counter while it is answered, then the answer with its sources, cost and time, under your earlier
   questions. You can cancel a pending question, ask a failed one again and load earlier ones. A source that is a finding

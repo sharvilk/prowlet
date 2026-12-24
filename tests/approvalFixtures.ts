@@ -16,6 +16,7 @@ export function clearState(head: string, over: Partial<PrState> = {}): PrState {
     requiresUpToDate: 'no',
     checks: 'passing',
     mergeGates: false,
+    requiredWorkflow: null,
     checkUnclassified: false,
     staleApprovalRule: 'on',
     changeRequestedBy: [],
