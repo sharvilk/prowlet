@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- The window's **Ask** tab works. Type a question about a pull request PRowlet has reviewed and press Enter: the tab shows
+  the stage and a counter while it is answered, then the answer with its sources, cost and time, under your earlier
+  questions. You can cancel a pending question, ask a failed one again and load earlier ones. A source that is a finding
+  goes to it on the Detail tab; a file opens at the reviewed commit on GitHub, and a comment opens there too. The tab
+  keeps what you have typed and selected while it updates, recovers by itself after PRowlet was out of reach, and when
+  a send gets no reply it looks whether the question was taken before asking you to try again.
+
 ### Changed
 
 - A review PRowlet has started is finished and posted, unless PRowlet itself was cut off. A teammate reviewing first, or
@@ -71,12 +80,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   reviews start again within that time instead of at the stated reset. `prowlet resume`, or **Check now** in the window
   and the menu bar, asks at once. The window, `status`, `inbox` and the log say the wait may end sooner, and the window
   gives its day, not only its hour.
-- The window's **Ask** tab works. Type a question about a pull request PRowlet has reviewed and press Enter: the tab shows
-  the stage and a counter while it is answered, then the answer with its sources, cost and time, under your earlier
-  questions. You can cancel a pending question, ask a failed one again and load earlier ones. A source that is a finding
-  goes to it on the Detail tab; a file opens at the reviewed commit on GitHub, and a comment opens there too. The tab
-  keeps what you have typed and selected while it updates, recovers by itself after PRowlet was out of reach, and when
-  a send gets no reply it looks whether the question was taken before asking you to try again.
 
 ### Changed
 
