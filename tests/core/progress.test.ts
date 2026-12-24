@@ -244,6 +244,7 @@ describe('what a failure names', () => {
       shortReason('prowlet: GitHub: not signed in; run `gh auth login`'),
       'not signed in',
     )
+    assert.equal(shortReason('Claude: not signed in.'), 'not signed in')
     assert.equal(shortReason(''), '')
   })
 })

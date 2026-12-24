@@ -109,7 +109,10 @@ export function commandsIn(sentences: readonly string[]): string[] {
 
 /** The first part of a failure sentence, for the failed step's own line. */
 export const shortReason = (sentence: string): string =>
-  sentence.replace(/^(prowlet: )?((GitHub|Claude|git): )?/, '').split(/; |\. /)[0] ?? ''
+  (sentence.replace(/^(prowlet: )?((GitHub|Claude|git): )?/, '').split(/; |\. /)[0] ?? '').replace(
+    /\.$/,
+    '',
+  )
 
 type Options = {
   io: Io
