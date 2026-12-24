@@ -599,6 +599,10 @@ describe('try-start.yml', () => {
     assert.match(script, /gh workflow run ci\.yml --repo "\$REPO" --ref "\$BRANCH"/)
   })
 
+  it('does nothing when the push deleted the trial branch', () => {
+    assert.match(job(TRY_START, 'start'), /^ {4}if: \$\{\{ github\.event\.deleted != true \}\}$/m)
+  })
+
   it('cannot start the Mac check: that waits for CI from a push to main, and nothing else reacts to try/**', () => {
     assert.match(
       job(MACOS_START, 'start'),
@@ -615,11 +619,31 @@ describe('try-start.yml', () => {
 
   describe('the script itself, with a stand-in gh', () => {
     /** Runs the script; `start` is what the stand-in does when asked to start CI. */
-    async function ran(branch: string, start: string) {
+    async function ran(branch: string, start: string, there = true) {
       const dir = mkdtempSync(join(tmpdir(), 'prowlet-try-start-'))
       try {
         const gh = `#!/bin/bash\nprintf '%s\\n' "$*" >> "$RUNNER_TEMP/asked"\n${start}\n`
         writeFileSync(join(dir, 'gh'), gh, { mode: 0o755 })
+        // a bare repository stands for the one on GitHub the step asks whether the branch is still there
+        const origin = join(dir, 'origin.git')
+        const git = async (...args: string[]) => {
+          const done = await nodeProcesses.run('git', args, {
+            cwd: dir,
+            env: { PATH: process.env['PATH'] ?? '', HOME: dir, GIT_CONFIG_NOSYSTEM: '1' },
+            timeoutMs: 20_000,
+          })
+          assert.equal(done.exit.code, 0, done.stderr)
+          return done.stdout.trim()
+        }
+        await git('init', '-q', '--bare', '-b', 'main', 'origin.git')
+        if (there) {
+          const tree = await git('-C', origin, 'write-tree')
+          const commit = await git(
+            ...['-C', origin, '-c', 'user.name=a', '-c', 'user.email=a@example.invalid'],
+            ...['commit-tree', '-m', 'one', tree],
+          )
+          await git('-C', origin, 'update-ref', `refs/heads/${branch}`, commit)
+        }
         const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
           cwd: dir,
           env: {
@@ -628,11 +652,18 @@ describe('try-start.yml', () => {
             REPO: 'acme/api',
             BRANCH: branch,
             RETRY_SECONDS: '0',
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
+            GIT_CONFIG_VALUE_0: 'https://github.com/acme/api.git',
           },
           timeoutMs: 20_000,
         })
         const asked = readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n')
-        return { code: result.exit.code, asked, left: readdirSync(dir).sort() }
+        const left = readdirSync(dir)
+          .filter((name) => name !== 'origin.git')
+          .sort()
+        return { code: result.exit.code, asked, left, out: result.stdout }
       } finally {
         rmSync(dir, { recursive: true, force: true })
       }
@@ -640,7 +671,8 @@ describe('try-start.yml', () => {
 
     it('starts ci.yml on the branch once, whatever its name holds', async () => {
       const branch = 'try/x-$(touch pwned);`id`'
-      const r = await ran(branch, 'exit 0')
+      // no branch can have this name, and the script asks nothing when the start works
+      const r = await ran(branch, 'exit 0', false)
       assert.equal(r.code, 0)
       assert.deepEqual(r.asked, [`workflow run ci.yml --repo acme/api --ref ${branch}`])
       assert.deepEqual(r.left, ['asked', 'gh'], 'nothing in the name was run')
@@ -650,6 +682,13 @@ describe('try-start.yml', () => {
       const r = await ran('try/x', 'exit 1')
       assert.equal(r.code, 1)
       assert.equal(r.asked.length, 3)
+    })
+
+    it('ends with a notice, not a failure, when the branch is gone already', async () => {
+      const r = await ran('try/x', 'exit 1', false)
+      assert.equal(r.code, 0)
+      assert.equal(r.asked.length, 1)
+      assert.match(r.out, /^::notice::try\/x no longer exists/m)
     })
   })
 })

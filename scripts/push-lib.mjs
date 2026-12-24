@@ -80,6 +80,19 @@ export function repositoryOf(url) {
   return match ? match[1] : null
 }
 
+/**
+ * The host and path a remote's URL names, lower case, so the ssh and https spellings of one repository are equal. A
+ * URL without a host (a folder) is itself.
+ */
+export function placeOf(url) {
+  const match =
+    /^(?:[a-z+]+:\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/|(?:[^/@:]+@)?([^/:]{2,}):)(.*?)(?:\.git)?\/*$/i.exec(
+      url.trim(),
+    )
+  if (!match) return url.trim()
+  return `${match[1] ?? match[2]}/${match[3].replace(/^\/+/, '')}`.toLowerCase()
+}
+
 /** The GitHub repository `origin` points at: as written in the config, else as git rewrites it. */
 export async function originRepository() {
   for (const args of [
@@ -103,7 +116,14 @@ export function judgeChecks(answer) {
   const readable =
     Array.isArray(runs) &&
     answer.total_count === runs.length &&
-    runs.every((c) => text(c?.name) && text(c.status) && text(c.app?.slug))
+    runs.every(
+      (c) =>
+        text(c?.name) &&
+        text(c.status) &&
+        text(c.app?.slug) &&
+        // a finished check without its time cannot be put in order
+        (c.status !== 'completed' || text(c.completed_at)),
+    )
   if (!readable) throw new CannotAsk('the list of check runs cannot be read')
   const missing = []
   for (const name of REQUIRED_CHECKS) {
@@ -113,7 +133,7 @@ export function judgeChecks(answer) {
         (c) =>
           c.status === 'completed' && c.conclusion !== 'cancelled' && c.conclusion !== 'skipped',
       )
-      .sort((a, b) => String(a.completed_at).localeCompare(String(b.completed_at)))
+      .sort((a, b) => a.completed_at.localeCompare(b.completed_at))
     const latest = finished.at(-1)
     if (latest?.conclusion === 'success') continue
     const running = named.some((c) => c.status !== 'completed')
@@ -141,36 +161,39 @@ export async function checksOf(repository, sha, options) {
   return judgeChecks(parsed(ran.stdout, 'the list of check runs'))
 }
 
-/** The ids of the CI runs started by hand or by the robot on `branch` for exactly `sha`, newest first. */
+/** The CI runs started by hand or by the robot on `branch` for exactly `sha`, newest first: id and status. */
 export async function trialRuns(repository, branch, sha, options) {
   const out = await output(
     'gh',
     [
       ...['run', 'list', '--repo', repository, '--workflow', 'ci.yml', '--branch', branch],
       ...['--event', 'workflow_dispatch', '--limit', '30'],
-      ...['--json', 'databaseId,headSha,headBranch,event'],
+      ...['--json', 'databaseId,headSha,headBranch,event,status'],
     ],
     options,
   )
   const runs = parsed(out, 'the list of runs')
   if (
     !Array.isArray(runs) ||
-    !runs.every((r) => Number.isInteger(r?.databaseId) && text(r.headSha) && text(r.headBranch))
+    !runs.every(
+      (r) => Number.isInteger(r?.databaseId) && [r.headSha, r.headBranch, r.status].every(text),
+    )
   ) {
     throw new CannotAsk('the list of runs cannot be read')
   }
-  return runs.filter((r) => r.headSha === sha && r.headBranch === branch).map((r) => r.databaseId)
+  return runs
+    .filter((r) => r.headSha === sha && r.headBranch === branch)
+    .map((r) => ({ id: r.databaseId, status: r.status }))
 }
 
 /** One run with its jobs and their steps. */
 export async function viewRun(repository, id, options) {
-  const fields = 'status,conclusion,attempt,url,jobs'
+  const fields = 'status,conclusion,url,jobs'
   const args = ['run', 'view', String(id), '--repo', repository, '--json', fields]
   const view = parsed(await output('gh', args, options), 'the run')
   const readable =
     text(view?.status) &&
     text(view.url) &&
-    Number.isInteger(view.attempt) &&
     Array.isArray(view.jobs) &&
     view.jobs.every(
       (j) =>
@@ -184,7 +207,7 @@ export async function viewRun(repository, id, options) {
 export const failedJobs = (view) =>
   view.jobs.filter((j) => j.conclusion !== 'success' && j.conclusion !== 'skipped')
 
-/** GitHub had no runner for any failed job, which ci-rerun.yml re-runs (up to attempt 4). */
+/** GitHub had no runner for any failed job: none ran a step. */
 export const neverStarted = (view) => {
   const failed = failedJobs(view)
   return failed.length > 0 && failed.every((j) => j.steps.length === 0)

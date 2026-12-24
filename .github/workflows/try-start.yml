@@ -3,8 +3,14 @@
 # github-actions[bot], and a failed trial is mailed to nobody (as macos-start.yml does it for macOS). A trial never
 # starts the macOS check: macos-start.yml acts on a push to main only.
 #
-# Only `gh`, no checkout and no action, so nothing from the branch is run here, and the branch name reaches the script
-# through `env`, never written into it.
+# Only `gh` and `git ls-remote`, no checkout and no action, so nothing from the branch is run here, and the branch name
+# reaches the script through `env`, never written into it.
+#
+# `pnpm push` deletes the trial branch when it is stopped. When that happens before this step ran, there is nothing to
+# start: the step says so and passes, because a failed run here is in the name of the person who pushed, and mails them.
+#
+# ci-rerun.yml never hears of the run started here (GitHub sends no event for a run the robot started), so `pnpm push`
+# itself starts a new one when GitHub had no runner.
 
 name: Try start
 
@@ -34,6 +40,13 @@ jobs:
               exit 0
             fi
             echo "try $try did not work"
+            there=0
+            git ls-remote --exit-code "https://github.com/$REPO.git" "refs/heads/$BRANCH" > /dev/null || there=$?
+            # 2: GitHub answered, and there is no such branch
+            if [ "$there" -eq 2 ]; then
+              echo "::notice::$BRANCH no longer exists, so there is nothing to start"
+              exit 0
+            fi
             sleep "${RETRY_SECONDS:-20}"
           done
           exit 1

@@ -22,14 +22,15 @@ export type View = {
 }
 export const view = (name: 'green' | 'red'): View => JSON.parse(fixture(`run-${name}.json`)) as View
 
+export type Listed = number | { id: number; status?: string; headSha?: string; headBranch?: string }
 export type Scenario = {
   /** check-runs answers, in turn, the last one repeating: green, red, none, down, garbage */
   checks?: string[]
-  /** `run list` answers: the run ids listed, or 'down' */
-  lists?: (number[] | 'down')[]
+  /** `run list` answers: the runs listed, as ids of this commit's finished runs on this branch or with what differs */
+  lists?: (Listed[] | 'down')[]
   /** `run view` answers: a run, 'down', 'garbage', or a signal the stand-in sends to the script that asked */
-  views?: (View | 'down' | 'garbage' | 'SIGINT' | 'SIGTERM')[]
-  pr?: string
+  views?: (View | 'down' | 'garbage' | 'SIGHUP' | 'SIGINT' | 'SIGTERM')[]
+  prs?: { url: string; isCrossRepository: boolean }[]
   /** a shell command run in the clone before the first `run view` answer */
   meanwhile?: string
 }
@@ -66,7 +67,11 @@ if (kind === 'checks') {
   const headBranch = args[args.indexOf('--branch') + 1]
   const headSha = cp.execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const real = JSON.parse(f('run-list.json'))[0]
-  say(JSON.stringify(answer.map((databaseId) => ({ ...real, databaseId, headSha, headBranch, event: 'workflow_dispatch' }))))
+  const listed = (one) => {
+    const { id, ...over } = typeof one === 'number' ? { id: one } : one
+    return { ...real, databaseId: id, headSha, headBranch, event: 'workflow_dispatch', ...over }
+  }
+  say(JSON.stringify(answer.map(listed)))
 } else if (kind === 'run view') {
   if (nth === 0 && s.meanwhile) cp.execSync(s.meanwhile, { stdio: 'ignore' })
   const answer = pick(s.views)
@@ -80,7 +85,7 @@ if (kind === 'checks') {
   const job = args[args.indexOf('--job') + 1]
   say(f(job === '159700366826' ? 'job-node22.log' : 'job-node24.log'))
 } else if (kind === 'pr list') {
-  say(JSON.stringify(s.pr ? [{ url: s.pr, isCrossRepository: false }] : []))
+  say(JSON.stringify(s.prs ?? []))
 } else {
   process.stderr.write('unexpected: ' + args.join(' ') + '\\n')
   process.exit(9)
@@ -103,7 +108,7 @@ export type Rig = {
   branches: () => Promise<string>
   play: (scenario: Scenario) => void
   calls: () => string[]
-  push: (env?: Record<string, string>) => Promise<Result>
+  push: (env?: Record<string, string>, args?: string[]) => Promise<Result>
   close: () => void
 }
 
@@ -129,6 +134,9 @@ export async function rig(): Promise<Rig> {
     GIT_COMMITTER_EMAIL: 'a@example.invalid',
     PROWLET_PUSH_POLL_MS: '20',
     PROWLET_PUSH_LIMIT_MS: '20000',
+    PROWLET_PUSH_START_MS: '10000',
+    PROWLET_PUSH_AGAIN_MS: '20',
+    PROWLET_PUSH_SETTLE_MS: '20',
   }
   const ran = async (file: string, args: string[], over = {}): Promise<Result> => {
     const result = await nodeProcesses.run(file, args, {
@@ -185,7 +193,8 @@ export async function rig(): Promise<Rig> {
         return []
       }
     },
-    push: (over) => ran(process.execPath, [join(ROOT, 'scripts', 'push.mjs')], over),
+    push: (over, args = []) =>
+      ran(process.execPath, [join(ROOT, 'scripts', 'push.mjs'), ...args], over),
     close: () => rmSync(dir, { recursive: true, force: true }),
   }
   self.play({})

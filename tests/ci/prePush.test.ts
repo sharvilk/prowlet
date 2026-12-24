@@ -98,6 +98,45 @@ describe('.githooks/pre-push', () => {
     assert.equal(await r.branches(), 'main')
   })
 
+  it('lets a branch through only under try/, not one that merely starts with try', async () => {
+    await on()
+    r.play({ checks: ['none'] })
+    const result = await r.tried('push', 'origin', 'HEAD:refs/heads/tryout')
+    assert.notEqual(result.code, 0, result.out)
+    assert.equal(await r.branches(), 'main')
+  })
+
+  it('judges every ref, also after one that passed', async () => {
+    await on()
+    const main = await r.git('rev-parse', 'main')
+    r.play({ checks: ['green', 'none'] })
+    const result = await r.tried('push', 'origin', 'HEAD:refs/heads/a', `${main}:refs/heads/b`)
+    assert.notEqual(result.code, 0, result.out)
+    assert.match(result.out, /to b: CI has not passed/)
+    assert.doesNotMatch(result.out, /to a: /)
+    assert.equal(await r.branches(), 'main')
+  })
+
+  it('knows origin in its ssh and its https spelling', async () => {
+    r.play({ checks: ['none'] })
+    const line = `refs/heads/feature/x ${head} refs/heads/feature/x ${'0'.repeat(40)}\n`
+    await r.git('config', '--unset', `url.${r.origin}.insteadOf`)
+    for (const [url, code] of [
+      ['git@github.com:acme/api.git', 1],
+      ['ssh://git@github.com/Acme/api', 1],
+      ['https://someone@github.com/acme/api/', 1],
+      ['git@github.com:other/api.git', 0],
+      ['https://gitlab.com/acme/api.git', 0],
+    ] as const) {
+      const result = await nodeProcesses.run(
+        process.execPath,
+        [join(ROOT, 'scripts', 'pre-push.mjs'), url, url],
+        { cwd: r.clone, env: r.env, timeoutMs: 20_000, stdin: line },
+      )
+      assert.equal(result.exit.code, code, `${url}: ${result.stderr}`)
+    }
+  })
+
   it('guards origin by its URL too, and leaves another remote alone', async () => {
     await on()
     r.play({ checks: ['none'] })
@@ -194,6 +233,8 @@ describe('the rule for a passed commit', () => {
       { check_runs: [] },
       { total_count: 1, check_runs: [{}] },
       { ...green(), total_count: 101 },
+      changed({ completed_at: null }),
+      changed({ completed_at: undefined as never }, 'replace'),
     ])
       assert.throws(() => judgeChecks(answer), /cannot be read/)
   })

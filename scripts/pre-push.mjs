@@ -3,18 +3,26 @@
 // Arguments as git gives a pre-push hook: the remote's name and URL; on stdin one line per ref:
 // <local ref> <local oid> <remote ref> <remote oid>.
 
-import { CannotAsk, checksOf, originRepository, run } from './push-lib.mjs'
+import { CannotAsk, checksOf, originRepository, placeOf, run } from './push-lib.mjs'
 
 const NOT_A_COMMIT = /^0+$/
 const HEADS = 'refs/heads/'
 
 const refuse = (line) => console.error(`pre-push: ${line}`)
 
-/** Whether the push goes to origin, named or by one of its URLs. */
+/** Whether the push goes to origin, named or by a URL of the same host and path, however it is spelled. */
 async function toOrigin(name, url) {
   if (name === 'origin') return true
-  const urls = await run('git', ['remote', 'get-url', '--push', '--all', 'origin'])
-  return urls.stdout.split('\n').includes(url)
+  const places = []
+  for (const args of [
+    ['remote', 'get-url', '--push', '--all', 'origin'],
+    ['config', '--get-all', 'remote.origin.url'],
+    ['config', '--get-all', 'remote.origin.pushurl'],
+  ]) {
+    const urls = (await run('git', args)).stdout.split('\n').filter((line) => line !== '')
+    places.push(...urls.map(placeOf))
+  }
+  return places.includes(placeOf(url))
 }
 
 async function stdin() {
