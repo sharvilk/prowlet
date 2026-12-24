@@ -12,6 +12,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The help no longer lists `replies`, `stats`, `eval` and `self-review`, which did nothing yet. Typing one is now an
+  unknown command (exit 2).
 - A review PRowlet has started is finished and posted, unless PRowlet itself was cut off. A teammate reviewing first, or
   you or your team being taken off the requested reviewers while it reads, no longer leaves it as a private draft, and a
   push no longer loses it: it is carried to the new commit, where it waits for the head to stand still, unless you or

@@ -59,16 +59,12 @@ describe('help', () => {
         'usage',
         'review',
         'ask',
-        'replies',
         'pause',
         'resume',
         'approvals',
         'request-changes',
         'log',
-        'stats',
         'doctor',
-        'eval',
-        'self-review',
       ],
     )
   })
@@ -89,7 +85,9 @@ describe('help', () => {
   })
 
   it('is made from the table it is given', async () => {
-    const commands: Command[] = [{ name: 'only', synopsis: 'only', summary: 'the only one' }]
+    const commands: Command[] = [
+      { name: 'only', synopsis: 'only', summary: 'the only one', handler: () => EXIT.ok },
+    ]
     const { out } = await runCli(['--help'], { commands })
     assert.match(out, /prowlet only\s+the only one/)
     assert.ok(!out.includes('prowlet init'))
@@ -119,14 +117,13 @@ describe('usage errors', () => {
   })
 })
 
-describe('commands not built yet', () => {
-  for (const command of COMMANDS.filter((each) => each.handler === undefined)) {
-    it(`${command.name} says so on one stderr line and exits non-zero`, async () => {
-      const argv = command.choices ? [command.name, command.choices[0] as string] : [command.name]
-      const { code, out, err } = await runCli(argv)
-      assert.equal(code, EXIT.failed)
+describe('a name the help does not list', () => {
+  for (const name of ['replies', 'stats', 'eval', 'self-review']) {
+    it(`${name} is an unknown command`, async () => {
+      const { code, out, err } = await runCli([name])
+      assert.equal(code, EXIT.usage)
       assert.equal(out, '')
-      assert.equal(err, `prowlet: '${command.name}' is not built yet\n`)
+      assert.equal(err, `prowlet: unknown command '${name}'; see prowlet --help\n`)
     })
   }
 })
