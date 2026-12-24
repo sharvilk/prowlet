@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A pull request left for you to review now says so when a private draft is waiting: "Draft ready, your own review
+  needed" instead of "Needs you". With or without a draft the reason comes first, then the title and the counts. The
+  webhook's message, the 4-hour reminder, `prowlet inbox`, `prowlet tui` and the window use the same words. The
+  webhook's `event` fields are unchanged; a script that matched on the words "Needs you" should match `event.kind`
+  (`needs_you`) instead. `[notify] headline = "needs_you"` keeps the earlier words, and
+  `"reason_only"` makes the reason itself the headline.
+- The footer of a review and of a private draft now says why each pass ran, on one line: "Lenses: correctness, intent,
+  security (always); scrutiny (a lockfile changed)." `[publishing] footer_style = "names"` keeps the earlier line and
+  `"one_line"` keeps only the footer's first line.
+
 ### Fixed
 
 - A review is no longer thrown away, and started again from the beginning, the first time a lens, the

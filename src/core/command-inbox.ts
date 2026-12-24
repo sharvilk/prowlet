@@ -19,7 +19,7 @@
 import { MAY_BE_SOONER } from './usageLimit.js'
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
-import { describeCounts, headline, quoteTitle } from './notifyEvent.js'
+import { describeCounts, inlineHeadline, quoteTitle } from './notifyEvent.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import { INBOX_CANDIDATE_LIMIT, inboxDocument, readInbox } from './views.js'
 import type { HealthView, InboxItem, InboxView } from './views.js'
@@ -45,6 +45,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       [],
       firstReviewWaits(store, config.watch, now).until,
       config.schedule.quietHours,
+      config.notify.headline,
     )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
@@ -75,10 +76,12 @@ function screen(view: InboxView): string {
 
 function describe(item: InboxItem, section: 'needs you' | 'recent'): string[] {
   const who = item.repo === null || item.number === null ? '' : `${item.repo}#${item.number}  `
-  const what = headline(item.kind, item.why)
+  const what = inlineHeadline(item)
   const title = item.title === '' ? '' : `  ${quoteTitle(item.title)}`
-  const lines = [`    ${who}${what.toLowerCase()}  ${formatAge(item.ageMs)} ago${title}`]
-  const detail = [describeCounts(item.counts), item.why ?? ''].filter((p) => p !== '').join(' · ')
+  const lines = [`    ${who}${what.words}  ${formatAge(item.ageMs)} ago${title}`]
+  // a reason that is the headline is not said twice
+  const why = what.isReason ? '' : (item.why ?? '')
+  const detail = [describeCounts(item.counts), why].filter((p) => p !== '').join(' · ')
   if (detail !== '') lines.push(`      ${detail}`)
   if (item.url !== null && section === 'needs you') lines.push(`      ${item.url}`)
   return lines

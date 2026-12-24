@@ -15,8 +15,15 @@
 import { accountMismatchSentence } from './account.js'
 import { budgetReason, engineReason, failureSentence } from './history.js'
 import type { FailureKind as EngineFailureKind } from './engineTypes.js'
-import { REQUEST_PREFIX, headline } from './notifyEvent.js'
-import type { FindingCounts, NotifyEvent, NotifyKind } from './notifyEvent.js'
+import {
+  DEFAULT_HEADLINE_STYLE,
+  LIMITS,
+  REQUEST_PREFIX,
+  cleanLine,
+  headline,
+  heldHeadline,
+} from './notifyEvent.js'
+import type { FindingCounts, HeadlineStyle, NotifyEvent, NotifyKind } from './notifyEvent.js'
 import type { WaitingItem } from './reminder.js'
 
 /** A notification about the state of PRowlet itself rather than one pull request. */
@@ -449,12 +456,27 @@ export function raisePublisherEvent(
   store.raiseNotification(publisherNotification(event, now))
 }
 
-/** The one reminder for a waiting item. */
-export function reminderNotification(item: StoredNotification, now: number): NewNotification {
+const UNTOUCHED = ', untouched for 4 hours'
+
+/** The one reminder for a waiting item. It names the item by the headline it has under `style`. */
+export function reminderNotification(
+  item: StoredNotification,
+  now: number,
+  style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
+): NewNotification {
+  const held = heldHeadline(style, {
+    kind: item.kind,
+    summary: item.summary,
+    pull: item.repo !== null && item.number !== null,
+    draft: item.reviewId !== null,
+  })
+  // A long reason is cut here, so the four hours are still said.
+  const named =
+    held === null ? headline(item.kind) : cleanLine(held, LIMITS.summary - UNTOUCHED.length)
   return {
     ...item,
     kind: 'reminder',
-    summary: `${headline(item.kind)}, untouched for 4 hours`,
+    summary: `${named}${UNTOUCHED}`,
     counts: null,
     reviewId: null,
     condition: item.condition,
@@ -479,5 +501,6 @@ export function eventOf(row: StoredNotification): NotifyEvent {
     ...(pull ? { url: pullRequestUrl(row.repo as string, row.number as number) } : {}),
     ...(row.summary === null ? {} : { summary: row.summary }),
     ...(row.counts === null ? {} : { counts: row.counts }),
+    ...(row.kind === 'needs_you' && row.reviewId !== null ? { draft: true } : {}),
   }
 }

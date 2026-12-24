@@ -4,7 +4,7 @@
 // never put in a result.
 
 import { checkWebhookUrl, isGithubAddress, webhookPayload } from '../core/webhookPayload.js'
-import type { NotifyError, NotifyEvent, NotifyResult } from '../core/notifyEvent.js'
+import type { HeadlineStyle, NotifyError, NotifyEvent, NotifyResult } from '../core/notifyEvent.js'
 
 export const WEBHOOK_TIMEOUT_MS = 10_000
 export const WEBHOOK_RETRY_BACKOFF_MS = 2_000
@@ -14,6 +14,8 @@ export type WebhookOptions = {
   backoffMs?: number
   sleep?: (ms: number) => Promise<void>
   fetchImpl?: typeof fetch
+  /** `[notify] headline`; absent means the default. */
+  headline?: HeadlineStyle
 }
 
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -83,7 +85,7 @@ export async function sendWebhook(
   }
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? WEBHOOK_TIMEOUT_MS
-  const body = JSON.stringify(webhookPayload(event))
+  const body = JSON.stringify(webhookPayload(event, options.headline))
 
   let result = await attempt(fetchImpl, checked.url, body, timeoutMs)
   if (!result.ok && result.retry) {

@@ -38,7 +38,20 @@ export type NotifyEvent = {
   /** One line of detail, such as why it needs the owner. */
   summary?: string | undefined
   counts?: FindingCounts | undefined
+  /** A pending review (a private draft) was made for it. Absent means none. */
+  draft?: boolean | undefined
 }
+
+/** `[notify] headline`: what a pull request left for the owner to review says first. */
+export type HeadlineStyle = 'reason_first' | 'needs_you' | 'reason_only'
+
+export const HEADLINE_STYLES: readonly HeadlineStyle[] = [
+  'reason_first',
+  'needs_you',
+  'reason_only',
+]
+
+export const DEFAULT_HEADLINE_STYLE: HeadlineStyle = 'reason_first'
 
 export type NotifyChannel = 'macos' | 'webhook'
 
@@ -77,6 +90,8 @@ export const LIMITS = {
   repo: 100,
   prTitle: 150,
   summary: 140,
+  /** A held pull request's reason where it is told whole. */
+  reason: 300,
 } as const
 
 const ELLIPSIS = '…'
@@ -199,6 +214,42 @@ export function headline(kind: NotifyKind, summary?: string | null): string {
   return kind === 'posted' && isRequestSummary(summary) ? 'Requested changes' : HEADLINES[kind]
 }
 
+const DRAFT_HELD = 'Draft ready, your own review needed'
+
+/** A reason as a headline: one line, without its closing full stop. */
+const reasonHeadline = (summary: string | null | undefined): string =>
+  cleanLine(summary, LIMITS.reason).replace(/\.$/, '')
+
+/**
+ * The headline of a pull request left for the owner, or null where the kind's own words apply: another
+ * kind, a notice about PRowlet itself, or `headline = "needs_you"`. `draft` says a pending review exists.
+ * Without one it stays "Needs you": some of those reasons ask for no review ("You reviewed it yourself ...").
+ */
+export function heldHeadline(
+  style: HeadlineStyle,
+  item: { kind: NotifyKind; summary?: string | null | undefined; pull: boolean; draft: boolean },
+): string | null {
+  if (style === 'needs_you' || item.kind !== 'needs_you' || !item.pull) return null
+  const reason = style === 'reason_only' ? reasonHeadline(item.summary) : ''
+  if (reason !== '') return reason
+  return item.draft ? DRAFT_HELD : HEADLINES.needs_you
+}
+
+/** A waiting item as a terminal list shows it: its headline in the middle of a line, and whether that is its reason. */
+export function inlineHeadline(item: {
+  kind: NotifyKind
+  why: string | null
+  headline?: string | undefined
+}): { words: string; isReason: boolean } {
+  const held = item.headline
+  if (held === undefined) {
+    return { words: headline(item.kind, item.why).toLowerCase(), isReason: false }
+  }
+  // A reason keeps its own capitals: it can name a file or a setting.
+  const isReason = item.why !== null && item.why.startsWith(held)
+  return { words: isReason ? held : held.toLowerCase(), isReason }
+}
+
 /** `1 major, 2 nits`; empty when there is nothing to count. */
 export function describeCounts(counts: FindingCounts | null | undefined): string {
   if (counts === undefined || counts === null || typeof counts !== 'object') return ''
@@ -224,10 +275,28 @@ export type NotificationText = {
   body: string
 }
 
-/** The three lines a desktop notification shows. */
-export function notificationText(event: NotifyEvent): NotificationText {
-  const repo = cleanLine(event.repo, LIMITS.repo)
-  const number = Number.isInteger(event.number) && event.number >= 0 ? `#${event.number}` : ''
+/** The shortest title worth showing after a reason; with less room it is left out. */
+const MIN_TITLE = 12
+
+const joined = (parts: readonly string[]): string => parts.filter((p) => p !== '').join(' · ')
+
+/**
+ * The body of a held pull request: the reason, then the title, then the counts. The title gives way first,
+ * then the counts, so the reason keeps all the room there is. `told` says the headline already holds the whole reason.
+ */
+function heldBody(event: NotifyEvent, told: boolean): string {
+  const reason = told ? '' : cleanLine(event.summary, LIMITS.body)
+  const all = describeCounts(event.counts)
+  const counts = joined([reason, all]).length > LIMITS.body ? '' : all
+  const rest = joined([reason, counts])
+  const room = LIMITS.body - rest.length - (rest === '' ? 0 : ' · '.length) - 2
+  const title =
+    room < MIN_TITLE ? '' : quoteTitle(cleanLine(event.title, Math.min(LIMITS.prTitle, room)))
+  return cleanLine(joined([reason, title, counts]), LIMITS.body)
+}
+
+/** The body of every other notification: the pull request's title, then the detail. */
+function plainBody(event: NotifyEvent): string {
   const detail = [describeCounts(event.counts), cleanLine(event.summary, LIMITS.summary)].filter(
     (p) => p !== '',
   )
@@ -236,13 +305,38 @@ export function notificationText(event: NotifyEvent): NotificationText {
   const lead = quoteTitle(
     cleanLine(
       event.title,
-      detail.length === 0 ? LIMITS.prTitle : Math.min(LIMITS.prTitle, Math.max(room, 12)),
+      detail.length === 0 ? LIMITS.prTitle : Math.min(LIMITS.prTitle, Math.max(room, MIN_TITLE)),
     ),
   )
-  const title = cleanLine(`PRowlet: ${headline(event.kind, event.summary)}`, LIMITS.title)
-  const body = cleanLine([lead, ...detail].filter((p) => p !== '').join(' · '), LIMITS.body)
+  return cleanLine(joined([lead, ...detail]), LIMITS.body)
+}
+
+/** Whether a headline of `reason_only` holds the whole reason, so nothing else needs to say it. */
+export function headlineTellsAll(held: string, summary: string | undefined): boolean {
+  return held === reasonHeadline(summary) && !held.endsWith(ELLIPSIS)
+}
+
+/** The three lines a desktop notification shows. */
+export function notificationText(
+  event: NotifyEvent,
+  style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
+): NotificationText {
+  const repo = cleanLine(event.repo, LIMITS.repo)
+  const number = Number.isInteger(event.number) && event.number >= 0 ? `#${event.number}` : ''
+  const held = heldHeadline(style, {
+    kind: event.kind,
+    summary: event.summary,
+    pull: number !== '',
+    draft: event.draft === true,
+  })
+  const words = held ?? headline(event.kind, event.summary)
+  const title = cleanLine(`PRowlet: ${words}`, LIMITS.title)
+  const body =
+    held === null
+      ? plainBody(event)
+      : heldBody(event, title === `PRowlet: ${held}` && headlineTellsAll(held, event.summary))
   return {
-    title,
+    title: held === null ? title : breakLinks(title),
     subtitle: cleanLine(`${repo}${number}`, LIMITS.subtitle),
     // An empty body can make `display notification` fail, so the headline stands in for it.
     body: body === '' ? title : breakLinks(body),

@@ -20,8 +20,8 @@ import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
 import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS } from './homeView.js'
 import type { FinishedLists, HomeDocument, HomeFinished, HomeJob, HomeView } from './homeView.js'
-import { cleanLine, LIMITS } from './notifyEvent.js'
-import type { FindingCounts, NotifyKind } from './notifyEvent.js'
+import { cleanLine, DEFAULT_HEADLINE_STYLE, heldHeadline, LIMITS } from './notifyEvent.js'
+import type { FindingCounts, HeadlineStyle, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
 import { MAX_SUMMARY_CHARS, pullRequestUrl } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
@@ -375,6 +375,8 @@ export type InboxItem = {
   /** Why it needs you, or what happened: PRowlet's own sentence; null when it has none. */
   why: string | null
   counts: FindingCounts | null
+  /** The words for a pull request left for the owner, when `[notify] headline` gives it its own; absent otherwise. */
+  headline?: string
   /** When it began waiting (or, under recent, when it ended), in ms since the epoch. */
   at: number
   /** When PRowlet recorded it, in ms: `at` is later when the notification could not go out at once. Not part of `/api/inbox`. */
@@ -403,6 +405,8 @@ export type InboxInput = {
   now: number
   /** The queued first reviews still waiting for their head to stand still, by job id, with the time each may start; absent when the caller has none. */
   firstWaits?: ReadonlyMap<number, number>
+  /** `[notify] headline`; absent means the default. */
+  headline?: HeadlineStyle
   /** What Home reads beyond the lists; absent in a caller that has none (every figure then counts nothing). */
   home?: HomeSource
 }
@@ -475,8 +479,17 @@ export function itemOf(
   jobs: readonly QueuedJob[] = [],
   held: 'paused' | 'usage_limit' | null = null,
   firstWaits?: ReadonlyMap<number, number>,
+  style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
 ): InboxItem {
   const at = stamp(n)
+  const why =
+    n.summary === null || n.summary === '' ? null : cleanText(n.summary, MAX_SUMMARY_CHARS)
+  const own = heldHeadline(style, {
+    kind: n.kind,
+    summary: why,
+    pull: n.repo !== null && n.number !== null,
+    draft: n.reviewId !== null,
+  })
   return {
     id: n.id,
     jobId: n.jobId,
@@ -484,7 +497,8 @@ export function itemOf(
     repo: cleanRepo(n.repo),
     number: n.number,
     title: cleanText(n.title, LIMITS.prTitle),
-    why: n.summary === null || n.summary === '' ? null : cleanText(n.summary, MAX_SUMMARY_CHARS),
+    why,
+    ...(own === null ? {} : { headline: own }),
     counts: n.counts,
     at,
     raisedAt: n.createdAt,
@@ -618,7 +632,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
   const source = input.home
-  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits))
+  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline))
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
@@ -671,7 +685,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
     needsYou,
-    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits)),
+    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline)),
     health,
     home,
   }
@@ -712,6 +726,8 @@ export function readInbox(
   firstWaits?: ReadonlyMap<number, number>,
   /** `schedule.quiet_hours`, so the health block says when they hold reviews. */
   quietHours: QuietHours | null = null,
+  /** `[notify] headline`; absent means the default. */
+  headline?: HeadlineStyle,
 ): InboxView {
   const health = readHealth(store, lock, zone, now, { quietHours, dailyCap })
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
@@ -726,6 +742,7 @@ export function readInbox(
       state,
       now,
       ...(firstWaits === undefined ? {} : { firstWaits }),
+      ...(headline === undefined ? {} : { headline }),
       home: {
         zone,
         arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
@@ -840,6 +857,7 @@ const itemDocument = (i: InboxItem): ItemDocument => ({
   number: i.number,
   title: i.title,
   why: i.why,
+  ...(i.headline === undefined ? {} : { headline: i.headline }),
   counts: i.counts,
   at: iso(i.at),
   ageMs: i.ageMs,
@@ -876,6 +894,8 @@ export type PullInput = {
   firstWaits?: ReadonlyMap<number, number>
   /** The findings that hold its approval and the owner's dismissals, from the newest review record; null or absent when there is none. */
   findings?: FindingsView | null
+  /** `[notify] headline`; absent means the default. */
+  headline?: HeadlineStyle
 }
 
 export type PullView = {
@@ -960,7 +980,7 @@ export function pullView(input: PullInput): PullView {
         withdrawn: o.kind === 'approved' && o.approvalSettled,
       })),
     notifications: mine.map((n) => ({
-      ...itemOf(n, now),
+      ...itemOf(n, now, [], null, undefined, input.headline),
       commit: n.headSha,
       dry: n.dry,
       waiting: isWaiting(n, input.state) && !isSuperseded(n, input.notifications, input.jobs),
@@ -1221,7 +1241,7 @@ export function settingsDocument(config: ProwletConfig): {
     reviewBudgetUsd: number | null
     reviewModel: string | null
   }
-  notify: { macos: boolean; webhook: boolean }
+  notify: { macos: boolean; webhook: boolean; headline: HeadlineStyle }
   clonesMaxGib: number | null
   windowPort: number
   other: string[]
@@ -1255,7 +1275,11 @@ export function settingsDocument(config: ProwletConfig): {
       reviewModel:
         schedule.reviewModel === null ? null : cleanText(schedule.reviewModel, LIMITS.repo),
     },
-    notify: { macos: config.notify.macos, webhook: config.notify.webhook !== '' },
+    notify: {
+      macos: config.notify.macos,
+      webhook: config.notify.webhook !== '',
+      headline: config.notify.headline,
+    },
     clonesMaxGib: config.clones.maxGib,
     windowPort: config.window.port,
     other: [describeLinks(config) ?? [], describeSettings(config)]
@@ -1285,6 +1309,7 @@ function listedValues(
     'schedule.review_model': schedule.reviewModel,
     'notify.macos': config.notify.macos,
     'notify.webhook': config.notify.webhook !== '',
+    'notify.headline': config.notify.headline,
     'clones.max_gib': config.clones.maxGib,
     'window.port': config.window.port,
   }

@@ -1219,6 +1219,7 @@ export async function claimAndReview(
       foldNits: config.publishing.foldNits,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
+      footerStyle: config.publishing.footerStyle,
       clock,
       dry,
       approval: {

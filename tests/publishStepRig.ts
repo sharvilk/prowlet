@@ -126,6 +126,7 @@ export type Setup = {
   acceptStale?: boolean
   /** `footer_files`; null (the default) names every file. */
   footerFiles?: number | null
+  footerStyle?: PublishStepInput['footerStyle']
   /** `fold_duplicates`; true (the default) posts findings the examiner linked as one entry. */
   foldDuplicates?: boolean
   /** `fold_nits`; true by default. */
@@ -310,6 +311,8 @@ export function build(over: Setup = {}) {
     return json(200, listed ?? [], link === undefined ? undefined : { link })
   })
   const input: PublishStepInput = {
+    // the goldens built on this rig are the names alone; the fuller footer has its own tests
+    footerStyle: over.footerStyle ?? 'names',
     footerFiles: over.footerFiles ?? null,
     foldDuplicates: over.foldDuplicates ?? true,
     foldNits: over.foldNits ?? true,

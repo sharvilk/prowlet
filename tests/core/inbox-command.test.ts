@@ -56,9 +56,16 @@ function ports(config: ConfigFile = PINNED): { ports: Ports; tokenReads: number[
 }
 
 async function run(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
+  return runWith(PINNED, ...argv)
+}
+
+async function runWith(
+  config: ConfigFile,
+  ...argv: string[]
+): Promise<{ code: number; out: string; err: string }> {
   const out: string[] = []
   const err: string[] = []
-  const rig = ports()
+  const rig = ports(config)
   const code = await main(argv, { out: (t) => out.push(t), err: (t) => err.push(t) }, rig.ports, {
     version: '0',
   })
@@ -101,6 +108,22 @@ describe('prowlet inbox', () => {
         '',
       ].join('\n'),
     )
+  })
+
+  it('says a held draft is ready, or leads with its reason under reason_only, said once', async () => {
+    const reason = 'The pull request comes from a fork, so it needs your own review.'
+    sent({ kind: 'needs_you', number: 7, counts: null, title: 'Big one', summary: reason })
+    const first = await run('inbox')
+    assert.ok(first.out.includes('acme/api#7  draft ready, your own review needed  2 h ago'))
+    const only = await runWith(
+      {
+        kind: 'text',
+        text: '[github]\naccount = "octo-owner"\n[notify]\nheadline = "reason_only"\n',
+      },
+      'inbox',
+    )
+    assert.ok(only.out.includes(`acme/api#7  ${reason.replace(/\.$/, '')}  2 h ago`), only.out)
+    assert.equal(only.out.split('comes from a fork').length, 2, only.out)
   })
 
   it('shows what needs you, then what finished, then the health line', async () => {

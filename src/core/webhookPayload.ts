@@ -7,13 +7,16 @@
 import {
   breakLinks,
   cleanLine,
+  DEFAULT_HEADLINE_STYLE,
   describeCounts,
   headline,
+  headlineTellsAll,
+  heldHeadline,
   LIMITS,
   quoteTitle,
   safePullRequestUrl,
 } from './notifyEvent.js'
-import type { NotifyEvent } from './notifyEvent.js'
+import type { HeadlineStyle, NotifyEvent } from './notifyEvent.js'
 
 export const PAYLOAD_VERSION = 1
 
@@ -111,8 +114,11 @@ function count(n: number | undefined): number {
   return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0
 }
 
-/** The JSON object posted for an event. */
-export function webhookPayload(event: NotifyEvent): WebhookPayload {
+/** The JSON object posted for an event. `style` changes the words of `text` and `content`, never a field of `event`. */
+export function webhookPayload(
+  event: NotifyEvent,
+  style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
+): WebhookPayload {
   const repo = cleanLine(event.repo, LIMITS.repo)
   const number = Number.isInteger(event.number) && event.number >= 0 ? event.number : null
   const title = cleanLine(event.title, LIMITS.prTitle)
@@ -120,15 +126,29 @@ export function webhookPayload(event: NotifyEvent): WebhookPayload {
   const url = safePullRequestUrl(event.url) ?? null
   const counts = describeCounts(event.counts)
 
-  const first = [
-    `PRowlet: ${headline(event.kind, event.summary)}: ${repo}${number === null ? '' : `#${number}`}`,
-    counts,
-    summary,
-  ]
-    .filter((p) => p !== '')
-    .join(' · ')
+  const held = heldHeadline(style, {
+    kind: event.kind,
+    summary: event.summary,
+    pull: number !== null,
+    draft: event.draft === true,
+  })
+  const at = `${repo}${number === null ? '' : `#${number}`}`
   const quoted = breakLinks(quoteTitle(title))
-  const message = [first, quoted, url ?? ''].filter((p) => p !== '').join('\n')
+  // A held pull request says its reason first, then its title, then its counts.
+  const reason =
+    held !== null && headlineTellsAll(held, event.summary)
+      ? ''
+      : cleanLine(event.summary, LIMITS.reason)
+  const lines =
+    held === null
+      ? [[`PRowlet: ${headline(event.kind, event.summary)}: ${at}`, counts, summary], [quoted]]
+      : [
+          [`PRowlet: ${held}: ${at}`, reason],
+          [quoted, counts],
+        ]
+  const message = [...lines.map((parts) => parts.filter((p) => p !== '').join(' · ')), url ?? '']
+    .filter((p) => p !== '')
+    .join('\n')
   const safe = neutraliseForChat(message)
 
   return {
