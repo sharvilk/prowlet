@@ -63,6 +63,11 @@ export type LookupFacts = {
   checks: Part<FactCheck>
 }
 
+/** The file in the run folder the tool server reads. */
+export const FACTS_FILE = 'facts.json'
+/** What it holds: the facts, and where the clone's objects are. */
+export type StoredFacts = LookupFacts & { objectsDir: string }
+
 export type LookupTarget = {
   repo: RepoKey
   number: number

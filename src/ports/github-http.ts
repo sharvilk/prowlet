@@ -84,7 +84,8 @@ export function githubHttp(options: {
             headers: { 'user-agent': 'prowlet' },
             signal: request.signal,
           })
-          return { status: log.status, headers: {}, body: await tailOf(log, get.logTail) }
+          const body = await tailOf(log, get.logTail)
+          return { status: log.status, headers: {}, body }
         }
         text = res.status === 304 ? '' : await res.text()
       } catch {

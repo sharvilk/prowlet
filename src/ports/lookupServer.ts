@@ -3,21 +3,20 @@
 // input closes or the process that started it is gone.
 //
 //   <run folder>/facts.json ─► the commit, where its objects are, the comments and checks
-//   <run folder>/scratch/.git, <run folder>/index ─► the private repository of the checkout: no configuration,
-//   hook or attribute of the reviewed repository or of its clone is in it
+//   <run folder>/scratch/.git, <run folder>/index ─► the private repository of the checkout (workspace.ts, lookupGit)
 
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 
-import { gitEnv } from '../core/checkout.js'
 import { isRegular, parseTree } from '../core/gitText.js'
-import { LOOKUP_GIT_ARGS, answerLine } from '../core/lookupServer.js'
+import { answerLine } from '../core/lookupServer.js'
 import type { LookupGit, LookupSource } from '../core/lookupServer.js'
-import type { LookupFacts } from '../core/lookupFacts.js'
+import { FACTS_FILE } from '../core/lookupFacts.js'
+import type { StoredFacts } from '../core/lookupFacts.js'
 import { LOOKUP_TOOLS } from '../core/lookups.js'
 import type { ProcessPort } from '../core/ports.js'
+import { lookupGit } from './workspace.js'
 
-export const FACTS_FILE = 'facts.json'
 /** The longest one git command of a lookup may take. */
 export const LOOKUP_GIT_MS = 15_000
 const GIT_OUTPUT_CAP = 4 * 1024 * 1024
@@ -25,9 +24,6 @@ const TREE_LIST_CAP = 64 * 1024 * 1024
 /** A request line past this is thrown away: no call a tool takes is near it. */
 const MAX_LINE = 256 * 1024
 const PARENT_POLL_MS = 1000
-
-/** What the file holds: the facts and where the clone's objects are. */
-export type StoredFacts = LookupFacts & { objectsDir: string }
 
 type ServerDeps = {
   processes: ProcessPort
@@ -56,36 +52,16 @@ async function readFacts(runDir: string): Promise<StoredFacts | null> {
 
 async function sourceFor(runDir: string, deps: ServerDeps): Promise<LookupSource> {
   const facts = await readFacts(runDir)
-  const scratch = join(runDir, 'scratch')
-  const env =
+  const run =
     facts === null
-      ? null
-      : {
-          ...gitEnv(deps.env, {
-            indexFile: join(runDir, 'index'),
-            home: runDir,
-            gitDir: join(scratch, '.git'),
-            objectsDir: facts.objectsDir,
-          }),
-          GIT_NO_LAZY_FETCH: '1',
-        }
-  const run = async (args: readonly string[], cap: number): Promise<string | null> => {
-    if (env === null) return null
-    try {
-      const ran = await deps.processes.run('git', [...LOOKUP_GIT_ARGS, ...args], {
-        cwd: scratch,
-        env,
-        timeoutMs: deps.gitTimeoutMs ?? LOOKUP_GIT_MS,
-        outputCap: cap,
-        endAtCap: true,
-        // Not a group of its own: git stays in the group of the pass, so it ends when the pass is ended.
-        graceMs: 1000,
-      })
-      return ran.timedOut || ran.truncated || ran.aborted || ran.exit.code !== 0 ? null : ran.stdout
-    } catch {
-      return null
-    }
-  }
+      ? () => Promise.resolve(null)
+      : lookupGit(
+          deps.processes,
+          deps.env,
+          runDir,
+          facts.objectsDir,
+          deps.gitTimeoutMs ?? LOOKUP_GIT_MS,
+        )
   const git: LookupGit = (args) => run(args, GIT_OUTPUT_CAP)
   let files: Promise<ReadonlySet<string> | null> | undefined
   const listFiles = async (): Promise<ReadonlySet<string> | null> => {

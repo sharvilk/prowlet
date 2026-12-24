@@ -633,6 +633,7 @@ const DEFAULT_REVIEW = {
   bigMinLines: 3000,
   bigMinFiles: 100,
   bigReviewBudgetUsd: 30,
+  lookups: false,
 }
 
 describe('the [review] table', () => {
