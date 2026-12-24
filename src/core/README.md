@@ -7442,7 +7442,7 @@ pass is started exactly as without this feature and nothing extra is read from G
 | `git_log` | `path`, optional `start` and `end` | up to 10 commits: short id, date (UTC), author, subject, up to 6 lines of the message |
 | `git_blame` | `path`, `start`, `end` (at most 200 lines) | per line: commit, date (UTC), subject |
 | `ci_log` | nothing, or `name` | the checks and their results; for one, its summary, annotations and the end of a failed job's log |
-| `pr_comments` | nothing, or `path` | the conversation comments, line comments and submitted reviews' texts, oldest first; the author's are marked. PRowlet's own reviews (they carry its hidden marker) and pending ones are left out |
+| `pr_comments` | nothing, or `path` | the conversation comments, line comments and submitted reviews' texts, oldest first; the author's are marked. PRowlet's own reviews with their line comments (its hidden marker, under the login it reviews as; a marker somebody else copies hides nothing) and pending ones are left out |
 
 The pull request's author writes the names, dates and messages of its own commits as they like, so history tells those
 commits apart: everything the commit under review reaches and the base commit does not. `passHistory` picks the form,

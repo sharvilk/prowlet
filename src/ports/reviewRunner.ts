@@ -466,6 +466,7 @@ export function gitReviewRunner(deps: {
                       commit: job.headSha,
                       base: job.baseSha,
                       author: job.author,
+                      reviewer: deps.account(),
                     },
                     signal,
                   ),

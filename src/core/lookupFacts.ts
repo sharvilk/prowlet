@@ -81,9 +81,14 @@ export type LookupTarget = {
   base: string
   /** The pull request's author. */
   author: string
+  /** The login PRowlet reviews under; null when it is not known, and then no review counts as PRowlet's. */
+  reviewer: string | null
 }
 
-/** A review PRowlet wrote carries its hidden marker; its own words are never given back to it. */
+/**
+ * A review PRowlet wrote carries its hidden marker and stands under its owner's login: the marker alone is text anyone
+ * can copy into a review to hide it. Its own words are never given back to it, the comments on lines included.
+ */
 const OWN_REVIEW = /<!--\s*prowlet/i
 
 type Said = Pick<CommentEntry, 'login' | 'body' | 'at' | 'path' | 'line'>
@@ -92,9 +97,11 @@ type Said = Pick<CommentEntry, 'login' | 'body' | 'at' | 'path' | 'line'>
 async function reviewBodies(
   http: GithubHttp,
   target: LookupTarget,
-): Promise<{ entries: Said[]; complete: boolean }> {
+): Promise<{ entries: Said[]; own: ReadonlySet<number>; complete: boolean }> {
   const { owner, name } = splitRepoKey(target.repo)
   const entries: Said[] = []
+  const own = new Set<number>()
+  const reviewer = target.reviewer?.toLowerCase()
   const end = await eachPage(
     http,
     (page) => `/repos/${owner}/${name}/pulls/${target.number}/reviews?per_page=100&page=${page}`,
@@ -102,8 +109,12 @@ async function reviewBodies(
       for (const raw of arr(body, 'reviews')) {
         if (!isRecord(raw) || raw['state'] === 'PENDING') continue
         const said = text(raw['body'])
-        if (OWN_REVIEW.test(said)) continue
         const login = optionalRecord(raw, 'user')?.['login']
+        if (OWN_REVIEW.test(said) && text(login).toLowerCase() === reviewer) {
+          const id = wholeNumber(raw['id'], 1)
+          if (id !== null) own.add(id)
+          continue
+        }
         const at = Date.parse(text(raw['submitted_at']))
         entries.push({
           login: typeof login === 'string' && USER_LOGIN.test(login) ? login : null,
@@ -116,7 +127,7 @@ async function reviewBodies(
     },
     COMMENT_PAGES,
   )
-  return { entries, complete: end === 'last' }
+  return { entries, own, complete: end === 'last' }
 }
 
 async function comments(http: GithubHttp, target: LookupTarget): Promise<Part<FactComment>> {
@@ -124,7 +135,8 @@ async function comments(http: GithubHttp, target: LookupTarget): Promise<Part<Fa
     const talk = await readConversationComments(http, target.repo, target.number)
     const lines = await readLineComments(http, target.repo, target.number)
     const reviews = await reviewBodies(http, target)
-    const all: Said[] = [...talk.entries, ...lines.entries, ...reviews.entries]
+    const others = lines.entries.filter((e) => e.reviewId === null || !reviews.own.has(e.reviewId))
+    const all: Said[] = [...talk.entries, ...others, ...reviews.entries]
       .filter((entry) => entry.body.trim() !== '')
       .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
     const kept = all.slice(-MAX_COMMENTS)

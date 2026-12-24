@@ -38,6 +38,8 @@ export type CommentEntry = {
   /** A line comment's file and line (the line is null when the comment is on an outdated diff). */
   path: string | null
   line: number | null
+  /** The review a line comment was sent with; null for a conversation comment, or when GitHub gave none. */
+  reviewId: number | null
 }
 
 export type CommentList = {
@@ -73,6 +75,7 @@ function parseEntry(
     url: typeof given === 'string' && GITHUB_PAGE_URL.test(given) ? given : built,
     path: kind === 'line_comment' && typeof raw['path'] === 'string' ? raw['path'] : null,
     line: kind === 'line_comment' ? line : null,
+    reviewId: kind === 'line_comment' ? wholeNumber(raw['pull_request_review_id'], 1) : null,
   }
 }
 
