@@ -139,14 +139,15 @@ function scripted(script: Script = {}) {
     }
   }
   const reviewer = async (given: Given): Promise<PanelReviewResult> => {
-    if (given.number !== 1 && given.number !== 9) {
+    if (![1, 9, 99].includes(given.number)) {
       if (underBig) {
         assert.equal(given.standAside, undefined, 'a review beside a big one gives no way')
       }
       return pass(`#${given.number}`, () => (script.ordinary ?? clean)(given))
     }
     underBig = true
-    const gaps = script.gaps ?? 1
+    // only #1 opens gaps; another big one runs straight through
+    const gaps = given.number === 1 ? (script.gaps ?? 1) : 0
     for (let at = 0; at < gaps; at++) {
       await pass(`part ${at + 1}`, () => {
         // a part takes minutes, so a poll is due again when it ends
@@ -430,4 +431,65 @@ describe('a big review lets ordinary ones pass', () => {
     await booted.start(POST, 2, ['start', '--dry'])
     assert.deepEqual(hooks, [undefined])
   })
+})
+
+/** A small seeded generator, so that a failing run can be repeated. */
+function seeded(seed: number): (below: number) => number {
+  let state = seed
+  return (below) => {
+    state = (state * 48_271) % 2_147_483_647
+    return state % below
+  }
+}
+
+describe('random arrivals during a big review', () => {
+  for (let seed = 1; seed <= 25; seed++) {
+    it(`every job once, one at a time, none waits for more than its turn (seed ${seed})`, async () => {
+      const random = seeded(seed)
+      const gaps = 1 + random(4)
+      let next = 10
+      let other = false
+      const during: number[][] = []
+      for (let at = 0; at < gaps; at++) {
+        const numbers = Array.from(
+          { length: random(3) === 0 ? random(6) : random(3) },
+          () => next++,
+        )
+        if (!other && random(5) === 0) {
+          other = true
+          numbers.push(99)
+        }
+        during.push(numbers)
+      }
+      // what should happen: a queue, at most three of it after each part, another big one only after this one
+      const expected: string[] = []
+      const waiting: string[] = []
+      for (const [at, numbers] of during.entries()) {
+        expected.push(`part ${at + 1}`)
+        waiting.push(...numbers.filter((n) => n !== 99).map((n) => `#${n}`))
+        expected.push(...waiting.splice(0, 3))
+      }
+      expected.push('last part', ...waiting)
+      // the other big one is a last part of its own, once nothing else is left
+      if (other) expected.push('last part')
+
+      const run = await started(
+        {
+          gaps,
+          during: (at) => {
+            const numbers = during[at] ?? []
+            arrives(...numbers)
+            if (numbers.includes(99)) pull(99, true)
+          },
+        },
+        bigFirst,
+        NOW,
+        3,
+      )
+      assert.deepEqual(run.ran, expected)
+      assert.equal(run.most.passes, 1)
+      for (const job of run.store.listJobs()) assert.equal(job.state, 'done', `#${job.number}`)
+      assert.equal(run.store.listJobs().length, 1 + during.flat().length)
+    })
+  }
 })
