@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { KEPT_BODY_CHARS, openedDiffers } from '../../src/core/keptPasses.js'
+import { KEPT_BODY_CHARS, createPassKeeper, openedDiffers } from '../../src/core/keptPasses.js'
+import type { PassKeeper } from '../../src/core/keptPasses.js'
+import { parseDiff } from '../../src/core/diffParse.js'
+import { parseFindings } from '../../src/core/passOutput.js'
 import { shownNote } from '../../src/core/noteAside.js'
 import type { KeptPassRow } from '../../src/core/keptPasses.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
@@ -9,7 +12,7 @@ import type { PanelResult } from '../../src/core/panelResult.js'
 import { RECORDED_PRINT_LIMIT } from '../fixtures/usageLimit.js'
 import { DAY, OTHER, ROOMY, THREE, keptStore, label, sha, turn } from '../keptRig.js'
 import type { Kept, Turn } from '../keptRig.js'
-import { WIDE, passOf } from '../bigRig.js'
+import { WIDE, added, passOf } from '../bigRig.js'
 import type { Answer } from '../bigRig.js'
 
 const panelOf = (result: PanelReviewResult): PanelResult => {
@@ -79,6 +82,11 @@ describe('a big review stopped part way', () => {
       assert.equal(panel.big?.reused, 9)
       assert.equal(panel.passRecords.filter((r) => r.kept === true).length, 9)
       assert.equal(Math.round(panel.costUsd * 100), second.calls.length)
+      // a taken pass is charged nothing: the four passes of the third part and the pass across are all that cost
+      assert.equal(
+        Math.round(panel.lenses.reduce((n, l) => n + (l.ran ? l.costUsd : 0), 0) * 100),
+        5,
+      )
       assert.deepEqual(
         panel.blocking.map((f) => [f.path, f.line, f.title]),
         [['a/f.ts', 3, 'the total is wrong']],
@@ -203,23 +211,6 @@ describe('a big review stopped part way', () => {
     assert.ok(run.result.ok)
   })
 
-  it('does not keep a pass that was refused a tool, or one that says too much', async () => {
-    const saved: string[] = []
-    const settings = kept.settings({ save: (row) => saved.push(row.pass) })
-    await turn(kept, {
-      settings,
-      files: THREE.slice(0, 1),
-      reply: (pass) =>
-        pass === 'security'
-          ? { text: finding('a/f.ts', { body: 'y'.repeat(5_900) }) }
-          : pass === 'intent'
-            ? { reads: ['../outside'] }
-            : {},
-    })
-    assert.ok(!saved.includes('intent'), saved.join())
-    assert.ok(KEPT_BODY_CHARS > 100_000)
-  })
-
   it('never takes the pass across, the checks or the second reading', async () => {
     await turn(kept, { reply: answers })
     const again = await turn(kept, { reply: answers })
@@ -242,4 +233,55 @@ describe('whether an opened file differs', () => {
     assert.equal(openedDiffers(['docs/prowlet-inert-claude/x.md'], ['.claude/x.md']), true)
     assert.equal(openedDiffers(['prowlet-inert-AGENTS.md'], ['src/b.ts']), false)
   })
+})
+
+describe('what is not kept', () => {
+  const diff = parseDiff(added('a/f.ts', 10))
+  const saved = (
+    over: { forbiddenRefused?: number; reads?: string[]; text?: string } = {},
+  ): number => {
+    let rows = 0
+    const keeper: PassKeeper = createPassKeeper({
+      settings: { version: '1', now: () => 0, find: () => null, save: () => void rows++ },
+      hash: () => 'h',
+      commit: sha(1),
+      roots: ['/checkout'],
+      diff,
+      inCommit: new Set(['a/f.ts']),
+    })
+    const read = parseFindings(finding('a/f.ts'), diff, { pass: 'reviewer', lens: 'trace' })
+    assert.ok(read.ok)
+    const content =
+      over.text === undefined
+        ? read.value
+        : {
+            ...read.value,
+            findings: read.value.findings.map((f) => ({ ...f, evidence: over.text ?? null })),
+          }
+    keeper.save({ pass: 'trace', prompt: 'p', model: null, effort: 'medium', tools: [] }, content, {
+      toolCalls: (over.reads ?? ['/checkout/a/f.ts']).map((path) => ({
+        tool: 'Read',
+        path,
+        offset: null,
+        limit: null,
+        ok: true,
+      })),
+      forbiddenRefused: over.forbiddenRefused ?? 0,
+      costUsd: 1,
+    })
+    return rows
+  }
+
+  it('a finished pass is kept', () => assert.equal(saved(), 1))
+
+  it('a pass that was refused a tool', () => assert.equal(saved({ forbiddenRefused: 1 }), 0))
+
+  it('a pass that named a path outside the checkout', () =>
+    assert.equal(saved({ reads: ['/etc/hosts'] }), 0))
+
+  it('a pass whose answer still holds something that looks like a secret', () =>
+    assert.equal(saved({ text: 'key = ghp_abcdefghijklmnopqrstuvwxyz0123456789' }), 0))
+
+  it('a pass whose answer is longer than a row may be', () =>
+    assert.equal(saved({ text: 'y '.repeat(KEPT_BODY_CHARS) }), 0))
 })
