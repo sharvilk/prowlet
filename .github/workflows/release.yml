@@ -20,8 +20,8 @@ name: Release
 #
 # `ci-gate` reads the check runs of the tagged commit and fails unless the latest run of each of the four CI checks
 # (Node 22 and 24 on Linux, macOS, the leak scan) succeeded: macOS is not a required check for a merge, so this is
-# where a release insists on it. When macOS was starved of a runner, re-run that job on the commit's CI run and
-# re-run the failed release job. It uses no checkout and no dependency.
+# where a release insists on it. When the macOS check is missing or was starved of a runner, start it on the tag
+# (`gh workflow run macos.yml --ref <tag>`) and, once it passed, re-run the failed release job. It uses no checkout and no dependency.
 #
 # `release-gate` reads the `release` environment's settings and fails unless it has the owner as its only required
 # reviewer (with self-review allowed), no admin bypass and one tag policy, `v*.*.*`: a workflow that names an environment proves nothing when
@@ -67,7 +67,7 @@ jobs:
           for name in "build & test (node 22)" "build & test (node 24)" "build & test (macOS)" "leak scan (tracked files)"; do
             conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
             if [ "$conclusion" != success ]; then
-              echo "::error::the check \"$name\" is $conclusion on $SHA, not success: fix or re-run it on that commit's CI run, then re-run this job"
+              echo "::error::the check \"$name\" is $conclusion on $SHA, not success: fix or re-run it on that commit (macOS: gh workflow run macos.yml --ref <this tag>), then re-run this job"
               exit 1
             fi
             echo "$name: success"
