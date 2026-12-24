@@ -831,6 +831,19 @@ describe('a follow-up of a finding outside the diff', () => {
     }
   })
 
+  it('asks the same of a minor one that another pass reported', async () => {
+    const minor = { ...UNCHANGED, severity: 'minor', category: 'maintainability', claim: false }
+    const earlier = await earlierAfter({ correctness: [minor], textHash: 'h0' })
+    assert.equal(earlier.length, 1)
+    for (const [push, left] of [
+      [['src/a.ts'], 1],
+      [['docs/guide.md'], 0],
+    ] as const) {
+      const run = await review({ followup: answered, push: [...push], options: { earlier } })
+      assert.equal(run.panel.blocking.length, left, push.join())
+    }
+  })
+
   it('keeps one that is linked with a finding on a changed file until its own file changes', async () => {
     const onDiff = rawFinding('f2', { category: 'other', title: 'The divider is not documented' })
     const record = recordOf((await review({ intent: [UNCHANGED, onDiff], linked: true })).panel)

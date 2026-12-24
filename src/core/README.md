@@ -6504,7 +6504,7 @@ kept and labelled by what the commit has. The most such findings in one answer i
 | record, `prowlet findings`, terminal screen, window, inbox preview, text for the author, `prowlet ask` | the label; the text for the author links like the publisher |
 | `prowlet ask` file sources | only a changed file can be cited as a line, as before |
 | dismissals, notes | by the same fingerprint (path, category, title) and the same rules |
-| follow-up review | told what the commit has there; carried until a cited fix, which needs the file opened. A serious one also needs that file to have changed since it was raised (`sinceRaised`). A file the commit does not have never clears it, deleted by the diff included (`fixStands`), and `wasOutside` (kept in the record) holds both rules after the diff has changed the file |
+| follow-up review | told what the commit has there; carried until a cited fix, which needs the file opened and that file changed since it was raised, at every severity (`sinceRaised`). A file the commit does not have never clears it, deleted by the diff included (`fixStands`), and `wasOutside` (kept in the record) holds both rules after the diff has changed the file |
 
 No review clears one by itself, so every place that posts or shows it says how it goes away (`OUTSIDE_CLEARS`: the
 file is changed and a review sees it fixed, or the maintainer dismisses it), a request for changes that rests on it
@@ -7048,8 +7048,8 @@ about what the pull request says it does (the intent lens, or the claim tag). It
 commit of the review that first raised it, git lists a change to a file it names or to a file the citation names, or,
 for a finding about what the pull request says, the title or description was edited. Findings joined into one entry
 have one cause, so a changed file the citation names counts for every part; each part's file must still have been
-opened. A serious finding that was outside the diff (`wasOutside`) is stricter: only its own file, or the name it was
-renamed to, counts, since what is posted about it says so, and neither another file nor a corrected description supplies
+opened. A finding that was outside the diff (`wasOutside`) is checked at every severity, and more strictly: only its own
+file, or the name it was renamed to, counts, since what is posted about it says so, and neither another file nor a corrected description supplies
 what was missing there. A part like that linked into one entry keeps the whole entry open until its file changes.
 Other findings are not checked this way. At an unchanged commit nothing has changed, so asking for a review
 again cannot clear a serious finding; the owner dismisses one they disagree with.

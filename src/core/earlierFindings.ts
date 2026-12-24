@@ -535,8 +535,12 @@ export function fixStands(input: {
 /** A finding about what the pull request says it does. */
 const aboutText = (part: EarlierFinding): boolean => part.claim || part.lens === 'intent'
 
-/** A finding that a `fixed` clears only when something changed since it was raised. */
+/**
+ * A finding that a `fixed` clears only when something changed since it was raised. One that was outside the diff is
+ * among them at every severity: what is posted about it says that it clears when its file is changed.
+ */
 export const isSerious = (part: EarlierFinding): boolean =>
+  part.wasOutside === true ||
   part.severity === 'major' ||
   part.severity === 'blocker' ||
   isSecurityFinding(part.category, part.lens) ||
@@ -548,7 +552,7 @@ export type SinceRaised = 'changed' | 'unchanged' | 'unread'
  * Whether anything a `fixed` could rest on changed since a finding was raised: a file it names, a file the citation
  * names, or, for a finding about what the pull request says, the title or description. Always `changed` for a finding
  * that is not serious. Findings linked as one problem have one cause, so a cited fix in one of their files counts for each.
- * A serious finding that was outside the diff is stricter: its own file must have changed, because what is posted about
+ * A finding that was outside the diff is stricter: its own file must have changed, because what is posted about
  * it says so, and neither another file nor a corrected description supplies what that file was missing.
  */
 export function sinceRaised(input: {
