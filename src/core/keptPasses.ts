@@ -2,16 +2,19 @@
 // restart does not pay for that pass again. What is kept is the parsed answer and which files were opened, never
 // the prompt or the diff. This module decides what is kept and when it may be used; the table is in the store.
 //
-//   pass finished, answer read ─► save(pull, hash of everything that was sent)
-//   next review, same pass     ─► hash equal? younger than two days? no opened file differs since its commit?
-//                                   yes ─► the kept answer goes through the same parser as a fresh one, free
-//                                   no  ─► the pass runs
+//   pass finished, answer read ─► save(pull, hash of the pass's prompt and settings)
+//   next review, same pass     ─► hash equal? younger than two days? no opened or searched file differs since its
+//                                 commit? yes ─► the kept answer goes through the same parser as a fresh one, free
+//                                         no  ─► the pass runs
+//
+// The hash leaves out what every commit changes and no answer rests on (see `PassAsk.same`), so that a new commit
+// costs the parts it changed. The diagnosis's plan is kept under no prompt at all and taken while it still serves
+// the files (`planFrom` in bigPlan.ts).
 //
 // Never kept: the pass across the parts, the follow-up check, the cross-examination, the verifier, the
 // tie-break, the top-up and the second reading before an approval. They run on the newest commit.
 
 import { INERT_PREFIX, foldName, isInstructionName } from './sanitize.js'
-import { parseDiagnosis } from './bigPlan.js'
 import type { PassName } from './budget.js'
 import { placeInRoot } from './coverage.js'
 import type { ParsedDiff } from './diffParse.js'
@@ -67,13 +70,19 @@ export type KeptPassSettings = {
   now(): number
 }
 
-/** Everything a pass is sent that decides what it answers. */
+/** What makes a pass the same as one an earlier review ran. */
 export type PassAsk = {
   pass: PassName
-  prompt: string
+  /**
+   * The pass's prompt without what every commit changes and the answer does not rest on: the map of the other
+   * parts and, for the trace, the commit messages. Empty for the diagnosis, whose kept plan outlives a commit.
+   */
+  same: string
   model: string | null
   effort: string
   tools: readonly string[]
+  /** The diagnosis only: whether the kept plan still serves these files. */
+  usable?: (plan: string) => boolean
 }
 
 /** A pass taken from an earlier review. */
@@ -119,6 +128,8 @@ type KeptRead = {
   offset: number | null
   limit: number | null
   ok: boolean | null
+  /** The folder or file a Grep or Glob was pointed at; absent for a search of the whole checkout. */
+  searched?: string
   invalidWindow?: true
   lookup?: true
 }
@@ -149,6 +160,20 @@ function keptFinding(finding: Finding): KeptFinding {
   }
 }
 
+/**
+ * What a Grep or Glob was pointed at: its path, and for a Glob also the folders its pattern names before the first
+ * wildcard. Null for a search of the whole checkout.
+ */
+function searchedPlace(call: ToolCall): string | null {
+  if (call.tool !== 'Glob' || call.pattern === undefined) return call.path
+  const parts = call.pattern.split('/')
+  const wild = parts.findIndex((part) => /[*?[{]/.test(part))
+  const named = (wild === -1 ? parts : parts.slice(0, wild)).join('/')
+  if (named === '') return call.path
+  if (named.startsWith('/') || call.path === null) return named
+  return `${call.path.replace(/\/$/, '')}/${named}`
+}
+
 /** The tool calls as they are kept, or null when one of them makes the pass one that must not be kept. */
 function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRead[] | null {
   const reads: KeptRead[] = []
@@ -161,7 +186,16 @@ function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRe
       path = call.path.endsWith('/') ? `${placed.rel}/` : placed.rel
       if (holdsSecret(path)) return null
     }
+    let searched: string | null = null
+    const place = call.tool === 'Grep' || call.tool === 'Glob' ? searchedPlace(call) : null
+    if (place !== null) {
+      const placed = placeInRoot(place, roots)
+      if (placed.at === 'outside') return null
+      if (placed.at === 'inside') searched = placed.rel
+      if (searched !== null && holdsSecret(searched)) return null
+    }
     reads.push({
+      ...(searched === null ? {} : { searched }),
       tool: call.tool,
       path,
       offset: call.offset,
@@ -183,6 +217,7 @@ const isKeptRead = (value: unknown): value is KeptRead =>
   (value['path'] === null || typeof value['path'] === 'string') &&
   isCount(value['offset']) &&
   isCount(value['limit']) &&
+  (value['searched'] === undefined || typeof value['searched'] === 'string') &&
   (value['ok'] === null || typeof value['ok'] === 'boolean')
 
 function isSignals(value: unknown): value is TextSignals {
@@ -253,7 +288,7 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
   }
   const hashOf = (ask: PassAsk): string =>
     input.hash(
-      JSON.stringify([ask.pass, ask.prompt, ask.model, ask.effort, ask.tools, settings.version]),
+      JSON.stringify([ask.pass, ask.same, ask.model, ask.effort, ask.tools, settings.version]),
     )
 
   return {
@@ -268,14 +303,17 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
       if (row === null || settings.now() - row.createdAt >= KEPT_PASS_MS) return null
       const body = readBody(row.body)
       if (body === null) return null
-      const opened = body.reads.flatMap((read) => (read.path === null ? [] : [read.path]))
+      const opened = body.reads.flatMap((read) => {
+        const at = read.path ?? read.searched
+        return at === undefined ? [] : [at]
+      })
       if (row.commit !== commit && opened.length > 0) {
         const changed = await changedFrom(row.commit)
         if (changed === null || openedDiffers(opened, changed)) return null
       }
-      const toolCalls: ToolCall[] = body.reads.map((read) => ({ ...read }))
+      const toolCalls: ToolCall[] = body.reads.map(({ searched: _, ...read }) => read)
       if ('diagnosis' in body) {
-        if (ask.pass !== 'diagnosis' || parseDiagnosis(body.diagnosis) === null) return null
+        if (ask.pass !== 'diagnosis' || ask.usable?.(body.diagnosis) !== true) return null
         return { text: body.diagnosis, toolCalls, restore: (answer) => answer }
       }
       if (ask.pass === 'diagnosis') return null

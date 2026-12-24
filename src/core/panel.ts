@@ -981,6 +981,7 @@ async function runPasses(
     model: string | null = options.model ?? null,
     effort: Effort = options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
     noTools = false,
+    again: { same?: string; usable?: (plan: string) => boolean } = {},
   ): Promise<
     | {
         ok: true
@@ -1004,13 +1005,15 @@ async function runPasses(
       lookupDir === null || program === undefined || tools.length === 0
         ? undefined
         : { program, runDir: lookupDir, tools, history: passHistory(pass) }
-    const sent = lookups === undefined ? prompt : `${prompt}${lookupBlock(tools)}`
+    const after = lookups === undefined ? '' : lookupBlock(tools)
+    const sent = `${prompt}${after}`
     const ask = {
       pass,
-      prompt: sent,
+      same: `${again.same ?? prompt}${after}`,
       model,
       effort,
       tools: noTools ? [] : ['Read', 'Grep', 'Glob', ...(lookups?.tools ?? [])],
+      ...(again.usable === undefined ? {} : { usable: again.usable }),
     }
     const taken: TakenPass | null =
       keeper === null || request.signal?.aborted === true ? null : await keeper.take(ask)

@@ -13,7 +13,7 @@ import { RECORDED_PRINT_LIMIT } from '../fixtures/usageLimit.js'
 import { DAY, OTHER, ROOMY, THREE, keptStore, label, sha, turn } from '../keptRig.js'
 import type { Kept, Turn } from '../keptRig.js'
 import { WIDE, added, passOf } from '../bigRig.js'
-import type { Answer } from '../bigRig.js'
+import type { Answer, Sized } from '../bigRig.js'
 
 const panelOf = (result: PanelReviewResult): PanelResult => {
   assert.ok(result.ok, JSON.stringify(result))
@@ -96,31 +96,147 @@ describe('a big review stopped part way', () => {
     })
   }
 
-  it('reads the part a new commit touches, and the passes that are shown the commit messages', async () => {
-    await stopped(LIMIT)
-    const changed = THREE.map(([path, lines, text]): [string, number, string] =>
-      path === 'c/f.ts' ? [path, lines, `${text}y`] : [path, lines, text ?? WIDE],
+  const altered = (name: string): Sized[] =>
+    THREE.map(([path, lines, text]): Sized =>
+      path === name ? [path, lines, `${text}y`] : [path, lines, text ?? WIDE],
     )
+
+  it('reads the part a new commit touches, and the pass that compares the words with the code', async () => {
+    await stopped(LIMIT)
     const second = await turn(kept, {
-      files: changed,
+      files: altered('c/f.ts'),
       commit: sha(2),
       messages: ['one', 'two'],
       changed: ['c/f.ts'],
       reply: answers,
     })
+    // the earlier plan is kept, so the diagnosis is not asked; the two finished parts are read for intent only
     assert.deepEqual(second.passes, [
-      'diagnosis',
-      'trace a',
       'intent a',
-      'trace b',
       'intent b',
       ...PARTS('c'),
       'across',
       'cross',
       'verifier',
     ])
-    assert.equal(panelOf(second.result).big?.reused, 4)
+    assert.equal(panelOf(second.result).big?.reused, 7)
   })
+
+  it('reads a pass again when a file of another part that it opened is changed', async () => {
+    const opens = (pass: string, prompt: string): Answer =>
+      label(prompt) === 'correctness a'
+        ? { reads: ['a/f.ts', 'c/f.ts'] }
+        : stopAt(LIMIT)(pass, prompt)
+    await turn(kept, { reply: opens })
+    const second = await turn(kept, {
+      files: altered('c/f.ts'),
+      commit: sha(2),
+      changed: ['c/f.ts'],
+      reply: answers,
+    })
+    assert.ok(second.passes.includes('correctness a'))
+    assert.ok(!second.passes.includes('security a'))
+    assert.ok(!second.passes.includes('correctness b'))
+  })
+
+  it('sends a kept finding to the refuter on the new commit, which may find it fixed', async () => {
+    await stopped(LIMIT)
+    const second = await turn(kept, {
+      files: altered('c/f.ts'),
+      commit: sha(2),
+      changed: ['c/f.ts'],
+      reply: (pass) =>
+        pass === 'verifier'
+          ? {
+              reads: ['a/f.ts'],
+              text: JSON.stringify({
+                verdicts: [{ id: 'F1', verdict: 'refuted', reason: 'the total is right now' }],
+              }),
+            }
+          : {},
+    })
+    assert.ok(!second.passes.includes('correctness a'))
+    const asked = second.calls.find((call) => passOf(call.prompt) === 'verifier')
+    assert.ok(asked?.prompt.includes('the total is wrong'))
+    const panel = panelOf(second.result)
+    assert.deepEqual(panel.blocking, [])
+    assert.equal(panel.dropped.length, 1)
+  })
+
+  const planned = async (files: Sized[], changed: string[]) => {
+    await stopped(LIMIT)
+    return turn(kept, { files, commit: sha(2), changed, reply: answers })
+  }
+
+  it('puts a file in a new folder in a part of its own and asks for no new plan', async () => {
+    const second = await planned([...altered(''), ['d/g.ts', 20]], ['d/g.ts'])
+    assert.ok(!second.passes.includes('diagnosis'))
+    // the finished parts stand, but for the pass that compares words with code
+    assert.ok(!second.passes.includes('correctness a'))
+    assert.ok(second.passes.includes('correctness d'))
+  })
+
+  it('asks for a new plan when more than a quarter of the files are new', async () => {
+    const second = await planned(
+      [...altered(''), ['d/g.ts', 20], ['e/g.ts', 20]],
+      ['d/g.ts', 'e/g.ts'],
+    )
+    assert.equal(second.passes[0], 'diagnosis')
+  })
+
+  it('asks for a new plan when nothing of the earlier one is left', async () => {
+    const second = await planned([['z/f.ts', 3200, WIDE]], ['a/f.ts', 'b/f.ts', 'c/f.ts', 'z/f.ts'])
+    assert.equal(second.passes[0], 'diagnosis')
+  })
+
+  it('drops a file that left the change and leaves the other parts as they were', async () => {
+    const second = await planned(altered('').slice(1), ['a/f.ts'])
+    assert.ok(!second.passes.includes('diagnosis'))
+    assert.ok(!second.passes.includes('correctness b'))
+  })
+
+  const searching =
+    (search: NonNullable<Answer['searches']>[number]) =>
+    (pass: string, prompt: string): Answer =>
+      label(prompt) === 'correctness a'
+        ? { reads: ['a/f.ts'], searches: [search] }
+        : stopAt(LIMIT)(pass, prompt)
+
+  const afterSearch = async (search: NonNullable<Answer['searches']>[number]) => {
+    await turn(kept, { reply: searching(search) })
+    const second = await turn(kept, { commit: sha(2), changed: ['lib/sub/x.ts'], reply: answers })
+    return second.passes.includes('correctness a')
+  }
+
+  const SEARCHES: [string, NonNullable<Answer['searches']>[number], boolean][] = [
+    ['a Grep of a folder', { name: 'Grep', input: { pattern: 'x', path: 'lib' } }, true],
+    ['a Grep of a file', { name: 'Grep', input: { pattern: 'x', path: 'lib/sub/x.ts' } }, true],
+    ['a Grep elsewhere', { name: 'Grep', input: { pattern: 'x', path: 'b' } }, false],
+    ['a Grep of everything', { name: 'Grep', input: { pattern: 'x' } }, false],
+    [
+      'a Grep of the checkout itself',
+      { name: 'Grep', input: { pattern: 'x', path: '/tmp/prowlet-big' } },
+      false,
+    ],
+    ['a Glob in a folder', { name: 'Glob', input: { pattern: '*.ts', path: 'lib' } }, true],
+    ['a Glob naming a folder', { name: 'Glob', input: { pattern: 'lib/**/*.ts' } }, true],
+    [
+      'a Glob naming a folder under its path',
+      { name: 'Glob', input: { pattern: 'sub/*', path: 'lib' } },
+      true,
+    ],
+    [
+      'a Glob beside the change',
+      { name: 'Glob', input: { pattern: 'other/*', path: 'lib' } },
+      false,
+    ],
+    ['a Glob of everything', { name: 'Glob', input: { pattern: '**/*.ts' } }, false],
+  ]
+  for (const [name, search, again] of SEARCHES) {
+    it(`${again ? 'reads again' : 'takes'} a pass after ${name}`, async () => {
+      assert.equal(await afterSearch(search), again)
+    })
+  }
 
   it('reads a pass again when a file it opened differs, changed by the diff or not', async () => {
     const opens = (pass: string, prompt: string): Answer =>
@@ -138,7 +254,7 @@ describe('a big review stopped part way', () => {
   it('takes nothing that opened a file when git cannot say what changed', async () => {
     await stopped(LIMIT)
     const second = await turn(kept, { commit: sha(2), changed: null, reply: answers })
-    // only the diagnosis, which opens nothing, is taken
+    // only the plan, which opens nothing, is taken
     assert.equal(panelOf(second.result).big?.reused, 1)
   })
 
@@ -258,7 +374,7 @@ describe('what is not kept', () => {
             ...read.value,
             findings: read.value.findings.map((f) => ({ ...f, evidence: over.text ?? null })),
           }
-    keeper.save({ pass: 'trace', prompt: 'p', model: null, effort: 'medium', tools: [] }, content, {
+    keeper.save({ pass: 'trace', same: 'p', model: null, effort: 'medium', tools: [] }, content, {
       toolCalls: (over.reads ?? ['/checkout/a/f.ts']).map((path) => ({
         tool: 'Read',
         path,

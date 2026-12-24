@@ -33,6 +33,8 @@ export type Call = { args: readonly string[]; prompt: string }
 export type Answer = {
   text?: string
   reads?: string[]
+  /** Grep and Glob calls made before the reads, with the input each was given. */
+  searches?: { name: 'Grep' | 'Glob'; input: Record<string, unknown> }[]
   cost?: number
   over?: Partial<Ran>
   subtype?: string
@@ -71,18 +73,18 @@ export const listedFiles = (prompt: string): string[] => {
 }
 
 function stream(
-  answer: Required<Pick<Answer, 'text' | 'reads' | 'cost'>>,
+  answer: Required<Pick<Answer, 'text' | 'reads' | 'searches' | 'cost'>>,
   subtype: string,
 ): string {
   const lines: unknown[] = [{ type: 'system', subtype: 'init' }]
-  answer.reads.forEach((path, i) => {
+  const calls = [
+    ...answer.searches,
+    ...answer.reads.map((path) => ({ name: 'Read', input: { file_path: `${ROOT}/${path}` } })),
+  ]
+  calls.forEach((call, i) => {
     lines.push({
       type: 'assistant',
-      message: {
-        content: [
-          { type: 'tool_use', id: `t${i}`, name: 'Read', input: { file_path: `${ROOT}/${path}` } },
-        ],
-      },
+      message: { content: [{ type: 'tool_use', id: `t${i}`, ...call }] },
     })
     lines.push({
       type: 'user',
@@ -126,6 +128,7 @@ export function bigPanel(
           {
             text: answer.text ?? fallback,
             reads: answer.reads ?? listedFiles(prompt),
+            searches: answer.searches ?? [],
             cost: answer.cost ?? 0.01,
           },
           answer.subtype ?? 'success',

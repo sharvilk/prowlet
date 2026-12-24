@@ -25,7 +25,7 @@
 
 import { bigFacts, isBig } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
-import { parseDiagnosis, planBig } from './bigPlan.js'
+import { keptPlanOf, parseDiagnosis, planBig, planFrom } from './bigPlan.js'
 import type { BigPlan } from './bigPlan.js'
 import {
   acrossPrompt,
@@ -168,6 +168,8 @@ export type BigContext = {
     model?: string | null,
     effort?: Effort,
     noTools?: boolean,
+    /** What tells a finished pass from an earlier review apart (keptPasses.ts); the prompt itself when absent. */
+    again?: { same?: string; usable?: (plan: string) => boolean },
   ): Promise<PassOutcome>
   /** Adds what a failed pass cost and records it. */
   charge(failed: Extract<PassOutcome, { ok: false }>): void
@@ -333,7 +335,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     pass: PassName,
     prompt: string,
     ahead: PassName[],
-    how: { model?: string | null; effort?: Effort; timeoutMs?: number; noTools?: boolean } = {},
+    how: {
+      model?: string | null
+      effort?: Effort
+      timeoutMs?: number
+      noTools?: boolean
+      same?: string
+    } = {},
   ): Promise<boolean | BigStop> {
     const ran = await ctx.run(
       pass,
@@ -343,6 +351,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       how.model === undefined ? ctx.models.lens : how.model,
       how.effort ?? ctx.efforts.lens,
       how.noTools,
+      how.same === undefined ? {} : { same: how.same },
     )
     const lens = lensOf(pass)
     // The pass across and the glance are told apart from a part: each has its own reason.
@@ -481,6 +490,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     ctx.models.lens,
     ctx.efforts.lens,
     true,
+    // on a new commit the kept plan is taken while it still serves the files
+    { same: '', usable: (kept) => planFrom(kept, big.files) !== null },
   )
   if (!asked.ok) {
     if (ctx.hard.has(asked.failure.kind)) {
@@ -489,11 +500,17 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     ctx.charge(asked)
     broke ||= asked.failure.kind === 'budget'
   }
-  const diagnosis = asked.ok ? parseDiagnosis(asked.value.text) : null
-  if (asked.ok && diagnosis !== null && asked.kept?.taken === false) {
-    asked.kept.save({ diagnosis: JSON.stringify(diagnosis) })
-  }
+  const diagnosis = !asked.ok
+    ? null
+    : asked.kept?.taken === true
+      ? planFrom(asked.value.text, big.files)
+      : parseDiagnosis(asked.value.text)
   const plan = planBig(big.files, diagnosis)
+  if (asked.ok && diagnosis !== null && asked.kept?.taken === false) {
+    asked.kept.save({
+      diagnosis: JSON.stringify(keptPlanOf(plan, diagnosis.closer, big.files)),
+    })
+  }
   readOnly(big, new Set(plan.skimmed.map((f) => f.path)))
 
   const parts = partsOf(plan, ctx.trace)
@@ -547,9 +564,9 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         unfinished = true
         break
       }
-      const prompt =
+      const alone =
         pass === 'trace'
-          ? tracePrompt(asks) + map
+          ? tracePrompt(asks)
           : pass === 'correctness'
             ? reviewerPrompt({
                 ...input,
@@ -557,21 +574,24 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
                 reviewMd: ctx.reviewMd,
                 notes: ctx.notes,
                 repoMemory: ctx.memory,
-              }) + map
+              })
             : pass === 'intent'
-              ? intentPrompt(asks) + map
+              ? intentPrompt(asks)
               : pass === 'security'
-                ? securityPrompt({ ...input, paths, notes: ctx.notes }) + map
+                ? securityPrompt({ ...input, paths, notes: ctx.notes })
                 : pass === 'scrutiny'
-                  ? scrutinyPrompt(input, riskFiles(paths), ctx.notes) + map
+                  ? scrutinyPrompt(input, riskFiles(paths), ctx.notes)
                   : pass === 'lighter'
-                    ? lighterPrompt(part.files, author.title, told) + map
+                    ? lighterPrompt(part.files, author.title, told)
                     : skimmedPrompt(part.files, author.title, told)
-      const ran = await finder(
-        pass,
-        prompt,
-        part.passes.slice(at),
-        pass === 'trace'
+      const prompt = pass === 'skimmed' ? alone : alone + map
+      // The map of the other parts changes with any commit, and so do the commit messages, which are context to
+      // the trace; comparing them with the code is the intent pass's job, so a new message runs that one again.
+      const same =
+        pass === 'trace' ? tracePrompt({ ...asks, commitMessages: [], commitsCut: false }) : alone
+      const ran = await finder(pass, prompt, part.passes.slice(at), {
+        same,
+        ...(pass === 'trace'
           ? {
               model: ctx.models.trace,
               effort: ctx.efforts.trace,
@@ -579,8 +599,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
             }
           : pass === 'skimmed'
             ? { noTools: true }
-            : {},
-      )
+            : {}),
+      })
       if (typeof ran === 'object') return ran
       if (ran) read++
       if (ran && pass === main) mainRan = true
