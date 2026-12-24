@@ -23,6 +23,8 @@ afterEach(() => {
 
 /** PRowlet comments, then the owner reviews by hand. */
 async function commentedThenByHand() {
+  // GitHub's clock is the Mac's here; the ask counts only when GitHub says what time it is
+  w.gh.date = () => w.clock.now()
   const first = await boot(w, { reviewer: () => panelReview({ kept: [finding('f1')] }) })
   first.store.pinRepository('acme/api', '5001', T0)
   enqueue(first.store)

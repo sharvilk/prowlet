@@ -3654,10 +3654,23 @@ and the held approval it may leave, and nothing else:
  saveCheck
    a later push                 a new job               none
    a head that comes back       the old row revived     dropped
+ requeueDryReviews              done in a dry run ──► queued        dropped (the dry review answered the ask)
+ requeueBudgetFailures          out of budget ──► queued            kept (the money was raised for that review)
 ```
 
-GitHub gives a review's time in whole seconds, so an ask within the same second does not count. The ask's time is this
-Mac's clock and the review's is GitHub's, as for the claim time.
+**Two clocks.** The ask's time is this Mac's and the review's is GitHub's, and a wrong ask time could let an approval go.
+So `ownReviewStands` reads the reviews through `recordGithubDate` (`githubDate.ts`) and moves the ask by the difference
+between that answer's `date` header and this Mac's clock at that moment:
+
+```text
+ Mac 5 minutes fast:  asked 11:00 (stored 11:05) · owner comments 11:03 · date − Mac = −5 min ─► ask 11:00 ─► stands
+ no date header:      the difference is unknown ─► the ask does not count
+```
+
+A review's time and the `date` header are whole seconds, so only an ask a second or more later counts, and one made within
+a second or two of the review may not. The difference is read when the reviews are, not when the ask was made: a Mac clock
+changed between the two is not noticed. The claim time needs no correction: a fast Mac clock only sends the question on to
+GitHub's requests, and a slow one holds back.
 
 Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. With a request on
 GitHub at 10:30 it may approve. With Review again at 11:30 instead, the review that click starts may approve, and the

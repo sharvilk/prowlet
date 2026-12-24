@@ -1151,6 +1151,7 @@ export async function claimAndReview(
       foldNits: config.publishing.foldNits,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
+      clock,
       dry,
       state: watcherState(store, deps.account),
       publish: resolveRepo(deps.config, target.repo).settings.publish,

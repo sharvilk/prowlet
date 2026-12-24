@@ -36,6 +36,7 @@
 
 import { changedFilesOf } from './changedFiles.js'
 import { stillRequests } from './changeRequest.js'
+import type { Clock } from './ports.js'
 import type { RequestLevels } from './changeRequest.js'
 import {
   findOrphanRequest,
@@ -246,6 +247,8 @@ export type PublishStepInput = {
   state: Pick<WatchState, 'login' | 'teamIds' | 'paused' | 'ownAsks'>
   notified: NotifiedJob
   now: number
+  /** The time as it passes: the owner's own ask is compared with GitHub's clock at the read that needs it. */
+  clock: Clock
   /** Read-only: every read the step makes goes through it. */
   http: GithubHttp
   /** The repository's `publish` setting as of this turn. */
@@ -1300,7 +1303,7 @@ async function ownWords(
     input.job.number,
     { login, teamIds },
     input.job.claimedAt ?? Number.POSITIVE_INFINITY,
-    { at: input.state.ownAsks[input.job.jobId], requestHolds },
+    { at: input.state.ownAsks[input.job.jobId], requestHolds, clock: input.clock },
   )
   if (stands === false) return null
   if (stands === true) return { why: 'own_review' }

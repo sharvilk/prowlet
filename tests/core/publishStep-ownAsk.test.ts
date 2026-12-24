@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 
 import { OWNER, sha } from '../fixtures/github.js'
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
-import { build, blocker, outcomeOf, CLEAR_STATE } from '../publishStepRig.js'
+import { NOW, build, blocker, outcomeOf, CLEAR_STATE } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const at = (time: string): string => `2026-12-01T${time}Z`
@@ -28,17 +28,25 @@ const requesting: Setup = { outcome: outcomeOf({ kept: [blocker()] }), requestCh
 const commented: Setup = { reviews: [byHand('COMMENTED', '10:00:00', 'my own words')] }
 const changes: Setup = { reviews: [byHand('CHANGES_REQUESTED', '10:00:00')] }
 
-/** `asked` is when the owner asked for the review this job runs; null when they did not. */
-function run(over: Setup, asked: number | null = ms('11:00:00')) {
+const MINUTE = 60_000
+
+/**
+ * `asked` is when, on GitHub's clock, the owner asked for the review this job runs; null when they did not. This Mac's
+ * clock runs `macFast` ahead of GitHub's, and GitHub's answers carry no `date` header when that is null.
+ */
+function run(over: Setup, asked: number | null = ms('11:00:00'), macFast: number | null = 0) {
   const t = build({
     publish: 'post',
     pull: { head: sha(0xa1), users: [] },
     timeline: TIMELINE,
     ...over,
   })
-  t.input.job = { ...t.input.job, claimedAt: CLAIMED }
+  // the Mac writes its own times, the claim's included
+  const ahead = macFast ?? 0
+  t.input.job = { ...t.input.job, claimedAt: CLAIMED + ahead }
+  if (macFast !== null) t.gh.date = () => NOW - macFast
   if (asked !== null) {
-    t.input.state = { ...t.input.state, ownAsks: { [t.input.job.jobId]: asked } }
+    t.input.state = { ...t.input.state, ownAsks: { [t.input.job.jobId]: asked + ahead } }
   }
   return t
 }
@@ -99,6 +107,31 @@ describe('the owner asked for the review again themselves', () => {
     followUp.input.state = { ...followUp.input.state, ownAsks: { [earlierJob]: ms('11:00:00') } }
     await followUp.step()
     assert.deepEqual(wrote(followUp), COMMENT_ONLY)
+  })
+
+  it('a Mac clock that runs fast does not put an ask after a later review of theirs', async () => {
+    const reviews = [byHand('COMMENTED', '11:03:00')]
+    const t = run({ ...approving, reviews }, ms('11:00:00'), 5 * MINUTE)
+    await t.step()
+    assert.deepEqual(wrote(t), COMMENT_ONLY)
+  })
+
+  it('a Mac clock that runs slow does not lose an ask made after their review', async () => {
+    const t = run({ ...approving, ...commented }, ms('10:03:00'), -5 * MINUTE)
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 1, step.note)
+  })
+
+  it('no date from GitHub: the ask does not count', async () => {
+    const t = run({ ...approving, ...commented }, ms('11:00:00'), null)
+    await t.step()
+    assert.deepEqual(wrote(t), COMMENT_ONLY)
+  })
+
+  it('the request for changes of PRowlet’s own is not held back by theirs', async () => {
+    const t = run({ ...requesting, ...changes })
+    const step = await t.step()
+    assert.equal(t.w.changed().length, 1, step.note)
   })
 
   it('their own standing request for changes still holds the approval, with no held approval', async () => {

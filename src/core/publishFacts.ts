@@ -11,11 +11,13 @@
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
 import { linkAfter, rateLimitWait } from './github-api.js'
+import { createClockWatch, recordGithubDate } from './githubDate.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
 import { isOwnApprovalBody, isScanHeldBody } from './approvalGates.js'
 import { asciiLower, readMarker, readMarkerFull } from './marker.js'
+import type { Clock } from './ports.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
@@ -582,7 +584,8 @@ export async function requestRemovedByHand(
  * PRowlet's marker (a thread reply counts) that came after `since` (when this review was claimed) or is not older than
  * the newest request for them or a team of theirs. An ask of their own (`ownAsk`, for the job this review runs) made
  * after their newest review counts as such a request, except while `requestHolds` and their standing opinion is a
- * request for changes. The timeline is read only when GitHub's requests have to decide. Null when the reviews or the
+ * request for changes. `ownAsk.at` is on this Mac's clock, `clock`, and is moved to GitHub's by the `date` header of
+ * the reviews read; with no such header the ask does not count. The timeline is read only when GitHub's requests have to decide. Null when the reviews or the
  * timeline could not be read; `cut` or `partial` when the review list was (see `lookAllReviews`).
  */
 export async function ownReviewStands(
@@ -591,9 +594,12 @@ export async function ownReviewStands(
   number: number,
   owner: { login: string; teamIds: readonly number[] | null },
   since: number,
-  ownAsk?: { at: number | undefined; requestHolds: boolean },
+  ownAsk?: { at: number | undefined; requestHolds: boolean; clock: Clock },
 ): Promise<boolean | 'cut' | 'partial' | null> {
-  const list = await readReviewList(http, repo, number)
+  const github = createClockWatch()
+  const reviews =
+    ownAsk === undefined ? http : recordGithubDate(http, { clock: ownAsk.clock, watch: github })
+  const list = await readReviewList(reviews, repo, number)
   if (list === null) return null
   if (!list.complete) return list.atPageCap === true ? 'cut' : 'partial'
   const own = list.entries.filter(
@@ -608,7 +614,8 @@ export async function ownReviewStands(
   const newest = Math.max(...times)
   if (newest > since) return true
   // GitHub gives a review's time in whole seconds: only an ask in a later second is known to be after it
-  if (ownAsk?.at !== undefined && ownAsk.at >= newest + 1000) {
+  const skew = github.latest()?.skewMs
+  if (ownAsk?.at !== undefined && skew !== undefined && ownAsk.at + skew >= newest + 1000) {
     const opinion = own.findLast((e) => OPINION_STATES.has(e.state))
     if (!(ownAsk.requestHolds && opinion?.state === 'CHANGES_REQUESTED')) return false
   }

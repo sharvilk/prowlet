@@ -343,8 +343,9 @@ window's "Files read" list still name the files only it opened, marked "(opened,
 A request for changes that still stands holds an approval whatever the mode. That includes one you wrote by hand on the pull
 request: PRowlet and you are one GitHub account, and PRowlet used to ignore your own request because it could not tell it from
 one of its own. It now keeps a record of the requests for changes it makes and tells yours from its own by that record, so
-yours holds the approval (as another reviewer's does, and `hold_for_others = false` in the repository's entry approves over
-it) and PRowlet never touches it. `prowlet pause` and `prowlet status` list the requests of its own that still stand.
+yours holds the approval, as another reviewer's does, and PRowlet never touches it. `hold_for_others = false` in the
+repository's entry approves over another reviewer's, and over yours once you were asked again on GitHub. `prowlet pause` and
+`prowlet status` list the requests of its own that still stand.
 
 #### Required workflows
 
@@ -631,9 +632,17 @@ newest review, in either of two ways:
   nothing for it.
 
 A review of yours written after you asked, while PRowlet reads, wins again: a Comment. Your own request for changes, while
-it stands, is never approved over because of an ask on this Mac, whatever `hold_for_others` says: dismiss it, approve, or
-ask on GitHub. Every other rule still applies (the safety scan, a review that may only comment, the checks).
-Where your reviews or the pull request's history cannot be read, PRowlet posts the Comment.
+it stands, is never approved over because of an ask on this Mac, whatever `hold_for_others` says: dismiss it or approve.
+Asking again on GitHub does not end a standing request of yours by itself. With `hold_for_others = true` (the default) the
+review is a Comment and the approval is left waiting on your request; with `hold_for_others = false` PRowlet approves over
+it. For example: you request changes at 10:00 and ask for your review again on GitHub at 10:30.
+
+An ask on this Mac is timed by this Mac's clock and your review by GitHub's, so PRowlet moves the ask to GitHub's time by
+the `date` GitHub sends with your reviews. Without that date the ask does not count. A Mac clock that is changed between
+your ask and the review is not noticed.
+
+Every other rule still applies (the safety scan, a review that may only comment, the checks). Where your reviews or the
+pull request's history cannot be read, PRowlet posts the Comment.
 
 **Follow-ups stop when you are taken off.** GitHub takes a team off the requested reviewers as soon as one of its members
 reviews, and records no removal; a removal by hand it does record. When you are no longer listed and a new commit
@@ -1114,8 +1123,9 @@ What a dismissal does, for that pull request only:
   with its own text. So the command shows such findings beside the one you chose ("this also covers F1, which has the
   same title in the same file") and refuses until you confirm with `--include-same-title`; the terminal UI names them
   in its question and the local API takes `includeSameTitle`.
-- It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
-  be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
+- It queues a review of the head PRowlet knows, as Review again does (`prowlet review`), so the pull request can be
+  approved without waiting for a push. Unlike Review again it does not count as your own ask, so it does not lift a
+  review of your own. That review runs under every gate and setting an approval needs; a dismissal
   never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.) A review
   that is already running when you dismiss reads the dismissals when it starts, so it does not use the change; the
   command says so, and you ask again once it has finished.

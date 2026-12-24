@@ -3657,15 +3657,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     requeueDryReviews(now) {
-      return run(
-        `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?,
-           revived_at = ?
-         WHERE state = 'done' AND dry = 1
-           AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
-                     ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)`,
-        now,
-        now,
-      )
+      return transaction(() => {
+        const queued = all(
+          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?,
+             revived_at = ?
+           WHERE state = 'done' AND dry = 1
+             AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
+                       ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)
+           RETURNING id`,
+          now,
+          now,
+        )
+        // an ask answered by the dry run is not an ask for the live review
+        for (const row of queued) noteOwnAsk(row['id'] as number, null)
+        return queued.length
+      })
     },
 
     requeueBudgetFailures(current, now) {

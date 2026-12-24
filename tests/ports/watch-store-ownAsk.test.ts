@@ -14,7 +14,7 @@ let store: WatchStore
 beforeEach(async () => void (store = await openWatchStore(':memory:')))
 afterEach(() => store.close())
 
-const see = (head: string, at = T0): void => {
+const see = (head: string, at = T0, state: 'queued' | 'backlog' = 'queued'): void => {
   const job: NewJob = {
     repo: REPO,
     number: 1,
@@ -24,7 +24,7 @@ const see = (head: string, at = T0): void => {
     title: 'a title',
     author: 'sam',
     via: 'user',
-    state: 'queued',
+    state,
     source: 'notification',
   }
   store.saveCheck(
@@ -46,6 +46,11 @@ const review = (at: number): number => {
   const job = store.claimNext(at)
   assert.ok(job)
   store.finish(job.id, 'done', at + 1, 0)
+  return job.id
+}
+const claim = (): number => {
+  const job = store.claimNext(T0 + 1)
+  assert.ok(job)
   return job.id
 }
 const asks = () => store.getState().ownAsks ?? {}
@@ -98,5 +103,51 @@ describe('the time of the owner’s own ask', () => {
     see(sha(2), T0 + 2)
     see(sha(1), T0 + 3)
     assert.deepEqual(asks(), {})
+  })
+
+  it('is kept for a failed, dropped, backlog or dry job asked for again', () => {
+    // the ask looks at the job touched last, so each round starts later than the one before
+    const states: readonly (readonly [string, (at: number) => void])[] = [
+      ['failed', (at) => void store.finish(claim(), 'failed', at)],
+      ['dropped', (at) => void store.retire(claim(), 'dropped', 'closed', at)],
+      ['dry', (at) => void store.finish(claim(), 'done', at, 0, true)],
+      ['backlog', () => undefined],
+    ]
+    for (const [i, [name, put]] of states.entries()) {
+      const at = T0 + i * 1000
+      see(sha(10 + i), at, name === 'backlog' ? 'backlog' : 'queued')
+      put(at + 1)
+      assert.equal(ask(at + 2), 'queued', name)
+      const job = store.claimNext(at + 3)
+      assert.ok(job, name)
+      assert.equal(asks()[job.id], at + 2, name)
+      store.finish(job.id, 'done', at + 4, 0)
+    }
+  })
+
+  it('a dismissal that queues the job is no ask, and keeps one that waits', () => {
+    see(sha(1), T0, 'backlog')
+    assert.equal(ask(T0 + 1, false), 'queued')
+    assert.deepEqual(asks(), {})
+    assert.equal(ask(T0 + 2), 'moved-up')
+    assert.equal(ask(T0 + 3, false), 'moved-up')
+    assert.deepEqual(Object.values(asks()), [T0 + 2])
+  })
+
+  it('is cleared when a dry run’s review is queued again for a live one', () => {
+    see(sha(1))
+    assert.equal(ask(T0 + 1), 'moved-up')
+    store.finish(claim(), 'done', T0 + 2, 0, true)
+    assert.equal(store.requeueDryReviews(T0 + 3), 1)
+    assert.deepEqual(asks(), {})
+  })
+
+  it('stays when a review that ran out of budget is queued again', () => {
+    see(sha(1))
+    assert.equal(ask(T0 + 1), 'moved-up')
+    const id = claim()
+    store.finish(id, 'failed', T0 + 2, 0, false, undefined, undefined, 'engine:budget')
+    assert.equal(store.requeueBudgetFailures(null, T0 + 3), 1)
+    assert.deepEqual(asks(), { [id]: T0 + 1 })
   })
 })

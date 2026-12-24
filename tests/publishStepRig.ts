@@ -494,6 +494,7 @@ export function build(over: Setup = {}) {
     },
     notified: { jobId: 1, repo: 'acme/api', number: 1, headSha: HEAD, title: 'a title' },
     now: NOW,
+    clock: { now: () => NOW },
     http: gh,
     writer: () => {
       built.writers++

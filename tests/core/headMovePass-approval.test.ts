@@ -1787,6 +1787,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
       [62, T0 - 90_000, 0],
     ] as const) {
       const r = rig()
+      r.gh.date = () => T0
       const id = hold(n)
       store.patchState({ ownAsks: { [id]: askedAt } })
       r.reviews.set(n, words(n, T0 - 80_000))
