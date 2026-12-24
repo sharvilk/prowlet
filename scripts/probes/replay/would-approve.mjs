@@ -12,7 +12,7 @@
 //   draft  / nits                      a PASS with nits only: the approve row is skipped, nits go in a draft
 //   draft  / gate_revise               a REVISE whose only findings above a nit are minors, when the repository's
 //                                      `approval_mode` (the default, balanced, or lenient) lets a review carry them: no
-//                                      major or blocker, no security finding, no intent finding, no question, no dropped
+//                                      major or blocker, no finding of the security or the intent lens, no question, no dropped
 //                                      finding that holds, and for balanced at most 5 minors after folding. The policy
 //                                      itself answers this through `approvesWithMinors`, so the measure repeats none
 //                                      of it; under `strict` a REVISE is never counted

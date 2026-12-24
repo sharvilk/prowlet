@@ -63,6 +63,8 @@ type Rig = {
   lens: string
   /** What the correctness lens answers instead, when the test gives it a finding. */
   correctness?: string
+  /** The same for the security lens. */
+  security?: string
   /** The top-up pass, when it runs. */
   topup?: string
   /** The read pass, when it runs. */
@@ -80,6 +82,7 @@ const READING_MARK = 'Do not review them and do not report findings'
 const TOPUP_MARK = 'Your only job is to open them with the Read tool and report'
 const CROSS_MARK = 'Below are findings reported on one pull request'
 const CORRECTNESS_MARK = 'You are reviewing one pull request for correctness'
+const SECURITY_MARK = 'You are reviewing one pull request for security'
 const VERIFY_MARK = 'You are a skeptical checker'
 
 function rigged(rig: Rig, request: PanelRequest) {
@@ -100,6 +103,7 @@ function rigged(rig: Rig, request: PanelRequest) {
       if (prompt.startsWith(CORRECTNESS_MARK) && rig.correctness !== undefined) {
         return pick(rig.correctness)
       }
+      if (prompt.startsWith(SECURITY_MARK) && rig.security !== undefined) return pick(rig.security)
       return pick(rig.lens)
     },
   }
@@ -728,6 +732,16 @@ describe('the read pass: when it must not run', () => {
       )
       assert.equal(reading().length, 1)
       assert.equal(unread(panelOf(result)), 0)
+    })
+
+    it('does not run for a minor the security lens reported: it holds the approval', async () => {
+      const { reading, result } = await run(
+        { ...rig, correctness: LENS, security: answer(reads('src/a.ts'), minor) },
+        [SRC, DOC],
+      )
+      assert.equal(panelOf(result).blocking[0]?.lens, 'security')
+      assert.equal(reading().length, 0)
+      assert.equal(unread(panelOf(result)), 1)
     })
 
     it('does not run under strict, where it could not approve', async () => {

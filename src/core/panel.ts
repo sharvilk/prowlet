@@ -400,7 +400,8 @@ function topUpTargets(coverage: Coverage): TopUpTarget[] {
 
 /**
  * Whether the findings that stand would still let a review approve, as far as what the read pass could change: under
- * `strict` any finding above a nit holds, otherwise only a major, a blocker, a security finding or an intent finding does.
+ * `strict` any finding above a nit holds, otherwise only a major, a blocker, a finding of
+ * the security lens or an intent finding does.
  * Only a guess to keep the pass from being paid for in vain; the publication policy decides for real.
  */
 function findingsAllowApproval(blocking: readonly PanelFinding[], mode: ApprovalMode): boolean {
