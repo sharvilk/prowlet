@@ -504,7 +504,8 @@ gets posted.
  `prowlet status` meanwhile:  waiting   acme/api#7  waiting for the head to stand still (3 min left)
 ```
 
-What waits and what does not. Only a first review you did not ask for waits. A review you ask for yourself
+What waits and what does not. Only a first review you did not ask for waits, one that had started and was carried to a
+new head included. A review you ask for yourself
 (`prowlet review`, Review now or Review again in the window) starts at once, and a follow-up after a push keeps its own
 `quiet_minutes` (see below). The wait applies only within the first 30 minutes after PRowlet first sees a pull request; after that a new head is
 reviewed at once. The ceiling is a fixed 30 minutes from when PRowlet first saw the pull request, so a
@@ -553,19 +554,21 @@ PRowlet already reviewed (a force-push undone) is not reviewed again, and the wa
 head's own first sight.
 
 **A review that has begun is finished.** Once PRowlet starts a review you were asked for, it posts it, whatever
-happens to the request while it reads: a teammate reviews first, or someone takes your team or you off. Every other gate
+happens to the request while it reads (a teammate reviews first, or someone takes your team or you off), unless PRowlet
+itself was cut off (a crash, or the Mac shutting down) and the request was used up before it ran again. Every other gate
 still applies (pause, `publish`, the skip lists, closed or merged, a moved head, checks, another reviewer's request for
 changes). A review that had started also survives a push: if the head moves while it runs, or it failed or met a usage
-limit and waits to run again, and another person's review has used your request up meanwhile, it is carried to the new
-head as a follow-up. It is not carried once you or your team were taken off by hand, and a review that had not started
-when the request was used up is dropped from the queue.
+limit and waits to run again, and another person's review uses your request up, before or after the push, it is carried to
+the new head. Like a first review, it waits there for the head to stand still. It is not carried once you or your team were
+taken off by hand, and a review that had not started when the request was used up is dropped from the queue.
 
 **PRowlet never goes over your own words.** If you have a review of your own on the pull request (any review you submitted
 that PRowlet did not write, a reply in a thread included) that is newer than the last time you or your team were asked, or
 that you wrote after PRowlet's review started, PRowlet does not approve and does not request changes: it posts the Comment.
-The Comment does not mention it; your notification says why there was no approval. Ask for a review again and PRowlet may
-approve again. The same holds for an approval that waits on checks, and where your reviews or the pull request's history
-cannot be read.
+The Comment does not mention it; your notification says why there was no approval, and no approval is left waiting on the
+checks. Ask for a review again **on GitHub** and PRowlet may approve again; `prowlet review` and the window's Review again
+do not count as asking there, so after a review of your own they give a Comment. The same holds for an approval that
+waits on checks, and where your reviews or the pull request's history cannot be read.
 
 **Follow-ups stop when you are taken off.** GitHub takes a team off the requested reviewers as soon as one of its members
 reviews, and records no removal; a removal by hand it does record. When you are no longer listed and a new commit
@@ -573,8 +576,13 @@ arrives, PRowlet reads the pull request's timeline: if you, or your team, were r
 no follow-up is queued, and one still waiting is dropped. A request used up by a review does not count as a removal, and
 asking you again starts the follow-ups again. When the timeline cannot be read whole (PRowlet reads five pages of 100
 events), a follow-up after a Comment or an approval is queued as before; after a draft or a needs-you without a review of
-yours it waits, and the timeline is tried again after an hour. A follow-up of a request for changes of PRowlet's own is made either way, because only a
-later review can take the request back.
+yours it waits, and the timeline is tried again after an hour. A follow-up of a request for changes of PRowlet's own is
+made either way, because only a later review can take the request back.
+
+**A review that only comments.** Two reviews run although you may have been taken off by hand before they began: the
+follow-up of a request for changes of PRowlet's own, and a review whose pull request's timeline cannot be read whole.
+Neither approves, requests changes or leaves an approval waiting; each can still take PRowlet's own request back. Your
+notification says which of the two it was. A review you asked for yourself is not affected.
 
 A follow-up after a Comment or an approval, while you are off the list, is queued only when the review it follows was
 requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet review`)

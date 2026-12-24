@@ -105,8 +105,8 @@ request, for example an organisation's single sign-on rule; GitHub's own words a
 A re-review job (queued by the head-move pass, below) is checked again at claim by the same gate, but two refusals do not
 apply to it: `not_requested` and `teams_unreadable`, because GitHub removes the owner from the requested reviewers once
 they have reviewed. A first review that had started counts as a re-review here (see "A review that had started" below).
-The exception is a waiting job of either kind whose owner was taken off by hand, which is dropped as `not_requested`
-(see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
+The exception is a waiting job of either kind whose owner was taken off by hand, which is dropped as `not_requested`, or
+for the follow-up of a standing request only comments (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
 own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
 A request to the owner personally is accepted even where `teams = false`; its `via` is `user`, or `both` when a team
@@ -760,7 +760,7 @@ history. A pull request that closes, is merged or leaves the owner's list while 
 same refusal that drops any waiting job (see "A refusal after queueing"); a job whose repository left the allow-list
 does not wait, so the claim drops it at once. A job put back after a failed claim or a usage limit has an old
 `created_at`, so it never waits again. Follow-ups, owner-asked reviews and `first_review_wait_minutes = 0` bypass the wait
-entirely, so those paths are exactly what they were. The wait only delays the claim: what a review reads, decides and
+entirely. A first review that had started is not a follow-up: carried to a new head, it waits. The wait only delays the claim: what a review reads, decides and
 posts is unchanged, and a follow-up keeps `[rereview] quiet_minutes`.
 
 ## The loop behind `prowlet start` (`loop.ts`)
@@ -983,7 +983,12 @@ When a read fails the error is thrown and the job leaves the claim:
 
 A job counts as started (`began`, stored as `jobs.rereview = 2`, set by `markBegan`) once its review ran and the job went
 back to the queue: the run failed, met a usage limit or a throttle, was stopped, or its head moved. A job that never ran,
-and one a crash left `reviewing`, is not marked.
+and one a crash left `reviewing`, is not marked, so a review cut off that way is dropped if its request was used up
+meanwhile.
+
+The mark follows the head: when a pass queues a new head while the request still stands, the new job takes it from the
+pull request's newest earlier job, `queued` or `superseded` (`saveCheck`). A request used up before the new head's review
+runs therefore loses nothing. A started job on a new head waits for the head to stand still like any first review.
 
 ```text
  the review runs ─► teammate reviews (the team's request is used up) ─► author pushes B
@@ -1421,7 +1426,9 @@ A matched commit is never approved and never has changes requested on it. Each p
 A commit is held when either the stored record or GitHub says so. The record survives a deleted draft, a review that
 wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_LINE`, with the head's marker) survives
 `prowlet reset`, which loses the record. Only a commit whose record is gone and whose draft was deleted is read afresh,
-and a review past the 500 that are read is not seen on GitHub. Each place in the posted sentence is PRowlet's own words:
+and a review past the 500 that are read is not seen on GitHub. A record that only says the text was not read whole (a
+`limit` code) is not a match. The owner's notification names the scan also where a matched review stays a private draft
+for another reason. Each place in the posted sentence is PRowlet's own words:
 a plain path in backticks, a commit message by the first 7 characters of its commit.
 
 ### Known limits
@@ -2077,6 +2084,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9d    no hidden character in        hidden_in_code            (same exact sentence: it is about the change)          the change adds invisible characters to code, so PRowlet never approves it (the
         an added line                                                                                                  review says where)
   9e    the scan did not match          scan_signal               (same exact sentence: it is about the pull request)    text in this pull request reads like an order to an AI reviewer or holds hidden characters
+  9f    review may approve              taken_off                 (the Comment says nothing of it)                       you or your team were taken off by hand, or PRowlet could not read whether you were (`ReviewJob.commentOnly`)
   last  no review of the owner's own    own_review                (the Comment says nothing of it)                       you have a review of your own on this pull request that PRowlet will not go over
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
@@ -3413,10 +3421,17 @@ as one of its members reviews, and its timeline records no removal; a removal by
 | --- | --- | --- |
 | a head moved after a Comment or an approval | no follow-up, said once in the history | queued, as before |
 | a head moved after a needs-you or a draft | no re-review, said once | queued only if the owner reviewed it; else counted unread, and the timeline is asked for again after an hour |
-| the claim of a waiting follow-up or started review | dropped, as `not_requested` | it runs |
+| the claim of a waiting follow-up or started review | dropped, as `not_requested`; a follow-up of a standing request runs and only comments | it runs and only comments |
 
 A request for changes of PRowlet's own is followed whatever the timeline says, and a review the owner asked for
-(`asked > 0` or promoted) is never dropped for it. A team whose members are assigned automatically is recorded as removed
+(`asked > 0` or promoted) is never dropped for it.
+
+A review that only comments carries `ReviewJob.commentOnly` (`removed` or `unread`). It is decided at every claim and is
+not stored, since a review is published in the turn that claimed it. `approvalLook` and `requestLook` refuse it
+(`taken_off`), and it leaves no approval hold; taking PRowlet's own request back stays allowed. The posted Comment says
+nothing of it, and the owner's notification says one of:
+`You or your team were taken off the reviewers by hand, so PRowlet only comments until you are asked again.`
+`PRowlet could not read whether you were taken off the reviewers by hand, so it only comments on this commit.` A team whose members are assigned automatically is recorded as removed
 when another member is assigned, and counts as removed here.
 
 Queueing is refused for a hand review (above) and for a removal by hand (the table above).
@@ -3626,7 +3641,8 @@ Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follo
 
 | Road to an approval or a request | What looks | Held |
 | --- | --- | --- |
-| the first post, a follow-up, "Review again" | `approvalLook`, after every gate holds | `own_review` (or `unreadable`): the Comment |
+| the first post, a follow-up, "Review again" | `approvalLook`, after every gate holds or where only a reason that lifts by itself holds | `own_review` (or `unreadable`): the Comment, and no hold |
+| a Comment decided with a reason that lifts by itself | before the post | `own_review` replaces the reason, so no hold is made |
 | a request for changes | `requestLook`, after everything else | `own_review`; a cut list says `reviews_cut` or `reviews_partial` |
 | taking PRowlet's request back, then approving | the take-back runs (it is PRowlet's own request); the approval passes `approvalLook` | the Comment |
 | a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` | the hold ends with a needs-you; cannot say: left for the next pass |
