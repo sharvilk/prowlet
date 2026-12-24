@@ -160,7 +160,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  GitHub ── a review request for you, on a repository you allow
    │
    ▼
- watch pass (about every 5 minutes) ──► queue (state.db on this Mac)
+ watch pass (about every minute) ──► queue (state.db on this Mac)
    │
    ▼
  scheduler: the next job, when your hours, the usage limit and open sessions allow
