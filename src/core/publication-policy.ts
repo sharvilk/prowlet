@@ -486,7 +486,7 @@ type MinorsSettings = Pick<
 >
 
 /** The repository's approval mode: absent is `balanced`, and any value that is not one of the three is `strict`. */
-function approvalModeOf(approval: MinorsSettings | null): ApprovalMode {
+export function approvalModeOf(approval: { approvalMode?: unknown } | null): ApprovalMode {
   const mode: unknown = approval?.approvalMode
   if (mode === undefined) return 'balanced'
   return mode === 'balanced' || mode === 'lenient' ? mode : 'strict'

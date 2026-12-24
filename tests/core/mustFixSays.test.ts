@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { APPROVED_WITH_COMMENTS_HEADLINE } from '../../src/core/approvalGates.js'
-import { holdingFindingsOf } from '../../src/core/findingDismissals.js'
+import { findingsViewOf, holdingFindingsOf } from '../../src/core/findingDismissals.js'
 import type { Finding, MustFix } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { resolvePublishing } from '../../src/core/publishingSettings.js'
@@ -54,7 +54,7 @@ describe('the list at the top of a Comment', () => {
     )
     const { body } = await commentOf(many)
     assert.match(body, /Fix before merging \(23\)/)
-    assert.match(body, /\nand 3 more\n/)
+    assert.match(body, /\n- and 3 more\n/)
     assert.doesNotMatch(body, /Can follow later/)
   })
 
@@ -89,6 +89,96 @@ describe('the list at the top of a Comment', () => {
   })
 })
 
+describe('the list under each mode', () => {
+  const ANSWERED_NO = [
+    of('F4', 'A name that hides', { line: 11, mustFix: NO }),
+    of('F5', 'A comment that lies', { line: 40, mustFix: NO }),
+  ]
+  const strict = { approvalMode: 'strict', approve: true, approvalSwitch: true } as const
+
+  it('names every finding under strict, and says nothing can follow', async () => {
+    const { body, comments } = await commentOf(ANSWERED_NO, strict)
+    assert.match(body, /\*\*Fix before merging \(2\)\*\*/)
+    assert.match(body, /A name that hides\. PRowlet approves nothing above a nit here\./)
+    assert.doesNotMatch(body, /can follow later/i)
+    assert.ok(comments.every((c) => c.body.startsWith('**minor, fix before merging: ')))
+  })
+
+  it('keeps both lists under lenient, where minors never hold', async () => {
+    const { body } = await commentOf(MIXED, {
+      approvalMode: 'lenient',
+      approve: true,
+      approvalSwitch: true,
+    })
+    assert.match(body, /Fix before merging \(3\)/)
+    assert.match(body, /Can follow later \(2\)/)
+  })
+
+  it('marks every standing finding in the views under strict, and says none can follow', () => {
+    const { panel } = outcomeOf({ kept: ANSWERED_NO })
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+    const views = holdingFindingsOf({ ...record, createdAt: 1 }, { approvalMode: 'strict' }, [])
+    assert.deepEqual(
+      views.map((v) => [v.fixFirst, v.canFollow]),
+      [
+        [{ why: '' }, undefined],
+        [{ why: '' }, undefined],
+      ],
+    )
+  })
+
+  it('says which of them hold under each mode', () => {
+    const { panel } = outcomeOf({ kept: MIXED })
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+    const holding = (approvalMode: string): string[] =>
+      holdingFindingsOf({ ...record, createdAt: 1 }, { approvalMode }, [])
+        .filter((v) => v.canFollow !== true)
+        .map((v) => v.title)
+        .sort()
+    assert.equal(holding('strict').length, 5)
+    assert.equal(holding('balanced').length, 3)
+    assert.deepEqual(holding('lenient'), ['Pager drops the last page'])
+  })
+})
+
+describe('a request for changes', () => {
+  it('says what it rests on first, then what else to fix, and names nothing twice', async () => {
+    const t = build({
+      publish: 'post',
+      requestChanges: true,
+      requestRow: null,
+      outcome: outcomeOf({
+        kept: [of('F0', 'Every order is lost', { severity: 'blocker', line: 41 }), ...MIXED],
+      }),
+    })
+    await t.step()
+    const body = t.w.changed()[0]?.body ?? ''
+    const at = (text: string): number => {
+      const found = body.indexOf(text)
+      assert.ok(found >= 0, `${text}\n${body}`)
+      return found
+    }
+    assert.ok(at('**What needs a fix**') < at('**Also fix before merging (3)**'))
+    assert.ok(at('**Also fix before merging (3)**') < at('Can follow later (2'))
+    assert.equal(body.split('Every order is lost').length - 1, 1, body)
+    assert.doesNotMatch(body, /\*\*Fix before merging/)
+  })
+})
+
+describe('why a listed finding is there', () => {
+  it('says when the security check reported a minor, and nothing for a major', async () => {
+    const { body } = await commentOf([
+      MIXED[0] as Finding,
+      {
+        ...of('S1', 'A key that is loose', { line: 12, mustFix: NO }),
+        source: { pass: 'reviewer', lens: 'security' },
+      },
+    ])
+    assert.match(body, /minor: A key that is loose\. From the security check\.\n/)
+    assert.match(body, /major: Pager drops the last page\n/)
+  })
+})
+
 describe('the setting', () => {
   it('is true unless the file says false', () => {
     const problems: string[] = []
@@ -107,6 +197,17 @@ describe('the owner and the findings views', () => {
     assert.match(step.notification?.summary ?? '', /1 minor finding got no answer/)
     const answered = await commentOf([MIXED[0] as Finding, MIXED[1] as Finding])
     assert.doesNotMatch(answered.step.notification?.summary ?? '', /no answer/)
+  })
+
+  it('shows the sentence without its Markdown escapes', () => {
+    const why = 'Every caller of get\\_user() gets a wrong \\`id\\` when &lt;T&gt; is null.'
+    const { panel } = outcomeOf({ kept: [of('F1', 'One', { mustFix: { must: true, why } })] })
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+    const view = findingsViewOf({ ...record, createdAt: 1, headSha: record.headSha }, {}, [])
+    assert.equal(
+      view?.holding[0]?.fixFirst?.why,
+      'Every caller of get_user() gets a wrong `id` when <T> is null.',
+    )
   })
 
   it('marks what to fix before merging, with its sentence', () => {

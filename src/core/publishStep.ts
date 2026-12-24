@@ -85,6 +85,7 @@ import {
   noteAsideHolds,
   scanVerdict,
   approvesWithMinors,
+  approvalModeOf,
 } from './publication-policy.js'
 import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
 import type {
@@ -902,7 +903,10 @@ async function plan(input: DecisionInput): Promise<Plan> {
       settled.notApproved === 'not_reread'
         ? { ...settled, notApproved: 'taken_off' as const }
         : settled,
-    findings: verdict.findings,
+    findings:
+      approvalModeOf(input.approval) === 'strict'
+        ? allToFixFirst(verdict.findings)
+        : verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
     riskKinds: riskFiles(verdict.verdict.riskFiles).map((file) => file.kind),
     notOpened: verdict.notRead,
@@ -949,6 +953,12 @@ function teamSlugOf(
 ): string | null {
   const team = requested.find((t) => mine !== null && mine.includes(t.id))
   return team?.slug ?? null
+}
+
+/** Under a mode that approves nothing above a nit, every standing finding and question is one to fix before merging. */
+function allToFixFirst(findings: PublishFindings): PublishFindings {
+  const fixFirst = [...findings.blocking, ...findings.questions].map((entry) => entry.id)
+  return fixFirst.length === 0 ? findings : { ...findings, fixFirst }
 }
 
 function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {

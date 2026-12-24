@@ -47,7 +47,14 @@ import {
 import type { NotApprovedWhy } from './approvalGates.js'
 import { fingerprintOf } from './earlierFindings.js'
 import type { Finding, Severity } from './findings.js'
-import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
+import {
+  CATEGORIES,
+  SEVERITIES,
+  diagramFits,
+  isAboveNit,
+  isIntentOrClaimFinding,
+  scrubText,
+} from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
@@ -826,38 +833,54 @@ function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
 /** The most lines of the list of what to fix first; the rest are counted. */
 const MAX_FIX_FIRST = 20
 
-/** Why an entry is in the list, when there is more to say than its severity. */
-function whyFirst(finding: CleanedFinding): string {
+/**
+ * Why a listed entry is there: the sentence its answer gave, else what holds it whatever was answered. A major or a
+ * blocker says so by its severity. A minor answered "it can follow" with nothing else to hold it is listed only where
+ * nothing above a nit is approved.
+ */
+function whyFirst(input: ReadInput, finding: CleanedFinding, kind: Kind): string {
   const { mustFix } = finding
   if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
-  if (mustFix === undefined && finding.severity === 'minor') {
-    return 'PRowlet did not settle whether it can follow.'
+  if (finding.severity !== 'minor') return ''
+  const members = [finding, ...(input.findings.folded?.[finding.id] ?? [])]
+  if (members.some((one) => one.source.lens === 'security')) return 'From the security check.'
+  if (
+    kind === 'question' &&
+    members.some((one) => isIntentOrClaimFinding(one.source.lens, one.claim))
+  ) {
+    return 'It is about what the pull request says it does.'
   }
-  return ''
+  if (mustFix === undefined) return 'PRowlet did not settle whether it can follow.'
+  return mustFix.must ? '' : 'PRowlet approves nothing above a nit here.'
 }
 
-/** "Fix before merging (N)": each entry's place, title and sentence, the most severe first. The findings stay where they are. */
-function fixFirstLines(input: ReadInput): string[] {
+/**
+ * "Fix before merging (N)": each entry's place, title and sentence, the most severe first. The findings stay where they
+ * are. A request for changes names what it rests on first, so those are left out of this list and it says "Also".
+ */
+function fixFirstLines(input: ReadInput, requesting: readonly CleanedFinding[]): string[] {
   const ids = fixFirstIds(input)
-  if (ids.size === 0) return []
+  const named = new Set(requesting.map((finding) => finding.id))
   const marked = [
     ...input.findings.blocking.map((finding) => ({ finding, kind: 'finding' as const })),
     ...input.findings.questions.map((finding) => ({ finding, kind: 'question' as const })),
   ]
-    .filter(({ finding }) => ids.has(finding.id))
+    .filter(({ finding }) => ids.has(finding.id) && !named.has(finding.id))
     .sort((a, b) => SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity))
+  if (marked.length === 0) return []
   const items = marked.slice(0, MAX_FIX_FIRST).map(({ finding, kind }) => {
     const title = finding.title.replace(/\s+/g, ' ').trim()
-    const why = whyFirst(finding)
+    const why = whyFirst(input, finding, kind)
     const said = why === '' ? '' : `${ENDS_SENTENCE.test(title) ? '' : '.'} ${why}`
     const line = `${LABELS[kind](finding.severity)}: ${title}${said}`
     return `- ${place(finding, reviewedOf(input))} ${inert(line)}`
   })
   const more = marked.length - items.length
+  const heading = named.size === 0 ? 'Fix before merging' : 'Also fix before merging'
   return [
-    `**Fix before merging (${marked.length})**`,
+    `**${heading} (${marked.length})**`,
     ...items,
-    ...(more === 0 ? [] : [`and ${more} more`]),
+    ...(more === 0 ? [] : [`- and ${more} more`]),
   ]
 }
 
@@ -1346,12 +1369,16 @@ function render(
   nitLimit: number = Infinity,
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
-  const first = fixFirstLines(input)
-  if (first.length > 0) lines.push('', ...first)
+  const first = fixFirstLines(input, sections.requesting)
   // With nothing of the later ones listed below, one line says where they are.
-  if (first.length > 0 && sections.laterCount > 0 && sections.later.length === 0) {
-    lines.push('', `${laterTitle(sections)}: in the comments on the changed lines.`)
-  }
+  const whereLater =
+    fixFirstIds(input).size > 0 && sections.laterCount > 0 && sections.later.length === 0
+      ? ['', `${laterTitle(sections)}: in the comments on the changed lines.`]
+      : []
+  const fixNow = [...(first.length === 0 ? [] : ['', ...first]), ...whereLater]
+  // Under a request for changes, what it rests on comes before the rest of what to fix.
+  const underRequest = sections.requesting.length > 0
+  if (!underRequest) lines.push(...fixNow)
   // The closed nits section, last before the footer and the marker.
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
@@ -1387,7 +1414,9 @@ function render(
     if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
     lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
-    if (title === REQUEST_GROUP) lines.push('', requestGoesAwayLine(input.ownerLogin))
+    if (title === REQUEST_GROUP) {
+      lines.push('', requestGoesAwayLine(input.ownerLogin), ...fixNow)
+    }
   }
   const footer = footerLines(input, posted, fit)
   // The closing line explains a marker the reader can see; text that was replaced only in a place that is

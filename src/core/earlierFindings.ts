@@ -202,6 +202,7 @@ function joinedAnswer(a: MustFix | undefined, b: MustFix | undefined): MustFix |
 export type HoldSettings = {
   refutedHoldsApproval?: unknown
   loweredHoldsApproval?: unknown
+  approvalMode?: unknown
 }
 
 /** The fingerprint a stored finding has among the findings that hold an approval (the same one `earlierFindingsOf` gives it). */

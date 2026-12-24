@@ -108,6 +108,10 @@ const PANEL_ONLY = [
 function plain(finding: PanelFinding): Finding {
   const copy: Record<string, unknown> = { ...finding }
   for (const key of PANEL_ONLY) delete copy[key]
+  // A finding that took an earlier one in weighs by that one's lens, so what says why it holds names that lens too.
+  if (finding.lens === 'security' || finding.lens === 'intent') {
+    copy.source = { ...finding.source, lens: finding.lens }
+  }
   return withoutNote(copy as unknown as Finding) as Finding
 }
 

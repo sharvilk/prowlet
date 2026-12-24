@@ -19,6 +19,10 @@ import type { ProwletConfig } from './config.js'
 import type { EarlierFinding, EarlierKind, HoldSettings } from './earlierFindings.js'
 import { isIntentOrClaimFinding, isSecurityFinding, weighsAsSecurity } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
+import { MUST_FIX_LIMIT } from './prompts.js'
+import { approvalModeOf } from './publication-policy.js'
+import type { ApprovalMode } from './watch-scope.js'
+import { unescapeMarkdown } from './views.js'
 import { postedViewOfRecord } from './postedFindings.js'
 import type { Category, Severity } from './findings.js'
 import type { DismissedFinding } from './panelResult.js'
@@ -74,6 +78,8 @@ export type HoldingFinding = {
   countsAsMinor: boolean
   /** Set when it is to fix before merging, with the one sentence why (empty when there is none); null when it can follow, or the review did not say. */
   fixFirst: { why: string } | null
+  /** Set when it holds nothing under the repository's approval mode: a plain minor that can follow the merge. */
+  canFollow?: true
   /** `refOf` its fingerprint, severity and security flag. */
   ref: string
   /** The live dismissal that reaches this finding, or null. */
@@ -107,25 +113,44 @@ export function liveDismissals(all: readonly StoredDismissal[]): Map<string, Sto
 }
 
 /**
- * Whether a holding finding is one to fix before merging. One the verifier refuted or lowered is not. A major, a
- * blocker, a finding of the security lens and a question about what the pull request says always are; any other minor
- * is on a "yes", or when the review that kept it recorded that nobody answered. A minor of a record made before the
- * question was asked says nothing.
+ * Whether an entry holds whatever "must it be fixed before merging?" was answered: a major, a blocker, a finding of the
+ * security lens, a question about what the pull request says.
  */
-function fixFirstOf(record: ViewedRecord, finding: EarlierFinding): { why: string } | null {
-  if (finding.kind !== 'blocking' && finding.kind !== 'question') return null
+const alwaysHolds = (finding: EarlierFinding): boolean =>
+  finding.severity !== 'minor' ||
+  weighsAsSecurity(finding.category, finding.lens, finding.severity) ||
+  (finding.kind === 'question' && isIntentOrClaimFinding(finding.lens, finding.claim))
+
+/** A standing finding or a question; a refuted or lowered one that holds is neither. */
+const isStanding = (finding: EarlierFinding): boolean =>
+  finding.kind === 'blocking' || finding.kind === 'question'
+
+/**
+ * Whether a holding finding is one to fix before merging. One the verifier refuted or lowered is not. Under `strict`
+ * every standing finding is, as is one that always holds; any other minor is on a "yes", or when the review that kept it
+ * recorded that nobody answered. A minor of a record made before the question was asked says nothing.
+ */
+function fixFirstOf(
+  record: ViewedRecord,
+  finding: EarlierFinding,
+  mode: ApprovalMode,
+): { why: string } | null {
+  if (!isStanding(finding)) return null
   const answer = finding.mustFix
   if (answer?.must === true) return { why: answer.why }
-  const always =
-    finding.severity !== 'minor' ||
-    weighsAsSecurity(finding.category, finding.lens, finding.severity) ||
-    (finding.kind === 'question' && isIntentOrClaimFinding(finding.lens, finding.claim))
-  if (always) return { why: '' }
+  if (mode === 'strict' || alwaysHolds(finding)) return { why: '' }
   const ids = new Set(finding.storedIds ?? [])
   return record.findings.some((kept) => ids.has(kept.id) && kept.mustFix === null)
     ? { why: '' }
     : null
 }
+
+/** Whether a holding finding holds nothing under the mode: `lenient` carries any plain minor, `balanced` one answered "no". */
+const followsUnder = (finding: EarlierFinding, mode: ApprovalMode): boolean =>
+  mode !== 'strict' &&
+  isStanding(finding) &&
+  !alwaysHolds(finding) &&
+  (mode === 'lenient' || finding.mustFix?.must === false)
 
 /**
  * The findings that hold the approval in a pull request's newest review record, with their ids, most severe first.
@@ -138,6 +163,7 @@ export function holdingFindingsOf(
   foldDuplicates?: boolean,
 ): HoldingFinding[] {
   const live = liveDismissals(dismissals)
+  const mode = approvalModeOf(settings)
   const earlier = earlierFindingsOf(record, settings)
   const groups = problemGroupsOf(record, earlier, dismissals, foldDuplicates)
   return earlier.map((finding, index) => {
@@ -169,7 +195,8 @@ export function holdingFindingsOf(
       fixFirst:
         (dismissal !== undefined && reach === 'covers') || finding.asideNote !== undefined
           ? null
-          : fixFirstOf(record, finding),
+          : fixFirstOf(record, finding, mode),
+      ...(followsUnder(finding, mode) ? { canFollow: true as const } : {}),
       ref: refOf(finding.key, finding.severity, security),
       dismissed:
         dismissal === undefined || reach !== 'covers'
@@ -371,6 +398,10 @@ export function findingsViewOf(
       restsRequest: requestKeys.includes(finding.key),
       path: cleanLine(finding.path, SHOWN_MAX),
       title: cleanLine(finding.title, SHOWN_MAX),
+      fixFirst:
+        finding.fixFirst === null
+          ? null
+          : { why: cleanLine(unescapeMarkdown(finding.fixFirst.why), MUST_FIX_LIMIT) },
       dismissed:
         finding.dismissed === null
           ? null
@@ -482,5 +513,6 @@ export function holdSettingsOf(config: ProwletConfig, repo: string): HoldSetting
   return {
     refutedHoldsApproval: settings.refutedHoldsApproval,
     loweredHoldsApproval: settings.loweredHoldsApproval,
+    approvalMode: settings.approvalMode,
   }
 }

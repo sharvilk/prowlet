@@ -1130,3 +1130,23 @@ describe('a standing request for changes', () => {
     assert.equal(FINDING_DISMISSED_LOG('F2').includes('requests changes'), false)
   })
 })
+
+describe('prowlet findings, over minors that hold nothing', () => {
+  const minor = (id: string, must: boolean): KeptFinding =>
+    kept({
+      id,
+      severity: 'minor',
+      file: `src/${id}.ts`,
+      text: `Thing ${id}\nIt goes wrong.`,
+      mustFix: { must, why: must ? 'Every caller of get\\_user() fails.' : '' },
+    })
+
+  it('counts what really holds, and says how many can follow', async () => {
+    store.saveReviewRecord(
+      record({ findings: [minor('a', true), minor('b', false), minor('c', false)] }),
+    )
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(out, /: 1 of 3 findings hold the approval [^\n]*\), 2 can follow\n/)
+    assert.match(out, /fix before merging: Every caller of get_user\(\) fails\./)
+  })
+})
