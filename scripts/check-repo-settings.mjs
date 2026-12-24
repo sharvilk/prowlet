@@ -31,13 +31,10 @@ import { realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { checkReleaseGate } from './check-release-gate.mjs'
+import { REQUIRED_CHECKS } from './push-lib.mjs'
 import { loadIdentity } from './release-identity.mjs'
 
-export const REQUIRED_CHECKS = [
-  'build & test (node 22)',
-  'build & test (node 24)',
-  'leak scan (tracked files)',
-]
+export { REQUIRED_CHECKS }
 export const ADMIN_ROLE_ID = 5
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)

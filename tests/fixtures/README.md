@@ -109,3 +109,12 @@ policies. They hold no secret (the repository response's `temp_clone_token` is e
 URL are public. `vulnerability-alerts` answers 204 with no body, so it has no file. Re-record them with the `gh api`
 calls named in `scripts/check-repo-settings.mjs` when GitHub changes a response shape, and keep the tests' expected
 values equal to the settings the release process needs, not to whatever was recorded.
+
+## try-first/: real answers of GitHub about CI
+
+Read from the public repository with `gh` (read only) on 2026-12-24, for `pnpm push` and the pre-push hook:
+`run-list.json` (`gh run list`), `run-green.json` and `run-red.json` (`gh run view --json ... jobs`),
+`check-runs-green.json`, `check-runs-red.json` and `check-runs-unknown.json` with its `.stderr` (`gh api` of a commit's
+check runs, the last for a commit GitHub does not have), all reformatted by prettier. `job-node22.log` and
+`job-node24.log` are cut from `gh run view --job <id> --log` of the red run's two jobs: the failing tests in Node 22's
+TAP and Node 24's own report, one todo test among them.
