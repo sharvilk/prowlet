@@ -7,17 +7,21 @@
 //
 //   config.toml ─► repositories with approve = true ─► default branch ─► rules + classic protection
 //                                                    └─► on | off | unreadable ─► one result each
+//
+// Where the rules require workflows, one more result says what an approval needs there.
 
 import { resolveConfigFile } from './doctor-config.js'
 import { getDefaultBranch, softRead } from './github-api.js'
 import { repoKey } from './github-parse.js'
 import { loweredNitsHold, noteAsideHolds } from './publication-policy.js'
-import { readStaleApprovalRule } from './prStateReader.js'
+import { readBranchApprovalRules } from './prStateReader.js'
 import type { StaleApprovalRule } from './prState.js'
 import { result } from './doctor-types.js'
 import type { CheckResult } from './doctor-types.js'
 import type { DoctorPorts } from './doctor-checks.js'
 import type { ConfigFile } from './ports.js'
+
+type BranchRules = Awaited<ReturnType<typeof readBranchApprovalRules>>
 
 const ACKNOWLEDGE = 'approval will need your acknowledgement for this repository'
 
@@ -56,6 +60,28 @@ function staleApprovalResult(
     acknowledged
       ? null
       : `Classic branch protection needs admin access to read; rulesets do not. ${howToAcknowledge(repo)}`,
+  )
+}
+
+/** What PRowlet does in a repository whose rules require workflows. */
+function workflowsResult(
+  repo: string,
+  names: readonly (string | null)[],
+  cannotJudge: boolean,
+): CheckResult {
+  const id = `approval.workflows.${repo}`
+  if (cannotJudge) {
+    return result(
+      id,
+      'warn',
+      `${repo}: its default branch has merge rules PRowlet cannot check, so it does not approve there.`,
+    )
+  }
+  const listed = names.map((name) => name ?? 'a file with an unusual name').join(', ')
+  return result(
+    id,
+    'ok',
+    `${repo}: its default branch requires workflows to pass (${listed}); PRowlet approves only when the newest run GitHub started for each on the head succeeded. A skipped or neutral run does not count.`,
   )
 }
 
@@ -152,13 +178,16 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
     const acknowledged = settings.acceptStaleApproval === true
     const [owner, name] = pattern.split('/')
     const repo = repoKey(owner ?? '', name ?? '')
-    const rule =
+    const rules =
       repo === null
-        ? 'unreadable'
-        : await softRead<StaleApprovalRule>('unreadable', async () =>
-            readStaleApprovalRule(http, repo, await getDefaultBranch(http, repo)),
+        ? null
+        : await softRead<BranchRules | null>(null, async () =>
+            readBranchApprovalRules(http, repo, await getDefaultBranch(http, repo)),
           )
-    out.push(staleApprovalResult(pattern, rule, acknowledged))
+    out.push(staleApprovalResult(pattern, rules?.stale ?? 'unreadable', acknowledged))
+    if (rules?.requiresWorkflows === true) {
+      out.push(workflowsResult(pattern, rules.workflows, rules.mergeGates))
+    }
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
     if (!loweredNitsHold(settings.loweredHoldsApproval)) out.push(loweredHoldsResult(pattern))
     if (!noteAsideHolds(settings.noteAsideHoldsApproval)) out.push(noteAsideResult(pattern))

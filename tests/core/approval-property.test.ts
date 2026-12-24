@@ -52,6 +52,7 @@ const LIMIT_CLAUSES = [
   'the checks could not be read',
   'a check result was not one PRowlet recognises',
   'the base branch has merge rules PRowlet cannot check',
+  'whether the required workflow guard.yml passed could not be read',
   'whether the branch is behind its base could not be read',
   'whether the base requires an up-to-date branch could not be read',
 ]
@@ -76,6 +77,7 @@ const LIMIT_TEXTS = [
   'Not approvable: the checks could not be read.',
   'Not approvable: a check result was not one PRowlet recognises.',
   'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.',
+  'Not approvable: whether the required workflow guard.yml passed could not be read.',
   'Whether the branch is behind its base could not be read.',
   'Whether the base requires an up-to-date branch could not be read.',
 ]
@@ -88,6 +90,7 @@ function stateAllows(state: PrState | 'throws' | undefined, accepted: boolean): 
   const s = state ?? clearState(HEAD)
   if (s.headSha !== HEAD || s.baseRef !== 'main' || s.state !== 'open' || s.draft) return false
   if (s.mergeGates) return false
+  if (s.requiredWorkflow !== null) return false
   if (s.conflicts !== 'clean') return false
   if (s.checks !== 'passing' && s.checks !== 'none_required') return false
   if (s.behind !== false && s.requiresUpToDate !== 'no') return false
@@ -113,6 +116,8 @@ const STATES: (PrState | 'throws' | undefined)[] = [
   clearState(HEAD, { staleApprovalRule: 'unreadable' }),
   clearState(HEAD, { mergeGates: true, checks: 'unknown' }),
   clearState(HEAD, { mergeGates: true, checks: 'passing' }),
+  clearState(HEAD, { requiredWorkflow: { why: 'not_passed', name: 'guard.yml' } }),
+  clearState(HEAD, { requiredWorkflow: { why: 'unreadable', name: 'guard.yml' } }),
   clearState(HEAD, { baseRef: 'release' }),
   clearState(HEAD, { draft: true }),
   clearState(OTHER_HEAD),

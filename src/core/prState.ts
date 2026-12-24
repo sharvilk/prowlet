@@ -3,12 +3,13 @@
 // `renderPrStateLines` writes them as fixed sentences for a review's summary. Anything outside a set
 // becomes `unknown` (or `unreadable` when a read failed), which a caller must treat as "not
 // approvable". Nothing here reads or sends anything, and no text from GitHub (a check name, a branch
-// name) reaches a sentence.
+// name) reaches a sentence, but for a required workflow's file name made of plain characters.
 //
 //   pull ─────────────► conflicts, behind, draft
 //   check runs ───┐
 //   commit status ┴───► checks   (against the required contexts of the rules and of classic protection)
 //   rules, classic ───► requires_up_to_date, stale-approval rule
+//   rules, workflow runs ► required workflow (prStateWorkflows.ts)
 
 import { latestByName } from './prStateChecks.js'
 import type { CheckEntry, Listing, Outcome } from './prStateChecks.js'
@@ -16,6 +17,8 @@ import type { ApprovalFlags, ClassicFacts, RequiredCheck, RulesFacts } from './p
 import type { PullHead, PullMergeFacts } from './prStatePull.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import type { ReviewOpinion, StandingRequest } from './prStateReviews.js'
+import { evaluateWorkflows } from './prStateWorkflows.js'
+import type { WorkflowHold, WorkflowRun, WorkflowsState } from './prStateWorkflows.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
@@ -33,8 +36,13 @@ export type PrState = PullHead & {
   requiresUpToDate: RequiresUpToDate
   checks: ChecksState
   /**
-   * The base branch has rules that gate a merge without naming a check (workflows, code scanning,
-   * deployments). False when the rules could not be read: then they are not known, and `checks`
+   * A workflow the base branch's rules require has not passed on the head; null when all have, or none
+   * is required. One still running is `pending` in `checks`, not here.
+   */
+  requiredWorkflow: WorkflowHold | null
+  /**
+   * The base branch has rules that gate a merge in a way PRowlet cannot judge (code scanning,
+   * deployments, a workflows rule it cannot read). False when the rules could not be read: then they are not known, and `checks`
    * says so (`unreadable`) unless a result already failed or was not recognised.
    */
   mergeGates: boolean
@@ -63,6 +71,10 @@ export type PrStateInputs = {
   /** The check runs and statuses on the head; `complete` is false when a read failed or was cut short. */
   checkRuns: Listing
   statuses: Listing
+  /** The `owner/name` the runs' addresses are matched against. */
+  repo: string
+  /** The workflow runs on the head, read only where a rule requires a workflow; null when not the whole list. */
+  workflowRuns: readonly WorkflowRun[] | null
   /** The pull request's reviews; null when they could not be read. */
   reviews: readonly ReviewOpinion[] | null
 }
@@ -110,7 +122,10 @@ function standing(
 }
 
 /** The `checks` set, and whether any result could not be classified (the cause of an `unknown`). */
-function evaluateChecks(inputs: PrStateInputs): {
+function evaluateChecks(
+  inputs: PrStateInputs,
+  workflows: WorkflowsState,
+): {
   state: ChecksState
   unclassified: boolean
 } {
@@ -140,7 +155,11 @@ function evaluateChecks(inputs: PrStateInputs): {
   if (rules.mergeGates) return done('unknown')
   if (stands.includes('unknown')) return done('unknown')
   // an optional check still running could fail after an approval; a deployment waiting for a person is left out
-  if (stands.includes('running') || seen.some((e) => e.outcome === 'running' && !e.waiting))
+  if (
+    workflows.running ||
+    stands.includes('running') ||
+    seen.some((e) => e.outcome === 'running' && !e.waiting)
+  )
     return done('pending')
   // a required check with no run and no status at all: nothing was read as running, so it is not called running
   if (stands.includes('missing')) return done('not_reported')
@@ -204,7 +223,13 @@ function classifyBehind(pull: PullMergeFacts, behindBy: number | null): boolean 
 
 export function classifyPrState(inputs: PrStateInputs): PrState {
   const { pull, rules, classic } = inputs
-  const checks = evaluateChecks(inputs)
+  const workflows = evaluateWorkflows(
+    rules?.requiredWorkflows ?? [],
+    inputs.workflowRuns,
+    inputs.repo,
+    pull.headSha,
+  )
+  const checks = evaluateChecks(inputs, workflows)
   const { headSha, baseRef, state, draft } = pull
   return {
     headSha,
@@ -215,6 +240,7 @@ export function classifyPrState(inputs: PrStateInputs): PrState {
     behind: classifyBehind(pull, inputs.behindBy),
     requiresUpToDate: classifyRequiresUpToDate(rules, classic),
     checks: checks.state,
+    requiredWorkflow: workflows.hold,
     // the rules' merge-gate types are not known when the rules could not be read
     mergeGates: rules?.mergeGates ?? false,
     checkUnclassified: checks.unclassified,
@@ -305,6 +331,20 @@ const MERGE_GATE_NOTE = limitNote(
   'the base branch has merge rules PRowlet cannot check',
 )
 
+function workflowNote({ why, name }: WorkflowHold): StateNote {
+  const which = name === null ? 'a required workflow' : `the required workflow ${name}`
+  if (why === 'not_passed') {
+    return note(`Not approvable until ${which} passes.`, `${which} has not passed`)
+  }
+  if (why === 'not_reported') {
+    return note(`Not approvable: ${which} has not reported.`, `${which} has not reported`)
+  }
+  return limitNote(
+    `Not approvable: whether ${which} passed could not be read.`,
+    `whether ${which} passed could not be read`,
+  )
+}
+
 /** The notes about a pull request's state, in the order a review lists them. */
 export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNote[] {
   const notes: StateNote[] = []
@@ -326,6 +366,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
   } else if (state.checks !== 'passing' && state.checks !== 'none_required') {
     notes.push(CHECK_NOTES[state.checks])
   }
+  if (state.requiredWorkflow !== null) notes.push(workflowNote(state.requiredWorkflow))
   if (state.behind === true) {
     // behind a base that does not require an up-to-date branch is only a note; the clause says only
     // that the branch is behind, because the requirement has its own note (stated, or unread)

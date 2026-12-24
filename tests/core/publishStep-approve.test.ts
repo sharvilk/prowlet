@@ -632,6 +632,14 @@ describe('between the decision and the write, every gate is read again', () => {
     ['a conflict appears', { prStateLater: clearState(HEAD, { conflicts: 'conflicting' }) }],
     ['the checks start failing', { prStateLater: clearState(HEAD, { checks: 'failing' }) }],
     ['the checks start running again', { prStateLater: clearState(HEAD, { checks: 'pending' }) }],
+    [
+      'a required workflow has failed',
+      {
+        prStateLater: clearState(HEAD, {
+          requiredWorkflow: { why: 'not_passed', name: 'guard.yml' },
+        }),
+      },
+    ],
     ['the state cannot be read', { prStateLater: 'throws' }],
     [
       'the base branch stops dismissing stale approvals',
