@@ -62,8 +62,10 @@ Comment review. A report is in scope when it concerns:
 - **The lookup tools** (`[review] lookups`, off unless set): a way to make one read anything but the history of a file
   of the commit under review and what PRowlet read for that review, run a program or reach the network (also through the
   repository's or the clone's configuration, attributes or hooks), see the GitHub token, write anywhere, or get a
-  comment or a log to the refuter. A comment, log or commit message that steers a review and gets past the scan is in
-  scope too. The tools are served by a process `claude` starts for one pass, which speaks only on its pipes.
+  comment, a log, or the author, date or message of one of the pull request's own commits to the refuter, or show one of
+  those commits to another pass unmarked. A comment, review, log or commit message that steers a review and gets past the
+  scan, or a secret shown in part or whole, is in scope too. Names, dates and messages of commits already on the base are
+  shown to every pass with tools, the refuter included. The tools are served by a process `claude` starts for one pass, which speaks only on its pipes.
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),
   approve one it should not (a request that came through a team may be approved: that is intended), request changes where it should not (no opt-in, a finding that is not confirmed or below the configured level, a second request on one pull request, while a gate does not hold), post a

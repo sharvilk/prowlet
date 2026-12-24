@@ -235,8 +235,9 @@ or you turn lookups on.
 
 **Lookups** (`[review] lookups = true`, off unless set). The passes that look for problems can ask four read-only tools
 of PRowlet's own: the commits that changed a file, who last changed each line, the checks on the commit (with the end of
-a failed GitHub Actions job's log), and the comments already on the pull request. The refuter gets the two about history
-only; every other pass gets none. With them on, the history, the comments, the check results and the end of failed logs
+a failed GitHub Actions job's log), and the comments and reviews already on the pull request. The refuter gets the two about history
+only, with the pull request's own commits shown as no more than "a commit of this pull request"; the other passes see
+those commits in full, each marked as the author's claim; every other pass gets none. With them on, the history, the comments, the check results and the end of failed logs
 that a pass asks for go to Claude too. PRowlet reads GitHub itself before the first pass, so the tools hold no token and
 open no connection. Text that reads like an order to an AI reviewer is left out, and secrets are replaced, before a pass
 sees it. A problem a teammate already raised is still reported.
@@ -419,7 +420,7 @@ the review was not allowed; a commit list that could not be read in full; and te
 more matches than it keeps, or an error).
 
 What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`. With
-`[review] lookups = true` it also sends what a pass looks up: commit messages and authors of a file, comments on the
+`[review] lookups = true` it also sends what a pass looks up: commit messages and authors of a file, comments and reviews on the
 pull request, check results and the end of failed logs.
 Titles and summaries go to a webhook only if you set one.
 `claude` keeps each review's transcript under `~/.claude/projects/` for its `cleanupPeriodDays` setting (30 days by

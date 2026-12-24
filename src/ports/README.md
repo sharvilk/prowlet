@@ -1705,9 +1705,10 @@ not treated as PRowlet's own.
 `[review] lookups` is on. It opens neither PRowlet's state nor GitHub. It reads `facts.json` in the folder
 (`WorkspacePort.shareWithLookups` writes it, mode 0600, with where the clone's objects are; it is removed with the run
 folder), answers line-delimited JSON-RPC on standard input and output one request at a time, and writes nothing else to
-standard output. A line over 256 KiB is dropped. It ends when its input closes or the process that started it is gone.
-git is not started in a group of its own, so it ends with the pass. `PROWLET_LOOKUP_TOOLS` names the pass's tools; it
-lists and answers no others. `lookupProgram.ts` says how it is started: the running Node on `bin/prowlet.mjs`. What the
+standard output. A line over 256 KiB is dropped. It ends when its input closes, on SIGINT or SIGTERM, or when the
+process that started it is gone: the running git is ended and the tool calls still waiting are dropped. git is not started in a group of its own, so it ends with the pass. `PROWLET_LOOKUP_TOOLS` names the pass's tools; it
+lists and answers no others. `PROWLET_LOOKUP_HISTORY` is `marked` or, for anything else, bare: how the history tools
+show the pull request's own commits (see `core/README.md`, "Lookups"). `lookupProgram.ts` says how it is started: the running Node on `bin/prowlet.mjs`. What the
 tools answer is in `core/lookupServer.ts`.
 
 ```text

@@ -14,8 +14,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - `[review] lookups = true` (off unless set) lets the passes that look for problems look things up with four read-only
   tools of PRowlet's own: the commits that changed a file, who last changed each line, the checks on the commit with the
-  end of a failed GitHub Actions log, and the comments on the pull request. What they look up goes to Claude. The refuter
-  gets the two about history only. `prowlet log` counts the lookups, and `prowlet doctor` says when the tools cannot
+  end of a failed GitHub Actions log, and the comments and reviews on the pull request. What they look up goes to
+  Claude. The refuter gets the two about history only, with the pull request's own commits shown without their author,
+  date or message; the other passes see those commits marked as the author's claim. `prowlet log` counts the lookups, and `prowlet doctor` says when the tools cannot
   start.
 
 ## [0.1.0-beta.19] - 2026-12-23
