@@ -6,7 +6,10 @@ import { describe, it } from 'node:test'
 
 import { OWNER, TEAM_CORE, sha } from '../fixtures/github.js'
 import { json } from '../fake-github.js'
-import { build, blocker, outcomeOf } from '../publishStepRig.js'
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
+import { COMMENT_ONLY_NOTICES } from '../../src/core/publishStep.js'
+import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
+import { build, blocker, outcomeOf, CLEAR_STATE } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const CLAIMED = Date.parse('2026-12-01T12:00:00Z')
@@ -120,5 +123,89 @@ describe('the owner’s own review stands', () => {
     await t.step()
     assert.equal(t.w.approved().length, 1)
     assert.equal(t.gh.paths('/repos/acme/api/issues/').length, 0)
+  })
+})
+
+describe('a review that may only comment', () => {
+  const marked = (over: Setup, why: 'removed' | 'unread' = 'removed') => {
+    const t = run(over, [asked('09:00')])
+    t.input.job = { ...t.input.job, commentOnly: why }
+    return t
+  }
+
+  it('never approves and never requests changes, and the owner is told why', async () => {
+    for (const over of [approving, requesting]) {
+      for (const why of ['removed', 'unread'] as const) {
+        const t = marked(over, why)
+        const step = await t.step()
+        assert.deepEqual(wrote(t), COMMENT_ONLY)
+        const summary = step.notification?.summary ?? ''
+        assert.ok(summary.includes(COMMENT_ONLY_NOTICES[why]), summary)
+      }
+    }
+  })
+
+  it('leaves no held approval behind, even where the checks alone hold the approval', async () => {
+    const t = marked({ ...approving, prState: { ...CLEAR_STATE, checks: 'pending' } })
+    const step = await t.step()
+    assert.equal(step.outcome?.holdsApproval, undefined)
+  })
+})
+
+describe('a review that may only comment, with a request of PRowlet’s own standing', () => {
+  it('takes the request back all the same, and still does not approve', async () => {
+    const standing: StoredChangeRequest = {
+      jobId: 9,
+      repo: 'acme/api',
+      number: 1,
+      headSha: sha(0xc3),
+      repositoryId: '5001',
+      state: 'standing',
+      reviewId: 100,
+      loggedAt: 1,
+      standingAt: 1,
+      settledAt: null,
+      settledWhy: null,
+      refusedAt: null,
+      nextCheckAt: 1,
+      findingKeys: ['src/a.ts|correctness|a problem'],
+      fixedKeys: [],
+    }
+    const fixed = outcomeOf({
+      earlier: {
+        entries: [
+          {
+            key: 'src/a.ts|correctness|a problem',
+            title: 't',
+            path: 'p',
+            severity: 'major',
+            status: 'fixed',
+            cited: 'src/a.ts:1',
+          },
+        ],
+      },
+    })
+    const t = run({ ...approving, requestChanges: true, requestRow: standing, outcome: fixed })
+    t.input.job = { ...t.input.job, commentOnly: 'removed' }
+    await t.step()
+    assert.equal(t.cleared.length, 1)
+    assert.deepEqual(wrote(t), COMMENT_ONLY)
+  })
+})
+
+describe('checks still running, over a review of the owner’s own', () => {
+  const waiting: Setup = { ...approving, prState: { ...CLEAR_STATE, checks: 'pending' } }
+
+  it('no held approval is made, and the owner is told of their own review', async () => {
+    const t = run({ ...waiting, reviews: [byHand('COMMENTED', '10:00')] }, [asked('09:00')])
+    const step = await t.step()
+    assert.equal(step.outcome?.holdsApproval, undefined)
+    const summary = step.notification?.summary ?? ''
+    assert.ok(summary.includes(NOT_APPROVED_SENTENCES.own_review), summary)
+  })
+
+  it('without one the hold is made', async () => {
+    const t = run({ ...waiting }, [asked('09:00')])
+    assert.equal((await t.step()).outcome?.holdsApproval, true)
   })
 })

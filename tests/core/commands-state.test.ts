@@ -2367,7 +2367,11 @@ describe('prowlet run --once', () => {
         heads.push(claimed.headSha)
         return Promise.resolve(okResult(0))
       })
-      for (let i = 0; i < 3; i++) await h.run('run', '--once')
+      for (let i = 0; i < 3; i++) {
+        // a started review waits for a still head, as any first review does
+        h.clock.set(h.clock.now() + 6 * MIN)
+        await h.run('run', '--once')
+      }
       return heads
     }
 
@@ -2455,6 +2459,70 @@ describe('prowlet run --once', () => {
       assert.equal(store.listJobs()[0]?.state, 'queued')
       usedUpAndPushed(h)
       assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a push before the teammate’s review does not lose a started review', async () => {
+      const h = harness()
+      enqueue(1)
+      movesAfterClaim(h)
+      h.setReviewer(stopsWhenMoved)
+      await h.run('run', '--once')
+      // the next pass: the request still stands, the new head is queued and waits
+      h.clock.set(h.clock.now() + MIN)
+      await h.run('run', '--once')
+      usedUpAndPushed(h)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a usage limit, then a push, then the teammate’s review: still reviewed once', async () => {
+      const h = harness()
+      enqueue(1)
+      h.setReviewer(() =>
+        Promise.resolve(failResult('usage-limit', 'limit', { scope: 'session', reset: null })),
+      )
+      await h.run('run', '--once')
+      h.gh.on('/repos/acme/api/pulls/1$', () => json(200, pullJson({ number: 1, head: NEW_HEAD })))
+      store.recordPending(
+        [
+          {
+            repo: 'acme/api',
+            number: 1,
+            source: 'search',
+            listed: false,
+            requestAt: null,
+            eventAt: null,
+            seenUpdatedAt: null,
+          },
+        ],
+        h.clock.now(),
+      )
+      h.clock.set(h.clock.now() + 10 * MIN)
+      await h.run('run', '--once')
+      usedUpAndPushed(h)
+      store.patchState({ usageLimit: null })
+      h.clock.set(h.clock.now() + 60 * MIN)
+      assert.deepEqual(await reviewedAfter(h), [NEW_HEAD])
+    })
+
+    it('a started review waits for a still head, so a push a minute does not start one each', async () => {
+      const h = harness()
+      enqueue(1)
+      let head = sha(0xa1)
+      let started = 0
+      h.gh.on('/repos/acme/api/issues/', json(200, []))
+      h.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head, users: started === 0 ? [OWNER] : [] })),
+      )
+      h.setReviewer(async (claimed, options, signal) => {
+        started++
+        head = sha(0xd0 + started)
+        return stopsWhenMoved(claimed, options, signal)
+      })
+      for (let i = 0; i < 8; i++) {
+        h.clock.set(h.clock.now() + MIN)
+        await h.run('run', '--once')
+      }
+      assert.ok(started <= 2, `${started} reviews started`)
     })
 
     it('a review that failed is run on the same head once its request was used up', async () => {

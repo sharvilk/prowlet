@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { SCAN_LINE } from '../../src/core/approvalGates.js'
+import { scanHeldAt } from '../../src/core/keptReview.js'
+import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
 import { markerFor } from '../../src/core/marker.js'
 import { PRETRUST_CODES } from '../../src/core/pretrust.js'
 import {
@@ -323,5 +325,41 @@ describe('a later review of a commit that matched', () => {
     const t = again(theirs)
     await t.step()
     assert.equal(t.w.approved().length, 1)
+  })
+})
+
+describe('a stored record of a text that was not read whole', () => {
+  const record = (...codes: string[]): StoredReviewRecord =>
+    ({
+      headSha: HEAD,
+      coverage: {
+        scan: { total: codes.length, signals: codes.map((code) => ({ source: 'body', code })) },
+      },
+    }) as unknown as StoredReviewRecord
+
+  it('is not a match', () => {
+    for (const [code, info] of Object.entries(PRETRUST_CODES)) {
+      assert.equal(scanHeldAt([record(code)], HEAD) === null, info.kind === 'limit', code)
+    }
+    assert.equal(scanHeldAt([record('no-such-code')], HEAD), null)
+  })
+
+  it('keeps the match beside a limit, and counts only the match', () => {
+    const held = scanHeldAt([record('scan-truncated', 'ignore-prior')], HEAD)
+    assert.equal(held?.total, 1)
+    assert.deepEqual(
+      held?.signals.map((s) => s.code),
+      ['ignore-prior'],
+    )
+  })
+})
+
+describe('a matched review that stays a draft for another reason', () => {
+  it('names the scan to the owner', async () => {
+    const t = build({ publish: 'post', publishLater: 'draft', pull: MATCHED })
+    const step = await t.step()
+    assert.equal(t.w.created().length, 1)
+    const summary = step.notification?.summary ?? ''
+    assert.ok(summary.includes(SCAN_NOTICE), summary)
   })
 })

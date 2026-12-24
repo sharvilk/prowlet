@@ -190,6 +190,8 @@ const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['You are no longer a requested reviewer', 'Review no longer asked'],
   ['The check right before posting', 'Pre-post check failed'],
   ['You reviewed the pull request yourself', 'You reviewed it yourself'],
+  ['You or your team were taken off the reviewers', 'Taken off: comment only'],
+  ['PRowlet could not read whether you were taken off', 'Timeline unread'],
   ['A record PRowlet kept', 'Saved record unreadable'],
   ['PRowlet could not tell what changed', 'Changes unclear'],
   ['This pull request is no longer in the repository', 'PR moved repositories'],

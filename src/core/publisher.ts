@@ -152,6 +152,7 @@ export type NotRequestedWhy =
   | 'not_logged'
   | 'hidden_in_code'
   | 'own_review'
+  | 'taken_off'
   | 'refused'
   | 'not_sent'
 
@@ -916,9 +917,12 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
       input.notApproved === 'unread' && unread > 0
         ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
         : said
-    // with a scan match the reason is the section right below; the owner's own review is between the owner and PRowlet
+    // with a scan match the reason is the section right below; the owner's own review, or their being taken off the
+    // reviewers, is between the owner and PRowlet
     const short =
-      input.scanHold === null && input.notApproved !== 'own_review'
+      input.scanHold === null &&
+      input.notApproved !== 'own_review' &&
+      input.notApproved !== 'taken_off'
         ? `No blocking findings. Not approved because: ${sentence}.`
         : 'No blocking findings.'
     const lines = input.headline === 'approved' ? [APPROVED_HEADLINE] : [short]
@@ -2240,6 +2244,7 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'not_logged' ||
     why === 'hidden_in_code' ||
     why === 'own_review' ||
+    why === 'taken_off' ||
     why === 'refused' ||
     why === 'not_sent'
   )

@@ -10,6 +10,7 @@
 // saving one never changes what the review decided or did.
 
 import { readScan } from './stopCard.js'
+import { PRETRUST_CODES } from './pretrust.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
@@ -258,12 +259,22 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
   }
 }
 
-/** Where the scan hit in a stored review of this commit, or null when no record of the commit says it matched. */
+/**
+ * Where the scan hit in a stored review of this commit, or null when no record of the commit says it matched. A record
+ * that only says the text was not read whole (a `limit` code, or a code not known) is not a match.
+ */
 export function scanHeldAt(records: readonly StoredReviewRecord[], head: string): ScanStops | null {
   for (const record of records) {
     if (record.headSha.toLowerCase() !== head.toLowerCase()) continue
     const scan = readScan(record.coverage.scan)
-    if (scan !== null) return scan
+    if (scan === null) continue
+    const signals = scan.signals.filter((s) => {
+      const kind = PRETRUST_CODES[s.code]?.kind
+      return kind !== undefined && kind !== 'limit'
+    })
+    if (signals.length > 0) {
+      return { total: scan.total - (scan.signals.length - signals.length), signals }
+    }
   }
   return null
 }

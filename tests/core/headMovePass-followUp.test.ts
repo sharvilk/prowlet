@@ -13,6 +13,7 @@ import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { requestRemovedByHand } from '../../src/core/publishFacts.js'
 import { claimReviewJob, prepareReviewJob } from '../../src/core/watcher.js'
+import type { ReviewJob } from '../../src/core/watch-types.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
 import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
@@ -371,6 +372,7 @@ async function publishes(
   claimed: Parameters<typeof prepareReviewJob>[1],
   ownerListed: boolean,
   reviews: unknown[] = [ownReview(0, sha(0xa0))],
+  commentOnly?: ReviewJob['commentOnly'],
 ): Promise<{ approved: number; commented: number }> {
   const job = await prepareReviewJob(gh, claimed)
   const t = build({
@@ -382,6 +384,7 @@ async function publishes(
   })
   t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
   t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+  if (commentOnly !== undefined) t.input.job = { ...t.input.job, commentOnly }
   await t.step()
   return {
     approved: t.w.approved().length,
@@ -1171,7 +1174,10 @@ describe('a push after a Comment, by how the request went away', () => {
       findingKeys: ['a|b|c'],
     })
     timelines[60] = REMOVED_SINCE
-    assert.equal((await claimReviewJob(claimDeps(t.r.gh, t.r.clock)))?.number, 60)
+    const claimed = await claimReviewJob(claimDeps(t.r.gh, t.r.clock))
+    assert.deepEqual([claimed?.number, claimed?.commentOnly], [60, 'removed'])
+    const sent = await publishes(t.r.gh, followUps()[0]!, false, undefined, claimed?.commentOnly)
+    assert.deepEqual(sent, { approved: 0, commented: 1 })
   })
 
   it('a team taken off while the owner’s teams cannot be listed is no answer, not "not removed"', async () => {
@@ -1183,6 +1189,15 @@ describe('a push after a Comment, by how the request went away', () => {
 
   it('a follow-up still waiting runs when a review used the request up', async () => {
     const t = await pushed(TEAMMATE)
-    assert.equal((await claimReviewJob(claimDeps(t.r.gh, t.r.clock)))?.number, 60)
+    const claimed = await claimReviewJob(claimDeps(t.r.gh, t.r.clock))
+    assert.deepEqual([claimed?.number, claimed?.commentOnly], [60, undefined])
+  })
+
+  it('taken off by hand before it began, and the timeline cannot be read whole: it only comments', async () => {
+    const t = await pushed([requestedTeam, removedTeam, ...filler(600)])
+    const claimed = await claimReviewJob(claimDeps(t.r.gh, t.r.clock))
+    assert.deepEqual([claimed?.number, claimed?.commentOnly], [60, 'unread'])
+    const sent = await publishes(t.r.gh, followUps()[0]!, false, undefined, claimed?.commentOnly)
+    assert.deepEqual(sent, { approved: 0, commented: 1 })
   })
 })

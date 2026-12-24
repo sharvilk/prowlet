@@ -42,6 +42,7 @@ import type {
   PendingCheck,
   PendingInput,
   PullFacts,
+  CommentOnlyWhy,
   QueuedJob,
   RepoKey,
   ReviewJob,
@@ -699,18 +700,16 @@ function carryToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void 
 }
 
 /**
- * Whether the owner was taken off a waiting follow-up's pull request by hand. A review the owner asked for themselves,
- * and the follow-up of a request for changes that stands, are never dropped for it; a timeline that cannot be read
- * leaves the job to run.
+ * Whether the owner was taken off a waiting follow-up's pull request by hand; null when the timeline cannot say. A review
+ * the owner asked for themselves is not looked at.
  */
 async function removedWhileWaiting(
   deps: WatchDeps,
   job: QueuedJob,
   viewer: Viewer,
-): Promise<boolean> {
+): Promise<boolean | null> {
   if (job.promoted || job.asked > 0) return false
-  if (deps.store.liveChangeRequest(job.repo, job.number) !== null) return false
-  return (await requestRemovedByHand(deps.http, job.repo, job.number, viewer)) === true
+  return requestRemovedByHand(deps.http, job.repo, job.number, viewer)
 }
 
 /** The job's handout, or null when it was retired because it is no longer to be reviewed. */
@@ -746,15 +745,20 @@ async function prepareClaimed(
         : verdict !== null && !verdict.ok && !(job.rereview && REREVIEW_PASSES.has(verdict.reason))
           ? verdict.reason
           : null
-    // A queued follow-up is dropped too when the owner was taken off by hand while it waited.
+    // A queued follow-up is dropped too when the owner was taken off by hand while it waited. The follow-up of a
+    // request for changes of PRowlet's own runs anyway, since only a later review can take the request back, and so does
+    // one the timeline cannot answer for: both only comment.
+    let commentOnly: CommentOnlyWhy | undefined
     if (
       refusal === null &&
       verdict !== null &&
       !verdict.ok &&
-      (verdict.reason === 'not_requested' || verdict.reason === 'teams_unreadable') &&
-      (await removedWhileWaiting(deps, job, viewer))
+      (verdict.reason === 'not_requested' || verdict.reason === 'teams_unreadable')
     ) {
-      refusal = verdict.reason
+      const removed = await removedWhileWaiting(deps, job, viewer)
+      if (removed === true && store.liveChangeRequest(job.repo, job.number) === null) {
+        refusal = verdict.reason
+      } else if (removed !== false) commentOnly = removed === true ? 'removed' : 'unread'
     }
     if (pull === null || refusal !== null) {
       const previous = store.getCheck(job.repo, job.number)
@@ -824,7 +828,7 @@ async function prepareClaimed(
     }
     const ready = await prepareReviewJob(http, job)
     answered()
-    return ready
+    return commentOnly === undefined ? ready : { ...ready, commentOnly }
   } catch (error) {
     const now = clock.now()
     if (error instanceof GithubError && NOT_THE_JOBS_FAULT.has(error.kind)) {

@@ -74,6 +74,7 @@ export const NOT_APPROVED_WHY = [
   'hidden_in_code',
   'scan_signal',
   'own_review',
+  'taken_off',
   'closed',
   'base_moved',
   'head_moved',
@@ -128,6 +129,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unreadable: "the pull request's state could not be read",
   scan_signal: SCAN_REASON,
   own_review: 'you have a review of your own on this pull request that PRowlet will not go over',
+  taken_off: 'PRowlet only comments on this review',
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
   request_standing: "PRowlet's own request for changes on this pull request still stands",
@@ -187,6 +189,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   hidden_in_code: 'author',
   scan_signal: 'author',
   own_review: 'left_to_reviewer',
+  taken_off: 'left_to_reviewer',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',

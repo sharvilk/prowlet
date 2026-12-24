@@ -125,7 +125,7 @@ import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
 import { HELD_MINORS_MAX_CHARS } from './watch-ports.js'
 import type { HeldMinors } from './watch-ports.js'
 import type { GithubHttp, NewOutcome, StoredChangeRequest, StoredDismissal } from './watch-ports.js'
-import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
+import type { HistoryEvent, ReviewJob, WatchState, CommentOnlyWhy } from './watch-types.js'
 import type {
   ApprovalMode,
   FilesHandling,
@@ -365,6 +365,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   refused: 'GitHub refused it',
   not_sent: 'PRowlet could not send it',
   own_review: 'you have a review of your own on this pull request that PRowlet will not go over',
+  taken_off: 'PRowlet only comments on this review',
 }
 /** Said when the owner dismissed PRowlet's request on GitHub and has not asked for a review since: the review is a Comment. */
 export const REQUEST_DISMISSED_SENTENCE =
@@ -483,6 +484,14 @@ export const HIDDEN_IN_CODE_NOTICE =
 export const SCAN_NOTICE =
   'The safety scan matched text in this pull request, so PRowlet does not approve it; the review says where.'
 
+/** What the owner is told beside a review that may only comment. */
+export const COMMENT_ONLY_NOTICES: Readonly<Record<CommentOnlyWhy, string>> = {
+  removed:
+    'You or your team were taken off the reviewers by hand, so PRowlet only comments until you are asked again.',
+  unread:
+    'PRowlet could not read whether you were taken off the reviewers by hand, so it only comments on this commit.',
+}
+
 /** True when the change adds hidden characters to code and the summary does not already say so. */
 const needsHiddenNotice = (summary: string, p: Plan): boolean =>
   p.hidden !== null &&
@@ -494,10 +503,17 @@ const needsHiddenNotice = (summary: string, p: Plan): boolean =>
 const withHiddenNotice = (summary: string, p: Plan): string =>
   needsHiddenNotice(summary, p) ? `${summary} ${HIDDEN_IN_CODE_NOTICE}` : summary
 
+/** For a review left a draft for another reason: the summary with the hidden-character line and the scan's. */
+const withHeldNotices = (summary: string, p: Plan): string =>
+  [withHiddenNotice(summary, p), p.scanHold === undefined ? '' : SCAN_NOTICE]
+    .filter((part) => part !== '')
+    .join(' ')
+
 /** The summary with the hidden-character line, the split sentence and the redaction clause after it, when the review had them. */
 const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined =>
   [
     summary ?? '',
+    p.commentOnly === undefined ? '' : COMMENT_ONLY_NOTICES[p.commentOnly],
     needsHiddenNotice(summary ?? '', p) ? HIDDEN_IN_CODE_NOTICE : '',
     p.scanHold === undefined ? '' : SCAN_NOTICE,
     sinceClause(p),
@@ -534,6 +550,8 @@ type Plan = {
   sensitiveKind: SensitiveKind | null
   /** Where the change adds hidden characters to code; such a change is never approved. Null when it adds none. */
   hidden: HiddenInCode | null
+  /** Set when the review may only comment (`ReviewJob.commentOnly`): no approval, no request and no held approval. */
+  commentOnly?: CommentOnlyWhy
   /** The checks disagreed whether one finding blocks and it was counted at this severity: the owner's notice says so once. */
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
@@ -776,6 +794,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
     hidden: preTrust.hidden ?? null,
+    ...(job.commentOnly === undefined ? {} : { commentOnly: job.commentOnly }),
     ...(places === null ? {} : { scan: places }),
     ...(matched || before !== null ? { scanHold: { places } } : {}),
     ...(verdict.splitSeverity === null
@@ -940,7 +959,7 @@ function recorded(
           : NOT_POSTED_SUMMARIES[why]
         : undefined
   const heldForOwner = summary !== undefined
-  const told = heldForOwner ? withHiddenNotice(summary, p) : withRedactionClause(undefined, p)
+  const told = heldForOwner ? withHeldNotices(summary, p) : withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
@@ -1187,6 +1206,7 @@ export async function approvalLook(
   look: Look,
   live: LivePull,
 ): Promise<ApprovalHold | null> {
+  if (p.commentOnly !== undefined) return { why: 'taken_off' }
   if (!look.readable || look.ownerSwitch === null) return { why: 'unreadable' }
   if (input.dismissalsStandNow !== undefined) {
     let stands = false
@@ -1250,10 +1270,12 @@ export async function approvalLook(
       state,
     }),
   )
-  if (why === null) {
+  // a reason that lifts by itself leaves a hold, and none is made over a review of the owner's own
+  if (why === null || liftsByItself(why)) {
     const held = await ownWords(input, repo)
-    return held === null ? null : { why: held.why }
+    if (held !== null && (why === null || held.why === 'own_review')) return { why: held.why }
   }
+  if (why === null) return null
   return why === 'state' && state !== null
     ? { why, notes: stateNotes(state, look.settings.acceptStaleApproval) }
     : { why }
@@ -1295,6 +1317,7 @@ export async function requestLook(
   const comment = commentLook(look, live)
   if (comment !== null) return comment
   if (!look.readable) return 'unreadable'
+  if (p.commentOnly !== undefined) return 'taken_off'
   if (p.hidden !== null) return 'hidden_in_code'
   const { requests } = input
   if (requests === undefined) return 'not_opted_in'
@@ -1441,6 +1464,7 @@ function posted(
   const heldMinors = minorsHeldByChecks(input, p, notApprovedWhy, checksRunningOnly)
   const holds =
     p.scanHold === undefined &&
+    p.commentOnly === undefined &&
     p.sensitiveKind === null &&
     input.job.asked === 0 &&
     (heldMinors !== null ||
@@ -1460,11 +1484,14 @@ function posted(
             ? toldBefore(input)
               ? undefined
               : REQUEST_TOO_MANY_REVIEWS_SENTENCE
-            : notRequested !== undefined
+            : notRequested !== undefined && notRequested !== 'taken_off'
               ? `${REQUEST_NOT_MADE_PREFIX}${NOT_REQUESTED_SUMMARIES[notRequested]}.`
               : decision.kind === 'comment' && decision.requestStands === true
                 ? standsSummary(input, p)
-                : notApprovedText === undefined || notApprovedWhy === 'scan_signal'
+                : notApprovedText === undefined ||
+                    notApprovedWhy === 'scan_signal' ||
+                    notApprovedWhy === 'taken_off' ||
+                    notRequested === 'taken_off'
                   ? undefined
                   : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
     p,
@@ -1632,7 +1659,7 @@ function keptAsDraft(
     notification: reviewNotification(input, reviewId, {
       kind: 'needs_you',
       counts: countsOf(p.findings),
-      summary: withHiddenNotice(NOT_POSTED_SUMMARIES[why], p),
+      summary: withHeldNotices(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
     note: `the Comment was not posted (${why}); left a private draft as review ${reviewId}`,
@@ -1697,6 +1724,17 @@ function heldByEarlierScan(p: Plan): Plan {
   return { ...p, decision: heldByScan(p.decision, p.verdict), scanHold: { places: null } }
 }
 
+/**
+ * A reason that lifts by itself would leave a held approval. None is made over a review of the owner's own, and that
+ * review is then the reason the owner is told.
+ */
+async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): Promise<Plan> {
+  const { decision } = p
+  if (decision.kind !== 'comment' || !liftsByItself(decision.notApproved)) return p
+  if ((await ownWords(input, repo))?.why !== 'own_review') return p
+  return { ...p, decision: { ...decision, notApproved: 'own_review' } }
+}
+
 async function liveEffect(
   input: PublishStepInput,
   planned: Plan,
@@ -1715,7 +1753,8 @@ async function liveEffect(
       planned.decision.kind === 'approve' ||
       planned.decision.kind === 'request-changes')
   const before = writes ? await owned() : null
-  const p = before?.scanHeld === true ? heldByEarlierScan(planned) : planned
+  const scanned = before?.scanHeld === true ? heldByEarlierScan(planned) : planned
+  const p = writes ? await heldByOwnReview(input, repo, scanned) : scanned
   trace.scanHeld = p.scanHold !== undefined
   const { decision, findings } = p
   switch (decision.kind) {
