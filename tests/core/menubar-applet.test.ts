@@ -2,7 +2,16 @@
 // source in a temporary folder (nothing is installed, loaded or started).
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -16,9 +25,13 @@ import {
   ALERT_NOT_STARTED,
   ALERT_UNKNOWN,
   BUNDLE_ID,
+  CHANGE_GAP_SECONDS,
   CLICK_SECONDS,
   COMMAND_SECONDS,
+  PICTURES_MARK,
   POLL_SECONDS,
+  WATCHED_FILES,
+  WATCH_SECONDS,
   agentPlist,
   appleScriptString,
   appletSource,
@@ -34,18 +47,25 @@ import {
 } from '../../src/core/menubar-model.js'
 import { nodeAppletFiles } from '../../src/ports/menubar.js'
 import { nodeProcesses } from '../../src/ports/process.js'
+import { STATE_DB_NAME } from '../../src/ports/watch-store.js'
 import { inbox, waiting } from '../menubarFixtures.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
-const INPUT = { nodePath: '/opt/node/bin/node', cliPath: '/opt/prowlet/bin/prowlet.mjs' }
+const INPUT = {
+  nodePath: '/opt/node/bin/node',
+  cliPath: '/opt/prowlet/bin/prowlet.mjs',
+  stateFolder: '/home/test/.prowlet',
+}
 
 describe('the applet source', () => {
   const source = appletSource(INPUT)
 
-  it('polls on a fixed interval and gives each command a time limit', () => {
-    assert.equal(POLL_SECONDS, 30)
+  it('looks at the database files often, asks at most every few seconds and at least every 30', () => {
+    assert.deepEqual([WATCH_SECONDS, CHANGE_GAP_SECONDS, POLL_SECONDS], [2, 3, 30])
+    assert.ok(source.includes('property watchSeconds : 2'))
+    assert.ok(source.includes('property changeGapSeconds : 3'))
     assert.ok(source.includes('property pollSeconds : 30'))
-    assert.ok(source.includes('return pollSeconds'))
+    assert.ok(source.includes('on idle\n\tmy lookAndAsk()\n\treturn watchSeconds\nend idle'))
     assert.ok(source.includes(`property commandSeconds : ${COMMAND_SECONDS}`))
     assert.ok(source.includes(`property modelVersion : ${MENU_MODEL_VERSION}`))
   })
@@ -131,10 +151,18 @@ describe('the applet source', () => {
     assert.ok(reap.includes("deadline's timeIntervalSinceNow()"))
     assert.ok(reap.includes("theTask's terminate()"))
     assert.ok(source.includes('if timerArmed then return'), 'one timer at a time')
-    assert.ok(
-      source.includes('if pollTask is missing value then my startPoll()'),
-      'one poll at a time',
-    )
+    const soon = source.slice(source.indexOf('on askSoon()'), source.indexOf('end askSoon'))
+    assert.ok(soon.includes('if pollTask is missing value then'), 'one poll at a time')
+    assert.ok(soon.includes('set pollAgain to true'))
+  })
+
+  it('watches the database files of the state folder, and asks again when the Mac wakes', () => {
+    assert.deepEqual([...WATCHED_FILES], [STATE_DB_NAME, `${STATE_DB_NAME}-wal`])
+    assert.ok(source.includes('property stateFolder : "/home/test/.prowlet"'))
+    assert.ok(source.includes('property watchedFiles : {"state.db", "state.db-wal"}'))
+    assert.ok(source.includes('selector:"wokeUp:"'))
+    assert.ok(source.includes('NSWorkspaceDidWakeNotification'))
+    assert.ok(source.includes('my readRefresh(theModel)'))
   })
 
   it('shows the fixed fallback when the command fails, is too slow or says something that is not the model', () => {
@@ -175,7 +203,8 @@ describe('the applet source', () => {
   })
 
   it('asks the model of the TypeScript side and acts only through prowlet commands', () => {
-    assert.ok(source.includes('{"menubar", "model", "--json"}'))
+    assert.ok(source.includes('{"menubar", "model", "--json", "--states", (modelVersion as text)}'))
+    assert.ok(source.includes('property modelVersion : 2'))
     for (const word of ['{"open"}', '{"pause"}', '{"resume"}', '{"menubar", "link", ']) {
       assert.ok(source.includes(word), word)
     }
@@ -190,11 +219,11 @@ describe('the applet source', () => {
     assert.deepEqual(JSON.parse(text), unreachableModel())
   })
 
-  it('names the image for the tile, the 2x file at 18 points, and the label, help and description VoiceOver reads', () => {
-    assert.ok(source.includes('/tiles/" & iconName & "-36.png"'))
-    assert.ok(source.includes("tile's setSize:{18, 18}"))
-    assert.ok(source.includes("tile's setTemplate:false"))
-    assert.ok(source.includes("tile's setAccessibilityDescription:spoken"))
+  it('draws the two pictures of a state at 20 points, and gives VoiceOver the label, help and description', () => {
+    assert.ok(source.includes('property iconPoints : 20'))
+    assert.ok(source.includes('property iconPixels : {20, 40}'))
+    assert.ok(source.includes("theOwl's setTemplate:false"))
+    assert.ok(source.includes("theOwl's setAccessibilityDescription:spoken"))
     assert.ok(source.includes("button's setAccessibilityLabel:spoken"))
     assert.ok(source.includes('setAccessibilityHelp:"Opens the PRowlet menu"'))
     assert.ok(source.includes("theItem's setAccessibilityLabel:"))
@@ -218,16 +247,16 @@ describe('the applet source', () => {
     assert.ok(click.includes('else if actionType is "resume" then'))
   })
 
-  it('draws only one of the fifteen icon names, and the names are the states', () => {
+  it('draws only one of the ten icon names, and the names are the states', () => {
     const line = source.split('\n').find((l) => l.startsWith('property iconNames : '))
     assert.ok(line !== undefined)
     const names = [...line.matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1])
     assert.deepEqual(names, [...ICON_STATES])
-    assert.equal(names.length, 15)
+    assert.equal(names.length, 10)
     assert.ok(
       source.includes('if iconNames does not contain iconName then set iconName to "problem"'),
     )
-    const tilePath = source.indexOf('set tilePath to')
+    const tilePath = source.indexOf('set theOwl to my owlImage(')
     const check = source.indexOf('if iconNames does not contain iconName')
     assert.ok(check > 0 && check < tilePath, 'the name is checked before it joins a path')
   })
@@ -246,13 +275,12 @@ describe('the applet source', () => {
     ]) {
       assert.equal(hasControl(bad), true, JSON.stringify(bad))
       assert.throws(
-        () => appletSource({ nodePath: bad, cliPath: INPUT.cliPath }),
+        () =>
+          appletSource({ nodePath: bad, cliPath: INPUT.cliPath, stateFolder: INPUT.stateFolder }),
         /control or separator/,
       )
-      assert.throws(
-        () => appletSource({ nodePath: INPUT.nodePath, cliPath: bad }),
-        /control or separator/,
-      )
+      assert.throws(() => appletSource({ ...INPUT, cliPath: bad }), /control or separator/)
+      assert.throws(() => appletSource({ ...INPUT, stateFolder: bad }), /control or separator/)
     }
   })
 
@@ -263,18 +291,32 @@ describe('the applet source', () => {
       '/Users/jos\u00e9/bin/node',
     ]) {
       assert.equal(hasControl(fine), false, fine)
-      assert.doesNotThrow(() => appletSource({ nodePath: fine, cliPath: INPUT.cliPath }))
+      assert.doesNotThrow(() =>
+        appletSource({ nodePath: fine, cliPath: INPUT.cliPath, stateFolder: INPUT.stateFolder }),
+      )
     }
   })
 
   it('puts a path that tries to leave its string literal inside the literal, escaped', () => {
     const hostile = '/x" & (do shell script "id") & "'
-    const bad = appletSource({ nodePath: hostile, cliPath: '/c\\"d' })
+    const bad = appletSource({ ...INPUT, nodePath: hostile, cliPath: '/c\\"d' })
     assert.ok(bad.includes(`property prowletNode : ${appleScriptString(hostile)}`))
     assert.ok(bad.includes('property prowletNode : "/x\\" & (do shell script \\"id\\") & \\""'))
     assert.ok(bad.includes('property prowletCli : "/c\\\\\\"d"'))
     assert.ok(!bad.split('\n').some((l) => l.startsWith('do shell script')))
     assert.equal(appleScriptString('a"b\\c'), '"a\\"b\\\\c"')
+  })
+})
+
+describe('the pictures', () => {
+  it('are the ones the source names, so an installed app with older ones is noticed', () => {
+    const folder = join(ROOT, 'src', 'menubar-tiles')
+    const hash = createHash('sha256')
+    for (const name of readdirSync(folder).sort()) {
+      if (name.endsWith('.png')) hash.update(`${name}\0`).update(readFileSync(join(folder, name)))
+    }
+    assert.equal(PICTURES_MARK, hash.digest('hex'), 'the pictures changed: update PICTURES_MARK')
+    assert.ok(appletSource(INPUT).split('\n').includes(`-- Pictures ${PICTURES_MARK}`))
   })
 })
 
@@ -375,7 +417,9 @@ describe('a real osacompile', { skip: process.platform !== 'darwin' }, () => {
       assert.ok(existsSync(join(bundle, 'Contents', 'Info.plist')))
 
       await nodeAppletFiles({ tiles: join(ROOT, 'src', 'menubar-tiles') }).addResources(bundle)
-      assert.ok(existsSync(join(bundle, 'Contents', 'Resources', 'tiles', 'needs-2-36.png')))
+      assert.ok(
+        existsSync(join(bundle, 'Contents', 'Resources', 'tiles', 'needs-reviewing-40.png')),
+      )
       for (const edit of plistEdits()) {
         const done = await nodeProcesses.run(
           '/usr/bin/plutil',
@@ -478,7 +522,6 @@ end run
         }),
         windowEnabled: true,
         dailyCap: 10,
-        drawCount: false,
       })
       const lines = (await draw(JSON.stringify(model))).split('\n').map((l) => l.split('\t'))
       assert.deepEqual(
@@ -529,7 +572,7 @@ if (word === 'paths') {
   )
   process.exitCode = 1
 }
-if (word === 'menubar') process.stdout.write('{"version":1}')
+if (word === 'menubar') process.stdout.write('{"version":2}')
 if (word === 'slow') {
   setTimeout(() => {
     process.stderr.write('prowlet: it failed after the poll ended\\n')
@@ -557,7 +600,7 @@ if (word === 'slow') {
           mode: 0o755,
         },
       )
-      const harness = `${appletSource({ nodePath: node, cliPath: cli })
+      const harness = `${appletSource({ ...INPUT, nodePath: node, cliPath: cli })
         .replace('on run\n', 'on startApplet()\n')
         .replace('end run\n', 'end startApplet\n')
         // the harness has no status item to draw on
@@ -571,6 +614,7 @@ on run
 \tset clickSeconds to ${seconds}
 \tset pollTask to missing value
 \tset pollAgain to false
+\tset refreshAt to missing value
 \tset timerArmed to true
 \tset alertTask to missing value
 \tset clickTasks to current application's NSMutableArray's array()

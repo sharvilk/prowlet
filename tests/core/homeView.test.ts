@@ -49,6 +49,7 @@ const item = (over: Partial<InboxItem> = {}): InboxItem => ({
   why: null,
   counts: null,
   at: NOW - HOUR,
+  raisedAt: NOW - HOUR,
   ageMs: HOUR,
   url: 'https://github.com/acme/api/pull/1',
   review: null,

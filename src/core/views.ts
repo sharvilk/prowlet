@@ -377,6 +377,8 @@ export type InboxItem = {
   counts: FindingCounts | null
   /** When it began waiting (or, under recent, when it ended), in ms since the epoch. */
   at: number
+  /** When PRowlet recorded it, in ms: `at` is later when the notification could not go out at once. Not part of `/api/inbox`. */
+  raisedAt: number
   ageMs: number
   /** `https://github.com/<owner>/<repo>/pull/<number>`, built from `repo` and `number`; null when there is no pull request. */
   url: string | null
@@ -485,6 +487,7 @@ export function itemOf(
     why: n.summary === null || n.summary === '' ? null : cleanText(n.summary, MAX_SUMMARY_CHARS),
     counts: n.counts,
     at,
+    raisedAt: n.createdAt,
     ageMs: Math.max(0, now - at),
     url: pullRequestLink(n.repo, n.number),
     review:
@@ -817,7 +820,7 @@ export function healthDocument(health: HealthView): HealthDocument {
 
 /** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
 /** An item as `/api/inbox` shows it: the time as ISO 8601 text, and no job. */
-type ItemDocument = Omit<InboxItem, 'at' | 'jobId'> & { at: string }
+type ItemDocument = Omit<InboxItem, 'at' | 'raisedAt' | 'jobId'> & { at: string }
 
 export type InboxDocument = Omit<
   InboxView,
