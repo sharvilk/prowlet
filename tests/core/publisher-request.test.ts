@@ -157,7 +157,6 @@ describe('the request is written after its ledger row, once', () => {
   it('writes nothing, not even the row, when the review is not for the viewer to make: closed, a draft, moved, its own', async () => {
     const cases: [string, LivePull][] = [
       ['closed', { ...open, state: 'closed' }],
-      ['closed', { ...open, merged: true }],
       ['now_a_draft', { ...open, draft: true }],
       ['re_review_needed', { ...open, headSha: MOVED }],
       ['own_pull_request', { ...open, author: { login: OWNER, isBot: false } }],

@@ -28,6 +28,8 @@
 //                            is built and fits ─► the ledger row ─► one createChangesReview; when the look says no, the
 //                            Comment above goes out instead with the reason
 //                   everything else: no write, a notice (or nothing)
+//        a pull request merged while it was read: the Comment alone, saying so, with no hold and no request row; where
+//        the review would have been a draft, a notice with the count of its findings
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row
 // and a few fixed words. Nothing here names the writer's request call, a dismissal or a deletion (the publisher writes
@@ -97,7 +99,7 @@ import type {
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import type { HowRead } from './publisher.js'
-import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
+import { NOT_POSTED_SUMMARIES, SENTENCES, countLine, publish, sinceCounts } from './publisher.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import { riskFiles } from './fileKinds.js'
 import type { FileKind } from './fileKinds.js'
@@ -1015,6 +1017,40 @@ function outcomeFor(
           ...flags,
         },
       }
+}
+
+/** What the owner is told first of a review whose pull request was merged while it was read. */
+export const MERGED_MEANWHILE = 'Merged while PRowlet was reading it'
+
+/** A Comment on a merged pull request: nothing is left to hold, so no approval hold and nothing to wait for. */
+function postedMerged(input: PublishStepInput, p: Plan, reviewId: number): PublishStepResult {
+  const summary = `${MERGED_MEANWHILE}: a Comment review was posted.`
+  return {
+    notification: reviewNotification(input, reviewId, {
+      kind: 'posted',
+      counts: countsOf(p.findings),
+      summary: withHeldNotices(summary, p),
+    }),
+    ...outcomeFor(input, p, 'posted', reviewId),
+    note: `the pull request was merged meanwhile; posted a Comment review as review ${reviewId}`,
+    events: [],
+    reviewId,
+  }
+}
+
+/** A merged pull request gets no draft: the owner is told how many findings the review record holds. */
+function mergedNotPosted(input: PublishStepInput, p: Plan): PublishStepResult {
+  const read =
+    total(p.findings) === 0
+      ? 'The review had no findings.'
+      : `\`prowlet findings\` shows ${countLine(p.findings)}.`
+  const why = p.decision.kind === 'needs-you' ? ` ${p.decision.summary}` : ''
+  return notice(
+    input,
+    p,
+    withHeldNotices(`${MERGED_MEANWHILE}, so no draft was made. ${read}${why}`, p),
+    'the pull request was merged meanwhile; nothing was posted and no draft was made',
+  )
 }
 
 /** A needs-you notice with no review to point at, and its outcome row when the repository id is known. */
@@ -2141,6 +2177,7 @@ async function liveEffect(
     case 'posted':
       trace.reviewId = result.reviewId
       trace.posted = true
+      if (result.merged !== undefined) return postedMerged(input, p, result.reviewId)
       return posted(
         input,
         p,
@@ -2257,6 +2294,8 @@ async function liveEffect(
       return notice(input, p, BAD_INPUT_SUMMARY, result.sentence, [
         'the publisher refused its input: this is a PRowlet fault, not a pull request one',
       ])
+    case 'merged_not_posted':
+      return mergedNotPosted(input, p)
     case 're_review_needed':
       // The head moved while the review ran: the job goes back to the queue, and its claim carries it to the new head.
       return { ...quiet(result.sentence), moved: true }

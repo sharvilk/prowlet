@@ -21,6 +21,9 @@
 // are not inline: they are one closed `<details>` section at the end of the body, one line each (`[publishing] fold_nits`);
 // a private draft keeps them inline and in full.
 //
+// A pull request merged while it was read is still told: whatever was decided, only the Comment can be written, with
+// one line that says so, and nothing that would be a draft is made. One closed without merging gets nothing.
+//
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
@@ -440,7 +443,11 @@ export type PublishOutcome =
       checksRunningOnly?: true
       /** Set on a Comment that a decided request for changes became, and why: the request's own reasons only (the Comment's own last look says its own). */
       notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>
+      /** The pull request was merged while it was read; `laterHead` when with a commit this review did not read. */
+      merged?: Merged
     }
+  /** Merged while it was read, and the review would have been a draft: nothing is written. `why` when a Comment's last look said no. */
+  | { kind: 'merged_not_posted'; why?: NotPostedWhy; sentence: string }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string; body: string }
   | {
       kind: 'approved'
@@ -513,6 +520,17 @@ export type PublishOutcome =
     }
   | { kind: 'bad_input'; sentence: string }
 
+/** How a pull request that was merged while it was read stands against the commit that was read. */
+export type Merged = { laterHead: boolean }
+
+/** The line a Comment on a merged pull request carries under its first line. */
+function mergedLine(merged: Merged, reviewedHead: string): string {
+  const said = 'This pull request was merged while PRowlet was reading it.'
+  return merged.laterHead
+    ? `${said} The review read ${reviewedHead.slice(0, 7)}; later commits were not read.`
+    : said
+}
+
 /** What the owner is told when a Comment was decided and the review was left a private draft; one sentence per reason. */
 export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
   paused:
@@ -551,6 +569,8 @@ export const SENTENCES = {
   re_review_needed:
     'nothing was written: the pull request moved since it was reviewed, so it needs a new review',
   closed: 'nothing was written: the pull request is closed or merged',
+  merged_not_posted:
+    'nothing was written: the pull request was merged meanwhile, and no draft is made on a merged pull request',
   now_a_draft: 'nothing was written: the pull request is a draft now',
   pull_request_gone: 'nothing was written: the pull request could not be found',
   facts_failed: 'nothing was written: the pull request could not be read again before writing',
@@ -1035,8 +1055,11 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
       input.notApproved === 'own_review' ||
       input.notApproved === 'taken_off'
     const why = secondReadingLine(input.notApproved) ?? `Not approved because: ${sentence}.`
+    // on a merged pull request the merge is the reason, and it is said on its own line
     const lines =
-      input.headline === 'approved' ? [APPROVED_HEADLINE] : [quiet ? found : `${found} ${why}`]
+      input.headline === 'approved'
+        ? [APPROVED_HEADLINE]
+        : [quiet || input.merged !== null ? found : `${found} ${why}`]
     const { nits } = input.findings
     if (nits.length > 0) {
       lines.push(
@@ -1060,7 +1083,7 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
     ]
   }
-  const reading = secondReadingLine(input.notApproved)
+  const reading = input.merged === null ? secondReadingLine(input.notApproved) : null
   return [
     `PRowlet found ${countLine(input.findings)}; ${where}`,
     ...(reading === null ? [] : [reading]),
@@ -1268,6 +1291,7 @@ function render(
   nitLimit: number = Infinity,
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
+  if (input.merged !== null) lines.splice(1, 0, mergedLine(input.merged, input.reviewedHead))
   // The closed nits section, last before the footer and the marker.
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
@@ -1485,6 +1509,8 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
   notApproved: NotApprovedWhy
   /** The decision is an approval that lists minor findings. */
   listsMinors: boolean
+  /** Set by the last look when the pull request was merged meanwhile; see `onMerged`. */
+  merged: Merged | null
 }
 
 const DECISION_KINDS: readonly string[] = [
@@ -1955,6 +1981,7 @@ function readInput(given: PublishInput): ReadInput | null {
                 : 'findings',
       listsMinors: reason === 'approved_with_comments',
       notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'unspecified',
+      merged: null,
     }
   } catch {
     return null
@@ -1964,6 +1991,21 @@ function readInput(given: PublishInput): ReadInput | null {
 /** The input for a private draft: the owner reads and edits it, so nits stay inline with their body and diagrams stay. */
 function whole(input: ReadInput): ReadInput {
   return { ...input, foldNits: false, nitDetail: 'full', diagrams: true }
+}
+
+/**
+ * The input for a merged pull request. The approval and the request pieces are dropped, so nothing after this can
+ * reach either writer; what speaks of approving or of a standing request is left out, since the merge settles both.
+ */
+function onMerged(input: ReadInput, live: LivePull): ReadInput {
+  return {
+    ...input,
+    approval: null,
+    changes: null,
+    headline: input.headline === 'short' ? 'short' : 'findings',
+    stateNotes: [],
+    merged: { laterHead: live.headSha !== input.reviewedHead },
+  }
 }
 
 /** The reader's answer tested the same way, with its own copy of what is used, or null. */
@@ -2013,7 +2055,7 @@ export async function publish(
   /** Set by the write itself, never by a caller: the request was refused for certain, nothing was made, and the review goes out as the Comment it would have been. */
   afterRefusal?: 'refused' | 'not_sent' | 'request_standing',
 ): Promise<PublishOutcome> {
-  const input = readInput(given)
+  let input = readInput(given)
   if (input === null) return outcome('bad_input')
   switch (input.decision.kind) {
     case 'silent':
@@ -2044,14 +2086,21 @@ export async function publish(
   ) {
     return outcome('facts_failed')
   }
-  if (live.state !== 'open' || live.merged) return outcome('closed')
-  if (live.draft) return outcome('now_a_draft')
-  if (live.headSha !== input.reviewedHead || input.job.head !== input.reviewedHead) {
+  if (!live.merged) {
+    if (live.state !== 'open') return outcome('closed')
+    if (live.draft) return outcome('now_a_draft')
+  }
+  // a merge ends the pull request, so a later commit on a merged one is said in the review and not reviewed again
+  if (
+    (!live.merged && live.headSha !== input.reviewedHead) ||
+    input.job.head !== input.reviewedHead
+  ) {
     return outcome('re_review_needed')
   }
   if (live.author.login.toLowerCase() === input.viewerLogin.toLowerCase()) {
     return outcome('own_pull_request')
   }
+  if (live.merged) input = onMerged(input, live)
 
   // An approval is written only when every approval gate holds right now and its record is written first;
   // when one does not, the review goes out as the Comment the policy would have chosen.
@@ -2141,6 +2190,10 @@ export async function publish(
         : input.comment !== null && keptWhy === null
           ? { post: input.comment.post }
           : null
+  // on a merged pull request the Comment is the only thing written
+  if (input.merged !== null && post === null) {
+    return { ...outcome('merged_not_posted'), ...(keptWhy === null ? {} : { why: keptWhy }) }
+  }
   // A posted Comment never lists what the verifier dropped; a draft does, even one made from a Comment.
   // A request for changes that is held back is the Comment that lists its findings as findings.
   const shown: ReadInput = {
@@ -2165,7 +2218,7 @@ export async function publish(
       ? shown.notApproved
       : (approvalWhy ?? (input.notApproved === 'unspecified' ? null : input.notApproved))
   const notApprovedOutcome =
-    notApprovedNow === null
+    notApprovedNow === null || input.merged !== null
       ? {}
       : {
           notApproved: notApprovedNow,
@@ -2177,6 +2230,7 @@ export async function publish(
   // Why a decided request went out as a Comment: the request's own reasons; the Comment's own look speaks for itself.
   const notRequestedNow =
     requestWhy === null || !isOwnRequestReason(requestWhy) ? {} : { notRequested: requestWhy }
+  const mergedNow = input.merged === null ? {} : { merged: input.merged }
 
   let attempt = plan(view, false)
   let result = await write(view, attempt, marker, post)
@@ -2207,6 +2261,7 @@ export async function publish(
             sentence: SENTENCES.posted,
             ...notApprovedOutcome,
             ...notRequestedNow,
+            ...mergedNow,
           }
     }
     if (keptWhy !== null) {
@@ -2300,6 +2355,7 @@ export async function publish(
             sentence: SENTENCES.posted,
             ...notApprovedOutcome,
             ...notRequestedNow,
+            ...mergedNow,
           }
     }
     maybePosted = true

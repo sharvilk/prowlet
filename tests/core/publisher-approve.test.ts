@@ -118,7 +118,6 @@ describe('an approval', () => {
     for (const live of [
       { ...OPEN, headSha: 'f'.repeat(40) },
       { ...OPEN, state: 'closed' as const },
-      { ...OPEN, merged: true },
       { ...OPEN, draft: true },
       { ...OPEN, author: { login: 'Owl-Owner', isBot: false } },
     ]) {
