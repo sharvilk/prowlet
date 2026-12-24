@@ -2060,14 +2060,16 @@ async function runPasses(
     return null
   }
 
-  // A head that moved is not approved whatever the second reading says, so it is not paid for.
-  let moved: string | null = null
-  try {
-    moved = (await options.headMoved?.()) ?? null
-  } catch {
-    // a head that cannot be read is a head that did not move
+  // A head that moved is not approved whatever the second reading says, so it is not paid for: asked before the first
+  // reading and again after each gap. A head that cannot be read is a head that did not move.
+  const headGone = async (): Promise<boolean> => {
+    try {
+      return ((await options.headMoved?.()) ?? null) !== null
+    } catch {
+      return false
+    }
   }
-  if (moved !== null) return unread()
+  if (await headGone()) return unread()
 
   const added: typeof work = []
   let costUsd = 0
@@ -2080,7 +2082,13 @@ async function runPasses(
       whole = false
       break
     }
-    if (big !== null) await options.standAside?.()
+    if (big !== null && options.standAside !== undefined) {
+      await options.standAside()
+      if (await headGone()) {
+        whole = false
+        break
+      }
+    }
     // A big review keeps a share for the checks, so a last part that fails leaves them something.
     const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
     const ahead = [...deepReads.slice(at).map((): PassName => 'deep-trace'), ...checks]

@@ -125,6 +125,27 @@ describe('where a big review gives way', () => {
     assert.equal(passes.length, gaps[0], 'no pass after the gap')
   })
 
+  it('pays for no deep reading when the head moved in the gap before it', async () => {
+    let moved = false
+    const { result, calls, gaps } = await run(
+      {
+        ...BIG_OPTIONS,
+        // past half of the budget the head is no longer asked about between passes
+        totalBudgetUsd: 2,
+        wouldApprove: async () => true,
+        headMoved: async () => (moved ? 'f'.repeat(40) : null),
+      },
+      (at) => {
+        if (at === 4) moved = true
+      },
+    )
+    assert.ok(result.ok)
+    assert.equal(result.panel.deepTrace, 'failed')
+    assert.equal(gaps.length, 5, 'no further reading, so no further gap')
+    const deep = calls.slice(gaps[4]).filter((c) => effortOf(c.args) === 'xhigh')
+    assert.deepEqual(deep, [])
+  })
+
   const stops: [string, Partial<PanelOptions>, number][] = [
     ['between parts', {}, 0],
     ['before the pass across', {}, 3],
