@@ -126,6 +126,9 @@ async function reread({ context }: State): Promise<Reread> {
   }
 }
 
+const sameSettings = (a: ProwletConfig, b: ProwletConfig): boolean =>
+  JSON.stringify(a) === JSON.stringify(b)
+
 async function start(first: State, stop: AbortSignal, dry: boolean): Promise<number> {
   const { store, context } = first
   const { clock, rng, sleeper, app, setup } = context.ports
@@ -196,7 +199,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     }
     unreadable = false
     const config = read.config
-    if (JSON.stringify(config) === JSON.stringify(state.config)) return
+    if (sameSettings(config, state.config)) return
     const scheduleChanged =
       JSON.stringify(schedulingInputs(config)) !== JSON.stringify(schedulingInputs(state.config))
     const previous = state.config
@@ -360,8 +363,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   const answering = asks.run()
 
-  // What one big review's gaps run (loop.ts). The settings in force are not read again here, so the account and the
-  // limits the big review started under stay as they were until it has posted.
+  // What one big review's gaps run (loop.ts). The settings in force are never replaced here, so the account and the
+  // limits the big review started under stay as they were until it has posted. A gap starts a review only while
+  // config.toml still reads as those settings: the loop applies a change before it claims anything.
   const standingAside = (): Aside => {
     let beside: Beside = { tried: new Set(), big: new Set() }
     return {
@@ -384,7 +388,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           ...(report.failure === undefined ? {} : { failure: report.failure }),
         }
       },
-      next(jobId) {
+      async next(jobId) {
+        const read = await reread(state)
+        // changed or unreadable: nothing starts under settings the owner may have moved on from
+        if (read.kind !== 'text' || !sameSettings(read.config, state.config))
+          return { action: 'idle' }
         syncReserve()
         return scheduling.nextAction(jobId)
       },

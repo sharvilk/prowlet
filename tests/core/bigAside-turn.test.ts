@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { parseEnvelope } from '../../src/core/envelope.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
-import { DAY, MIN, POST, boot, enqueue, newFolder, world } from '../crashRig.js'
-import type { BootOptions, World } from '../crashRig.js'
+import { APPROVE, DAY, MIN, POST, boot, enqueue, newFolder, world } from '../crashRig.js'
+import type { Boot, BootOptions, World } from '../crashRig.js'
 import { json } from '../fake-github.js'
 import { OWNER, pullJson, searchJson, sha } from '../fixtures/github.js'
 import { SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
@@ -420,6 +420,40 @@ describe('a big review lets ordinary ones pass', () => {
         .some((e) => e.detail === '2 interrupted reviews put back in the queue'),
     )
   })
+
+  const approving = (line: string): string => `${APPROVE}first_review_wait_minutes = 0\n${line}\n`
+  const changes: [string, string | null, string[]][] = [
+    [
+      'the approval mode was made stricter',
+      approving('approval_mode = "strict"'),
+      ['part 1', 'last part', '#2'],
+    ],
+    [
+      'the repository was taken off the allow-list',
+      approving('approval_mode = "balanced"')
+        .replace('allow = "all"', 'allow = "list"')
+        .replace('[repos."acme/api"]', '[repos."acme/other"]'),
+      ['part 1', 'last part'],
+    ],
+    ['config.toml no longer reads', 'not = [toml', ['part 1', 'last part', '#2']],
+    ['the file is unchanged', null, ['part 1', '#2', 'last part']],
+  ]
+  for (const [name, after, expected] of changes) {
+    it(`reviews in a gap only under the settings in force: ${name}`, async () => {
+      const before = approving('approval_mode = "balanced"')
+      const run = scripted({
+        during: () => {
+          if (after !== null) booted.configure(after)
+          queued(2)
+        },
+      })
+      const booted: Boot = await boot(w, { reviewer: run.reviewer })
+      bigFirst()
+      await booted.start(before, 3)
+      assert.deepEqual(run.ran.slice(0, expected.length), expected)
+      assert.equal(run.ran.length, expected.length, run.ran.join())
+    })
+  }
 
   it('gives no way in a dry run', async () => {
     const hooks: unknown[] = []

@@ -270,6 +270,8 @@ export type Boot = {
   sleeps: number[]
   /** `prowlet start`, stopped by SIGTERM on its `stopOn`-th sleep; never settles if the process is killed. */
   start(config: string, stopOn?: number, args?: string[]): Promise<{ code: number; out: string }>
+  /** config.toml as the running process reads it from now on. */
+  configure(config: string): void
   /** A stop request, as a service manager or Ctrl-C sends it. */
   signal(name: StopSignal): void
   /** `prowlet review acme/api#1`: the owner's ask, through the command, on the same files. */
@@ -436,6 +438,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     store,
     sleeps,
     signal: (name) => subscribers.forEach((handler) => handler(name)),
+    configure: (text) => void (config = text),
     async start(text, stopAt = 1, args = ['start']) {
       config = text
       stopOn = stopAt
