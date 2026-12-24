@@ -12,6 +12,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A pull request with one commit message over 20,000 characters (a long list from a squashed branch, for example) was
+  never reviewed: it failed as "too big for one review" at every push. One message may now be as long as all of them
+  together may be, 500,000 characters, and the safety scan still reads every one of them whole.
 - A review was thrown away with "a review pass opened a path outside its checkout" although nothing outside was opened: a
   search for many files at once, written as one pattern of more than 512 characters, was not looked at and counted as a
   way out. Patterns are now checked up to 8,192 characters, and one that starts with the checkout's path and then lists

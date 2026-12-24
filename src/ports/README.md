@@ -1264,7 +1264,7 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
                                                                network error), or a commit list that is short or malformed
                                                                ─► failure `pull-unreadable`, no claude; more than 250 commits are read with `git log` from the clone (or too-big past `max_commits`)
                                                                ─► failure `too-big`, before any clone, fetch or claude; so is commit text past what the
-                                                                  pre-trust scan reads (500,000 in all, 20,000 each)
+                                                                  pre-trust scan reads (500,000 characters in all)
     ─► <state>/clones/<owner>/<name>.git exists?
           no ─► store at or over its cap?   yes ─► failure: the clone store is at its size limit ...
               ─► gh found?                  no  ─► failure: GitHub CLI (gh) was not found ...
