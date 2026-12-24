@@ -132,7 +132,7 @@ approve_requires_full_read = true    # true (default): an approval needs every r
 note_aside_holds_approval = true     # true (default): a review in which one of the owner's notes set a finding aside never approves, and when that is all that stands in the way it is left to you with a notice; false: it may approve behind every other gate, and what is written says a note set findings aside (not allowed as false on owner/*)
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval, and under `strict` a lens minor stops the top-up (allowed on owner/*, but an exact entry does not inherit it)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
-approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are minors that need not be fixed before merging may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a finding of the security lens, an intent finding, an open question that is rated above minor, comes from the security lens or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
+approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are minors that need not be fixed before merging may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a finding of the security lens, an open question that is rated above minor, comes from the security lens or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
@@ -1873,8 +1873,8 @@ absorbed others weighs as the most serious of itself and them, in the order secu
 so folding never hides a security finding from the mode. A finding weighs as a security finding when
 the security lens reported it, at any severity, or when it is a major or a blocker of the category `security` from any
 pass (`weighsAsSecurity`; a minor of that category from any other pass is one minor like any other, because that lens
-looks for these on purpose and the others use the word loosely), as an intent finding when its lens is `intent` (at any severity) or any pass tagged it `claim` and it is a major or a blocker
-(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a `claim` minor from any other lens keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
+looks for these on purpose and the others use the word loosely), as an intent finding when its lens is `intent` or any pass tagged it `claim`, and it is a major or a blocker
+(the change does not do, or only partly does, what the pull request says) and it is not a security finding; a minor of that kind keeps the weight of its own severity, one minor like any other, still listed as written (`isIntentFinding` takes the severity; `isIntentOrClaimFinding` keeps the older meaning, any severity, for the kind of a request for changes and for the question rule below); the verdict keeps the four
 parts apart, so a minor of the security lens counts as security, not as a minor. Only entries above a nit are
 counted, so a nit never holds an approval, whatever its category or lens and whatever it was before the checks; only a repository that sets `lowered_holds_approval = true` lets a finding lowered from above a nit hold one. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so
@@ -1924,7 +1924,7 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Minors and a finding lowered to a nit, `lowered_holds_approval = true` (not the default) | Comment | Comment | Comment |
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any finding above a nit from the security lens, or a major or blocker of the security category from any pass (a minor of that category from another pass counts as one minor) | Comment | Comment | Comment |
-| Any finding above a nit that the pull request does not do what it says (from the intent lens at any severity, or a major or blocker tagged `claim` by any other pass: the trace, a lens or the top-up; a tagged minor counts as one minor) | Comment | Comment | Comment |
+| A major or blocker that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up; a minor of that kind counts as one minor) | Comment | Comment | Comment |
 | An open question rated major or blocker, one from the security lens, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not from the security lens, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (when each can follow) | approve with comments |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
@@ -1956,7 +1956,7 @@ because the minors rule never reads them, so the limit applies to the minors and
 great many minors may be too large to hold. A review whose verdict and keys do not fit is not held and stays the
 Comment it posted. A PASS whose only findings are minor questions is not held either: that decision carries no reason
 for the Comment, so nothing says checks were what stopped it. Nothing is held for a sensitive
-change, a review the owner asked for again, a major, a finding of the security or the intent lens, a minor the mode would not approve,
+change, a review the owner asked for again, a major, a finding of the security lens, a minor the mode would not approve,
 or another reviewer's standing request for changes. The owner's notification adds "and an approval with these comments
 waits for them to pass".
 
@@ -7230,7 +7230,7 @@ final coverage is worked out.
    `approve_requires_full_read` false), a refused forbidden tool, the review's budget spent,
    a lowered nit that stands after the owner's dismissals and notes (with `lowered_holds_approval = true`),
    or a finding that stands which an approval could not carry: any finding under `strict`; under
-   `balanced` and `lenient` a major, a blocker, a finding of the security lens or an intent finding ─ yes ─► skip
+   `balanced` and `lenient` a major, a blocker or a finding of the security lens ─ yes ─► skip
                                       │ no
                                       ▼
    readTargets(coverage, every changed file) ─ null ─► skip      (the guard holds as today)

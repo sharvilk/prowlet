@@ -40,7 +40,7 @@ describe('the list at the top of a Comment', () => {
     assert.match(body, /\*\*Fix before merging \(3\)\*\*/)
     assert.match(body, /- `src\/a\.ts:11` major: Pager drops the last page\n/)
     assert.match(body, /minor: The reset link stays valid\. Why now: Anyone with an old message/)
-    assert.match(body, /minor: Nobody answered this\. Nobody said it can follow/)
+    assert.match(body, /minor: Nobody answered this\. PRowlet did not settle whether it can follow/)
     assert.match(body, /\*\*Can follow later \(2\)\*\*/)
     assert.ok(body.indexOf('Fix before merging') < body.indexOf('Can follow later'))
     const inline = comments.map((c) => c.body)
@@ -120,6 +120,21 @@ describe('the owner and the findings views', () => {
       'A name that hides': null,
       'A comment that lies': null,
     })
+    const other = outcomeOf({
+      kept: [
+        finding('S1', { severity: 'minor', category: 'security', title: 'loose', mustFix: NO }),
+        {
+          ...finding('I1', { severity: 'minor', title: 'claim', line: 11, mustFix: NO }),
+          source: { pass: 'reviewer', lens: 'intent' },
+        },
+      ],
+    }).panel
+    const kept = buildReviewRecord({ job: JOB, panel: other, passUsage: [], step: {}, now: 1 })
+    assert.deepEqual(
+      holdingFindingsOf({ ...kept, createdAt: 1 }, {}, []).map((v) => v.fixFirst),
+      [null, null],
+      'a minor that can follow is not marked, about security or about the text',
+    )
     const old = {
       ...record,
       findings: record.findings.map((f) => {

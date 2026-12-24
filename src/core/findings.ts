@@ -95,16 +95,16 @@ export function weighsAsSecurity(
 }
 
 /**
- * Whether a finding about the pull request's own text weighs as intent in an approval: the intent lens reported it at
- * any severity, or it is tagged as an unmet claim of the text and is a major or a blocker. A claim-tagged minor from
- * any other lens keeps the weight of its own severity.
+ * Whether a finding about the pull request's own text weighs as intent in an approval, so that it holds in every mode:
+ * the intent lens reported it, or it is tagged as an unmet claim of the text, and it is a major or a blocker. A minor
+ * keeps the weight of a minor whichever pass reported it.
  */
 export function isIntentFinding(
   lens: string | undefined,
   claim: boolean | undefined,
   severity: string,
 ): boolean {
-  return lens === 'intent' || (claim === true && (severity === 'major' || severity === 'blocker'))
+  return (lens === 'intent' || claim === true) && (severity === 'major' || severity === 'blocker')
 }
 
 /**

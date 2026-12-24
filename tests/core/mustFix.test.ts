@@ -172,19 +172,26 @@ const KINDS: Record<string, (answer: MustFix | undefined) => Finding> = {
   major: (a) => answeredAs(a, { severity: 'major' }),
   blocker: (a) => answeredAs(a, { severity: 'blocker' }),
   security: (a) => lensed(answeredAs(a), 'security'),
-  intent: (a) => lensed(answeredAs(a), 'intent'),
+  'intent minor': (a) => lensed(answeredAs(a), 'intent'),
+  'intent major': (a) => lensed(answeredAs(a, { severity: 'major' }), 'intent'),
+  'minor about security': (a) => answeredAs(a, { category: 'security' }),
 }
+
+/** The kinds a "no" lets through: as a finding, and as a question the verifier could not settle. */
+const PLAIN = ['minor', 'intent minor', 'minor about security']
+const PLAIN_ASKED = ['minor', 'minor about security']
 
 describe('the golden table: a finding, its answer and the mode', () => {
   for (const [kind, of] of Object.entries(KINDS)) {
     for (const [word, answer] of ANSWERS) {
       for (const mode of MODES) {
-        const expected =
-          kind === 'minor' && (mode === 'lenient' || (mode === 'balanced' && word === 'no'))
+        const passes = mode === 'lenient' || (mode === 'balanced' && word === 'no')
+        const expected = PLAIN.includes(kind) && passes
         it(`${kind}, ${word}, ${mode}: ${expected ? 'may approve' : 'holds'}`, () => {
           assert.equal(approves(verdictFrom({ kept: [of(answer)] }), mode), expected)
           const asked = verdictFrom({ unexamined: [of(answer)] })
-          assert.equal(approves(asked, mode), expected, 'the same as a question')
+          const open = PLAIN_ASKED.includes(kind) && passes
+          assert.equal(approves(asked, mode), open, 'as a question')
         })
       }
     }
@@ -278,8 +285,9 @@ describe('over random reviews, under balanced', () => {
           title: `thing ${i}`,
           path: `src/f${i}.ts`,
         }
-        pick([kept, kept, asked]).push(made)
-        holds ||= kind !== 'minor' || word !== 'no'
+        const into = pick([kept, kept, asked])
+        into.push(made)
+        holds ||= !(into === asked ? PLAIN_ASKED : PLAIN).includes(kind) || word !== 'no'
       }
       const verdict = verdictFrom({ kept, unexamined: asked })
       const decided = decideWithSwitch(

@@ -16,7 +16,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   it cannot wait, then says how many can follow later; an inline comment of the first kind says so in its heading.
   `prowlet findings`, the window and the terminal screen mark the same findings. `[publishing] fix_first = false` turns
   the list off.
-
 - `[review] lookups = true` (off unless set) lets the passes that look for problems look things up with four read-only
   tools of PRowlet's own: the commits that changed a file, who last changed each line, the checks on the commit with the
   end of a failed GitHub Actions log, and the comments and reviews on the pull request. What they look up goes to
@@ -31,9 +30,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - Under `approval_mode = "balanced"` no number of minor findings decides an approval any more. The verifier says for
   each finding whether it must be fixed before merging; one minor that must, or that nobody answered for, holds the
-  approval, and any number that can follow are listed with it. An approval that was waiting for checks when you upgrade
-  is not sent, and the review stays the Comment it posted. `strict` and `lenient` are unchanged.
-
+  approval, and any number that can follow are listed with it. That now includes a minor of the intent lens, which held
+  every approval before: a pull request that does not do quite what its text says. A major or a blocker, a finding of
+  the security lens and an open question about what the text says hold as before. An approval that was waiting for checks when you upgrade
+  is not sent, and the review stays the Comment it posted. `strict` is unchanged; `lenient`
+  carries any minor as before, now one of the intent lens too.
 - A pull request left for you to review now says so when a private draft is waiting: "Draft ready, your own review
   needed" instead of "Needs you". With or without a draft the reason comes first, then the title and the counts. The
   webhook's message, the 4-hour reminder, `prowlet inbox`, `prowlet tui` and the window use the same words. The
@@ -49,8 +50,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `owner/*`. Under `approval_mode = "strict"` the pass that opens files left unread now also runs when a lens reported a
   minor, because that minor may still turn out to be a nit.
 - In the `balanced` and `lenient` approval modes a minor finding, or a minor question, about security holds an approval
-  only when the security lens reported it. One from another pass now counts as one minor like any other (one from the
-  intent lens still holds, as every finding of that lens does). A major or a
+  only when the security lens reported it. One from another pass now counts as one minor like any other. A major or a
   blocker about security holds the approval whichever pass found it, as before, and requests for changes are unchanged.
 
 ### Fixed

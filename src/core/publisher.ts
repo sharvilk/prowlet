@@ -831,7 +831,7 @@ function whyFirst(finding: CleanedFinding): string {
   const { mustFix } = finding
   if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
   if (mustFix === undefined && finding.severity === 'minor') {
-    return 'Nobody said it can follow, so it is listed here.'
+    return 'PRowlet did not settle whether it can follow.'
   }
   return ''
 }

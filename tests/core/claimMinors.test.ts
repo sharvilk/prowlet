@@ -1,5 +1,5 @@
-// A finding tagged as an unmet claim of the pull request's text weighs as intent only at major or blocker; the
-// intent lens weighs as intent at every severity. Shown as a golden table of the weight, then of the decision the
+// A finding about the pull request's own text (from the intent lens, or tagged as an unmet claim by any pass) weighs as
+// intent only at major or blocker; as a minor it is a minor like any other. Shown as a golden table of the weight, then of the decision the
 // weight gives under each approval mode, and of the callers that keep the older meaning.
 
 import assert from 'node:assert/strict'
@@ -24,9 +24,9 @@ const on = (f: Finding, lens: 'intent' | 'trace' | 'correctness' | 'security') =
 describe('which findings weigh as intent', () => {
   // [lens, claim, severity, weighs as intent]
   const TABLE: readonly (readonly [string, boolean, Severity, boolean])[] = [
-    ['intent', false, 'minor', true],
+    ['intent', false, 'minor', false],
     ['intent', false, 'major', true],
-    ['intent', true, 'minor', true],
+    ['intent', true, 'minor', false],
     ['intent', true, 'blocker', true],
     ['trace', false, 'minor', false],
     ['trace', false, 'major', false],
@@ -77,23 +77,28 @@ describe('what the weight decides under each approval mode', () => {
     return approvesWithMinors(v.verdict, openApproval(HEAD, { approvalMode: mode }))
   }
 
-  it('a claim-tagged trace minor approves with comments in balanced and lenient, never in strict', () => {
-    assert.equal(decide('trace', true, 'minor', 'balanced'), true)
-    assert.equal(decide('trace', true, 'minor', 'lenient'), true)
-    assert.equal(decide('trace', true, 'minor', 'strict'), false)
-  })
-
-  it('a claim-tagged trace major or blocker, and any intent-lens finding, never approve with minors', () => {
-    for (const mode of ['balanced', 'lenient', 'strict'] as const) {
-      for (const severity of ['major', 'blocker'] as const) {
-        assert.equal(decide('trace', true, severity, mode), false, `${severity} ${mode}`)
-      }
-      assert.equal(decide('intent', false, 'minor', mode), false, `intent ${mode}`)
-      assert.equal(decide('intent', true, 'minor', mode), false, `intent claim ${mode}`)
+  it('a minor about the text that can follow approves with comments in balanced and lenient, never in strict', () => {
+    for (const [lens, claim] of [
+      ['trace', true],
+      ['intent', false],
+      ['intent', true],
+    ] as const) {
+      assert.equal(decide(lens, claim, 'minor', 'balanced'), true, `${lens} ${claim}`)
+      assert.equal(decide(lens, claim, 'minor', 'lenient'), true, `${lens} ${claim}`)
+      assert.equal(decide(lens, claim, 'minor', 'strict'), false, `${lens} ${claim}`)
     }
   })
 
-  it('six claim-tagged minors stop a balanced approval like any six minors', () => {
+  it('a major or a blocker about the text never approves, whatever its answer', () => {
+    for (const mode of ['balanced', 'lenient', 'strict'] as const) {
+      for (const severity of ['major', 'blocker'] as const) {
+        assert.equal(decide('trace', true, severity, mode), false, `${severity} ${mode}`)
+        assert.equal(decide('intent', false, severity, mode), false, `intent ${severity} ${mode}`)
+      }
+    }
+  })
+
+  it('claim-tagged minors nobody answered for hold a balanced approval, however many, like any others', () => {
     const kept = [1, 2, 3, 4, 5, 6].map((n) =>
       on(finding(`F${n}`, { severity: 'minor', claim: true, line: 10 + n }), 'trace'),
     )

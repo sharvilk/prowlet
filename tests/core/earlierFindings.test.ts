@@ -3312,11 +3312,11 @@ describe('a link changes neither finding, and the one entry still weighs the hea
     assert.equal(approves(verdict), false)
   })
 
-  it('counts an earlier intent finding as intent, and asks at the intent level', async () => {
+  it('counts an earlier intent major as intent, and asks at the intent level', async () => {
     const levels = { ...DEFAULT_REQUEST_LEVELS, intent: 'major' as const }
     const minor = await weighedRun(joinedOf({ id: 'F1', lens: 'intent' }))
-    assert.deepEqual([minor.own.lens, minor.verdict.blockingIntent], ['correctness', 1])
-    assert.equal(approves(minor.verdict), false)
+    assert.deepEqual([minor.own.lens, minor.verdict.blockingIntent], ['correctness', 0])
+    assert.equal(approves(minor.verdict), true, 'a minor of the intent lens is a minor')
     const major = await weighedRun(
       confirmedOf({ id: 'F1', lens: 'intent', severity: 'major' }),
       {},

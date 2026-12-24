@@ -407,12 +407,19 @@ describe('folding through the panel verdict', () => {
     assert.equal(approvesWithMinors(tagged.verdict, null), true)
   })
 
-  it('counts an intent-lens finding as intent whether or not it is tagged', () => {
-    const v = panelVerdict(
-      outcomeOf({ kept: [onLens(finding('F1', { severity: 'minor' }), 'intent')] }).panel,
-    )
-    assert.ok(v.ok)
-    assert.equal(v.verdict.blockingIntent, 1)
+  it('counts a major of the intent lens as intent whether or not it is tagged, and its minor as a minor', () => {
+    for (const claim of [true, false]) {
+      for (const [severity, counts] of [
+        ['major', [1, 0]],
+        ['minor', [0, 1]],
+      ] as const) {
+        const v = panelVerdict(
+          outcomeOf({ kept: [onLens(finding('F1', { severity, claim }), 'intent')] }).panel,
+        )
+        assert.ok(v.ok)
+        assert.deepEqual([v.verdict.blockingIntent, v.verdict.blockingMinors], counts, severity)
+      }
+    }
   })
 
   it('counts a folded entry as an intent finding when any member is a tagged major', () => {

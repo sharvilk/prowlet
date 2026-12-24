@@ -23,9 +23,9 @@
 //                               `blocking` split by what an approval mode needs to know, counted after folding: an
 //                               entry that absorbed others counts as the most serious of itself and them (a security
 //                               finding: from the security lens at any severity, or a major or blocker of that
-//                               category from any pass; then an intent finding (from the intent lens at any severity, or a major or blocker from
-//                               any pass with the `claim` tag: the change does not do what the pull request says; a
-//                               claim-tagged minor counts as a minor), then a major or blocker, then a minor), so folding
+//                               category from any pass; then an intent finding (a major or blocker from the intent
+//                               lens, or from any pass with the `claim` tag: the change does not do what the pull
+//                               request says; as a minor it counts as a minor), then a major or blocker, then a minor), so folding
 //                               never hides a finding from the mode
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
 //                               problem, in one file or several, are one entry in these lists (the others are named by
@@ -140,9 +140,8 @@ const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
 /**
  * What an approval mode sees in one finding: a security finding (one the security lens reported, or a major or blocker
- * of the security category from any pass) first, then one from the intent lens or a major or blocker tagged as an unmet claim of the pull
- * request's text, then a major or blocker, then a minor (a claim-tagged minor from another lens is a minor, and so is a
- * minor of the security category that the security lens did not report).
+ * of the security category from any pass) first, then a major or blocker from the intent lens or tagged as an unmet claim of the
+ * pull request's text, then any other major or blocker, then a minor (whatever lens or tag it has, the security lens's apart).
  */
 function weightOf(finding: PanelFinding): Weight {
   if (weighsAsSecurity(finding.category, finding.lens, finding.severity)) return 'security'
