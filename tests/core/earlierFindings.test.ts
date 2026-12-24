@@ -146,7 +146,7 @@ const request: PanelRequest = {
   changedFiles: ['src/a.ts', 'src/b.ts'],
 }
 
-type Answer = { id: string; answer: string; cited?: string; same_as?: string }
+type Answer = { must_fix?: boolean; id: string; answer: string; cited?: string; same_as?: string }
 type FollowupReply =
   | { timedOut: true }
   | { tooLarge: true }
@@ -223,6 +223,7 @@ async function review(spec: Spec) {
           verdict: spec.verdicts?.[(f as { title?: string }).title ?? ''] ?? 'confirmed',
           rests_on: 'code',
           reason: 'the code is as described',
+          must_fix: false,
         }))
         return ranOf(built(JSON.stringify({ verdicts }), ['src/a.ts']))
       }
@@ -621,7 +622,11 @@ describe('a review that checks the earlier findings', () => {
     const earlier = earlierOf({ severity: 'minor' })
     const { panel } = await review({
       earlier,
-      followup: { answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:12 still skips it' }] },
+      followup: {
+        answers: [
+          { id: 'E1', answer: 'still', cited: 'src/a.ts:12 still skips it', must_fix: false },
+        ],
+      },
     })
     assert.equal(panel.gate, 'REVISE')
     assert.deepEqual(
@@ -659,7 +664,14 @@ describe('a review that checks the earlier findings', () => {
       const { panel } = await review({
         earlier,
         followup: {
-          answers: [{ id: 'E1', answer: 'unsure', cited: 'the schema is not in the checkout' }],
+          answers: [
+            {
+              id: 'E1',
+              answer: 'unsure',
+              cited: 'the schema is not in the checkout',
+              must_fix: false,
+            },
+          ],
         },
       })
       assert.deepEqual(panel.blocking, [])
@@ -2895,13 +2907,13 @@ describe('a joined problem and what rests on single findings', () => {
 describe('an earlier finding the follow-up check names as one with a new one', () => {
   const OLD = { id: 'F1', text: 'Last page dropped\nThe loop ends one short.' }
 
-  it('is asked with the new findings, and counts once towards the five minors', async () => {
+  it('is asked with the new findings, and counts once, holding the entry it joins when it must be fixed first', async () => {
     const found = ['Pager off by one', 'b', 'c', 'd', 'e'].map((title, n) =>
       reported(title, { line: 11 + n }),
     )
     const apart = await review({
       earlier: joinedOf(OLD),
-      followup: { answers: [{ id: 'E1', answer: 'still' }] },
+      followup: { answers: [{ id: 'E1', answer: 'still', must_fix: true }] },
       found,
     })
     assert.equal(verdictOf(apart.panel).verdict.blockingMinors, 6)
@@ -2909,11 +2921,20 @@ describe('an earlier finding the follow-up check names as one with a new one', (
 
     const one = await review({
       earlier: joinedOf(OLD),
-      followup: stillSameAs('Pager off by one'),
+      followup: (ids, prompt) => ({
+        answers: ids.map((id) => ({
+          id,
+          answer: 'still',
+          cited: 'src/a.ts:11 as before',
+          same_as: newIdOf(prompt, 'Pager off by one'),
+          must_fix: true,
+        })),
+      }),
       found,
     })
     assert.equal(verdictOf(one.panel).verdict.blockingMinors, 5)
-    assert.equal(decisionOf(one.panel).kind, 'approve')
+    assert.equal(verdictOf(one.panel).verdict.minorsCleared, 4)
+    assert.equal(decisionOf(one.panel).kind, 'comment')
     for (const prompt of one.prompts.filter((p) => !p.startsWith(FOLLOWUP_START)))
       assert.ok(!prompt.includes('Last page dropped'), 'no other pass sees an earlier finding')
   })

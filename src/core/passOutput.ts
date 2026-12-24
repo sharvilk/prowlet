@@ -481,6 +481,8 @@ export type FollowupAnswer = {
    * kept, logged, posted or put in a prompt; `cited` is.
    */
   citedAsWritten?: string
+  /** Its "must_fix", for a finding it says is still there or is unsure about. */
+  mustFix?: MustFix
   /** The new finding it says is the same problem; never set beside `fixed`. */
   sameAs?: string
   /** It said both fixed and `same_as` a new finding, which counts as still there. */
@@ -533,8 +535,11 @@ export function parseFollowup(
     const answer = item.answer as FollowupAnswer['answer']
     const same = typeof item.same_as === 'string' && found.includes(item.same_as)
     const contradicted = answer === 'fixed' && same
+    const asked = answer === 'fixed' ? undefined : readMustFix(item)
+    if (asked !== undefined) signals = addSignals(signals, asked.signals)
     const given: FollowupAnswer = {
       answer: contradicted ? 'still' : answer,
+      ...(asked === undefined ? {} : { mustFix: asked.answer }),
       cited: cited.text,
       citedAsWritten: rawCited,
       ...(same ? { sameAs: item.same_as as string } : {}),

@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import { APPROVED_WITH_COMMENTS_HEADLINE, isOwnApprovalBody } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import { clearState, standing } from '../approvalFixtures.js'
-import { finding } from '../findingFixtures.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
 import { HEAD, WORKFLOW_DIFF, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import type { Finding } from '../../src/core/findings.js'
@@ -18,7 +18,7 @@ const PENDING = clearState(HEAD, { checks: 'pending' })
 const REQUESTED = clearState(HEAD, { changeRequestedBy: [standing('quinn-reviewer')] })
 
 const minor = (id: string, over: Partial<Finding> = {}): Finding =>
-  finding(id, { severity: 'minor', ...over })
+  finding(id, { severity: 'minor', mustFix: FOLLOWS, ...over })
 
 describe('an approval with comments', () => {
   it('is one approval request that carries the minors inline, the nit in the closed section, and says so under a neutral heading', async () => {
@@ -110,8 +110,10 @@ describe('an approval with comments', () => {
     assert.equal((step.notification?.summary ?? '').match(/disagreed/g)?.length, 1)
   })
 
-  it('is a Comment listing the findings when more minors remain than the mode allows, and for strict', async () => {
-    const six = Array.from({ length: 6 }, (_, i) => minor(`m${i + 1}`, { line: 11 + i }))
+  it('is a Comment listing the findings when minors must be fixed before merging, and for strict', async () => {
+    const six = Array.from({ length: 6 }, (_, i) =>
+      minor(`m${i + 1}`, { line: 11 + i, mustFix: { must: true, why: 'Old links stay valid.' } }),
+    )
     const over = build({ ...APPROVE, outcome: outcomeOf({ kept: six }) })
     const step = await over.step()
     assert.deepEqual(over.w.approved(), [])
@@ -252,10 +254,16 @@ describe('an approval with comments', () => {
         ...APPROVE,
         approvalMode: mode,
         prState: PENDING,
-        outcome: outcomeOf({ kept: many }),
+        outcome: outcomeOf({
+          kept: many.map((one) => ({ ...one, mustFix: { must: true, why: '' } })),
+        }),
       })
       const step = await refused.step()
-      assert.equal(step.outcome?.holdsApproval, undefined, `${mode} mode never approves 7 minors`)
+      assert.equal(
+        step.outcome?.holdsApproval,
+        undefined,
+        `${mode} mode never approves minors that must be fixed`,
+      )
     }
   })
 

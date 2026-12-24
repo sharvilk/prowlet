@@ -31,7 +31,7 @@ import {
   isSecurityFinding,
   scrubText,
 } from './findings.js'
-import type { Category, Severity } from './findings.js'
+import type { Category, MustFix, Severity } from './findings.js'
 import { linkedSets } from './linkedSets.js'
 import type { SamePair } from './linkedSets.js'
 import type { FollowupAnswer } from './passOutput.js'
@@ -83,6 +83,8 @@ export type EarlierFinding = {
   raised?: Raised
   /** The id of the owner's note that set this finding aside in that review, when one did. */
   asideNote?: string
+  /** Its "must this be fixed before merging?" answer; absent when no record holds one. */
+  mustFix?: MustFix
   /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
   storedIds?: readonly string[]
   /**
@@ -181,7 +183,17 @@ function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   }
   // Findings joined into one entry stay set aside only when every one of them was set aside by the same note.
   if (base.asideNote === undefined || base.asideNote !== other.asideNote) delete joined.asideNote
+  const answer = joinedAnswer(base.mustFix, other.mustFix)
+  if (answer === undefined) delete joined.mustFix
+  else joined.mustFix = answer
   return joined
+}
+
+/** The answer of two records of one finding: "fix it first" from either, "it can follow" only from both. */
+function joinedAnswer(a: MustFix | undefined, b: MustFix | undefined): MustFix | undefined {
+  if (a?.must === true) return a
+  if (b?.must === true) return b
+  return a === undefined || b === undefined ? undefined : a
 }
 
 /** The settings of the repository that decide which dropped findings and lowered nits held an approval. */
@@ -238,6 +250,14 @@ function raisedOf(
   return { head: from.headSha, ...(text === undefined ? {} : { text }) }
 }
 
+/** The "must_fix" a record holds; a record without one, or with something else there, gives no answer. */
+function storedAnswer(stored: unknown): { mustFix?: MustFix } {
+  if (typeof stored !== 'object' || stored === null) return {}
+  const { must, why } = stored as Record<string, unknown>
+  if (typeof must !== 'boolean') return {}
+  return { mustFix: { must, why: typeof why === 'string' ? line(why, '') : '' } }
+}
+
 export function earlierFindingsOf(
   record: EarlierRecord | null,
   settings: HoldSettings = {},
@@ -279,6 +299,7 @@ export function earlierFindingsOf(
       deletedBefore: deleted.has(comparablePath(kept.file)),
       ...(raised === undefined ? {} : { raised }),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
+      ...storedAnswer(kept.mustFix),
     }
     const seen = candidates.find(
       (candidate) => candidate.earlier.key === key && joins(candidate, kept, earlier.body),
@@ -410,8 +431,11 @@ export function joinLinkedEarlier(
 
 /** What the follow-up pass is shown of each earlier finding. */
 export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPrompt[] =>
-  earlier.map(({ id, severity, category, path, title, body, outside, parts }) => ({
+  earlier.map(({ id, severity, category, path, title, body, outside, parts, mustFix }) => ({
     id,
+    ...((parts ?? [{ mustFix }]).some((part) => part.mustFix === undefined)
+      ? { unanswered: true as const }
+      : {}),
     severity,
     category,
     path,
@@ -656,6 +680,9 @@ export function settleEarlier(input: {
     if (status === 'fixed') continue
     for (const part of parts) {
       const carried = carriedFinding(part, status === 'unsure')
+      // One that no review had an answer for takes the follow-up check's; a stored answer is never changed by it.
+      if (carried.mustFix === undefined && given?.mustFix !== undefined)
+        carried.mustFix = given.mustFix
       // The parts are linked, not rewritten: posting folds them and weighs the entry as the heaviest of them.
       if (part.id !== earlier.id) carried.sameAs = earlier.id
       settled.open.push(carried)
@@ -729,6 +756,7 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     evidence: null,
     suggestion: null,
     ...(earlier.claim ? { claim: true } : {}),
+    ...(earlier.mustFix === undefined ? {} : { mustFix: earlier.mustFix }),
     anchor: 'general',
     ...(earlier.raised === undefined ? {} : { raised: earlier.raised }),
     source: { pass: 'reviewer', lens: earlier.lens },

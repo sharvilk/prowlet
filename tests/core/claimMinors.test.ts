@@ -11,7 +11,7 @@ import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { approvesWithMinors } from '../../src/core/publication-policy.js'
 import { openApproval } from '../approvalFixtures.js'
-import { finding } from '../findingFixtures.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
 import { HEAD, outcomeOf } from '../publishStepRig.js'
 
 type Severity = 'minor' | 'major' | 'blocker'
@@ -71,7 +71,7 @@ describe('what the weight decides under each approval mode', () => {
     mode: 'balanced' | 'lenient' | 'strict',
   ): boolean => {
     const v = panelVerdict(
-      outcomeOf({ kept: [on(finding('F1', { severity, claim }), lens)] }).panel,
+      outcomeOf({ kept: [on(finding('F1', { severity, claim, mustFix: FOLLOWS }), lens)] }).panel,
     )
     assert.ok(v.ok)
     return approvesWithMinors(v.verdict, openApproval(HEAD, { approvalMode: mode }))
@@ -111,7 +111,12 @@ describe('what the weight decides under each approval mode', () => {
     const weigh = (severity: Severity) => {
       const v = panelVerdict(
         outcomeOf({
-          kept: [on(finding('F1', { severity, claim: true, category: 'security' }), 'trace')],
+          kept: [
+            on(
+              finding('F1', { severity, claim: true, category: 'security', mustFix: FOLLOWS }),
+              'trace',
+            ),
+          ],
         }).panel,
       )
       assert.ok(v.ok)

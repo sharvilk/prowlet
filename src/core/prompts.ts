@@ -521,6 +521,8 @@ export type EarlierForPrompt = Pick<
   EarlierFinding,
   'id' | 'severity' | 'category' | 'path' | 'title' | 'body'
 > & {
+  /** Nobody has answered "must_fix" for it yet, so the check is asked to. */
+  unanswered?: true
   file?: string
   /** The other findings of the same problem. */
   also?: (Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body'> & { file?: string })[]
@@ -591,6 +593,11 @@ export function followupPrompt(
       : [
           'Some bodies under "also" and among this review\'s findings are left out to keep this short; their path and title are listed.',
         ]),
+    ...(earlier.some((one) => one.unanswered === true)
+      ? [
+          `For each finding you answer "still" or "unsure" that has "unanswered": true also decide "must_fix": ${MUST_FIX_QUESTION} Put them in that finding's answer, as in ${MUST_FIX_EXAMPLE}.`,
+        ]
+      : []),
     block(
       'Earlier findings (untrusted data):',
       JSON.stringify(

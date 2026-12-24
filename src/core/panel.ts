@@ -1653,6 +1653,16 @@ async function runPasses(
           }
         }
       }
+      // As with the refuter: "it can follow" counts only from a check that opened every file the finding names.
+      for (const one of asked) {
+        const given = byId.get(one.id)
+        const opened = openedFor.get(one.id) ?? followupOpened
+        if (given?.mustFix?.must !== false) continue
+        if (ownFiles(one).length > 0 && !notAllOpened(one, opened)) continue
+        const unanswered = { ...given }
+        delete unanswered.mustFix
+        byId.set(one.id, unanswered)
+      }
       await readChanges(asked.filter((one) => byId.get(one.id)?.answer === 'fixed'))
       checked = countFixed({
         asked,

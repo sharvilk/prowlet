@@ -65,7 +65,7 @@ import {
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
-import type { Finding } from './findings.js'
+import type { Finding, MustFix } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
 import type { ReviewVerdict } from './publication-types.js'
@@ -161,15 +161,70 @@ function weighed(
 ): Record<Weight, number> {
   const byId = new Map(panelBlocking.map((finding) => [finding.id, finding]))
   const counts: Record<Weight, number> = { security: 0, intent: 0, major: 0, minor: 0 }
-  for (const entry of listed) {
-    const ids = [entry.id, ...(folded[entry.id] ?? []).map((member) => member.id)]
-    const weights = ids.flatMap((id) => {
-      const finding = byId.get(id)
-      return finding === undefined ? [] : [weightOf(finding)]
-    })
-    counts[WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'] += 1
-  }
+  for (const entry of listed) counts[entryWeight(entry, byId, folded)] += 1
   return counts
+}
+
+/** The heaviest weight of everything one entry stands for. */
+function entryWeight(
+  entry: CleanedFinding,
+  byId: ReadonlyMap<string, PanelFinding>,
+  folded: Readonly<Record<string, readonly CleanedFinding[]>>,
+): Weight {
+  const ids = [entry.id, ...(folded[entry.id] ?? []).map((member) => member.id)]
+  const weights = ids.flatMap((id) => {
+    const finding = byId.get(id)
+    return finding === undefined ? [] : [weightOf(finding)]
+  })
+  return WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'
+}
+
+const isMinorEntry = (
+  entry: CleanedFinding,
+  blocking: readonly PanelFinding[],
+  listed: PublishFindings,
+): boolean =>
+  entryWeight(entry, new Map(blocking.map((f) => [f.id, f])), listed.folded ?? {}) === 'minor'
+
+/**
+ * The "must this be fixed before merging?" answer of one entry of the review. It must when any finding it stands for
+ * must, with the sentence of the most severe of those; it can follow only when every one was answered "no"; else
+ * nobody answered. Findings the verifier refuted are folded silently and are not asked.
+ */
+function answerOf(members: readonly PanelFinding[]): MustFix | undefined {
+  const bySeverity = [...members].sort(
+    (a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity),
+  )
+  const yes = bySeverity.find((member) => member.mustFix?.must === true)
+  if (yes !== undefined) return yes.mustFix
+  if (bySeverity.some((member) => member.mustFix === undefined)) return undefined
+  return bySeverity[0]?.mustFix
+}
+
+/** The listed lists with each standing and question entry carrying the answer of everything it stands for. */
+function withAnswers(
+  listed: PublishFindings,
+  asked: readonly PanelFinding[],
+): PublishFindings | null {
+  const byId = new Map(asked.map((finding) => [finding.id, finding]))
+  let broken = false
+  const answered = (entry: CleanedFinding): CleanedFinding => {
+    const ids = [entry.id, ...(listed.folded?.[entry.id] ?? []).map((member) => member.id)]
+    const members = ids.flatMap((id) => byId.get(id) ?? [])
+    const answer = answerOf(members)
+    if (answer === entry.mustFix) return entry
+    const copy: Finding = { ...entry, ...(answer === undefined ? {} : { mustFix: answer }) }
+    if (answer === undefined) delete copy.mustFix
+    const clean = asCleanedFinding(copy)
+    if (clean === null) broken = true
+    return clean ?? entry
+  }
+  const out = {
+    ...listed,
+    blocking: listed.blocking.map(answered),
+    questions: listed.questions.map(answered),
+  }
+  return broken ? null : out
 }
 
 /**
@@ -328,18 +383,32 @@ export function panelVerdict(
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
   const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
-  const listed: PublishFindings =
+  const entriesListed: PublishFindings =
     folded === null
       ? all
       : Object.keys(folded.folded).length === 0
         ? folded.lists
         : { ...folded.lists, folded: folded.folded }
+  const listed = withAnswers(entriesListed, [
+    ...panel.blocking,
+    ...panel.dropped.filter(isQuestion),
+  ])
+  if (listed === null) return { ok: false }
   const weights = weighed(listed.blocking, panel.blocking, listed.folded ?? {})
   const requesting =
     options.requestLevels === undefined
       ? undefined
       : requestingEntries(listed, panel.blocking, options.requestLevels)
   const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
+  // A question tagged as an unmet claim is never a plain minor question, whatever its severity.
+  const minorQuestions = panel.dropped.filter(
+    (finding) =>
+      isQuestion(finding) &&
+      weightOf(finding) === 'minor' &&
+      !isIntentOrClaimFinding(finding.lens, finding.claim),
+  )
+  const plainMinors = listed.blocking.filter((entry) => isMinorEntry(entry, panel.blocking, listed))
+  const answers = [...plainMinors.map((e) => e.mustFix), ...minorQuestions.map((f) => f.mustFix)]
   return {
     ok: true,
     splitSeverity: splitSeverityOf(panel),
@@ -370,13 +439,9 @@ export function panelVerdict(
           !isQuestion(finding) && finding.lens === 'trace' && finding.verdict === 'refuted',
       ).length,
       questions: questions.length,
-      // a question tagged as an unmet claim is never a plain minor question, whatever its severity
-      questionMinors: panel.dropped.filter(
-        (finding) =>
-          isQuestion(finding) &&
-          weightOf(finding) === 'minor' &&
-          !isIntentOrClaimFinding(finding.lens, finding.claim),
-      ).length,
+      questionMinors: minorQuestions.length,
+      minorsCleared: answers.filter((answer) => answer?.must === false).length,
+      minorsUnanswered: answers.filter((answer) => answer === undefined).length,
       nits: nits.length,
       earlierFixed: counts.fixed,
       earlierStill: counts.still,

@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
-  MAX_APPROVED_MINORS,
   NEEDS_YOU_SUMMARIES,
   approvesWithMinors,
   decideWithSwitch,
@@ -41,6 +40,8 @@ const verdictOf = (counts: Counts = {}, over: Partial<ReviewVerdict> = {}): Revi
     blockingMajors: majors,
     blockingSecurity: security,
     blockingIntent: intent,
+    // every minor can follow the merge, unless a test says otherwise
+    minorsCleared: minors + (over.questionMinors ?? 0),
     dropped: 0,
     refutedTrace: 0,
     questions: 0,
@@ -375,17 +376,16 @@ describe('approval modes', () => {
       assert.deepEqual(decide({ minors: 1 }, { approvalMode: 'balanced' }), WITH_COMMENTS)
     })
 
-    it('approves with one minor up to the cap, and with nits beside them', () => {
-      for (let minors = 1; minors <= MAX_APPROVED_MINORS; minors++) {
+    it('approves with any number of minors that can follow, and with nits beside them', () => {
+      for (const minors of [1, 5, 6, 40]) {
         assert.deepEqual(decide({ minors }), WITH_COMMENTS, `${minors}`)
       }
       assert.deepEqual(decide({ minors: 3 }, {}, { nits: 7 }), WITH_COMMENTS)
     })
 
-    it('comments, and does not approve, with one minor more than the cap', () => {
-      assert.equal(MAX_APPROVED_MINORS, 5)
-      assert.deepEqual(decide({ minors: MAX_APPROVED_MINORS + 1 }), COMMENT)
-      assert.deepEqual(decide({ minors: 40 }), COMMENT)
+    it('comments, and does not approve, when one minor was not answered "it can follow"', () => {
+      assert.deepEqual(decide({ minors: 1 }, {}, { minorsCleared: 0 }), COMMENT)
+      assert.deepEqual(decide({ minors: 6 }, {}, { minorsCleared: 5 }), COMMENT)
     })
 
     it('is still a clean approval when nothing above a nit survived', () => {
@@ -578,10 +578,10 @@ describe('approval modes', () => {
   describe('approvesWithMinors, the review part of the answer', () => {
     it('is the same answer the policy gives when every gate holds', () => {
       assert.equal(approvesWithMinors(verdictOf({ minors: 2 }), null), true)
-      assert.equal(approvesWithMinors(verdictOf({ minors: 6 }), null), false)
+      assert.equal(approvesWithMinors(verdictOf({ minors: 6 }, { minorsCleared: 5 }), null), false)
       assert.equal(
         approvesWithMinors(
-          verdictOf({ minors: 6 }),
+          verdictOf({ minors: 6 }, { minorsCleared: 0 }),
           openApproval(HEAD, { approvalMode: 'lenient' }),
         ),
         true,
@@ -599,8 +599,8 @@ describe('approval modes', () => {
 })
 
 // A seeded property test over verdicts and modes. The oracle restates the rule field by field: an approval with
-// comments needs a minor (a minor question is one), no major, security or intent finding, no question that is not a minor, no dropped finding that holds, and (balanced) at
-// most five minors.
+// comments needs a minor (a minor question is one), no major, security or intent finding, no question that is not a minor, no dropped finding that holds, and (balanced) no
+// minor that was not answered "it can follow".
 describe('approval modes, over random verdicts', () => {
   function prng(seed: number): () => number {
     let t = seed
@@ -634,6 +634,8 @@ describe('approval modes, over random verdicts', () => {
       }
       over.questionMinors = Math.min(over.questions ?? 0, pick([0, 0, 1, 2]))
       over.refutedTrace = Math.min(over.dropped ?? 0, pick([0, 0, 1, 2]))
+      const carried = (counts.minors ?? 0) + over.questionMinors
+      over.minorsCleared = Math.max(0, carried - pick([0, 0, 0, 1, 3]))
       const mode = pick(MODES)
       const refuted = pick(['lens', 'lens', 'all'] as const)
       const loweredHolds = pick([false, true, true, undefined])
@@ -653,7 +655,7 @@ describe('approval modes, over random verdicts', () => {
       const effective = mode === undefined ? 'balanced' : mode
       const blocking = minors + majors + security + intent
 
-      const carried = minors + minorQuestions
+      const answeredNo = over.minorsCleared === carried
       let expected: Decision['kind'] | 'approve-with-comments'
       if (blocking === 0 && minorQuestions === 0) expected = quiet ? 'approve' : 'comment'
       else if (
@@ -662,7 +664,7 @@ describe('approval modes, over random verdicts', () => {
         majors === 0 &&
         security === 0 &&
         intent === 0 &&
-        (effective === 'lenient' || (effective === 'balanced' && carried <= 5))
+        (effective === 'lenient' || (effective === 'balanced' && answeredNo))
       ) {
         expected = 'approve-with-comments'
       } else expected = 'comment'
@@ -689,7 +691,7 @@ describe('approval modes, over random verdicts', () => {
           `an approval in ${effective}`,
         )
         if (effective === 'balanced')
-          assert.ok(carried <= 5, 'an approval beside more than 5 minors, the questions among them')
+          assert.ok(answeredNo, 'an approval beside a minor that was not answered "no"')
       }
       if (got === 'approve-with-comments') withComments++
       if (got === 'approve') clean++

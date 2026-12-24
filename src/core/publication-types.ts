@@ -55,6 +55,14 @@ export type ReviewVerdict = {
    * approval by itself; every other question does. Absent counts as 0: every question stops the approval.
    */
   questionMinors?: number
+  /**
+   * Of the plain minors (`blockingMinors` and `questionMinors` together), the ones answered "no" to "must this be fixed
+   * before merging?". A `balanced` approval needs every one of them. Absent (a verdict stored before the question was
+   * asked) counts as 0.
+   */
+  minorsCleared?: number
+  /** Of the same minors, the ones nobody answered for; they hold like a "yes". The owner is told how many. */
+  minorsUnanswered?: number
   nits: number
   /**
    * What the follow-up check settled about the findings of earlier reviews of this pull request: cited as fixed, still

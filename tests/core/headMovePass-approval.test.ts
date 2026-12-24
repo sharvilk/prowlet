@@ -2363,6 +2363,7 @@ describe('a hold that waits for running checks and approves with the comments th
     blockingMajors: 0,
     blockingSecurity: 0,
     blockingIntent: 0,
+    minorsCleared: 1,
     dropped: 0,
     refutedTrace: 0,
     questions: 0,
@@ -2567,6 +2568,17 @@ describe('a hold that waits for running checks and approves with the comments th
     r.mutable.settings = { ...SETTINGS, approvalMode: 'lenient' }
     r.mutable.state = clearState(OLD)
     assert.equal((await headMovePass(r.deps)).approved, 1)
+  })
+
+  it('ends a hold whose stored verdict never said which minors can follow', async () => {
+    const r = rig()
+    const { minorsCleared, ...old } = verdictOf()
+    assert.equal(minorsCleared, 1)
+    minorsHold({ verdict: old })
+    r.mutable.state = clearState(OLD)
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(open(), 0)
   })
 
   describe('with findings in the review record', () => {
