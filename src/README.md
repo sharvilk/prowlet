@@ -812,7 +812,8 @@ read. `--repos` replaces the allow-list (repository tables not listed are remove
 background step runs again: a live service is restarted when init wrote or changed config.toml, or when the PRowlet that started it
 (version, node or command file, recorded in the state database when `start` begins) is not the one running init; otherwise a
 service whose file is already exactly right and loaded is left alone. `start` also reads config.toml again at the start of every
-turn, so an allow-list change reaches a running service within one poll even without a restart; a file that no longer reads
+turn, so an allow-list change reaches a running service within one poll even without a restart. A big review is one turn:
+while it runs, a changed file starts no review in its gaps, and the change is applied once it is over. A file that no longer reads
 keeps the last good settings, adds one history row (`config.toml no longer reads: ...`) and is reported by `prowlet status`
 (which refuses an invalid file and prints what is wrong with it) until it is fixed. A file that goes missing
 (moved aside, as `init` itself advises) is treated the same way, with the row `config.toml is gone: ...`, so the queued jobs are not

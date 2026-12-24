@@ -15,7 +15,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A big pull request no longer holds up the ordinary ones that arrive while it is reviewed. Between its parts, before
   the pass across and between the readings before an approval, `prowlet start` reviews and posts up to 3 ordinary pull
   requests, then goes on with the big one. An ordinary one waits for the part that is running, not for the rest.
-  Claude still runs one pass at a time, and your pause, quiet hours, daily cap and usage limit hold as before.
+  Claude still runs one pass at a time, and your pause, quiet hours, daily cap and usage limit hold as before. A
+  change to `config.toml` during a big review starts nothing beside it: it applies once that review is over.
 
 ### Fixed
 

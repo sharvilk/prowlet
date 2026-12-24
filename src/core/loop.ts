@@ -31,7 +31,8 @@
 // `claude` process group and puts the job back; the loop then returns.
 //
 // A big review lets ordinary ones pass. `review` is handed a hook, which the big review calls between
-// its parts, before the pass across them and between its deep readings. One call is one gap:
+// its parts, before the pass across them and between its deep readings. One call is one gap, and `next` answers
+// that nothing may run when config.toml no longer reads as the settings in force:
 //
 //   gap ─► stopped? ─► watch (only when a poll is due) ─► scheduler ─► run? ─► claim an ordinary one
 //    ▲                                                                              │
@@ -47,7 +48,7 @@ import type { FailureKind, WatchFailure } from './watch-types.js'
 
 /** The shortest sleep: a deadline that is already due or a few milliseconds away still waits this long. */
 export const MIN_SLEEP_MS = 1000
-/** The most ordinary reviews one gap of a big review runs, so that the big one always moves on. */
+/** The most ordinary reviews one gap of a big review runs; a pass of the big one follows each gap, so it moves on. */
 export const ASIDE_MOST = 3
 /** How long the loop waits after a claim that found nothing to review before it asks again. */
 export const NOTHING_CLAIMED_MS = 5000

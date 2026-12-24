@@ -480,7 +480,9 @@ from now (`readUsagePause(value, now)`), so a pause whose recorded time lies in 
 that was far ahead) cannot slip past the first cap. With no usable time it backs off: 15 minutes, doubling for each limit in a row, up to 3 hours; limits more than a day apart are not "in a row", and
 when a stated reset keeps being hit straight away the longer back-off wins, so a misread time cannot make the queue
 spin. The back-off stops growing at 3 hours; what ends the waiting is the fifth re-limit in a row (below). The back-off
-count ends when a review works or when 24 hours pass between hits. The
+count ends when a review works or when 24 hours pass between hits. A limit met while the wait an earlier hit began is still
+in force (a review that was already running beside it) is the same limit: it is not counted again, and the later of the two
+ends stands. The
 pause, the job going back to `queued` and today's count taken back are written in one transaction
 (`holdForUsageLimit`). The pause is the state key
 `usageLimit` ([../ports/README.md](../ports/README.md)): a restart keeps it, and a stored value that is not a whole
@@ -790,7 +792,7 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
 
 `start` also runs the head-move pass ([below](#the-head-move-pass-headmovepassts)) from inside the watch step: after a
 watch pass that worked, when the clock has reached the pass's own next time (every 5 minutes; the first one right
-after the start). `run --once` never runs it.
+after the start). The gaps of a big review run it too, on the same clock. `run --once` never runs it.
 
 `start` also looks at the service log (`app.boundLog()`) in the watch step: the first turn, then once a day (and at once when the clock reads earlier than it did at the last look, so a clock set back never holds the next look), in a `--dry` service too: the log is the service's own
 housekeeping. A log over
@@ -1330,8 +1332,11 @@ and before each deep reading an approval needs. An ordinary review never calls i
                                       ▼  one gap, in the same process; no pass of the big review runs meanwhile
      stopped? ─ yes ─► back
         │ no
-     poll due? ─ yes ─► watcher pass, leaving the pull requests under review alone ─ failed ─► back
+     poll due? ─ yes ─► watcher pass, and the head-move pass when it is due, both leaving the
+        │                pull requests under review alone ─ watcher pass failed ─► back
         │
+     config.toml still reads as the settings in force? ─ no ─► back
+        │ yes
      scheduler: run? (the big job does not count as running) ─ no ─► back
         │ yes
      claim an ordinary job ─► review it to its end, posted ─► again, at most 3 times ─► back
@@ -1347,12 +1352,20 @@ claim, asked-for jobs first. Three things differ (`claimReviewJob` with `Beside`
   (`WatchDeps.leave`), so a head that moved is queued by a later pass, as when no pass could run during a review;
 - a job claimed once in a gap is not claimed again in it, so one that failed waits for the next gap.
 
-At most 3 (`ASIDE_MOST`) run in one gap, so the big one always moves on; the fourth and later wait for the next gap. A
+At most 3 (`ASIDE_MOST`) run in one gap, and a gap is followed by a pass of the big review (a part there is no money for
+opens none), so the big one always moves on; the fourth and later wait for the next gap. A
 new pull request still waits `first_review_wait_minutes` for its head to stand still, and one that is not ready at a
 gap waits for the next. A pull request is found by the gap's watcher pass only when a poll is due (GitHub's poll
-interval), so one that arrived in the last seconds of a part may wait one part more. The gap's watcher pass is the
-watcher alone: the head-move pass, the retention sweep and the reading of `config.toml` wait for the loop, so the big
-review ends under the settings it started with.
+interval), so one that arrived in the last seconds of a part may wait one part more.
+
+**Approvals and settings in a gap.** With the watcher pass the gap runs the head-move pass when it is due, on the same
+5-minute clock as the loop's, so an approval given in one gap is taken back in a later one once its head has moved. The
+pull request under review is left out of it (`HeadMovePassDeps.leave`). While `config.toml` names another account than
+the one in force, the gap runs no head-move pass. The retention sweep waits for the loop. The settings in force are never
+replaced in a gap, so the big review ends under the ones it started with, and no review starts under settings the owner
+has changed: before every claim the gap reads `config.toml`, and when it differs from the settings in force, or cannot be
+read, nothing starts. For example, `approval_mode` goes from `balanced` to `strict` during part 2: the gap after it starts
+nothing, and the loop applies `strict` before it reviews the waiting pull request.
 
 **Who gets no gap.** `run --once` (one review and no more), any `--dry` run, and a big review reached without the loop.
 
@@ -1360,15 +1373,18 @@ review ends under the settings it started with.
 clone, money, usage rows, count for the day, published review and notifications. The big review's pool of money is in
 its own panel run, so the ordinary one's cost never counts against it, nor the reverse. No pass of the big review is
 running during a gap, and time limits are per pass, so none of its own runs out. The head is asked about before its
-next pass by the rule between any two passes (`headWatch.ts`), which asks nothing once half the budget is spent. The
+next pass by the rule between any two passes (`headWatch.ts`), which asks nothing once half the budget is spent. Before
+a deep reading it is also asked again after the gap, however much is spent, and a head that moved gets no more readings:
+the review stands as one whose second reading did not finish. The
 clone is not tidied while the big review uses it. Nothing about standing aside is written to the database.
 
 | What happens in a gap | What becomes of the big review |
 | --- | --- |
 | The ordinary review fails, or its pull request moved | goes on; the failure counts as any other does |
-| It meets the usage limit | goes on and meets the limit at its next pass, if it is still there; nothing else starts while the queue is paused. A big review that finishes all the same clears the pause, as any review that works does |
+| It meets the usage limit | goes on and meets the limit at its next pass, if it is still there; nothing else starts while the queue is paused. When the big one meets it too while that wait is in force, it is the same limit and counts once. A big review that finishes all the same clears the pause, as any review that works does |
 | It trips the circuit breaker | goes on; nothing else starts in the hold |
-| An error nothing expected is thrown | goes on to its end and is posted; then the error ends the service, as it would have |
+| An error nothing expected is thrown | goes on to its end and is posted; then the error ends the service, as it would have. If the big review then throws too, both errors are reported, one `prowlet: failed unexpectedly (<code>)` line each |
+| `config.toml` changes or stops reading | goes on under the settings it started with; nothing more starts in its gaps |
 | A stop request | both end and both go back to the queue |
 | The process is killed | at the next start both go back to the queue, once each, and their count comes off the day |
 
