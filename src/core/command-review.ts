@@ -1,7 +1,7 @@
 // `prowlet review <owner/repo#N | link>`: asks for a review of one pull request at the head PRowlet knows.
-// It queues the job; the process that reviews (`run --once`, later the service) takes it from there.
-// It never starts a review itself. Its one GitHub read is a done job that left a PRowlet pending review: it asks
-// whether that review is still pending (never deleting or replacing it).
+// It queues the job and records when the owner asked for it; the process that reviews (`run --once`, later the
+// service) takes it from there. It never starts a review itself. Its one GitHub read is a done job that left a PRowlet
+// pending review: it asks whether that review is still pending (never deleting or replacing it).
 //
 //   backlog | failed | dropped   ──► queued, attempts back at 0     "queued ..."
 //   queued                       ──► moved up, attempts kept        "was already queued; it now goes ahead"
@@ -112,18 +112,20 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
   if (rest.length > 0) return usage(context, SYNOPSIS)
   const ref = readPullRef(context, text, SYNOPSIS)
   if (ref === null) return EXIT_USAGE
-  return withState(context, ({ config, store }) => askReview(context, config, store, ref))
+  return withState(context, ({ config, store }) => askReview(context, config, store, ref, true))
 }
 
 /**
  * The ask itself, on a store that is already open: what `prowlet review` does once the argument is read. A dismissal
- * of a finding makes the same ask, so the pull request is looked at again under every gate.
+ * of a finding makes the same ask, so the pull request is looked at again under every gate. `ownAsk` is true only for
+ * the owner asking for the review itself, which counts as being asked again after a review of their own.
  */
 export async function askReview(
   context: CommandContext,
   config: ProwletConfig,
   store: WatchStore,
   ref: { repo: string; number: number },
+  ownAsk: boolean,
 ): Promise<number> {
   const label = `${ref.repo}#${ref.number}`
   if (!resolveRepo(config.watch, ref.repo).allowed) {
@@ -140,6 +142,7 @@ export async function askReview(
     ref.number,
     now,
     asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
+    ownAsk,
   )
   const latest = store
     .listJobs()

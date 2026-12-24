@@ -1738,6 +1738,30 @@ describe('the owner’s own review and the pull request’s other changes stop a
     assert.equal(notices().length, 2)
   })
 
+  it('a hold of the review the owner asked for stands over their older review, not over a newer one', async () => {
+    const words = (n: number, at: number) => [
+      {
+        id: 9,
+        state: 'COMMENTED',
+        user: { login: OWNER },
+        body: 'by hand',
+        submitted_at: submittedAt(at),
+      },
+      { ...approvedReview(3131, OLD, 'COMMENTED'), id: 3131 + n },
+    ]
+    for (const [n, askedAt, approved] of [
+      [61, T0 - 70_000, 1],
+      [62, T0 - 90_000, 0],
+    ] as const) {
+      const r = rig()
+      const id = hold(n)
+      store.patchState({ ownAsks: { [id]: askedAt } })
+      r.reviews.set(n, words(n, T0 - 80_000))
+      await headMovePass(r.deps)
+      assert.equal(r.w.approved().length, approved, String(askedAt))
+    }
+  })
+
   it('a review by hand after the hold (Request changes, Approve or Comment) settles it with no approval', async () => {
     for (const [i, state] of ['CHANGES_REQUESTED', 'APPROVED', 'COMMENTED'].entries()) {
       const r = rig()

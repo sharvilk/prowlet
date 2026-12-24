@@ -243,7 +243,7 @@ export type PublishStepInput = {
   diagrams: boolean
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
-  state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
+  state: Pick<WatchState, 'login' | 'teamIds' | 'paused' | 'ownAsks'>
   notified: NotifiedJob
   now: number
   /** Read-only: every read the step makes goes through it. */
@@ -1274,7 +1274,7 @@ export async function approvalLook(
   )
   // a reason that lifts by itself leaves a hold, and none is made over a review of the owner's own
   if (why === null || liftsByItself(why)) {
-    const held = await ownWords(input, repo)
+    const held = await ownWords(input, repo, look.settings.holdForOthers)
     if (held !== null && (why === null || held.why === 'own_review')) return { why: held.why }
   }
   if (why === null) return null
@@ -1283,10 +1283,14 @@ export async function approvalLook(
     : { why }
 }
 
-/** Holds an approval or a request back where the owner's own review stands, or where that could not be read. */
+/**
+ * Holds an approval or a request back where the owner's own review stands, or where that could not be read.
+ * `requestHolds`: their own request for changes holds although they asked for this review afterwards.
+ */
 async function ownWords(
   input: PublishStepInput,
   repo: string,
+  requestHolds: boolean,
 ): Promise<{ why: 'own_review' | 'unreadable'; cut?: 'reviews_cut' | 'reviews_partial' } | null> {
   const { login, teamIds } = input.state
   if (login === null) return { why: 'unreadable' }
@@ -1296,6 +1300,7 @@ async function ownWords(
     input.job.number,
     { login, teamIds },
     input.job.claimedAt ?? Number.POSITIVE_INFINITY,
+    { at: input.state.ownAsks?.[input.job.jobId], requestHolds },
   )
   if (stands === false) return null
   if (stands === true) return { why: 'own_review' }
@@ -1404,7 +1409,7 @@ export async function requestLook(
   })
   if (!still) return 'dismissed'
   const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
-  const held = await ownWords(input, repo)
+  const held = await ownWords(input, repo, false)
   return held === null ? null : (held.cut ?? held.why)
 }
 
@@ -1733,7 +1738,8 @@ function heldByEarlierScan(p: Plan): Plan {
 async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): Promise<Plan> {
   const { decision } = p
   if (decision.kind !== 'comment' || !liftsByItself(decision.notApproved)) return p
-  if ((await ownWords(input, repo))?.why !== 'own_review') return p
+  const held = await ownWords(input, repo, input.approval.holdForOthers)
+  if (held?.why !== 'own_review') return p
   return { ...p, decision: { ...decision, notApproved: 'own_review' } }
 }
 

@@ -887,12 +887,15 @@ export type WatchStore = NotificationStore & {
    * outcome, or a `needs_you` outcome that kept a review id, is `draft-pending`. A Comment whose approval was only held back by the pull
    * request's state does not block it: the requeue settles that hold, so the new review decides afresh. The earlier outcome stays until the new
    * review's own replaces it. `none` means no job exists for it.
+   * With `ownAsk` (the owner asking for the review itself) the time is kept in `WatchState.ownAsks` under the job the
+   * ask started or moved up; a job this queues again without it loses its earlier entry.
    */
   requestReview(
     repo: string,
     number: number,
     now: number,
     draft?: { head: string; answer: 'pending' | 'gone' | 'unknown' },
+    ownAsk?: boolean,
   ):
     | 'queued'
     | 'again'

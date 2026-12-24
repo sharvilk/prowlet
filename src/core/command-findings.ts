@@ -287,6 +287,7 @@ async function queueReview(
     config,
     store,
     ref,
+    false,
   )
   const review = answered
     .join(' ')

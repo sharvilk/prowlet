@@ -584,13 +584,23 @@ limit and waits to run again, and another person's review uses your request up, 
 the new head. Like a first review, it waits there for the head to stand still. It is not carried once you or your team were
 taken off by hand, and a review that had not started when the request was used up is dropped from the queue.
 
-**PRowlet never goes over your own words.** If you have a review of your own on the pull request (any review you submitted
-that PRowlet did not write, a reply in a thread included) that is newer than the last time you or your team were asked, or
-that you wrote after PRowlet's review started, PRowlet does not approve and does not request changes: it posts the Comment.
-The Comment does not mention it; your notification says why there was no approval, and no approval is left waiting on the
-checks. Ask for a review again **on GitHub** and PRowlet may approve again; `prowlet review` and the window's Review again
-do not count as asking there, so after a review of your own they give a Comment. The same holds for an approval that
-waits on checks, and where your reviews or the pull request's history cannot be read.
+**PRowlet never goes over your own words.** A review of your own is any review you submitted on the pull request that
+PRowlet did not write, a reply in a thread included. While yours is the last word, PRowlet does not approve and does not
+request changes: it posts the Comment, which does not mention it. Your notification says why there was no approval, and no
+approval is left waiting on the checks. PRowlet may approve or request changes again once you have asked after your
+newest review, in either of two ways:
+
+- **On GitHub**, by asking for your own or your team's review again. This holds for every review from then on, follow-ups
+  of later pushes included.
+- **On this Mac**, with `prowlet review` or Review again (in the window or the terminal UI). This counts for the one
+  review that the ask starts, and for the held approval that review may leave. A follow-up of a later push needs a new
+  ask, and so does a commit pushed before that review started. An ask made while a review is already running changes
+  nothing for it.
+
+A review of yours written after you asked, while PRowlet reads, wins again: a Comment. Your own request for changes, while
+it stands, is not lifted by an ask on this Mac where the repository has `hold_for_others = true` (the default): dismiss it,
+approve, or ask on GitHub. Every other rule still applies (the safety scan, a review that may only comment, the checks).
+Where your reviews or the pull request's history cannot be read, PRowlet posts the Comment.
 
 **Follow-ups stop when you are taken off.** GitHub takes a team off the requested reviewers as soon as one of its members
 reviews, and records no removal; a removal by hand it does record. When you are no longer listed and a new commit

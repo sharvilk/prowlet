@@ -711,10 +711,10 @@ export type TurnResult = {
 /** What the publish step reads of the watcher's state; a database that cannot be read gives "unknown", which the policy sends to the owner. */
 function watcherState(store: State['store'], account: string): PublishStepInput['state'] {
   try {
-    const { login, teamIds, paused } = store.getState()
+    const { login, teamIds, paused, ownAsks = {} } = store.getState()
     // A login that is not the pinned account's is unknown, which the policy sends to the owner.
     if (login !== null && !sameLogin(login, account)) return { login: null, teamIds: null, paused }
-    return { login, teamIds, paused }
+    return { login, teamIds, paused, ownAsks }
   } catch {
     return { login: null, teamIds: null, paused: false }
   }

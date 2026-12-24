@@ -3632,13 +3632,40 @@ PRowlet sends no approval and no request for changes over a review of the owner'
  the owner's submitted reviews without PRowlet's marker (any state, a thread reply included)
         none ─► does not stand (no timeline read)
         one submitted after the review was claimed (ReviewJob.claimedAt; for a hold, when it was made) ─► stands
+        else the owner asked for this job's review on this Mac in a later second than the newest of them
+             (WatchState.ownAsks[jobId]) ─► does not stand (no timeline read), unless hold_for_others is true,
+             this is an approval and their standing opinion is a request for changes
         else the newest of them is not older than the newest review_requested for the owner or a team of theirs ─► stands
                                                   older than it (asked again since) ─► does not stand
  reviews unreadable or cut, or the timeline unreadable ─► cannot say: held the same way
 ```
 
-Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. Asked again at
-10:30 instead of no request after 10:00: it may approve.
+**The ask on this Mac.** `prowlet review`, and Review again in the window and the terminal UI, run `reviewCommand`, which
+tells `WatchStore.requestReview` that the ask is the owner's own. The store keeps the time in the `kv` table under
+`ownAsks`, as `{ "<job id>": <milliseconds> }`. A job is one commit of one pull request, so the ask reaches that review
+and the held approval it may leave, and nothing else:
+
+```text
+ requestReview                                          ownAsks[job]
+   queued ──► moved up          (the owner's own ask)   set
+   done, failed, dropped, backlog ──► queued  (own)     set
+   the same, asked by a dismissal of a finding          dropped
+   reviewing                                            unchanged: the running review started without it
+ saveCheck
+   a later push                 a new job               none
+   a head that comes back       the old row revived     dropped
+```
+
+GitHub gives a review's time in whole seconds, so an ask within the same second does not count. The ask's time is this
+Mac's clock and the review's is GitHub's, as for the claim time.
+
+Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. With a request on
+GitHub at 10:30 it may approve. With Review again at 11:30 instead, the review that click starts may approve, and the
+follow-up of a 12:00 push posts a Comment again.
+
+`hold_for_others = false` lets an ask on this Mac lift the owner's own request for changes too, as it lets PRowlet approve
+over anyone else's. Without an ask, that request holds in both settings. A request for changes of PRowlet's own is never
+held back by the owner's.
 
 | Road to an approval or a request | What looks | Held |
 | --- | --- | --- |
@@ -3646,7 +3673,7 @@ Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follo
 | a Comment decided with a reason that lifts by itself | before the post | `own_review` replaces the reason, so no hold is made |
 | a request for changes | `requestLook`, after everything else | `own_review`; a cut list says `reviews_cut` or `reviews_partial` |
 | taking PRowlet's request back, then approving | the take-back runs (it is PRowlet's own request); the approval passes `approvalLook` | the Comment |
-| a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` | the hold ends with a needs-you; cannot say: left for the next pass |
+| a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` with the ask of the job that made the hold | the hold ends with a needs-you; cannot say: left for the next pass |
 | found already posted after a crash | writes nothing | not applicable |
 
 The posted Comment says nothing of it. The owner's notification says
