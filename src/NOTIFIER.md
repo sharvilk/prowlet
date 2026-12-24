@@ -199,7 +199,7 @@ The alerts that watch it: `prowlet status` (the unsent count, the given-up count
 | Kind | Headline | Wants a reminder |
 | --- | --- | --- |
 | `draft_ready` | PRowlet: Draft ready | yes |
-| `needs_you` | PRowlet: Needs you, or a held pull request's own words (below) | yes |
+| `needs_you` | PRowlet: Needs you, or "Draft ready, your own review needed" (below) | yes |
 | `no_findings` | PRowlet: No findings | no |
 | `posted` | PRowlet: Review posted | no |
 | `approved` | PRowlet: Approved | no |
@@ -231,15 +231,16 @@ A `needs_you` event about a pull request has its own words, chosen by `[notify] 
  row ── eventOf ──► event { kind: needs_you, draft: true when the row has a review id }
                       │
         headline ─────┤
-          reason_first│ "Draft ready, your own review needed" / "Your own review needed"   body: reason · title · counts
+          reason_first│ "Draft ready, your own review needed", or "Needs you" (no draft)    body: reason · title · counts
           needs_you   │ "Needs you"                                                       body: title · counts · reason
           reason_only │ the reason, without its full stop                                 body: title · counts
                       │                              (reason · title · counts when the headline cut the reason)
 ```
 
 The reason may use the whole 200-character body: the title is cut to what is left, and left out when under 12
-characters remain. Without a reason, `reason_only` says what `reason_first` says. The reminder's summary is the
-headline followed by ", untouched for 4 hours"; a long reason is cut so those words stay. The webhook's `text` and
+characters remain; the counts are left out when even they do not fit. Without a draft the headline stays "Needs you":
+some of those reasons ask for no review ("You reviewed the pull request yourself ..."). Without a reason, `reason_only`
+says what `reason_first` says. The reminder's summary is the headline followed by ", untouched for 4 hours"; a long reason is cut so those words stay. The webhook's `text` and
 `content` read `PRowlet: <headline>: owner/repo#N · <reason>` and then the title with the counts on the next line;
 `event` is the same under every setting. The inbox, the terminal UI and the window get the words as the item's
 `headline`, which is absent where the kind's own words apply.

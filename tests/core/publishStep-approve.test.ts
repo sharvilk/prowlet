@@ -933,6 +933,28 @@ describe('what a Comment found already posted for the head is', () => {
     assert.deepEqual(byHand.w.approved(), [])
   })
 
+  it('a fault after a posted review was found never calls that review a draft', async () => {
+    const t = build({
+      ...APPROVE,
+      reviews: [
+        {
+          id: 55,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `${APPROVED_HEADLINE}\n\n${markerFor(HEAD)}`,
+        },
+      ],
+      approvalLogged: true,
+    })
+    t.input.approval.approvalLogged = () => {
+      throw new Error('the database is locked')
+    }
+    const step = await t.step()
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.equal(step.notification?.reviewId, null)
+    assert.deepEqual(t.w.approved(), [])
+  })
+
   it('a kept draft the owner sent as an approval is never claimed, even with an approval record: it has no approval headline', async () => {
     const sent = [
       {

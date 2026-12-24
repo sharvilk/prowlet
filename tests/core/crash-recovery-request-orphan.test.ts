@@ -119,7 +119,7 @@ describe('a request that landed although GitHub refused it', () => {
       assert.equal(adopted.length, 1)
       assert.equal(
         notificationText(adopted[0]!).title,
-        'PRowlet: Your own review needed',
+        'PRowlet: Needs you',
         'not a "Review posted" notification',
       )
       const since = w.clock.now() - 24 * 60 * MIN

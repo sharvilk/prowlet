@@ -87,7 +87,7 @@ describe('notificationText', () => {
 
   it('says what each kind is', () => {
     const title = (kind: NotifyEvent['kind']): string => notificationText({ ...event, kind }).title
-    assert.equal(title('needs_you'), 'PRowlet: Your own review needed')
+    assert.equal(title('needs_you'), 'PRowlet: Needs you')
     assert.equal(title('no_findings'), 'PRowlet: No findings')
     assert.equal(title('approved'), 'PRowlet: Approved')
     assert.equal(title('failed'), 'PRowlet: Review failed')

@@ -557,7 +557,13 @@ describe('reminders', () => {
       ),
       'Needs you, untouched for 4 hours',
     )
-    assert.equal(await summaryOf(rig(), 2), 'Your own review needed, untouched for 4 hours')
+    assert.equal(
+      await summaryOf(
+        rig(() => 'reason_only'),
+        2,
+      ),
+      'Left to you, untouched for 4 hours',
+    )
   })
 
   for (const kind of ['account_mismatch', 'account_unavailable'] as const) {

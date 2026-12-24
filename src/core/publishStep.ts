@@ -1870,10 +1870,19 @@ async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): 
   return { ...p, decision: { ...decision, notApproved: 'own_review' } }
 }
 
+/** What a live step has done so far, for the answer when a later part of it throws. */
+type Trace = {
+  reviewId: number | null
+  /** That review was posted: it is no draft. */
+  posted?: boolean
+  body?: string
+  scanHeld?: boolean
+}
+
 async function liveEffect(
   input: PublishStepInput,
   planned: Plan,
-  trace: { reviewId: number | null; body?: string; scanHeld?: boolean },
+  trace: Trace,
   tookBack: boolean,
 ): Promise<PublishStepResult> {
   const { job, http, notified, now } = input
@@ -1960,6 +1969,7 @@ async function liveEffect(
     const earlier = before ?? (await owned())
     if (earlier.postedForHead !== null) {
       trace.reviewId = earlier.postedForHead
+      trace.posted = true
       // A request the ledger wrote before a crash is recorded as the standing request it is.
       if (earlier.postedState === 'CHANGES_REQUESTED') {
         const adopted = await adoptedRequest(input, p, repo, viewer, earlier.postedForHead)
@@ -2101,9 +2111,11 @@ async function liveEffect(
   switch (result.kind) {
     case 'approved':
       trace.reviewId = result.reviewId
+      trace.posted = true
       return approved(input, p, result.reviewId)
     case 'requested':
       trace.reviewId = result.reviewId
+      trace.posted = true
       return requested(
         input,
         p,
@@ -2128,6 +2140,7 @@ async function liveEffect(
       }
     case 'posted':
       trace.reviewId = result.reviewId
+      trace.posted = true
       return posted(
         input,
         p,
@@ -2264,7 +2277,7 @@ async function liveEffect(
  * fault inside it ends as a needs-you notice (naming the pending review, if one was already made).
  */
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
-  const trace: { reviewId: number | null; body?: string; scanHeld?: boolean } = { reviewId: null }
+  const trace: Trace = { reviewId: null }
   try {
     // a request the owner dismissed on GitHub is settled before anything is decided or said of it
     if (!input.dry) {
@@ -2301,13 +2314,15 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     const held = trace.scanHeld === true ? { ...step, scanHeld: true as const } : step
     return trace.body === undefined ? held : { ...held, draftText: trace.body }
   } catch {
-    return unexpected(input, trace.reviewId)
+    return unexpected(input, trace)
   }
 }
 
-function unexpected(input: PublishStepInput, reviewId: number | null): PublishStepResult {
+function unexpected(input: PublishStepInput, trace: Trace): PublishStepResult {
+  const { reviewId } = trace
   const note = 'could not decide what to post'
-  const id = reviewId === null ? null : String(reviewId)
+  // The notice names a review only while it is a draft: one already posted is not waiting for the owner to send it.
+  const id = reviewId === null || trace.posted === true ? null : String(reviewId)
   const notification =
     id !== null && /^[0-9]{1,15}$/.test(id)
       ? publisherNotification(

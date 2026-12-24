@@ -58,7 +58,7 @@ describe('macOS channel', () => {
     const after = call.args.slice(call.args.indexOf('--') + 1)
     assert.deepEqual(after, [
       '\u201cx" & do shell script "touch /tmp/x" & " line\\two\u201d',
-      'PRowlet: Your own review needed',
+      'PRowlet: Needs you',
       'acme/api#7',
     ])
     assert.ok(!call.args.slice(0, call.args.indexOf('--')).join(' ').includes('touch'))
@@ -153,7 +153,7 @@ describe('webhook channel', () => {
         }
         assert.equal(sent.version, 1)
         assert.equal(sent.event.kind, 'needs_you')
-        assert.match(sent.text, /^PRowlet: Your own review needed: acme\/api#7/)
+        assert.match(sent.text, /^PRowlet: Needs you: acme\/api#7/)
       },
     )
   })
@@ -439,7 +439,7 @@ describe('[notify] headline reaches both channels', () => {
   it('writes the chosen words on the desktop and on the webhook', async () => {
     for (const [headline, words] of [
       ['needs_you', 'Needs you'],
-      ['reason_first', 'Your own review needed'],
+      ['reason_first', 'Draft ready, your own review needed'],
     ] as const) {
       const fake = recordingProcesses(() => Promise.resolve(ran()))
       await withServer(
@@ -448,7 +448,7 @@ describe('[notify] headline reaches both channels', () => {
           await createNotifier(
             { macos: true, webhook: url, headline },
             { processes: fake, platform: 'darwin' },
-          ).send(event)
+          ).send({ ...event, draft: true })
           assert.ok((fake.calls[0] as Call).args.includes(`PRowlet: ${words}`))
           const sent = JSON.parse(hits[0]?.body ?? '') as { text: string }
           assert.ok(sent.text.startsWith(`PRowlet: ${words}: `), sent.text)

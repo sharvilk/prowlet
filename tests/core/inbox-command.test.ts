@@ -153,7 +153,7 @@ describe('prowlet inbox', () => {
         'prowlet inbox   2 need you',
         '',
         '  needs you',
-        '    acme/api#7  your own review needed  2 h ago  “Big one”',
+        '    acme/api#7  needs you  2 h ago  “Big one”',
         '      The pull request comes from a fork, so it needs your own review.',
         '      https://github.com/acme/api/pull/7',
         '    acme/api#412  draft ready  2 h ago  “Add retry to the uploader”',

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { REQUEST_NOTICES } from '../../src/core/changeRequests.js'
 import { resolveConfig, describeSettings } from '../../src/core/config.js'
 import { eventOf, reminderNotification } from '../../src/core/notifications.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
@@ -15,7 +16,7 @@ import { webhookPayload } from '../../src/core/webhookPayload.js'
 
 const REASON = 'The pull request comes from a fork, so it needs your own review.'
 const DRAFT_HELD = 'Draft ready, your own review needed'
-const HELD = 'Your own review needed'
+const HELD = 'Needs you'
 const ACCOUNT = '[github]\naccount = "octo-owner"\n'
 
 const event: NotifyEvent = {
@@ -107,6 +108,25 @@ describe('the headline of a pull request left for the owner', () => {
       notificationText({ ...event, summary: longer, title: 'x'.repeat(150) }).body,
       `${longer} · 1 major`,
     )
+  })
+
+  it('without a draft it asks for no review, since the reason may say there is nothing to review', () => {
+    for (const summary of [
+      'You reviewed the pull request yourself after PRowlet held its approval back, so PRowlet did not approve it.',
+      REQUEST_NOTICES.adopted,
+    ]) {
+      const text = notificationText({ ...event, summary, counts: undefined, draft: undefined })
+      assert.equal(text.title, 'PRowlet: Needs you')
+      assert.ok(text.body.startsWith(summary.slice(0, 190)), text.body)
+    }
+  })
+
+  it('a reason with no room beside it for the counts is said without them, cut once', () => {
+    const { body } = notificationText({ ...event, summary: 'word '.repeat(60) })
+    assert.ok(body.length <= 200 && /[^\u2026]\u2026$/.test(body), body)
+    const fits = 'r'.repeat(190)
+    assert.equal(notificationText({ ...event, summary: fits }).body, `${fits} · 1 major`)
+    assert.equal(notificationText({ ...event, summary: `${fits}r`, title: '' }).body, `${fits}r`)
   })
 
   it('reason_only: the reason is the headline, and is said again only when the headline cut it', () => {

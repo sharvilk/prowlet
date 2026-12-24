@@ -58,7 +58,7 @@ function listed(items: readonly string[]): string {
   return items.length < 2 ? last : `${items.slice(0, -1).join(', ')} and ${last}`
 }
 
-function whyScrutiny(kinds: readonly FileKind[]): string {
+function whyRisky(kinds: readonly FileKind[]): string {
   const changed = (Object.keys(KIND_WORDS) as FileKind[]).filter((kind) => kinds.includes(kind))
   const named = changed.map((kind) => KIND_WORDS[kind])
   return `${named.length === 0 ? 'a file on the risk list' : listed(named)} changed`
@@ -71,11 +71,15 @@ export function whyLine(
 ): string {
   // A second reading can break a tie again: each pass is said once.
   const ran = [...new Set(lensesRan)]
-  const always = ran.filter((lens) => ALWAYS.has(lens))
+  // A big pull request of only documents, tests or data has no correctness pass, and a security pass only for a risky file.
+  const forRisk = (lens: string): boolean =>
+    lens === 'security' && !ran.includes('correctness') && facts.riskKinds.length > 0
+  const always = ran.filter((lens) => ALWAYS.has(lens) && !forRisk(lens))
   const others = ran
-    .filter((lens) => !ALWAYS.has(lens))
+    .filter((lens) => !always.includes(lens))
     .map((lens) => {
-      if (lens === 'scrutiny') return `scrutiny (${whyScrutiny(facts.riskKinds)})`
+      if (lens === 'scrutiny' || lens === 'security')
+        return `${lens} (${whyRisky(facts.riskKinds)})`
       const known = Object.hasOwn(TRIGGERED, lens) ? TRIGGERED[lens] : undefined
       return known === undefined ? shown(lens) : `${known[0]} (${known[1]})`
     })

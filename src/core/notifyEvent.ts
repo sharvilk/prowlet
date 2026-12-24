@@ -215,7 +215,6 @@ export function headline(kind: NotifyKind, summary?: string | null): string {
 }
 
 const DRAFT_HELD = 'Draft ready, your own review needed'
-const HELD = 'Your own review needed'
 
 /** A reason as a headline: one line, without its closing full stop. */
 const reasonHeadline = (summary: string | null | undefined): string =>
@@ -223,8 +222,8 @@ const reasonHeadline = (summary: string | null | undefined): string =>
 
 /**
  * The headline of a pull request left for the owner, or null where the kind's own words apply: another
- * kind, a notice about PRowlet itself, or `headline = "needs_you"`. `draft` says a pending review exists;
- * without one the words never claim a draft.
+ * kind, a notice about PRowlet itself, or `headline = "needs_you"`. `draft` says a pending review exists.
+ * Without one it stays "Needs you": some of those reasons ask for no review ("You reviewed it yourself ...").
  */
 export function heldHeadline(
   style: HeadlineStyle,
@@ -233,7 +232,7 @@ export function heldHeadline(
   if (style === 'needs_you' || item.kind !== 'needs_you' || !item.pull) return null
   const reason = style === 'reason_only' ? reasonHeadline(item.summary) : ''
   if (reason !== '') return reason
-  return item.draft ? DRAFT_HELD : HELD
+  return item.draft ? DRAFT_HELD : HEADLINES.needs_you
 }
 
 /** A waiting item as a terminal list shows it: its headline in the middle of a line, and whether that is its reason. */
@@ -283,11 +282,12 @@ const joined = (parts: readonly string[]): string => parts.filter((p) => p !== '
 
 /**
  * The body of a held pull request: the reason, then the title, then the counts. The title gives way first,
- * so the reason survives whole. `told` says the headline already holds the whole reason.
+ * then the counts, so the reason keeps all the room there is. `told` says the headline already holds the whole reason.
  */
 function heldBody(event: NotifyEvent, told: boolean): string {
   const reason = told ? '' : cleanLine(event.summary, LIMITS.body)
-  const counts = describeCounts(event.counts)
+  const all = describeCounts(event.counts)
+  const counts = joined([reason, all]).length > LIMITS.body ? '' : all
   const rest = joined([reason, counts])
   const room = LIMITS.body - rest.length - (rest === '' ? 0 : ' · '.length) - 2
   const title =

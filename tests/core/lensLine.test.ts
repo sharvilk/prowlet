@@ -36,6 +36,19 @@ describe('the footer’s line about the passes', () => {
     )
   })
 
+  it('a big pull request of only documents or data: security ran for the risky file, not always', () => {
+    const facts = { riskKinds: ['agent_instructions' as const], opened: false }
+    assert.equal(
+      whyLine(['intent', 'security', 'lighter'], facts, shown),
+      'Lenses: intent (always); security (an agent instructions file changed); tests and documents, lighter (a big pull request).',
+    )
+    // no risky file is on record: nothing is claimed about one
+    assert.equal(
+      whyLine(['intent', 'security'], quiet, shown),
+      'Lenses: intent, security (always).',
+    )
+  })
+
   it('a follow-up, a top-up and the reading pass, each with its reason, a pass named once', () => {
     assert.equal(
       whyLine(

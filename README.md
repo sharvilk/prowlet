@@ -381,12 +381,12 @@ acme/api#412
 The pull request comes from a fork, so it needs your own review. · “Add retry” · 1 major
 ```
 
-"Draft ready" is said only when a private draft is waiting; without one the headline is "Your own review needed". The
-reason is kept whole and the title is shortened, or left out, to make room. `[notify] headline` chooses:
+"Draft ready" is said only when a private draft is waiting; without one the headline stays "Needs you", because what is
+needed differs. The reason has all the room of the text, 200 characters: the title is shortened, or left out, before it. `[notify] headline` chooses:
 
 | `headline` | What it says first |
 | --- | --- |
-| `"reason_first"` (default) | "Draft ready, your own review needed" or "Your own review needed", then the reason |
+| `"reason_first"` (default) | "Draft ready, your own review needed", or "Needs you" without a draft, then the reason |
 | `"needs_you"` | "Needs you", then the title, the counts and the reason, as before this setting |
 | `"reason_only"` | the reason itself; when it is too long for a headline it is also told whole in the text below |
 
