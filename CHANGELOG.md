@@ -24,6 +24,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A pull request with one commit message over 20,000 characters (a long list from a squashed branch, for example) was
+  never reviewed: it failed as "too big for one review" at every push. One message may now be as long as all of them
+  together may be, 500,000 characters, and the safety scan still reads every one of them whole.
 - After about a day the menu bar owl showed a problem that was not there ("Can't reach PRowlet") and stopped updating:
   every question it asked left a file open until macOS allowed no more. It now closes each one. This is in the app that
   draws the owl, so the fix needs `prowlet menubar install` too; until then, logging out and in clears it.

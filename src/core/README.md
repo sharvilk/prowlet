@@ -1573,11 +1573,11 @@ match costs the pull request its approval at that commit, and a hit inside `REVI
 ### The cap
 
 Each source is read up to a cap and a longer one raises `scan-truncated`, which counts as a hit, so a large pull
-request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; each commit
-message 20,000 and all commit messages together 500,000; the diff text 4,000,000 (counted on the whole diff, context
+request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; all commit
+messages together 500,000 (one message may use the whole of it); the diff text 4,000,000 (counted on the whole diff, context
 and removed lines included). These are protective bounds against hostile input, not limits on a review, and no setting
 raises them. Because a cut is a hit that can never be posted, the review runner applies the same sizes earlier: a diff
-over 4,000,000 characters, or commit text over 500,000 in all or 20,000 for one message, ends as `too-big` before any
+over 4,000,000 characters, or commit text over 500,000 in all, ends as `too-big` before any
 paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule is a length compare against
 `DEFAULT_LIMITS.diffChars`). Git is ended at four bytes a character of the smaller of `max_diff_chars` and the scan's
 diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
