@@ -154,7 +154,7 @@ function report(
     for (const r of failures) {
       view.error(`${r.message}${r.fix === null ? '' : ` ${r.fix}`}`)
     }
-    view.finish(code, {
+    view.end(code, {
       title: warned === 0 ? 'All is well' : `All is well, with ${counted(warned)}`,
       rest: `${counts}.`,
       again: 'prowlet doctor',

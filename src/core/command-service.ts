@@ -85,7 +85,7 @@ export async function restartCommand(context: CommandContext): Promise<number> {
       },
     ])
     const code = await restart(context, view, () => (restarted = false))
-    view.finish(code, restarted ? { title: 'PRowlet is back' } : {})
+    view.end(code, restarted ? { title: 'PRowlet is back' } : {})
     return code
   } finally {
     view.dispose()

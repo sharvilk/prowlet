@@ -7,7 +7,7 @@
 //                                             while it runs are held and follow it; lines that only say what is
 //                                             being waited for are dropped, since the list says it
 //
-// The terminal is given back on every way out: `finish`, `dispose`, the process exiting (a thrown error too) and,
+// The terminal is given back on every way out: `end`, `dispose`, the process exiting (a thrown error too) and,
 // while the command does not listen for them itself, Ctrl-C, `kill` and a closed terminal, after which the process
 // ends by that same signal. The timer behind the moving eyes never keeps the process running.
 
@@ -56,8 +56,8 @@ export type Progress = {
   waiting(text: string): void
   clear(): void
   /** Ends the list; a code other than 0 marks the running step as failed and says what to do. */
-  finish(code: number, ending?: Ending): void
-  /** Gives the terminal back; harmless after `finish`. */
+  end(code: number, ending?: Ending): void
+  /** Gives the terminal back; harmless after `end`. */
   dispose(): void
 }
 
@@ -143,7 +143,7 @@ function plainProgress(io: Io): Progress {
     pause: nothing,
     waiting: nothing,
     clear: nothing,
-    finish: nothing,
+    end: nothing,
     dispose: nothing,
   }
 }
@@ -240,7 +240,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
     terminal.write(HIDE_CURSOR)
     const stopTimer = terminal.every(REDRAW_MS, draw)
     const unguard = terminal.guard(() => {
-      end()
+      settle()
       flush()
     })
     release = () => {
@@ -251,7 +251,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
   }
 
   /** The list as it stands, left on the screen; a step that had not ended is shown as not done. */
-  const end = (): void => {
+  const settle = (): void => {
     if (waiting !== null) clear()
     if (open) {
       for (const step of steps) if (step.state === 'running') step.state = 'waiting'
@@ -339,7 +339,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
       draw()
     },
     clear,
-    finish(code, ending = {}) {
+    end(code, ending = {}) {
       if (!open) return
       const errors = code === 0 ? [] : held.filter((h) => h.to === 'err').map((h) => h.text)
       if (code !== 0) {
@@ -351,7 +351,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
         }
         held.splice(0, held.length, ...held.filter((h) => h.to === 'out'))
       }
-      end()
+      settle()
       if (held.length > 0) io.out('\n')
       flush()
       const { columns } = terminal.size()
@@ -368,7 +368,7 @@ function liveProgress(options: Options, terminal: LiveTerminal): Progress {
       }
     },
     dispose() {
-      end()
+      settle()
       flush()
     },
   }

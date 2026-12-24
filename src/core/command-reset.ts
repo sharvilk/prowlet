@@ -186,7 +186,7 @@ export async function resetCommand(context: CommandContext): Promise<number> {
   try {
     view.begin('Resetting PRowlet', resetSteps(setup.heartbeat.waitMs))
     code = await carryOut(beside, held, view)
-    view.finish(code, { title: 'PRowlet starts fresh' })
+    view.end(code, { title: 'PRowlet starts fresh' })
   } finally {
     view.dispose()
     held.release()

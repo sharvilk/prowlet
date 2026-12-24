@@ -132,7 +132,7 @@ async function install(context: CommandContext): Promise<number> {
       view.done(phase, PHASE_DONE[phase])
       view.line(outcome.message)
     }
-    view.finish(code, code === EXIT_OK ? { title: 'The owl is watching' } : {})
+    view.end(code, code === EXIT_OK ? { title: 'The owl is watching' } : {})
     return code
   } finally {
     view.dispose()

@@ -177,7 +177,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
   const run: Run = { context, view, wrote: false, running: false }
   try {
     const code = await setUp(run, args)
-    view.finish(code, ending(run, code))
+    view.end(code, ending(run, code))
     return code
   } finally {
     view.dispose()
@@ -465,7 +465,7 @@ function overList(context: CommandContext, view: Progress): CommandContext {
 function initSteps(platform: string, background: boolean, owl: boolean): StepSpec[] {
   const signIn = { maxMs: CHECK_TIMEOUT_MS }
   return [
-    { id: 'tools', name: platform === 'darwin' ? 'Tools on this Mac' : 'Tools here' },
+    { id: 'tools', name: platform === 'darwin' ? 'git on this Mac' : 'git here' },
     { id: 'github', name: 'GitHub sign-in', why: 'Asking GitHub who is signed in.', ...signIn },
     {
       id: 'claude',

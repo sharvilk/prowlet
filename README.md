@@ -105,7 +105,7 @@ At a terminal, `init` asks its questions first and then runs by itself, showing 
 ```text
   Setting up PRowlet · 8 steps
 
-    ✔   Tools on this Mac      git, gh, claude found
+    ✔   git on this Mac        found
     ✔   GitHub sign-in         signed in as @sam
     ✔   Claude sign-in         signed in as sam@example.com
     ✔   Your repositories      acme/api

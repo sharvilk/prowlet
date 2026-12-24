@@ -239,11 +239,10 @@ export async function checkClaude(
       }
 }
 
-const toolsFound = ({ git, gh, claude }: CheckContext): Checked => {
-  if (git === undefined) return { ok: false, line: 'git: `git` was not found; install it' }
-  const found = ['git', ...(gh ? ['gh'] : []), ...(claude ? ['claude'] : [])]
-  return { ok: true, line: `${found.join(', ')} found` }
-}
+const gitFound = ({ git }: CheckContext): Checked =>
+  git === undefined
+    ? { ok: false, line: 'git: `git` was not found; install it' }
+    : { ok: true, line: 'found' }
 
 /** Runs the checks; `watch` hears each one start, and again with what it found. */
 export async function runChecks(
@@ -262,7 +261,7 @@ export async function runChecks(
   }
   watch('tools')
   const context = await checkContext(ports)
-  const tools = await run('tools', () => toolsFound(context))
+  const tools = await run('tools', () => gitFound(context))
   if (!tools.ok) failed.push(tools.line)
   const github = await run('github', () => checkGitHub(ports, context))
   const claude = await run('claude', () => checkClaude(ports, context))

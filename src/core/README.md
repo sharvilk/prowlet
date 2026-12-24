@@ -16,7 +16,7 @@ small port, `Progress`, and never looks at the terminal itself.
  command ── line / chatter / error ──► Progress ──► plain (a pipe, --plain, --json, NO_COLOR, TERM=dumb, no terminal)
     │                                     │            line, chatter ─► io.out     error ─► io.err     steps: nothing
     └── begin / start / done / failed ────┤
-        pause / waiting / finish          └─────────► live: progressView.ts turns the state into lines,
+        pause / waiting / end             └─────────► live: progressView.ts turns the state into lines,
                                                        LiveTerminal (ports/liveTerminal.ts) puts them on screen
 ```
 
@@ -27,12 +27,12 @@ small port, `Progress`, and never looks at the terminal itself.
 - `line` is what a script reads; on a terminal it is held and follows the list. `chatter` only tells what is being done
   or was found, which the list already shows, so a terminal drops it. `error` goes to standard error; after a failed
   command the errors are shown once, after the list, with the commands they name between backticks.
-- `finish(code, ending)` with a code other than 0 marks the running step failed. Step results pass through `cleanText`,
+- `end(code, ending)` with a code other than 0 marks the running step failed. Step results pass through `cleanText`,
   so no home folder, token or control character is drawn.
 - The list is rewritten in place only when it changed. Under 60 columns, or with fewer rows than the list needs, each
   finished step is printed once instead. When the window is made narrower the rewrite counts the rows the old lines now
   take; a list that has scrolled out of reach is left as it is.
-- The terminal is given back (cursor shown, timer and listeners removed) by `finish`, `dispose`, on process exit, and
+- The terminal is given back (cursor shown, timer and listeners removed) by `end`, `dispose`, on process exit, and
   on Ctrl-C, `kill` or a closed terminal, after which the process ends by that signal. While a command listens for the
   signal itself (`ask`, `reset`), the drawing leaves it to the command.
 - `init` asks every question before the list starts, after checking the sign-ins, which its repository question needs.

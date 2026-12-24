@@ -35,7 +35,7 @@ describe('init at a terminal', () => {
     has(
       done.screen,
       'Setting up PRowlet · 8 steps',
-      '✔   Tools on this Mac      git, gh, claude found',
+      '✔   git on this Mac        found',
       '✔   GitHub sign-in         signed in as @octo-cat',
       '✔   Claude sign-in         signed in as me@example.com',
       '✔   Your repositories      octo/app',
@@ -47,7 +47,7 @@ describe('init at a terminal', () => {
       'See what it is doing     prowlet tui',
     )
     assert.ok(!done.screen.includes('○'))
-    assert.equal(done.screen.split('Tools on this Mac').length, 2, 'the list is there once')
+    assert.equal(done.screen.split('git on this Mac').length, 2, 'the list is there once')
     given(done)
   })
 

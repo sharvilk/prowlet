@@ -63,7 +63,7 @@ describe('when the list is drawn', () => {
     view.error('three')
     view.waiting('four')
     view.done('a', 'x')
-    view.finish(1, { title: 'no' })
+    view.end(1, { title: 'no' })
     view.dispose()
     assert.deepEqual(seen, ['out one\n', 'out two\n', 'err three\n'])
   })
@@ -86,7 +86,7 @@ describe('the list on a terminal', () => {
     view.done('b', 'fine')
     view.start('c')
     view.done('c', 'fine')
-    view.finish(0, { title: 'All set', next: [['Look', 'prowlet tui']] })
+    view.end(0, { title: 'All set', next: [['Look', 'prowlet tui']] })
     assert.equal(
       terminal.text(),
       [
@@ -124,7 +124,7 @@ describe('the list on a terminal', () => {
     view.done('a', 'ok')
     view.start('b')
     view.error('prowlet: Claude: not signed in; run `claude auth login`')
-    view.finish(1, { rest: 'Nothing was written.', again: 'prowlet init' })
+    view.end(1, { rest: 'Nothing was written.', again: 'prowlet init' })
     const screen = terminal.text()
     assert.ok(screen.includes('✖   Two     not signed in\n    ○   Three\n'), screen)
     assert.ok(screen.includes('(● ●)? Claude: not signed in; run `claude auth login`'))
