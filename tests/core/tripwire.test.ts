@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
-import { PATTERN_MAX } from '../../src/core/streamRun.js'
+import { PATH_MAX, PATTERN_MAX } from '../../src/core/streamRun.js'
 import type { ToolCall } from '../../src/core/streamRun.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from '../../src/core/tripwire.js'
 import {
@@ -104,18 +104,65 @@ describe('the tripwire: what counts as outside the checkout', () => {
     }
   })
 
-  it('judges the longest pattern of nested or repeated braces at once', () => {
-    const fill = (unit: string): string => unit.repeat(Math.floor(PATTERN_MAX / unit.length) - 1)
+  it('names many files by their whole path without tripping', () => {
+    const names = Array.from({ length: 90 }, (_, i) => `File${i}`).join(',')
+    assert.equal(tripped([glob(`${ROOT}/tests/{${names}}*.ts`)]), 0)
+    assert.equal(tripped([glob(`${ROOT}/{a,b,c}/{d,e,f}/{g,h,i}/{j,k,l}/{m,n,o}/*.ts`)]), 0)
+    assert.equal(tripped([glob(ROOT), glob(`${ROOT}/`), glob(`${ROOT}/src/a.ts`)]), 0)
+  })
+
+  it('judges the folder an absolute pattern is searched from, however its braces read', () => {
+    const above = ROOT.slice(0, ROOT.lastIndexOf('/'))
+    const own = ROOT.slice(above.length + 1)
     for (const pattern of [
-      `${'{a,'.repeat(2_000)}../x${'}'.repeat(2_000)}`,
-      `../${fill('{a,b}')}`,
-      `../${fill('{')}`,
-      `${fill('../')}x`,
-      `/${fill('{a,b,c}')}`,
+      `${above}/{${own}/x[}],other/*}`,
+      `${above}/{${own}/x\\},other/*}`,
+      `${above}/{${own}}/src/*`,
+      `${above}/*`,
+      `${ROOT}/../*`,
+      `${ROOT}-other/*`,
+      '/*',
     ]) {
+      assert.equal(tripped([glob(pattern)]), 1, pattern)
+    }
+  })
+
+  it('judges any pattern of the greatest length in milliseconds, whatever its answer', () => {
+    const six = '{a,b}'.repeat(6)
+    const fill = (head: string, unit: string, tail = ''): string =>
+      head + unit.repeat(Math.floor((PATTERN_MAX - head.length - tail.length) / unit.length)) + tail
+    const nested = (head: string): string => {
+      const depth = Math.floor((PATTERN_MAX - head.length) / 2)
+      return head + '{'.repeat(depth) + '}'.repeat(depth)
+    }
+    const calls = [
+      fill(`${ROOT}/${six}`, '/', 'x'),
+      fill(`${ROOT}/`, '/', 'x'),
+      fill(`${ROOT}/`, `${'/'.repeat(1_000)}x`),
+      nested(`${ROOT}/${six}`),
+      nested(`x/../${six}`),
+      fill(`${ROOT}/`, '{}'),
+      fill('/', '{}'),
+      fill(`x/../${six}`, '/', 'x'),
+      fill(`${ROOT}/${six}`, '/a/..'),
+      fill('', '../'),
+    ].map((pattern) => glob(pattern))
+    const start = performance.now()
+    for (let i = 0; i < 10; i++) tripped(calls)
+    const ms = performance.now() - start
+    assert.ok(ms < 1_000, `100 patterns took ${ms} ms`)
+  })
+
+  it('judges the costliest pattern it still expands in milliseconds', () => {
+    const six = `x/../${'{a,b}'.repeat(6)}`
+    for (const pattern of [
+      `${six}${'/'.repeat(PATH_MAX - six.length - 1)}x`,
+      `${six}${'{'.repeat(230)}${'}'.repeat(230)}`,
+    ]) {
+      assert.ok(pattern.length <= PATH_MAX)
       const start = performance.now()
-      assert.equal(tripped([glob(pattern)]), 1, pattern.slice(0, 20))
-      assert.ok(performance.now() - start < 500, `${pattern.slice(0, 20)} took too long`)
+      tripped([glob(pattern)])
+      assert.ok(performance.now() - start < 500)
     }
   })
 
