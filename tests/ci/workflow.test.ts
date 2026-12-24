@@ -1,5 +1,5 @@
 // The CI and release workflows, read as text. ci.yml runs on GitHub-hosted runners only (a pull request from a fork
-// must never run on a machine of ours) and covers Node 22 and 24 on Linux and Node 24 on macOS. release.yml is
+// must never run on a machine of ours) and covers Node 22 and 24 on Linux; macos.yml covers Node 24 on macOS. release.yml is
 // split so that the job that can publish runs nothing from the repository and the job that runs the repository's
 // code can publish nothing; the checks below pin that split, because it is a safety property and nothing else
 // notices when an edit moves a step into the wrong job.
@@ -21,6 +21,8 @@ const RELEASE = read('release.yml')
 const PR_TEXT = read('pr-text.yml')
 const CODEQL = read('codeql.yml')
 const CI_RERUN = read('ci-rerun.yml')
+const MACOS = read('macos.yml')
+const MACOS_START = read('macos-start.yml')
 
 /** The text of one top-level job, from its key to the next job or the end. */
 function job(text: string, key: string): string {
@@ -107,18 +109,20 @@ describe('ci.yml', () => {
     assert.doesNotMatch(code(CI), /pull_request_target|workflow_run|workflow_dispatch|schedule:/)
   })
 
-  it('has the two build jobs and the leak scan, on GitHub-hosted runners only', () => {
-    assert.deepEqual(jobKeys(CI), ['build-test', 'build-test-macos', 'leak-scan'])
+  it('has the Linux build job and the leak scan, on GitHub-hosted runners only; macOS is a workflow of its own', () => {
+    assert.deepEqual(jobKeys(CI), ['build-test', 'leak-scan'])
+    assert.deepEqual(jobKeys(MACOS), ['build-test-macos'])
     const linux = job(CI, 'build-test')
     assert.match(linux, /^ {4}name: build & test \(node \$\{\{ matrix\.node \}\}\)$/m)
     assert.match(linux, /^ {4}runs-on: ubuntu-latest$/m)
     assert.match(linux, /^ {8}node: \[22, 24\]$/m)
-    const mac = job(CI, 'build-test-macos')
+    const mac = job(MACOS, 'build-test-macos')
     assert.match(mac, /^ {4}name: build & test \(macOS\)$/m)
     assert.match(mac, /^ {4}runs-on: macos-15$/m)
     assert.match(mac, /^ {10}node-version: 24$/m)
     assert.doesNotMatch(CI, /self-hosted|CI_RUNNER|vars\./)
-    assert.doesNotMatch(code(CI), /macos-latest/, 'macos-latest is often out of capacity')
+    assert.doesNotMatch(code(CI), /macos/i, "a macOS job here would fail a run in a person's name")
+    assert.doesNotMatch(code(MACOS), /macos-latest/, 'macos-latest is often out of capacity')
     for (const [name, text] of [
       ['linux', linux],
       ['macOS', mac],
@@ -134,7 +138,7 @@ describe('ci.yml', () => {
     for (const step of ['lint', 'format:check', 'typecheck', 'test', 'build']) {
       assert.match(linux, new RegExp(`^ {6}- run: pnpm ${step}$`, 'm'), step)
     }
-    assert.match(job(CI, 'build-test-macos'), /^ {6}- run: pnpm check$/m)
+    assert.match(job(MACOS, 'build-test-macos'), /^ {6}- run: pnpm check$/m)
   })
 
   it('checks the released changelog sections in the required Linux job, after fetching the tags', () => {
@@ -173,18 +177,12 @@ describe('ci.yml', () => {
     )
   })
 
-  it('runs macOS on a push to main only, and everything else on a pull request too', () => {
-    assert.match(job(CI, 'build-test-macos'), /^ {4}if: \$\{\{ github\.event_name == 'push' \}\}$/m)
-    for (const key of ['build-test', 'leak-scan']) {
-      assert.doesNotMatch(job(CI, key), /^ {4}if:/m, key)
-    }
+  it('has no condition on a job, so a pull request runs all of them', () => {
+    for (const key of jobKeys(CI)) assert.doesNotMatch(job(CI, key), /^ {4}if:/m, key)
   })
 
-  it('says in its header that macOS is pinned, not run on a pull request and enforced by the release', () => {
-    assert.match(CI, /pinned to macos-15/)
-    assert.match(CI, /does not run on a pull request/)
-    assert.match(CI, /not a required check for merging/)
-    assert.match(CI, /release\.yml refuses a tag/)
+  it('says in its header where macOS runs', () => {
+    assert.match(CI, /macos-start\.yml starts it/)
     assert.match(CI, /ci-rerun\.yml re-runs/)
   })
 
@@ -214,10 +212,10 @@ function runScripts(text: string): string[] {
 }
 
 describe('ci-rerun.yml', () => {
-  it('runs after CI completes and nothing else', () => {
+  it('runs after CI or macOS completes and nothing else', () => {
     assert.equal(
       triggers(CI_RERUN).trim(),
-      'workflow_run:\n    workflows: [CI]\n    types: [completed]',
+      'workflow_run:\n    workflows: [CI, macOS]\n    types: [completed]',
     )
     assert.doesNotMatch(triggers(CI_RERUN), /pull_request|workflow_dispatch|schedule:|push:/)
   })
@@ -365,6 +363,106 @@ describe('ci-rerun.yml', () => {
       const r = await ran({ jobs, rerun: 'exit 0', now: '3 queued' })
       assert.equal(r.code, 0, r.stderr)
       assert.equal(r.asked, false)
+    })
+  })
+})
+
+describe('macos.yml and macos-start.yml', () => {
+  it('macOS is started by hand or by the robot, never by a push or a pull request', () => {
+    assert.equal(triggers(MACOS).trim(), 'workflow_dispatch:')
+    assert.match(MACOS, /^name: macOS$/m, 'the name ci-rerun.yml listens for')
+    assert.match(MACOS, /release\.yml refuses a tag/)
+    assert.match(MACOS, /ci-rerun\.yml tries again/)
+  })
+
+  it('starts it only after CI passed on a push to main, with gh alone and the run token', () => {
+    assert.equal(
+      triggers(MACOS_START).trim(),
+      'workflow_run:\n    workflows: [CI]\n    types: [completed]',
+    )
+    const start = job(MACOS_START, 'start')
+    assert.deepEqual(jobKeys(MACOS_START), ['start'])
+    assert.match(
+      start,
+      /^ {4}if: \$\{\{ github\.event\.workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.event == 'push' && github\.event\.workflow_run\.head_branch == 'main' \}\}$/m,
+    )
+    assert.doesNotMatch(code(MACOS_START), /\buses:|actions\/checkout|secrets\./)
+    assert.match(start, /^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'the robot starts it')
+    const scripts = runScripts(code(MACOS_START))
+    assert.ok(scripts.length > 5, 'control: the run script was found')
+    for (const line of scripts) assert.doesNotMatch(line, /\$\{\{/, line)
+  })
+
+  describe('the start script itself, with a stand-in gh', () => {
+    const script = MACOS_START.slice(
+      MACOS_START.indexOf('        run: |\n') + '        run: |\n'.length,
+    )
+      .split('\n')
+      .map((line) => line.slice(10))
+      .join('\n')
+
+    /** Runs the script; `tip` answers "what is main now", `start` what the stand-in does when asked to start macOS. */
+    async function ran(over: { tip: string; start: string }) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-macos-start-'))
+      try {
+        const gh = [
+          '#!/bin/bash',
+          'case "$*" in',
+          `  "api repos/acme/api/commits/main --jq .sha") ${over.tip};;`,
+          `  "workflow run macos.yml --repo acme/api --ref main") echo x >> "$RUNNER_TEMP/asked"; ${over.start};;`,
+          '  *) echo "unexpected: $*" >&2; exit 9;;',
+          'esac',
+        ].join('\n')
+        writeFileSync(join(dir, 'gh'), gh, { mode: 0o755 })
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env['PATH'] ?? ''}`,
+            RUNNER_TEMP: dir,
+            REPO: 'acme/api',
+            HEAD_SHA: 'aaa',
+            RETRY_SECONDS: '0',
+          },
+          timeoutMs: 20_000,
+        })
+        const asked = readdirSync(dir).includes('asked')
+          ? readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n').length
+          : 0
+        return { ...result, code: 'code' in result.exit ? result.exit.code : null, asked }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('starts macOS once when the commit is still the tip of main', async () => {
+      const r = await ran({ tip: 'echo aaa', start: 'exit 0' })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.asked, 1)
+    })
+
+    it('starts nothing, and succeeds, when main has moved on', async () => {
+      const r = await ran({ tip: 'echo bbb', start: 'exit 0' })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.asked, 0)
+      assert.match(r.stdout, /main moved on from aaa to bbb/)
+    })
+
+    it('tries three times, then fails, when GitHub refuses or cannot be read', async () => {
+      const refused = await ran({ tip: 'echo aaa', start: 'exit 1' })
+      assert.equal(refused.code, 1)
+      assert.equal(refused.asked, 3)
+      const unread = await ran({ tip: 'exit 1', start: 'exit 0' })
+      assert.equal(unread.code, 1)
+      assert.equal(unread.asked, 0)
+    })
+
+    it('succeeds when the second try works', async () => {
+      const r = await ran({
+        tip: 'echo aaa',
+        start: '[ "$(wc -l < "$RUNNER_TEMP/asked")" -ge 2 ]',
+      })
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(r.asked, 2)
     })
   })
 })
@@ -817,8 +915,8 @@ describe('every workflow', () => {
       const uses = [...code(read(name)).matchAll(/^\s*- uses: (\S+)|^\s+uses: (\S+)/gm)].map(
         (m) => m[1] ?? m[2] ?? '',
       )
-      // ci-rerun.yml runs only gh, so it has no action to pin; its test pins that it has none.
-      assert.ok(uses.length > 0 || name === 'ci-rerun.yml', name)
+      // These two run only gh, so they have no action to pin; their tests pin that they have none.
+      assert.ok(uses.length > 0 || ['ci-rerun.yml', 'macos-start.yml'].includes(name), name)
       for (const action of uses)
         assert.match(action, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action}`)
     }
@@ -850,10 +948,13 @@ describe('every workflow', () => {
     for (const name of files) assert.doesNotMatch(code(read(name)), /pull_request_target/, name)
   })
 
-  it('has read-only top-level permissions in every workflow, and nothing else at the top; ci-rerun alone gets actions: write', () => {
+  it('has read-only top-level permissions in every workflow, and nothing else at the top; only the two that start runs get actions: write', () => {
+    const more: Record<string, string[]> = {
+      'ci-rerun.yml': ['actions: write'],
+      'macos-start.yml': ['actions: write', 'contents: read'],
+    }
     for (const name of files) {
-      const expected = name === 'ci-rerun.yml' ? ['actions: write'] : ['contents: read']
-      assert.deepEqual(topPermissions(read(name)), expected, name)
+      assert.deepEqual(topPermissions(read(name)), more[name] ?? ['contents: read'], name)
     }
   })
 

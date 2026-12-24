@@ -33,9 +33,10 @@ pnpm check
 
 `pnpm check` is the whole gate, and CI runs it: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` and
 `pnpm build`. Every change must pass it. On a pull request CI runs it on Linux only, so run it on your Mac when you touch
-the menu bar, launchd or anything else that is macOS alone. After the merge it also runs on macOS (pinned to `macos-15`),
-and a release needs that check to pass on its commit. GitHub's macOS runners are often out of capacity: a job GitHub
-never started is re-run by itself, up to 3 times. Tests use the Node test runner (`node:test`), live under `tests/` mirroring
+the menu bar, launchd or anything else that is macOS alone. After the merge, once Linux passed, the `macOS`
+workflow runs it on macOS too, and a release needs that check to pass on its commit. GitHub's macOS runners are often out
+of capacity: a job GitHub never started is re-run by itself, up to 3 times. That workflow is started by
+`github-actions[bot]`, so a failure of it is mailed to nobody: look at the commit. Tests use the Node test runner (`node:test`), live under `tests/` mirroring
 `src/`, and are deterministic: a clock and a random source are passed in, never read from the machine.
 
 `pnpm test` runs the suite through `scripts/run-tests.mjs`, which gives the run a temp folder of its own and fails the

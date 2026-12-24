@@ -1,0 +1,46 @@
+# Starts the macOS check (macos.yml) for a commit of main once CI has passed on it. Started with the run's own token, so
+# the macOS run belongs to github-actions[bot]; see macos.yml for why.
+#
+# When main has moved on by then, nothing is started: the newer commit's own CI run does it, and GitHub starts a workflow
+# on a branch, never on a commit. Only `gh`, no checkout and no third-party action, and every value from the event goes in
+# through `env`. A pull request never gets here, one from a fork included: only a push to main does.
+
+name: macOS start
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  start:
+    name: start the macOS check
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start macos.yml when this commit is still the tip of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          for try in 1 2 3; do
+            if tip="$(gh api "repos/$REPO/commits/main" --jq .sha)"; then
+              if [ "$tip" != "$HEAD_SHA" ]; then
+                echo "main moved on from $HEAD_SHA to $tip, whose own CI run starts macOS"
+                exit 0
+              fi
+              if gh workflow run macos.yml --repo "$REPO" --ref main; then
+                echo "started macOS for $HEAD_SHA"
+                exit 0
+              fi
+            fi
+            echo "try $try did not work"
+            sleep "${RETRY_SECONDS:-20}"
+          done
+          exit 1

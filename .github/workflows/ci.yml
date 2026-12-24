@@ -1,11 +1,8 @@
-# Lint, format check, typecheck, tests and build: on Linux with Node 22 and 24, on every push to main and every pull
-# request, and on macOS with Node 24 (the full product runs on macOS only), on every push to main.
-#
-# The macOS job does not run on a pull request: GitHub's free macOS pool is often out of capacity, so a pull request
-# waited long for a check that is not a required check for merging, or got a failure for a job that never started. A
-# fault that only shows on macOS is therefore found on main, before any release: release.yml refuses a tag whose commit
-# lacks a passing macOS check, and ci-rerun.yml re-runs a run whose only failures are jobs GitHub never started. The
-# job is pinned to macos-15, not macos-latest, because the newest image is the one most often out of capacity.
+# Lint, format check, typecheck, tests and build on Linux with Node 22 and 24, on every push to main and every pull
+# request. macOS, which the full product needs, has a workflow of its own (macos.yml): when this one passes on main,
+# macos-start.yml starts it. GitHub's free macOS pool is often out of capacity, and a job it cannot place fails its run
+# after 15 minutes; kept apart, that neither holds up a pull request nor fails a run in a person's name.
+# ci-rerun.yml re-runs a run whose only failures are jobs GitHub never started.
 #
 # GitHub-hosted runners everywhere, with no switch to run on a machine of our own: a pull request from a fork
 # would run its code there.
@@ -59,23 +56,6 @@ jobs:
       - run: pnpm test
       # Compiles, then runs the built bin (scripts/smoke.mjs).
       - run: pnpm build
-
-  build-test-macos:
-    name: build & test (macOS)
-    if: ${{ github.event_name == 'push' }}
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check
 
   # Every tracked file against the private needles (a repository secret), with the package gate's own matcher. Its own
   # job and no install: it runs one script. A pull request from this repository and every push to main must have the
