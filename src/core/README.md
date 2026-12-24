@@ -1910,7 +1910,7 @@ thrown away (file not opened, or no reason); a "no" came from a pass that neithe
 of one the change deletes (a binary file's diff shows nothing, and a large review may cut it); the finding was beyond
 `max_verified_findings`; or the pass did not finish. The sentence (`must_fix_why`) is cleaned like the refuter's reason,
 is at most 300 characters, and an odd one is dropped without losing the answer. The owner's notice says how many minors
-got no answer. A finding reported again keeps a "yes" from either report.
+got no answer. A finding reported again keeps a "yes" from either report; when both say it, the new one with its mark.
 
 **The answer of an earlier finding.** An answer counts for the code it was given for. The record keeps with each one the
 commit, and the title and description, it was given for (`mustFix.at`), and a kept answer keeps that mark. The follow-up
@@ -1930,6 +1930,11 @@ a "no" as changed.
 
 A `fixed` answer for a minor with a stored "yes" also needs a change since that mark, by the rule a serious `fixed`
 answer uses since the finding was raised (`sinceRaised`, so a file the citation names counts too).
+
+**Known limits.** When the follow-up check wrongly says a repaired minor "must be fixed", asking again about the same code
+does not clear it: a change to a file it or its fix names does, or dismissing it. A major or a blocker keeps the older
+rule, a change since it was raised, so an answer of `fixed` right after a "yes" on the same code can clear one. More than
+50 earlier findings are asked over two reviews: within a severity, those without an answer go first (`askedOf`).
 
 Under `strict` (and a mode value PRowlet does not know) every standing finding and question is in the first list,
 whatever was answered.
@@ -7412,7 +7417,7 @@ nothing of the earlier findings. The fold itself is the publisher's, so with `fo
 are listed and counted apart.
 
 **A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
-opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
+opened file, or a `must_fix: false` from a check that did not see the file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
 full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
 and it follows the rules of any optional pass, with one exception: a hard failure ends the review; anything else leaves
 the first answers (a prompt too large for this second try included, which on the first try ends the review),

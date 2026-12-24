@@ -35,7 +35,8 @@ export type Replies = {
   cross?: string
   /** One answer for every refuter pass, or one for each in turn. */
   verify?: string | string[]
-  followup?: string
+  /** The same for the follow-up check. */
+  followup?: string | string[]
 }
 
 export async function panelWith(
@@ -45,20 +46,23 @@ export async function panelWith(
 ): Promise<{ panel: PanelResult; prompts: string[] }> {
   const prompts: string[] = []
   const none = answered('{"findings":[]}')
-  const verdicts =
-    typeof replies.verify === 'string' ? [replies.verify] : [...(replies.verify ?? [])]
+  /** The answers in turn; the last one stays. */
+  const inTurn = (given: string | string[] | undefined): (() => string | undefined) => {
+    const left = typeof given === 'string' ? [given] : [...(given ?? [])]
+    return () => (left.length > 1 ? left.shift() : left[0])
+  }
+  const verdict = inTurn(replies.verify)
+  const followup = inTurn(replies.followup)
   const processes: ProcessPort = {
     async run(_file, _args, start) {
       const prompt = start.stdin ?? ''
       prompts.push(prompt)
       const reply = prompt.includes('an earlier review of this pull request reported')
-        ? replies.followup
+        ? followup()
         : prompt.includes('Below are findings reported on one pull request')
           ? replies.cross
           : prompt.includes('You are a skeptical checker')
-            ? verdicts.length > 1
-              ? verdicts.shift()
-              : verdicts[0]
+            ? verdict()
             : prompt.startsWith('You are reviewing one pull request for correctness')
               ? (replies.correctness ?? none)
               : none

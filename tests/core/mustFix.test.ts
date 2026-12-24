@@ -9,6 +9,7 @@ import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { approvesWithMinors, decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { ReviewVerdict } from '../../src/core/publication-types.js'
 import {
+  MAX_EARLIER_ASKED,
   askedOf,
   carriedFinding,
   earlierFindingsOf,
@@ -605,6 +606,19 @@ describe('a stored answer and a fresh one', () => {
 describe('what clears or lifts a "yes" without a change of the code', () => {
   const fixed = { answer: 'fixed' }
 
+  it('marks a "yes" of the refuter for a finding reported again where it was given', async () => {
+    const replies = {
+      correctness: reporting('minor'),
+      cross: AGREED,
+      verify: confirming({ must_fix: true }),
+    }
+    const panel = await followingUp(marked(YES), {}, { since: [PATH] }, replies)
+    assert.equal(panel.blocking.length, 1)
+    assert.equal(panel.blocking[0]?.mustFix?.must, true)
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 2 })
+    assert.equal(record.findings[0]?.mustFix?.at?.head, NOW)
+  })
+
   it('takes no "fixed" for a minor with a "yes" until something changed since it was given', async () => {
     for (const later of [
       { commit: MARK, since: [] },
@@ -646,6 +660,45 @@ describe('what clears or lifts a "yes" without a change of the code', () => {
       assert.equal(panel.blocking.length, 1)
       assert.equal(panel.blocking[0]?.mustFix?.must, must)
     }
+  })
+})
+
+describe('a "no" of the follow-up check that did not see the file', () => {
+  const still = JSON.stringify({
+    answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:1', must_fix: false }],
+  })
+  const check = async (second: Parameters<typeof answered>) => {
+    const { panel, prompts } = await panelWith(
+      { followup: [answered(still, false), answered(...second)] },
+      { earlier: earlierFindingsOf(marked(undefined), {}) },
+      { commit: NOW, changedSince: async () => [PATH] },
+    )
+    const asked = prompts.filter((one) => one.includes('an earlier review of this pull request'))
+    return { asked: asked.length, must: panel.blocking[0]?.mustFix?.must }
+  }
+
+  it('is asked for once more, and counts when the second try opened it', async () => {
+    assert.deepEqual(await check([still]), { asked: 2, must: false })
+    assert.deepEqual(await check([still, false]), { asked: 2, must: undefined })
+  })
+})
+
+describe('more earlier findings than one check is asked about', () => {
+  it('asks first about those with no answer, within a severity', () => {
+    const kept = Array.from({ length: MAX_EARLIER_ASKED + 10 }, (_, i) =>
+      finding(`F${i + 1}`, {
+        severity: i === 0 ? 'major' : 'minor',
+        title: `thing ${i}`,
+        line: i + 1,
+        ...(i <= MAX_EARLIER_ASKED ? { mustFix: { ...NO, at: { head: MARK } } } : {}),
+      }),
+    )
+    const { panel } = outcomeOf({ kept })
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+    const asked = askedOf(earlierFindingsOf(record, {}))
+    assert.equal(asked.length, MAX_EARLIER_ASKED)
+    assert.equal(asked[0]?.severity, 'major')
+    assert.equal(asked.filter((one) => one.mustFix === undefined).length, 9)
   })
 })
 

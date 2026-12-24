@@ -477,9 +477,18 @@ export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPromp
         }),
   }))
 
-/** The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. */
+/**
+ * The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. Among equals, one that
+ * nobody answered "must it be fixed first?" for comes first: with more findings than the cap it would never be asked.
+ */
 export const askedOf = (earlier: readonly EarlierFinding[]): EarlierFinding[] =>
-  earlier.slice(0, MAX_EARLIER_ASKED)
+  [...earlier]
+    .sort(
+      (a, b) =>
+        SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
+        Number(a.mustFix !== undefined) - Number(b.mustFix !== undefined),
+    )
+    .slice(0, MAX_EARLIER_ASKED)
 
 /** A citation as it is kept and shown: one clean line, cut short. */
 export function citedText(text: string): string {
@@ -947,9 +956,12 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
     }
     if (earlier.claim === true) same.claim = true
     if (earlier.wasOutside === true) same.wasOutside = true
-    // "Fix it first" from either is kept; else the one answer there is, the new finding's before the earlier one's.
+    // "Fix it first" from either is kept, the new finding's before the earlier one's, since it was given for this commit;
+    // else the one answer there is, in the same order.
     const answer =
-      earlier.mustFix?.must === true ? earlier.mustFix : (same.mustFix ?? earlier.mustFix)
+      earlier.mustFix?.must === true && same.mustFix?.must !== true
+        ? earlier.mustFix
+        : (same.mustFix ?? earlier.mustFix)
     if (answer !== undefined) same.mustFix = answer
     // The same problem reported again was still first raised when the earlier one was.
     if (earlier.raised !== undefined) same.raised = earlier.raised

@@ -1661,14 +1661,18 @@ async function runPasses(
       }
       lensRecords.push(record)
 
-      // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try.
+      // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try, and so does an
+      // "it can follow" from a check that did not see the file: neither counts as it is.
       const openedFor = new Map<string, ReadonlySet<string>>()
       /** The diff each pass was shown. */
       const firstShown = judging(filesAsked(asked)).diff
       const shownFor = new Map<string, string>()
       const again = asked.filter((one) => {
         const given = first.get(one.id)
-        if (given?.answer !== 'fixed' || !canBeOpened(one)) return false
+        if (given === undefined || !canBeOpened(one)) return false
+        if (given.answer !== 'fixed') {
+          return given.mustFix?.must === false && !sawAll(one, followupOpened, firstShown)
+        }
         return (
           given.cited === '' ||
           !fixAccepted(one, given.citedAsWritten ?? given.cited, followupOpened)
@@ -1700,14 +1704,9 @@ async function runPasses(
       // shown the whole of one the change deletes.
       for (const one of asked) {
         const given = byId.get(one.id)
-        const opened = openedFor.get(one.id) ?? followupOpened
-        const shown = shownFor.get(one.id) ?? firstShown
         if (given?.mustFix?.must !== false) continue
-        const seen = partsOf(one).every(
-          (part) =>
-            deletedInFull(part.path, shown) || opened.has(comparablePath(newPath(part.path))),
-        )
-        if (seen) continue
+        const opened = openedFor.get(one.id) ?? followupOpened
+        if (sawAll(one, opened, shownFor.get(one.id) ?? firstShown)) continue
         const unanswered = { ...given }
         delete unanswered.mustFix
         byId.set(one.id, unanswered)
@@ -1724,6 +1723,13 @@ async function runPasses(
       })
       openedByFinding = openedFor
     }
+  }
+
+  /** Whether a follow-up try opened every file the finding names, or was shown the whole of one the change deletes. */
+  function sawAll(one: EarlierFinding, opened: ReadonlySet<string>, shown: string): boolean {
+    return partsOf(one).every(
+      (part) => deletedInFull(part.path, shown) || opened.has(comparablePath(newPath(part.path))),
+    )
   }
 
   /**
