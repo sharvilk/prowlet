@@ -24,7 +24,8 @@ import {
   TOUCH_RETRY_MS,
   createSender,
 } from '../../src/core/notifySender.js'
-import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
+import { DEFAULT_HEADLINE_STYLE } from '../../src/core/notifyEvent.js'
+import type { HeadlineStyle, NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { Sleeper } from '../../src/core/ports.js'
 import { REMINDER_AFTER_MS } from '../../src/core/reminder.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
@@ -52,7 +53,7 @@ const job = (n = 1): NotifiedJob => ({
   title: `Pull request ${n}`,
 })
 
-function rig(headline?: () => 'needs_you') {
+function rig(headline: () => HeadlineStyle = () => DEFAULT_HEADLINE_STYLE) {
   const clock = fixedClock(T0)
   const gh = new FakeGithub()
   const sent: NotifyEvent[] = []
@@ -69,7 +70,7 @@ function rig(headline?: () => 'needs_you') {
         return state.send(event)
       },
     },
-    ...(headline === undefined ? {} : { headline }),
+    headline,
     github: gh,
     clock,
     deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
@@ -399,6 +400,7 @@ describe('one channel delivering while the other does not', () => {
           return Promise.resolve(macosOnly)
         },
       },
+      headline: () => DEFAULT_HEADLINE_STYLE,
       github: new FakeGithub(),
       clock,
       deadlines: idleDeadlines,

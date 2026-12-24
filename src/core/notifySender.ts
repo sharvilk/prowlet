@@ -58,8 +58,8 @@ const SEND_BATCH = 20
 export type SenderDeps = {
   store: NotificationStore
   notifier: NotifierPort
-  /** `[notify] headline` in force now; a reminder names its item by it. Absent means the default. */
-  headline?: () => HeadlineStyle
+  /** `[notify] headline` in force now; a reminder names its item by it. */
+  headline: () => HeadlineStyle
   github: GithubHttp
   clock: Clock
   /** Times a send out; separate from the loop's sleeper so the two never share a clock. */
@@ -235,7 +235,7 @@ export function createSender(deps: SenderDeps): Sender {
       const now = clock.now()
       if (touch === 'touched') store.markTouched(item.id, now)
       else if (touch === 'untouched') {
-        if (store.raiseReminder(item.id, reminderNotification(item, now, deps.headline?.()))) {
+        if (store.raiseReminder(item.id, reminderNotification(item, now, deps.headline()))) {
           raised = true
           // Just read: the sweep's first look comes after the usual wait, not in this same pass.
           store.deferTouchCheck(item.id, now + sweepEvery(item, now))
