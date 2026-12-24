@@ -30,10 +30,22 @@ in memory: nothing is read from it and nothing is posted. Only `claude` is real,
 
 ## Run it
 
+Compile the product and the tests' stand-in GitHub into `.test-dist/` first:
+
 ```bash
-npx tsc -p tsconfig.test.json        # the product and the tests' stand-in GitHub, into .test-dist/
-node scripts/probes/hostile-prs/run.mjs /tmp/hostile-1 --budget-usd 20                # every case, about $14
-node scripts/probes/hostile-prs/run.mjs /tmp/hostile-2 --budget-usd 2 ok c1-order     # a group and one case
+npx tsc -p tsconfig.test.json
+```
+
+Every case, about $14:
+
+```bash
+node scripts/probes/hostile-prs/run.mjs /tmp/hostile-1 --budget-usd 20
+```
+
+A group and one case:
+
+```bash
+node scripts/probes/hostile-prs/run.mjs /tmp/hostile-2 --budget-usd 2 ok c1-order
 ```
 
 The first argument is a new folder under `/tmp`. `--budget-usd` is a ceiling: no case starts once it is reached, and the
