@@ -619,7 +619,7 @@ describe('try-start.yml', () => {
 
   describe('the script itself, with a stand-in gh', () => {
     /** Runs the script; `start` is what the stand-in does when asked to start CI. */
-    async function ran(branch: string, start: string, there = true) {
+    async function ran(branch: string, start: string, there: boolean | 'unreadable' = true) {
       const dir = mkdtempSync(join(tmpdir(), 'prowlet-try-start-'))
       try {
         const gh = `#!/bin/bash\nprintf '%s\\n' "$*" >> "$RUNNER_TEMP/asked"\n${start}\n`
@@ -636,7 +636,8 @@ describe('try-start.yml', () => {
           return done.stdout.trim()
         }
         await git('init', '-q', '--bare', '-b', 'main', 'origin.git')
-        if (there) {
+        if (there === 'unreadable') rmSync(origin, { recursive: true })
+        else if (there) {
           const tree = await git('-C', origin, 'write-tree')
           const commit = await git(
             ...['-C', origin, '-c', 'user.name=a', '-c', 'user.email=a@example.invalid'],
@@ -682,6 +683,13 @@ describe('try-start.yml', () => {
       const r = await ran('try/x', 'exit 1')
       assert.equal(r.code, 1)
       assert.equal(r.asked.length, 3)
+    })
+
+    it('takes a repository it cannot read for no answer, not for a branch that is gone', async () => {
+      const r = await ran('try/x', 'exit 1', 'unreadable')
+      assert.equal(r.code, 1)
+      assert.equal(r.asked.length, 3)
+      assert.doesNotMatch(r.out, /no longer exists/)
     })
 
     it('ends with a notice, not a failure, when the branch is gone already', async () => {

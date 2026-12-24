@@ -119,6 +119,26 @@ describe('pnpm push refuses', () => {
     }
   })
 
+  it('not an ordinary branch: one that tracks a local branch, or whose remote is origin by its address', async () => {
+    const url = await r.git('config', 'remote.origin.url')
+    for (const set of [
+      [['branch.feature/x.remote', '.']],
+      [['branch.feature/x.remote', url]],
+      [
+        ['branch.feature/x.pushRemote', 'origin'],
+        ['remote.pushDefault', 'fork'],
+      ],
+    ]) {
+      for (const [key, value] of set) await r.git('config', key as string, value as string)
+      r.play({ checks: ['green'] })
+      const result = await r.push()
+      assert.equal(result.code, 0, result.out)
+      assert.equal(await r.there('feature/x'), head)
+      await r.git('push', '-q', 'origin', '--delete', 'feature/x')
+      for (const [key] of set) await r.git('config', '--unset-all', key as string)
+    }
+  })
+
   it('main, also where a tag is named main; a tag named as the branch does not change the branch', async () => {
     await r.git('switch', '-q', 'main')
     await r.git('tag', 'main')
@@ -343,6 +363,7 @@ describe('pnpm push', () => {
       const result = await r.push()
       assert.equal(result.code, 0, result.out)
       assert.match(result.out, /origin\/feature\/x has [0-9a-f]{9}/)
+      assert.equal(/CI run ended as failure all the same: https:/.test(result.out), answer === RED)
       assert.equal(await r.there('feature/x'), theirs)
       assert.equal(await r.branches(), 'feature/x main')
       await r.git('push', '-q', 'origin', '--delete', 'feature/x')
@@ -447,6 +468,19 @@ describe('pnpm push', () => {
     assert.equal(after.code, 130, after.out)
     assert.match(after.out, /stopped by SIGINT.*origin\/feature\/x has [0-9a-f]{9}/s)
     assert.equal(await r.there('feature/x'), head)
+  })
+
+  it('says why git refused the trial, not only where it was sent', async () => {
+    writeFileSync(
+      join(r.origin, 'hooks', 'pre-receive'),
+      '#!/bin/sh\necho no trials today\nexit 1\n',
+      {
+        mode: 0o755,
+      },
+    )
+    const result = await r.push()
+    assert.equal(result.code, 1, result.out)
+    assert.match(result.out, /git push failed: .*no trials today/)
   })
 
   it('deletes a trial branch origin only had after the first look', async () => {

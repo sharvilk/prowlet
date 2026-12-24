@@ -54,11 +54,12 @@ export function run(file, args, { signal, timeoutMs = CALL_LIMIT_MS } = {}) {
   })
 }
 
-/** The output of a command that has to succeed. */
+/** The output of a command that has to succeed. `git push` names the remote before it says why it failed. */
 export async function output(file, args, options) {
   const ran = await run(file, args, options)
   if (ran.code !== 0) {
-    throw new CannotAsk(`${file} ${args[0]} failed: ${firstLine(ran.stderr) || `exit ${ran.code}`}`)
+    const why = firstLine(ran.stderr.replace(/^To .*\n/m, '')) || `exit ${ran.code}`
+    throw new CannotAsk(`${file} ${args[0]} failed: ${why}`)
   }
   return ran.stdout
 }

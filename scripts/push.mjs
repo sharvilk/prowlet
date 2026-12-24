@@ -15,6 +15,7 @@ import {
   neverStarted,
   originRepository,
   output,
+  placeOf,
   run,
   trialRuns,
   viewRun,
@@ -69,16 +70,18 @@ async function originTip(ref, options) {
 const setting = async (key, options) =>
   (await run('git', ['config', '--get', key], options)).stdout.trim()
 
-/** Where git says the branch belongs, when that is not origin: the checkout of a fork's pull request, say. */
+/**
+ * Where git says the branch belongs, when that is not origin: the checkout of a fork's pull request, say. Origin may be
+ * written as its address, and `.` is this clone: the branch tracks a local one. As for git, the branch's own push remote
+ * goes before the clone's.
+ */
 async function elsewhere(branch, options) {
-  for (const key of [
-    `branch.${branch}.pushRemote`,
-    `branch.${branch}.remote`,
-    'remote.pushDefault',
-  ]) {
-    const value = await setting(key, options)
-    if (value !== '' && value !== 'origin') return value
-  }
+  const origin = placeOf(await setting('remote.origin.url', options))
+  const pushRemote = await setting(`branch.${branch}.pushRemote`, options)
+  const remotes = [pushRemote, await setting(`branch.${branch}.remote`, options)]
+  if (pushRemote === '') remotes.push(await setting('remote.pushDefault', options))
+  const other = remotes.find((r) => !['', '.', 'origin'].includes(r) && placeOf(r) !== origin)
+  if (other !== undefined) return other
   const merge = await setting(`branch.${branch}.merge`, options)
   return merge.startsWith('refs/pull/') ? merge : null
 }
@@ -171,10 +174,11 @@ async function landedIfKnown(target) {
 
 const has = ({ branch, short }) => say(`origin/${branch} has ${short}.`)
 
-/** After Ctrl-C during the last push: whether the commit got there. */
+/** After Ctrl-C during the last push: whether the commit got there, looked for twice since it may still be arriving. */
 async function saySoFar(target) {
   const { branch, short } = target
   try {
+    if (!(await landed(target))) await pause(millis('PROWLET_PUSH_SETTLE_MS', SETTLE_MS))
     if (await landed(target)) say(`origin/${branch} has ${short}: the push got there.`)
     else say(`origin/${branch} does not have ${short}; run pnpm push again.`)
   } catch (error) {
@@ -377,6 +381,7 @@ async function tryFirst(repository, target, signal) {
     // someone else, or another pnpm push, may have got it there
     if (await landedIfKnown(target)) {
       has(target)
+      if (view) say(`its CI run ended as ${clean(view.conclusion)} all the same: ${found.url}`)
       return 0
     }
     if (view) {

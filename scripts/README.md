@@ -150,7 +150,9 @@ Known limits:
   none and `git push` there is not stopped. `git push --no-verify` and a push from a clone without the setting are not
   stopped either.
 - A fork's code fetched by hand into a branch with no remote set (`git fetch origin pull/<n>/head:<name>`) looks like
-  your own to `pnpm push`.
+  your own to `pnpm push`. So does a fork's branch that `gh pr checkout` merged into one of yours of the same name.
+- Two `pnpm push` of the same commit within a second can each take the other's trial for its own. Both may then stop
+  with nothing pushed; one of them alone goes through.
 
 ### The test runner
 
