@@ -30,9 +30,9 @@ const row = (hash: string, createdAt = NOW): KeptPassRow => ({
   hash,
   pass: 'correctness',
   commit: 'c'.repeat(40),
-  costUsd: 1.5,
   body: '{"reads":[],"findings":[]}',
   createdAt,
+  usedAt: createdAt,
 })
 const save = (number: number, hash = 'h', createdAt = NOW): void =>
   store.saveKeptPass('Acme/API', number, row(hash, createdAt))
@@ -76,8 +76,8 @@ describe('the kept passes', () => {
   it('gives a row back under any spelling of the repository, and replaces it under the same hash', () => {
     save(1)
     assert.deepEqual(store.findKeptPass('ACME/api', 1, 'h'), row('h'))
-    store.saveKeptPass('acme/api', 1, { ...row('h'), costUsd: 3 })
-    assert.equal(store.findKeptPass('acme/api', 1, 'h')?.costUsd, 3)
+    store.saveKeptPass('acme/api', 1, { ...row('h'), commit: 'e'.repeat(40) })
+    assert.equal(store.findKeptPass('acme/api', 1, 'h')?.commit, 'e'.repeat(40))
     assert.equal(store.findKeptPass('acme/api', 2, 'h'), null)
   })
 

@@ -876,7 +876,8 @@ function finishReviewed(
   let kept: PublishStepResult['notification'] = step.notification
   for (const [notification, outcome] of attempts) {
     try {
-      store.finish(jobId, 'done', now, findings, dry, notification, outcome)
+      const keepPasses = step.headMoved === true
+      store.finish(jobId, 'done', now, findings, dry, notification, outcome, undefined, keepPasses)
       closed = true
       kept = notification
       break
@@ -1097,7 +1098,7 @@ export async function claimAndReview(
       keptPasses: {
         version: context.ports.setup.version,
         now: () => clock.now(),
-        find: (hash) => store.findKeptPass(target.repo, job.number, hash),
+        find: (hash) => store.findKeptPass(target.repo, job.number, hash, clock.now()),
         save: (row) => store.saveKeptPass(target.repo, job.number, row),
       },
       // a dry run is one review asked for as it is: it does not give way

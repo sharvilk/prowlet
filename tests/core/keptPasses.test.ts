@@ -383,7 +383,6 @@ describe('what is not kept', () => {
         ok: true,
       })),
       forbiddenRefused: over.forbiddenRefused ?? 0,
-      costUsd: 1,
     })
     return rows
   }

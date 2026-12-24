@@ -33,7 +33,11 @@ export type Diagnosis = {
    * Set on the plan of an earlier review (`planFrom`): its groups are final, so they are not joined or replaced by
    * folders again, and each names its files once for every piece it holds.
    */
-  settled?: { byFolder: boolean }
+  settled?: {
+    byFolder: boolean
+    /** Tests, documents and skimmed files the plan was made without: nobody has said how closely to read them. */
+    unlooked: string[]
+  }
 }
 
 /** The grouping a review of an earlier commit ended with, kept so that a new commit leaves files where they were. */
@@ -205,7 +209,18 @@ export function planFrom(text: string, files: readonly BigFile[]): Diagnosis | n
   if (toGroup.filter((file) => !known.has(file.path)).length * 4 > toGroup.length) return null
   const grouped = new Set(diagnosis.groups.flatMap((group) => group.files))
   if (grouped.size > 0 && !toGroup.some((file) => grouped.has(file.path))) return null
-  return { ...diagnosis, settled: { byFolder } }
+  const unlooked = files.filter((file) => file.level !== 'full' && !known.has(file.path))
+  return { ...diagnosis, settled: { byFolder, unlooked: unlooked.map((file) => file.path) } }
+}
+
+/** A kept plan's text after the diagnosis was asked about `paths`: its groups stay as they are. */
+export function lookedAt(
+  text: string,
+  closer: readonly string[],
+  paths: readonly string[],
+): string {
+  const plan = JSON.parse(text) as KeptPlan
+  return JSON.stringify({ ...plan, closer, seen: [...plan.seen, ...paths] })
 }
 
 export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null): BigPlan {

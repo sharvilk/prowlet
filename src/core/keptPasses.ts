@@ -41,12 +41,14 @@ export const KEPT_PASSES: ReadonlySet<PassName> = new Set<PassName>([
 /** A kept pass older than this is not used and the retention sweep removes it. */
 export const KEPT_PASS_MS = 2 * 86_400_000
 /**
- * The most rows one pull request may hold: a very large one is some ten groups of code with up to five passes
- * each, plus the tests, the diagnosis and a few rows of an earlier commit.
+ * The most rows one pull request may hold: 25 parts of five passes and the diagnosis. The rows least recently
+ * used go first, so those of an earlier commit make room for the ones a review takes and saves.
  */
-export const KEPT_PASSES_PER_PULL = 100
-/** The most rows in all, so a few large pull requests stopped at once cannot grow the file without bound. */
+export const KEPT_PASSES_PER_PULL = 25 * 5 + 1
+/** The most rows in all: three pull requests of the largest size. */
 export const KEPT_PASSES_IN_ALL = 400
+/** The most characters all the kept text may hold, so that rows near their longest cannot fill the disk. */
+export const KEPT_CHARS_IN_ALL = 50_000_000
 /** A pass whose kept text would be longer than this is not kept: it bounds the rows' size too. */
 export const KEPT_BODY_CHARS = 500_000
 
@@ -54,9 +56,11 @@ export type KeptPassRow = {
   hash: string
   pass: string
   commit: string
-  costUsd: number
   body: string
+  /** What its age is counted from. */
   createdAt: number
+  /** When it was last saved or taken: the rows longest unused are removed first. */
+  usedAt: number
 }
 
 /** What a review is given to keep its passes with, already bound to its pull request. */
@@ -90,17 +94,24 @@ export type TakenPass = {
   /** The answer as text, for the same parser a fresh answer goes through. */
   text: string
   toolCalls: ToolCall[]
+  /** It ran on a commit other than the one under review. */
+  earlier: boolean
+  createdAt: number
   /** Puts back what the cleaner removed when the answer was first read. */
   restore(answer: ValidatedFindings): ValidatedFindings
 }
 
 export type PassKeeper = {
   take(ask: PassAsk): Promise<TakenPass | null>
-  /** Keeps a finished pass whose answer was read; does nothing when it may not be kept. */
+  /**
+   * Keeps a finished pass whose answer was read; does nothing when it may not be kept. `since` is the age the row
+   * keeps when it carries on an earlier one.
+   */
   save(
     ask: PassAsk,
     content: ValidatedFindings | { diagnosis: string },
-    run: { toolCalls: readonly ToolCall[]; forbiddenRefused: number; costUsd: number },
+    run: { toolCalls: readonly ToolCall[]; forbiddenRefused: number },
+    since?: number,
   ): void
 }
 
@@ -178,7 +189,10 @@ function searchedPlace(call: ToolCall): string | null {
 function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRead[] | null {
   const reads: KeptRead[] = []
   for (const call of calls) {
-    if (call.forbidden === true || call.pathTooLong === true) return null
+    // a pattern too long to record may have named anything
+    if (call.forbidden === true || call.pathTooLong === true || call.patternTooLong === true) {
+      return null
+    }
     let path: string | null = null
     if (call.tool === 'Read' && call.path !== null) {
       const placed = placeInRoot(call.path, roots)
@@ -312,9 +326,10 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
         if (changed === null || openedDiffers(opened, changed)) return null
       }
       const toolCalls: ToolCall[] = body.reads.map(({ searched: _, ...read }) => read)
+      const from = { toolCalls, earlier: row.commit !== commit, createdAt: row.createdAt }
       if ('diagnosis' in body) {
         if (ask.pass !== 'diagnosis' || ask.usable?.(body.diagnosis) !== true) return null
-        return { text: body.diagnosis, toolCalls, restore: (answer) => answer }
+        return { ...from, text: body.diagnosis, restore: (answer) => answer }
       }
       if (ask.pass === 'diagnosis') return null
       const text = answerText(body.findings)
@@ -322,8 +337,8 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
       const source = { pass: 'reviewer' as const, lens: ask.pass }
       if (!parseFindings(text, input.diff, source, input.inCommit).ok) return null
       return {
+        ...from,
         text,
-        toolCalls,
         restore(answer) {
           let signals = NO_SIGNALS
           const findings = answer.findings.map((finding, i) => {
@@ -336,7 +351,7 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
       }
     },
 
-    save(ask, content, run) {
+    save(ask, content, run, since) {
       // A pass that tried something its sandbox refused is paid for again, so that the refusal is seen again.
       if (!KEPT_PASSES.has(ask.pass) || run.forbiddenRefused > 0) return
       const reads = keptReads(run.toolCalls, input.roots)
@@ -366,9 +381,9 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
           hash: hashOf(ask),
           pass: ask.pass,
           commit,
-          costUsd: run.costUsd,
           body: text,
-          createdAt: settings.now(),
+          createdAt: since ?? settings.now(),
+          usedAt: settings.now(),
         })
       } catch {
         // keeping is a saving, never a reason for a review to fail

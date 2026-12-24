@@ -50,7 +50,7 @@ export async function keptStore(): Promise<Kept> {
     settings: (over) => ({
       version: '1.0.0',
       now: () => kept.clock.now,
-      find: (hash) => kept.store.findKeptPass(REPO, NUMBER, hash),
+      find: (hash) => kept.store.findKeptPass(REPO, NUMBER, hash, kept.clock.now),
       save: (row) => kept.store.saveKeptPass(REPO, NUMBER, row),
       ...over,
     }),
@@ -74,6 +74,12 @@ export type Turn = {
   options?: PanelOptions
   settings?: KeptPassSettings | null
   reply?: (pass: string, prompt: string) => Answer
+  body?: string
+  signal?: AbortSignal
+  /** Every text that was hashed to tell a pass from another. */
+  hashed?: string[]
+  /** The passes get the lookup tools. */
+  lookups?: boolean
 }
 
 export const ROOMY: PanelOptions = { ...BIG_OPTIONS, totalBudgetUsd: null }
@@ -90,15 +96,37 @@ export async function turn(
   }))
   const settings = input.settings === undefined ? kept.settings() : input.settings
   const changed = input.changed === undefined ? [] : input.changed
+  const { workspace } = rig.deps
   const result = await runPanel(
-    { ...rig.deps, hash: (text) => createHash('sha256').update(text).digest('hex') },
+    {
+      ...rig.deps,
+      hash: (text) => {
+        input.hashed?.push(text)
+        return createHash('sha256').update(text).digest('hex')
+      },
+      ...(input.lookups === true
+        ? {
+            lookupProgram: { file: '/nonexistent', args: [] },
+            workspace: { ...workspace, shareWithLookups: async () => '/tmp/prowlet-lookups' },
+          }
+        : {}),
+    },
     {
       ...request(diffOfFiles(files), names),
       commit: input.commit ?? sha(1),
       commitMessages: input.messages ?? ['one'],
       changedSince: async () => changed,
+      ...(input.body === undefined ? {} : { body: input.body }),
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+      ...(input.lookups === true
+        ? { lookupFacts: async () => ({ log: [], blame: [], ciLogs: [], comments: [] }) as never }
+        : {}),
     },
-    { ...(input.options ?? ROOMY), ...(settings === null ? {} : { keptPasses: settings }) },
+    {
+      ...(input.options ?? ROOMY),
+      ...(input.lookups === true ? { lookups: true } : {}),
+      ...(settings === null ? {} : { keptPasses: settings }),
+    },
   )
   return { result, calls: rig.calls, passes: rig.calls.map((c) => label(c.prompt)) }
 }

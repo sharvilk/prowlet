@@ -46,7 +46,7 @@
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
-import type { KeptHandle } from './bigReview.js'
+import type { Again, KeptHandle } from './bigReview.js'
 import { createPassKeeper } from './keptPasses.js'
 import type { KeptPassSettings, PassKeeper, TakenPass } from './keptPasses.js'
 import { scanPreTrust } from './pretrust.js'
@@ -973,6 +973,32 @@ async function runPasses(
   /** How many passes were taken from an earlier review: they cost this one nothing. */
   let takenPasses = 0
 
+  /** What a pass would be sent, and what tells it from another. */
+  function askOf(
+    pass: PassName,
+    prompt: string,
+    model: string | null,
+    effort: Effort,
+    noTools: boolean,
+    again: Again,
+  ) {
+    const tools = lookupDir === null || noTools ? [] : passTools(pass)
+    const lookups =
+      lookupDir === null || program === undefined || tools.length === 0
+        ? undefined
+        : { program, runDir: lookupDir, tools, history: passHistory(pass) }
+    const after = lookups === undefined ? '' : lookupBlock(tools)
+    const ask = {
+      pass,
+      same: `${again.same ?? prompt}${after}`,
+      model,
+      effort,
+      tools: noTools ? [] : ['Read', 'Grep', 'Glob', ...(lookups?.tools ?? [])],
+      ...(again.usable === undefined ? {} : { usable: again.usable }),
+    }
+    return { lookups, sent: `${prompt}${after}`, ask }
+  }
+
   async function run(
     pass: PassName,
     prompt: string,
@@ -981,7 +1007,7 @@ async function runPasses(
     model: string | null = options.model ?? null,
     effort: Effort = options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
     noTools = false,
-    again: { same?: string; usable?: (plan: string) => boolean } = {},
+    again: Again = {},
   ): Promise<
     | {
         ok: true
@@ -1000,23 +1026,13 @@ async function runPasses(
       }
   > {
     const total = options.totalBudgetUsd
-    const tools = lookupDir === null || noTools ? [] : passTools(pass)
-    const lookups =
-      lookupDir === null || program === undefined || tools.length === 0
-        ? undefined
-        : { program, runDir: lookupDir, tools, history: passHistory(pass) }
-    const after = lookups === undefined ? '' : lookupBlock(tools)
-    const sent = `${prompt}${after}`
-    const ask = {
-      pass,
-      same: `${again.same ?? prompt}${after}`,
-      model,
-      effort,
-      tools: noTools ? [] : ['Read', 'Grep', 'Glob', ...(lookups?.tools ?? [])],
-      ...(again.usable === undefined ? {} : { usable: again.usable }),
-    }
+    const { lookups, sent, ask } = askOf(pass, prompt, model, effort, noTools, again)
     const taken: TakenPass | null =
-      keeper === null || request.signal?.aborted === true ? null : await keeper.take(ask)
+      keeper === null || request.signal?.aborted === true
+        ? null
+        : again.taken === undefined
+          ? await keeper.take(ask)
+          : again.taken
     if (taken !== null) {
       takenPasses++
       passRecords.push({
@@ -1038,11 +1054,17 @@ async function runPasses(
           forbiddenRefused: 0,
         },
         chargedUsd: 0,
-        kept: { taken: true, restore: taken.restore },
+        kept: {
+          taken: true,
+          restore: taken.restore,
+          earlier: taken.earlier,
+          createdAt: taken.createdAt,
+        },
       }
     }
-    // Between passes a review stops when its pull request was closed, whatever it has spent, and, while it has spent
-    // less than half of its budget, when the head of one still open moved on. Nothing has been started for this pass, so
+    // Between passes a review stops when its pull request was closed, whatever it has spent, and when the head of one
+    // still open moved on: always when it keeps its passes, for nothing is lost by stopping, else only while it has
+    // spent less than half of its budget. Nothing has been started for this pass, so
     // there is nothing to end and nothing more to pay.
     if (passUsage.length + takenPasses > 0 && request.signal?.aborted !== true) {
       const ended = await endedNow()
@@ -1053,15 +1075,13 @@ async function runPasses(
       if (
         ended === null &&
         options.headMoved !== undefined &&
-        !halfSpent({
-          totalUsd: total,
-          spentUsd,
-          ran: [
-            ...passUsage.map((used) => used.pass),
-            ...passRecords.filter((record) => record.kept === true).map((record) => record.pass),
-          ],
-          ahead,
-        })
+        (keeper !== null ||
+          !halfSpent({
+            totalUsd: total,
+            spentUsd,
+            ran: passUsage.map((used) => used.pass),
+            ahead,
+          }))
       ) {
         let moved: string | null = null
         try {
@@ -1213,12 +1233,16 @@ async function runPasses(
         : {
             kept: {
               taken: false as const,
-              save: (content: Parameters<PassKeeper['save']>[1]) =>
-                keeper.save(ask, content, {
-                  toolCalls: done.toolCalls,
-                  forbiddenRefused: done.forbiddenRefused + outside.refused,
-                  costUsd,
-                }),
+              save: (content: Parameters<PassKeeper['save']>[1], since?: number) =>
+                keeper.save(
+                  ask,
+                  content,
+                  {
+                    toolCalls: done.toolCalls,
+                    forbiddenRefused: done.forbiddenRefused + outside.refused,
+                  },
+                  since,
+                ),
             },
           }),
     }
@@ -1503,6 +1527,10 @@ async function runPasses(
       reads: (calls) => coverageCalls.push(...calls),
       coverage: () => coverageOf(coverageCalls),
       after: [...fu, 'cross', 'verifier', ...tb],
+      find: async (pass, prompt, model, effort, noTools = false, again) =>
+        keeper === null || request.signal?.aborted === true
+          ? null
+          : keeper.take(askOf(pass, prompt, model, effort, noTools, again).ask),
       standAside: async () => options.standAside?.(),
       found,
       records: lensRecords,

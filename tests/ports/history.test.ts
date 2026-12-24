@@ -277,9 +277,9 @@ describe('the old database is never left open', () => {
       hash: 'h',
       pass: 'correctness',
       commit: 'c'.repeat(40),
-      costUsd: 1,
       body: '{}',
       createdAt: 1,
+      usedAt: 1,
     })
     first.close()
     assert.equal((await nodeHistory(paths()).readOld(() => undefined)).kind, 'read')

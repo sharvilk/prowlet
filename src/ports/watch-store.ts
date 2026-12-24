@@ -81,7 +81,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from '../core/watch-types.js'
-import { KEPT_PASSES_IN_ALL, KEPT_PASSES_PER_PULL } from '../core/keptPasses.js'
+import { KEPT_CHARS_IN_ALL, KEPT_PASSES_IN_ALL, KEPT_PASSES_PER_PULL } from '../core/keptPasses.js'
 import { IN_INBOX, sweepRetention } from './retentionSweep.js'
 import { DIR_MODE, FILE_MODE } from './state.js'
 import { loadSqlite } from './sqlite.js'
@@ -631,7 +631,8 @@ export const MIGRATIONS: readonly string[] = [
   // Version 30: the finder passes a big review has finished, so that a review stopped part way does not pay for them
   // again. A row holds the parsed answer and the paths the pass opened, never a prompt or a diff. Rows are removed
   // when their review is finished, when the pull request closes without merging or leaves the watch list, by `reset`,
-  // and after two days; their number is bounded per pull request and in all.
+  // and after two days; their number is bounded per pull request and in all, and their text in all. Past a limit the
+  // rows longest unused go first, and a diagnosis's plan goes after every other row.
   `
   CREATE TABLE kept_passes (
     repo TEXT NOT NULL,
@@ -639,9 +640,9 @@ export const MIGRATIONS: readonly string[] = [
     hash TEXT NOT NULL,
     pass TEXT NOT NULL,
     commit_sha TEXT NOT NULL,
-    cost_usd REAL NOT NULL,
     body TEXT NOT NULL,
     created_at INTEGER NOT NULL,
+    used_at INTEGER NOT NULL,
     PRIMARY KEY (repo, number, hash)
   );
   `,
@@ -2085,7 +2086,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run(`UPDATE jobs SET asked = 0, rereview = 0 WHERE id = ?`, id)
     },
 
-    finish(id, state, now, findings, dry, notification, outcome, failure) {
+    finish(id, state, now, findings, dry, notification, outcome, failure, keepPasses) {
       if (outcome !== undefined) {
         checkOutcome(outcome)
         if (state !== 'done')
@@ -2107,8 +2108,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           failure ?? null,
           id,
         )
-        // The review is finished, posted or not: a later one of this pull request starts from nothing.
-        if (changed > 0 && state === 'done') forgetKeptOfJob(id)
+        // The review is finished, posted or not: a later one of this pull request starts from nothing. One whose
+        // commit is no longer the head leaves its passes, for the review of the new one.
+        if (changed > 0 && state === 'done' && keepPasses !== true) forgetKeptOfJob(id)
         if (changed > 0 && outcome !== undefined) {
           run(
             `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ? WHERE id = ?`,
@@ -2671,54 +2673,63 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }))
     },
 
-    findKeptPass(repo, number, hash) {
+    findKeptPass(repo, number, hash, usedAt) {
+      const key = [repo.toLowerCase(), number, hash] as const
       const row = get(
         'SELECT * FROM kept_passes WHERE repo = ? AND number = ? AND hash = ?',
-        repo.toLowerCase(),
-        number,
-        hash,
+        ...key,
       )
-      return row === undefined
-        ? null
-        : {
-            hash,
-            pass: row['pass'] as string,
-            commit: row['commit_sha'] as string,
-            costUsd: row['cost_usd'] as number,
-            body: row['body'] as string,
-            createdAt: row['created_at'] as number,
-          }
+      if (row === undefined) return null
+      if (usedAt !== undefined) {
+        run(
+          'UPDATE kept_passes SET used_at = ? WHERE repo = ? AND number = ? AND hash = ?',
+          usedAt,
+          ...key,
+        )
+      }
+      return {
+        hash,
+        pass: row['pass'] as string,
+        commit: row['commit_sha'] as string,
+        body: row['body'] as string,
+        createdAt: row['created_at'] as number,
+        usedAt: usedAt ?? (row['used_at'] as number),
+      }
     },
 
     saveKeptPass(repo, number, row) {
       checkRepo(repo)
       checkNumber(number)
       checkNow(row.createdAt)
+      checkNow(row.usedAt)
       transaction(() => {
         run(
-          `INSERT OR REPLACE INTO kept_passes (repo, number, hash, pass, commit_sha, cost_usd, body, created_at)
+          `INSERT OR REPLACE INTO kept_passes (repo, number, hash, pass, commit_sha, body, created_at, used_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           repo.toLowerCase(),
           number,
           row.hash,
           row.pass,
           row.commit,
-          row.costUsd,
           row.body,
           row.createdAt,
+          row.usedAt,
         )
-        // the oldest rows go first, of this pull request and then of all
+        // plans are kept before passes and then the most recently used: of this pull request, then of all
+        const keepFirst = `(pass = 'diagnosis') DESC, used_at DESC, rowid DESC`
         run(
           `DELETE FROM kept_passes WHERE rowid IN (SELECT rowid FROM kept_passes WHERE repo = ? AND number = ?
-             ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+             ORDER BY ${keepFirst} LIMIT -1 OFFSET ?)`,
           repo.toLowerCase(),
           number,
           KEPT_PASSES_PER_PULL,
         )
         run(
-          `DELETE FROM kept_passes WHERE rowid IN (SELECT rowid FROM kept_passes
-             ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)`,
+          `DELETE FROM kept_passes WHERE rowid IN (SELECT rowid FROM (SELECT rowid,
+             ROW_NUMBER() OVER kept AS place, SUM(length(body)) OVER kept AS chars
+             FROM kept_passes WINDOW kept AS (ORDER BY ${keepFirst})) WHERE place > ? OR chars > ?)`,
           KEPT_PASSES_IN_ALL,
+          KEPT_CHARS_IN_ALL,
         )
       })
     },

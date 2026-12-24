@@ -34,7 +34,7 @@ export type Answer = {
   text?: string
   reads?: string[]
   /** Grep and Glob calls made before the reads, with the input each was given. */
-  searches?: { name: 'Grep' | 'Glob'; input: Record<string, unknown> }[]
+  searches?: { name: 'Grep' | 'Glob'; input: Record<string, unknown>; refused?: true }[]
   cost?: number
   over?: Partial<Ran>
   subtype?: string
@@ -84,12 +84,21 @@ function stream(
   calls.forEach((call, i) => {
     lines.push({
       type: 'assistant',
-      message: { content: [{ type: 'tool_use', id: `t${i}`, ...call }] },
+      message: {
+        content: [{ type: 'tool_use', id: `t${i}`, name: call.name, input: call.input }],
+      },
     })
     lines.push({
       type: 'user',
       message: {
-        content: [{ type: 'tool_result', tool_use_id: `t${i}`, is_error: false, content: 'x' }],
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: `t${i}`,
+            is_error: 'refused' in call,
+            content: 'x',
+          },
+        ],
       },
     })
   })

@@ -35,9 +35,9 @@ const row = (createdAt: number) => ({
   hash: 'h1',
   pass: 'correctness',
   commit: sha(1),
-  costUsd: 2,
   body: '{}',
   createdAt,
+  usedAt: createdAt,
 })
 
 async function reviewed(end: () => PanelReviewResult) {

@@ -613,15 +613,15 @@ export type WatchStore = NotificationStore & {
   holdForUsageLimit(id: number, pause: UsagePause, now: number, day: string): void
   /** Takes the ask for a review again off a job (its count back to 0), once the ask was carried to another head's job. */
   clearAsk(id: number): void
-  /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). `alreadyTold`: the same claim step's `saveCheck` already wrote the pull request's drop row, so none is written here. */
   /** The finder pass of a big review kept under this hash (keptPasses.ts), or null. */
-  findKeptPass(repo: string, number: number, hash: string): KeptPassRow | null
-  /** Keeps one, replacing the row with the same hash; the oldest rows past the limits are removed. */
+  findKeptPass(repo: string, number: number, hash: string, usedAt?: number): KeptPassRow | null
+  /** Keeps one, replacing the row with the same hash; the rows longest unused past the limits are removed. */
   saveKeptPass(repo: string, number: number, row: KeptPassRow): void
   /** Removes the kept passes of one pull request: it was closed without merging. */
   forgetKeptPasses(repo: string, number: number): void
   /** Removes every kept pass. */
   clearKeptPasses(): void
+  /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). `alreadyTold`: the same claim step's `saveCheck` already wrote the pull request's drop row, so none is written here. */
   retire(
     id: number,
     state: 'superseded' | 'dropped',
@@ -642,6 +642,8 @@ export type WatchStore = NotificationStore & {
     outcome?: NewOutcome,
     /** Stored as the job's failure reason, for `failureSentence` to read back; given with `failed`. Absent leaves the stored reason as it is. */
     failure?: string,
+    /** The pull request's kept passes stay, though the review is done: its commit was no longer the head. */
+    keepPasses?: boolean,
   ): void
   /**
    * Pins the repository's GitHub id the first time it is read; a later call for a repository that has a pin
