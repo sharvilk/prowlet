@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { KEPT_BODY_CHARS, openedDiffers } from '../../src/core/keptPasses.js'
+import { shownNote } from '../../src/core/noteAside.js'
+import type { KeptPassRow } from '../../src/core/keptPasses.js'
+import type { PanelReviewResult } from '../../src/core/panel.js'
+import type { PanelResult } from '../../src/core/panelResult.js'
+import { RECORDED_PRINT_LIMIT } from '../fixtures/usageLimit.js'
+import { DAY, OTHER, ROOMY, THREE, keptStore, label, sha, turn } from '../keptRig.js'
+import type { Kept, Turn } from '../keptRig.js'
+import { WIDE, passOf } from '../bigRig.js'
+import type { Answer } from '../bigRig.js'
+
+const panelOf = (result: PanelReviewResult): PanelResult => {
+  assert.ok(result.ok, JSON.stringify(result))
+  return result.panel
+}
+
+const PARTS = (pass: string): string[] =>
+  ['trace', 'correctness', 'intent', 'security'].map((p) => `${p} ${pass}`)
+
+const finding = (path: string, over: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    findings: [
+      {
+        id: 'f1',
+        severity: 'major',
+        category: 'correctness',
+        path,
+        line: 3,
+        title: 'the total is wrong',
+        body: 'see https://example.com/x for why; it breaks when the list is empty',
+        evidence: 'x2',
+        ...over,
+      },
+    ],
+  })
+
+/** The first pass of the third part meets the given end. */
+const stopAt =
+  (end: Answer) =>
+  (pass: string, prompt: string): Answer => {
+    const at = label(prompt)
+    if (at === 'trace c') return end
+    if (at === 'correctness a') return { text: finding('a/f.ts') }
+    return {}
+  }
+const LIMIT: Answer = { over: RECORDED_PRINT_LIMIT }
+const KILL: Answer = { over: { aborted: true } }
+const answers = (_pass: string, prompt: string): Answer =>
+  label(prompt) === 'correctness a' ? { text: finding('a/f.ts') } : {}
+
+describe('a big review stopped part way', () => {
+  let kept: Kept
+  beforeEach(async () => (kept = await keptStore()))
+  afterEach(() => kept.close())
+
+  const stopped = async (end: Answer, over: Turn = {}) => {
+    const first = await turn(kept, { ...over, reply: stopAt(end) })
+    assert.ok(!first.result.ok)
+    return first
+  }
+
+  for (const [name, end, kind] of [
+    ['a usage limit', LIMIT, 'usage-limit'],
+    ['a kill', KILL, 'aborted'],
+  ] as const) {
+    it(`reads only what was left after ${name}, and charges only that`, async () => {
+      const first = await stopped(end)
+      assert.ok(!first.result.ok)
+      assert.equal(first.result.failure.kind, kind)
+      await kept.reopen()
+      const second = await turn(kept, { reply: answers })
+      assert.deepEqual(second.passes.slice(0, 4), PARTS('c'))
+      assert.deepEqual(second.passes.slice(4), ['across', 'cross', 'verifier'])
+      const panel = panelOf(second.result)
+      // the diagnosis and the eight passes of the first two parts
+      assert.equal(panel.big?.reused, 9)
+      assert.equal(panel.passRecords.filter((r) => r.kept === true).length, 9)
+      assert.equal(Math.round(panel.costUsd * 100), second.calls.length)
+      assert.deepEqual(
+        panel.blocking.map((f) => [f.path, f.line, f.title]),
+        [['a/f.ts', 3, 'the total is wrong']],
+      )
+      assert.equal(panel.signals.linksRemoved, 1)
+      assert.equal(panel.coverage.filesCovered.length, 3)
+    })
+  }
+
+  it('reads the part a new commit touches, and the passes that are shown the commit messages', async () => {
+    await stopped(LIMIT)
+    const changed = THREE.map(([path, lines, text]): [string, number, string] =>
+      path === 'c/f.ts' ? [path, lines, `${text}y`] : [path, lines, text ?? WIDE],
+    )
+    const second = await turn(kept, {
+      files: changed,
+      commit: sha(2),
+      messages: ['one', 'two'],
+      changed: ['c/f.ts'],
+      reply: answers,
+    })
+    assert.deepEqual(second.passes, [
+      'diagnosis',
+      'trace a',
+      'intent a',
+      'trace b',
+      'intent b',
+      ...PARTS('c'),
+      'across',
+      'cross',
+      'verifier',
+    ])
+    assert.equal(panelOf(second.result).big?.reused, 4)
+  })
+
+  it('reads a pass again when a file it opened differs, changed by the diff or not', async () => {
+    const opens = (pass: string, prompt: string): Answer =>
+      label(prompt).endsWith(' a') && passOf(prompt) !== 'diagnosis'
+        ? { reads: ['a/f.ts', OTHER] }
+        : stopAt(LIMIT)(pass, prompt)
+    const first = await turn(kept, { reply: opens })
+    assert.ok(!first.result.ok)
+    const second = await turn(kept, { commit: sha(2), changed: [OTHER], reply: answers })
+    assert.deepEqual(second.passes.slice(0, 4), PARTS('a'))
+    assert.deepEqual(second.passes.slice(4, 8), PARTS('c'))
+    assert.ok(!second.passes.includes('correctness b'))
+  })
+
+  it('takes nothing that opened a file when git cannot say what changed', async () => {
+    await stopped(LIMIT)
+    const second = await turn(kept, { commit: sha(2), changed: null, reply: answers })
+    // only the diagnosis, which opens nothing, is taken
+    assert.equal(panelOf(second.result).big?.reused, 1)
+  })
+
+  const rerun = async (over: Turn): Promise<number> => {
+    await stopped(LIMIT)
+    const second = await turn(kept, { reply: answers, ...over })
+    return panelOf(second.result).big?.reused ?? 0
+  }
+
+  it('reads everything again under another version of PRowlet', async () => {
+    assert.equal(await rerun({ settings: kept.settings({ version: '1.0.1' }) }), 0)
+  })
+
+  it('reads a pass again under another model', async () => {
+    // the traces keep their own model
+    assert.equal(await rerun({ options: { ...ROOMY, model: 'sonnet-x' } }), 2)
+  })
+
+  it('reads a pass again under another effort', async () => {
+    assert.equal(await rerun({ options: { ...ROOMY, effort: 'high' } }), 2)
+  })
+
+  it('reads a pass again when a note changes what it is told', async () => {
+    const note = shownNote(
+      { id: 'N1', fact: 'the lists are never empty', from: 'you', added: '2026-12-24' },
+      'repository',
+      'octo/app',
+    )
+    const notes = { list: [note], repo: 'octo/app' }
+    assert.equal(await rerun({ options: { ...ROOMY, notes } }), 1)
+  })
+
+  it('takes no pass older than two days', async () => {
+    await stopped(LIMIT)
+    kept.clock.now += 2 * DAY
+    const second = await turn(kept, { reply: answers })
+    assert.equal(panelOf(second.result).big?.reused, undefined)
+  })
+
+  it('takes a row that cannot be read for no row', async () => {
+    for (const body of [
+      'not json',
+      '{}',
+      '{"reads":[],"findings":[{}]}',
+      '{"reads":[1],"findings":[]}',
+      JSON.stringify({ reads: [], findings: [{ signals: { redactionKinds: {} } }] }),
+    ]) {
+      kept.store.clearKeptPasses()
+      await stopped(LIMIT)
+      const found = kept.settings().find
+      const settings = kept.settings({
+        find: (hash): KeptPassRow | null => {
+          const row = found(hash)
+          return row === null ? null : { ...row, body }
+        },
+      })
+      const second = await turn(kept, { settings, reply: answers })
+      assert.equal(panelOf(second.result).big?.reused, undefined, body)
+    }
+  })
+
+  it('goes on when the store cannot be read or written', async () => {
+    const boom = (): never => {
+      throw new Error('disk full')
+    }
+    const run = await turn(kept, {
+      settings: kept.settings({ find: boom, save: boom }),
+      reply: answers,
+    })
+    assert.ok(run.result.ok)
+  })
+
+  it('does not keep a pass that was refused a tool, or one that says too much', async () => {
+    const saved: string[] = []
+    const settings = kept.settings({ save: (row) => saved.push(row.pass) })
+    await turn(kept, {
+      settings,
+      files: THREE.slice(0, 1),
+      reply: (pass) =>
+        pass === 'security'
+          ? { text: finding('a/f.ts', { body: 'y'.repeat(5_900) }) }
+          : pass === 'intent'
+            ? { reads: ['../outside'] }
+            : {},
+    })
+    assert.ok(!saved.includes('intent'), saved.join())
+    assert.ok(KEPT_BODY_CHARS > 100_000)
+  })
+
+  it('never takes the pass across, the checks or the second reading', async () => {
+    await turn(kept, { reply: answers })
+    const again = await turn(kept, { reply: answers })
+    assert.deepEqual(again.passes, ['across', 'cross', 'verifier'])
+  })
+
+  it('keeps nothing and takes nothing without settings', async () => {
+    await turn(kept, { settings: null })
+    const again = await turn(kept, { settings: null })
+    assert.equal(again.passes.length, 14)
+  })
+})
+
+describe('whether an opened file differs', () => {
+  it('compares names as the file system does, and a folder covers its files', () => {
+    assert.equal(openedDiffers(['src/A.ts'], ['src/a.ts']), true)
+    assert.equal(openedDiffers(['src/'], ['src/a.ts']), true)
+    assert.equal(openedDiffers(['src/a.ts'], ['src/b.ts']), false)
+    assert.equal(openedDiffers(['prowlet-inert-AGENTS.md'], ['AGENTS.md']), true)
+    assert.equal(openedDiffers(['docs/prowlet-inert-claude/x.md'], ['.claude/x.md']), true)
+    assert.equal(openedDiffers(['prowlet-inert-AGENTS.md'], ['src/b.ts']), false)
+  })
+})

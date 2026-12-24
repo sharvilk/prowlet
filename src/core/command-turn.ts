@@ -137,6 +137,12 @@ export const DRY_NOTE = 'dry run: nothing posted'
 /** Added to the history line of a review that started while a big one stood aside. */
 export const BESIDE_A_BIG_ONE = 'while a large review stands aside'
 
+/** What the history says of the passes a big review did not pay for again. */
+function reusedNote(reused: number | undefined): string {
+  if (reused === undefined) return ''
+  return `; ${reused} ${reused === 1 ? 'pass was' : 'passes were'} taken from an earlier review of it`
+}
+
 /** What became of the follow-up check's "fixed" answers, in words; nothing when it gave no answers. */
 export function followUpNote(checked: FixedCounts | undefined): string {
   if (checked === undefined) return ''
@@ -1088,6 +1094,12 @@ export async function claimAndReview(
     job,
     {
       ...scheduling.panelOptions(),
+      keptPasses: {
+        version: context.ports.setup.version,
+        now: () => clock.now(),
+        find: (hash) => store.findKeptPass(target.repo, job.number, hash),
+        save: (row) => store.saveKeptPass(target.repo, job.number, row),
+      },
       // a dry run is one review asked for as it is: it does not give way
       ...(standAside === undefined || dry ? {} : { standAside: () => standAside(job.jobId) }),
       ...(earlier.length === 0 ? {} : { earlier }),
@@ -1362,6 +1374,7 @@ export async function claimAndReview(
       (record.panel.big === undefined
         ? ''
         : `; large pull request, ${shapeSentence(record.panel.big.shape, record.panel.big.byFolder)}`) +
+      reusedNote(record.panel.big?.reused) +
       followUpNote(record.panel.earlier?.checked) +
       (record.panel.deepTraceBudget === undefined
         ? ''

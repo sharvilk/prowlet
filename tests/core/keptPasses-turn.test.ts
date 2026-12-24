@@ -1,0 +1,85 @@
+// Kept passes through whole turns of `prowlet start`: the real loop, claim and database, with a fake review that
+// keeps a pass as the big panel does.
+
+import assert from 'node:assert/strict'
+import { rmSync } from 'node:fs'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { parseEnvelope } from '../../src/core/envelope.js'
+import type { PanelReviewResult } from '../../src/core/panel.js'
+import { POST, boot, enqueue, newFolder, world } from '../crashRig.js'
+import type { BootOptions, World } from '../crashRig.js'
+import { json } from '../fake-github.js'
+import { OWNER, pullJson, sha } from '../fixtures/github.js'
+import { SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
+import { panelReview } from '../panelFixtures.js'
+
+let folder: string
+let w: World
+beforeEach(() => {
+  folder = newFolder()
+  w = world(folder)
+})
+afterEach(() => {
+  for (const store of w.opened) {
+    try {
+      store.close()
+    } catch {
+      // closed already
+    }
+  }
+  rmSync(folder, { recursive: true, force: true })
+})
+
+const row = (createdAt: number) => ({
+  hash: 'h1',
+  pass: 'correctness',
+  commit: sha(1),
+  costUsd: 2,
+  body: '{}',
+  createdAt,
+})
+
+async function reviewed(end: () => PanelReviewResult) {
+  const versions: string[] = []
+  const reviewer: BootOptions['reviewer'] = (given) => {
+    const kept = given.keptPasses
+    assert.ok(kept)
+    versions.push(kept.version)
+    kept.save(row(kept.now()))
+    assert.ok(kept.find('h1'))
+    return end()
+  }
+  const booted = await boot(w, { reviewer })
+  w.gh.on('/repos/acme/api/pulls/2', (path) => {
+    if (path.includes('/commits')) return json(200, [{ commit: { message: 'a change' } }])
+    if (path.includes('/reviews')) return json(200, [])
+    return json(200, {
+      ...(pullJson({ number: 2, head: sha(2), users: [OWNER] }) as object),
+      mergeable: true,
+      mergeable_state: 'clean',
+    })
+  })
+  w.gh.on('/repos/acme/api/issues/2/timeline', json(200, []))
+  enqueue(w.opened.at(-1)!, 2, sha(2))
+  await booted.start(`${POST}first_review_wait_minutes = 0\n`, 1)
+  assert.equal(versions.length, 1)
+  // the running PRowlet's own version is part of every hash
+  assert.ok(versions[0])
+  return booted.store.findKeptPass('acme/api', 2, 'h1')
+}
+
+describe('a turn and the passes a review keeps', () => {
+  it('removes them once the review is finished', async () => {
+    assert.equal(await reviewed(() => panelReview({})), null)
+  })
+
+  it('keeps them for the next try when a usage limit ends the review', async () => {
+    const limited = (): PanelReviewResult => {
+      const parsed = parseEnvelope(ranWith({ code: 1, stdout: `${SESSION_LIMIT}\n` }))
+      assert.ok(!parsed.ok)
+      return { ok: false, stage: 'correctness', failure: parsed.failure }
+    }
+    assert.ok(await reviewed(limited))
+  })
+})

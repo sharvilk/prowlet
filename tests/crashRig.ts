@@ -7,6 +7,7 @@
 // which SQLite may roll back a committed transaction after a power loss; that is not modelled here.
 
 import { NOTHING_RECLAIMED } from '../src/core/passRecovery.js'
+import type { PanelOptions } from '../src/core/panel.js'
 import type { ReclaimReport } from '../src/core/passRecovery.js'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -286,6 +287,8 @@ export type BootOptions = {
   reviewer?: (given: {
     earlier: EarlierAsked[]
     number: number
+    /** What a big review keeps its finished passes with. */
+    keptPasses?: PanelOptions['keptPasses']
     /** The hook a big review is given to let ordinary ones pass. */
     standAside: (() => Promise<void>) | undefined
     signal: AbortSignal | undefined
@@ -390,6 +393,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
           earlier: [...earlier],
           number: job.number,
           standAside: options.standAside,
+          keptPasses: options.keptPasses,
           signal,
         }),
       )

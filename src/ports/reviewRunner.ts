@@ -76,11 +76,10 @@ const reviewMdInput = (text: string) => ({
 /** Where the default branch's tip is kept in the clone. */
 const DEFAULT_TIP_REF = 'refs/prowlet/default'
 
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+
 /** What the record keeps of the title and description, to tell later whether either was edited. */
-const textHashOf = (title: string, body: string): string =>
-  createHash('sha256')
-    .update(JSON.stringify([title, body]))
-    .digest('hex')
+const textHashOf = (title: string, body: string): string => sha256(JSON.stringify([title, body]))
 
 /** The ledger as the runner sees it: each run noted with the job it belongs to. */
 export function forJob(ledger: PassLedger, jobId: number | null): PassTracker {
@@ -434,6 +433,7 @@ export function gitReviewRunner(deps: {
           env: deps.env,
           programs: deps.programs,
           rng: deps.rng,
+          hash: sha256,
           ...(deps.claudeFile === undefined ? {} : { claudeFile: deps.claudeFile }),
           ...(deps.lookupProgram === undefined ? {} : { lookupProgram: deps.lookupProgram }),
           ...(deps.stateFolder === undefined ? {} : { stateFolder: deps.stateFolder }),

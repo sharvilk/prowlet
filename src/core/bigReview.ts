@@ -42,7 +42,7 @@ import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
 import type { BigBudget, EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
-import type { Finding, TextSignals } from './findings.js'
+import type { Finding, TextSignals, ValidatedFindings } from './findings.js'
 import type { BigHold } from './approvalGates.js'
 import type { BigRead, FolderCount, LensName, LensRecord, PassRecord } from './panelResult.js'
 import { parseFindings } from './passOutput.js'
@@ -140,8 +140,16 @@ export function judgeDiff(run: BigRun, named: readonly string[]): string {
     : `${all.slice(0, JUDGE_CHARS)}\n[PRowlet cut the diff here: read the files.]`
 }
 
+/**
+ * A finder pass of a big review and the store of finished ones: a fresh pass is kept once its answer is read; a
+ * taken one gets back what the cleaner removed the first time.
+ */
+export type KeptHandle =
+  | { taken: true; restore: (answer: ValidatedFindings) => ValidatedFindings }
+  | { taken: false; save: (content: ValidatedFindings | { diagnosis: string }) => void }
+
 export type PassOutcome =
-  | { ok: true; value: StreamRun; chargedUsd: number }
+  | { ok: true; value: StreamRun; chargedUsd: number; kept?: KeptHandle }
   | {
       ok: false
       failure: EngineFailure
@@ -365,9 +373,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       missed()
       return false
     }
-    ctx.addSignals(answer.value.signals)
+    const read = ran.kept?.taken === true ? ran.kept.restore(answer.value) : answer.value
+    if (ran.kept?.taken === false) ran.kept.save(read)
+    ctx.addSignals(read.signals)
     ctx.reads(ran.value.toolCalls)
-    const findings = ctx.keep(answer.value.findings)
+    const findings = ctx.keep(read.findings)
     ctx.found.push({ lens, findings })
     entry.ran++
     entry.findings += findings.length
@@ -479,7 +489,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     ctx.charge(asked)
     broke ||= asked.failure.kind === 'budget'
   }
-  const plan = planBig(big.files, asked.ok ? parseDiagnosis(asked.value.text) : null)
+  const diagnosis = asked.ok ? parseDiagnosis(asked.value.text) : null
+  if (asked.ok && diagnosis !== null && asked.kept?.taken === false) {
+    asked.kept.save({ diagnosis: JSON.stringify(diagnosis) })
+  }
+  const plan = planBig(big.files, diagnosis)
   readOnly(big, new Set(plan.skimmed.map((f) => f.path)))
 
   const parts = partsOf(plan, ctx.trace)
