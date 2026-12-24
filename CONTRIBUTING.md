@@ -75,6 +75,8 @@ because the tools would then judge something else. Never skip it with `--no-veri
   user would notice, in user terms.
   Never edit a released version's section: CI fails a change that differs from that section at its tag (after a merge
   of main, check that your entry still sits under `[Unreleased]`).
+- A change to how PRowlet decides to behave (what blocks an approval, what is reviewed or posted, a default) also changes
+  [`DECISIONS.md`](DECISIONS.md), in the same pull request: what was decided, why, what it was measured on, and the setting.
 - The title and description of a pull request are public and are scanned for private strings; keep both to the change.
 - Never put a secret, a token or personal data in a commit, an issue or a pull request.
 

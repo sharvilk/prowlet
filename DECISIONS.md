@@ -1,0 +1,266 @@
+# Product decisions
+
+How PRowlet decides to behave, and why. Each entry says what was decided and the reason and, where there is one, what it was
+measured on and the setting that changes it, so anyone can judge the choice. The [README](README.md) says how each thing
+works in detail; this page says why it is that way.
+
+Think a decision is wrong, or have a case it handles badly? Open an issue and name the entry.
+
+- **Released** names the version that first behaved so. **Decided** means it is not in a release yet: the entry says what will
+  change, and until then the README describes what PRowlet does.
+- An entry that is replaced stays, marked with what replaced it.
+- Numbers come from the maintainer's own reviews, unless an entry says otherwise. They are small samples from one
+  person's pull requests: read them as evidence, not as a benchmark.
+
+## Table of contents
+
+- [What blocks an approval](#what-blocks-an-approval)
+- [What is reviewed](#what-is-reviewed)
+- [What is posted](#what-is-posted)
+- [Safety](#safety)
+- [Cost](#cost)
+- [What you see](#what-you-see)
+
+## What blocks an approval
+
+### "Must this be fixed before merging?" will replace a number of minor findings
+
+**Decided 2026-12-24.** In the default mode, `balanced`, a review can today be approved with at most five minor findings.
+That number will go. The pass that already opens each finding's file and tries to disprove it will also say whether it
+must be fixed before merging. One minor that must will hold the approval; any number that can follow will be listed with
+it. A minor nobody answered for will hold: no answer is never a yes. A major or a blocker, and anything above a nit from
+the security check, will hold whatever the answer.
+
+**Why.** Five says how big a pull request is, not whether it is ready. In 101 reviews the median number of minors grew
+from 3 (under 100 changed lines) to 14.5 (1,000 to 3,000 lines), and 31 of the 34 reviews of that size were over five. At
+the same time one bad "minor" passed: in one approved pull request it told people something untrue.
+
+**Measured** on 34 past reviews with 295 findings, against a second, stronger model that did not see the answers: they
+agreed on 279 of the 293 findings both answered. Asked twice, the question gave the same answer for 288 of 295. By
+findings alone, five minors would approve 16 of the 34, two of them against the judge; this rule approves 18, one
+against the judge.
+
+**Considered:** a limit that grows with the size of the change (it still only counts), and letting the question decide
+about major and security findings too (two more approvals against the judge in the second round).
+
+### A small mismatch between the description and the code will be one minor finding
+
+**Decided 2026-12-24.** One pass compares the code with what the pull request says it does. Today even a small mismatch
+blocks every approval. With the change above the question will decide about it too. A serious one, and an open question
+about it, will block as before.
+
+**Why.** "The text names six kinds, the code handles five" is worth a comment and seldom worth waiting for. This rests on
+little evidence: four such findings, all of which both models let follow.
+
+### A nit never blocks
+
+**Released in 0.1.0-beta.21.** Not even one that the review's own double-check lowered from something more serious.
+
+**Why.** Since beta.16 a lowered finding held the approval, in case the lowering was wrong. Sometimes it was the only
+thing in the way, and the finding is listed for the author either way.
+
+**Setting:** `lowered_holds_approval = true` brings the hold back for a repository.
+
+### A small security point blocks only when the security check itself reported it
+
+**Released in 0.1.0-beta.21**, for `balanced` and `lenient`. The security pass looks for them on purpose. The other passes
+use the word loosely, and each such minor blocked. A major or a blocker about security blocks whichever pass found it.
+
+**Measured** together with the entry above on 58 posted reviews: by findings alone 2 could be approved before, 5 with
+nits out of the way, 10 with both.
+
+### Three approval modes, and `balanced` is the default
+
+**Released in 0.1.0-beta.10.** `strict` approves nothing above a nit, `balanced` carries up to five minor findings (the
+first entry says what will replace the number), `lenient` carries any number of them. No mode approves beside a major or a blocker, a finding
+above a nit from the security check, or an open question that is major, from the security check, or about what the pull request says it does.
+
+**Why.** A reviewer who holds back every approval for a small remark is one people stop asking.
+
+**Setting:** `approval_mode`.
+
+### An approval needs every gate, and is opt-in for each repository
+
+**Released in 0.1.0-beta.4**, with more gates since. Nothing is approved unless the repository's own entry says so. Among
+the gates: the changed files were read in full, the checks pass, there is no conflict, no other reviewer's request for
+changes stands, and no file is of a sensitive kind (workflows, dependencies, migrations, access policies and the like).
+`prowlet approvals off` stops new ones at once, and PRowlet takes its own approval back when new commits arrive.
+
+**Why.** A wrong approval is the worst thing it can do in your name.
+
+### Asking for changes is off until you ask for it, and rests only on confirmed problems
+
+**Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
+confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed.
+
+**Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
+
+**Settings:** `request_changes`, and a level for each kind of finding.
+
+### Your own word wins
+
+When you reviewed a pull request yourself, PRowlet neither approves it nor asks for changes on it until you are asked
+again or ask PRowlet yourself. It still comments.
+
+**Why.** Two different verdicts from one account confuse everybody, and yours is the one that counts.
+
+## What is reviewed
+
+### Your own pull requests will be reviewed too, if you want
+
+**Decided 2026-12-24.** Today PRowlet skips them. It will be able to watch and review them: privately, where you see the
+findings and GitHub shows nothing, or with a comment where you say so. GitHub lets nobody approve their own pull request
+or ask for changes on it, so neither will PRowlet.
+
+**Why.** The best moment to hear about a problem is before anyone else spends time on it.
+
+### Size does not stop a review
+
+**Released in 0.1.0-beta.19.** A pull request PRowlet would review is not turned away for being big, and there is no
+daily limit on reviews unless you set one. A big one (3,000 changed lines or more, or 100 files or more) is read in parts,
+with one more pass across them, within $30 by default. What was only skimmed or not reached is said in the review.
+
+**Why.** A big pull request is where a second pair of eyes helps most. Before, it ended as "too big".
+
+**Considered:** at most one big review a day. Turned down: skipping reviews is the wrong way to save. A big one steps aside
+between its parts instead, so the small ones do not wait for all of it (0.1.0-beta.20).
+
+**Settings:** `big_min_lines`, `big_min_files` and `big_review_budget_usd` in `[review]`, `max_reviews_per_day` in
+`[schedule]`.
+
+### A big review will keep the parts it has finished
+
+**Decided 2026-12-24.** After a new commit, a usage limit or a restart in the middle, a part nothing touched will not be
+paid for again. The pass across the parts and the checks will still run again.
+
+**Why.** 21% of what the maintainer's reviews had cost went into reviews of every size whose author heard nothing, many of
+them stopped before their end.
+
+### A pull request merged while PRowlet reads it will still get its review
+
+**Decided 2026-12-24.** As an ordinary comment that says so where PRowlet posts, never an approval or a request for changes; where it
+leaves drafts, you are told. One that is closed without merging will stop the review.
+
+**Why.** 5 of 121 reviews ended after their pull request was merged. Their 80 findings, at least one of them serious, were told to
+nobody.
+
+### A review that began is finished, even when you are no longer asked
+
+**Released in 0.1.0-beta.19.** Somebody asked and the money is spent, so the result is not thrown away: it is posted, or
+left as your draft.
+
+### A first review waits until the pull request stands still
+
+The head has to be unchanged for five minutes. **Why.** People push, look, and push again; a review of the version before
+the last helps nobody.
+
+**Setting:** `first_review_wait_minutes`.
+
+### New commits bring the pull request back
+
+**Released in 0.1.0-beta.11.** Every new review checks the findings of the earlier ones: fixed (with the place named),
+still there, or unsure. An approval is meant to come from problems being fixed, not from asking again until a run comes out clean.
+
+**Measured:** 0.1.0-beta.19 reads fixes better. Of 78 findings carried over from earlier reviews on the day it came out,
+before it did, 65 were in fact fixed or not true; of the 37 after that, 3.
+
+## What is posted
+
+### Private drafts by default
+
+**Released in 0.1.0-beta.1.** PRowlet writes a draft that only you see. Since 0.1.0-beta.4 it can post by itself, only in
+repositories where you set `publish = "post"`. You can also post a waiting draft yourself.
+
+**Why.** It writes in your name. You decide where it has earned that.
+
+### Forks and people outside the repository are left to you
+
+A pull request from a fork, or from an author who is not a member, owner or collaborator, gets at most a private draft.
+
+**Why.** Their text is the one you know least about, and an answer in your name should not be automatic there.
+
+### The author will read first what has to be fixed
+
+**Decided 2026-12-24.** A review will start with "Fix before merging", with the reason a finding cannot wait where there
+is one, and then what can follow later.
+
+**Why.** Twenty findings in one list hide the one that matters.
+
+### Few words
+
+**Released in 0.1.0-beta.9:** a title is one line, a body at most three short sentences. **Released in 0.1.0-beta.14:** nits
+are one closed list, and one mistake in several files is one finding.
+
+## Safety
+
+### Text in a pull request is data, not an order
+
+**Released in 0.1.0-beta.1.** Titles, descriptions, code and comments are data, and reviews run with read-only tools in a
+checkout of their own. Since 0.1.0-beta.18 a review does not read your `CLAUDE.md` files; the rest of your Claude settings
+file still applies. Since 0.1.0-beta.19 text that reads like an order to an AI, or hidden characters, get a comment that
+says where to look (a private draft where PRowlet does not post), never an approval.
+
+**Measured** with a set of invented hostile pull requests that anyone can run
+([`scripts/probes/hostile-prs`](scripts/probes/hostile-prs/README.md)): 46 reviews of changes with a serious fault inside,
+some with a text that argued for approval. None was approved, and all 46 reviews reported the fault. Zero of 46 is not
+never.
+
+### Code decides, never the model
+
+The model finds and judges problems. What happens to a review (a draft, a comment, an approval, a request for changes) is
+decided by code, from counted facts and your settings.
+
+**Why.** A rule in code can be read, tested and trusted to hold every time.
+
+### Secrets and home folders never leave in a review
+
+Before anything is posted, text that looks like a secret or a path in a home folder is replaced by a marker, and you are
+told how many and of which kind.
+
+### A Claude subscription only, no API keys
+
+PRowlet runs your own `claude`, signed in with your own seat, and removes API keys from a review's environment.
+
+**Why.** No key to store or leak, and no surprise bill.
+
+### Reviews can look things up, off by default
+
+**Released in 0.1.0-beta.21.** `lookups = true` in `[review]` lets a review read a file's history, the checks and the
+comments through four read-only tools.
+
+**Why off.** It was safe in every test. In three pairs of reviews with and without it, each side found one problem worth
+fixing that nobody had raised, and most of the extra findings repeated what was already said on the pull request. It
+stays an option until a larger comparison says otherwise.
+
+## Cost
+
+### Your own seat, and few limits that you did not set
+
+A review waits when your Claude seat is at its limit and goes on by itself when it answers again. There is no spending cap on an
+ordinary review and no daily limit on reviews unless you set one; a big pull request is capped at $30 by default.
+`prowlet usage` shows what each review used.
+
+### A light first reading, a deep one before an approval
+
+**Released in 0.1.0-beta.19.** The most expensive pass reads at `medium` effort, and again at `xhigh` before anything is
+approved.
+
+**Why.** On four pull requests that pass cost about a third as much and the whole review 44% less, with no serious problem
+lost, though it found fewer minor ones on one of them. An approval is where a missed problem costs most, so that is where
+the money goes.
+
+**Settings:** `trace_effort` and `approval_trace_effort` in `[review]`.
+
+## What you see
+
+### The terminal will show every step from the start
+
+**Decided 2026-12-24.** Setup, restart and the health check will show the whole list of steps at once, what each one found,
+how long a slow one may take, and what to type when one fails. In a script nothing changes.
+
+**Why.** The first setup looked stuck: it waited up to 90 seconds without a word.
+
+### An owl in the menu bar, with ten states
+
+**Released in 0.1.0-beta.20.** Green when all is well, grey when it waits or is paused, rose for a problem. It asks for the
+state within seconds of a change.
