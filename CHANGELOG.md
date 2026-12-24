@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.21] - 2026-12-24
+
 ### Added
 
 - `[review] lookups = true` (off unless set) lets the passes that look for problems look things up with four read-only
