@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.19] - 2026-12-23
+
 ### Added
 
 - A pull request on a branch whose rules require workflows can be approved. PRowlet approves when the newest run GitHub

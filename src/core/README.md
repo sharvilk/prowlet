@@ -379,7 +379,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
+run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, follow-up check 1.5, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
 
 Every pass asks Claude Code for the 5-minute prompt cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, set in `engineEnv.ts` on top
 of the allow-list). On a subscription Claude Code would ask for the 1-hour cache, and writing to that costs 2 times the
