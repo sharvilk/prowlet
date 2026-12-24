@@ -339,6 +339,14 @@ of the pull request, or that it was grouped by folder instead.
 **The queue.** A big pull request waits while an ordinary one is waiting, for at most 6 hours. One you asked for
 yourself (`prowlet review`) does not wait.
 
+**Ordinary ones pass it.** While `prowlet start` reviews a big pull request, an ordinary one that arrives waits for the
+part that is being reviewed, not for the rest. Between parts, before the pass across and between the readings before an
+approval, the big review stands aside for up to 3 ordinary reviews, asked-for ones first, which run to their end and
+are posted. Claude still runs one pass at a time. Your pause, quiet hours, daily cap and the usage limit hold them as
+they would hold any review, and a second big one never starts beside the first. A new pull request still waits
+`first_review_wait_minutes` first. Meanwhile `prowlet status` shows 2 reviewing, and `prowlet log` says when the big
+one stood aside. `run --once` and dry runs do not stand aside.
+
 **Limits.** A usage limit, a restart or a new commit in the middle of a big review starts it again from the beginning.
 `max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
 [What stays fixed](#what-stays-fixed).
@@ -1514,8 +1522,8 @@ or come from a fork or carry text the safety scan could not read; any other reas
 disagreed" is not a group: a split between the review's passes is settled inside the review and never makes an item
 that needs you, so no record carries it. Every group starts open (the board this screen follows starts them folded; that
 difference is deliberate), a group that appears after a refresh opens, and one that empties and comes back opens again. `d`,
-`R`, `c` and `o` on a group header only say "choose a pull request first". Under it, `reviewing now` lists the review being run (PRowlet reviews one pull
-request at a time), then the results of the last 24 hours.
+`R`, `c` and `o` on a group header only say "choose a pull request first". Under it, `reviewing now` lists the reviews under way (one pull request at a time,
+and a [big one](#big-pull-requests) that stands aside together with the one it let pass), then the results of the last 24 hours.
 
 `t` switches to a dashboard of boxes made from the same records, `t` again goes back:
 
