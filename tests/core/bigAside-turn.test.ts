@@ -267,13 +267,15 @@ describe('a big review lets ordinary ones pass', () => {
         during: () => {
           pull(1, false, sha(0xbb))
           enqueue(w.opened.at(-1)!, 1, sha(0xbb))
+          // another one behind it, so the claim has something it may take
+          queued(2)
         },
       },
       () => queued(1, true),
       NOW,
       1,
     )
-    assert.deepEqual(run.ran.slice(0, 2), ['part 1', 'last part'])
+    assert.deepEqual(run.ran.slice(0, 3), ['part 1', '#2', 'last part'])
   })
 
   /** `POST` with one more line in its `[schedule]` table. */
