@@ -32,9 +32,10 @@ async function run(
   files: readonly Sized[] = FILES,
   signal?: AbortSignal,
   hook = true,
+  answers = planned,
 ) {
   const names = files.map(([path]) => path)
-  const rig = bigPanel(names, planned)
+  const rig = bigPanel(names, answers)
   const gaps: number[] = []
   const result = await runPanel(
     rig.deps,
@@ -130,14 +131,17 @@ describe('where a big review gives way', () => {
     const { result, calls, gaps } = await run(
       {
         ...BIG_OPTIONS,
-        // past half of the budget the head is no longer asked about between passes
-        totalBudgetUsd: 2,
         wouldApprove: async () => true,
         headMoved: async () => (moved ? 'f'.repeat(40) : null),
       },
       (at) => {
         if (at === 4) moved = true
       },
+      FILES,
+      undefined,
+      true,
+      // past half of the money the head is no longer asked about between passes, so only the gap's own look can see it
+      (pass) => ({ cost: 2, ...planned(pass) }),
     )
     assert.ok(result.ok)
     assert.equal(result.panel.deepTrace, 'failed')
