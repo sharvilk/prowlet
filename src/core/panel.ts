@@ -188,6 +188,12 @@ export type PanelOptions = {
    * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
    */
   headMoved?: () => Promise<string | null>
+  /**
+   * Called by a big review between its parts, before the pass across them and between its deep readings: it resolves
+   * when the ordinary reviews that were waiting have run. No pass of this review is running meanwhile, and none of its
+   * time limits or money is used. Absent means the review never gives way, and an ordinary review never calls it.
+   */
+  standAside?: () => Promise<void>
   lensTimeoutMs: number
   topupTimeoutMs: number
   crossTimeoutMs: number
@@ -1254,6 +1260,7 @@ async function runPasses(
       reads: (calls) => coverageCalls.push(...calls),
       coverage: () => coverageOf(coverageCalls),
       after: [...fu, 'cross', 'verifier', ...tb],
+      standAside: async () => options.standAside?.(),
       found,
       records: lensRecords,
     })
@@ -2065,6 +2072,7 @@ async function runPasses(
       whole = false
       break
     }
+    if (big !== null) await options.standAside?.()
     // A big review keeps a share for the checks, so a last part that fails leaves them something.
     const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
     const ahead = [...deepReads.slice(at).map((): PassName => 'deep-trace'), ...checks]

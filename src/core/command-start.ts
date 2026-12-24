@@ -46,6 +46,7 @@ import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
+import type { Aside } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
@@ -55,7 +56,7 @@ import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
-import type { WatchDeps } from './watcher.js'
+import type { Beside, WatchDeps } from './watcher.js'
 import { usage } from './command-common.js'
 import type { State } from './command-common.js'
 import { attemptGate } from './stopGate.js'
@@ -359,6 +360,63 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   const answering = asks.run()
 
+  // What one big review's gaps run (loop.ts). The settings in force are not read again here, so the account and the
+  // limits the big review started under stay as they were until it has posted.
+  const standingAside = (): Aside => {
+    let beside: Beside = { tried: new Set(), big: new Set() }
+    return {
+      async watch() {
+        const failedBefore = store.getState().lastFailure?.kind
+        const report =
+          syncReserve() === null
+            ? await watchOnce({
+                ...deps,
+                leave: store.listJobs(['reviewing']),
+              })
+            : null
+        syncReserve()
+        if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
+        raiseAccountFailure(state, report.failure, failedBefore, dry)
+        for (const event of passEvents(report)) logEvent(state, event)
+        if (report.failure !== undefined) say(`pass failed: ${watchFailureDetail(report.failure)}`)
+        return {
+          pollSeconds: report.pollSeconds,
+          ...(report.failure === undefined ? {} : { failure: report.failure }),
+        }
+      },
+      next(jobId) {
+        syncReserve()
+        return scheduling.nextAction(jobId)
+      },
+      review(first) {
+        if (first) beside = { tried: new Set(), big: beside.big }
+        return claimAndReview(
+          state,
+          deps,
+          scheduling,
+          'a large review stands aside',
+          stop,
+          dry,
+          observed,
+          { beside },
+        )
+      },
+      end(jobId, ran) {
+        const big = store.listJobs(['reviewing']).find((job) => job.id === jobId)
+        if (ran === 0 || big === undefined || stop.aborted) return
+        const detail = `the large review goes on: it stood aside for ${ran} ${ran === 1 ? 'review' : 'reviews'}`
+        logEvent(state, {
+          kind: 'review_started',
+          repo: big.repo,
+          number: big.number,
+          headSha: big.headSha,
+          detail,
+        })
+        say(`${big.repo}#${big.number}: ${detail}`)
+      },
+    }
+  }
+
   await runLoop({
     clock,
     rng,
@@ -438,7 +496,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       syncReserve()
       return scheduling.nextAction()
     },
-    review: () => claimAndReview(state, deps, scheduling, prefix, stop, dry, observed),
+    review: (standAside) =>
+      claimAndReview(state, deps, scheduling, prefix, stop, dry, observed, {
+        ...(standAside === undefined ? {} : { standAside }),
+      }),
+    // A dry run is left as it is: a big one there runs to its end.
+    ...(dry ? {} : { aside: standingAside }),
   }).finally(async () => {
     window.close()
     stop.removeEventListener('abort', onStop)

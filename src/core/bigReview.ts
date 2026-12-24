@@ -7,6 +7,9 @@
 //     recorded data and the like: one glance with no tools
 //   ─► one pass across the groups
 //
+// Between two parts and before the pass across, the run loop is let in (`standAside`), so that an ordinary pull
+// request that arrived meanwhile waits for the part that was running and not for the rest.
+//
 // Money: the whole review has `big_review_budget_usd` and a quarter of it is kept for the pass across and the
 // checks. Each part has its own cap: what is left for the parts divided by the parts still to run, at least $6
 // (or `review_budget_usd` when that is lower) and at most `review_budget_usd`; what a part leaves rolls to the
@@ -182,6 +185,8 @@ export type BigContext = {
   addSignals(signals: TextSignals): void
   reads(calls: readonly ToolCall[]): void
   coverage(): Coverage
+  /** Lets the ordinary reviews that are waiting run before the next pass (see `PanelOptions.standAside`). */
+  standAside(): Promise<void>
   /** The passes that still come after the finders, which the money for the pass across is shared with. */
   after: PassName[]
   found: { lens: LensName; findings: Finding[] }[]
@@ -498,6 +503,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       hide()
       continue
     }
+    if (started > 0) await ctx.standAside()
     const ready =
       part.kind === 'skimmed'
         ? startGlance(started === 0)
@@ -586,6 +592,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let acrossDone = false
   // Over skimmed files alone there is nothing to read together.
   if (finished > 0 && parts.some((part) => part.kind !== 'skimmed')) {
+    await ctx.standAside()
     const sofar = ctx.found.flatMap((one) => one.findings)
     const ran = await finder(
       'across',
