@@ -676,3 +676,57 @@ describe('a tidy list or deadline that goes wrong', () => {
     assert.match(warnings[0] ?? '', /not tried again for 24 hours/)
   })
 })
+
+describe('a second review inside another one, in the same repository', () => {
+  it('leaves the first one its checkout, its refs and its objects, and tidies nothing under it', async () => {
+    const w = await world()
+    const seen = watched()
+    const access = w.access({ processes: seen.processes })
+    const temp = join(dir, `nested-temp-${worlds}`)
+    const env = { PATH: process.env['PATH'] }
+    const deps = {
+      processes: nodeProcesses,
+      workspace: nodeWorkspace(nodeProcesses, env, temp),
+      env,
+      programs: { find: async () => '/opt/fake/gh' },
+    }
+    const first = w.pull(1, await w.push(1))
+    const prepared = await access.prepare(first)
+    assert.ok(prepared.ok)
+
+    const outer = await withCheckout(
+      deps,
+      { repoDir: w.clone, commit: first.headSha },
+      async (root) => {
+        const before = await readdir(root)
+        const held = await refsOf(w.clone)
+        // the other review, from its fetch to its cleanup
+        const second = w.pull(2, await w.push(2))
+        assert.ok((await access.prepare(second)).ok)
+        const inner = await withCheckout(
+          deps,
+          { repoDir: w.clone, commit: second.headSha },
+          async (other) => {
+            const done: { cleanupWarning?: string; other: string } = { other }
+            return done
+          },
+        )
+        assert.ok('other' in inner)
+        await access.release(second)
+        await settled()
+        assert.ok(!seen.seen.includes('gc'), 'no tidy while the first review uses the clone')
+        assert.deepEqual(await readdir(root), before)
+        assert.deepEqual(await refsOf(w.clone), held, 'only its own refs went')
+        assert.equal((await readdir(join(temp, 'prowlet-workspaces'))).length, 1)
+        const changed = await access.changedBetween(w.clone, w.base, first.headSha)
+        assert.equal(changed?.length, FILES_PER_HEAD)
+        const done: { cleanupWarning?: string; files: number } = { files: before.length }
+        return done
+      },
+    )
+    assert.ok('files' in outer)
+    await access.release(first)
+    await settled()
+    assert.ok(seen.seen.includes('gc'), 'and it is tidied once nobody uses it')
+  })
+})

@@ -431,6 +431,19 @@ describe('a big review lets ordinary ones pass', () => {
     await booted.start(POST, 2, ['start', '--dry'])
     assert.deepEqual(hooks, [undefined])
   })
+
+  it('gives no way in `run --once`, which reviews one and no more', async () => {
+    const hooks: unknown[] = []
+    const booted = await boot(w, {
+      reviewer: (given) => {
+        hooks.push(given.standAside)
+        return clean()
+      },
+    })
+    queued(1, true)
+    await booted.start(POST, 2, ['run', '--once'])
+    assert.deepEqual(hooks, [undefined])
+  })
 })
 
 /** A small seeded generator, so that a failing run can be repeated. */
