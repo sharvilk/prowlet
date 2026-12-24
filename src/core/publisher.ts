@@ -835,7 +835,7 @@ function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
 /** The most lines of the list of what to fix first; the rest are counted. */
 const MAX_FIX_FIRST = 20
 
-const STRICT_SENTENCE = 'PRowlet approves nothing above a nit here.'
+const STRICT_LINE = 'PRowlet approves nothing above a nit here.'
 
 /**
  * Why a listed entry is there: the sentence its answer gave, else what holds it whatever was answered. A major or a
@@ -854,9 +854,9 @@ function whyFirst(input: ReadInput, finding: CleanedFinding, kind: Kind): string
   ) {
     return 'It is about what the pull request says it does.'
   }
-  if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : STRICT_SENTENCE
+  if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : STRICT_LINE
   if (mustFix === undefined) return 'PRowlet did not settle whether it can follow.'
-  return mustFix.must ? '' : STRICT_SENTENCE
+  return mustFix.must ? '' : STRICT_LINE
 }
 
 /**
