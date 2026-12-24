@@ -20,6 +20,8 @@ import {
   ok,
   rulesWith,
   rulesetOnlyBranch,
+  GUARD,
+  workflowsRule,
 } from '../fixtures/prState.js'
 
 const ACK = 'approval will need your acknowledgement for this repository'
@@ -291,6 +293,49 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     )
     const text = JSON.stringify(await checks(ONE, gh))
     assert.ok(!text.includes('SECRET'))
+  })
+})
+
+describe('doctor: a repository whose rules require workflows', () => {
+  const found = async (rules: unknown[]): Promise<CheckResult | undefined> => {
+    const out = await checks(ONE, github('acme/api', ok(rules), notProtected))
+    return out.find((c) => c.id === 'approval.workflows.acme/api')
+  }
+
+  it('says which workflows an approval needs', async () => {
+    assert.deepEqual(await found([workflowsRule(GUARD, '.github/workflows/scan.yml')]), {
+      id: 'approval.workflows.acme/api',
+      status: 'ok',
+      message:
+        'acme/api: its default branch requires workflows to pass (guard.yml, scan.yml); PRowlet approves only when the newest run GitHub started for each on the head succeeded. A skipped or neutral run does not count.',
+      fix: null,
+      details: [],
+    })
+  })
+
+  it('says it never approves where a merge rule cannot be checked, with or without workflows', async () => {
+    for (const rules of [
+      [{ type: 'workflows', parameters: {} }],
+      [workflowsRule(GUARD), { type: 'code_scanning' }],
+      [{ type: 'code_scanning' }],
+      [{ type: 'required_deployments' }],
+    ]) {
+      const out = await checks(ONE, github('acme/api', ok(rules), notProtected))
+      assert.equal(
+        out.find((c) => c.id === 'approval.workflows.acme/api'),
+        undefined,
+      )
+      const r = out.find((c) => c.id === 'approval.merge_rules.acme/api')
+      assert.equal(r?.status, 'warn')
+      assert.equal(
+        r?.message,
+        'acme/api: its default branch has merge rules PRowlet cannot check (code_scanning, required_deployments or a workflows rule it cannot read), so it never approves there.',
+      )
+    }
+  })
+
+  it('says nothing where no rule requires a workflow', async () => {
+    assert.equal(await found([]), undefined)
   })
 })
 
