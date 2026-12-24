@@ -1498,6 +1498,57 @@ describe('runPanel: the verifier needs to have read the file', () => {
     assert.equal(panel.blocking[0]?.severity, 'minor')
   })
 
+  describe('a second answer that does not count leaves the first result as it was', () => {
+    const said = (over: object, reads: string[]) =>
+      built(JSON.stringify({ verdicts: [{ id: 'F1', reason: 'r', ...over }] }), 0.1, reads)
+    const nothing = built('{"verdicts":[]}', 0.1, ['src/a.ts'])
+    for (const [name, second] of [
+      ['a refutation, the file still not opened', unread],
+      ['no answer for it, the file opened', nothing],
+      ['a confirmation that rests on nothing named', said({ verdict: 'confirmed' }, [])],
+      [
+        'a confirmation that rests on something outside',
+        said({ verdict: 'confirmed', rests_on: 'outside' }, []),
+      ],
+      [
+        'a refutation with no reason, the file opened',
+        built(answer('refuted', ' '), 0.1, ['src/a.ts']),
+      ],
+    ] as const) {
+      it(`confirmed at first: ${name}`, async () => {
+        const panel = panelOf((await twice(corrected('minor', []), second)).result)
+        assert.deepEqual(
+          panel.blocking.map((f) => [f.severity, f.verdict]),
+          [['major', 'confirmed']],
+        )
+        assert.equal(panel.verifierUnread, 0)
+      })
+
+      it(`refuted at first without the file: ${name}`, async () => {
+        const panel = panelOf((await twice(unread, second)).result)
+        assert.deepEqual(
+          panel.blocking.map((f) => [f.severity, f.verdict, f.verifierReason]),
+          [['major', 'unverified', 'not read by the verifier']],
+        )
+        assert.equal(panel.verifierUnread, 1)
+      })
+    }
+  })
+
+  it('keeps a review whose second try is given a prompt too large, with the first result', async () => {
+    const panel = panelOf((await twice(unread, fixture('prompt-as-file'))).result)
+    assert.equal(panel.blocking[0]?.verdict, 'unverified')
+  })
+
+  it('holds money back for the reading an approval needs, when the review may be read twice', async () => {
+    const capOf = (call: { args: readonly string[] } | undefined): number =>
+      Number(call?.args[(call?.args.indexOf('--max-budget-usd') ?? 0) + 1])
+    const options = { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 10 }
+    const once = await twice(unread, unread, options)
+    const read = await twice(unread, unread, { ...options, wouldApprove: async () => false })
+    assert.ok(capOf(read.calls[4]) < capOf(once.calls[4]) / 2)
+  })
+
   it('makes no second try for a confirmation, a higher severity, no reason, or an opened file', async () => {
     for (const first of [
       built(answer('confirmed'), 0.1, []),

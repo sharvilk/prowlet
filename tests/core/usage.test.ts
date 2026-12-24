@@ -16,6 +16,7 @@ import { parseStream } from '../../src/core/streamRun.js'
 import {
   REVIEW_MODEL,
   attemptSentence,
+  byPassName,
   formatCount,
   formatDuration,
   formatUsd,
@@ -26,6 +27,7 @@ import {
   isPartialUsage,
   sumUsage,
 } from '../../src/core/usage.js'
+import type { RunUsage } from '../../src/core/usage.js'
 import { normal, request, scriptedPanel } from '../tripwireFixtures.js'
 
 // The fixture is kept pretty-printed for the formatter; the stream is one line, as claude prints it.
@@ -501,5 +503,46 @@ describe('the panel and usage', () => {
         ['intent', null, null],
       ],
     )
+  })
+})
+
+describe('the runs of one pass name in one attempt', () => {
+  const full = readUsage(JSON.parse(REAL) as Record<string, unknown>)
+  const twice = (a: RunUsage, b: RunUsage) =>
+    byPassName([
+      { pass: 'verifier', usage: a },
+      { pass: 'cross', usage: full },
+      { pass: 'verifier', usage: b },
+    ])
+
+  it('are one row with both added up, in the order first run', () => {
+    const rows = twice(full, full)
+    assert.deepEqual(
+      rows.map((r) => r.pass),
+      ['verifier', 'cross'],
+    )
+    assert.equal(rows[0]?.usage.costUsd, (full.costUsd ?? 0) * 2)
+    assert.equal(rows[0]?.usage.outputTokens, (full.outputTokens ?? 0) * 2)
+    assert.equal(isPartialUsage(rows[0]!.usage), false)
+    assert.deepEqual(rows[1]?.usage, full)
+  })
+
+  const noCost: RunUsage = { ...full, costUsd: null }
+  for (const [name, a, b] of [
+    ['the second reported nothing', full, NO_USAGE],
+    ['the first reported nothing', NO_USAGE, full],
+    ['the second reported no cost', full, noCost],
+  ] as const) {
+    it(`keeps the figures there are, marked as incomplete, when ${name}`, () => {
+      const row = twice(a, b)[0]!.usage
+      assert.equal(row.costUsd, full.costUsd)
+      assert.equal(isPartialUsage(row), true)
+      assert.equal(isMarked(sumUsage([row])), true)
+      assert.deepEqual(sumUsage([row]).models, sumUsage([full]).models)
+    })
+  }
+
+  it('is a row that reported nothing when neither did', () => {
+    assert.equal(isEmptyUsage(twice(NO_USAGE, NO_USAGE)[0]!.usage), true)
   })
 })

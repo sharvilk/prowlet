@@ -39,7 +39,7 @@
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
 // second trace with the checks of what it found (its failure leaves the review complete and not approvable), the
-// top-up and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
+// top-up, the second try of the follow-up check and of the refuter, and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
@@ -832,6 +832,8 @@ async function runPasses(
   let spentUsd = 0
   let forbiddenRefused = 0
   let signals: TextSignals = NO_SIGNALS
+  /** The second reading before an approval has begun. */
+  let rereading = false
   /** The findings the refuter was asked about whose answer did not count. */
   const unjudged = new Set<PanelFinding>()
   const passRecords: PassRecord[] = []
@@ -1579,8 +1581,9 @@ async function runPasses(
     }
   }
   /**
-   * The refuter's one second try, over the findings whose answer it lost by not opening their files. Its answer
-   * replaces the first, judged against what this pass opened. A try that fails in an ordinary way changes nothing.
+   * The refuter's one second try, over the findings whose answer it lost by not opening their files. An answer that
+   * counts replaces the first: a confirmation that rests on the code, or one with a reason from a pass that opened the
+   * file. Any other, and a try that fails in an ordinary way, leaves the first result as it was.
    */
   async function verifyAgain(findings: readonly PanelFinding[]): Promise<JudgeStop | null> {
     const total = options.totalBudgetUsd
@@ -1592,11 +1595,18 @@ async function runPasses(
         mustOpen: [...new Set(findings.map((finding) => finding.path))],
       }),
       options.verifyTimeoutMs,
-      ['verifier', ...(splitCanForm(work.map((item) => item.finding)) ? tb : [])],
+      [
+        'verifier',
+        ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
+        // The reading an approval needs keeps its share: it matters more than this try.
+        ...(readsTwice && !rereading ? (['deep-trace'] as const) : []),
+      ],
     )
     if (!ran.ok) {
-      if (HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) return failed('verifier', ran)
-      if (ran.failure.kind === 'budget') overBudget = true
+      // A prompt too large for this try is no reason to lose the review: the first answers stand.
+      if (HARD_OPTIONAL_FAILURES.has(ran.failure.kind) && ran.failure.kind !== 'prompt-too-large') {
+        return failed('verifier', ran)
+      }
       spentUsd += ran.chargedUsd
       forbiddenRefused += ran.forbiddenRefused
       passRecords.push(ran.record)
@@ -1608,7 +1618,10 @@ async function runPasses(
     const opened = filesRead(ran.value.toolCalls, spellings)
     for (const [index, finding] of findings.entries()) {
       const verdict = answer.value.verdicts[index]
-      if (verdict !== undefined) applyVerdict(finding, verdict, opened)
+      if (verdict === undefined) continue
+      const confirms = verdict.verdict === 'confirmed' && verdict.outside !== true
+      const founded = opened.has(comparablePath(finding.path)) && verdict.reason.trim() !== ''
+      if (confirms || founded) applyVerdict(finding, verdict, opened)
     }
     return null
   }
@@ -1867,6 +1880,7 @@ async function runPasses(
   const leftUsd = total === null ? null : Math.max(0, total - spentUsd)
   const nothingLeft = (): boolean => total !== null && total - spentUsd < MIN_PASS_BUDGET_USD
   overBudget = false
+  rereading = true
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
   const unread = (): PanelReviewResult => {
     lensRecords.push({ lens: 'deep-trace', ran: false, why: 'did not finish' })

@@ -899,7 +899,7 @@ its tokens and its API-equivalent dollars, which is what `claude` reports for th
 subscription it is a measure of usage, not a bill. How much of your plan is left is not available to PRowlet. Today is
 the calendar day in your time zone; the last 7 days and `--days N` are rolling windows counted back from now.
 `prowlet status` shows today's total, and `prowlet log` has one line per attempt. The records are kept and never pruned
-(up to six small rows per attempt).
+(one small row for each kind of pass in an attempt).
 
 ## Day to day
 

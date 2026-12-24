@@ -77,7 +77,7 @@ export function attemptsOf(rows: readonly StoredPassUsage[]): UsageAttempt[] {
   return attempts.sort((a, b) => b.at - a.at || b.attempt - a.attempt)
 }
 
-/** The sums over some attempts; `passes` counts claude runs, so it is not the number of attempts. */
+/** The sums over some attempts; `passes` counts kinds of pass (the runs of one kind in an attempt are one row), so it is not the number of attempts. */
 export function totalsOf(attempts: readonly UsageAttempt[]): UsageTotals & { attempts: number } {
   const total = attempts.reduce<UsageTotals>(
     (sum, a) => ({
