@@ -13,6 +13,7 @@
 //   #17702F dim (rules and box borders) · #3E9A55 hint (key hints; 5.5:1 on the background, where dim is 3.1:1)
 //   #D8FFD8 text (what you read) · selection = text on #17702F
 
+import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
 import { cleanLine, describeCounts, headline, isRequestSummary, quoteTitle } from './notifyEvent.js'
@@ -633,8 +634,9 @@ function findingLines(
   const entries = [
     ...findings.holding.map((f) => ({
       id: f.id,
-      what: `${f.severity}  ${f.path}  ${plainTitle(f.title)}`,
+      what: `${f.severity}  ${placeWords(f.path, f.outside)}  ${plainTitle(f.title)}`,
       countsAsMinor: f.countsAsMinor,
+      outside: f.outside !== undefined,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,
     })),
@@ -644,6 +646,7 @@ function findingLines(
       dismissed: { reason: f.reason, at: f.at },
       setAsideByNote: null,
       countsAsMinor: false,
+      outside: false,
     })),
   ]
   entries.forEach((entry, index) => {
@@ -652,6 +655,9 @@ function findingLines(
       span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
       span(safe(`${entry.id}  ${entry.what}`), 'text'),
     ])
+    if (entry.outside) {
+      lines.push(...paragraph(OUTSIDE_CLEARS, 'normal', width, `${MARGIN}      `))
+    }
     if (entry.countsAsMinor) {
       lines.push(
         ...paragraph(

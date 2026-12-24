@@ -147,6 +147,7 @@ prowlet status
   last check   40 s ago
   queue        0 reviewing · 2 queued · 1 backlog · 0 failed
   today        3 reviews, no daily cap   (with a limit set: 3 of 20 reviews (max_reviews_per_day in config.toml))
+  trace        at medium effort; at xhigh effort before an approval   (or `; no second trace before an approval`; `off` for `trace = false`, still followed by the trace an approval needs; with `review_budget_usd` set, a sentence that an approval needs room for it)
   usage        today 3 reviews · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
   last review  12 min ago, a dry run: nothing was posted
   notify       2 notifications not sent yet; `prowlet start` sends them
@@ -957,9 +958,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (175 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (227 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up 5, the cross-examination 10, the verifier 10 and the tie-break 10, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up 5, the cross-examination 10, the verifier 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination, verifier and tie-break, 10 each), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1010,7 +1011,7 @@ The state database is probed once up front and read again by the service and ver
 | `review.model` (only when `config.toml` reads) | `The lenses, the cross-examination and the verifier run on your default Claude model (`review_model` is not set).` or `The lenses, the cross-examination and the verifier run on the model `<name>` (`review_model` in `config.toml`).` | | |
 | `review.tiebreak` (only when `config.toml` reads) | one of: `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model `<name>` (`[review] tiebreak_model`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings count at the higher severity they were given; `tiebreak_model = "review_model"` runs it on the lenses' model.`; the same with `on the same model as the lenses (`[review] tiebreak_model = "review_model"`)` and without the last sentence; `No tie-break pass runs (`[needs_you] lenses_disagree = "hold"`): a finding the lenses rate on both sides of the nit line counts at the higher severity it was given and never stops the review.` | | |
 | `review.trace` (only when `config.toml` reads) | one of: `The trace pass is off (`[review] trace = false`): reviews start with the lenses.`; `The trace pass runs first, on the same model as the lenses (`[review] trace_model = "review_model"`).`; `The trace pass runs first, on the model `<name>` (`[review] trace_model`). If your Claude plan cannot use it, each review goes on without the trace and its line in `prowlet log` says so; `trace_model = "review_model"` runs it on the lenses' model.` | | |
-| `review.effort` (only when `config.toml` reads) | `Reviews ask Claude for `<effort>` effort, the trace for `<trace_effort>` and the tie-break for `<tiebreak_effort>` (`[review] effort`, `trace_effort`, `tiebreak_effort`). `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all three, and a `maxEffortLevel` there, or in your organisation's settings, caps them.` | | |
+| `review.effort` (only when `config.toml` reads) | `Reviews ask Claude for `<effort>` effort, the trace for `<trace_effort>` and the tie-break for `<tiebreak_effort>` (`[review] effort`, `trace_effort`, `tiebreak_effort`). <second reading> `CLAUDE_CODE_EFFORT_LEVEL` in the `env` block of your Claude settings overrides all of these, and a `maxEffortLevel` there, or in your organisation's settings, caps them.` `<second reading>` is "A review that would be approved reads the trace again at `<level>` first (`approval_trace_effort`)." or, with `trace = false`, "A review that would be approved runs the trace at `<level>` first (`approval_trace_effort`)." (either followed, with `review_budget_usd` set, by "An approval needs room in `review_budget_usd` ($X) for a second trace after the other passes" and, with a second trace on record, what the dearest cost), or "No second trace runs before an approval when the first one finished: `trace_effort` is already at or above `approval_trace_effort` (`<level>`)." | | |
 | `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them; a file with no `[github] account` has the one line `` config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (the sentence says to run `prowlet init`) |
 | `approval.stale.<owner/name>` (one per repository with `approve = true` in `config.toml`; only when the file reads) | `<repo>: its default branch dismisses approvals on new commits.` | `<repo>: its default branch does not dismiss approvals on new commits; approval will need your acknowledgement for this repository.` (with the fix `To accept it, set accept_stale_approval = true in this repository's entry of config.toml.`; with `accept_stale_approval = true` in the entry the result is `ok` and says `accept_stale_approval = true accepts that, so approval is allowed there`); `<repo>: whether its default branch dismisses approvals on new commits could not be read; approval will need your acknowledgement for this repository.` (rulesets say nothing and classic branch protection could not be read: it needs admin on the repository, rulesets do not); for an `owner/*` pattern, `<pattern>: approval is on for every repository it covers, which doctor cannot list; approval will need your acknowledgement for this repository.` (the pattern as written in `config.toml`, with the fix `Name a repository in config.toml to have doctor check it.`) | |
 | `approval.hold.<owner/name>` (one per repository with `approve = true` in `config.toml`, after its `approval.stale` row; only when the file reads) | `<repo>: hold_for_others is on; another reviewer's standing request for changes keeps PRowlet from approving.` or, with `hold_for_others = false` in the entry, `<repo>: hold_for_others is off; PRowlet may approve over another reviewer's standing request for changes.` (always `ok`) | | |
@@ -1197,7 +1198,8 @@ The reviewer's answer is untrusted text from a model that has read hostile files
  answer text ─► one JSON object ─► validateFindings(raw, parseDiff(diff), source)         core/findings.ts
                                       │
                                       ├─ shape, sizes, severity, category, ids, lines   ─ any fault: the whole answer is rejected
-                                      ├─ path must be a file of the diff                ─ else the whole answer is rejected
+                                      ├─ path is a file of the diff, or a plain path    ─ else the whole answer is rejected
+                                      │     outside it (kept with no line, 3 at most)
                                       ├─ text fields cleaned (core/markup.ts, core/redact.ts):
                                       │     prose (title, body, verdict reasons)         code (evidence, suggestion)
                                       │     1 invisible characters out                   1 invisible characters out
@@ -1257,8 +1259,16 @@ Choices the validator makes, and why:
   written as the diff spells it. A file named in two sections of one diff is one file with the hunks of both, so a line
   in either is inline, and it is deleted only when every section deletes it (git prints a link replaced by a file as a
   deletion and an addition of one path).
-- A path that is not a file of the diff rejects the whole answer, rather than dropping that finding: dropping would let
-  a real blocker with a mistyped path vanish and the run look clean. A file the diff shows but a line it does not (or a
+- A path that is not a file of the diff and cannot be kept as one outside it (below) rejects the whole answer, rather
+  than dropping that finding: dropping would let a real blocker with a mistyped path vanish and the run look clean.
+- **A finding outside the diff** (`core/outsideDiff.ts`) is one whose path is a plain path of the repository that the
+  diff does not change, the usual case being "the description claims a fix in this file, and the change does not touch
+  it". It is kept: `line` and `endLine` null, `anchor` general, `outside: { exists }`. A plain path is relative, with no
+  `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`, control character, markup, address, secret or home
+  path, and at most 512 characters; a changed file in another case, or a path with a folder in it that ends a changed
+  path or ends with one (an `a/` or `b/` prefix among them) while the commit has no file of that very name, is a mistake about that file and is not one. More than 3 in one answer reject it: a claim missing from one or two files is ordinary, four or
+  more is an answer that did not read the diff.
+- A file the diff shows but a line it does not (or a
   deleted, binary or renamed-away file, or no line at all) is kept as `general`.
 - A range is inline only when all of it is in one hunk, because a multi-line comment cannot span two.
 - **The cleaning model: escape the syntax, never detect it.** Telling code from prose, a link from text, a table
@@ -1404,8 +1414,8 @@ Choices the validator makes, and why:
   fixture and a seeded fuzz corpus of cleaned text, and the test fails on a link, an image, an autolink, an element
   outside paragraphs, headings, lists, tables and code spans, or a mention or reference outside a code span. GitHub's
   own mention and cross-reference rules are not in that parser, so those are checked by pattern.
-- **Paths.** `Finding.path` is the file as the diff names it, at most 512 characters, and only text the diff already
-  contains; it is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
+- **Paths.** `Finding.path` is the file as the diff names it, or a plain path outside the diff, at most 512 characters.
+  It is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
   field, never bare in Markdown.
 - **Limits:** 50 findings, titles of 200 characters, bodies of 6000, evidence and suggestions of 4000, paths of 512. Over
   any of them rejects the answer, and the same limits are checked again on the cleaned text, because cleaning makes
@@ -1425,7 +1435,7 @@ Choices the validator makes, and why:
 | `unsafe-text` | the written text, or the text read another way, still holds a secret, path, address, mention, reference, bot command or live Markdown character | the same, saying which field |
 | `empty-text` | the title or body is empty once cleaned (for example only invisible characters) | the same |
 | `bad-line` | a line that is not a whole number from 1, an `endLine` before `line`, or one without `line` | the same |
-| `path-not-in-diff` | the path is not a file of the diff (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not) | the same |
+| `path-not-in-diff` | the path is not a file of the diff and not a plain path outside it (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not), or more than 3 findings name files outside the diff | the same |
 
 Every detail is one of these sentences, with only a position, a field name or a limit filled in (`N` is the finding's
 position in the answer, starting at 1):
@@ -1446,7 +1456,7 @@ position in the answer, starting at 1):
 | `unsafe-text` | `finding N: "<field>" still holds a secret, path, address, mention or command once cleaned` |
 | `empty-text` | `finding N: its title or body is empty once cleaned` |
 | `bad-line` | `finding N: "line" is not a line number` (or `"endLine"`), or `finding N: "endLine" is without a "line" or before it` |
-| `path-not-in-diff` | `finding N: its "path" is not a file in the diff` |
+| `path-not-in-diff` | `finding N: its "path" is not a file in the diff`, or `finding N: more than 3 findings name a file that is not in the diff` |
 
 The reason of a failed answer is prefixed to the detail (`bad-findings`: `<reason>: <detail>`), and an answer that is
 with no JSON object in it that parses (cut off, or none at all) is `the reviewer answer is not JSON`. A verdict reason (the verifier's explanation of a verdict) is
@@ -1656,8 +1666,8 @@ to others (the same check the checkout makes), and each folder is a real folder 
 it, named `run-*` or `check-*` (a note's `tree` folder names the folder that holds it); a note's folder outside that, with
 a `..` in it, or that is `clones` or anything else, is ignored. A `run-*` or `check-*` folder that no note of this state
 folder owns is removed only when it has not changed for the larger of 6 hours and a whole review at the configured
-timeouts plus an hour (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break and a chat
-answer, each at its own limit, so raising a timeout raises the age). The rule is exact: a folder is safe while a note in
+timeouts plus an hour (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break, the second reading before an
+approval and a chat answer, each at its own limit, so raising a timeout raises the age). The rule is exact: a folder is safe while a note in
 this state folder names it, and otherwise for that long after it was last changed. Another PRowlet with its own state
 folder and the same temp folder has notes this one cannot read, so its run folders are protected by age alone: a review of
 that service that runs longer than that age would lose its folder. `prowlet doctor` still lists what is left in its `workspaces` check; a start
@@ -1957,8 +1967,8 @@ The value must be 1 to 100 characters of letters, digits, `.`, `_`, `:`, `-`, `[
 `:` work; the same set a reported model name may hold) and not start with `-` (so it cannot read as a flag); it is its own
 argument, never passed through a shell; the config reader refuses anything else as `'schedule.review_model': ...`, and the argument builder throws on it.
 
-Every pass also gets `--effort <level>`: `PanelOptions.effort` (`[review] effort`), or `traceEffort` / `tiebreakEffort`
-for those two passes. A chat answer and the usage-limit check take `[review] effort`.
+Every pass also gets `--effort <level>`: `PanelOptions.effort` (`[review] effort`), or `traceEffort`,
+`approvalTraceEffort` (the trace again before an approval) and `tiebreakEffort` for those passes. A chat answer and the usage-limit check take `[review] effort`.
 The usage-limit clear check runs on the same `review_model` as the passes (the default model when unset), because a plan limit can be specific to a model. Each pass's usage
 is stored in `pass_usage`, one row per job, attempt and pass (below).
 

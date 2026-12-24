@@ -18,6 +18,9 @@
 // it (linkEarlier), so it counts once; a new finding takes in one earlier finding at most. A hard failure of the pass ends the review with no record, so the earlier
 // record stays the newest. Pure code: the pass itself is in panel.ts.
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideFileNote, outsideOf } from './outsideDiff.js'
+import type { EarlierForPrompt } from './prompts.js'
 import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
@@ -62,6 +65,10 @@ export type EarlierFinding = {
   severity: Severity
   category: Category
   path: string
+  /** The review that kept it found the file unchanged by the diff. */
+  outside?: OutsideDiff
+  /** It was outside the diff in an earlier review: deleting its file never clears it. */
+  wasOutside?: true
   title: string
   body: string
   lens: LensName
@@ -167,6 +174,7 @@ function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   const joined: EarlierFinding = {
     ...base,
     claim: base.claim || other.claim,
+    ...(base.wasOutside === true || other.wasOutside === true ? { wasOutside: true as const } : {}),
     // Findings joined into one entry count as confirmed only when each of them was.
     verified: base.verified && other.verified,
     lens: LENS_WEIGHT(other.lens) > LENS_WEIGHT(base.lens) ? other.lens : base.lens,
@@ -258,6 +266,10 @@ export function earlierFindingsOf(
       severity,
       category,
       path: kept.file,
+      ...outsideOf(kept.outside),
+      ...(kept.wasOutside === true || kept.outside !== undefined
+        ? { wasOutside: true as const }
+        : {}),
       title,
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
@@ -400,24 +412,25 @@ export function joinLinkedEarlier(
 }
 
 /** What the follow-up pass is shown of each earlier finding. */
-export const forFollowup = (
-  earlier: readonly EarlierFinding[],
-): (Pick<EarlierFinding, 'id' | 'severity' | 'category' | 'path' | 'title' | 'body'> & {
-  also?: Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body'>[]
-})[] =>
-  earlier.map(({ id, severity, category, path, title, body, parts }) => ({
+export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPrompt[] =>
+  earlier.map(({ id, severity, category, path, title, body, outside, parts }) => ({
     id,
     severity,
     category,
     path,
     title,
     body,
+    ...(outside === undefined ? {} : { file: outsideFileNote(outside) }),
     ...(parts === undefined
       ? {}
       : {
-          also: parts
-            .slice(1)
-            .map(({ severity, path, title, body }) => ({ severity, path, title, body })),
+          also: parts.slice(1).map(({ severity, path, title, body, outside }) => ({
+            severity,
+            path,
+            title,
+            body,
+            ...(outside === undefined ? {} : { file: outsideFileNote(outside) }),
+          })),
         }),
   }))
 
@@ -500,10 +513,17 @@ export function fixStands(input: {
   fate: PathFate
   /** The earlier review already listed the path as deleted. */
   deletedBefore?: boolean
+  /** The finding was outside the diff: something claimed to be in the file was missing, which deleting it does not supply. */
+  wasOutside?: boolean
+  /** The commit being reviewed has no file of the finding's name (its new name, for a rename). */
+  missing?: boolean
   /** The files the diff changes, which a shortened path must not be mistaken between. */
   changed?: readonly string[]
 }): boolean {
   if (input.cited === '') return false
+  if (input.wasOutside === true && (input.fate.kind === 'deleted' || input.missing === true)) {
+    return false
+  }
   if (input.fate.kind === 'deleted' && input.deletedBefore !== true) return true
   const own = input.fate.kind === 'renamed' ? input.fate.to : input.path
   return (
@@ -515,8 +535,12 @@ export function fixStands(input: {
 /** A finding about what the pull request says it does. */
 const aboutText = (part: EarlierFinding): boolean => part.claim || part.lens === 'intent'
 
-/** A finding that a `fixed` clears only when something changed since it was raised. */
+/**
+ * A finding that a `fixed` clears only when something changed since it was raised. One that was outside the diff is
+ * among them at every severity: what is posted about it says that it clears when its file is changed.
+ */
 export const isSerious = (part: EarlierFinding): boolean =>
+  part.wasOutside === true ||
   part.severity === 'major' ||
   part.severity === 'blocker' ||
   isSecurityFinding(part.category, part.lens) ||
@@ -528,6 +552,8 @@ export type SinceRaised = 'changed' | 'unchanged' | 'unread'
  * Whether anything a `fixed` could rest on changed since a finding was raised: a file it names, a file the citation
  * names, or, for a finding about what the pull request says, the title or description. Always `changed` for a finding
  * that is not serious. Findings linked as one problem have one cause, so a cited fix in one of their files counts for each.
+ * A finding that was outside the diff is stricter: its own file must have changed, because what is posted about
+ * it says so, and neither another file nor a corrected description supplies what that file was missing.
  */
 export function sinceRaised(input: {
   part: EarlierFinding
@@ -545,6 +571,9 @@ export function sinceRaised(input: {
   if (!isSerious(part)) return 'changed'
   if (changed === null) return 'unread'
   const own = [part.path, ...(fate.kind === 'renamed' ? [fate.to] : [])].map(comparablePath)
+  if (part.wasOutside === true) {
+    return own.some((path) => changed.has(path)) ? 'changed' : 'unchanged'
+  }
   const named = citedFiles(input.cited, input.opened, input.diffPaths)
   if ([...own, ...named].some((path) => changed.has(path))) return 'changed'
   const before = part.raised?.text
@@ -674,6 +703,8 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     severity: earlier.severity,
     category: earlier.category,
     path: earlier.path,
+    ...outsideOf(earlier.outside),
+    ...(earlier.wasOutside === true ? { wasOutside: true as const } : {}),
     line: null,
     endLine: null,
     title: earlier.title,
@@ -799,6 +830,7 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
       same.severity = earlier.severity
     }
     if (earlier.claim === true) same.claim = true
+    if (earlier.wasOutside === true) same.wasOutside = true
     // The same problem reported again was still first raised when the earlier one was.
     if (earlier.raised !== undefined) same.raised = earlier.raised
     same.lens = lensOfSet([same, earlier], same.lens)

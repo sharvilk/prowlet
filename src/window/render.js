@@ -5,12 +5,13 @@
 
 const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/
+// A screen of this page, or on github.com only: a pull request (or one comment or review on it) and a file at a commit.
 const SAFE_HREF =
-  /^(#\/[A-Za-z0-9._/-]*|https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[1-9][0-9]{0,8})$/
+  /^(#\/[A-Za-z0-9._/-]*|https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/(pull\/[1-9][0-9]{0,8}(#(issuecomment-|discussion_r|pullrequestreview-)[1-9][0-9]{0,19})?|blob\/[0-9a-f]{40}\/[A-Za-z0-9%._~!'()*/-]+(#L[1-9][0-9]{0,8})?))$/
 
-/** Whether a link is one this page may carry: the two allowed shapes, with no `.` or `..` part in the path. */
+/** Whether a link is one this page may carry: the allowed shapes, with no `.` or `..` part in the path. */
 export function safeHref(text) {
-  return SAFE_HREF.test(text) && !text.split('/').some((part) => part === '.' || part === '..')
+  return SAFE_HREF.test(text) && !text.split(/[/#]/).some((part) => part === '.' || part === '..')
 }
 const ATTRIBUTES = new Set([
   'type',
@@ -59,8 +60,14 @@ const ATTRIBUTES = new Set([
   'aria-expanded',
   'aria-pressed',
   'title',
+  'aria-disabled',
+  'placeholder',
+  'data-ask',
   'data-retry',
 ])
+
+/** What a control of the Ask tab may carry: what it does, and which question and source it means. */
+const ASK_VERB = /^(send|retry|earlier|(starter|again|cancel):\d{1,16}|source:\d{1,16}:\d{1,2})$/
 
 /** A node: a tag, its attributes and its children (text or nodes). Falsy children are left out. */
 export function h(tag, attrs, ...children) {
@@ -83,6 +90,8 @@ export function toDom(doc, node) {
     if (name === 'type' && text !== 'button') continue
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
+    if (name === 'data-ask' && !ASK_VERB.test(text)) continue
+    if (name === 'aria-disabled' && text !== 'true' && text !== 'false') continue
     if (name === 'data-copy' && !['link', 'findings', ...Object.keys(COMMANDS)].includes(text))
       continue
     if (name === 'data-from' && ![...BACKLOG_ORIGINS, LIMIT_ORIGIN].includes(text)) continue
@@ -1816,9 +1825,6 @@ export function frameErrorView() {
 /** The tabs of a pull request screen, in order. */
 export const TABS = ['detail', 'ask']
 export const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
-
-/** What the Ask tab says until asking is built. */
-export const ASK_SOON = 'Asking about this pull request comes in the next version.'
 
 /** The tab a name stands for; Detail for anything else. */
 export function parseTab(name) {

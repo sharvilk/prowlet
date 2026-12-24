@@ -225,6 +225,7 @@ export const FAKE_PAGES = {
   'home.js': '',
   'lists.js': '',
   'pull.js': '',
+  'ask.js': '',
   'screens.js': '',
   'memory.js': '',
   'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',

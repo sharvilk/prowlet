@@ -230,6 +230,10 @@ export type Effort = (typeof EFFORT_LEVELS)[number]
 export const isEffort = (value: unknown): value is Effort =>
   (EFFORT_LEVELS as readonly unknown[]).includes(value)
 
+/** Whether `first` asks for less than `second`. */
+export const isLighterEffort = (first: Effort, second: Effort): boolean =>
+  EFFORT_LEVELS.indexOf(first) < EFFORT_LEVELS.indexOf(second)
+
 /**
  * A review model setting: an alias (`opus`, `opus[1m]`) or a full name, 1 to 100 characters of the same set a reported
  * model name may hold (letters, digits, `.`, `_`, `:`, `-`, `[`, `]`), not starting with `-` so it can never be read
@@ -256,6 +260,29 @@ export function formatCount(n: number): string {
 export function formatUsd(usd: number): string {
   if (usd > 0 && usd < 0.01) return `$${usd.toFixed(3)}`
   return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+/** What the owner is told when the second trace stopped at the review's budget. Never posted: it names a setting. */
+export const secondTraceBudgetClause = (stop: { leftUsd: number; totalUsd: number }): string =>
+  `it stopped at the budget: this review had ${formatUsd(stop.leftUsd)} left for it of \`review_budget_usd\` = ${formatUsd(stop.totalUsd)}`
+
+/**
+ * What `status` and `doctor` say about a budget where an approval needs a second trace. The figure is the dearest second
+ * trace on record, one that was cut off counting only what it had spent; with none on record there is no figure.
+ */
+export function secondTraceRoom(
+  budgetUsd: number,
+  recorded: readonly { pass: string; costUsd: number | null }[],
+): string {
+  const costs = recorded.flatMap((row) =>
+    row.pass === 'deep-trace' && row.costUsd !== null ? [row.costUsd] : [],
+  )
+  const room = `An approval needs room in \`review_budget_usd\` (${formatUsd(budgetUsd)}) for a second trace after the other passes`
+  if (costs.length === 0) return `${room}.`
+  const dearest = formatUsd(costs.reduce((most, cost) => Math.max(most, cost), 0))
+  return costs.length === 1
+    ? `${room}; the one second trace on record cost ${dearest}.`
+    : `${room}; the dearest of the ${costs.length} second traces on record cost ${dearest}.`
 }
 
 /** `95 s`, `6 min`, `1 h 5 min`. */

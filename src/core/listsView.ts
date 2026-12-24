@@ -9,6 +9,8 @@
 //   newest review record's findings ─► kept findings, worst first ─► top finding (a draft's row) / findings (a preview)
 //   notifications of one kind in the last day ─► rows, with the true count from the store
 
+import type { OutsideDiff } from './outsideDiff.js'
+import { outsideOf } from './outsideDiff.js'
 import { failureSentence } from './history.js'
 import { GROUP_ORDER, GROUP_PART, groupOf } from './homeView.js'
 import type { HomeGroupKey } from './homeView.js'
@@ -89,7 +91,13 @@ export const isFinishedName = (name: string): name is FinishedName =>
 export const isGroupKey = (key: string): key is HomeGroupKey =>
   (GROUP_ORDER as readonly string[]).includes(key)
 
-export type TopFinding = { severity: string; title: string; file: string; line: number | null }
+export type TopFinding = {
+  severity: string
+  title: string
+  file: string
+  line: number | null
+  outside?: OutsideDiff
+}
 export type PreviewFinding = TopFinding & { lens: string }
 /** Whose findings a preview shows: the review that wrote the draft, the pull request's newest review (a later one, or a draft that names no job), or none (no record was kept). */
 export type PreviewFrom = 'review' | 'newest' | 'none'
@@ -120,6 +128,7 @@ const topOf = (finding: Found[number]): TopFinding => ({
   title: titleOf(finding.text),
   file: cleanText(finding.file, FILE_MAX),
   line: finding.line,
+  ...outsideOf(finding.outside),
 })
 
 /** The worst kept finding of a review record; null when it kept none. */

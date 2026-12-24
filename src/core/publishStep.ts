@@ -84,6 +84,7 @@ import {
   heldByScan,
   noteAsideHolds,
   scanVerdict,
+  approvesWithMinors,
 } from './publication-policy.js'
 import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
 import type {
@@ -134,6 +135,7 @@ import type {
   PublishMode,
   RefutedHolds,
 } from './watch-scope.js'
+import { secondTraceBudgetClause } from './usage.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -536,6 +538,82 @@ const needsYou = (
   draftAllowed: false,
 })
 
+/** What the decision is made from: the publish step's input without what only writing needs. */
+export type DecisionInput = Pick<
+  PublishStepInput,
+  | 'job'
+  | 'panel'
+  | 'diff'
+  | 'pullText'
+  | 'foldDuplicates'
+  | 'earlierScan'
+  | 'publish'
+  | 'approval'
+  | 'state'
+  | 'clock'
+  | 'http'
+  | 'sleep'
+  | 'readState'
+> & {
+  requests?: Pick<RequestStepInput, 'enabled' | 'levels' | 'ownerSwitch' | 'live' | 'ids'>
+}
+
+/**
+ * Whether this review would be approved, now or by the hold it would leave, asked of the very decision the step
+ * publishes by. The panel asks it before an approval is possible on a light reading of the trace, so that it reads
+ * again first; a state that could not be read counts as approvable, since the step reads it again.
+ */
+export async function wouldApprove(input: DecisionInput): Promise<boolean> {
+  const { approval, publish: mode } = input
+  // nothing is read for a review that no setting lets approve
+  if (mode !== 'post' || !approval.approve || !approval.ownerSwitch) return false
+  if (!codeSwitch(approval.switchOverride)) return false
+  if (input.job.commentOnly !== undefined) return false
+  const first = await plan(input)
+  if (mayApprove(first, approval)) return !(await neverApproved(input, first))
+  // The step takes PRowlet's own request back once nothing in the review asks for changes, and then decides again, so
+  // the question is asked without that request too. Saying yes here only pays for a reading; the step still decides.
+  const { requests } = input
+  if (
+    requests === undefined ||
+    !requests.enabled ||
+    ownRequestOf(input)?.stands !== true ||
+    requestingOf(first).length > 0
+  ) {
+    return false
+  }
+  const without = await plan({ ...input, requests: { ...requests, live: () => null } })
+  return mayApprove(without, approval) && !(await neverApproved(input, without))
+}
+
+/**
+ * What only GitHub says and keeps a review of this commit from ever being an approval: a review of the owner's own
+ * stands, or a review already there says the safety scan matched. A read that failed is not a yes.
+ */
+async function neverApproved(input: DecisionInput, p: Plan): Promise<boolean> {
+  const { job, http } = input
+  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  if ((await ownWords(input, repo, true))?.why === 'own_review') return true
+  if (p.viewer === null) return false
+  return (await findViewerReviews(http, repo, job.number, p.viewer, job.headSha)).scanHeld
+}
+
+/** Whether a plan approves, could once something lifts, or rests on a fact that could not be read. */
+function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
+  const { decision, verdict } = p
+  if (decision.kind === 'approve') return true
+  // The step reads the pull request and its commits again: a read that failed here is not a no.
+  if (decision.kind === 'needs-you') {
+    return decision.reason === 'malformed_facts' || decision.summary === COMMITS_UNREAD_SUMMARY
+  }
+  if (decision.kind !== 'comment') return false
+  // A PASS with minor questions carries no reason when a gate stops it, so an unread state is looked for on the plan.
+  if (p.state === null && verdict !== undefined && approvesWithMinors(verdict, settings))
+    return true
+  const why = decision.notApproved
+  return why !== undefined && (liftsByItself(why) || why === 'unreadable')
+}
+
 type Plan = {
   decision: Decision
   findings: PublishFindings
@@ -606,7 +684,7 @@ function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
 
 const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [], nits: [] }
 
-async function plan(input: PublishStepInput): Promise<Plan> {
+async function plan(input: DecisionInput): Promise<Plan> {
   const { job, panel, state, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
   // A finding counts for a request only where the repository's own entry asks for them and posts (the policy reads both
@@ -780,8 +858,15 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     matched || (decision.kind === 'needs-you' && decision.reason === 'pretrust_hit')
       ? locateSignals(input.diff, preTrust.signals, commits.shas)
       : before
+  const settled = before === null ? decision : heldByScan(decision, verdict.verdict)
   return {
-    decision: before === null ? decision : heldByScan(decision, verdict.verdict),
+    // no second reading is paid for a review that may only comment, and that is then what is said of it
+    decision:
+      job.commentOnly !== undefined &&
+      settled.kind === 'comment' &&
+      settled.notApproved === 'not_reread'
+        ? { ...settled, notApproved: 'taken_off' as const }
+        : settled,
     findings: verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
     notOpened: verdict.notRead,
@@ -809,7 +894,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
 }
 
 /** The pull request's state as the reader gives it, or null when it could not be read. */
-async function readStateOf(input: PublishStepInput, repo: string): Promise<PrState | null> {
+async function readStateOf(input: DecisionInput, repo: string): Promise<PrState | null> {
   try {
     return await input.readState(repo, input.job.number)
   } catch {
@@ -1005,7 +1090,7 @@ async function stateNotesOf(input: PublishStepInput, repo: string, p: Plan): Pro
 
 /** What the ledger says of PRowlet's own requests on this pull request: whether one stands, and their review ids. Null when it cannot be read. */
 function ownRequestOf(
-  input: PublishStepInput,
+  input: DecisionInput,
 ): { stands: boolean; state: 'none' | 'writing' | 'standing'; ids: readonly number[] } | null {
   const { requests } = input
   if (requests === undefined) return { stands: false, state: 'none', ids: [] }
@@ -1116,6 +1201,8 @@ async function takeBackRequest(
     // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
     // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
     fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
+    // a second reading that did not finish is not grounds to take anything back; what was answered fixed is kept
+    if (input.panel.deepTrace === 'failed') return false
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
       requestLevels: settings.requestLevels,
@@ -1269,6 +1356,8 @@ export async function approvalLook(
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
       sensitiveKind: p.sensitiveKind,
       hiddenInCode: p.hidden !== null,
+      lightRead: p.verdict?.lightRead === true,
+      unfinishedRead: p.verdict?.unfinishedRead === true,
       scanMatched: p.scanHold !== undefined,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
@@ -1291,7 +1380,7 @@ export async function approvalLook(
  * `requestHolds`, for an approval: their own request for changes holds although they asked for this review afterwards.
  */
 async function ownWords(
-  input: PublishStepInput,
+  input: DecisionInput,
   repo: string,
   requestHolds: boolean,
 ): Promise<{ why: 'own_review' | 'unreadable'; cut?: 'reviews_cut' | 'reviews_partial' } | null> {
@@ -1483,7 +1572,10 @@ function posted(
           (decision.kind === 'comment' && liftsByItself(decision.notApproved)))))
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
-  const told = withRedactionClause(
+  // A second reading that stopped at the budget names the setting here, to the owner alone.
+  const budgetStop = input.panel.deepTraceBudget
+  const budgetClause = budgetStop === undefined ? '' : secondTraceBudgetClause(budgetStop)
+  const said = withRedactionClause(
     notRequested === 'refused'
       ? REQUEST_REFUSED_SENTENCE
       : notRequested === 'not_sent'
@@ -1503,9 +1595,14 @@ function posted(
                     notApprovedWhy === 'taken_off' ||
                     notRequested === 'taken_off'
                   ? undefined
-                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}.`,
+                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
     p,
   )
+  // said on its own where the summary is about something else
+  const told =
+    budgetClause === '' || said?.includes(budgetClause) === true
+      ? said
+      : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -1736,13 +1833,13 @@ function heldByEarlierScan(p: Plan): Plan {
 
 /**
  * A reason that lifts by itself would leave a held approval. None is made over a review of the owner's own, and that
- * review is then the reason the owner is told.
+ * review is then the reason the owner is told. It is also the reason where no second reading was paid for because of it.
  */
 async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): Promise<Plan> {
   const { decision } = p
-  if (decision.kind !== 'comment' || !liftsByItself(decision.notApproved)) return p
-  const held = await ownWords(input, repo, true)
-  if (held?.why !== 'own_review') return p
+  if (decision.kind !== 'comment') return p
+  if (!liftsByItself(decision.notApproved) && decision.notApproved !== 'not_reread') return p
+  if ((await ownWords(input, repo, true))?.why !== 'own_review') return p
   return { ...p, decision: { ...decision, notApproved: 'own_review' } }
 }
 

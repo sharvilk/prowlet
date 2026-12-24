@@ -32,6 +32,7 @@ import { fakePorts } from '../../fakes.js'
 import { fakeWriter } from '../../fakeWriter.js'
 import type { FakeWriter } from '../../fakeWriter.js'
 import { pullJson } from '../../fixtures/github.js'
+import { startAsks } from './asks.js'
 import { seedNotes } from './notes.js'
 import { ME, NUMBERS, OWN_PULLS, draftIdOf, harnessZone, headOf, seed } from './seed.js'
 
@@ -50,6 +51,8 @@ export type Server = {
   /** The owner's notes folder, written the way the terminal's commands write it. */
   profile: ProfilePort
   token: string
+  /** `[limits] asks_per_day` as the next question finds it; null takes the limit away. */
+  askLimit(perDay: number | null): void
   /** Makes the API answer every `/api/*` read with this status until `null`. */
   failWith(status: number | null): void
   /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
@@ -90,6 +93,8 @@ async function startIn(folder: string): Promise<Server> {
   const configText =
     `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +
     `[schedule]\nmax_reviews_per_day = 40\nreview_budget_usd = 3\n`
+  // what a flow adds to config.toml, read by the actions each time
+  let limits = ''
   const resolved = resolveConfig(configText, harnessZone(now))
   if (!resolved.ok) throw new Error('the harness config did not resolve')
 
@@ -133,7 +138,7 @@ async function startIn(folder: string): Promise<Server> {
     app: {
       ...base.app,
       lock,
-      readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText }),
+      readConfig: () => Promise.resolve({ kind: 'text' as const, text: configText + limits }),
       profile,
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       github: () => github,
@@ -141,11 +146,11 @@ async function startIn(folder: string): Promise<Server> {
       tokens: () => ({ get: () => Promise.resolve('ghp_fake'), invalidate: () => undefined }),
     },
   }
-  const actions = windowActions({
-    args: [],
-    io: { out: () => undefined, err: () => undefined },
-    ports,
-  })
+  const asks = startAsks(store, github, resolved.config.schedule.timeZone)
+  const actions = windowActions(
+    { args: [], io: { out: () => undefined, err: () => undefined }, ports },
+    () => asks.kick(),
+  )
 
   let failing: number | null = null
   const raw: LocalApiHandle = createLocalApi({
@@ -209,6 +214,9 @@ async function startIn(folder: string): Promise<Server> {
     github,
     profile,
     token,
+    askLimit: (perDay) => {
+      limits = perDay === null ? '' : `[limits]\nasks_per_day = ${perDay}\n`
+    },
     failWith: (status) => {
       failing = status
     },
@@ -231,6 +239,7 @@ async function startIn(folder: string): Promise<Server> {
     close: async () => {
       try {
         await listening?.close()
+        await asks.stop()
         store.close()
       } finally {
         await rm(folder, { recursive: true, force: true })

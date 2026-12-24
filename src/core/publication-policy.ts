@@ -391,6 +391,8 @@ function leftToOwnerByNote(input: PolicyInput, approvalEnabled: boolean): boolea
       ...gatesOf(input, approvalInput, approvalEnabled),
       posting: true,
       paused: false,
+      // the question is what stands between the review and an approval once it is read in full
+      lightRead: false,
     }
     return input.publish === 'post'
       ? approvalBlock(facts) === null
@@ -439,6 +441,8 @@ function gatesOf(
     sensitiveKind: firstSensitiveKind(input.files),
     deletionsUnsearched: verdict.deletionsUnsearched,
     hiddenInCode: input.preTrust.hidden !== undefined,
+    lightRead: verdict.lightRead === true,
+    unfinishedRead: verdict.unfinishedRead === true,
     scanMatched: scanVerdict(input.preTrust) === 'matched',
   })
 }
@@ -607,9 +611,13 @@ function decideReview(input: PolicyInput, approvalEnabled: boolean): Decision {
   // A paused queue still drafts: it does not post.
   const posting = input.publish === 'post' && input.paused === false
   const standing = verdict.blocking > 0 || verdict.questions > 0
+  // A second reading that was needed and did not finish is said beside the findings too.
   const comment = (): Decision => ({
     kind: 'comment',
     reason: standing ? 'findings' : 'no_blocking',
+    ...(posting && verdict.unfinishedRead === true && approval?.ownerSwitch === true
+      ? { notApproved: 'light_read' as const }
+      : {}),
   })
   // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
   // Any other value than absent or "lens" is not recognised and takes the stricter rule.
@@ -659,7 +667,7 @@ function decideReview(input: PolicyInput, approvalEnabled: boolean): Decision {
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
   // A PASS with minor questions approves only when nothing else stops it; when a gate or a note does, it is posted
-  // exactly as a PASS with a question always was, with no reason added.
+  // exactly as a PASS with a question always was, with no reason added here (`comment()` says an unfinished reading).
   if (
     posting &&
     verdict.questions > 0 &&

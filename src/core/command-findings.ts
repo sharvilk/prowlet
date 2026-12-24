@@ -20,6 +20,7 @@
 // A dismissal is for that pull request only. Each dismissal and each undo writes one line to `prowlet log` (fixed
 // words and the id, never the finding's text).
 
+import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import type { CommandContext, Io } from './commands.js'
 import type { ProwletConfig } from './config.js'
 import { askReview } from './command-review.js'
@@ -121,8 +122,9 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     ]
     for (const finding of view.holding) {
       lines.push(
-        `  ${finding.id}  ${finding.severity}  ${finding.path}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}`,
+        `  ${finding.id}  ${finding.severity}  ${placeWords(finding.path, finding.outside)}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}`,
       )
+      if (finding.outside !== undefined) lines.push(`      ${OUTSIDE_CLEARS}`)
       if (finding.restsRequest) {
         lines.push(
           "      requests changes: PRowlet's request for changes on this pull request rests on it",

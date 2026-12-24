@@ -69,6 +69,11 @@ export function unownedFolderAgeMs(timeouts: Timeouts): number {
     timeouts.crossMs +
     timeouts.verifyMs +
     timeouts.tiebreakMs +
+    // the second reading before an approval, with its own checks
+    timeouts.traceMs +
+    timeouts.crossMs +
+    timeouts.verifyMs +
+    timeouts.tiebreakMs +
     timeouts.askMs +
     WHOLE_REVIEW_MARGIN_MS
   return Math.max(UNOWNED_FOLDER_MIN_AGE_MS, wholeReview)

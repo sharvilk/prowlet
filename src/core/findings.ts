@@ -9,8 +9,9 @@
 // Anything that is not exactly this shape rejects the whole answer, so a half-understood answer is
 // never half-used. The one softer outcome is anchoring: a finding about a file the diff shows, at a
 // line it does not show, is kept as a general finding (to be posted in the combined comment) rather
-// than lost. A finding about a file the diff does not show at all rejects the answer: the model made
-// the path up or misread the diff, and a real finding may have been dropped with it.
+// than lost. A finding about a plain path the diff does not change is kept with no line and marked as
+// outside the diff (outsideDiff.ts), a few per answer at most. Any other path the diff does not show
+// rejects the answer: the model made it up or misread the diff.
 
 import { findDiffFile, findRenamedAway, rangeInDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
@@ -28,6 +29,8 @@ import {
   unwrapGenerated,
   renderProse,
 } from './markup.js'
+import { MAX_OUTSIDE_DIFF, outsidePath } from './outsideDiff.js'
+import type { OutsideDiff } from './outsideDiff.js'
 import type { RedactionKinds } from './redact.js'
 import {
   HOME_EVIDENCE_REMOVED,
@@ -181,6 +184,10 @@ export type Finding = {
    * binary file) and goes in the one combined comment.
    */
   anchor: 'inline' | 'general'
+  /** Set when the diff does not change the file: the finding has no line and is never an inline comment. */
+  outside?: OutsideDiff
+  /** It was outside the diff in this review or an earlier one, so deleting its file never clears it. */
+  wasOutside?: true
   source: FindingSource
   signals: TextSignals
 }
@@ -501,6 +508,8 @@ export function validateFindings(
   raw: unknown,
   diff: ParsedDiff,
   source: FindingSource,
+  /** The reviewed commit's paths, in comparable form, when the caller has them. */
+  inCommit?: ReadonlySet<string>,
 ): FindingsResult {
   if (!isRecord(raw)) return reject('not-an-object', 'the answer is not a JSON object')
   const list = raw.findings
@@ -511,6 +520,7 @@ export function validateFindings(
   const seen = new Set<string>()
   const findings: Finding[] = []
   let total = NO_SIGNALS
+  let outsideCount = 0
   for (const [index, item] of list.entries()) {
     const position = `finding ${index + 1}`
     if (!isRecord(item)) return reject('bad-finding', `${position} is not an object`)
@@ -568,10 +578,18 @@ export function validateFindings(
     // A note id is only a claim about which note covers the finding; any other value is ignored, never a rejection.
     const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
 
-    const where = anchorOf(diff, path, line.value, endLine.value)
-    if (where === null) {
+    const shown = anchorOf(diff, path, line.value, endLine.value)
+    const elsewhere = shown === null ? outsidePath(diff, path, inCommit) : null
+    if (shown === null && elsewhere === null) {
       return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
     }
+    if (shown === null && ++outsideCount > MAX_OUTSIDE_DIFF) {
+      return reject(
+        'path-not-in-diff',
+        `${position}: more than ${MAX_OUTSIDE_DIFF} findings name a file that is not in the diff`,
+      )
+    }
+    const where = shown ?? { anchor: 'general' as const, path: elsewhere as string }
 
     const scrub = (
       field: string,
@@ -632,8 +650,9 @@ export function validateFindings(
       severity: severity as Severity,
       category: category as Category,
       path: where.path,
-      line: line.value,
-      endLine: endLine.value,
+      line: shown === null ? null : line.value,
+      endLine: shown === null ? null : endLine.value,
+      ...(shown === null ? { outside: { exists: false }, wasOutside: true as const } : {}),
       title: cleanTitle.text,
       body: cleanBody.text,
       evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,

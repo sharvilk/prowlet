@@ -30,14 +30,20 @@
 //     opened the unit's file and said why; unsettled units stay split
 //        ▼
 //   decideGate ─► PanelResult
+//        │   would the review be approved (`wouldApprove`), and did the trace read below `approval_trace_effort`?
+//        ▼
+//   the trace again at that effort, on the same head and the same prompt ─► what it adds is cross-examined, verified
+//   and tie-broken like any other finding ─► decideGate again
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
+// second trace with the checks of what it found (its failure leaves the review complete and not approvable), the
 // top-up and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
-import { halfSpent, passBudgetUsd } from './budget.js'
+import { locate, unopenable } from './outsideDiff.js'
+import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
 import type { Coverage } from './coverage.js'
@@ -51,6 +57,7 @@ import {
   linkEarlier,
   partsOf,
   fateOf,
+  fingerprintOf,
   fixStands,
   forFollowup,
   restatusGroups,
@@ -117,6 +124,7 @@ import {
 } from './prompts.js'
 import type { TiebreakUnit, TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
+import { isLighterEffort } from './usage.js'
 import type { Effort } from './usage.js'
 import type { ReviewDeps } from './runner.js'
 import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from './giveUp.js'
@@ -146,8 +154,16 @@ export type PanelOptions = {
   tiebreakTimeoutMs?: number
   /** The effort of every pass but the trace and the tie-break; absent means the built-in `medium`. */
   effort?: Effort
-  /** The effort of the trace pass; absent means the built-in `xhigh`. */
+  /** The effort of the trace pass; absent means the built-in `medium`. */
   traceEffort?: Effort
+  /** The effort of the trace that runs again before an approval; absent means the built-in `xhigh`. */
+  approvalTraceEffort?: Effort
+  /**
+   * Whether this finished review would be approved: asked once, and only when the trace effort is below
+   * `approvalTraceEffort`. A yes runs the second trace. Absent means the caller approves nothing, and no result says
+   * anything about a second reading.
+   */
+  wouldApprove?: (look: ApprovalLook) => Promise<boolean>
   /** The effort of the tie-break pass; absent means the built-in `xhigh`. */
   tiebreakEffort?: Effort
   /** What happens to findings the lenses rated on both sides of the nit line; absent means a tie-break pass. */
@@ -232,6 +248,13 @@ export type PanelOptions = {
    * nor the read pass is paid for in vain.
    */
   approvalMode?: ApprovalMode
+}
+
+/** The finished review as `wouldApprove` is given it, with the pull request's full text when the caller read it. */
+export type ApprovalLook = {
+  panel: PanelResult
+  diff: string
+  pullText?: { body: string; commitMessages: readonly string[] }
 }
 
 /**
@@ -572,6 +595,36 @@ function applySettlement(unit: SplitUnit, severity: Severity, reason: string): b
   return true
 }
 
+/**
+ * Whether the second reading reported what the first already did: the same file, category and title, no more severe,
+ * on the same or overlapping lines (or both without one), and the first one still standing. One it rates higher, or that
+ * the first had refuted or lowered, is checked afresh.
+ */
+function repeats(finding: Finding, earlier: readonly PanelFinding[]): boolean {
+  const key = fingerprintOf(finding.path, finding.category, finding.title)
+  return earlier.some(
+    (one) =>
+      one.verdict !== 'refuted' &&
+      !one.lowered &&
+      fingerprintOf(one.path, one.category, one.title) === key &&
+      ((one.line === null && finding.line === null) || overlap(one, finding)) &&
+      SEVERITIES.indexOf(one.severity) >= SEVERITIES.indexOf(finding.severity),
+  )
+}
+
+/**
+ * Failures that end the review even from the second reading: a stop, a pass that broke out of its sandbox, and Claude
+ * turning the seat away (a usage limit, a throttle, an administrator's pause), which puts the job back as for any pass.
+ */
+const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
+  'aborted',
+  'outside-read',
+  'forbidden-tool',
+  'usage-limit',
+  'throttle',
+  'admin-pause',
+])
+
 /** The lenses' own cost, Reads and findings, for the record. */
 function readCount(calls: readonly ToolCall[]): number {
   return calls.filter((call) => call.tool === 'Read').length
@@ -735,6 +788,7 @@ async function runPasses(
   // A tree that lists nothing while the folder holds files means the index is gone; the twin check
   // would then pass everything.
   if (treePaths.length === 0 && regularFiles.size > 0) throw new Error('the tree listing is empty')
+  const inCommit = new Set(treePaths.map(comparablePath))
   const byFold = new Map<string, Set<string>>()
   for (const path of treePaths) {
     const fold = foldName(path)
@@ -781,6 +835,8 @@ async function runPasses(
   const passRecords: PassRecord[] = []
   const coverageCalls: ToolCall[] = []
   let followupOpened: ReadonlySet<string> = new Set()
+  /** Some pass that the review went on without stopped at its budget. */
+  let overBudget = false
   // The second try of the follow-up check answered these findings from its own Reads.
   let openedByFinding: ReadonlyMap<string, ReadonlySet<string>> = new Map()
   // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
@@ -961,6 +1017,7 @@ async function runPasses(
     if (ran.ok && answer?.ok) return { ran, answer: answer.value }
     // What the pass cost is still charged, and a forbidden call it made and was refused still counts.
     if (!ran.ok) {
+      if (ran.failure.kind === 'budget') overBudget = true
       spentUsd += ran.chargedUsd
       forbiddenRefused += ran.forbiddenRefused
       passRecords.push(ran.record)
@@ -1008,25 +1065,36 @@ async function runPasses(
     return cleaned.findings
   }
 
+  const traceModel =
+    options.traceModel === undefined
+      ? DEFAULT_REVIEW_SETTINGS.traceModel
+      : (options.traceModel ?? options.model ?? null)
+  const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
+  const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
+  const traceRun = (pass: 'trace' | 'deep-trace', ahead: PassName[], effort: Effort) =>
+    run(
+      pass,
+      tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
+      options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
+      ahead,
+      traceModel,
+      effort,
+    )
+
   // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
   // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
   // an ordinary way the review goes on without it and the lens record says so.
   if (options.trace !== false) {
-    const ran = await run(
+    const ran = await traceRun(
       'trace',
-      tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText }),
-      options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
       ['trace', ...lensesToRun, ...fu, 'cross', 'verifier', ...tb],
-      options.traceModel === undefined
-        ? DEFAULT_REVIEW_SETTINGS.traceModel
-        : (options.traceModel ?? options.model ?? null),
-      options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort,
+      traceEffort,
     )
     if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage: 'trace', failure: ran.failure }
     }
     const answer = ran.ok
-      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' })
+      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' }, inCommit)
       : null
     if (ran.ok && answer?.ok) {
       signals = addSignals(signals, answer.value.signals)
@@ -1050,6 +1118,12 @@ async function runPasses(
     }
   }
 
+  // With no first trace (off, or one that did not finish), an approval still needs one, whatever the two efforts say.
+  const readsTwice =
+    options.wouldApprove !== undefined &&
+    (!lensRecords.some((one) => one.lens === 'trace' && one.ran) ||
+      isLighterEffort(traceEffort, approvalEffort))
+
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
       lens === 'correctness'
@@ -1068,7 +1142,7 @@ async function runPasses(
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
-    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
+    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens }, inCommit)
     if (!answer.ok) {
       return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
     }
@@ -1130,7 +1204,7 @@ async function runPasses(
       topUpPrompt(input, targets),
       options.topupTimeoutMs,
       ['top-up', ...fu, 'cross', 'verifier', ...tb],
-      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }),
+      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
     )
     if (topUp !== null && 'stop' in topUp) return topUp.stop
     if (topUp !== null) {
@@ -1151,6 +1225,7 @@ async function runPasses(
 
   // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
   const work = shuffled(itemsOf(found), deps.rng)
+  for (const item of work) locate(item.finding, diff, inCommit)
   work.forEach((item, index) => {
     item.finding.id = `F${index + 1}`
   })
@@ -1162,7 +1237,18 @@ async function runPasses(
   // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
   let checked: FixedCounts | undefined
+  /** An earlier finding as this commit and diff place it, whatever the record said of its file. */
+  const placedNow = (finding: EarlierFinding): EarlierFinding => {
+    const now = { ...finding }
+    locate(now, diff, inCommit)
+    if (finding.parts !== undefined) now.parts = finding.parts.map(placedNow)
+    return now
+  }
   const diffPaths = [...request.changedFiles, ...diff.files.map((file) => file.path)]
+  const newPath = (path: string): string => {
+    const fate = fateOf(diff, path)
+    return fate.kind === 'renamed' ? fate.to : path
+  }
   // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
   const stands = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): boolean =>
     fixStands({
@@ -1171,6 +1257,8 @@ async function runPasses(
       opened,
       fate: fateOf(diff, part.path),
       deletedBefore: part.deletedBefore,
+      wasOutside: part.wasOutside === true,
+      missing: !inCommit.has(comparablePath(newPath(part.path))),
       changed: diffPaths,
     })
   /** What changed since each raising commit, read once each; null for one that could not be read. */
@@ -1214,7 +1302,8 @@ async function runPasses(
   const ownFiles = (earlierOne: EarlierFinding): string[] =>
     partsOf(earlierOne).flatMap((part) => {
       const fate = fateOf(diff, part.path)
-      if (fate.kind === 'deleted' && !part.deletedBefore) return []
+      // One that was outside the diff is not excused by its file being deleted.
+      if (fate.kind === 'deleted' && !part.deletedBefore && part.wasOutside !== true) return []
       return [fate.kind === 'renamed' ? fate.to : part.path]
     })
   const notAllOpened = (earlierOne: EarlierFinding, opened: ReadonlySet<string>): boolean =>
@@ -1243,7 +1332,7 @@ async function runPasses(
     const followUpPass = (subjects: readonly EarlierFinding[], mustOpen?: readonly string[]) =>
       optionalPass(
         'followup',
-        followupPrompt(authorText, forFollowup(subjects), {
+        followupPrompt(authorText, forFollowup(subjects.map(placedNow)), {
           found: reported,
           ...(mustOpen === undefined ? {} : { mustOpen }),
         }),
@@ -1322,124 +1411,144 @@ async function runPasses(
     }
   }
 
-  const prompted = (): Finding[] => work.map((item) => item.finding)
+  let toVerifyCount = 0
+  type FailedRun = Extract<Awaited<ReturnType<typeof run>>, { ok: false }>
+  /** Why a judging pass ended early; `ran` is there when the pass itself failed, and not when its answer was unusable. */
+  type JudgeStop = { stage: PassName; failure: EngineFailure; ran?: FailedRun }
+  /**
+   * The cross-examination and the refuter over findings no pass has judged yet (the whole panel at first, then what a
+   * second reading added). The examiner is shown every finding, so it can link a repeat to one already judged.
+   * Returns the failure that ended them, or null.
+   */
+  async function judge(items: readonly Work[], cap: number | null): Promise<JudgeStop | null> {
+    if (items.some((item) => isAboveNit(item.finding.lensSeverity))) {
+      // an earlier round's correction is not shown: every finding is examined at the severity its finder gave
+      const prompted = work.map((item) => ({
+        ...item.finding,
+        severity: item.finding.lensSeverity,
+      }))
+      const ran = await run('cross', crossPrompt(authorText, prompted), options.crossTimeoutMs, [
+        'cross',
+        'verifier',
+        ...tb,
+      ])
+      if (!ran.ok) return failed('cross', ran)
+      const answer = parseCrossExam(
+        ran.value.text,
+        work.map((item) => item.finding.id),
+      )
+      if (!answer.ok) {
+        return { stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
+      }
+      signals = addSignals(signals, answer.value.signals)
+      for (const item of items) {
+        const assessment = answer.value.byId.get(item.finding.id)
+        if (assessment === undefined) continue
+        const examiner: Examiner = { ...assessment }
+        item.finding.examiner = examiner
+        settle(item)
+      }
+    }
 
-  if (work.some((item) => isAboveNit(item.finding.lensSeverity))) {
-    const ran = await run('cross', crossPrompt(authorText, prompted()), options.crossTimeoutMs, [
-      'cross',
-      'verifier',
-      ...tb,
-    ])
-    if (!ran.ok) return { ok: false, stage: 'cross', failure: ran.failure }
-    const answer = parseCrossExam(
-      ran.value.text,
-      work.map((item) => item.finding.id),
-    )
-    if (!answer.ok) {
-      return { ok: false, stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
+    const aboveNitItems = items.filter((item) => isAboveNit(item.finding.severity))
+    // With a cap, the refuter is asked about the most severe findings (ties by id); the rest stay blocking, unverified.
+    const toVerify =
+      cap === null
+        ? aboveNitItems
+        : [...aboveNitItems]
+            .sort(
+              (a, b) =>
+                SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity) ||
+                idNumber(a.finding.id) - idNumber(b.finding.id),
+            )
+            .slice(0, cap)
+    toVerifyCount += toVerify.length
+    if (toVerify.length > 0) {
+      const findings = toVerify.map((item) => item.finding)
+      // The refuter is shown each lens's own severity, never the examiner's opinion.
+      const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
+      const ran = await run(
+        'verifier',
+        disprovePrompt(authorText, shown),
+        options.verifyTimeoutMs,
+        ['verifier', ...(splitCanForm(work.map((item) => item.finding)) ? tb : [])],
+      )
+      if (!ran.ok) return failed('verifier', ran)
+      const answer = parseVerdicts(ran.value.text, findings)
+      if (!answer.ok) {
+        return { stage: 'verifier', failure: withAnswerTail(answer.failure, ran.value.text) }
+      }
+      signals = addSignals(signals, answer.value.signals)
+      const opened = filesRead(ran.value.toolCalls, spellings)
+      for (const [index, item] of toVerify.entries()) {
+        const verdict = answer.value.verdicts[index]
+        if (verdict === undefined)
+          return {
+            stage: 'verifier',
+            failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
+          }
+        // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
+        // only applies, when the verifier read the file it names and said why. Without both it stays blocking
+        // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
+        // refute everything or to lower everything. A finding outside the
+        // diff whose file the commit does not have, on a deleted file, or on a renamed file's old path, names a file
+        // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
+        const finding = item.finding
+        if (verdict.outside === true) {
+          // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
+          finding.verdict = 'unsure'
+          finding.verifierReason = verdict.reason
+          // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
+          if (
+            verdict.severity !== undefined &&
+            !unopenable(finding) &&
+            opened.has(comparablePath(finding.path)) &&
+            SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
+          ) {
+            finding.severity = verdict.severity
+          }
+          continue
+        }
+        const unfounded =
+          verdict.verdict === 'confirmed' && verdict.severity === undefined
+            ? null
+            : unopenable(finding) || !opened.has(comparablePath(finding.path))
+              ? 'not read by the verifier'
+              : verdict.reason.trim() === ''
+                ? 'no reason given'
+                : null
+        if (unfounded === null) {
+          finding.verdict = verdict.verdict
+          finding.verifierReason = verdict.reason
+          // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
+          // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
+          // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
+          // refutation (true is the default).
+          if (verdict.severity !== undefined) {
+            if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
+            finding.severity = verdict.severity
+          }
+        } else if (verdict.verdict === 'confirmed') {
+          // A confirmation stands whatever it read; only its correction is left out.
+          finding.verdict = 'confirmed'
+          finding.verifierReason = verdict.reason
+        } else {
+          finding.verdict = 'unverified'
+          finding.verifierReason = unfounded
+          verifierUnread++
+        }
+      }
     }
-    signals = addSignals(signals, answer.value.signals)
-    for (const item of work) {
-      const assessment = answer.value.byId.get(item.finding.id)
-      if (assessment === undefined) continue
-      const examiner: Examiner = { ...assessment }
-      item.finding.examiner = examiner
-      settle(item)
-    }
+    return null
   }
-
-  const aboveNitItems = work.filter((item) => isAboveNit(item.finding.severity))
-  // With a cap, the refuter is asked about the most severe findings (ties by id); the rest stay blocking, unverified.
-  const toVerify =
-    options.maxVerifiedFindings === null
-      ? aboveNitItems
-      : [...aboveNitItems]
-          .sort(
-            (a, b) =>
-              SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity) ||
-              idNumber(a.finding.id) - idNumber(b.finding.id),
-          )
-          .slice(0, options.maxVerifiedFindings)
-  if (toVerify.length > 0) {
-    const findings = toVerify.map((item) => item.finding)
-    // The refuter is shown each lens's own severity, never the examiner's opinion.
-    const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
-    const ran = await run('verifier', disprovePrompt(authorText, shown), options.verifyTimeoutMs, [
-      'verifier',
-      ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
-    ])
-    if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
-    const answer = parseVerdicts(ran.value.text, findings)
-    if (!answer.ok) {
-      return {
-        ok: false,
-        stage: 'verifier',
-        failure: withAnswerTail(answer.failure, ran.value.text),
-      }
-    }
-    signals = addSignals(signals, answer.value.signals)
-    const opened = filesRead(ran.value.toolCalls, spellings)
-    for (const [index, item] of toVerify.entries()) {
-      const verdict = answer.value.verdicts[index]
-      if (verdict === undefined)
-        return {
-          ok: false,
-          stage: 'verifier',
-          failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
-        }
-      // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
-      // only applies, when the verifier read the file it names and said why. Without both it stays blocking
-      // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
-      // refute everything or to lower everything. Every finding names a
-      // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
-      // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
-      const finding = item.finding
-      if (verdict.outside === true) {
-        // Confirmed, but only if something the checkout does not show is so: a question, whatever it read.
-        finding.verdict = 'unsure'
-        finding.verifierReason = verdict.reason
-        // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
-        if (
-          verdict.severity !== undefined &&
-          opened.has(comparablePath(finding.path)) &&
-          SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
-        ) {
-          finding.severity = verdict.severity
-        }
-        continue
-      }
-      const unfounded =
-        verdict.verdict === 'confirmed' && verdict.severity === undefined
-          ? null
-          : !opened.has(comparablePath(finding.path))
-            ? 'not read by the verifier'
-            : verdict.reason.trim() === ''
-              ? 'no reason given'
-              : null
-      if (unfounded === null) {
-        finding.verdict = verdict.verdict
-        finding.verifierReason = verdict.reason
-        // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
-        // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
-        // `lowered_holds_approval = false` it holds nothing; unless it is set to false it holds an approval like a
-        // refutation (true is the default).
-        if (verdict.severity !== undefined) {
-          if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
-          finding.severity = verdict.severity
-        }
-      } else if (verdict.verdict === 'confirmed') {
-        // A confirmation stands whatever it read; only its correction is left out.
-        finding.verdict = 'confirmed'
-        finding.verifierReason = verdict.reason
-      } else {
-        finding.verdict = 'unverified'
-        finding.verifierReason = unfounded
-        verifierUnread++
-      }
-    }
+  /** A judging pass that did not run, with what it cost and refused, for a review that goes on without it. */
+  function failed(stage: PassName, ran: FailedRun): JudgeStop {
+    return { stage, failure: ran.failure, ran }
   }
+  const stopped = await judge(work, options.maxVerifiedFindings)
+  if (stopped !== null) return { ok: false, stage: stopped.stage, failure: stopped.failure }
 
-  const all = work.map((item) => item.finding)
+  const all: PanelFinding[] = work.map((item) => item.finding)
   // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
   // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
   // than `max_verified_findings`, when that is set: the least severe ones) stays, since it was not refuted.
@@ -1450,14 +1559,27 @@ async function runPasses(
     )
     return { blocking: kept, dropped: aboveNit.filter((finding) => !kept.includes(finding)) }
   }
-  let { blocking, dropped } = classify()
-  let groups = groupFindings(all, new Set(blocking), new Set(dropped))
+  const settledUnits = new Set<string>()
+  const grouped = () => {
+    const lists = classify()
+    const groups = groupFindings(all, new Set(lists.blocking), new Set(lists.dropped), settledUnits)
+    return { ...lists, groups }
+  }
 
   // The tie-break: one pass over every split unit at once. A unit it settles is no longer split; one it leaves
   // open (not answered, its file not opened, no reason) stays split and counts at its higher severity. It adds no Reads to the
   // coverage, like the refuter.
-  const units = lensesDisagree === 'hold' ? [] : splitUnits(all, groups, new Set(blocking))
-  if (units.length > 0) {
+  async function tiebreak(
+    judged: ReadonlySet<PanelFinding>,
+  ): Promise<PanelReviewResult | 'unfinished' | null> {
+    const { blocking, groups } = grouped()
+    const units =
+      lensesDisagree === 'hold'
+        ? []
+        : splitUnits(all, groups, new Set(blocking)).filter((unit) =>
+            unit.members.some((member) => judged.has(member)),
+          )
+    if (units.length === 0) return null
     const shown: TiebreakUnit[] = units.map((unit) => ({
       id: unit.id,
       path: unit.path,
@@ -1492,69 +1614,81 @@ async function runPasses(
       options.tiebreakEffort ?? DEFAULT_REVIEW_SETTINGS.tiebreakEffort,
     )
     if (tie !== null && 'stop' in tie) return tie.stop
-    if (tie !== null) {
-      signals = addSignals(signals, tie.answer.signals)
-      const opened = filesRead(tie.ran.value.toolCalls, spellings)
-      const settled = new Set<string>()
-      for (const unit of units) {
-        const decision = tie.answer.byId.get(unit.id)
-        if (
-          decision === undefined ||
-          !opened.has(comparablePath(unit.path)) ||
-          decision.reason.trim() === ''
-        )
-          continue
-        if (!applySettlement(unit, decision.severity, decision.reason)) continue
-        for (const member of unit.members) settled.add(member.id)
-      }
-      lensRecords.push({
-        lens: 'tiebreak',
-        ran: true,
-        findings: units.length,
-        costUsd: tie.ran.chargedUsd,
-        readCalls: readCount(tie.ran.value.toolCalls),
-      })
-      if (settled.size > 0) {
-        const again = classify()
-        blocking = again.blocking
-        dropped = again.dropped
-        groups = groupFindings(all, new Set(blocking), new Set(dropped), settled)
-      }
+    if (tie === null) return 'unfinished'
+    signals = addSignals(signals, tie.answer.signals)
+    const opened = filesRead(tie.ran.value.toolCalls, spellings)
+    for (const unit of units) {
+      const decision = tie.answer.byId.get(unit.id)
+      if (
+        decision === undefined ||
+        !opened.has(comparablePath(unit.path)) ||
+        unit.members.some(unopenable) ||
+        decision.reason.trim() === ''
+      )
+        continue
+      if (!applySettlement(unit, decision.severity, decision.reason)) continue
+      for (const member of unit.members) settledUnits.add(member.id)
     }
+    lensRecords.push({
+      lens: 'tiebreak',
+      ran: true,
+      findings: units.length,
+      costUsd: tie.ran.chargedUsd,
+      readCalls: readCount(tie.ran.value.toolCalls),
+    })
+    return null
   }
-  const settled = settleEarlier({
-    earlier,
-    answers,
-    founded: (part, cited) => {
-      const entry =
-        earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
-      const opened = openedByFinding.get(entry.id) ?? followupOpened
-      return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
-    },
-  })
-  const carried = carryEarlier(settled, {
-    blocking,
-    dropped,
-    nits: all.filter((finding) => !isAboveNit(finding.severity)),
-  })
-  const aside = setAsideDismissed(carried, options.dismissed)
-  const unmet = unmetDismissedEarlier(options.dismissedEarlier ?? [], aside.lists, aside.aside)
-  const setAside = [...aside.aside, ...unmet]
-  // After the owner's dismissals, the owner's notes: a finding that holds and cites a note that may set it aside.
-  // A review with no notes takes no such step.
-  const byNotes =
-    options.notes === undefined || options.notes.list.length === 0
-      ? { lists: aside.lists, aside: [], refused: [], carried: [] }
-      : noteStep(options.notes, aside.lists, all, groups, options, setAside)
-  const noteAside = [...byNotes.aside, ...byNotes.carried]
-  // Last, so that a new finding takes an earlier one in only when it still stands.
-  linkEarlier(byNotes.lists, settled, diff)
-  blocking = byNotes.lists.blocking
-  dropped = byNotes.lists.dropped
-  // A group that held only because of a set-aside finding no longer holds.
-  if (setAside.length > 0 || noteAside.length > 0) {
-    groups = restatusGroups(groups, { blocking, dropped })
+  const tied = await tiebreak(new Set(all))
+  if (tied !== null && tied !== 'unfinished') return tied
+  /** What stands of everything judged so far: the earlier findings settled, the dismissals and the notes applied. */
+  function standing() {
+    // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
+    const settled = settleEarlier({
+      earlier,
+      answers,
+      founded: (part, cited) => {
+        const entry =
+          earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
+        const opened = openedByFinding.get(entry.id) ?? followupOpened
+        return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
+      },
+    })
+    const lists = grouped()
+    let { groups } = lists
+    const carried = carryEarlier(settled, {
+      blocking: lists.blocking,
+      dropped: lists.dropped,
+      nits: all.filter((finding) => !isAboveNit(finding.severity)),
+    })
+    const aside = setAsideDismissed(carried, options.dismissed)
+    const unmet = unmetDismissedEarlier(options.dismissedEarlier ?? [], aside.lists, aside.aside)
+    const setAside = [...aside.aside, ...unmet]
+    // After the owner's dismissals, the owner's notes: a finding that holds and cites a note that may set it aside.
+    // A review with no notes takes no such step.
+    const byNotes =
+      options.notes === undefined || options.notes.list.length === 0
+        ? { lists: aside.lists, aside: [], refused: [], carried: [] }
+        : noteStep(options.notes, aside.lists, all, groups, options, setAside)
+    const noteAside = [...byNotes.aside, ...byNotes.carried]
+    // Last, so that a new finding takes an earlier one in only when it still stands.
+    linkEarlier(byNotes.lists, settled, diff)
+    const { blocking, dropped } = byNotes.lists
+    // A carried or set-aside finding stands where this diff puts it: its file may have joined or left the change.
+    for (const finding of [
+      ...blocking,
+      ...dropped,
+      ...byNotes.lists.nits,
+      ...[...setAside, ...noteAside, ...aside.raised].map((one) => one.finding),
+    ]) {
+      locate(finding, diff, inCommit)
+    }
+    // A group that held only because of a set-aside finding no longer holds.
+    if (setAside.length > 0 || noteAside.length > 0) {
+      groups = restatusGroups(groups, { blocking, dropped })
+    }
+    return { settled, aside, setAside, byNotes, noteAside, blocking, dropped, groups }
   }
+  let now = standing()
   /** The text of each unread document in the checkout, read once and bounded; null when it could not be read. */
   async function documentTexts(unreadFrom: Coverage): Promise<Map<string, string | null>> {
     const texts = new Map<string, string | null>()
@@ -1578,8 +1712,8 @@ async function runPasses(
     forbiddenRefused > 0 ||
     !budgetLeft ||
     (options.loweredHoldsApproval !== false &&
-      byNotes.lists.nits.some((finding) => finding.lowered === true)) ||
-    !findingsAllowApproval(blocking, options.approvalMode ?? 'balanced')
+      now.byNotes.lists.nits.some((finding) => finding.lowered === true)) ||
+    !findingsAllowApproval(now.blocking, options.approvalMode ?? 'balanced')
       ? null
       : readTargets(
           coverageOf(coverageCalls),
@@ -1605,10 +1739,9 @@ async function runPasses(
   const coverage = coverageOf(coverageCalls)
   const covered = new Set(coverage.filesCovered)
   const openedNotReviewed = (reading ?? []).filter((path) => covered.has(path))
-  return {
-    ok: true,
-    diff: request.diff,
-    panel: makePanelResult({
+  const assembled = (): PanelResult => {
+    const { settled, aside, setAside, byNotes, noteAside, blocking, dropped, groups } = now
+    return makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
       ...gateFacts,
       head: request.commit,
@@ -1619,7 +1752,7 @@ async function runPasses(
       groups,
       coverage,
       riskFiles: risk,
-      lenses: lensRecords,
+      lenses: [...lensRecords],
       unsureOnSerious: dropped.filter(
         (finding) =>
           finding.verdict === 'unsure' &&
@@ -1627,7 +1760,7 @@ async function runPasses(
       ).length,
       verifierUnread,
       forbiddenRefused,
-      passRecords,
+      passRecords: [...passRecords],
       passes: passRecords.length,
       costUsd: spentUsd,
       signals,
@@ -1644,6 +1777,115 @@ async function runPasses(
       ...(noteAside.length === 0 ? {} : { noteAside }),
       ...(byNotes.refused.length === 0 ? {} : { noteRefused: byNotes.refused }),
       ...(request.repoMemory == null ? {} : { repoMemory: request.repoMemory.record }),
-    }),
+    })
   }
+  const done = (panel: PanelResult): PanelReviewResult => ({ ok: true, diff: request.diff, panel })
+  if (!readsTwice) return done(assembled())
+
+  let approvable = true
+  try {
+    approvable = await options.wouldApprove!({ panel: assembled(), diff: request.diff })
+  } catch {
+    // not knowing is not a no: the second reading runs
+  }
+  if (!approvable) return done({ ...assembled(), deepTrace: 'not_run' })
+
+  // What is left of the review's budget is the second reading's: the whole of it for the trace, then what that left
+  // for the checks of what it found.
+  const total = options.totalBudgetUsd
+  const leftUsd = total === null ? null : Math.max(0, total - spentUsd)
+  const nothingLeft = (): boolean => total !== null && total - spentUsd < MIN_PASS_BUDGET_USD
+  overBudget = false
+  /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
+  const unread = (): PanelReviewResult => {
+    lensRecords.push({ lens: 'deep-trace', ran: false, why: 'did not finish' })
+    now = standing()
+    return done({
+      ...assembled(),
+      deepTrace: 'failed',
+      ...(overBudget && total !== null && leftUsd !== null
+        ? { deepTraceBudget: { leftUsd, totalUsd: total } }
+        : {}),
+    })
+  }
+  /** A pass that failed here ends the review only when it must; otherwise it is charged and recorded. */
+  const softly = (stage: PanelStage, ran: FailedRun): PanelReviewResult => {
+    if (HARD_SECOND_READING_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage, failure: ran.failure }
+    }
+    spentUsd += ran.chargedUsd
+    forbiddenRefused += ran.forbiddenRefused
+    passRecords.push(ran.record)
+    if (ran.failure.kind === 'budget') overBudget = true
+    return unread()
+  }
+
+  // A head that moved is not approved whatever the second reading says, so it is not paid for.
+  let moved: string | null = null
+  try {
+    moved = (await options.headMoved?.()) ?? null
+  } catch {
+    // a head that cannot be read is a head that did not move
+  }
+  if (moved !== null) return unread()
+
+  if (nothingLeft()) {
+    overBudget = true
+    return unread()
+  }
+  const second = await traceRun('deep-trace', ['deep-trace'], approvalEffort)
+  if (!second.ok) return softly('deep-trace', second)
+  const again = parseFindings(
+    second.value.text,
+    diff,
+    { pass: 'reviewer', lens: 'trace' },
+    inCommit,
+  )
+  if (!again.ok) return unread()
+  signals = addSignals(signals, again.value.signals)
+  const added = shuffled(
+    itemsOf([
+      {
+        lens: 'trace',
+        findings: keepNotesPrivate(again.value.findings).filter((one) => !repeats(one, all)),
+      },
+    ]),
+    deps.rng,
+  )
+  for (const item of added) {
+    locate(item.finding, diff, inCommit)
+    item.finding.id = `F${work.length + 1}`
+    settle(item)
+    work.push(item)
+    all.push(item.finding)
+  }
+  const left =
+    options.maxVerifiedFindings === null
+      ? null
+      : Math.max(0, options.maxVerifiedFindings - toVerifyCount)
+  if (nothingLeft() && added.some((item) => isAboveNit(item.finding.lensSeverity))) {
+    // its findings cannot be checked, so they stay unverified and block
+    overBudget = true
+    return unread()
+  }
+  const broke = await judge(added, left)
+  if (broke !== null) {
+    // what it found is kept, unchecked, so it blocks as a finding past the verifier's cap does
+    return broke.ran === undefined ? unread() : softly(broke.stage, broke.ran)
+  }
+  const settledAgain = await tiebreak(new Set(added.map((item) => item.finding)))
+  if (settledAgain === 'unfinished') return unread()
+  if (settledAgain !== null) {
+    const hard = !settledAgain.ok && HARD_SECOND_READING_FAILURES.has(settledAgain.failure.kind)
+    return hard ? settledAgain : unread()
+  }
+  lensRecords.push({
+    lens: 'deep-trace',
+    ran: true,
+    findings: added.length,
+    costUsd: second.chargedUsd,
+    readCalls: readCount(second.value.toolCalls),
+  })
+  now = standing()
+  return done({ ...assembled(), deepTrace: 'done' })
 }

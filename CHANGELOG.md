@@ -17,6 +17,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   that has not passed. A file with the same path on the pull request's own branch does not count, and neither does a
   skipped or neutral run. Before, such a branch was never approved. `prowlet doctor` lists the required files.
   `code_scanning` and `required_deployments` rules still keep PRowlet from approving.
+- The window's **Ask** tab works. Type a question about a pull request PRowlet has reviewed and press Enter: the tab shows
+  the stage and a counter while it is answered, then the answer with its sources, cost and time, under your earlier
+  questions. You can cancel a pending question, ask a failed one again and load earlier ones. A source that is a finding
+  goes to it on the Detail tab; a file opens at the reviewed commit on GitHub, and a comment opens there too. The tab
+  keeps what you have typed and selected while it updates, recovers by itself after PRowlet was out of reach, and when
+  a send gets no reply it looks whether the question was taken before asking you to try again.
 
 ### Changed
 
@@ -36,6 +42,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   draft where the repository does not post), says that PRowlet does not approve the commit and where to look, and is
   never an approval or a request for changes, then or later at the same commit. A fork, an author who is not a member,
   and text the scan could not read whole still go to you.
+- Reviews cost less, and an approval is read twice. The trace, the costliest pass, now reads at `medium` effort. A
+  review that would be approved runs the whole trace again at `xhigh` first, and what that finds counts, so an approval
+  takes longer and costs more than a Comment. When the second reading does not finish, the review is a Comment that says
+  so and no approval is made; with `review_budget_usd` set, the second reading gets what the first passes left, and your
+  notice says when that was not enough. `trace_effort = "xhigh"` under `[review]` reads once, as before;
+  `approval_trace_effort` sets the second reading. `prowlet status` and `prowlet doctor` name both.
 
 ### Fixed
 
@@ -52,6 +64,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A follow-up review no longer clears a serious earlier finding (major or blocker, security, or about what the pull
   request says) when nothing it rests on changed since it was raised, so asking for a review again at an unchanged
   commit cannot clear one.
+- A review is no longer thrown away and started over because one finding names a file the pull request does not change,
+  which is how "the description claims a fix in this file, and the change does not touch it" reads. The finding is kept
+  with no line number, is never an inline comment and holds an approval by its severity like any other. It reads
+  `Not in the changed files: <path>` (linked to the file in the posted review), or says that there is no such file at the
+  commit, or that the path is a folder. It clears when the file is changed and a review sees it fixed, or when you dismiss
+  it; deleting the file does not clear it. An answer with more than three of them, a path that is not a plain path of the
+  repository, or one that is nearly a changed file's path is still refused.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

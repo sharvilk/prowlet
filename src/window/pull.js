@@ -1,8 +1,8 @@
 // The pull request screen: why it needs you, the review PRowlet kept (its findings as cards, with the one button that
 // posts a draft), the pass-by-pass panel, and PRowlet's own records of the pull request. Pure functions from the
 // `/api/pull/...` document to nodes, like the other screens; every text from outside is only ever a text node.
+import { askPanel } from './ask.js'
 import {
-  ASK_SOON,
   TABS,
   TAB_WORDS,
   actionButton,
@@ -74,6 +74,7 @@ export const PASS_WORDS = {
   verifier: 'Verifier',
   tiebreak: 'Tie-break',
   reading: 'Reading',
+  'deep-trace': 'Deep trace',
 }
 const passWord = (name) => PASS_WORDS[name] ?? 'Another pass'
 
@@ -101,11 +102,23 @@ const isDismissed = (finding) => finding.posted === 'dismissed'
 /** A finding one of the owner's notes set aside: the review did not list it, so it is drawn only in its own list. */
 const isSetAside = (finding) => finding.posted === 'set-aside'
 
+/** A finding's file, saying what the reviewed commit has there when the review's diff did not change it. */
+const pathWords = (place) => {
+  if (place.outside === undefined) return place.file
+  if (place.outside.exists) return `Not in the changed files: ${place.file}`
+  return place.outside.folder
+    ? `A folder, not a file: ${place.file}`
+    : `No such file at this commit: ${place.file}`
+}
+
+const OUTSIDE_CLEARS =
+  'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
+
 /** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
 function alsoAtWords(finding) {
   const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
   if (places.length === 0) return null
-  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : p.file))
+  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : pathWords(p)))
   const last = where.length > 1 ? where.pop() : null
   return `Also found at ${last === null ? where[0] : `${where.join(', ')} and ${last}`}`
 }
@@ -120,7 +133,7 @@ export function verdictWords(finding) {
 }
 
 const lineText = (finding) => {
-  if (!Number.isInteger(finding.line)) return finding.file
+  if (!Number.isInteger(finding.line)) return pathWords(finding)
   return Number.isInteger(finding.endLine) && finding.endLine > finding.line
     ? `${finding.file}:${finding.line}-${finding.endLine}`
     : `${finding.file}:${finding.line}`
@@ -206,6 +219,9 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
     alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
+    finding.outside === undefined && !(finding.alsoAt ?? []).some((a) => a.outside !== undefined)
+      ? null
+      : h('p', { class: 'finding-note' }, OUTSIDE_CLEARS),
     hold !== null && hold.f.restsRequest === true
       ? h(
           'p',
@@ -559,7 +575,7 @@ function fileGroups(findings, card) {
   for (const f of findings) {
     if (many && f.file !== file) {
       file = f.file
-      out.push(h('p', { class: 'file-head' }, h('code', {}, file)))
+      out.push(h('p', { class: 'file-head' }, h('code', {}, pathWords(f))))
     }
     out.push(card(f, many))
   }
@@ -767,7 +783,6 @@ function tabRow(selected) {
           'data-key': `tab-${name}`,
         },
         TAB_WORDS[name],
-        name === 'ask' ? h('span', { class: 'soon' }, 'next version') : null,
       ),
     ),
   )
@@ -1171,7 +1186,7 @@ function stateTag(doc) {
  * The pull request screen from `/api/pull/<owner>/<name>/<number>`: the title and the buttons (Open in GitHub, Copy
  * link, Review again, Dismiss), the facts line, then the tab row, then the tab that is `tab`.
  */
-export function pullView(doc, now, tab = 'detail') {
+export function pullView(doc, now, tab = 'detail', ask = undefined) {
   const name = `${doc.repo} #${doc.number}`
   const title = doc.title || name
   const empty =
@@ -1211,12 +1226,12 @@ export function pullView(doc, now, tab = 'detail') {
     h(
       'div',
       { class: 'pull-screen' },
-      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine),
+      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine, ask),
     ),
   ]
 }
 
-function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine) {
+function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine, ask) {
   return compact([
     h(
       'p',
@@ -1250,9 +1265,7 @@ function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags,
     h(
       'div',
       { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
-      selected === 'ask'
-        ? panel('ask-h', 'Ask', null, h('p', { class: 'panel-text' }, ASK_SOON))
-        : detailPanels(doc, now, empty, waiting),
+      selected === 'ask' ? askPanel(doc, now, ask) : detailPanels(doc, now, empty, waiting),
     ),
   ])
 }

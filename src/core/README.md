@@ -367,7 +367,7 @@ naming its key, never a silent default):
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
-| `ask_stream` | whether a chat answer is written as it arrives; `true` or `false` | true |
+| `ask_stream` | `true` or `false`; kept for a streamed answer, which is not built: an answer is written once, at the end | true |
 | `ask_model` | the model a chat answer runs on, with the same rules as `review_model` | the review model (`review_model`, or your default model) |
 | `ask_budget_usd` | what one chat answer may spend, any amount above 0 | none |
 
@@ -379,7 +379,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
+run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
 
 Every pass asks Claude Code for the 5-minute prompt cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, set in `engineEnv.ts` on top
 of the allow-list). On a subscription Claude Code would ask for the 1-hour cache, and writing to that costs 2 times the
@@ -418,7 +418,8 @@ claude -p, one pass
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
 
-The effort is `[review] effort` for every pass but the trace (`trace_effort`) and the tie-break (`tiebreak_effort`),
+The effort is `[review] effort` for every pass but the trace (`trace_effort`), the second trace before an approval
+(`approval_trace_effort`) and the tie-break (`tiebreak_effort`),
 and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
 
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
@@ -3937,7 +3938,7 @@ wait_for_interactive = false
 interactive_unknown = "run"
 # review_budget_usd = 1.5      # no budget unless set
 # review_model = "sonnet"      # your default Claude model unless set
-# ask_stream = true            # a chat answer is written as it arrives; false writes it once at the end
+# ask_stream = true            # read and checked; changes nothing yet: an answer is written once, at the end
 # ask_model = "sonnet"         # the model a chat answer runs on; the review model unless set
 # ask_budget_usd = 0.5         # what one chat answer may spend; no budget unless set
 
@@ -3992,7 +3993,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 # tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
 # effort = "medium"            # "low" "medium" "high" "xhigh" "max": every pass but the next two, chat answers, the clear check
-# trace_effort = "xhigh"       # the trace pass
+# trace_effort = "medium"      # the trace pass
+# approval_trace_effort = "xhigh"  # the second trace before an approval; none when trace_effort is this high
 # tiebreak_effort = "xhigh"    # the tie-break pass
 
 [needs_you]                    # reviewSettings.ts
@@ -4045,7 +4047,7 @@ through the structure that table already fills:
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `[schedule] ask_stream` | an answer is written as it arrives; `true` or `false` | `true` |
+| `[schedule] ask_stream` | `true` or `false`; nothing reads it yet: an answer is written once, at the end | `true` |
 | `[schedule] ask_model` | the model an answer runs on (the same rules as `review_model`) | unset: the review model |
 | `[schedule] ask_budget_usd` | what one answer may spend, any amount above 0 | none |
 | `[limits] ask_scope` | the files an answer may read: `"changed_files"` or `"whole_tree"` | `"changed_files"`. `"whole_tree"` is accepted and shown, and nothing reads it yet, so it changes nothing; the safe value stays the default whether the key is absent or not |
@@ -4458,8 +4460,8 @@ service ended while it ran has a duration and is counted. A question counts on t
 (`today`), in the last n days, or in all time. These figures are never added into a review attempt's totals.
 
 **Not built yet.** `ask_scope = "whole_tree"` is accepted by the settings but the checkout is always the changed files, a
-streamed answer (`ask_stream`) is a later change, and the window's Ask tab (its routes exist, see
-"Asking from the window") and the terminal UI's ask line do not exist. A real run of this against a small pull request with a real
+streamed answer (`ask_stream`) is a later change, so an answer is stored once, at the end, and the terminal UI's ask line
+does not exist. A real run of this against a small pull request with a real
 `claude` has not been made: the tests use scripted streams, which prove the logic and not how the model behaves with this prompt.
 
 ### `open_links_with` (`openLinks.ts`)
@@ -6022,7 +6024,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET`, `POST /api/ask/<owner>/<repo>/<number>`, `POST .../cancel` | a pull request's questions, a new one, and a cancel: see "Asking from the window" |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>`, `POST /api/post-draft/<owner>/<repo>/<number>` | the command's answer (below).  The same session, `Sec-Fetch-Site: same-origin`, JSON content type and `{}` body guards apply to all three, and a refusal of any of them is logged as one of the fixed refusal lines. The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
-| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/pull.js`, `/ask.js`, `/screens.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
 | any other path outside `/api` | `404 {"error":"not found"}` |
 | a read that throws | `500 {"error":"the service could not answer"}`, never the error |
 | a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
@@ -6041,7 +6043,7 @@ the window and the terminal always say the same thing:
 
 ### Asking from the window
 
-The window has no screen for this yet; these three routes are what one is built on. A question is stored by the same
+The window's Ask tab (`src/window/README.md`) is built on these three routes. A question is stored by the same
 function `prowlet ask` uses (`enqueueAsk`, `askEnqueue.ts`) and answered by the same worker (see "Asking about a pull
 request").
 
@@ -6200,7 +6202,7 @@ interrupt a synchronous read; it limits a handler that waits.
 ### The window page and how it gets a session
 
 The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`,
-`render.js`, `home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, the two mascot pictures
+`render.js`, `home.js`, `lists.js`, `pull.js`, `ask.js` and `screens.js`, `favicon.svg`, the two mascot pictures
 `mascot-watching.svg` and `mascot-problem.svg`, and the bundled fonts with their two licences under `fonts/`): plain
 HTML, CSS and
 JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
@@ -6284,7 +6286,7 @@ address; `app.js` only calls them.
 `nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
 nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
-and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. Ask shows `ASK_SOON`.
+and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. The Ask tab is `ask.js`.
 
 *The card of a review that ran and left the pull request to its owner* (`stopCard.ts`, `authorText.ts`, `pullStory.ts`). When the
 needs-you notice of the newest review's own commit exists, `story.stop` is `{ stopped, author, approval, todo, again, copy }`, which the
@@ -6502,6 +6504,58 @@ CORS, the peer taken from the socket, a second Host header, the token file, its 
 port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
 (`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
 
+## Findings outside the diff (`outsideDiff.ts`, `plainPath.ts`)
+
+A claim in the description that the change does not carry out can only be reported by naming the file that did not
+change. Such a finding is kept beside the others.
+
+```text
+ lens answer ─► validateFindings (findings.ts)
+                  │ path in the diff ─────────────► anchored inline or general
+                  │ plain path outside it ────────► line: null, anchor: general, outside: {exists:false}, wasOutside
+                  │ anything else, or a 4th one ──► the whole answer is rejected (bad-findings: path-not-in-diff)
+                  ▼
+ panel.ts: locate() sets `exists` and `folder` from the commit's tree, before the cross-examination and again after the earlier,
+           dismissed and set-aside findings are in (a file the diff now changes loses the mark)
+                  ▼
+ cross-examiner and refuter are told the file is unchanged, or that there is no such file
+                  ▼
+ gate and verdict count it by severity ─► record (`KeptFinding.outside`, inside the findings JSON; no column)
+                  ▼
+ labelled by what the commit has, never with a line, never an inline comment:
+   a file ──► "Not in the changed files: <path>"     a folder ──► "A folder, not a file: <path>"
+   nothing ─► "No such file at this commit: <path>"  (another case or look-alike letters included)
+```
+
+A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
+control character, markup, address, secret or home path (`plainPath.ts`). A changed file written with an `a/` or `b/`
+prefix or in another case is a mistake about that file and rejects the answer, and so is a path with a folder in it
+that ends a changed path or ends with one (`api/src/a.ts` and `src/a.ts` for each other) while the commit has no file
+of that very name. A bare name is not: it is
+kept and labelled by what the commit has. The most such findings in one answer is
+`MAX_OUTSIDE_DIFF` (3).
+
+| Reader | What it does with one |
+| --- | --- |
+| refuter | reads the named file like any other; a refutation or correction counts only if it opened the file. When the commit has no file of that name nothing counts as opening it (a Read by another case would succeed on macOS), so it stays blocking, unverified |
+| tie-break | the same rule: a missing file leaves the split standing at the higher severity |
+| grouping | never grouped: a group needs overlapping lines |
+| coverage, risk files | unchanged: only changed files are required or risky |
+| gate, verdict, approval, request for changes | counted by severity, kind and verdict like any other |
+| publisher | listed in the body with the label, linked when the commit has the file and the path is plain; `asCleanedFinding` refuses one that claims a line or an inline anchor |
+| record, `prowlet findings`, terminal screen, window, inbox preview, text for the author, `prowlet ask` | the label; the text for the author links like the publisher |
+| `prowlet ask` file sources | only a changed file can be cited as a line, as before |
+| dismissals, notes | by the same fingerprint (path, category, title) and the same rules |
+| follow-up review | told what the commit has there; carried until a cited fix, which needs the file opened and that file changed since it was raised, at every severity (`sinceRaised`). A file the commit does not have never clears it, deleted by the diff included (`fixStands`), and `wasOutside` (kept in the record) holds both rules after the diff has changed the file |
+
+No review clears one by itself, so every place that posts or shows it says how it goes away (`OUTSIDE_CLEARS`: the
+file is changed and a review sees it fixed, or the maintainer dismisses it), a request for changes that rests on it
+included, and still after a push deletes its file (it keeps the mark then). A nit is not carried to the next review, so
+it does not say it. The one case the maintainer must dismiss: the claim was that the file is removed.
+
+A record made before the mark has none, and its findings show as before. An older PRowlet ignores the field and shows
+the path with no line.
+
 ## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
 
 A review is a trace, then lenses, then a cross-examination, then a refuter, then (only when the lenses disagree about a finding) a tie-break. Every pass is one sandboxed `claude -p`
@@ -6623,7 +6677,8 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
   lens is one entry and one prompt.
 - **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
-  it, and the body says where the other code is; a path outside the diff still makes the answer unusable.
+  it, and the body says where the other code is. The exception is something the title, the description or a commit message
+  claims was done in a file the diff does not touch: that file is named, with no line (see "Findings outside the diff").
 - **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
   the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
   property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
@@ -6667,7 +6722,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
 | `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass; a split that stays split is counted at the higher of the two severities it was given (a nit against a minor is a minor) and never stops the review or comes to you, in either value. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
 | `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
-| `[review] effort`, `trace_effort`, `tiebreak_effort` | `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
+| `[review] effort`, `trace_effort`, `approval_trace_effort`, `tiebreak_effort` | `"medium"`, `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace, of the second trace before an approval and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
 `review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
@@ -6680,8 +6735,9 @@ sandbox denied does not fail the review: its findings and Reads are dropped, wha
 the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
 finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
 as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
-usage limit, a throttle and an administrator's pause (`stage` is `trace`). A model that answers with a finding on a path
-outside the diff makes that answer unusable, which for the trace is a failed trace.
+usage limit, a throttle and an administrator's pause (`stage` is `trace`). An answer with an unusable finding (a path that
+is no plain path or is a slip for a changed one, or more than 3 outside the diff) is a bad answer, which for the trace is
+a failed trace.
 
 ### Cost
 
@@ -6689,7 +6745,69 @@ The trace is one more pass, on Opus by default, that reads more than a lens: it 
 review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
 refuter, and a tie-break when the lenses disagree, up to 9 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
 A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross,
-verify and tie-break limits.
+verify and tie-break limits, plus the trace, cross, verify and tie-break limits again for a second reading.
+
+### The second trace before an approval
+
+```text
+ runPanel: ... the gate ─► result
+      │  no first trace that finished, or trace_effort below approval_trace_effort,
+      │  and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
+      ▼
+ wouldApprove(result)     the publish step's own decision over the same facts (`publishStep.ts`): an approval, or a
+      │ no ─► `not_run`   Comment whose reason can lift by itself (running checks, another's request for changes,
+      ▼ yes               your own standing request) or a state that could not be read
+ head moved? ─yes─► `failed`, nothing paid
+      ▼
+ the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`)
+      │ fails, times out, over budget, unusable ─► `failed`
+      ▼
+ what it adds: cross-examination ─► refuter ─► tie-break ─► `done`
+```
+
+`wouldApprove` answers no without reading anything where the repository does not approve, does not post,
+`prowlet approvals` is off, or the job may only comment (`commentOnly`). It also answers no where the safety scan matched
+the text or an earlier stored review of the commit says it did, and, once the decision would approve, where a review of
+the owner's own stands or a review already on the pull request carries the scan's sentence: both are only on GitHub and
+are read for this. The posted review and the notification then give that reason, not the missing second reading (`not_reread`
+becomes `taken_off` or `own_review`). Otherwise it asks the publish step's decision over facts it reads itself, and it says yes
+whenever one of them cannot be read (the pull request, its commit list, its state) or the call throws: the step reads
+them again and decides on what it reads. The step takes PRowlet's own standing request back when nothing asks for changes
+any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
+asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
+A review the owner asked for again after their own is not such a case: the ask is read here by the same rule as in the
+publish step, so the second reading runs and that review may approve.
+
+Earlier findings are asked about once, before the second reading. What the second reading adds is linked by the
+cross-examination and folds with a carried finding of the same title and body; a reworded repeat of a carried finding is
+counted beside it, which can only hold an approval back.
+
+With no first trace that finished (`trace = false`, or one that timed out or answered unusably) the second trace runs
+whatever the two efforts are, so an approval never rests on none. A finding the first trace already reported (same
+file, category and title, on the same or overlapping lines or both without a line, no more severe, and neither refuted
+nor lowered) is one finding. Its findings are lens `trace` in every rule, so a refuted one holds nothing under
+`refuted_holds_approval = "lens"`. It adds no Reads to the coverage.
+
+**The budget.** The second trace is given all of `review_budget_usd` that the passes before it left, and the
+cross-examination, refuter and tie-break of what it adds share what is left after it. With less than a cent left, the
+trace is not started, or its findings are not checked. The result then carries `deepTraceBudget` (what was left for the
+second reading, and the whole budget), which only the owner's notice and history line read. `secondTraceRoom`
+(`usage.ts`) words the line `status` and `doctor` add when a budget is set; its figure is the dearest recorded
+`deep-trace` pass, and there is none without a record.
+
+**Never approved on the light reading.** A result whose `deepTrace` is `not_run` or `failed` is marked `lightRead` in
+the verdict (`unfinishedRead` too when `failed`), and the approval gates answer `not_reread` or `light_read` for it.
+That gate is ahead of the ones that lift by themselves, so no hold is left that the head-move pass could approve later. A
+review that waits for running checks was read deeply before its hold was made, so it is not read again when they finish.
+With `deepTrace` `failed`, PRowlet's own standing request for changes is not taken back, though what the review answered
+fixed is kept on its row for the next one.
+
+| What happens | `deepTrace` | What a person sees |
+| --- | --- | --- |
+| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out, exceeds the budget or answers unusably | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the head moved before or during it | `failed` | nothing is posted; the notice says the pull request changed after the review read it, as for any review of an older head |
+| the review became approvable only after `wouldApprove` answered (approvals switched on, a pause lifted) | `not_run` | "Not approved: this review did not run the final, more thorough check that an approval needs. Ask for the review again to run it." |
+| a stop, a read outside the checkout, a forbidden tool that was not refused, a usage limit, a throttle, an administrator's pause | none: the review ends | as from any pass: nothing is posted, and the job goes back to the queue where the pass before would put it |
 
 ### Benchmark
 
@@ -7034,7 +7152,10 @@ about what the pull request says it does (the intent lens, or the claim tag). It
 commit of the review that first raised it, git lists a change to a file it names or to a file the citation names, or,
 for a finding about what the pull request says, the title or description was edited. Findings joined into one entry
 have one cause, so a changed file the citation names counts for every part; each part's file must still have been
-opened. Other findings are not checked this way. At an unchanged commit nothing has changed, so asking for a review
+opened. A finding that was outside the diff (`wasOutside`) is checked at every severity, and more strictly: only its own
+file, or the name it was renamed to, counts, since what is posted about it says so, and neither another file nor a corrected description supplies
+what was missing there. A part like that linked into one entry keeps the whole entry open until its file changes.
+Other findings are not checked this way. At an unchanged commit nothing has changed, so asking for a review
 again cannot clear a serious finding; the owner dismisses one they disagree with.
 
 ```text
@@ -7154,6 +7275,8 @@ its files in this folder. All are pure: the passes run through the process port 
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `joinLinkedEarlier`, `settleEarlier`, `carryEarlier`, `linkEarlier`, `countFixed`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `linkedSets.ts` | `linkedSets(findings, pairs)`: which findings are one problem, shared by posting (`foldDuplicates.ts`) and the next review's earlier findings |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
+| `outsideDiff.ts` | `outsidePath`, `locate`, `placeWords`, `outsideMarkdown`, `MAX_OUTSIDE_DIFF`: the findings that name a file the diff does not change (see "Findings outside the diff") |
+| `plainPath.ts` | `isPlainPath`: whether a file name from outside can be shown or linked as it is |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), reading (`readPrompt`, the paths only), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |

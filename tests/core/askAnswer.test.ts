@@ -11,10 +11,10 @@ import {
   cutAnswer,
   droppedNote,
   fileLink,
-  isPlainPath,
   readAnswerShape,
   redactionCount,
 } from '../../src/core/askAnswer.js'
+import { isPlainPath } from '../../src/core/plainPath.js'
 import type { AskSource, SourceFacts } from '../../src/core/askAnswer.js'
 
 const ZW = String.fromCharCode(0x200b)

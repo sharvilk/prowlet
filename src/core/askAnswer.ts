@@ -11,9 +11,9 @@
 import { ambiguousDetail, readJson } from './passOutput.js'
 import { scrubTextWhy } from './findings.js'
 import type { TextSignals } from './findings.js'
+import { isPlainPath } from './plainPath.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
-import { decodeProse, removeAddresses, stripHidden } from './markup.js'
-import { redactHomePaths, redactSecrets } from './redact.js'
+import { decodeProse } from './markup.js'
 
 /** The longest answer kept; a longer one is cut at a paragraph. */
 export const ANSWER_MAX_CHARS = 20_000
@@ -201,27 +201,6 @@ export function cutAnswer(text: string): { text: string; cut: boolean } {
 export function fileLink(repo: string, commit: string, path: string, line: number): string {
   const encoded = path.split('/').map(encodeURIComponent).join('/')
   return `https://github.com/${repo}/blob/${commit}/${encoded}#L${line}`
-}
-
-const MARKUP_IN_PATH = /[<>`]|\]\(/
-
-const hasControl = (text: string): boolean =>
-  [...text].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
-
-/**
- * Whether a changed path is plain text a page can show as it is. A pull request chooses its file names, so a name
- * that holds a hidden or direction-changing character, HTML, a Markdown link, a code span, an address, a secret or a
- * home path is not repeated back; ordinary punctuation (underscores, brackets, `#`, `@`) is fine.
- */
-export function isPlainPath(path: string): boolean {
-  return (
-    stripHidden(path).text === path &&
-    !MARKUP_IN_PATH.test(path) &&
-    !hasControl(path) &&
-    redactSecrets(path).count === 0 &&
-    redactHomePaths(path).count === 0 &&
-    removeAddresses(path).count === 0
-  )
 }
 
 /**
