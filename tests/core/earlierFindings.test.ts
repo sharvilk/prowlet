@@ -1889,11 +1889,14 @@ describe('small points of the earlier-finding check', () => {
       opened: new Set(['src/a.ts']),
       fate: { kind: 'there' } as const,
     }
-    const started = process.hrtime.bigint()
-    assert.equal(fixStands({ ...base, cited: `src/a.ts${':0'.repeat(5000)}!` }), true)
-    assert.equal(fixStands({ ...base, cited: `x${':0'.repeat(5000)}x` }), false)
-    const ms = Number(process.hrtime.bigint() - started) / 1e6
-    assert.ok(ms < 500, `took ${ms} ms`)
+    // 40 times the length at which a pattern tried from every character takes 170 ms: that would take minutes
+    const long = 200_000
+    const started = process.cpuUsage()
+    assert.equal(fixStands({ ...base, cited: `src/a.ts${':0'.repeat(long)}!` }), true)
+    for (const cited of [`x${':0'.repeat(long)}x`, `${'.'.repeat(long)}x`, `${')'.repeat(long)}x`])
+      assert.equal(fixStands({ ...base, cited }), false)
+    const { user, system } = process.cpuUsage(started)
+    assert.ok(user + system < 5_000_000, `took ${(user + system) / 1000} ms of processor time`)
   })
 
   it('a stored finding with an unknown severity or category is kept at the heaviest severity as correctness', () => {

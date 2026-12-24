@@ -36,6 +36,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   which. A big pull request is reviewed as before.
 - The failure for such an answer no longer says it "is not JSON", which was not always so. It says the answer could not
   be read, how long it was, and whether it held no JSON object, one that does not parse, or several different ones.
+- Reading the file a follow-up check names in its answer takes time in step with the answer's length. A very long run of
+  numbers could hold the service up for seconds.
 - A review no longer ends when the follow-up check's second try is given a prompt too large for it: the answers of the
   first try stand.
 
