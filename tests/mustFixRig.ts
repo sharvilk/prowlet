@@ -33,16 +33,20 @@ export const answered = (result: string, opens = true): string =>
 export type Replies = {
   correctness?: string
   cross?: string
-  verify?: string
+  /** One answer for every refuter pass, or one for each in turn. */
+  verify?: string | string[]
   followup?: string
 }
 
 export async function panelWith(
   replies: Replies,
   options: Partial<PanelOptions> = {},
+  over: Partial<PanelRequest> = {},
 ): Promise<{ panel: PanelResult; prompts: string[] }> {
   const prompts: string[] = []
   const none = answered('{"findings":[]}')
+  const verdicts =
+    typeof replies.verify === 'string' ? [replies.verify] : [...(replies.verify ?? [])]
   const processes: ProcessPort = {
     async run(_file, _args, start) {
       const prompt = start.stdin ?? ''
@@ -52,7 +56,9 @@ export async function panelWith(
         : prompt.includes('Below are findings reported on one pull request')
           ? replies.cross
           : prompt.includes('You are a skeptical checker')
-            ? replies.verify
+            ? verdicts.length > 1
+              ? verdicts.shift()
+              : verdicts[0]
             : prompt.startsWith('You are reviewing one pull request for correctness')
               ? (replies.correctness ?? none)
               : none
@@ -96,6 +102,7 @@ export async function panelWith(
     commitMessages: ['feat: change things'],
     diff: DIFF,
     changedFiles: [PATH],
+    ...over,
   }
   const result = await runPanel(
     {
@@ -151,3 +158,19 @@ export const confirming = (more: Record<string, unknown>, opens = true): string 
     }),
     opens,
   )
+
+export const GONE = 'src/old.ts'
+
+/** The request of a change that also deletes \`GONE\`; a binary one shows none of the file's content. */
+export const deleting = (binary = false): Partial<PanelRequest> => ({
+  diff: [
+    DIFF.trimEnd(),
+    `diff --git a/${GONE} b/${GONE}`,
+    'deleted file mode 100644',
+    ...(binary
+      ? [`Binary files a/${GONE} and /dev/null differ`]
+      : [`--- a/${GONE}`, '+++ /dev/null', '@@ -1,2 +0,0 @@', '-gone 0', '-gone 1']),
+    '',
+  ].join('\n'),
+  changedFiles: [PATH, GONE],
+})

@@ -402,14 +402,21 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   }
 }
 
+/** The kinds of harm `must_fix_kind` names. A "no" beside one of them contradicts itself. */
+const HARMS: ReadonlySet<string> = new Set(['data', 'people', 'exposure', 'purpose', 'breakage'])
+
 /**
- * The "must_fix" of one answer: undefined unless it is a boolean, so nothing else ever reads as "it can follow". An odd
+ * The "must_fix" of one answer: undefined unless it is a boolean that agrees with its kind, so nothing else ever reads as "it can follow". An odd
  * sentence (not text, too long, one that would not settle) is dropped, never the answer.
  */
 function readMustFix(
   item: Record<string, unknown>,
 ): { answer: MustFix; signals: TextSignals } | undefined {
   if (typeof item.must_fix !== 'boolean') return undefined
+  const kind = item.must_fix_kind
+  if (!item.must_fix && typeof kind === 'string' && HARMS.has(kind.trim().toLowerCase())) {
+    return undefined
+  }
   const raw = typeof item.must_fix_why === 'string' ? item.must_fix_why : ''
   const flat = raw.length > REASON_LIMIT ? '' : raw.replace(/\s+/g, ' ').trim()
   const done = flat.length > MUST_FIX_LIMIT ? null : scrubText(flat, 'line')

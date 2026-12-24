@@ -85,6 +85,8 @@ export type EarlierFinding = {
   asideNote?: string
   /** Its "must this be fixed before merging?" answer; absent when no record holds one. */
   mustFix?: MustFix
+  /** The commit, and the title and description, of the review that kept that answer (the newest one). */
+  heldAt?: Raised
   /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
   storedIds?: readonly string[]
   /**
@@ -250,6 +252,13 @@ function raisedOf(
   return { head: from.headSha, ...(text === undefined ? {} : { text }) }
 }
 
+function heldAtOf(record: EarlierRecord): { heldAt?: Raised } {
+  const { headSha: head } = record
+  if (head === undefined) return {}
+  const text = record.coverage?.textHash
+  return { heldAt: { head, ...(text === undefined ? {} : { text }) } }
+}
+
 /** The "must_fix" a record holds; a record without one, or with something else there, gives no answer. */
 function storedAnswer(stored: unknown): { mustFix?: MustFix } {
   if (typeof stored !== 'object' || stored === null) return {}
@@ -300,6 +309,7 @@ export function earlierFindingsOf(
       ...(raised === undefined ? {} : { raised }),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
       ...storedAnswer(kept.mustFix),
+      ...heldAtOf(record),
     }
     const seen = candidates.find(
       (candidate) => candidate.earlier.key === key && joins(candidate, kept, earlier.body),
@@ -431,11 +441,8 @@ export function joinLinkedEarlier(
 
 /** What the follow-up pass is shown of each earlier finding. */
 export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPrompt[] =>
-  earlier.map(({ id, severity, category, path, title, body, outside, parts, mustFix }) => ({
+  earlier.map(({ id, severity, category, path, title, body, outside, parts }) => ({
     id,
-    ...((parts ?? [{ mustFix }]).some((part) => part.mustFix === undefined)
-      ? { unanswered: true as const }
-      : {}),
     severity,
     category,
     path,
@@ -597,6 +604,8 @@ export type SinceRaised = 'changed' | 'unchanged' | 'unread'
  * it says so, and neither another file nor a corrected description supplies what that file was missing.
  */
 export function sinceRaised(input: {
+  /** Look for a change whatever the finding is, not only for a serious one. */
+  whatever?: boolean
   part: EarlierFinding
   cited: string
   opened: ReadonlySet<string>
@@ -609,7 +618,7 @@ export function sinceRaised(input: {
   changed: ReadonlySet<string> | null
 }): SinceRaised {
   const { part, changed, textHash, fate } = input
-  if (!isSerious(part)) return 'changed'
+  if (input.whatever !== true && !isSerious(part)) return 'changed'
   if (changed === null) return 'unread'
   const own = [part.path, ...(fate.kind === 'renamed' ? [fate.to] : [])].map(comparablePath)
   if (part.wasOutside === true) {
@@ -640,6 +649,21 @@ export type EarlierLink = {
 }
 
 /**
+ * The "must this be fixed before merging?" answer of an earlier finding that is still open, from the one the record
+ * holds and the one the follow-up check just gave. A fresh "yes" always wins, and no fresh answer keeps the stored one.
+ * A fresh "no" takes a stored "yes" back only when `moved` says something it could rest on changed.
+ */
+export function answerAfter(
+  stored: MustFix | undefined,
+  fresh: MustFix | undefined,
+  moved: () => boolean,
+): MustFix | undefined {
+  if (fresh === undefined) return stored
+  if (fresh.must || stored?.must !== true) return fresh
+  return moved() ? fresh : stored
+}
+
+/**
  * How each earlier finding stands. `answers` is null when the follow-up pass did not run or finished without a usable
  * answer, which leaves every finding open. `founded` says whether a `fixed` with that citation, as the pass wrote it,
  * may stand for the finding (see `fixStands`).
@@ -648,6 +672,8 @@ export function settleEarlier(input: {
   earlier: readonly EarlierFinding[]
   answers: ReadonlyMap<string, FollowupAnswer> | null
   founded: (earlier: EarlierFinding, cited: string) => boolean
+  /** Whether something a finding could rest on changed since it was raised; absent means nothing is known to have. */
+  moved?: (part: EarlierFinding, cited: string) => boolean
 }): Settled {
   const settled: Settled = { entries: [], open: [], links: [], taken: [] }
   for (const earlier of input.earlier) {
@@ -680,9 +706,12 @@ export function settleEarlier(input: {
     if (status === 'fixed') continue
     for (const part of parts) {
       const carried = carriedFinding(part, status === 'unsure')
-      // One that no review had an answer for takes the follow-up check's; a stored answer is never changed by it.
-      if (carried.mustFix === undefined && given?.mustFix !== undefined)
-        carried.mustFix = given.mustFix
+      const answer = answerAfter(
+        part.mustFix,
+        given?.mustFix,
+        () => input.moved?.(part, given?.citedAsWritten ?? cited) === true,
+      )
+      if (answer !== undefined) carried.mustFix = answer
       // The parts are linked, not rewritten: posting folds them and weighs the entry as the heaviest of them.
       if (part.id !== earlier.id) carried.sameAs = earlier.id
       settled.open.push(carried)
@@ -876,6 +905,10 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
     }
     if (earlier.claim === true) same.claim = true
     if (earlier.wasOutside === true) same.wasOutside = true
+    // "Fix it first" from either is kept; else the one answer there is, the new finding's before the earlier one's.
+    const answer =
+      earlier.mustFix?.must === true ? earlier.mustFix : (same.mustFix ?? earlier.mustFix)
+    if (answer !== undefined) same.mustFix = answer
     // The same problem reported again was still first raised when the earlier one was.
     if (earlier.raised !== undefined) same.raised = earlier.raised
     same.lens = lensOfSet([same, earlier], same.lens)

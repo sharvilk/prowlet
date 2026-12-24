@@ -180,17 +180,24 @@ function entryWeight(
 
 /**
  * The ids of the listed entries an author has to fix before an approval: every standing entry and question except a
- * plain minor one that was answered "it can follow".
+ * plain minor one that was answered "it can follow". A standing entry is plain by what it weighs as; a question only
+ * when it and every question folded into it is a plain minor one.
  */
 function firstList(
   listed: PublishFindings,
   plainMinors: readonly CleanedFinding[],
   minorQuestions: readonly PanelFinding[],
 ): string[] {
-  const plain = new Set([...plainMinors, ...minorQuestions].map((one) => one.id))
-  return [...listed.blocking, ...listed.questions]
-    .filter((entry) => !plain.has(entry.id) || entry.mustFix?.must !== false)
-    .map((entry) => entry.id)
+  const standing = new Set(plainMinors.map((one) => one.id))
+  const asked = new Set(minorQuestions.map((one) => one.id))
+  const plainQuestion = (entry: CleanedFinding): boolean =>
+    [entry, ...(listed.folded?.[entry.id] ?? [])].every((one) => asked.has(one.id))
+  const holds = (entry: CleanedFinding, plain: boolean): boolean =>
+    !plain || entry.mustFix?.must !== false
+  return [
+    ...listed.blocking.filter((entry) => holds(entry, standing.has(entry.id))),
+    ...listed.questions.filter((entry) => holds(entry, plainQuestion(entry))),
+  ].map((entry) => entry.id)
 }
 
 const isMinorEntry = (

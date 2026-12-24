@@ -1516,7 +1516,8 @@ async function runPasses(
   async function readChanges(subjects: readonly EarlierFinding[]): Promise<void> {
     for (const part of subjects.flatMap(partsOf)) {
       const from = part.raised?.head
-      if (!isSerious(part) || from === undefined || changes.has(from)) continue
+      const needed = isSerious(part) || part.mustFix?.must === true
+      if (!needed || from === undefined || changes.has(from)) continue
       let paths: readonly string[] | null = []
       if (from !== request.commit) {
         try {
@@ -1528,8 +1529,14 @@ async function runPasses(
       changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
     }
   }
-  const since = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): SinceRaised =>
+  const since = (
+    part: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+    whatever = false,
+  ): SinceRaised =>
     sinceRaised({
+      whatever,
       part,
       cited,
       opened,
@@ -1538,6 +1545,21 @@ async function runPasses(
       textHash: request.textHash,
       changed: changes.get(part.raised?.head ?? '') ?? null,
     })
+  /**
+   * Whether a fresh "it can follow" may take back a stored "fix it first": something the finding could rest on changed
+   * since it was raised, and this is not the very commit and text the "yes" was last held at.
+   */
+  const movedSince = (
+    part: EarlierFinding,
+    cited: string,
+    opened: ReadonlySet<string>,
+  ): boolean => {
+    const held = part.heldAt
+    const sameText =
+      held?.text === undefined || request.textHash === undefined || held.text === request.textHash
+    if (held?.head === request.commit && sameText) return false
+    return since(part, cited, opened, true) === 'changed'
+  }
   /** The worst of an entry's parts: each needs its own reason. */
   const entrySince = (
     entry: EarlierFinding,
@@ -1623,6 +1645,9 @@ async function runPasses(
 
       // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try.
       const openedFor = new Map<string, ReadonlySet<string>>()
+      /** The diff each pass was shown. */
+      const firstShown = judging(filesAsked(asked)).diff
+      const shownFor = new Map<string, string>()
       const again = asked.filter((one) => {
         const given = first.get(one.id)
         if (given?.answer !== 'fixed' || !canBeOpened(one)) return false
@@ -1645,23 +1670,36 @@ async function runPasses(
           record.costUsd += second.ran.chargedUsd
           record.readCalls += readCount(second.ran.value.toolCalls)
           const opened = filesRead(second.ran.value.toolCalls, spellings)
+          const shown = judging(filesAsked(again)).diff
           for (const [id, answer] of second.answer.byId) {
             byId.set(id, answer)
             openedFor.set(id, opened)
+            shownFor.set(id, shown)
           }
         }
       }
-      // As with the refuter: "it can follow" counts only from a check that opened every file the finding names.
+      // As with the refuter: "it can follow" counts only from a check that opened every file the finding names, or was
+      // shown the whole of one the change deletes.
       for (const one of asked) {
         const given = byId.get(one.id)
         const opened = openedFor.get(one.id) ?? followupOpened
+        const shown = shownFor.get(one.id) ?? firstShown
         if (given?.mustFix?.must !== false) continue
-        if (ownFiles(one).length > 0 && !notAllOpened(one, opened)) continue
+        const seen = partsOf(one).every(
+          (part) =>
+            deletedInFull(part.path, shown) || opened.has(comparablePath(newPath(part.path))),
+        )
+        if (seen) continue
         const unanswered = { ...given }
         delete unanswered.mustFix
         byId.set(one.id, unanswered)
       }
-      await readChanges(asked.filter((one) => byId.get(one.id)?.answer === 'fixed'))
+      await readChanges(
+        asked.filter((one) => {
+          const given = byId.get(one.id)
+          return given?.answer === 'fixed' || given?.mustFix?.must === false
+        }),
+      )
       checked = countFixed({
         asked,
         first,
@@ -1676,6 +1714,20 @@ async function runPasses(
     }
   }
 
+  /**
+   * Whether a pass shown `shown` saw everything of a file the change deletes: nothing is left to open. A binary file's
+   * diff holds none of it, and a large review's may be cut.
+   */
+  function deletedInFull(path: string, shown: string): boolean {
+    if (fateOf(diff, path).kind !== 'deleted' || findDiffFile(diff, path)?.binary !== false) {
+      return false
+    }
+    if (big === null) return true
+    const wanted = comparablePath(path)
+    return big.files.some(
+      (file) => comparablePath(file.path) === wanted && shown.includes(file.section),
+    )
+  }
   let toVerifyCount = 0
   /** Why a judging pass ended early; `ran` is there when the pass itself failed, and not when its answer was unusable. */
   type JudgeStop = { stage: PassName; failure: EngineFailure; ran?: FailedRun }
@@ -1760,7 +1812,7 @@ async function runPasses(
               failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
             }
           if (lostUnopened(finding, verdict, opened)) again.push(finding)
-          applyVerdict(finding, verdict, opened)
+          applyVerdict(finding, verdict, opened, about.diff)
         }
         const broke = await verifyAgain(again)
         if (broke !== null) return broke
@@ -1802,11 +1854,14 @@ async function runPasses(
     finding: PanelFinding,
     verdict: FindingVerdict,
     opened: ReadonlySet<string>,
+    shown: string,
   ): void {
-    // "It can follow" counts only from a pass that opened the file; "fix it first" holds, so it needs no proof. A
+    // "It can follow" counts only from a pass that opened the file, or was shown the whole of a deleted one; "fix it first" holds, so it needs no proof. A
     // later answer replaces an earlier one, and one that says nothing leaves nothing.
     delete finding.mustFix
-    const read = !unopenable(finding) && opened.has(comparablePath(finding.path))
+    const read =
+      deletedInFull(finding.path, shown) ||
+      (!unopenable(finding) && opened.has(comparablePath(finding.path)))
     if (verdict.mustFix !== undefined && (verdict.mustFix.must || read)) {
       finding.mustFix = verdict.mustFix
     }
@@ -1872,9 +1927,10 @@ async function runPasses(
     const total = options.totalBudgetUsd
     if (findings.length === 0 || (total !== null && spentUsd >= total)) return null
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
+    const about = judging(findings.map((finding) => finding.path))
     const ran = await run(
       'verifier',
-      disprovePrompt(judging(findings.map((finding) => finding.path)), shown, {
+      disprovePrompt(about, shown, {
         mustOpen: [...new Set(findings.map((finding) => finding.path))],
       }),
       options.verifyTimeoutMs,
@@ -1904,7 +1960,7 @@ async function runPasses(
       if (verdict === undefined) continue
       const confirms = verdict.verdict === 'confirmed' && verdict.outside !== true
       const founded = opened.has(comparablePath(finding.path)) && verdict.reason.trim() !== ''
-      if (confirms || founded) applyVerdict(finding, verdict, opened)
+      if (confirms || founded) applyVerdict(finding, verdict, opened, about.diff)
     }
     return null
   }
@@ -2018,6 +2074,11 @@ async function runPasses(
           earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
         const opened = openedByFinding.get(entry.id) ?? followupOpened
         return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
+      },
+      moved: (part, cited) => {
+        const entry =
+          earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
+        return movedSince(part, cited, openedByFinding.get(entry.id) ?? followupOpened)
       },
     })
     const lists = grouped()
