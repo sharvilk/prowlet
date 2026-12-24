@@ -221,6 +221,7 @@ export const CLEAR_STATE: PrState = {
   requiresUpToDate: 'no',
   checks: 'passing',
   mergeGates: false,
+  requiredWorkflow: null,
   checkUnclassified: false,
   staleApprovalRule: 'on',
   changeRequestedBy: [],

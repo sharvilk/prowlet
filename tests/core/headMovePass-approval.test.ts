@@ -36,7 +36,16 @@ import { clearState, standing } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, pullJson, sha } from '../fixtures/github.js'
-import { NUMBER, scenario } from '../fixtures/prState.js'
+import {
+  GUARD,
+  NUMBER,
+  notProtected,
+  ok,
+  requiredRun,
+  scenario,
+  workflowRunsBody,
+  workflowsRule,
+} from '../fixtures/prState.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
@@ -1125,6 +1134,30 @@ describe('re-deciding a review held back by the state alone', () => {
     await headMovePass(r.deps)
     assert.deepEqual(r.w.approved(), [])
     assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+  })
+
+  it('waits while a required workflow runs, and approves once it succeeded', async () => {
+    const stateWith = async (over: Record<string, unknown>): Promise<PrState> => {
+      const read = await readPrState(
+        scenario({
+          rules: ok([workflowsRule(GUARD)]),
+          classic: notProtected,
+          workflowRuns: ok(workflowRunsBody(requiredRun(over))),
+        }),
+        REPO,
+        NUMBER,
+      )
+      return clearState(OLD, { checks: read.checks, requiredWorkflow: read.requiredWorkflow })
+    }
+    const r = rig()
+    hold()
+    r.mutable.state = await stateWith({ status: 'in_progress', conclusion: null })
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    r.mutable.state = await stateWith({})
+    await headMovePass(r.deps)
+    assert.equal(r.w.approved().length, 1)
   })
 
   it('a review list that fails when the state is read keeps the hold waiting', async () => {
