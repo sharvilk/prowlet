@@ -5,6 +5,8 @@ import { KEPT_BODY_CHARS, createPassKeeper, openedDiffers } from '../../src/core
 import type { PassKeeper } from '../../src/core/keptPasses.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { parseFindings } from '../../src/core/passOutput.js'
+import type { PassName } from '../../src/core/budget.js'
+import type { ToolCall } from '../../src/core/streamRun.js'
 import { shownNote } from '../../src/core/noteAside.js'
 import type { KeptPassRow } from '../../src/core/keptPasses.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
@@ -354,7 +356,13 @@ describe('whether an opened file differs', () => {
 describe('what is not kept', () => {
   const diff = parseDiff(added('a/f.ts', 10))
   const saved = (
-    over: { forbiddenRefused?: number; reads?: string[]; text?: string } = {},
+    over: {
+      forbiddenRefused?: number
+      reads?: string[]
+      text?: string
+      calls?: ToolCall[]
+      pass?: PassName
+    } = {},
   ): number => {
     let rows = 0
     const keeper: PassKeeper = createPassKeeper({
@@ -374,14 +382,23 @@ describe('what is not kept', () => {
             ...read.value,
             findings: read.value.findings.map((f) => ({ ...f, evidence: over.text ?? null })),
           }
-    keeper.save({ pass: 'trace', same: 'p', model: null, effort: 'medium', tools: [] }, content, {
-      toolCalls: (over.reads ?? ['/checkout/a/f.ts']).map((path) => ({
-        tool: 'Read',
-        path,
-        offset: null,
-        limit: null,
-        ok: true,
-      })),
+    const ask = {
+      pass: over.pass ?? 'trace',
+      same: 'p',
+      model: null,
+      effort: 'medium',
+      tools: [],
+    }
+    keeper.save(ask, content, {
+      toolCalls:
+        over.calls ??
+        (over.reads ?? ['/checkout/a/f.ts']).map((path) => ({
+          tool: 'Read',
+          path,
+          offset: null,
+          limit: null,
+          ok: true,
+        })),
       forbiddenRefused: over.forbiddenRefused ?? 0,
     })
     return rows
@@ -391,6 +408,32 @@ describe('what is not kept', () => {
 
   it('a pass that was refused a tool', () => assert.equal(saved({ forbiddenRefused: 1 }), 0))
 
+  for (const [name, call] of [
+    ['a call that worked on a path it may not', { forbidden: true as const }],
+    ['a path too long to record', { pathTooLong: true as const }],
+    ['a Glob pattern too long to record', { patternTooLong: true as const }],
+  ] as const) {
+    it(`a pass with ${name}`, () => {
+      const glob: ToolCall = { tool: 'Glob', path: null, offset: null, limit: null, ok: true }
+      assert.equal(saved({ calls: [glob] }), 1)
+      assert.equal(saved({ calls: [{ ...glob, ...call }] }), 0)
+    })
+  }
+
+  it('any pass that reads the newest commit: a second reading, a check, the pass across', () => {
+    const never: PassName[] = [
+      'deep-trace',
+      'top-up',
+      'followup',
+      'cross',
+      'verifier',
+      'tiebreak',
+      'reading',
+      'across',
+    ]
+    for (const pass of never) assert.equal(saved({ pass }), 0, pass)
+  })
+
   it('a pass that named a path outside the checkout', () =>
     assert.equal(saved({ reads: ['/etc/hosts'] }), 0))
 
@@ -399,4 +442,66 @@ describe('what is not kept', () => {
 
   it('a pass whose answer is longer than a row may be', () =>
     assert.equal(saved({ text: 'y '.repeat(KEPT_BODY_CHARS) }), 0))
+})
+
+describe('what a kept pass gives back', () => {
+  const diff = parseDiff(added('a/f.ts', 10))
+  const ask = { pass: 'trace' as const, same: 'p', model: null, effort: 'medium', tools: [] }
+  const call = (path: string, over: Partial<ToolCall> = {}): ToolCall => ({
+    tool: 'Read',
+    path,
+    offset: null,
+    limit: null,
+    ok: true,
+    ...over,
+  })
+
+  /** Saves one pass with these calls, and takes it again for a commit that changed `changed`. */
+  async function again(
+    calls: ToolCall[],
+    over: { changed?: string[]; spoil?: (body: string) => string } = {},
+  ) {
+    let row: KeptPassRow | null = null
+    const keeper = (commit: string): PassKeeper =>
+      createPassKeeper({
+        settings: {
+          version: '1',
+          now: () => 0,
+          find: () => row && { ...row, body: (over.spoil ?? String)(row.body) },
+          save: (saved) => void (row = saved),
+        },
+        hash: () => 'h',
+        commit,
+        changedSince: async () => over.changed ?? [],
+        roots: ['/checkout'],
+        diff,
+        inCommit: new Set(['a/f.ts']),
+      })
+    const read = parseFindings(finding('a/f.ts'), diff, { pass: 'reviewer', lens: 'trace' })
+    assert.ok(read.ok)
+    keeper(sha(1)).save(ask, read.value, { toolCalls: calls, forbiddenRefused: 0 })
+    return keeper(sha(2)).take(ask)
+  }
+
+  it('each call as it was: the lines asked for, a failed or unusable one, a lookup', async () => {
+    const calls = [
+      call('a/f.ts', { offset: 3, limit: 4 }),
+      call('a/gone.ts', { ok: false }),
+      call('a/odd.ts', { ok: null, invalidWindow: true }),
+      { tool: 'git_log', path: null, offset: null, limit: null, ok: true, lookup: true as const },
+    ]
+    assert.deepEqual((await again(calls))?.toolCalls, calls)
+  })
+
+  it('nothing when a file it asked for and was not given has changed', async () => {
+    const calls = [call('a/gone.ts', { ok: false })]
+    assert.ok(await again(calls, { changed: ['b/f.ts'] }))
+    assert.equal(await again(calls, { changed: ['a/gone.ts'] }), null)
+  })
+
+  it('nothing from a row whose findings the parser refuses', async () => {
+    assert.ok(await again([]))
+    const spoil = (body: string): string => body.replace('"major"', '"enormous"')
+    assert.equal(await again([], { spoil }), null)
+  })
 })

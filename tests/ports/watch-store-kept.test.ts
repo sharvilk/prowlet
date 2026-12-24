@@ -6,7 +6,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { KEPT_PASSES_IN_ALL, KEPT_PASSES_PER_PULL } from '../../src/core/keptPasses.js'
+import {
+  KEPT_BODY_CHARS,
+  KEPT_CHARS_IN_ALL,
+  KEPT_PASSES_IN_ALL,
+  KEPT_PASSES_PER_PULL,
+} from '../../src/core/keptPasses.js'
 import type { KeptPassRow } from '../../src/core/keptPasses.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -92,6 +97,44 @@ describe('the kept passes', () => {
     for (let i = 0; i <= KEPT_PASSES_IN_ALL; i++) save(i + 1, 'h', NOW + i)
     assert.equal(has(1), false)
     assert.equal(has(2), true)
+  })
+
+  const plan = (number: number, at: number): void =>
+    store.saveKeptPass('acme/api', number, { ...row('plan', at), pass: 'diagnosis' })
+
+  it('holds the passes of 25 parts of five and their plan', () => {
+    plan(1, NOW)
+    for (let i = 0; i < 25 * 5; i++) save(1, `h${i}`, NOW + 1 + i)
+    assert.equal(has(1, 'plan'), true)
+    assert.equal(has(1, 'h0'), true)
+  })
+
+  it('never removes the plan while other rows of its pull request stand', () => {
+    plan(1, NOW - 1000)
+    for (let i = 0; i < KEPT_PASSES_PER_PULL + 5; i++) save(1, `h${i}`, NOW + i)
+    assert.equal(has(1, 'plan'), true)
+    // and in all: the oldest row of the store, among newer ones of many pull requests
+    for (let i = 0; i < KEPT_PASSES_IN_ALL; i++) save(i + 2, 'h', NOW + 1000 + i)
+    assert.equal(has(1, 'plan'), true)
+  })
+
+  it('removes the row longest unused, and taking a row is a use of it', () => {
+    for (let i = 0; i < KEPT_PASSES_PER_PULL; i++) save(1, `h${i}`, NOW + i)
+    assert.ok(store.findKeptPass('acme/api', 1, 'h0', NOW + 1000))
+    save(1, 'last', NOW + 1001)
+    assert.equal(has(1, 'h0'), true)
+    assert.equal(has(1, 'h1'), false)
+  })
+
+  it('holds no more characters in all than its limit, whatever the number of rows', () => {
+    const body = 'x'.repeat(KEPT_BODY_CHARS)
+    const fit = Math.floor(KEPT_CHARS_IN_ALL / KEPT_BODY_CHARS)
+    for (let i = 0; i <= fit; i++) {
+      store.saveKeptPass('acme/api', i + 1, { ...row('h', NOW + i), body })
+    }
+    assert.equal(has(1), false)
+    assert.equal(has(2), true)
+    assert.equal(has(fit + 1), true)
   })
 
   it('removes them when the review is finished, and only then', () => {

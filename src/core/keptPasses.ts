@@ -7,6 +7,10 @@
 //                                 commit? yes ─► the kept answer goes through the same parser as a fresh one, free
 //                                         no  ─► the pass runs
 //
+// Two things a kept answer did not look at are looked at again (bigReview.ts): a trace taken from an earlier commit is
+// not the reading an approval rests on, so its part is traced again before one; and the diagnosis is asked about tests,
+// documents and data added since the kept plan was made.
+//
 // The hash leaves out what every commit changes and no answer rests on (see `PassAsk.same`), so that a new commit
 // costs the parts it changed. The diagnosis's plan is kept under no prompt at all and taken while it still serves
 // the files (`planFrom` in bigPlan.ts).

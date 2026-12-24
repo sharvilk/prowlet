@@ -70,7 +70,8 @@ export type Turn = {
   files?: readonly Sized[]
   commit?: string
   messages?: readonly string[]
-  changed?: readonly string[] | null
+  /** What git lists as changed since an earlier commit; a function answers for each. */
+  changed?: readonly string[] | null | ((from: string) => readonly string[])
   options?: PanelOptions
   settings?: KeptPassSettings | null
   reply?: (pass: string, prompt: string) => Answer
@@ -115,7 +116,7 @@ export async function turn(
       ...request(diffOfFiles(files), names),
       commit: input.commit ?? sha(1),
       commitMessages: input.messages ?? ['one'],
-      changedSince: async () => changed,
+      changedSince: async (from) => (typeof changed === 'function' ? changed(from) : changed),
       ...(input.body === undefined ? {} : { body: input.body }),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
       ...(input.lookups === true

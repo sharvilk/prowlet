@@ -2,18 +2,21 @@
 // answers. Random big reviews over two commits: how many parts, what each pass finds, opens and searches, where the
 // first try stopped, and what the second commit changed, added or touched elsewhere. Both are taken through the
 // panel's verdict and the publish step's decision, with approval switched on.
+//
+// The second half spans more commits, and there the two reviews need not be equal: a kept plan groups files its own
+// way. One thing must hold: kept passes never make a review approve what the same review without them would not.
 
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import type { PanelReviewResult } from '../../src/core/panel.js'
+import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { Decision } from '../../src/core/publication-types.js'
 import { openApproval } from '../approvalFixtures.js'
 import { RECORDED_PRINT_LIMIT } from '../fixtures/usageLimit.js'
-import { OTHER, keptStore, sha, turn } from '../keptRig.js'
+import { OTHER, ROOMY, keptStore, label, sha, turn } from '../keptRig.js'
 import type { Turn } from '../keptRig.js'
 import { WIDE, passOf } from '../bigRig.js'
 import type { Answer, Sized } from '../bigRig.js'
@@ -181,5 +184,174 @@ describe('a review with kept passes and one without, given the same answers', ()
     // the reviews the property was tried on had something to decide, and not all the same way
     assert.ok(taken > RUNS && findings > RUNS && cleaned > RUNS, `${taken} ${findings} ${cleaned}`)
     assert.ok(kinds.has('approve') && kinds.size > 1, [...kinds].join(' '))
+  })
+})
+
+/**
+ * A pull request over several commits. Each commit may change the file outside the change that the code calls,
+ * rewrite a file, and add recorded data, a test or code in a new folder.
+ */
+function history(seed: number, commits: number): { files: Sized[]; outside: number }[] {
+  const roll = dice(`history ${seed}`)
+  let files: Sized[] = [
+    ['pa/f.ts', 1600, WIDE],
+    ['pb/f.ts', 1600, WIDE],
+    ['tests/fixtures/base.json', 40, 'v0 '],
+    ['tests/base.test.ts', 40, 'v0 '],
+  ]
+  let outside = 0
+  const list = [{ files, outside }]
+  for (let c = 1; c < commits; c++) {
+    if (roll(2) === 0) outside = c
+    if (roll(4) === 0) {
+      const edited = roll(files.length)
+      files = files.map(([path, lines, text], i): Sized => [
+        path,
+        lines,
+        i === edited ? `${text}y` : text!,
+      ])
+    }
+    const added: Sized[] = []
+    if (roll(2) === 0) added.push([`tests/fixtures/n${c}.json`, 40, `v${c} `])
+    if (roll(3) === 0) added.push([`tests/n${c}.test.ts`, 40, `v${c} `])
+    if (roll(6) === 0) added.push([`pn${c}/f.ts`, 30, `v${c} `])
+    files = [...files, ...added]
+    list.push({ files, outside })
+  }
+  return list
+}
+
+/**
+ * What a pass answers about a commit. Everything is said of one file, whatever else its part holds, so that two
+ * reviews which group the files differently still hear the same:
+ * - a fault in the code's own lines, or in how it uses the outside file for a pass that opens that one;
+ * - a caller the outside file's last change broke, which only a trace finds, by a search of the whole checkout;
+ * - in a test or recorded data, a fault only the passes over code report, so only where a closer read was asked;
+ * - the diagnosis asks for that closer read of the same files at every commit.
+ */
+function world(seed: number, at: { files: Sized[]; outside: number }) {
+  const chance = (sides: number, ...words: unknown[]): boolean =>
+    dice(`${seed} ${words.join(' ')}`)(sides) === 0
+  const fault = (path: string, severity = 'blocker') => ({
+    id: 'f1',
+    severity,
+    category: 'correctness',
+    path,
+    line: 1,
+    title: `wrong in ${path.replace(/[^a-z0-9]/g, ' ')}`,
+    body: 'it breaks',
+  })
+  return (pass: string, prompt: string): Answer => {
+    const paths = at.files.map(([path]) => path)
+    if (pass === 'diagnosis') {
+      const groups = [0, 1].map((n) => ({
+        name: `g${n}`,
+        files: paths.filter((path) => dice(`group ${seed} ${path}`)(2) === n),
+      }))
+      const closer = paths.filter((path) => path.startsWith('tests/') && chance(3, 'closer', path))
+      return { text: JSON.stringify({ shape: 'parts', groups, closer }) }
+    }
+    if (pass === 'verifier') {
+      const ids = [...new Set([...prompt.matchAll(/"id":\s*"(F\d+)"/g)].map((m) => m[1]))]
+      const verdicts = ids.map((id) => ({
+        id,
+        verdict: 'confirmed',
+        reason: 'read it',
+        rests_on: 'code',
+        must_fix: true,
+        must_fix_kind: 'people',
+        must_fix_why: 'x',
+      }))
+      return { text: JSON.stringify({ verdicts }) }
+    }
+    if (pass === 'cross') return {}
+    const shown = at.files.filter(([path]) => prompt.includes(`+++ b/${path}`))
+    const opensOutside = shown.some(([path]) => chance(4, 'calls', path))
+    const findings = shown.flatMap(([path, , text]) => {
+      if (path.startsWith('tests/')) {
+        const sees = pass === 'correctness' || pass === 'security'
+        return sees && chance(3, 'data', path, text) ? [fault(path)] : []
+      }
+      if (pass === 'trace' && chance(4, 'broken', path, at.outside)) return [fault(path)]
+      const own = ['correctness', 'trace'].includes(pass) && chance(14, 'own', path, text)
+      const uses = chance(4, 'calls', path) && chance(6, 'uses', path, text, at.outside)
+      return own || (pass === 'correctness' && uses) ? [fault(path, 'major')] : []
+    })
+    return {
+      text: JSON.stringify({ findings }),
+      reads: [...shown.map(([path]) => path), ...(opensOutside ? [OTHER] : [])],
+      ...(pass === 'trace' ? { searches: [{ name: 'Grep', input: { pattern: 'caller' } }] } : {}),
+    }
+  }
+}
+
+const HISTORIES = 80
+
+describe('kept passes over three or more commits', () => {
+  it(`never approve what the same review without them would not (${HISTORIES} histories)`, async () => {
+    const onlyKept: string[] = []
+    let approvedBoth = 0
+    let refusedFresh = 0
+    let taken = 0
+    for (let seed = 0; seed < HISTORIES; seed++) {
+      const roll = dice(`tries ${seed}`)
+      const commits = history(seed, 3 + roll(2))
+      // in half of them the trace is already as deep as the one an approval asks for
+      const options: PanelOptions = {
+        ...ROOMY,
+        ...(seed % 2 === 0 ? { traceEffort: 'xhigh' } : {}),
+        wouldApprove: async ({ panel }) => panel.blocking.length === 0,
+      }
+      const kept = await keptStore()
+      try {
+        for (const [c, at] of commits.entries()) {
+          const last = c === commits.length - 1
+          const input: Turn = {
+            files: at.files,
+            commit: sha(c + 1),
+            messages: commits.slice(0, c + 1).map((_, i) => `change ${i}`),
+            changed: (from) => {
+              const then = commits[Number(from[0]) - 1]!
+              const before = new Map(then.files.map(([path, , text]) => [path, text]))
+              return [
+                ...at.files.filter(([path, , text]) => before.get(path) !== text).map(([p]) => p),
+                ...(then.outside === at.outside ? [] : [OTHER]),
+              ]
+            },
+            options,
+            reply: world(seed, at),
+          }
+          if (!last) {
+            // stopped by a usage limit: in one part, or at the pass across when all of them finished
+            const where = roll(3) === 0 ? `trace pb` : 'across'
+            await turn(kept, {
+              ...input,
+              reply: (pass, prompt) =>
+                label(prompt) === where
+                  ? { over: RECORDED_PRINT_LIMIT }
+                  : world(seed, at)(pass, prompt),
+            })
+            continue
+          }
+          const fresh = await turn(kept, { ...input, settings: null })
+          const resumed = await turn(kept, input)
+          const without = decided(fresh.result, at.files, sha(c + 1)).kind
+          const with_ = decided(resumed.result, at.files, sha(c + 1)).kind
+          if (with_ === 'approve' && without !== 'approve') onlyKept.push(`${seed}: ${without}`)
+          if (with_ === 'approve' && without === 'approve') approvedBoth++
+          if (without !== 'approve') refusedFresh++
+          assert.ok(resumed.result.ok)
+          taken += resumed.result.panel.big?.reused ?? 0
+        }
+      } finally {
+        await kept.close()
+      }
+    }
+    assert.deepEqual(onlyKept, [])
+    // and there was something to get wrong: approvals, refusals and taken passes in numbers
+    assert.ok(
+      approvedBoth > 5 && refusedFresh > 30 && taken > HISTORIES * 3,
+      `${approvedBoth} ${refusedFresh} ${taken}`,
+    )
   })
 })

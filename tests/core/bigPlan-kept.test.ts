@@ -105,6 +105,47 @@ describe('a plan kept for the next commit', () => {
     assert.equal(replanned(before, [...before, ['d/f.ts', 10], ['e/f.ts', 10]], d).again, null)
   })
 
+  it('remembers the files a closer read was asked for, a test as code and data as its own group', () => {
+    const files: Sized[] = [
+      ['a/f.ts', 10],
+      ['tests/a.test.ts', 10],
+      ['tests/fixtures/one.json', 10],
+    ]
+    const asked = { ...diagnosisOf(['a/f.ts']), closer: files.slice(1).map(([path]) => path) }
+    const { first, kept, plan } = replanned(files, files, asked)
+    assert.deepEqual(plan, first)
+    assert.equal(first.lighter.length + first.skimmed.length, 0)
+    // the data is raised again from what was asked, never grouped as code
+    const groups = (JSON.parse(kept) as { groups: { files: string[] }[] }).groups
+    assert.ok(!groups.some((group) => group.files.includes('tests/fixtures/one.json')))
+  })
+
+  it('remembers that the groups are the folders', () => {
+    const files: Sized[] = [['a/f.ts', 10]]
+    const byFolders = planBig(factsOf(files), null)
+    const kept = JSON.stringify(keptPlanOf(byFolders, [], factsOf(files)))
+    const again = planFrom(kept, factsOf(files))
+    assert.ok(again)
+    assert.equal(planBig(factsOf(files), again).byFolder, true)
+  })
+
+  it('counts a file as new when it has not seen it, not when it has no group for it', () => {
+    const files: Sized[] = [
+      ['a/f.ts', 10],
+      ['b/f.ts', 10],
+    ]
+    const kept = (seen: string[]): string =>
+      JSON.stringify({
+        shape: 'parts',
+        byFolder: false,
+        closer: [],
+        groups: [{ name: 'a', files: ['a/f.ts'] }],
+        seen,
+      })
+    assert.ok(planFrom(kept(['a/f.ts', 'b/f.ts']), factsOf(files)))
+    assert.equal(planFrom(kept(['a/f.ts']), factsOf(files)), null)
+  })
+
   it('is no plan when none of its files is left, or when it cannot be read', () => {
     const before: Sized[] = [['a/f.ts', 10]]
     const d = diagnosisOf(['a/f.ts'])

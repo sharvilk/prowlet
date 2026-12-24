@@ -105,6 +105,20 @@ describe('a turn and the passes a review keeps', () => {
     assert.ok(await reviewed(limited))
   })
 
+  it('keeps them when the head had moved by the time of publishing', async () => {
+    const moved = (): PanelReviewResult => {
+      w.gh.on('/repos/acme/api/pulls/2', (path) => {
+        if (path.includes('/commits')) return json(200, [])
+        if (path.includes('/reviews')) return json(200, [])
+        return json(200, pullJson({ number: 2, head: sha(3), users: [OWNER] }) as object)
+      })
+      return panelReview({})
+    }
+    assert.ok(await reviewed(moved))
+    const [job] = w.opened.at(-1)!.listPullJobs('acme/api', 2, 5).slice(-1)
+    assert.equal(job?.state, 'done')
+  })
+
   it('says in the history and the record how many passes were taken', async () => {
     const big = (): PanelReviewResult => {
       const result = panelReview({})

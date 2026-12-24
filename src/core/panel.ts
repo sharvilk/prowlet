@@ -197,9 +197,10 @@ export type PanelOptions = {
    */
   totalBudgetUsd: number | null
   /**
-   * Asked before each pass after the first, while the review has spent less than half of its budget: the new head's
-   * commit id when the pull request's head moved on, null when it did not or could not be read. A commit id ends the
-   * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
+   * Asked before each pass to be paid for, except the review's first, while the review has spent less than half of its
+   * budget; a big review that keeps its passes asks however much it has spent. The new head's commit id when the pull
+   * request's head moved on, null when it did not or could not be read. A commit id ends the review there with
+   * `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
    */
   headMoved?: () => Promise<string | null>
   /**
