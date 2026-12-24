@@ -620,7 +620,7 @@ stored pause. This replaces the earlier notice after six back-offs.
 
 **What is kept of a failure nobody recognised** (`limitSignals.ts`). When a failed run is neither a usage limit nor an
 administrator's wording (an `exit-code`, `engine-error`, `not-json` or `bad-envelope` failure, or a throttle), the engine
-failure carries a `tail`; so does a pass whose final answer could not be used (`bad-findings`, `bad-cross`, `bad-verdicts`: `panel.ts` keeps the last 4,000 characters of the answer, cleaned the same way, with exit `code 0`); so does a recognised usage limit, which is stored separately (below). An administrator's wording
+failure carries a `tail`; so does a pass whose final answer could not be used (`bad-findings`, `bad-cross`, `bad-verdicts`; a lens, the cross-examination and the refuter are first asked once more, and only the second answer is kept, see [../README.md](../README.md): `panel.ts` keeps the last 4,000 characters of the answer, cleaned the same way, with exit `code 0`); so does a recognised usage limit, which is stored separately (below). An administrator's wording
 carries none. The tail is: the last 4,000 characters of standard error, the last 4,000 characters of the final standard
 output message (the envelope's `result` text when the output is an envelope, else the output), the exit code or signal,
 the envelope's other fields as raw short text (`result` left out), and the `api_retry` and `rate_limit_event` events seen,
@@ -1573,11 +1573,11 @@ match costs the pull request its approval at that commit, and a hit inside `REVI
 ### The cap
 
 Each source is read up to a cap and a longer one raises `scan-truncated`, which counts as a hit, so a large pull
-request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; each commit
-message 20,000 and all commit messages together 500,000; the diff text 4,000,000 (counted on the whole diff, context
+request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; all commit
+messages together 500,000 (one message may use the whole of it); the diff text 4,000,000 (counted on the whole diff, context
 and removed lines included). These are protective bounds against hostile input, not limits on a review, and no setting
 raises them. Because a cut is a hit that can never be posted, the review runner applies the same sizes earlier: a diff
-over 4,000,000 characters, or commit text over 500,000 in all or 20,000 for one message, ends as `too-big` before any
+over 4,000,000 characters, or commit text over 500,000 in all, ends as `too-big` before any
 paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule is a length compare against
 `DEFAULT_LIMITS.diffChars`). Git is ended at four bytes a character of the smaller of `max_diff_chars` and the scan's
 diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
@@ -2561,7 +2561,7 @@ was given because a team was asked (``Reviewed because the `<slug>` team was ask
 when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
 an approval; a posted Comment lists only the notes that block and are about the pull request, never the owner-side stale-approval notes, a draft lists them all). The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
-reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran (the trace and the top-up appear in it when they ran), a line `Reviewed from the diff only: ...`
+reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line about the passes that ran (`lensLine.ts`, chosen by `[publishing] footer_style`: `full`, the default, names each and why it ran; `names` is `Lenses that ran: ...`; `one_line` drops this line and the next), a line `Reviewed from the diff only: ...`
 naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
 opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
@@ -2599,7 +2599,7 @@ table from naming the review calls.
    </details>                                    "full":  the line, then the whole body, then the folded sentence
 
    Posted by PRowlet for @owner · reviewed at <head>      the footer
-   Lenses that ran: ...
+   Lenses: ...
    <!-- prowlet:reviewed-head=<head> -->                  the marker, always the last line
  fold_nits = false: the nit is an inline comment (heading, then what nit_detail says) where it anchors, and a list
  item under "Nits, listed here" in the open body where it does not (set `nit_detail = "short"` for the layout before the fold)
@@ -3942,7 +3942,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 ### Naming a pull request or a repository (`github-ref.ts`, `readPullRef`)
 
 Every command that takes a pull request (`review`, `dismiss`, `findings`, `dismiss-finding`, `undismiss-finding`, and
-the window's post-draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
+posting a draft) reads it with `parsePullReference`, through `readPullRef` in `command-common.ts`; no command
 keeps a pattern of its own. Every place that takes a repository (`init --repos` and its question) reads each entry with
 `parseRepoReference`. Both are pure: no file, no network. Owner, repository and number follow one set of rules (owner 1
 to 39 letters, digits or hyphens, starting with a letter or digit; repository 1 to 100 of letters, digits, `.`, `_`, `-`,
@@ -4097,7 +4097,8 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
-| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other three to `publish`. |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other four to `publish`. |
+| `lensLine.ts` | The footer's line about the passes. `whyLine` puts the passes that always run under one "(always)" and gives each other pass its reason from the review's own facts: the kinds of risk-listed files changed (scrutiny), and which passes and records it has (top-up, follow-up, reading, tie-break, second trace, the parts of a big pull request). Never a file name or a word of the pull request. `namesLine` is the names alone. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
@@ -4155,6 +4156,7 @@ interactive_unknown = "run"
 # ask_budget_usd = 0.5         # what one chat answer may spend; no budget unless set
 
 [notify]                       # read and checked; `prowlet start` sends through them
+# headline = "reason_first"    # what a pull request left for you says first; "needs_you" or "reason_only" (NOTIFIER.md)
 macos = false
 webhook = ""
 
@@ -4222,6 +4224,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # fold_nits = true             # a posted review lists every nit in one closed section at the end, never inline; false posts them inline (a draft never folds)
 # nit_detail = "title"         # what a posted nit shows after its place and title: nothing; "short" adds the first sentence; "full" posts its body (a draft always has it)
 # diagrams = true              # a posted finding carries its diagram, when it has one; false leaves it out (a draft keeps it)
+# footer_style = "full"        # the footer says each pass and why it ran; "names" the names alone; "one_line" the first line only
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
 # keep_review_days = 7         # a whole number of days; 0 keeps them for ever. Also the days after the close that a pull request's questions go
@@ -4232,7 +4235,7 @@ any key it does not know), `[schedule]` is when a review may start. Keys the ear
 reads yet (`engine`, `auth`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
 nothing is never silently accepted.
 
-Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
+Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`; an unknown `notify.headline` is `must be "reason_first", "needs_you" or "reason_only"`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
 a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `enabled` and `port`, an `enabled` that is not `true` or `false` (`'window.enabled': must be true or false`), or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
@@ -5844,15 +5847,15 @@ same figures as `prowlet memory`, the guards and that the slice holds only reads
 
 The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
 reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
-inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`. The
-screen is three pure pieces and a thin runner:
+inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`, the
+two finding commands, and posting a draft. The screen is three pure pieces and a thin runner:
 
 ```text
   terminal ──bytes──► parseKeys ──keys──► reduce(state, key) ──► { state, action? }
   (ports.screen)      tui-keys.ts         tui-state.ts              │          │
        ▲                                                            │          └─► the runner carries out the action
        │ one write per change                                       ▼
-       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review
+       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review · post-draft
                      tui-render.ts: `rows` strings, each ≤ `columns` cells       pause · resume · copy
   timer (ports.sleeper, every 7 s) ─► refresh ─► loadSnapshot(store) ─► withData(state, snapshot)
 ```
@@ -5874,6 +5877,7 @@ screen is three pure pieces and a thin runner:
               the selected item shows why under it) · reviewing now · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
  dashboard    `t`: boxes (queue · today · outcomes today · needs you by reason · arrived and reviewed per hour); `t` or Esc goes back
  detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
+              PRowlet's private draft with its commit while one waits (`draftOf`), its review now,
               what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
  activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
  help         `?`: every key
@@ -5926,13 +5930,14 @@ repository counts for today's results. A refresh keeps the screen the person is 
 
 The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too; the refresh reads the newest 500 notification rows once and hands them to both `readInbox` and the dashboard), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
-test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
+test counts the token reads over a whole session, with every action but one). The one exception is posting a draft, after
+its `y`. A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
 is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
 question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
-`space fold`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
-narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
+`space fold`, `P post draft`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
+narrower than 20 columns. The question for `d`, `R` and `P` always ends with `(y/n)`: when space is short it drops its
 explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
@@ -5951,9 +5956,10 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `a` | inbox, detail, activity, dashboard | the activity screen (it leaves the dashboard) |
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
-| `d`, `R`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
+| `d`, `R`, `P`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `P` | inbox, detail | on a pull request where PRowlet's draft waits (`waitingDraft`, the rule the window's button follows): asks `y`/`n` ("Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)?"; a narrow window drops the explanation, never the word Comment or the commit), then `post-draft` with that draft's commit and review id. Anywhere else: "there is no PRowlet draft waiting on this item" |
 | `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
 | `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
 | `u` | detail | on the chosen dismissed finding: asks `y`/`n`, then `undismiss-finding`. On one that is not dismissed: a notice |
@@ -5961,7 +5967,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |
 | Enter, Esc, Backspace | while a reason is being typed | Enter asks to confirm (a blank reason is refused with a notice), Esc cancels, Backspace deletes; at most 300 characters |
-| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
+| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when they arrive alone in their input chunk, after the question was drawn (chunks are numbered as they arrive, and the number is noted when the question is drawn), in a window large enough to show it: a paste such as `dy`, a later piece of a long paste (macOS hands over about 1,000 characters at a time), or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
 | `q` | everywhere but a question or a reason being typed | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |
 
@@ -5976,13 +5982,15 @@ id for an item with no pull request), `pause` and `resume` run `pauseCommand` an
 of writing it. The last line it printed, without its `prowlet: ` lead and cleaned, becomes the notice (so the screen says
 exactly what the command line says: `dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); ...`, `queued ...`, `... is not on the
 allow-list ...`). Then the store is read again. `review` is a re-ask: it queues the job (see `prowlet review`) and never
-starts a review itself. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
+starts a review itself. `post-draft` runs `postDraftCommand` with `{ where: 'terminal', draft }` (see [Post the
+draft](#post-the-draft)): the one action that asks GitHub, uses the token and writes there. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
 macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
 
 Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command. When the
 refresh after an action fails, the notice keeps the action's own answer and adds the failure after it. Once the screen
 has been given back (any way out), nothing is drawn and no queued job starts; a job already running finishes without
-drawing.
+drawing. A draft being posted at that moment is the exception: once the terminal is back, `prowlet: the draft was being
+posted; waiting for the answer (Ctrl-C again leaves without it)` and then the command's answer are printed.
 
 ### The terminal
 
@@ -6022,7 +6030,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 | bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
 | a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
 | raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
-| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss) | its own sentence as the notice |
+| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss, a draft that may not be posted) | its own sentence as the notice |
 
 No alert watches it: it runs only when someone opens it.
 
@@ -6095,7 +6103,7 @@ for it), and it holds no token source, so the GitHub token cannot reach a body. 
 The twelve actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
 (`WindowActions`), which `command-window.ts` builds from `enqueueAsk` and the store's cancel (`ask`, `cancelAsk`; see "Asking from the window") and, for the other ten, `pauseCommand`, `resumeCommand`, `reviewCommand`,
 `dismissCommand`, `dismissFindingCommand`, `undismissFindingCommand`, `rememberCommand` and `memoryCommand` with `remove` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember` and `memory remove` and the terminal UI call) and
-`postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each of those ten
+`postDraftCommand` (`postDraft.ts`, which the terminal UI's `P` runs too; see "Post the draft" below). Each of those ten
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. The one exception is a dismissal that also keeps
 a note (`--remember`): its last line is the note's, so when the line before it said no review could be queued, that
@@ -6310,9 +6318,11 @@ sentence for a failed one, else null).
 
 ### Post the draft
 
-`postDraft.ts` is the one code that submits a draft PRowlet already left. It is the window's own action (there is no
-terminal command for it), the only write to GitHub the window can cause, and it is the owner's own click: it is allowed
-on a repository left on `publish = "draft"`.
+`postDraft.ts` is the one code that submits a draft PRowlet already left. The window's button and the `P` key of
+`prowlet tui` run it, each after a question the owner answers; there is no command for it, because a command line asks
+nobody. It is the only write to GitHub either of them can cause, and it is the owner's own act: it is allowed on a
+repository left on `publish = "draft"`. The terminal also hands over the commit and the review id of the draft its question
+was about, so a draft that took its place in between is not posted.
 
 ```text
  pull request ─► store: newest outcome is a draft (or a needs-you item that left one) with a review id
@@ -6321,7 +6331,9 @@ on a repository left on `publish = "draft"`.
       │   3 PRowlet is not paused                        else  "PRowlet is paused; resume it first"
       │   4 the service has a stored login               else  "PRowlet has not signed in to GitHub yet, ..."
       │   5 the stored login is the pinned account       else  "GitHub is answering as another account than ..."
-      │            (1 to 5 ask GitHub nothing; the first that fails is the sentence, and an earlier one never gives way to a later one)
+      │   6 it is the draft the question was about          else  "PRowlet has left another draft since you were asked; ..."
+      │            (the terminal hands over its commit and review id)
+      │            (1 to 6 ask GitHub nothing; the first that fails is the sentence, and an earlier one never gives way to a later one)
       ▼
  GitHub, read only:  the pull request is open and still at the draft's commit
                      the viewer's pending review for that commit carries PRowlet's marker and is the recorded review
@@ -6329,7 +6341,7 @@ on a repository left on `publish = "draft"`.
  writer.submitPendingReview({ repo, number, reviewId, commitId })     event fixed to COMMENT
       │   ok, and GitHub says this review is now commented, on the commit named
       ▼
- outcome ─► `posted`, the waiting notices touched (one not sent yet is marked handled, so it is never sent later), one history line ("you posted the draft as a Comment review from the window")
+ outcome ─► `posted`, the waiting notices touched (one not sent yet is marked handled, so it is never sent later), one history line ("you posted the draft as a Comment review from the window", or "from the terminal")
 ```
 
 - **What does not stop it.** The approvals switch (`prowlet approvals off`), the no-approve label and a repository's
@@ -6344,7 +6356,7 @@ on a repository left on `publish = "draft"`.
   "; look at the pull request on GitHub before trying again". If the post went out and the local record then cannot be
   updated (the store throws, or the outcome is no longer a draft), the answer still says it posted and adds that the
   record on this Mac could not be updated, so the pull request may stay in the inbox until PRowlet next looks.
-- **Blast radius.** A holder of a window session can post a draft that is waiting, as a Comment, in the owner's name,
+- **Blast radius.** A holder of a window session (or of the owner's terminal, who could run `gh` anyway) can post a draft that is waiting, as a Comment, in the owner's name,
   once per waiting draft; it cannot write the text, name another review, or approve.
 - **Tests.** `tests/core/postDraft.test.ts` (every refusal and its order, the zero GitHub requests before the local
   refusals, the success, the ambiguous failures, the record that cannot be updated; the writer is always a fake),
@@ -7604,7 +7616,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `outsideDiff.ts` | `outsidePath`, `locate`, `placeWords`, `outsideMarkdown`, `MAX_OUTSIDE_DIFF`: the findings that name a file the diff does not change (see "Findings outside the diff") |
 | `plainPath.ts` | `isPlainPath`: whether a file name from outside can be shown or linked as it is |
-| `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
+| `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous`; a pass's failure says how long the answer was and what it held, never its text (`unreadableDetail`), and a question's says "the ... answer holds more than one JSON answer" (`ambiguousDetail`); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), reading (`readPrompt`, the paths only), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose; with `only`, just those paths are written and the sanitizer still runs on them), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |

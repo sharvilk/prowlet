@@ -75,7 +75,7 @@ describe('the configuration file', () => {
     const config = load('')
     assert.deepEqual(config.watch, DEFAULT_WATCH_CONFIG)
     assert.deepEqual(config.schedule, { ...DEFAULT_SCHEDULE, timeZone: LA })
-    assert.deepEqual(config.notify, { macos: false, webhook: '' })
+    assert.deepEqual(config.notify, { macos: false, webhook: '', headline: 'reason_first' })
     assert.deepEqual(
       config.clones,
       { maxGib: null },
@@ -139,7 +139,11 @@ max_gib = 5
     assert.equal(config.schedule.waitForInteractive, false)
     assert.equal(config.schedule.whenInteractiveUnknown, 'wait')
     assert.equal(config.schedule.reviewBudgetUsd, 3)
-    assert.deepEqual(config.notify, { macos: true, webhook: 'https://hooks.example.com/abc' })
+    assert.deepEqual(config.notify, {
+      macos: true,
+      webhook: 'https://hooks.example.com/abc',
+      headline: 'reason_first',
+    })
     assert.deepEqual(config.clones, { maxGib: 5 })
   })
 
@@ -809,7 +813,13 @@ describe('the [rereview] table', () => {
 })
 
 describe('the [publishing] table', () => {
-  const DEFAULTS = { foldDuplicates: true, foldNits: true, nitDetail: 'title', diagrams: true }
+  const DEFAULTS = {
+    foldDuplicates: true,
+    foldNits: true,
+    nitDetail: 'title',
+    diagrams: true,
+    footerStyle: 'full',
+  }
 
   it('folds duplicates and nits, shows a nit by its title and keeps diagrams unless told otherwise, and shows only a changed setting', () => {
     assert.deepEqual(load('').publishing, DEFAULTS)

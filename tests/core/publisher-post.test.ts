@@ -86,6 +86,7 @@ const shared = (w: Fake, live: LivePull[] = []) => {
       nits: [],
     },
     lensesRan: ['correctness', 'security'],
+    footerStyle: 'names' as const,
     notOpened: [],
     deleted: [],
     binary: [],

@@ -16,6 +16,7 @@
 // leader holds the number no other program can have it. Start times alone never prove a leaderless group is ours, because
 // a process id counter wraps in minutes under load and after a reboot every process started since boot is a candidate.
 
+import { askedAgainLimitMs } from './giveUp.js'
 import type { Timeouts } from './giveUp.js'
 
 /** One row of the process table: a process, its group and when it started (epoch milliseconds). */
@@ -58,8 +59,8 @@ const WHOLE_REVIEW_MARGIN_MS = 60 * 60_000
 
 /**
  * How long an unowned folder must have gone unchanged: the larger of the floor and a whole review at the configured
- * timeouts (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break and a chat answer, each
- * at its own limit) plus a margin, so raising a timeout raises this too.
+ * timeouts (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break, the passes asked again
+ * and a chat answer, each at its own limit) plus a margin, so raising a timeout raises this too.
  */
 export function unownedFolderAgeMs(timeouts: Timeouts): number {
   const wholeReview =
@@ -69,6 +70,7 @@ export function unownedFolderAgeMs(timeouts: Timeouts): number {
     timeouts.crossMs +
     timeouts.verifyMs +
     timeouts.tiebreakMs +
+    askedAgainLimitMs(timeouts) +
     // the second reading before an approval, with its own checks
     timeouts.traceMs +
     timeouts.crossMs +

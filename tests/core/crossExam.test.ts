@@ -12,6 +12,8 @@ const item = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 const answer = (...items: unknown[]) => JSON.stringify({ assessments: items })
+const UNREADABLE = /^the cross-examiner's answer could not be read \(\d+ characters: /
+
 const bad = (text: string, kind = 'bad-cross') => {
   const r = parseCrossExam(text, ids)
   assert.ok(!r.ok, text)
@@ -22,7 +24,7 @@ const bad = (text: string, kind = 'bad-cross') => {
 describe('parseCrossExam', () => {
   it('fails as not JSON when a quoted example comes before an answer that cannot be parsed', () => {
     const text = `Shape: {"assessments": []}\n{"assessments": [{"id": "F1", "stance": "agree", "reason": "it "spins""}]}`
-    assert.equal(bad(text), 'the cross-examination answer is not JSON')
+    assert.match(bad(text), UNREADABLE)
   })
 
   it('reads one assessment per finding, with its own severity and an optional same_as', () => {
@@ -82,22 +84,25 @@ describe('parseCrossExam', () => {
   })
 
   it('still rejects a wrong object found in prose, and text with no JSON or cut JSON', () => {
-    assert.match(bad('Note {x}. {"findings":[]}'), /is not JSON/)
+    assert.match(bad('Note {x}. {"findings":[]}'), UNREADABLE)
     assert.match(
       bad('{"assessments":[]} but also {"assessments":[{"id":"F1"}]}'),
-      /more than one JSON answer/,
+      /several different JSON objects/,
     )
-    assert.equal(bad('I agree with everything.'), 'the cross-examination answer is not JSON')
     assert.equal(
+      bad('I agree with everything.'),
+      "the cross-examiner's answer could not be read (24 characters: no JSON object)",
+    )
+    assert.match(
       bad(answer(item(), item({ id: 'F2' })).slice(0, 30)),
-      'the cross-examination answer is not JSON',
+      /30 characters: a JSON object that does not parse/,
     )
   })
 
   it('fails closed when an example comes before more than 100 failed braces and a big answer', () => {
     const big = answer(item({ reason: '{ a: 1 } '.repeat(150) }))
     const text = `Empty form is {"assessments": []}. ${'if (x) { y } '.repeat(101)}${big}`
-    assert.equal(bad(text), 'the cross-examination answer is not JSON')
+    assert.match(bad(text), UNREADABLE)
   })
 
   it('needs a reason for a dispute, but not for an agreement', () => {

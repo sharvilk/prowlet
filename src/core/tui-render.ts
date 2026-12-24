@@ -16,11 +16,18 @@
 import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
-import { cleanLine, describeCounts, headline, isRequestSummary, quoteTitle } from './notifyEvent.js'
+import {
+  cleanLine,
+  describeCounts,
+  inlineHeadline,
+  isRequestSummary,
+  LIMITS,
+  quoteTitle,
+} from './notifyEvent.js'
 import { stillHeadWords } from './stateWords.js'
 import { CHART_HOURS, groupsOf } from './tui-data.js'
 import type { Entry, Row, UiState } from './tui-state.js'
-import { entriesOf, pullKey, selectedRow } from './tui-state.js'
+import { draftOf, entriesOf, pullKey, selectedRow } from './tui-state.js'
 import { formatCount, formatUsd } from './usage.js'
 import { INBOX_CANDIDATE_LIMIT, plainTitle } from './views.js'
 import type { InboxItem, PullView, ReviewNow } from './views.js'
@@ -254,10 +261,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     const main: Line = [
       span(selected ? `${lead}${MARKER} ` : `${lead}  `, tone('bright')),
       span(`${name}  `, tone('text')),
-      span(
-        `${headline(item.kind, item.why).toLowerCase()}  `,
-        tone(row.section === 'needs' ? 'bright' : 'normal'),
-      ),
+      span(`${rowHeadline(item)}  `, tone(row.section === 'needs' ? 'bright' : 'normal')),
       span(`${formatAge(item.ageMs)} ago`, tone('normal')),
       span(counts === '' ? '' : `  ${counts}`, tone('normal')),
       span(item.review === null ? '' : `  ${reviewNowWords(item.review)}`, tone('bright')),
@@ -692,6 +696,12 @@ function findingLines(
   return lines
 }
 
+/** The headline in a row or a heading: a reason is cut so the age and the counts stay in view; it is told whole under `why`. */
+function rowHeadline(item: Parameters<typeof inlineHeadline>[0]): string {
+  const { words, isReason } = inlineHeadline(item)
+  return isReason ? cleanLine(words, LIMITS.title) : words
+}
+
 function detailLines(state: UiState, width: number): Line[] {
   const row = selectedRow(state)
   if (row === undefined) return [[span(`${MARGIN}nothing is selected`, 'normal')]]
@@ -705,10 +715,7 @@ function detailLines(state: UiState, width: number): Line[] {
   const lines: Line[] = [
     [
       span(`${MARGIN}${safe(who(item) === '' ? 'PRowlet' : who(item))}`, 'bright'),
-      span(
-        `  ${headline(item.kind, item.why).toLowerCase()}  ${formatAge(item.ageMs)} ago`,
-        'normal',
-      ),
+      span(`  ${rowHeadline(item)}  ${formatAge(item.ageMs)} ago`, 'normal'),
     ],
     ...(title === '' ? [] : paragraph(quoteTitle(title), 'text', width)),
     ...(item.url === null ? [] : paragraph(item.url, 'normal', width)),
@@ -718,6 +725,16 @@ function detailLines(state: UiState, width: number): Line[] {
   const counts = describeCounts(item.counts)
   lines.push(...labeled('findings', counts === '' ? 'none recorded' : counts, width))
   lines.push(...labeled('waiting', row.section === 'needs' ? 'yes, on you' : 'no', width))
+  const draft = draftOf(state.snapshot, item)
+  if (draft !== undefined) {
+    lines.push(
+      ...labeled(
+        'draft',
+        `private, on commit ${shortSha(draft.head)}; P posts it as a Comment, with any comment you added to it on GitHub`,
+        width,
+      ),
+    )
+  }
   if (item.review !== null) lines.push(...labeled('review', reviewNowWords(item.review), width))
   if (pull?.findings != null) lines.push(...findingLines(state, pull.findings, now, width))
   lines.push(blank(), [span(`${MARGIN}what PRowlet read`, 'normal')])
@@ -791,6 +808,10 @@ const HELP: readonly (readonly [string, string])[] = [
     'review the pull request again, at the same head if nothing is new (asks y/n); a head it already approved stays as it is',
   ],
   [
+    'P',
+    "post PRowlet's private draft on the pull request, with any comment you added to it, as a Comment review from your GitHub account; asks y/n",
+  ],
+  [
     '[ ] x u',
     'on a pull request: choose a finding that holds the approval, dismiss it (x) or undo (u)',
   ],
@@ -830,6 +851,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'space fold',
       'd dismiss',
       'R review again',
+      'P post draft',
       'p pause',
       'c copy link',
       'o link',
@@ -840,6 +862,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
     dropFirst: [
       'r refresh',
       'space fold',
+      'P post draft',
       'o link',
       'c copy link',
       'a activity',
@@ -866,6 +889,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'u undo',
       'd dismiss',
       'R review again',
+      'P post draft',
       'p pause',
       'c copy link',
       'o link',
@@ -874,6 +898,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'o link',
       'c copy link',
       'p pause',
+      'P post draft',
       'R review again',
       'd dismiss',
       'u undo',
@@ -934,19 +959,26 @@ function confirmText(state: UiState, width: number): string | null {
   }
   const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
   const [lead, full, mid, short] =
-    confirm.action === 'dismiss'
+    confirm.action === 'post-draft'
       ? [
-          'Dismiss ',
-          ' from your inbox on this Mac only? (y/n)',
-          ' from your inbox on this Mac only? (y/n)',
-          '? (y/n)',
+          'Post the draft on ',
+          ` as a Comment review, from your GitHub account, with any comment you added to it (commit ${shortSha(confirm.draft.head)})? (y/n)`,
+          ` as a Comment, with any comment you added to it (commit ${shortSha(confirm.draft.head)})? (y/n)`,
+          ` as a Comment (${shortSha(confirm.draft.head)})? (y/n)`,
         ]
-      : [
-          'Review again ',
-          '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
-          '? It costs one review of the latest commit. (y/n)',
-          '? (y/n)',
-        ]
+      : confirm.action === 'dismiss'
+        ? [
+            'Dismiss ',
+            ' from your inbox on this Mac only? (y/n)',
+            ' from your inbox on this Mac only? (y/n)',
+            '? (y/n)',
+          ]
+        : [
+            'Review again ',
+            '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
+            '? It costs one review of the latest commit. (y/n)',
+            '? (y/n)',
+          ]
   // One cell for the leading space and one left empty, so the last column is never written.
   const room = Math.max(0, width - 2)
   for (const rest of [full, mid, short]) {
@@ -1086,7 +1118,9 @@ function paint(line: Line, width: number, color: ColorMode): string {
   return `${spans.map((s) => `${sgr(s.tone, color)}${s.text}`).join('')}${RESET}`
 }
 
-const tooSmall = (view: View): boolean => view.columns < MIN_COLUMNS || view.rows < MIN_ROWS
+/** Whether the window is too small to draw anything but the sentence that says so. */
+export const tooSmall = (view: Pick<View, 'columns' | 'rows'>): boolean =>
+  view.columns < MIN_COLUMNS || view.rows < MIN_ROWS
 
 function bodyLines(state: UiState, width: number): Line[] | null {
   switch (state.screen) {

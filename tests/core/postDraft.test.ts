@@ -13,6 +13,7 @@ import {
   RECORD_LAG,
   postDraftCommand,
 } from '../../src/core/postDraft.js'
+import type { DraftRef } from '../../src/core/postDraft.js'
 import type { Ports } from '../../src/core/ports.js'
 import type { WriteFailure } from '../../src/core/review-writer-types.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
@@ -313,11 +314,14 @@ describe('Post the draft: the argument', () => {
   it('reads a pull request link as the same pull request, and refuses an issue link', async () => {
     const say = async (arg: string): Promise<{ code: number; err: string }> => {
       const err: string[] = []
-      const code = await postDraftCommand({
-        args: [arg],
-        io: { out: () => undefined, err: (t: string) => err.push(t) },
-        ports: ports(),
-      })
+      const code = await postDraftCommand(
+        {
+          args: [arg],
+          io: { out: () => undefined, err: (t: string) => err.push(t) },
+          ports: ports(),
+        },
+        { where: 'window' },
+      )
       return { code, err: err.join('') }
     }
     const named = await say('acme/api#412')
@@ -327,6 +331,48 @@ describe('Post the draft: the argument', () => {
       code: 2,
       err: 'prowlet: that is a link to an issue, not a pull request\n',
     })
+  })
+})
+
+describe('Post the draft: from the terminal', () => {
+  const DRAFT = { head: HEAD, reviewId: DRAFT_ID }
+  const fromTerminal = async (draft: DraftRef): Promise<{ code: number; out: string }> => {
+    const out: string[] = []
+    const say = (text: string): void => void out.push(text)
+    const code = await postDraftCommand(
+      { args: ['acme/api#412'], io: { out: say, err: say }, ports: ports() },
+      { where: 'terminal', draft },
+    )
+    return { code, out: out.join('') }
+  }
+
+  it('posts the draft the question named, and the history says where from', async () => {
+    reviewed()
+    github()
+    assert.equal((await fromTerminal(DRAFT)).code, 0)
+    assert.equal(writer.submitted().length, 1)
+    assert.equal(
+      store.listEvents(10).find((e) => e.kind === 'posted_draft')?.detail,
+      'you posted the draft as a Comment review from the terminal',
+    )
+  })
+
+  it('posts nothing, and asks GitHub nothing, when another draft took its place since the question', async () => {
+    reviewed()
+    github()
+    // another commit, or another review of the same commit
+    for (const other of [
+      { ...DRAFT, head: sha(0xa2) },
+      { ...DRAFT, reviewId: DRAFT_ID - 1 },
+    ]) {
+      assert.deepEqual(await fromTerminal(other), {
+        code: 1,
+        out: `prowlet: ${POST_REFUSALS.changed}\n`,
+      })
+    }
+    assert.deepEqual(writer.calls, [])
+    assert.deepEqual(gh.calls, [])
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'draft')
   })
 })
 

@@ -14,6 +14,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Set it up](#set-it-up)
 - [Which GitHub account](#which-github-account)
 - [How a review works](#how-a-review-works)
+- [What a notification says](#what-a-notification-says)
 - [What it posts](#what-it-posts)
 - [What it costs](#what-it-costs)
 - [Limits, timeouts and tries](#limits-timeouts-and-tries)
@@ -229,6 +230,16 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
+A lens, the cross-examination or the refuter that ends normally but answers with something PRowlet cannot read is asked
+once more, with the same prompt and one sentence saying so, and only that second answer counts. At most two passes of one
+review are asked again, each once, and `prowlet log` says which (`the correctness pass was asked again`). Both runs are
+counted in what the review used. The review fails, and is tried again from the start up to the limit of
+[claim attempts](#limits-timeouts-and-tries), when the second answer cannot be read either, when a third pass answers
+that way, or when its money has nothing left for another run. A pass that ran out of time or money, met a usage limit or
+broke a safety rule is never asked again. The failure says `the reviewer's answer could not be read`, with the answer's
+length and what it held (no JSON object, one that does not parse, several different ones), never its text. A [big pull
+request](#big-pull-requests), and the second reading before an approval, go on without such a pass, as they always have.
+
 Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
 request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook,
 or you turn lookups on.
@@ -341,7 +352,7 @@ correctness pass finished (the lighter pass, for a test or document). At most 12
 folders". The reason it was not approved says no more than was missed: "too large to read whole" only when money or size
 kept files from being read, "a part could not be read" when a part failed or Claude stopped; files that were shown and
 not opened are "reviewed from the diff only", as in any review; a pass that failed while everything was read is "one of
-the checks did not finish". "Lenses that ran" names a lens only when a pass of it finished; the other passes are "tests
+the checks did not finish". The footer's line of lenses names one only when a pass of it finished; the other passes are "tests
 and documents, lighter", "recorded data, samples" and "across the parts". `prowlet findings` and the window list the
 files not reached, read in part and only skimmed; the window and the activity line also say what the grouping pass made
 of the pull request, or that it was grouped by folder instead.
@@ -380,6 +391,30 @@ Before it is posted, findings the cross-examination called the same problem beco
 severity, with one sentence naming the other places it shows (`[publishing] fold_duplicates`). A different problem on
 nearby lines keeps its own entry. Folding changes the entries a review lists and, under `balanced`, how many minors count against its cap of 5; every other part of the decision is worked out from every finding. Whether a review requests changes is decided from the findings the verifier confirmed (see [Requesting changes](#requesting-changes)).
 
+## What a notification says
+
+A pull request left for you to review is told reason first, in the desktop notification:
+
+```
+PRowlet: Draft ready, your own review needed
+acme/api#412
+The pull request comes from a fork, so it needs your own review. · “Add retry” · 1 major
+```
+
+"Draft ready" is said only when a private draft is waiting; without one the headline stays "Needs you", because what is
+needed differs. The reason has all the room of the text, 200 characters: the title is shortened, or left out, before it. `[notify] headline` chooses:
+
+| `headline` | What it says first |
+| --- | --- |
+| `"reason_first"` (default) | "Draft ready, your own review needed", or "Needs you" without a draft, then the reason |
+| `"needs_you"` | "Needs you", then the title, the counts and the reason, as before this setting |
+| `"reason_only"` | the reason itself; when it is too long for a headline it is also told whole in the text below |
+
+The webhook's message, the reminder after 4 hours, `prowlet inbox`, `prowlet tui` and the window use the same words.
+The webhook's `event` fields do not change with it, so a script should match `event.kind`, not the words. The menu
+bar's rows already lead with the reason, and a notice about PRowlet itself (a usage limit, the GitHub account) still
+says "Needs you".
+
 ## What it posts
 
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
@@ -395,7 +430,15 @@ nearby lines keeps its own entry. Folding changes the entries a review lists and
   not clear it, so if the claim was that the file is removed, dismiss it once it is. When there is no such file the
   checker cannot open it, so it cannot be ruled out.
 - Each issue once. When the cross-examiner says findings share one root cause (the same mechanism and the same fix), in one file or in several, the review lists them as one entry (the highest-ranked of them, with its own wording, and the highest severity of the set in a blocking or question entry), and if the others point at other places its text ends with one sentence such as "The same problem also shows at `src/a.ts:40`, `src/b.ts:77` and `src/c.ts:90`." (three places are named; more are counted and, when they are in three or fewer files, those files are named, as in "... and 2 more places in `src/a.ts`."). Findings are folded only when the cross-examiner linked them; distinct issues on overlapping lines or in one file are posted separately, and with no cross-examination (a review of nits only) nothing folds. A refuted finding folded into an entry is not named. Folding changes the entries posted and, under `approval_mode = "balanced"`, the number of minors counted against its cap of 5; the gate, every hold and every other approval check are worked out from every finding, folded or not, and PRowlet's own record of the review keeps each finding. `[publishing] fold_duplicates = false` posts every finding separately.
-- A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran, and which files were reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind); a posted Comment leaves out what PRowlet itself could not read and says "Approving is left to the reviewer." instead.
+- A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran and why, and which files were reviewed from the diff only. For example:
+
+  ```
+  Posted by PRowlet for @you · reviewed at 4f2c9d1...
+  Lenses: correctness, intent, security (always); scrutiny (a CI file and a lockfile changed); tie-break (two passes disagreed); second trace (before an approval).
+  Reviewed from the diff only: none.
+  ```
+
+  The reasons are PRowlet's own words about kinds of files and passes; they never name a file or quote the pull request. `[publishing] footer_style = "names"` lists the passes without the reasons ("Lenses that ran: ..."), and `"one_line"` keeps only the first line, which also leaves out the files reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind); a posted Comment leaves out what PRowlet itself could not read and says "Approving is left to the reviewer." instead.
 - It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate. It requests changes only on a repository you opt in with `request_changes = true` and `publish = "post"`, and `prowlet request-changes off` stops new ones at once. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review that the repository's `approval_mode` allows (by default `balanced`: nothing above a nit, or only up to 5 minors; see [What an approval needs](#what-an-approval-needs)), no finding a lens reported that the verifier refuted (one the trace pass reported and the verifier refuted does not hold it, unless the repository sets `refuted_holds_approval = "all"`), no finding the verifier left as a question (unless it is a plain minor: rated minor, not a security finding and not about whether the pull request does what it says; that counts as one minor toward the mode's limit, and the approval asks it in the open part of its body), (a finding the verifier lowered to a nit, or the tie-break settled as one, is listed as a nit and does not hold the approval unless the repository sets `lowered_holds_approval = true`), and every required changed file read in full (unless the repository sets `approve_requires_full_read = false`), only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, never when the pull request adds an invisible character to a line of code, never when the pull request changes a sensitive file (a CI workflow, a dependency manifest or lockfile, CODEOWNERS or a repository setting, AI review instructions, a migration, a secret, infrastructure, an access policy, or a file that runs code by itself such as an editor task, dev container, direnv or build script: approving those stays yours, under either `sensitive_files` value), never while another reviewer's request for changes still stands, or one you wrote by hand on your own account (on by default; `hold_for_others = false` in the repository's entry turns that off, and the author's reviews never count), never while a request for changes of PRowlet's own still stands (`hold_for_others` does not turn that off), and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes between reviews (during a [big one](#big-pull-requests), only where it stands aside, and not for that pull request), it does not run while another review is running, while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. Only a request for changes that is some reviewer's latest standing review holds an approval; unresolved review threads are not read (GitHub shows thread resolution only through its GraphQL API, which PRowlet does not use), so a thread left open does not hold an approval. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings, including a state it could not read or does not recognise, such as unreadable checks or merge rules it cannot check) is worded neutrally there ("approving is left to the reviewer", once), and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
 - Severity is calibrated, and every pass that rates one is given the same definitions. A **blocker** breaks production, loses or exposes data, or is a security hole. A **major** is wrong behaviour in a real path a user or caller reaches. A **minor** is a real defect in an edge case, or a compatibility, maintainability or performance cost that a user or caller would see because of this change. A security weakness an attacker could reach, a real defect in code this change adds that nothing calls yet, and a breaking change to an interface that callers outside the repository use are never a nit; whether an attacker could reach it is decided from code you can read, and a statement in the diff, a comment, a document or the pull request's text that another system blocks the attacker is a promise that never lowers a severity. A claim in the title, description or commit messages that the change does not do is a major, and one it does only in part is a minor. A behaviour change that text describes is at most a nit only when it is a deliberate choice about what users see (wording, layout, a format, a default), the code does exactly what the text says and it breaks no caller; a disclosure never lowers a security weakness, a loss of data, a dropped error, a removed check, retry or test, or a broken caller, and only the title, description and commit messages count as disclosure. A finding that depends on a condition checks it in the code and cites the line; a condition that can always happen (a failed call, an unexpected answer, outside input) is assumed, and one that cannot be checked keeps its severity for the refuter to decide. A repository check counts toward an operational risk only when the reviewer opens it and it would stop this change, never one the pull request adds; and the same defect is rated at its highest severity everywhere. A **nit** is anything with no visible effect because of this change: style, naming, wording and structure with no behavioural effect, a missing or weak test (unless the missing test hides a real defect the change introduces, in which case the defect is the finding, at its own severity), and a compatibility, maintainability or performance concern nobody would see. A concern that depends only on code outside the checkout (another service or app, an API's server side) is not a finding (unless the diff itself shows the risk), but a concern about what code in the repository does or lacks is never outside-only, and a statement that another system handles it does not make it so; if one still reaches the refuter with no mechanism in the repository, it answers that the claim depends only on code outside the repository, and the finding is listed as refuted, not asked of the author as a question. A refuted finding a lens reported still holds an approval; one the trace pass reported does not, by default.
 - Your own pull requests are skipped.
@@ -971,6 +1014,9 @@ refused.
 | `[publishing]` | `fold_nits` (`true`) | every nit of a posted Comment or approval goes in one closed `<details>` section at the end of the body, one line each, and none is an inline comment; `false` posts them inline where they anchor and in an open list, as before. A private draft always shows its nits inline and in full, and so does a draft you post from the window (it is posted as it was written, not rebuilt) |
 | `[publishing]` | `nit_detail` (`"title"`) | what a posted nit shows after its place and title: nothing (`"title"`, the default since this release; it used to be `"short"`), its first sentence (`"short"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
+| `[publishing]` | `footer_style` (`"full"`) | what the footer of a review and of a private draft says: `"full"` names each pass and why it ran, `"names"` names the passes only, `"one_line"` is the footer's first line alone (who it was for and the commit) |
+| `[notify]` | `macos` (`false` until `init` sets it), `webhook` (`""`) | desktop notifications on this Mac, and the address a webhook is posted to |
+| `[notify]` | `headline` (`"reason_first"`) | what a pull request left for you to review says first; see [What a notification says](#what-a-notification-says) |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). A sweep, once at start and then at most once an hour, removes the record and the questions of a pull request that closed this many days ago, and a month after the close (or this many days, when longer) every other row about it; a pull request with a job waiting or running, an approval held, a request for changes standing, a question waiting, or one the first start listed as already there, is never touched until it closes, one on which you dismissed a finding is kept until it closes too, and the dismissals you made and the requests for changes you dismissed are never removed. The windows count from the sweep that first sees a close, so a database upgraded to this version counts them from its first sweep; that sweep, at the first start, removes what is past them and says so in one line |
 | `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
 | `[repos."owner/name"]` | `first_review_wait_minutes` (`5`) | whole minutes, 0 to 30, a first review waits until the pull request's head has stood still this long, counted from when PRowlet first recorded that head (a newer head restarts it), and never past 30 minutes from when it first saw the pull request; `0` starts at once. A review you ask for and a follow-up never use it (follow-ups use `[rereview] quiet_minutes`). Allowed on `owner/*`, since waiting widens nothing. See [Before a first review](#before-a-first-review-the-head-stands-still) |
@@ -980,7 +1026,7 @@ refused.
 
 A pull request is written by someone else and can be made as large as its author likes, so the pre-trust scan (the
 check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
-diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
+diff up to 4,000,000 characters, all the commit messages together up to 500,000 (one may be as long as that), the
 description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
 text goes to you, and that review is never posted. A [big pull request](#big-pull-requests) has no diff size: the scan
 reads it in slices of that size, and nothing is cut (at most 256 MiB of diff is read, a bound on memory, and 64 MiB of
@@ -1587,6 +1633,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
+| `P` | post PRowlet's private draft on the pull request as a Comment review, from your GitHub account (asks `y`/`n`, naming the pull request and the draft's commit). Comments you added to that draft on GitHub go out with it. The same checks and the same sentences as **Post as a Comment review** in the window, and one more: if PRowlet has left another draft since the question, nothing is posted. When you leave the screen while it posts, the answer is printed in the terminal. `p` is pause |
 | `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
 | `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
 | `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
@@ -1595,12 +1642,12 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `q`, Ctrl-C | quit |
 
 The screen reads PRowlet's own records and writes nothing except through the actions: each refresh opens the records
-the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It never asks
-GitHub and never reads your token. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
-ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
+the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It asks GitHub
+and uses your token only when you post a draft and say `y`. A `y` or `n` counts as an answer only when it arrives alone, after the question was drawn, so a paste (a long one
+arrives in pieces) or a key typed ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
 (`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
 green palette (key hints in a lighter green than the rules, so they stay readable); `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
-say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.
+say it has true colour gets the nearest 256-colour palette.
 
 ## The window
 
@@ -1672,7 +1719,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   Undo dismissal) for a finding that has keyboard focus. Each action asks the same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly twelve things. Eleven are the very command the terminal runs (or, for a question, the half of it that stores it), with the same checks; **Post as a Comment review** is the window's own and is the only one that writes to GitHub:
+**What the window can do** is exactly twelve things. Eleven are the very command the terminal runs (or, for a question, the half of it that stores it), with the same checks; **Post as a Comment review** (also the `P` key of `prowlet tui`) is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
@@ -1685,7 +1732,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | **Remove note** | on the note's row on the Memory page, after a confirmation that shows the note | `prowlet memory remove <id>` | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." |
 | **Send** | the input of a pull request's Ask tab | `prowlet ask` | the question and, when it is answered, the answer; a refusal (one already pending, not on the allow-list, no review, your daily limit) is one sentence under the input, and the question stays there |
 | **Cancel** | beside a pending question | Ctrl-C on `prowlet ask` | the question shows "Cancelled." |
-| **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none (the window only) | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
+| **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none; the `P` key of `prowlet tui` | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
 
 **Copy link** and the two tabs themselves are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
 address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
@@ -1701,14 +1748,14 @@ an approval; an administrator's switch-off of Claude for your account does (belo
 everything that could have changed since the draft, and refuses, writing nothing, with one of these sentences:
 "there is no PRowlet draft waiting on this pull request"; "PRowlet is switched off for this repository" (the whole sentence is "PRowlet is switched off for this repository; add it under [repos] in config.toml first": the
 repository is not on the allow-list); "Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works"; "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
-this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "GitHub could not be asked just now;
+this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "PRowlet has left another draft since you were asked; look at it first" (the terminal's only); "GitHub could not be asked just now;
 try again in a minute"; "the pull request no longer exists on GitHub"; "the pull request is closed or merged, so the draft
 is not posted"; "the pull request has a newer commit than the draft; review it again instead"; "the draft is no longer on
 GitHub (it was posted or deleted)"; "the pending review on GitHub is not the draft PRowlet left for this commit" (it has
 no PRowlet marker for this head, is not the recorded review, or was not written by your account). When GitHub's answer to
 the write itself is unclear (a network error, a server error), the sentence adds "look at the pull request on GitHub before
 trying again". After a post the newest outcome becomes "Posted a comment review", the item leaves Needs you, and the
-history says "you posted the draft as a Comment review from the window". If the post went out but the record on this
+history says "you posted the draft as a Comment review from the window" (or "from the terminal"). If the post went out but the record on this
 Mac could not be updated, the answer still says it posted and adds that the record could not be updated, so the pull
 request may stay in your inbox until PRowlet next looks.
 

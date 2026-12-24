@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
   MAX_SUMMARY_CHARS,
   accountMismatchNotification,
+  needsYouNotification,
   noFindingsNotification,
   publisherNotification,
   raisePublisherEvent,
@@ -23,7 +24,8 @@ import {
   TOUCH_RETRY_MS,
   createSender,
 } from '../../src/core/notifySender.js'
-import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
+import { DEFAULT_HEADLINE_STYLE } from '../../src/core/notifyEvent.js'
+import type { HeadlineStyle, NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { Sleeper } from '../../src/core/ports.js'
 import { REMINDER_AFTER_MS } from '../../src/core/reminder.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
@@ -51,7 +53,7 @@ const job = (n = 1): NotifiedJob => ({
   title: `Pull request ${n}`,
 })
 
-function rig() {
+function rig(headline: () => HeadlineStyle = () => DEFAULT_HEADLINE_STYLE) {
   const clock = fixedClock(T0)
   const gh = new FakeGithub()
   const sent: NotifyEvent[] = []
@@ -68,6 +70,7 @@ function rig() {
         return state.send(event)
       },
     },
+    headline,
     github: gh,
     clock,
     deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
@@ -397,6 +400,7 @@ describe('one channel delivering while the other does not', () => {
           return Promise.resolve(macosOnly)
         },
       },
+      headline: () => DEFAULT_HEADLINE_STYLE,
       github: new FakeGithub(),
       clock,
       deadlines: idleDeadlines,
@@ -535,6 +539,31 @@ describe('reminders', () => {
     await still.pass()
     assert.deepEqual(kinds(still.sent), ['needs_you', 'reminder'])
     assert.deepEqual(still.gh.calls, [], 'the state database answers; GitHub is not asked')
+  })
+
+  it('writes the reminder with the headline setting in force', async () => {
+    const summaryOf = async (r: ReturnType<typeof rig>, n: number): Promise<string | undefined> => {
+      store.raiseNotification(needsYouNotification(job(n), 'Left to you.', r.clock.now(), false))
+      await r.pass()
+      untouched(r.gh, n)
+      r.clock.set(r.clock.now() + REMINDER_AFTER_MS)
+      await r.pass()
+      return r.sent.find((event) => event.kind === 'reminder')?.summary
+    }
+    assert.equal(
+      await summaryOf(
+        rig(() => 'needs_you'),
+        1,
+      ),
+      'Needs you, untouched for 4 hours',
+    )
+    assert.equal(
+      await summaryOf(
+        rig(() => 'reason_only'),
+        2,
+      ),
+      'Left to you, untouched for 4 hours',
+    )
   })
 
   for (const kind of ['account_mismatch', 'account_unavailable'] as const) {

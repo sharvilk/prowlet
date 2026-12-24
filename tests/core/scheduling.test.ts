@@ -21,7 +21,13 @@ import { RESET_MARGIN_MIN_MS, classifyUsageLimit } from '../../src/core/usageLim
 import type { UsagePause } from '../../src/core/usageLimit.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { LIMIT_RUNS, LIMIT_WITHOUT_TIME, SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
+import {
+  LIMIT_RUNS,
+  LIMIT_WITHOUT_TIME,
+  RECORDED_PRINT_LIMIT,
+  SESSION_LIMIT,
+  ranWith,
+} from '../fixtures/usageLimit.js'
 import { NO_FIRST_WAIT, fixedClock, plainFile } from '../fakes.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
 
@@ -506,9 +512,10 @@ describe('a recorded limit message, end to end through the engine', () => {
 
   // A raw line on stdout is not read for a limit in a stream (it could be file text), so that
   // wrapper is not one the streaming engine pauses on.
-  for (const [name, ran] of Object.entries(LIMIT_RUNS).filter(
-    ([n]) => !n.startsWith('plain text on stdout'),
-  )) {
+  for (const [name, ran] of [
+    ['recorded from claude -p', RECORDED_PRINT_LIMIT] as const,
+    ...Object.entries(LIMIT_RUNS).filter(([n]) => !n.startsWith('plain text on stdout')),
+  ]) {
     it(`pauses the queue instead of failing the job: ${name}`, async () => {
       const { scheduling } = setup()
       enqueue(1)

@@ -6,6 +6,11 @@
 //                                    "short"           a posted nit: place, title, first sentence of its body
 //                                    "full"            a posted nit: its whole body
 //                  diagrams          true or false     a posted finding carries its diagram, when it has one     true
+//                  footer_style      "full"            the footer names each pass and why it ran                 default
+//                                    "names"           the footer names the passes, without why
+//                                    "one_line"        the footer's first line only
+//
+// `footer_style` is the footer of a posted review and of a private draft.
 //
 // None of them changes the verdict, and so no hold and not the gate: it is computed from every finding either way
 // (foldDuplicates.ts). `fold_nits`, `nit_detail` and `diagrams` change only the posted review; a private draft and the
@@ -20,6 +25,13 @@ export type NitDetail = 'short' | 'title' | 'full'
 
 export const NIT_DETAILS: readonly NitDetail[] = ['short', 'title', 'full']
 
+/** How much a review's footer says. */
+export type FooterStyle = 'full' | 'names' | 'one_line'
+
+export const FOOTER_STYLES: readonly FooterStyle[] = ['full', 'names', 'one_line']
+
+export const DEFAULT_FOOTER_STYLE: FooterStyle = 'full'
+
 export type PublishingSettings = {
   /** Post findings of one group that the cross-examiner called the same problem as one entry. */
   foldDuplicates: boolean
@@ -29,6 +41,8 @@ export type PublishingSettings = {
   nitDetail: NitDetail
   /** A posted finding carries its diagram, when it has one. */
   diagrams: boolean
+  /** How much the footer of a review says (`footerLines`). */
+  footerStyle: FooterStyle
 }
 
 export const DEFAULT_PUBLISHING: PublishingSettings = {
@@ -36,6 +50,7 @@ export const DEFAULT_PUBLISHING: PublishingSettings = {
   foldNits: true,
   nitDetail: 'title',
   diagrams: true,
+  footerStyle: DEFAULT_FOOTER_STYLE,
 }
 
 export const PUBLISHING_KEYS = {
@@ -43,6 +58,7 @@ export const PUBLISHING_KEYS = {
   foldNits: 'fold_nits',
   nitDetail: 'nit_detail',
   diagrams: 'diagrams',
+  footerStyle: 'footer_style',
 } as const
 
 /** The `[publishing]` table (already known to be a table, or absent), each key checked; a wrong one is an issue and leaves that key's default. */
@@ -65,7 +81,17 @@ export function resolvePublishing(table: TomlTable | undefined, say: Say): Publi
       say(`publishing.${PUBLISHING_KEYS.nitDetail}`, 'must be "short", "title" or "full"')
     }
   }
+  const style = table[PUBLISHING_KEYS.footerStyle]
+  let footerStyle = DEFAULT_PUBLISHING.footerStyle
+  if (style !== undefined) {
+    if (typeof style === 'string' && (FOOTER_STYLES as readonly string[]).includes(style)) {
+      footerStyle = style as FooterStyle
+    } else {
+      say(`publishing.${PUBLISHING_KEYS.footerStyle}`, 'must be "full", "names" or "one_line"')
+    }
+  }
   return {
+    footerStyle,
     foldDuplicates: flag('foldDuplicates'),
     foldNits: flag('foldNits'),
     nitDetail,
@@ -87,6 +113,9 @@ export function describePublishing(settings: PublishingSettings): string[] {
   }
   if (settings.diagrams !== DEFAULT_PUBLISHING.diagrams) {
     lines.push(`publishing.${PUBLISHING_KEYS.diagrams} = ${settings.diagrams}`)
+  }
+  if (settings.footerStyle !== DEFAULT_PUBLISHING.footerStyle) {
+    lines.push(`publishing.${PUBLISHING_KEYS.footerStyle} = "${settings.footerStyle}"`)
   }
   return lines
 }

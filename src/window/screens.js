@@ -625,6 +625,13 @@ const yesNo = (value) => (value ? 'On' : 'Off')
 const orNone = (value, none) =>
   value === null || value === undefined || value === '' ? none : String(value)
 
+/** `[notify] headline` in words. */
+const HEADLINE_WORDS = {
+  reason_first: 'Reason first',
+  needs_you: 'Needs you',
+  reason_only: 'Reason only',
+}
+
 /** One line each for the settings the window lists by key; a setting not here is shown without a meaning, never with a guessed one. */
 const MEANINGS = {
   'github.account': 'The GitHub account PRowlet is pinned to.',
@@ -643,6 +650,7 @@ const MEANINGS = {
   'schedule.review_model': 'The Claude model reviews use; none means your Claude default.',
   'notify.macos': 'A desktop notification on this Mac for what needs you.',
   'notify.webhook': 'A webhook told what needs you. Its address is never shown here.',
+  'notify.headline': 'What a pull request left for you to review says first.',
   'clones.max_gib': "A new clone is refused once PRowlet's clone store is this large.",
   'window.port': "The port of this window's service, on 127.0.0.1.",
 }
@@ -812,6 +820,7 @@ export function settingsView(doc) {
         group('s-notify', 'Notifications', '[notify]', [
           row('notify.macos', 'Desktop notifications', yesNo(doc.notify.macos)),
           row('notify.webhook', 'Webhook', doc.notify.webhook ? 'Set' : 'Not set'),
+          row('notify.headline', 'Headline', HEADLINE_WORDS[doc.notify.headline] ?? 'Unknown'),
         ]),
         group('s-other', 'Other', '[clones] and [window]', [
           row(
@@ -1097,7 +1106,7 @@ export function paletteView(results, index) {
                 h('span', { class: 'palette-title' }, item.label ?? ''),
                 item.item === null
                   ? null
-                  : kindTag(item.item.kind, item.item.counts, item.item.why),
+                  : kindTag(item.item.kind, item.item.counts, item.item.why, item.item.headline),
               ]
             : h('span', { class: 'palette-title' }, item.label),
         )

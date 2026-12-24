@@ -57,6 +57,7 @@ function approval(
     job: { repo: REPO, number: 12, head: HEAD },
     findings: { blocking: [], questions: [], dropped: [], nits: [nit()] },
     lensesRan: ['correctness', 'intent'],
+    footerStyle: 'names' as const,
     notOpened: [],
     deleted: [],
     binary: [],

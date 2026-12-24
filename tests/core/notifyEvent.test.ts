@@ -62,13 +62,16 @@ describe('cleanLine', () => {
 describe('notificationText', () => {
   it('a long pull request title gives way, so the whole summary survives in the body', () => {
     const summary = unrecordedSummary('a'.repeat(40))
-    const text = notificationText({
-      ...event,
-      kind: 'needs_you',
-      counts: undefined,
-      title: 'x'.repeat(120),
-      summary,
-    })
+    const text = notificationText(
+      {
+        ...event,
+        kind: 'needs_you',
+        counts: undefined,
+        title: 'x'.repeat(120),
+        summary,
+      },
+      'needs_you',
+    )
     assert.ok(text.body.endsWith(summary), text.body)
     assert.ok(text.body.length <= 200, `${text.body.length}`)
     assert.ok(text.body.startsWith('\u201cx'), text.body)

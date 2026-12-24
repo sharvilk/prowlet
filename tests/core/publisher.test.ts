@@ -117,6 +117,7 @@ function build(over: Partial<DraftInput> = {}, rec: Recording = fakeWriter()) {
       nits: [],
     },
     lensesRan: ['correctness', 'security'],
+    footerStyle: 'names' as const,
     notOpened: ['logo.png', 'pnpm-lock.yaml'],
     deleted: [],
     binary: [],
@@ -1030,7 +1031,7 @@ describe('publish: what is posted', () => {
       ...Object.keys(input.job).map((k) => `job.${k}`),
       ...Object.keys(input.findings).map((k) => `findings.${k}`),
     ]
-    assert.ok(expected.length === 24)
+    assert.ok(expected.length === 25)
     for (const name of expected)
       assert.equal(counts.get(name), 1, `${name} read ${counts.get(name)} times`)
     assert.equal(counts.size, expected.length)
@@ -1562,5 +1563,55 @@ describe('publish: the body it returns', () => {
     assert.equal(out.kind, 'write_failed')
     assert.equal(out.kind === 'write_failed' ? out.body : undefined, rec.creates[0]?.body)
     assert.ok((rec.creates[0]?.body ?? '') !== '')
+  })
+})
+
+describe('[publishing] footer_style', () => {
+  const bodyWith = async (over: Parameters<typeof build>[0]): Promise<string> => {
+    const { input, rec } = build(over)
+    await publish(input)
+    return (rec.creates[0] as CreatePendingReview).body
+  }
+  const first = `Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`
+  const files = 'Reviewed from the diff only: `logo.png`, `pnpm-lock.yaml`.'
+  const end = `\n\n${markerFor(HEAD)}`
+
+  it('full is the default: the passes and why each ran, on one line', async () => {
+    const rest = { ...build().input }
+    delete rest.footerStyle
+    const rec = fakeWriter()
+    await publish({
+      ...rest,
+      writer: rec.writer,
+      lensesRan: ['correctness', 'security', 'scrutiny'],
+      riskKinds: ['lockfile', 'ci'],
+    })
+    const body = (rec.creates[0] as CreatePendingReview).body
+    const line =
+      'Lenses: correctness, security (always); scrutiny (a CI file and a lockfile changed).'
+    assert.ok(body.endsWith(`${first}\n${line}\n${files}${end}`), body)
+  })
+
+  it('names is the footer as it was, and one_line is its first line alone', async () => {
+    const names = await bodyWith({ footerStyle: 'names' })
+    assert.ok(
+      names.endsWith(`${first}\nLenses that ran: \`correctness\`, \`security\`.\n${files}${end}`),
+      names,
+    )
+    const one = await bodyWith({ footerStyle: 'one_line' })
+    assert.ok(one.endsWith(`${first}${end}`), one)
+  })
+
+  it('names the reading pass when it opened something', async () => {
+    const body = await bodyWith({ footerStyle: 'full', openedOnly: ['docs/a.md'] })
+    assert.ok(body.includes('(always); reading (documents or tests were still unopened).'), body)
+  })
+
+  it('refuses a style or a kind it does not know', async () => {
+    for (const over of [{ footerStyle: 'loud' }, { riskKinds: ['a/path.ts'] }]) {
+      const { input, rec } = build(over as never)
+      assert.equal((await publish(input)).kind, 'bad_input', JSON.stringify(over))
+      assert.equal(rec.creates.length, 0)
+    }
   })
 })

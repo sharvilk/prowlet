@@ -1163,13 +1163,11 @@ export async function claimAndReview(
     )
     if (attempt > 0) {
       const totals = sumUsage(passes.map((p) => p.usage))
+      const again = passes.filter((p) => p.askedAgain === true).map((p) => p.pass)
       const lookups = passes.reduce((sum, pass) => sum + (pass.lookups ?? 0), 0)
       const asked = lookups === 0 ? '' : `, ${lookups} ${lookups === 1 ? 'lookup' : 'lookups'}`
-      log({
-        kind: 'review_usage',
-        ...target,
-        detail: `${attemptSentence(attempt, totals)}${asked}`,
-      })
+      const detail = `${attemptSentence(attempt, totals, again)}${asked}`
+      log({ kind: 'review_usage', ...target, detail })
     }
   })
 
@@ -1225,6 +1223,7 @@ export async function claimAndReview(
       foldNits: config.publishing.foldNits,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
+      footerStyle: config.publishing.footerStyle,
       clock,
       dry,
       approval: {

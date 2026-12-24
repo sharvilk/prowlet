@@ -1391,8 +1391,9 @@ describe('what the panel is given besides the diff', () => {
       const w = lw
       const gh = githubFor({ messages: ['x'], count: 260 })
       const rest = Array.from({ length: 259 }, () => 'c')
-      const one = [`${'a'.repeat(SCAN.commitChars + 1)}\n`, ...rest.map((c) => `${c}\n`)]
-      const total = Array.from({ length: 260 }, () => `${'b'.repeat(SCAN.commitChars)}\n`)
+      const one = [`${'a'.repeat(SCAN.commitsTotalChars + 1)}\n`, ...rest.map((c) => `${c}\n`)]
+      const share = Math.ceil(SCAN.commitsTotalChars / 260) + 1
+      const total = Array.from({ length: 260 }, () => `${'b'.repeat(share)}\n`)
       for (const out of [one, total]) {
         const stub = recording((call) =>
           logCall(call) ? ran(0, { stdout: out.join('\0') + '\0' }) : undefined,
@@ -1450,7 +1451,7 @@ describe('what the panel is given besides the diff', () => {
 
   it('ends too-big, with no clone and no claude, when GitHub’s own 250 messages are past what the scan reads', async () => {
     const w = await world('listed-big')
-    const messages = ['a'.repeat(SCAN.commitChars + 1)]
+    const messages = ['a'.repeat(SCAN.commitsTotalChars + 1)]
     const result = await w.runner({ github: () => githubFor({ messages, count: 1 }) })(
       w.job(),
       DEFAULT_PANEL_OPTIONS,
@@ -1459,6 +1460,17 @@ describe('what the panel is given besides the diff', () => {
     assert.equal(result.failure.kind, 'too-big')
     await assert.rejects(readFile(w.record), 'the engine never ran')
     await assert.rejects(stat(w.bare), 'nothing was cloned')
+  })
+
+  it('reviews a pull request with one very long commit message, and hands it on whole', async () => {
+    const w = await world('long-message')
+    const long = '- fix(api): retry a refused read once\n'.repeat(1_600)
+    const result = await w.runner({ github: () => githubFor({ messages: [long], count: 1 }) })(
+      w.job(),
+      DEFAULT_PANEL_OPTIONS,
+    )
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.deepEqual(result.pullText?.commitMessages, [long])
   })
 
   it('runs the panel when the pull request has exactly 250 commits and all were read', async () => {

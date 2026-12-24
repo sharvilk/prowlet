@@ -31,6 +31,52 @@ const press = (state: UiState, ...keys: string[]): Step => {
 }
 const at = (...keys: string[]): UiState => press(initialState(snapshot()), ...keys).state
 
+describe('posting a draft', () => {
+  const DRAFT = { head: 'c'.repeat(40), reviewId: 5150 }
+  const first = `${NEEDS_FIRST.repo}#${NEEDS_FIRST.number}`
+  const withDraft = initialState(snapshot({ drafts: { [first]: DRAFT } }))
+
+  it('P asks first, y posts the draft the question named, n and Esc post nothing', () => {
+    const asked = reduce(withDraft, 'P')
+    assert.equal(asked.action, undefined)
+    assert.deepEqual(asked.state.confirm, { action: 'post-draft', item: NEEDS_FIRST, draft: DRAFT })
+    const yes = reduce(asked.state, 'y')
+    assert.deepEqual(yes.action, { kind: 'post-draft', item: NEEDS_FIRST, draft: DRAFT })
+    assert.equal(yes.state.confirm, null)
+    for (const no of ['n', 'escape']) {
+      const step = reduce(asked.state, no)
+      assert.equal(step.action, undefined)
+      assert.equal(step.state.notice, 'cancelled')
+    }
+    for (const other of ['P', 'enter', 'p', 'Y']) {
+      const step = reduce(asked.state, other)
+      assert.equal(step.action, undefined, other)
+      assert.notEqual(step.state.confirm, null, other)
+    }
+  })
+
+  it('a refresh with another draft leaves the open question as it was asked', () => {
+    const asked = reduce(withDraft, 'P').state
+    const later = withData(asked, snapshot({ drafts: { [first]: { ...DRAFT, reviewId: 5151 } } }))
+    const { action } = reduce(later, 'y')
+    assert.ok(action?.kind === 'post-draft')
+    assert.deepEqual(action.draft, DRAFT)
+  })
+
+  it('says so where there is no draft, and on a group header', () => {
+    const none = reduce(initialState(snapshot()), 'P')
+    assert.equal(none.state.confirm, null)
+    assert.equal(none.state.notice, 'there is no PRowlet draft waiting on this item')
+    const header = press(withDraft, 'up', 'P')
+    assert.equal(header.state.confirm, null)
+    assert.equal(header.state.notice, 'choose a pull request first')
+  })
+
+  it('p still pauses: the two keys are not the same', () => {
+    assert.equal(reduce(withDraft, 'p').action?.kind, 'pause')
+  })
+})
+
 describe('moving', () => {
   it('moves the selection with arrows and j/k, and stops at both ends', () => {
     assert.equal(selectedRow(at())?.item.id, 42)

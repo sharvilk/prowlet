@@ -1,12 +1,12 @@
 // What `claude -p` prints when the seat's usage limit is reached.
 //
-// UNVERIFIED, SYNTHETIC. No usage limit has been hit under `claude -p` yet, so none of these was
-// recorded. The sentences are the interactive client's documented messages (the "You've hit your
-// ... limit · resets ..." family and the 85% pre-warning); the wrappers around them (an error
-// envelope with `is_error: true`, plain text with exit code 1, plain text with exit code 0) are
-// guesses at the shapes `-p` could use. A run that exits 0 with plain text is not here: a limit is
-// read only from a run that failed. When a real limit is first hit, record its exit code,
-// stdout and stderr here and replace these.
+// `RECORDED_PRINT_LIMIT` is a real one: the exit code, the `rate_limit_event` line, the fields of the result line
+// and its text, as kept by `prowlet log --failure` on 2026-12-24 (claude 2.1.331, a 5-hour limit). Ids and dates that
+// name the seat are replaced.
+//
+// The others are SYNTHETIC: the interactive client's documented messages (the "You've hit your ... limit · resets ..."
+// family and the 85% pre-warning) in wrappers a run could use (an error envelope with `is_error: true`, plain text with
+// exit code 1). A limit is read only from a run that failed, so a run that exits 0 with plain text is not here.
 
 import type { Ran } from '../../src/core/ports.js'
 
@@ -29,11 +29,60 @@ export function ranWith(over: Partial<Ran> & { code?: number }): Ran {
 const envelope = (result: string): string =>
   JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result, total_cost_usd: 0 })
 
+/** When the recorded limit ended, as the event gives it: 03:10 Pacific, the time its text says. */
+export const RECORDED_RESETS_AT_S = 1_798_110_600
+const RECORDED_ID = '00000000-0000-4000-8000-000000000000'
+export const RECORDED_PRINT_LIMIT = ranWith({
+  code: 1,
+  stdout: `${[
+    {
+      type: 'rate_limit_event',
+      rate_limit_info: {
+        status: 'rejected',
+        resetsAt: RECORDED_RESETS_AT_S,
+        rateLimitType: 'five_hour',
+        overageStatus: 'rejected',
+        overageDisabledReason: 'member_zero_credit_limit',
+        isUsingOverage: false,
+        unifiedWindows: {
+          five_hour: {
+            utilization: 1,
+            resetsAt: RECORDED_RESETS_AT_S,
+            status: 'rejected',
+            surpassedThreshold: 1,
+          },
+          seven_day: { utilization: 0.21, resetsAt: 1_798_369_200, status: 'allowed' },
+        },
+      },
+      uuid: RECORDED_ID,
+      session_id: RECORDED_ID,
+    },
+    {
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      result: "You've hit your 5-hour limit · resets 3:10am (America/Los_Angeles)",
+      api_error: 'usage_limit_reached',
+      api_error_status: 429,
+      api_error_type: 'rate_limit_error',
+      api_error_origin: 'first_party',
+      terminal_reason: 'api_error',
+      stop_reason: 'stop_sequence',
+      num_turns: 1,
+      total_cost_usd: 0,
+      duration_ms: 452,
+      duration_api_ms: 0,
+      uuid: RECORDED_ID,
+      session_id: RECORDED_ID,
+    },
+  ]
+    .map((line) => JSON.stringify(line))
+    .join('\n')}\n`,
+})
+
 /**
  * VERIFIED: seen on 2026-11-25 through the Claude Code agent API (error type `rate_limit`, HTTP 429);
  * the observed text below is verbatim.
- * Not yet seen through `claude -p`: the wrapper `-p` puts around it is still unobserved, and the
- * wrappers below stay UNVERIFIED guesses.
  */
 export const OBSERVED_FIVE_HOUR_LIMIT =
   "You've hit your 5-hour limit · resets 8pm (America/Los_Angeles)"

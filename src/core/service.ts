@@ -34,7 +34,7 @@ import { errorCodeOf } from './engineTypes.js'
 import { formatAge, watchFailureSentence } from './history.js'
 import { checkoutLimitMs } from './runner.js'
 import { resolveConfig } from './config.js'
-import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS } from './giveUp.js'
+import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS, askedAgainLimitMs } from './giveUp.js'
 import type { Timeouts } from './giveUp.js'
 import type { FailureKind } from './watch-types.js'
 
@@ -1183,6 +1183,8 @@ export function reviewLimitMs(timeouts: Timeouts): number {
     4 * timeouts.lensMs +
     timeouts.topupMs +
     timeouts.crossMs +
+    // passes asked again because their answer could not be read
+    askedAgainLimitMs(timeouts) +
     // the follow-up check and the verifier each have a second try
     4 * timeouts.verifyMs +
     timeouts.tiebreakMs +
