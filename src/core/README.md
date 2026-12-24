@@ -1998,9 +1998,10 @@ A `fixed` answer for a minor with a stored "yes" also needs a change since that 
 answer uses since the finding was raised (`sinceRaised`, so a file the citation names counts too).
 
 **Known limits.** When the follow-up check wrongly says a repaired minor "must be fixed", asking again about the same code
-does not clear it: a change to a file it or its fix names does, or dismissing it. A major or a blocker keeps the older
+does not clear it: a change to a file it or its fix names does (its own file, for one outside the diff; also the title or
+description, for one about the text), or dismissing it. A major or a blocker keeps the older
 rule, a change since it was raised, so an answer of `fixed` right after a "yes" on the same code can clear one. More than
-50 earlier findings are asked over two reviews: within a severity, those without an answer go first (`askedOf`).
+50 earlier findings are asked over several reviews: within a severity, those without an answer go first (`askedOf`).
 
 Under `strict` (and a mode value PRowlet does not know) every standing finding and question is in the first list,
 whatever was answered.
@@ -7435,7 +7436,7 @@ the owner asked for again at the same head.
                          │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
                          │   cross-examination so no lens sees its answers and the refuter never weighs them
                          ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where","same_as":"F3"}]}
-                         │   "fixed" for a file it did not open ─► the pass runs once more for those alone
+                         │   "fixed" or "it can follow" for a file it did not see ─► once more, for those alone
                          ▼
                     settleEarlier ─► entries + the findings that stay
                          ▼
@@ -7486,7 +7487,8 @@ are listed and counted apart.
 
 **A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
 opened file, or a `must_fix: false` from a check that did not see the file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
-full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
+full path and line. It is not made when a named file cannot be opened (the checkout does not hold it), nor for a "can
+follow" that would change nothing: a major, a finding of the security lens, or a stored answer nothing has changed since. It is skipped when the total budget is spent,
 and it follows the rules of any optional pass, with one exception: a hard failure ends the review; anything else leaves
 the first answers (a prompt too large for this second try included, which on the first try ends the review),
 so the finding stays open, and the lens record still says the check ran.

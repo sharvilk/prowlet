@@ -664,14 +664,21 @@ describe('what clears or lifts a "yes" without a change of the code', () => {
 })
 
 describe('a "no" of the follow-up check that did not see the file', () => {
-  const still = JSON.stringify({
-    answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:1', must_fix: false }],
-  })
-  const check = async (second: Parameters<typeof answered>) => {
+  const says = (must: boolean): string =>
+    JSON.stringify({
+      answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:1', must_fix: must }],
+    })
+  const still = says(false)
+  type Case = {
+    first?: Parameters<typeof answered>
+    record?: ReturnType<typeof marked>
+    since?: string[]
+  }
+  const check = async (second: Parameters<typeof answered>, over: Case = {}) => {
     const { panel, prompts } = await panelWith(
-      { followup: [answered(still, false), answered(...second)] },
-      { earlier: earlierFindingsOf(marked(undefined), {}) },
-      { commit: NOW, changedSince: async () => [PATH] },
+      { followup: [answered(...(over.first ?? [still, false])), answered(...second)] },
+      { earlier: earlierFindingsOf(over.record ?? marked(undefined), {}) },
+      { commit: NOW, changedSince: async () => over.since ?? [PATH] },
     )
     const asked = prompts.filter((one) => one.includes('an earlier review of this pull request'))
     return { asked: asked.length, must: panel.blocking[0]?.mustFix?.must }
@@ -680,6 +687,28 @@ describe('a "no" of the follow-up check that did not see the file', () => {
   it('is asked for once more, and counts when the second try opened it', async () => {
     assert.deepEqual(await check([still]), { asked: 2, must: false })
     assert.deepEqual(await check([still, false]), { asked: 2, must: undefined })
+    assert.deepEqual(await check([still], { record: marked(YES) }), { asked: 2, must: false })
+    assert.deepEqual(await check([still], { record: marked(NO) }), { asked: 2, must: false })
+  })
+
+  it('is asked for once only when it is a "yes", or saw the file', async () => {
+    assert.deepEqual(await check([still], { first: [says(true), false] }), { asked: 1, must: true })
+    assert.deepEqual(await check([says(true)], { first: [still] }), { asked: 1, must: false })
+  })
+
+  it('is not asked for again where it would change nothing', async () => {
+    const since: string[] = []
+    assert.equal((await check([still], { record: marked(YES), since })).asked, 1)
+    assert.equal((await check([still], { record: marked(NO), since })).asked, 1)
+    assert.equal(
+      (await check([still], { record: marked(undefined, { severity: 'major' }) })).asked,
+      1,
+    )
+    const security = lensed(finding('F1'), 'security')
+    assert.equal(
+      (await check([still], { record: marked(undefined, { source: security.source }) })).asked,
+      1,
+    )
   })
 })
 
@@ -699,6 +728,27 @@ describe('more earlier findings than one check is asked about', () => {
     assert.equal(asked.length, MAX_EARLIER_ASKED)
     assert.equal(asked[0]?.severity, 'major')
     assert.equal(asked.filter((one) => one.mustFix === undefined).length, 9)
+  })
+
+  it('counts linked findings as unanswered when one of them is', () => {
+    const kept = Array.from({ length: MAX_EARLIER_ASKED + 10 }, (_, i) =>
+      finding(`F${i + 1}`, {
+        severity: 'minor',
+        title: `thing ${i}`,
+        line: i + 1,
+        ...(i === MAX_EARLIER_ASKED + 9 ? {} : { mustFix: { ...NO, at: { head: MARK } } }),
+      }),
+    )
+    const { panel } = outcomeOf({ kept })
+    const [before, last] = panel.blocking.slice(-2)
+    assert.ok(before && last)
+    last.sameAs = before.id
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+    const [first] = askedOf(joinLinkedEarlier(earlierFindingsOf(record, {}), record))
+    assert.deepEqual(
+      first?.parts?.map((part) => part.mustFix?.must),
+      [false, undefined],
+    )
   })
 })
 
@@ -962,7 +1012,7 @@ describe('a finding on a file the change deletes', () => {
       [false, false],
       [true, undefined],
     ] as const) {
-      const { panel } = await panelWith(
+      const { panel, prompts } = await panelWith(
         {
           followup: answered(
             JSON.stringify({
@@ -974,6 +1024,9 @@ describe('a finding on a file the change deletes', () => {
         deleting(binary),
       )
       assert.equal(panel.blocking[0]?.mustFix?.must, expected)
+      // nothing of a deleted binary file can be opened, so asking again would not help
+      const asked = prompts.filter((one) => one.includes('an earlier review of this pull request'))
+      assert.equal(asked.length, 1)
     }
   })
 })

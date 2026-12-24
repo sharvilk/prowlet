@@ -477,16 +477,20 @@ export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPromp
         }),
   }))
 
+const allAnswered = (earlier: EarlierFinding): boolean =>
+  partsOf(earlier).every((part) => part.mustFix !== undefined)
+
 /**
  * The earlier findings the follow-up pass is asked about: the most severe ones, up to the cap. Among equals, one that
- * nobody answered "must it be fixed first?" for comes first: with more findings than the cap it would never be asked.
+ * nobody answered "must it be fixed first?" for comes first (one of linked findings is enough): with more findings than
+ * the cap it would never be asked.
  */
 export const askedOf = (earlier: readonly EarlierFinding[]): EarlierFinding[] =>
   [...earlier]
     .sort(
       (a, b) =>
         SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
-        Number(a.mustFix !== undefined) - Number(b.mustFix !== undefined),
+        Number(allAnswered(a)) - Number(allAnswered(b)),
     )
     .slice(0, MAX_EARLIER_ASKED)
 

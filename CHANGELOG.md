@@ -30,7 +30,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - An answer to that question counts for the code it was given for. A later review asks it again about every earlier
   finding still there: a new "must fix" always counts; a stored one is taken back, by a new "can follow" or by "fixed"
   on a minor, only after a change since it was given; and a stored "can follow" that is not repeated is dropped once
-  something changed.
+  something changed. A "can follow" from a check that did not read the finding's file is asked for once more.
 
   | Stored | New "yes" | New "no" | No new answer |
   | --- | --- | --- | --- |

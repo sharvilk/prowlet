@@ -721,7 +721,8 @@ With `fold_duplicates = false`, linked findings are listed and counted apart.
 A file counts as opened only when the pass read it; finding text in it by search does not count. A "fixed" also has to
 cite a file the pass opened: by its full path, or by the end of its path or its name alone when only one file among
 those the change touches and the pass opened fits. When either is missing, the pass is asked once more, for those
-findings alone, within the same budget. If that second try fails or falls short again, the finding stays. An answer for
+findings alone, within the same budget; so it is when it says a finding can follow without having read its file. If that
+second try fails or falls short again, the finding stays. An answer for
 a finding that was not asked about is ignored, and a finding given two different answers stays.
 
 A serious finding (major or blocker, about security, or about what the pull request says it does) is cleared only if

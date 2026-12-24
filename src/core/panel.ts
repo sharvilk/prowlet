@@ -60,6 +60,7 @@ import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
+  answerAfter,
   askedOf,
   carryEarlier,
   countFixed,
@@ -96,7 +97,7 @@ import {
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
-import type { Finding, Severity, TextSignals } from './findings.js'
+import type { Finding, MustFix, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
 import type { FollowupAnswer } from './passOutput.js'
@@ -1699,7 +1700,8 @@ async function runPasses(
       lensRecords.push(record)
 
       // A `fixed` that cannot stand (a file not opened, or a citation that names none) gets one more try, and so does an
-      // "it can follow" from a check that did not see the file: neither counts as it is.
+      // "it can follow" from a check that did not see the file, where that answer would change something: neither counts
+      // as it is.
       const openedFor = new Map<string, ReadonlySet<string>>()
       /** The diff each pass was shown. */
       const firstShown = judging(filesAsked(asked)).diff
@@ -1708,7 +1710,12 @@ async function runPasses(
         const given = first.get(one.id)
         if (given === undefined || !canBeOpened(one)) return false
         if (given.answer !== 'fixed') {
-          return given.mustFix?.must === false && !sawAll(one, followupOpened, firstShown)
+          return (
+            given.mustFix?.must === false &&
+            !sawAll(one, followupOpened, firstShown) &&
+            partsOf(one).some(followingCounts) &&
+            !partsOf(one).some(deletedUnseen)
+          )
         }
         return (
           given.cited === '' ||
@@ -1760,6 +1767,23 @@ async function runPasses(
       })
       openedByFinding = openedFor
     }
+  }
+
+  /** Whether "it can follow" would change what stands of an earlier finding: only of a minor nothing else holds. */
+  function followingCounts(part: EarlierFinding): boolean {
+    if (part.severity !== 'minor' || weighsAsSecurity(part.category, part.lens, part.severity)) {
+      return false
+    }
+    const after = (fresh: MustFix | undefined): boolean | undefined =>
+      answerAfter(part.mustFix, fresh, () => sinceItsAnswer(part))?.must
+    return after({ must: false, why: '' }) !== after(undefined)
+  }
+
+  /** A binary file the change deletes: no try can open it, and its diff shows nothing. */
+  function deletedUnseen(part: EarlierFinding): boolean {
+    return (
+      fateOf(diff, part.path).kind === 'deleted' && findDiffFile(diff, part.path)?.binary !== false
+    )
   }
 
   /** Whether a follow-up try opened every file the finding names, or was shown the whole of one the change deletes. */
