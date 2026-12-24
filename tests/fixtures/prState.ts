@@ -65,6 +65,55 @@ export const run = (
   ...(suite === undefined ? {} : { check_suite: { id: suite } }),
 })
 
+export const GUARD = '.github/workflows/guard.yml'
+
+/** A `workflows` rule: files of another repository (its id is `repository_id`) that must pass. */
+export const workflowsRule = (
+  ...paths: (string | { path: string; repository_id: number })[]
+): unknown => ({
+  type: 'workflows',
+  parameters: {
+    do_not_enforce_on_create: true,
+    workflows: paths.map((p) => ({
+      ref: 'refs/heads/main',
+      ...(typeof p === 'string' ? { path: p, repository_id: 6001 } : p),
+    })),
+  },
+})
+
+/**
+ * A run GitHub started because a rule requires it: its `workflow_url` is under
+ * `actions/required_workflows`, which no run of the repository's own files has.
+ */
+export const requiredRun = (over: Record<string, unknown> = {}): Record<string, unknown> => {
+  const workflow = typeof over['workflow_id'] === 'number' ? over['workflow_id'] : 77
+  return {
+    id: 900,
+    workflow_id: workflow,
+    path: GUARD,
+    event: 'pull_request',
+    status: 'completed',
+    conclusion: 'success',
+    head_sha: HEAD,
+    workflow_url: `https://api.github.com/repos/${REPO}/actions/required_workflows/${workflow}`,
+    ...over,
+  }
+}
+
+/** A run of a workflow file the pull request's own repository holds, whatever its path says. */
+export const ownRun = (over: Record<string, unknown> = {}): Record<string, unknown> =>
+  requiredRun({
+    id: 990,
+    workflow_id: 88,
+    workflow_url: `https://api.github.com/repos/${REPO}/actions/workflows/88`,
+    ...over,
+  })
+
+export const workflowRunsBody = (...runs: unknown[]): unknown => ({
+  total_count: runs.length,
+  workflow_runs: runs,
+})
+
 /** Five successful and three skipped runs, none of them one of the required contexts. */
 export const observedRuns = {
   total_count: 8,
@@ -204,6 +253,8 @@ export type Scenario = {
   status?: Reply
   compare?: Reply
   reviews?: Reply
+  /** The workflow runs of the head, read only where a rule requires a workflow. */
+  workflowRuns?: Reply
   repo?: string
 }
 
@@ -221,6 +272,7 @@ export function scenario(s: Scenario = {}): FakeGithub {
   gh.on(`/repos/${repo}/commits/${HEAD}/check-runs`, s.runs ?? ok(observedRuns))
   gh.on(`/repos/${repo}/commits/${HEAD}/status`, s.status ?? ok(observedStatus))
   gh.on(`/repos/${repo}/pulls/${NUMBER}/reviews`, s.reviews ?? ok([]))
+  gh.on(`/repos/${repo}/actions/runs`, s.workflowRuns ?? ok({ total_count: 0, workflow_runs: [] }))
   gh.on(`/repos/${repo}/compare/`, s.compare ?? ok({ behind_by: 0, ahead_by: 2, status: 'ahead' }))
   return gh
 }

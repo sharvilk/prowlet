@@ -8,6 +8,7 @@
 //   GET /repos/{o}/{r}/commits/{head}/check-runs         paged, compared with total_count
 //   GET /repos/{o}/{r}/commits/{head}/status             paged
 //   GET /repos/{o}/{r}/compare/{base}...{head}           behind_by: is the head behind its base (per_page=1)
+//   GET /repos/{o}/{r}/actions/runs?head_sha={head}      only where a rule requires workflows: the runs on the head (paged)
 //   GET /repos/{o}/{r}/pulls/{n}/reviews                 the publisher's review reader (publishFacts.ts): whose request for changes stands
 //
 // and hands them to `classifyPrState` (prState.ts). The pull read fails loudly (a typed
@@ -30,6 +31,8 @@ import {
 import type { RequiredCheck, RulesFacts } from './prStateBranch.js'
 import { parseCheckRunsPage, parseStatusesPage } from './prStateChecks.js'
 import type { Listing, Page } from './prStateChecks.js'
+import { parseWorkflowRunsPage, workflowFileName } from './prStateWorkflows.js'
+import type { WorkflowRun, WorkflowRuns } from './prStateWorkflows.js'
 import { readReviewList } from './publishFacts.js'
 import { parsePullMergeFacts } from './prStatePull.js'
 import type { ReviewOpinion } from './prStateReviews.js'
@@ -57,12 +60,13 @@ async function readList<T>(
   path: string,
   take: (body: unknown) => { items: T[]; total: number | null },
   checkCount: boolean,
-): Promise<{ items: T[]; complete: boolean }> {
+): Promise<{ items: T[]; complete: boolean; limited?: boolean }> {
   const read = { items: [] as T[], total: null as number | null, lastPageSize: 0 }
+  const query = path.includes('?') ? '&' : '?'
   return softReadUnlessLimited({ items: read.items, complete: false }, async () => {
     const end = await eachPage(
       http,
-      (page) => `${path}?per_page=${PAGE_SIZE}&page=${page}`,
+      (page) => `${path}${query}per_page=${PAGE_SIZE}&page=${page}`,
       (body) => {
         const got = take(body)
         read.items.push(...got.items)
@@ -71,7 +75,9 @@ async function readList<T>(
       },
       MAX_LIST_PAGES,
     )
-    if (end !== 'last') return { items: read.items, complete: false }
+    if (end !== 'last') {
+      return { items: read.items, complete: false, limited: end === 'limit' }
+    }
     if (!checkCount) return { items: read.items, complete: true }
     const complete =
       read.total === null ? read.lastPageSize < PAGE_SIZE : read.items.length === read.total
@@ -138,6 +144,24 @@ async function readChecks(
   return { entries: read.items, complete: read.complete }
 }
 
+/** The workflow runs on the head: all of them, or why they are not all here. */
+async function readWorkflowRuns(http: GithubHttp, path: string): Promise<WorkflowRuns> {
+  let counted = 0
+  const read = await readList(
+    http,
+    path,
+    (body) => {
+      const page = parseWorkflowRunsPage(body)
+      counted = page.total
+      return page
+    },
+    true,
+  )
+  if (read.limited || counted > PAGE_SIZE * MAX_LIST_PAGES) return 'too_many'
+  // one entry that cannot be read might be the newest
+  return read.complete && !read.items.includes(null) ? (read.items as WorkflowRun[]) : 'unreadable'
+}
+
 /** How many commits the base is ahead of the head; null when the compare read failed or is not a number. */
 const readBehindBy = (http: GithubHttp, path: string): Promise<number | null> =>
   softReadUnlessLimited(null, async () => parseBehindBy((await readGithub(http, path)).body))
@@ -197,17 +221,37 @@ export async function readPrState(
       parseCheckRunsPage,
     ),
     statuses: await readChecks(http, `${base}/commits/${pull.headSha}/status`, parseStatusesPage),
+    repo,
+    workflowRuns:
+      (rules?.requiredWorkflows.length ?? 0) > 0
+        ? await readWorkflowRuns(http, `${base}/actions/runs?head_sha=${pull.headSha}`)
+        : [],
     reviews: await readStandingReviews(http, repo, number, sleep),
   }
   return classifyPrState(inputs)
 }
 
-/** The stale-approval rule of one branch: two reads (the rules, classic protection). */
-export async function readStaleApprovalRule(
+/**
+ * What `doctor` says about one branch: the stale-approval rule, the file names of the workflows its rules
+ * require (null for a name a sentence should not repeat) and whether a merge rule cannot be judged. Two
+ * reads (the rules, classic protection).
+ */
+export async function readBranchApprovalRules(
   http: GithubHttp,
   repo: RepoKey,
   branch: string,
-): Promise<StaleApprovalRule> {
+): Promise<{
+  stale: StaleApprovalRule
+  workflows: (string | null)[]
+  requiresWorkflows: boolean
+  mergeGates: boolean
+}> {
   const rules = await readRules(http, repo, branch)
-  return classifyStaleApprovalRule(rules, (await readClassicView(http, repo, branch)).classic)
+  const { classic } = await readClassicView(http, repo, branch)
+  return {
+    stale: classifyStaleApprovalRule(rules, classic),
+    workflows: rules?.requiredWorkflows.map((w) => workflowFileName(w.path)) ?? [],
+    requiresWorkflows: rules?.requiresWorkflows ?? false,
+    mergeGates: rules?.mergeGates ?? false,
+  }
 }
