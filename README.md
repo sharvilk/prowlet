@@ -74,7 +74,7 @@ Always name the `beta` tag when you install or update. To update, run the same i
 again, then `prowlet restart` once so the background service restarts on the new code (it also rewrites the startup file when the new
 release writes a different one, so it is the only command to run; `prowlet service install` does the same and also sets up a
 service that is not there yet). If you have the menu bar owl, run `prowlet menubar install` after an update too: the
-owl shows the new menu text by itself, but the app that draws it is rebuilt only by that command (or `prowlet init`);
+owl shows the new menu text by itself, but the app that draws it, with its pictures and how often it asks, is rebuilt only by that command (or `prowlet init`);
 `prowlet menubar status` and `prowlet doctor` say when it is out of date. Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
 locations from the shell you run it in; if one is not found there it restarts the service as it is and says so. On a Mac, a changed startup file is loaded only from a screen session (Terminal on the Mac itself): over SSH, from cron or under `sudo -u` the service is restarted as it is, the file is left alone, and one line says to run `prowlet restart` at the screen.
 
@@ -1876,10 +1876,35 @@ and quitting it never stops a review.
  └──────────────────────────────────────────────────────┘
 ```
 
-The example uses invented repositories. The owl has a picture per state, and each is a different shape, never a colour
-or a movement alone: the plain face when nothing needs you, a dot when something does (the count is written beside
-it), narrowed eyes while a review runs, closed eyes while reviewing is paused, and crossed eyes when something is wrong.
-Its spoken name, for VoiceOver, says the same in words ("PRowlet, 2 pull requests need you").
+The example uses invented repositories. The owl has a picture per state. Its eyes or the tilt of its head differ in
+every one, so the colour is never the only sign: green means all is well, grey that no reviews run now, rose that only
+you can fix it.
+
+| The owl | State | What it means |
+| --- | --- | --- |
+| green, eyes open | Watching | nothing waits, nothing runs |
+| head tilted | Needs you | pull requests wait for you; their number is beside the owl |
+| eyes on its work | Reviewing | a review runs |
+| head tilted, eyes on its work | Needs you, and reviewing | both at once |
+| grey, one eye open | Waiting for Claude | the Claude usage limit; it goes on by itself |
+| eyes looking aside | Trying again | GitHub or Claude does not answer or slows PRowlet down; it retries by itself |
+| asleep under a moon | Quiet hours | the hours in which you told it not to review |
+| happy eyes | Just approved | for a minute after PRowlet approved a pull request |
+| grey, eyes closed | Paused | you paused it |
+| rose, crossed eyes | Problem | it does not run, Claude is off for your account, reviews keep failing, or GitHub signed you out |
+
+When two are true at once, the owl shows the more pressing one: a problem, then a pause or the wait for Claude, then what
+needs you, then an approval, a review, trying again and quiet hours. Its spoken name, for VoiceOver, says the state in
+words ("PRowlet, 2 pull requests need you").
+
+**It updates within seconds.** Every 2 seconds the owl reads the size and change time of PRowlet's state database, which
+starts no program, and asks for the menu when they changed, when a time it was told of comes (quiet hours, the usage
+limit, the minute after an approval), when the Mac wakes, after a click, and at least every 30 seconds. Each question
+costs about 0.2 seconds of processor time.
+
+After you upgrade PRowlet, run `prowlet menubar install`: the app that draws the owl is rebuilt only by that command, so
+an older one keeps its pictures and its 30-second updates until then. `prowlet menubar status` and `prowlet doctor` say
+when it is out of date.
 
 A row's reason is a short phrase shown whole ("From a fork", "Review no longer asked"); when a row is long, the
 repository's owner is left out first. While reviewing is paused the first row says since when and how many reviews wait
@@ -1900,7 +1925,7 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   which macOS already has, signs it with an ad-hoc signature (`codesign -s -`, no developer account) and starts it with
   a launchd user agent at login. The app lives in `~/.prowlet/menubar/PRowlet.app` and the agent file is
   `~/Library/LaunchAgents/dev.prowlet.menubar.plist`. If macOS asks, allow PRowlet under System Settings > Menu Bar.
-- **It stores nothing and computes nothing.** Every 30 seconds it asks `prowlet` for the menu, which reads the same
+- **It stores nothing and decides nothing about your reviews.** It asks `prowlet` for the menu, which reads the same
   state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
   each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
   answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something moves into

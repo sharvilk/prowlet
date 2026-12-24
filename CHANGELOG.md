@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The menu bar owl has new pictures and ten states: it now also shows needs-you with a review running, waiting for
+  Claude, trying again, quiet hours and a just-posted approval, and the menu says until when quiet hours last.
+- The menu bar owl updates within seconds instead of every 30 seconds. Run `prowlet menubar install` after upgrading to
+  get the new pictures and updates; until then the older owl keeps working.
+
 ## [0.1.0-beta.19] - 2026-12-23
 
 ### Added
