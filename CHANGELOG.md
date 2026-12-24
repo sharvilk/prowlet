@@ -26,6 +26,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The help no longer lists `replies`, `stats`, `eval` and `self-review`, which did nothing yet. Typing one is now an
+  unknown command (exit 2).
 - A review PRowlet has started is finished and posted, unless PRowlet itself was cut off. A teammate reviewing first, or
   you or your team being taken off the requested reviewers while it reads, no longer leaves it as a private draft, and a
   push no longer loses it: it is carried to the new commit, where it waits for the head to stand still, unless you or
@@ -33,7 +35,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - PRowlet never approves or requests changes over a review of your own: one you wrote after the last time you were asked,
   or while PRowlet was reading, leaves it a Comment, and your notification says why. Once you or your team are
   taken off by hand, new commits bring no follow-up until you are asked again; a request used up by a review does not
-  count as that. Where a review runs although you may have been taken off before it began (the follow-up of PRowlet's
+  count as that. `prowlet review` and Review again count as asking too, for the review they start and only when you
+  ask after your own review; such an ask never approves over your own request for changes. Where a review runs although you may have been taken off before it began (the follow-up of PRowlet's
   own request for changes, or a timeline that cannot be read whole), it only comments, and your notification says why.
 - A match of the safety scan no longer keeps the finished review from its author. It is posted as a Comment (a private
   draft where the repository does not post), says that PRowlet does not approve the commit and where to look, and is

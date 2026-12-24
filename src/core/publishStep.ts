@@ -36,6 +36,7 @@
 
 import { changedFilesOf } from './changedFiles.js'
 import { stillRequests } from './changeRequest.js'
+import type { Clock } from './ports.js'
 import type { RequestLevels } from './changeRequest.js'
 import {
   findOrphanRequest,
@@ -245,9 +246,11 @@ export type PublishStepInput = {
   diagrams: boolean
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
-  state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
+  state: Pick<WatchState, 'login' | 'teamIds' | 'paused' | 'ownAsks'>
   notified: NotifiedJob
   now: number
+  /** The time as it passes: the owner's own ask is compared with GitHub's clock at the read that needs it. */
+  clock: Clock
   /** Read-only: every read the step makes goes through it. */
   http: GithubHttp
   /** The repository's `publish` setting as of this turn. */
@@ -547,6 +550,7 @@ export type DecisionInput = Pick<
   | 'publish'
   | 'approval'
   | 'state'
+  | 'clock'
   | 'http'
   | 'sleep'
   | 'readState'
@@ -589,7 +593,7 @@ export async function wouldApprove(input: DecisionInput): Promise<boolean> {
 async function neverApproved(input: DecisionInput, p: Plan): Promise<boolean> {
   const { job, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-  if ((await ownWords(input, repo))?.why === 'own_review') return true
+  if ((await ownWords(input, repo, true))?.why === 'own_review') return true
   if (p.viewer === null) return false
   return (await findViewerReviews(http, repo, job.number, p.viewer, job.headSha)).scanHeld
 }
@@ -1362,7 +1366,7 @@ export async function approvalLook(
   )
   // a reason that lifts by itself leaves a hold, and none is made over a review of the owner's own
   if (why === null || liftsByItself(why)) {
-    const held = await ownWords(input, repo)
+    const held = await ownWords(input, repo, true)
     if (held !== null && (why === null || held.why === 'own_review')) return { why: held.why }
   }
   if (why === null) return null
@@ -1371,10 +1375,14 @@ export async function approvalLook(
     : { why }
 }
 
-/** Holds an approval or a request back where the owner's own review stands, or where that could not be read. */
+/**
+ * Holds an approval or a request back where the owner's own review stands, or where that could not be read.
+ * `requestHolds`, for an approval: their own request for changes holds although they asked for this review afterwards.
+ */
 async function ownWords(
   input: DecisionInput,
   repo: string,
+  requestHolds: boolean,
 ): Promise<{ why: 'own_review' | 'unreadable'; cut?: 'reviews_cut' | 'reviews_partial' } | null> {
   const { login, teamIds } = input.state
   if (login === null) return { why: 'unreadable' }
@@ -1384,6 +1392,7 @@ async function ownWords(
     input.job.number,
     { login, teamIds },
     input.job.claimedAt ?? Number.POSITIVE_INFINITY,
+    { at: input.state.ownAsks[input.job.jobId], requestHolds, clock: input.clock },
   )
   if (stands === false) return null
   if (stands === true) return { why: 'own_review' }
@@ -1492,7 +1501,7 @@ export async function requestLook(
   })
   if (!still) return 'dismissed'
   const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
-  const held = await ownWords(input, repo)
+  const held = await ownWords(input, repo, false)
   return held === null ? null : (held.cut ?? held.why)
 }
 
@@ -1830,7 +1839,7 @@ async function heldByOwnReview(input: PublishStepInput, repo: string, p: Plan): 
   const { decision } = p
   if (decision.kind !== 'comment') return p
   if (!liftsByItself(decision.notApproved) && decision.notApproved !== 'not_reread') return p
-  if ((await ownWords(input, repo))?.why !== 'own_review') return p
+  if ((await ownWords(input, repo, true))?.why !== 'own_review') return p
   return { ...p, decision: { ...decision, notApproved: 'own_review' } }
 }
 

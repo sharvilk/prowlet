@@ -3633,13 +3633,53 @@ PRowlet sends no approval and no request for changes over a review of the owner'
  the owner's submitted reviews without PRowlet's marker (any state, a thread reply included)
         none ─► does not stand (no timeline read)
         one submitted after the review was claimed (ReviewJob.claimedAt; for a hold, when it was made) ─► stands
+        else the owner asked for this job's review on this Mac in a later second than the newest of them
+             (WatchState.ownAsks[jobId]) ─► does not stand (no timeline read), unless this is an approval and
+             their standing opinion is a request for changes
         else the newest of them is not older than the newest review_requested for the owner or a team of theirs ─► stands
                                                   older than it (asked again since) ─► does not stand
  reviews unreadable or cut, or the timeline unreadable ─► cannot say: held the same way
 ```
 
-Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. Asked again at
-10:30 instead of no request after 10:00: it may approve.
+**The ask on this Mac.** `prowlet review`, and Review again in the window and the terminal UI, run `reviewCommand`, which
+tells `WatchStore.requestReview` that the ask is the owner's own. The store keeps the time in the `kv` table under
+`ownAsks`, as `{ "<job id>": <milliseconds> }`. A job is one commit of one pull request, so the ask reaches that review
+and the held approval it may leave, and nothing else:
+
+```text
+ requestReview                                          ownAsks[job]
+   queued ──► moved up          (the owner's own ask)   set
+   done, failed, dropped, backlog ──► queued  (own)     set
+   the same, asked by a dismissal of a finding          dropped
+   reviewing                                            unchanged: the running review started without it
+ saveCheck
+   a later push                 a new job               none
+   a head that comes back       the old row revived     dropped
+ requeueDryReviews              done in a dry run ──► queued        dropped (the dry review answered the ask)
+ requeueBudgetFailures          out of budget ──► queued            kept (the money was raised for that review)
+```
+
+**Two clocks.** The ask's time is this Mac's and the review's is GitHub's, and a wrong ask time could let an approval go.
+So `ownReviewStands` reads the reviews through `recordGithubDate` (`githubDate.ts`) and moves the ask by the difference
+between that answer's `date` header and this Mac's clock at that moment:
+
+```text
+ Mac 5 minutes fast:  asked 11:00 (stored 11:05) · owner comments 11:03 · date − Mac = −5 min ─► ask 11:00 ─► stands
+ no date header:      the difference is unknown ─► the ask does not count
+```
+
+A review's time and the `date` header are whole seconds, so only an ask a second or more later counts, and one made within
+a second or two of the review may not. The difference is read when the reviews are, not when the ask was made: a Mac clock
+changed between the two is not noticed. The claim time needs no correction: a fast Mac clock only sends the question on to
+GitHub's requests, and a slow one holds back.
+
+Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. With a request on
+GitHub at 10:30 it may approve. With Review again at 11:30 instead, the review that click starts may approve, and the
+follow-up of a 12:00 push posts a Comment again.
+
+An ask on this Mac never lets PRowlet approve over the owner's own request for changes, whatever `hold_for_others` says:
+an approval under the same account would replace it. A request for changes of PRowlet's own is not held back by the
+owner's.
 
 | Road to an approval or a request | What looks | Held |
 | --- | --- | --- |
@@ -3647,7 +3687,7 @@ Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follo
 | a Comment decided with a reason that lifts by itself | before the post | `own_review` replaces the reason, so no hold is made |
 | a request for changes | `requestLook`, after everything else | `own_review`; a cut list says `reviews_cut` or `reviews_partial` |
 | taking PRowlet's request back, then approving | the take-back runs (it is PRowlet's own request); the approval passes `approvalLook` | the Comment |
-| a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` | the hold ends with a needs-you; cannot say: left for the next pass |
+| a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` with the ask of the job that made the hold | the hold ends with a needs-you; cannot say: left for the next pass |
 | found already posted after a crash | writes nothing | not applicable |
 
 The posted Comment says nothing of it. The owner's notification says
@@ -6735,6 +6775,8 @@ whenever one of them cannot be read (the pull request, its commit list, its stat
 them again and decides on what it reads. The step takes PRowlet's own standing request back when nothing asks for changes
 any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
 asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
+A review the owner asked for again after their own is not such a case: the ask is read here by the same rule as in the
+publish step, so the second reading runs and that review may approve.
 
 Earlier findings are asked about once, before the second reading. What the second reading adds is linked by the
 cross-examination and folds with a carried finding of the same title and body; a reworded repeat of a carried finding is

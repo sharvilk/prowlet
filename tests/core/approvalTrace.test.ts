@@ -696,6 +696,41 @@ describe('what is known before a second reading, so that none is paid for', () =
     assert.match(t.step.notification?.summary ?? '', /review of your own/)
   })
 
+  describe('they asked for the review again after their own', () => {
+    /** The ask is an hour after their review; GitHub's `date` header and this Mac's clock agree. */
+    const askedAfter = (input: PublishStepInput): void => {
+      claimed(input)
+      input.state = {
+        ...input.state,
+        ownAsks: { [input.job.jobId]: Date.parse('2026-12-01T11:00:00Z') },
+      }
+      const { http, clock } = input
+      input.http = {
+        get: async (path, options) => {
+          const answer = await http.get(path, options)
+          const date = new Date(clock.now()).toUTCString()
+          return { ...answer, headers: { ...answer.headers, date } }
+        },
+      }
+    }
+    const setup = (review: ReturnType<typeof byOwner>): Spec => ({
+      publish: { ...APPROVING, reviews: [review], timeline: [asked] },
+      input: askedAfter,
+    })
+
+    it('reads deeply, and approves', async () => {
+      const t = await published(setup(byOwner('my own words')))
+      assert.equal(t.traces().length, 2)
+      assert.equal(t.panel.deepTrace, 'done')
+      assert.equal(t.rig.w.approved().length, 1, t.step.note)
+    })
+
+    it('pays for no second reading while their own request for changes stands', async () => {
+      const t = await once(setup({ ...byOwner('please fix this'), state: 'CHANGES_REQUESTED' }))
+      assert.match(t.step.notification?.summary ?? '', /review of your own/)
+    })
+  })
+
   it('the job may only comment, and the notification says why', async () => {
     const t = await once({
       input: (input) => {

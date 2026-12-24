@@ -490,9 +490,11 @@ export function build(over: Setup = {}) {
       login: over.login === undefined ? OWNER : over.login,
       teamIds: over.teamIds === undefined ? [TEAM_CORE] : over.teamIds,
       paused: over.paused ?? false,
+      ownAsks: {},
     },
     notified: { jobId: 1, repo: 'acme/api', number: 1, headSha: HEAD, title: 'a title' },
     now: NOW,
+    clock: { now: () => NOW },
     http: gh,
     writer: () => {
       built.writers++
