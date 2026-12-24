@@ -977,7 +977,7 @@ refused.
 
 A pull request is written by someone else and can be made as large as its author likes, so the pre-trust scan (the
 check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
-diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
+diff up to 4,000,000 characters, all the commit messages together up to 500,000 (one may be as long as that), the
 description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
 text goes to you, and that review is never posted. A [big pull request](#big-pull-requests) has no diff size: the scan
 reads it in slices of that size, and nothing is cut (at most 256 MiB of diff is read, a bound on memory, and 64 MiB of

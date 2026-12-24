@@ -10,8 +10,9 @@
 // PRowlet runs `claude -p --output-format stream-json --verbose`; the stream reader passes only
 // claude's own lines here (system, rate_limit_event and result), so the `api_retry` events of a run
 // are read by their fields before its text. A JSON array of events is still read if a run prints one. The only field
-// names used are the documented ones of the `api_retry` event (`type`, `subtype`, `error`); nothing is
-// known about the fields of a `rate_limit_event`, so those events are kept raw and never read.
+// names used are the documented ones of the `api_retry` event (`type`, `subtype`, `error`). A
+// `rate_limit_event` has been seen (it names the window and when it ends), but its fields are not documented:
+// those events are kept raw and never read, and the end of a limit comes from the run's text.
 
 import type { Ran } from './ports.js'
 import { stripHidden } from './markup.js'

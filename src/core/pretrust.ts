@@ -73,9 +73,7 @@ export type PreTrustLimits = {
   /** Characters scanned per source; text past the cap is not read and a `scan-truncated` signal is raised. */
   titleChars: number
   bodyChars: number
-  /** One commit message. */
-  commitChars: number
-  /** All commit messages together. */
+  /** All commit messages together; one message may use the whole of it. */
   commitsTotalChars: number
   /** The diff text, context and removed lines included. */
   diffChars: number
@@ -97,7 +95,6 @@ export type PreTrustLimits = {
 export const DEFAULT_LIMITS: PreTrustLimits = {
   titleChars: 2_000,
   bodyChars: 200_000,
-  commitChars: 20_000,
   commitsTotalChars: 500_000,
   diffChars: 4_000_000,
   reviewMdChars: 1_048_576,
@@ -108,17 +105,16 @@ export const DEFAULT_LIMITS: PreTrustLimits = {
 }
 
 /**
- * True when the scan would cut these commit messages (one past `commitChars`, or all of them past
- * `commitsTotalChars`). A cut is a `scan-truncated` hit, so such a pull request can never be posted:
- * the reviewer asks before spending anything on it.
+ * True when the scan would cut these commit messages (all of them together are past `commitsTotalChars`).
+ * A cut is a `scan-truncated` hit, so such a pull request can never be posted: the reviewer asks before
+ * spending anything on it.
  */
 export function commitsPastScan(
   messages: readonly string[],
-  limits: Pick<PreTrustLimits, 'commitChars' | 'commitsTotalChars'> = DEFAULT_LIMITS,
+  limits: Pick<PreTrustLimits, 'commitsTotalChars'> = DEFAULT_LIMITS,
 ): boolean {
   let total = 0
   for (const message of messages) {
-    if (message.length > limits.commitChars) return true
     total += message.length
     if (total > limits.commitsTotalChars) return true
   }
@@ -2166,8 +2162,7 @@ function scanAll(c: Collector, input: PreTrustInput, limits: PreTrustLimits): vo
   for (let k = 0; k < input.commitMessages.length; k++) {
     c.at = 'commit'
     const where: Where = { source: 'commit', commit: k }
-    const cap = Math.min(limits.commitChars, budget)
-    const part = capped(input.commitMessages[k]!, cap)
+    const part = capped(input.commitMessages[k]!, budget)
     budget -= part.text.length
     if (part.cut) emit(c, where, 'scan-truncated', undefined)
     scanUnit(c, where, proseLines(part.text))

@@ -1,5 +1,5 @@
-# Re-runs a CI or macOS run whose only failures are jobs GitHub never started. GitHub's free macOS pool is often out of capacity,
-# and a job it cannot place is cancelled before any step runs ("not acquired by Runner of type hosted"). A real failure,
+# Re-runs a CI run whose only failures are jobs GitHub never started. A job GitHub cannot place, because its free pool is
+# out of capacity, is cancelled before any step runs ("not acquired by Runner of type hosted"). A real failure,
 # a job that ran any step or had a runner, is never re-run. A pull request run that a newer push superseded is not
 # re-run either: its queued jobs end cancelled the same way, and re-running it would cancel the newer run. A run is
 # superseded only when GitHub lists a CI run for the same branch created after it; the list can leave the run itself
@@ -13,7 +13,7 @@ name: CI re-run
 
 on:
   workflow_run:
-    workflows: [CI, macOS]
+    workflows: [CI]
     types: [completed]
 
 permissions:

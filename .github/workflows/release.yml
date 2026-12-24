@@ -63,9 +63,11 @@ jobs:
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
+          # A cancelled run says nothing about the commit: macOS starts again when GitHub had no Mac free, and such a
+          # run may end after one that passed. A failure still counts, and with cancelled runs alone the check is missing.
           gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" > "$RUNNER_TEMP/checks.json"
           for name in "build & test (node 22)" "build & test (node 24)" "build & test (macOS)" "leak scan (tracked files)"; do
-            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
+            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed" and .conclusion != "cancelled")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
             if [ "$conclusion" != success ]; then
               echo "::error::the check \"$name\" is $conclusion on $SHA, not success: fix or re-run it on that commit (macOS: gh workflow run macos.yml --ref <this tag>), then re-run this job"
               exit 1
