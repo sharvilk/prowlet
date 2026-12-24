@@ -1161,7 +1161,9 @@ export async function claimAndReview(
     )
     if (attempt > 0) {
       const totals = sumUsage(passes.map((p) => p.usage))
-      log({ kind: 'review_usage', ...target, detail: attemptSentence(attempt, totals) })
+      const again = passes.filter((p) => p.askedAgain === true).map((p) => p.pass)
+      const detail = attemptSentence(attempt, totals, again)
+      log({ kind: 'review_usage', ...target, detail })
     }
   })
 

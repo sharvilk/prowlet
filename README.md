@@ -230,6 +230,16 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
+A lens, the cross-examination or the refuter that ends normally but answers with something PRowlet cannot read is asked
+once more, with the same prompt and one sentence saying so, and only that second answer counts. At most two passes of one
+review are asked again, each once, and `prowlet log` says which (`the correctness pass was asked again`). Both runs are
+counted in what the review used. The review fails, and is tried again from the start up to the limit of
+[claim attempts](#limits-timeouts-and-tries), when the second answer cannot be read either, when a third pass answers
+that way, or when its money has nothing left for another run. A pass that ran out of time or money, met a usage limit or
+broke a safety rule is never asked again. The failure says `the reviewer's answer could not be read`, with the answer's
+length and what it held (no JSON object, one that does not parse, several different ones), never its text. A [big pull
+request](#big-pull-requests), and the second reading before an approval, go on without such a pass, as they always have.
+
 Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
 request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook.
 
@@ -1003,7 +1013,7 @@ refused.
 
 A pull request is written by someone else and can be made as large as its author likes, so the pre-trust scan (the
 check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
-diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
+diff up to 4,000,000 characters, all the commit messages together up to 500,000 (one may be as long as that), the
 description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
 text goes to you, and that review is never posted. A [big pull request](#big-pull-requests) has no diff size: the scan
 reads it in slices of that size, and nothing is cut (at most 256 MiB of diff is read, a bound on memory, and 64 MiB of

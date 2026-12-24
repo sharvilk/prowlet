@@ -1164,6 +1164,24 @@ describe('what a review turn records and logs', () => {
     { pass: 'intent', usage: usedBy(1_000, cost) },
   ]
 
+  it('says in the log that a pass was asked again', async () => {
+    const h = harness()
+    enqueue(1)
+    const [first, second] = passes(1.5)
+    assert.ok(first !== undefined && second !== undefined)
+    h.setReviewer(() =>
+      Promise.resolve({
+        ...failResult('engine-error', 'the engine reported an error'),
+        passUsage: [first, { ...second, pass: 'correctness', askedAgain: true }],
+      } as PanelReviewResult),
+    )
+    await h.run('run', '--once')
+    assert.match(
+      (await h.run('log')).out,
+      /2 passes, .* API-equivalent; the correctness pass was asked again\n/,
+    )
+  })
+
   it('records the usage of an attempt that FAILED, and logs its totals', async () => {
     const h = harness()
     enqueue(1)

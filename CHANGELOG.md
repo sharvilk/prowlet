@@ -21,6 +21,32 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The footer of a review and of a private draft now says why each pass ran, on one line: "Lenses: correctness, intent,
   security (always); scrutiny (a lockfile changed)." `[publishing] footer_style = "names"` keeps the earlier line and
   `"one_line"` keeps only the footer's first line.
+
+### Fixed
+
+- A review is no longer thrown away, and started again from the beginning, the first time a lens, the
+  cross-examination or the refuter answers with something PRowlet cannot read. That pass is asked once more in the same
+  review, and only the second answer counts. At most two passes of a review are asked again, and `prowlet log` says
+  which. A big pull request and the second reading before an approval go on without such a pass, as before.
+- The failure for such an answer no longer says it "is not JSON", which was not always so. It says the answer could not
+  be read, how long it was, and whether it held no JSON object, one that does not parse, or several different ones.
+- Reading the file a follow-up check names in its answer takes time in step with the answer's length. A very long run of
+  numbers could hold the service up for seconds.
+- A pull request with one commit message over 20,000 characters (a long list from a squashed branch, for example) was
+  never reviewed: it failed as "too big for one review" at every push. One message may now be as long as all of them
+  together may be, 500,000 characters, and the safety scan still reads every one of them whole.
+- A review was thrown away with "a review pass opened a path outside its checkout" although nothing outside was opened: a
+  search for many files at once, written as one pattern of more than 512 characters, was not looked at and counted as a
+  way out. Patterns are now checked up to 8,192 characters, and one that starts with the checkout's path and then lists
+  more than 64 names no longer counts as a way out either. A pattern that still cannot be checked ends the review as
+  before: a longer one, or one with a way up or out that is over 512 characters or has more than 64 alternatives.
+- The same check now sees two more ways out: braces written so that they hide a folder outside, and a `..` with a space
+  behind it.
+
+## [0.1.0-beta.20] - 2026-12-24
+
+### Changed
+
 - The menu bar owl has new pictures and ten states: it now also shows needs-you with a review running, waiting for
   Claude, trying again, quiet hours and a just-posted approval, and the menu says until when quiet hours last.
 - The menu bar owl updates within seconds instead of every 30 seconds. Run `prowlet menubar install` after upgrading to
