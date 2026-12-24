@@ -781,7 +781,7 @@ describe('an earlier finding beside a second reading', () => {
         kept: true,
         lens: 'correctness',
         verdict: 'confirmed',
-        mustFix: { must: false, why: '' },
+        mustFix: { must: false, why: '', at: { head: HEAD } },
       },
     ],
   }
