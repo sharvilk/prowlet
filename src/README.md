@@ -239,8 +239,8 @@ prowlet usage   last 7 days (rolling)
 and the table header and the JSON `window` value say which (`today (calendar day)`, `last 7 days (rolling)`,
 `all time`). A pass that was cut off before `claude` printed its result (a time limit, a stop, an over-long output, a
 failed start) is a row with no figures: its cells are `-`, never zero, the sums add only what was reported, and a `*`
-(also for a pass that ran twice in an attempt, one row, when one of its runs reported nothing or not everything)
-after the dollars marks a row that includes such passes, with a note under the table. The `*` also marks a row with a
+after the dollars marks a row that includes such passes, with a note under the table. A pass that ran twice in one attempt
+is one row, and has the `*` when either of its runs reported nothing or not everything. The `*` also marks a row with a
 pass that reported tokens but no cost, or whose tokens came from the top-level `usage` (main thread only) because
 `modelUsage` was missing or incomplete: its dollars or tokens are understated. In `--json` those figures are `null`,
 `unreportedPasses` counts the passes with none and `partialPasses` the passes with partial figures.
