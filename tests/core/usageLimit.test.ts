@@ -275,6 +275,41 @@ describe('the pause a limit starts', () => {
     )
   })
 
+  it('counts a limit met again while its own wait is in force once, with the later end', () => {
+    const stated = 'You’ve hit your session limit · resets 3:45pm'
+    const first = pause(stated, '2026-11-26T20:00:00Z')
+    const again = pause('You’ve hit your session limit', '2026-11-26T20:01:00Z', first)
+    assert.deepEqual(
+      [again.hits, again.relimits, again.until, again.source, again.resetText],
+      [1, 0, first.until, first.source, first.resetText],
+    )
+    const short = pause('You’ve hit your session limit', '2026-11-26T20:00:00Z')
+    const longer = pause(stated, '2026-11-26T20:01:00Z', short)
+    assert.deepEqual([longer.hits, longer.relimits, longer.until], [1, 0, first.until])
+  })
+
+  it('names the limit whose end stands, and keeps what the early checks learned', () => {
+    const weekly = 'You’ve hit your weekly limit · resets Monday 12am'
+    const first = { ...pause(weekly, '2026-11-26T20:00:00Z'), early: 3 }
+    const again = pause('You’ve hit your session limit', '2026-11-26T20:01:00Z', first)
+    assert.deepEqual([again.scope, again.until], [first.scope, first.until])
+    assert.match(first.scope, /week/)
+    assert.equal(again.early, 3)
+  })
+
+  it('counts a limit met after the wait ended as one more in a row', () => {
+    const first = pause('You’ve hit your session limit', '2026-11-26T20:00:00Z')
+    const after = new Date(first.until + 1000).toISOString()
+    const second = pause('You’ve hit your session limit', after, first)
+    assert.deepEqual([second.hits, second.relimits], [2, 1])
+    // a wait a check ended early is over too
+    const cleared = pause('You’ve hit your session limit', '2026-11-26T20:01:00Z', {
+      ...first,
+      cleared: true,
+    })
+    assert.deepEqual([cleared.hits, cleared.relimits], [2, 1])
+  })
+
   describe('a stated time that cannot be believed', () => {
     it('backs off when the reset time went by seconds ago', () => {
       const p = pause(OBSERVED_FIVE_HOUR_LIMIT, '2026-11-26T04:00:30Z') // 20:00:30 PST, "resets 8pm"

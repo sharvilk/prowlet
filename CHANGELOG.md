@@ -16,12 +16,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
   Claude, trying again, quiet hours and a just-posted approval, and the menu says until when quiet hours last.
 - The menu bar owl updates within seconds instead of every 30 seconds. Run `prowlet menubar install` after upgrading to
   get the new pictures and updates.
+- A big pull request no longer holds up the ordinary ones that arrive while it is reviewed. Between its parts, before
+  the pass across and between the readings before an approval, `prowlet start` reviews and posts up to 3 ordinary pull
+  requests, then goes on with the big one. An ordinary one waits for the part that is running, not for the rest.
+  Claude still runs one pass at a time, and your pause, quiet hours, daily cap and usage limit hold as before. A
+  change to `config.toml` during a big review starts nothing beside it: it applies once that review is over.
 
 ### Fixed
 
 - After about a day the menu bar owl showed a problem that was not there ("Can't reach PRowlet") and stopped updating:
   every question it asked left a file open until macOS allowed no more. It now closes each one. This is in the app that
   draws the owl, so the fix needs `prowlet menubar install` too; until then, logging out and in clears it.
+- A branch with a merge rule PRowlet cannot check (code scanning, required deployments) no longer pays for a second
+  reading before an approval that could never be given. The review gives the rule as its reason, as before, and leaves
+  no held approval: removing the rule does not approve that commit; ask for the review again.
+- A review no longer ends when the follow-up check's second try is given a prompt too large for it: the answers of the
+  first try stand.
 
 ## [0.1.0-beta.19] - 2026-12-23
 

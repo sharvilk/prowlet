@@ -480,7 +480,9 @@ from now (`readUsagePause(value, now)`), so a pause whose recorded time lies in 
 that was far ahead) cannot slip past the first cap. With no usable time it backs off: 15 minutes, doubling for each limit in a row, up to 3 hours; limits more than a day apart are not "in a row", and
 when a stated reset keeps being hit straight away the longer back-off wins, so a misread time cannot make the queue
 spin. The back-off stops growing at 3 hours; what ends the waiting is the fifth re-limit in a row (below). The back-off
-count ends when a review works or when 24 hours pass between hits. The
+count ends when a review works or when 24 hours pass between hits. A limit met while the wait an earlier hit began is still
+in force (a review that was already running beside it) is the same limit: it is not counted again, and the later of the two
+ends stands. The
 pause, the job going back to `queued` and today's count taken back are written in one transaction
 (`holdForUsageLimit`). The pause is the state key
 `usageLimit` ([../ports/README.md](../ports/README.md)): a restart keeps it, and a stored value that is not a whole
@@ -790,14 +792,18 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
 
 `start` also runs the head-move pass ([below](#the-head-move-pass-headmovepassts)) from inside the watch step: after a
 watch pass that worked, when the clock has reached the pass's own next time (every 5 minutes; the first one right
-after the start). `run --once` never runs it.
+after the start). The gaps of a big review run it too, on the same clock. `run --once` never runs it.
 
 `start` also looks at the service log (`app.boundLog()`) in the watch step: the first turn, then once a day (and at once when the clock reads earlier than it did at the last look, so a clock set back never holds the next look), in a `--dry` service too: the log is the service's own
 housekeeping. A log over
 5 MB is cut down to `prowlet.log.1` (its newest 1 MB) and emptied in place. A failure is said once, in one line that
 names the file and not the error, and the loop goes on; it is tried again the next day without saying so again.
 
-Properties the tests pin: one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
+The review step is also handed the hook a big review uses to let ordinary ones pass
+([above](#a-big-review-lets-ordinary-ones-pass-loopts-bigreviewts-panelts)); the loop runs each gap with the same poll
+times and claim back-off.
+
+Properties the tests pin: one pass of one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
 scheduler call; a computed sleep or deadline that is not a number counts as the default poll interval, and no deadline
@@ -1312,6 +1318,81 @@ with their counts) for `prowlet findings` and the window; a file is in one of th
 The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletions` and `changed_files`, and takes a big
 one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours or the owner
 asked for it. A first review still waiting for its head to stand still stays in the queue.
+
+### A big review lets ordinary ones pass (`loop.ts`, `bigReview.ts`, `panel.ts`)
+
+Reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
+waits for the part that is running and not for the rest, the loop hands the review it starts a hook, and a big review
+calls it in three places: between two parts (the glance over skimmed files counts as a part), before the pass across,
+and before each deep reading an approval needs. An ordinary review never calls it.
+
+```text
+ big review:  diagnosis ─► part 1 ─► gap ─► part 2 ─► gap ─► pass across ─► checks ─► gap ─► deep reading ─► ...
+                                      │
+                                      ▼  one gap, in the same process; no pass of the big review runs meanwhile
+     stopped? ─ yes ─► back
+        │ no
+     poll due? ─ yes ─► watcher pass, and the head-move pass when it is due, both leaving the
+        │                pull requests under review alone ─ watcher pass failed ─► back
+        │
+     config.toml still reads as the settings in force? ─ no ─► back
+        │ yes
+     scheduler: run? (the big job does not count as running) ─ no ─► back
+        │ yes
+     claim an ordinary job ─► review it to its end, posted ─► again, at most 3 times ─► back
+                └─ nothing to claim ─► back
+```
+
+**What may start in a gap** is what the loop would start now: the same scheduler decision (paused, quiet hours, the
+daily cap, a usage limit, a throttle, the circuit breaker, the request reserve, an open session, a stop) and the same
+claim, asked-for jobs first. Three things differ (`claimReviewJob` with `Beside`):
+
+- a big pull request is never claimed beside another, whether it was asked for or has waited for 6 hours: it goes back;
+- no job of a pull request under review is claimed, and the watcher pass of a gap leaves that pull request pending
+  (`WatchDeps.leave`), so a head that moved is queued by a later pass, as when no pass could run during a review;
+- a job claimed once in a gap is not claimed again in it, so one that failed waits for the next gap.
+
+At most 3 (`ASIDE_MOST`) run in one gap, and a gap is followed by a pass of the big review (a part there is no money for
+opens none), so the big one always moves on; the fourth and later wait for the next gap. A
+new pull request still waits `first_review_wait_minutes` for its head to stand still, and one that is not ready at a
+gap waits for the next. A pull request is found by the gap's watcher pass only when a poll is due (GitHub's poll
+interval), so one that arrived in the last seconds of a part may wait one part more.
+
+**Approvals and settings in a gap.** With the watcher pass the gap runs the head-move pass when it is due, on the same
+5-minute clock as the loop's, so an approval given in one gap is taken back in a later one once its head has moved. The
+pull request under review is left out of it (`HeadMovePassDeps.leave`). While `config.toml` names another account than
+the one in force, the gap runs no head-move pass. The retention sweep waits for the loop. The settings in force are never
+replaced in a gap, so the big review ends under the ones it started with, and no review starts under settings the owner
+has changed: before every claim the gap reads `config.toml`, and when it differs from the settings in force, or cannot be
+read, nothing starts. For example, `approval_mode` goes from `balanced` to `strict` during part 2: the gap after it starts
+nothing, and the loop applies `strict` before it reviews the waiting pull request.
+
+**Who gets no gap.** `run --once` (one review and no more), any `--dry` run, and a big review reached without the loop.
+
+**What stays each review's own.** Both jobs are `reviewing` during a gap. Each has its own checkout, hold refs in the
+clone, money, usage rows, count for the day, published review and notifications. The big review's pool of money is in
+its own panel run, so the ordinary one's cost never counts against it, nor the reverse. No pass of the big review is
+running during a gap, and time limits are per pass, so none of its own runs out. The head is asked about before its
+next pass by the rule between any two passes (`headWatch.ts`), which asks nothing once half the budget is spent. Before
+a deep reading it is also asked again after the gap, however much is spent, and a head that moved gets no more readings:
+the review stands as one whose second reading did not finish. The
+clone is not tidied while the big review uses it. Nothing about standing aside is written to the database.
+
+| What happens in a gap | What becomes of the big review |
+| --- | --- |
+| The ordinary review fails, or its pull request moved | goes on; the failure counts as any other does |
+| It meets the usage limit | goes on and meets the limit at its next pass, if it is still there; nothing else starts while the queue is paused. When the big one meets it too while that wait is in force, it is the same limit and counts once. A big review that finishes all the same clears the pause, as any review that works does |
+| It trips the circuit breaker | goes on; nothing else starts in the hold |
+| An error nothing expected is thrown | goes on to its end and is posted; then the error ends the service, as it would have. If the big review then throws too, both errors are reported, one `prowlet: failed unexpectedly (<code>)` line each |
+| `config.toml` changes or stops reading | goes on under the settings it started with; nothing more starts in its gaps |
+| A stop request | both end and both go back to the queue |
+| The process is killed | at the next start both go back to the queue, once each, and their count comes off the day |
+
+`prowlet status` then reads `2 reviewing`, the menu bar `Reviewing 2 pull requests`, and the window lists both. The
+history of the ordinary one reads `review started while a large review stands aside`, and after a gap that ran
+reviews the big one's reads `the large review goes on: it stood aside for N reviews`. `doctor` and `service install`
+take a claimed job for life only within the longest review at the configured timeouts; a gap's watcher pass records
+`lastPassAt`, which they read as life too.
 
 ## The pre-trust scan (`pretrust.ts`)
 
@@ -6928,7 +7009,13 @@ the owner's own stands or a review already on the pull request carries the scan'
 are read for this. The posted review and the notification then give that reason, not the missing second reading (`not_reread`
 becomes `taken_off` or `own_review`). Otherwise it asks the publish step's decision over facts it reads itself, and it says yes
 whenever one of them cannot be read (the pull request, its commit list, its state) or the call throws: the step reads
-them again and decides on what it reads. The step takes PRowlet's own standing request back when nothing asks for changes
+them again and decides on what it reads.
+
+It answers no as well where the base branch has a merge rule PRowlet cannot judge (code scanning, required
+deployments, a workflows rule it cannot read): no approval can come of the review, so no second reading is paid for.
+The Comment and the owner's notice still give the rule as the reason, as they would after a second reading. No held
+approval is left, so removing the rule later approves nothing: the commit was never read as an approval needs. Asking
+for the review again, or a new commit, reads it afresh. The step takes PRowlet's own standing request back when nothing asks for changes
 any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
 asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
 A review the owner asked for again after their own is not such a case: the ask is read here by the same rule as in the
@@ -7265,7 +7352,8 @@ are listed and counted apart.
 **A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
 opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
 full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
-and it follows the rules of any optional pass: a hard failure ends the review; anything else leaves the first answers,
+and it follows the rules of any optional pass, with one exception: a hard failure ends the review; anything else leaves
+the first answers (a prompt too large for this second try included, which on the first try ends the review),
 so the finding stays open, and the lens record still says the check ran.
 
 **What is kept of the answers.** `PanelResult.earlier.checked`, stored as `coverage.followUp` and added to the

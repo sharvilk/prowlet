@@ -143,6 +143,8 @@ export type HeadMovePassDeps = {
    * approved outcome is re-reviewed at once.
    */
   onNewCommits?: boolean
+  /** Pull requests under review: this pass decides nothing for them. A lost request for changes is still recorded. */
+  leave?: readonly { repo: string; number: number }[]
   /** `[rereview] quiet_minutes`: how long the new head must have been the head first (with `onNewCommits`). Absent counts as 0. */
   quietMinutes?: number
   /**
@@ -875,6 +877,9 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         }
 
   for (const [at, { repo, number }] of pulls.entries()) {
+    const left = (l: { repo: string; number: number }): boolean =>
+      asciiLower(l.repo) === asciiLower(repo) && l.number === number
+    if (deps.leave?.some(left) === true) continue
     report.pulls++
     try {
       const outcomes = store.listOutcomes(repo, number)

@@ -316,6 +316,25 @@ export function pauseAfterLimit(input: {
       early: previous.early,
     }
   }
+  // The wait this limit began is still in force, so the review that met it now was already running beside the first:
+  // the same limit, not one more in a row. The later of the two ends stands, with what it was said of, and what the
+  // early checks have learned stays.
+  if (previous !== null && !previous.cleared && previous.until > now) {
+    const fresh = pauseAfterLimit({ ...input, previous: null })
+    const later = fresh.until > previous.until ? fresh : previous
+    const { until, source, resetText, scope } = later
+    const { hits, relimits, early } = previous
+    return {
+      ...fresh,
+      ...(early === undefined ? {} : { early }),
+      until,
+      source,
+      resetText,
+      scope,
+      hits,
+      relimits,
+    }
+  }
   const recent = previous !== null && now - previous.at < HITS_FORGOTTEN_AFTER_MS
   const hits = recent ? previous.hits + 1 : 1
   const backoff = now + backoffMs(hits)

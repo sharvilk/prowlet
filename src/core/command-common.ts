@@ -95,7 +95,10 @@ export async function withState(
     store.setRetention(loaded.config.limits)
     return await work({ config: loaded.config, store, context })
   } catch (error) {
-    context.io.err(`prowlet: failed unexpectedly (${errorCodeOf(error)})\n`)
+    // one line for each error, so that a second one does not hide the first
+    for (const one of error instanceof AggregateError ? error.errors : [error]) {
+      context.io.err(`prowlet: failed unexpectedly (${errorCodeOf(one)})\n`)
+    }
     return EXIT_FAILED
   } finally {
     store.close()

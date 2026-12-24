@@ -72,6 +72,8 @@ const SEAT_KINDS: ReadonlySet<string> = new Set([
   'bad-cross',
 ])
 
+const pullKey = (job: { repo: string; number: number }): string => `${job.repo}#${job.number}`
+
 /** The pause with no check asked for: the one that is running is it. */
 function withoutAsk(pause: UsagePause): UsagePause {
   const rest = { ...pause }
@@ -124,7 +126,11 @@ export type SchedulingCondition =
 export type StartTicket = { day: string }
 
 export type Scheduling = {
-  nextAction(): Promise<NextAction>
+  /**
+   * `besides` is the job of a big review that stands aside: it does not count as the review that is running, and a
+   * queued job of a pull request under review does not count as queued.
+   */
+  nextAction(besides?: number): Promise<NextAction>
   /** Counts a review against today's cap; call it when a job has been claimed and is about to run. */
   recordStart(): StartTicket
   /** A review worked: the seat is evidently available, so the back-off count and the circuit breaker start again. */
@@ -213,9 +219,12 @@ export function createScheduling(deps: {
     return hold
   }
 
-  const input = (interactive: InteractiveState) => {
+  const input = (interactive: InteractiveState, besides?: number) => {
     const now = clock.now()
     const jobs = store.listJobs(['queued', 'reviewing'])
+    const underReview = new Set(
+      besides === undefined ? [] : jobs.filter((j) => j.state === 'reviewing').map(pullKey),
+    )
     const waits =
       deps.dry === true
         ? { until: new Map<number, number>(), ids: [], earliest: null }
@@ -223,9 +232,11 @@ export function createScheduling(deps: {
     return {
       now,
       config,
-      queued: jobs.filter((j) => j.state === 'queued' && !waits.until.has(j.id)).length,
+      queued: jobs.filter(
+        (j) => j.state === 'queued' && !waits.until.has(j.id) && !underReview.has(pullKey(j)),
+      ).length,
       firstReviewReadyAt: waits.earliest,
-      running: jobs.some((j) => j.state === 'reviewing'),
+      running: jobs.some((j) => j.state === 'reviewing' && j.id !== besides),
       paused: store.getState().paused,
       pausedFor: store.getState().pausedFor,
       reviewsToday: store.reviewsOn(localDay(now, config.timeZone)),
@@ -397,17 +408,17 @@ export function createScheduling(deps: {
   }
 
   return {
-    async nextAction() {
+    async nextAction(besides) {
       await earlyCheck()
       let interactive: InteractiveState = 'closed'
-      let decision = decide(input(interactive))
+      let decision = decide(input(interactive, besides))
       if (decision.action === 'run' && config.waitForInteractive) {
         try {
           interactive = await sessions.detect()
         } catch {
           interactive = 'unknown'
         }
-        decision = decide(input(interactive))
+        decision = decide(input(interactive, besides))
       }
       if (decision.action !== 'run') return decision
       const pause = storedPause()
@@ -422,7 +433,7 @@ export function createScheduling(deps: {
         }
       }
       await settleCheck(pause)
-      return decide(input(interactive))
+      return decide(input(interactive, besides))
     },
 
     recordStart() {
