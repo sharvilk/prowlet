@@ -199,7 +199,7 @@ The alerts that watch it: `prowlet status` (the unsent count, the given-up count
 | Kind | Headline | Wants a reminder |
 | --- | --- | --- |
 | `draft_ready` | PRowlet: Draft ready | yes |
-| `needs_you` | PRowlet: Needs you | yes |
+| `needs_you` | PRowlet: Needs you, or a held pull request's own words (below) | yes |
 | `no_findings` | PRowlet: No findings | no |
 | `posted` | PRowlet: Review posted | no |
 | `approved` | PRowlet: Approved | no |
@@ -221,6 +221,28 @@ The counts use the review format's severities, `blocker`, `major`, `minor` and `
 A missing summary or a zero count is left out of the sentence, never printed as a placeholder. If nothing is left for
 the body (an empty title and no detail), the body repeats the headline, because `display notification` may refuse an
 empty text.
+
+### The headline of a held pull request
+
+A `needs_you` event about a pull request has its own words, chosen by `[notify] headline` (`heldHeadline` in
+`core/notifyEvent.ts` is the one place). A notice about PRowlet itself, and every other kind, is not touched.
+
+```text
+ row ── eventOf ──► event { kind: needs_you, draft: true when the row has a review id }
+                      │
+        headline ─────┤
+          reason_first│ "Draft ready, your own review needed" / "Your own review needed"   body: reason · title · counts
+          needs_you   │ "Needs you"                                                       body: title · counts · reason
+          reason_only │ the reason, without its full stop                                 body: title · counts
+                      │                              (reason · title · counts when the headline cut the reason)
+```
+
+The reason may use the whole 200-character body: the title is cut to what is left, and left out when under 12
+characters remain. Without a reason, `reason_only` says what `reason_first` says. The reminder's summary is the
+headline followed by ", untouched for 4 hours"; a long reason is cut so those words stay. The webhook's `text` and
+`content` read `PRowlet: <headline>: owner/repo#N · <reason>` and then the title with the counts on the next line;
+`event` is the same under every setting. The inbox, the terminal UI and the window get the words as the item's
+`headline`, which is absent where the kind's own words apply.
 
 ## Text from a pull request is hostile
 
@@ -323,6 +345,10 @@ the owner has not touched it since it was notified (`lastTouchedAt` is null or e
 sender sends the reminder; the item is marked `reminded` in the same transaction that writes the reminder row.
 
 ## Errors and what a person sees
+
+A `notify.headline` that is not one of its three words is a config error like the other `[notify]` keys
+(`'notify.headline': must be "reason_first", "needs_you" or "reason_only"`): the command prints it and exits 1, and a
+running `start` keeps the settings it read last.
 
 Every outcome is a `NotifyResult`; nothing is thrown, even for a missing, null or non-text setting, so a failed notification cannot stop the watcher. The sender logs only a give-up and the first failure of a channel's episode; the "Limits and failures" table says what is recorded, and the notification text is never logged.
 
