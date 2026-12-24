@@ -166,6 +166,8 @@ export type PublishFindings = {
    * Absent when there is none.
    */
   fixFirst?: readonly string[]
+  /** Set where nothing above a nit is approved (`strict`), so no finding is one that can follow the merge. */
+  noneCanFollow?: true
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
@@ -833,6 +835,8 @@ function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
 /** The most lines of the list of what to fix first; the rest are counted. */
 const MAX_FIX_FIRST = 20
 
+const STRICT_SENTENCE = 'PRowlet approves nothing above a nit here.'
+
 /**
  * Why a listed entry is there: the sentence its answer gave, else what holds it whatever was answered. A major or a
  * blocker says so by its severity. A minor answered "it can follow" with nothing else to hold it is listed only where
@@ -850,8 +854,9 @@ function whyFirst(input: ReadInput, finding: CleanedFinding, kind: Kind): string
   ) {
     return 'It is about what the pull request says it does.'
   }
+  if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : STRICT_SENTENCE
   if (mustFix === undefined) return 'PRowlet did not settle whether it can follow.'
-  return mustFix.must ? '' : 'PRowlet approves nothing above a nit here.'
+  return mustFix.must ? '' : STRICT_SENTENCE
 }
 
 /**
@@ -2017,6 +2022,7 @@ function readInput(given: PublishInput): ReadInput | null {
         ...(foldedIn === undefined ? {} : { folded: foldedIn }),
         ...(requestingIn === undefined ? {} : { requesting: requestingIn }),
         ...readFixFirst(findings.fixFirst, [...groups.blocking, ...groups.questions]),
+        ...(findings.noneCanFollow === true ? { noneCanFollow: true as const } : {}),
       },
       lensesRan: lenses,
       notOpened: skipped,

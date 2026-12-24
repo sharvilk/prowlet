@@ -37,6 +37,7 @@ import {
   cleanReason,
   cleanedReasonLength,
   entryById,
+  HOLDS_NOTHING,
   findingsViewOf,
   holdSettingsOf,
   holdingKeysOf,
@@ -113,9 +114,11 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     const holds = view.holding.filter(
       (finding) => finding.dismissed === null && finding.setAsideByNote === null,
     )
-    const holding = holds.filter((finding) => finding.canFollow !== true)
+    const holding = holds.filter(
+      (finding) => finding.canFollow !== true && finding.holdsNothing !== true,
+    )
     const open = holding.length
-    const following = holds.length - open
+    const following = holds.filter((finding) => finding.canFollow === true).length
     const problems = new Set(holding.map((finding) => finding.sameProblemAs ?? finding.id)).size
     const lines = [
       view.holding.length === 0
@@ -130,6 +133,7 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
         const why = finding.fixFirst.why === '' ? '' : `: ${finding.fixFirst.why}`
         lines.push(`      fix before merging${why}`)
       }
+      if (finding.holdsNothing === true) lines.push(`      ${HOLDS_NOTHING}`)
       if (finding.outside !== undefined) lines.push(`      ${OUTSIDE_CLEARS}`)
       if (finding.restsRequest) {
         lines.push(

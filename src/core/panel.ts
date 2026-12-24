@@ -72,6 +72,7 @@ import {
   setAsideDismissed,
   settleEarlier,
   isSerious,
+  sinceAnswered,
   sinceRaised,
   unmetDismissedEarlier,
 } from './earlierFindings.js'
@@ -1511,22 +1512,23 @@ async function runPasses(
       missing: !inCommit.has(comparablePath(newPath(part.path))),
       changed: diffPaths,
     })
-  /** What changed since each raising commit, read once each; null for one that could not be read. */
+  /** What changed since each commit a finding was raised or answered at, read once each; null when unreadable. */
   const changes = new Map<string, ReadonlySet<string> | null>()
   async function readChanges(subjects: readonly EarlierFinding[]): Promise<void> {
     for (const part of subjects.flatMap(partsOf)) {
-      const from = part.raised?.head
-      const needed = isSerious(part) || part.mustFix?.must === true
-      if (!needed || from === undefined || changes.has(from)) continue
-      let paths: readonly string[] | null = []
-      if (from !== request.commit) {
-        try {
-          paths = (await request.changedSince?.(from)) ?? null
-        } catch {
-          paths = null
+      const marked = isSerious(part) || part.mustFix?.must === true ? part.raised?.head : undefined
+      for (const from of [marked, part.mustFix?.at?.head]) {
+        if (from === undefined || changes.has(from)) continue
+        let paths: readonly string[] | null = []
+        if (from !== request.commit) {
+          try {
+            paths = (await request.changedSince?.(from)) ?? null
+          } catch {
+            paths = null
+          }
         }
+        changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
       }
-      changes.set(from, paths === null ? null : new Set(paths.map(comparablePath)))
     }
   }
   const since = (
@@ -1546,19 +1548,33 @@ async function runPasses(
       changed: changes.get(part.raised?.head ?? '') ?? null,
     })
   /**
-   * Whether a fresh "it can follow" may take back a stored "fix it first": something the finding could rest on changed
-   * since it was raised, and this is not the very commit and text the "yes" was last held at.
+   * What changed for a `fixed`: since the finding was raised, and for a minor that must be fixed first also since that
+   * "yes" was given, so that asking again about the same code never clears it.
    */
-  const movedSince = (
+  const sinceCleared = (
     part: EarlierFinding,
     cited: string,
     opened: ReadonlySet<string>,
-  ): boolean => {
-    const held = part.heldAt
-    const sameText =
-      held?.text === undefined || request.textHash === undefined || held.text === request.textHash
-    if (held?.head === request.commit && sameText) return false
-    return since(part, cited, opened, true) === 'changed'
+  ): SinceRaised => {
+    const raised = since(part, cited, opened)
+    if (raised !== 'changed' || part.severity !== 'minor' || part.mustFix?.must !== true) {
+      return raised
+    }
+    const { at, ...answer } = part.mustFix
+    if (at === undefined) return 'unread'
+    return since({ ...part, raised: at, mustFix: answer }, cited, opened, true)
+  }
+  const sinceItsAnswer = (part: EarlierFinding): SinceRaised =>
+    sinceAnswered({
+      part,
+      fate: fateOf(diff, part.path),
+      textHash: request.textHash,
+      changed: changes.get(part.mustFix?.at?.head ?? '') ?? null,
+    })
+  /** What a fresh answer is given for. */
+  const answeredNow = {
+    head: request.commit,
+    ...(request.textHash === undefined ? {} : { text: request.textHash }),
   }
   /** The worst of an entry's parts: each needs its own reason. */
   const entrySince = (
@@ -1566,7 +1582,7 @@ async function runPasses(
     cited: string,
     opened: ReadonlySet<string>,
   ): SinceRaised => {
-    const found = partsOf(entry).map((part) => since(part, cited, opened))
+    const found = partsOf(entry).map((part) => sinceCleared(part, cited, opened))
     if (found.includes('unread')) return 'unread'
     return found.includes('unchanged') ? 'unchanged' : 'changed'
   }
@@ -1593,6 +1609,8 @@ async function runPasses(
   /** The files the findings of one follow-up try are about, by the names this diff gives them. */
   const filesAsked = (subjects: readonly EarlierFinding[]): string[] =>
     subjects.flatMap(partsOf).map((part) => newPath(part.path))
+  // Before the follow-up check, so that a check that fails leaves stored answers judged by what really changed.
+  await readChanges(earlier)
   if (asked.length > 0) {
     const reported = work
       .map((item) => item.finding)
@@ -1694,12 +1712,6 @@ async function runPasses(
         delete unanswered.mustFix
         byId.set(one.id, unanswered)
       }
-      await readChanges(
-        asked.filter((one) => {
-          const given = byId.get(one.id)
-          return given?.answer === 'fixed' || given?.mustFix?.must === false
-        }),
-      )
       checked = countFixed({
         asked,
         first,
@@ -1863,7 +1875,7 @@ async function runPasses(
       deletedInFull(finding.path, shown) ||
       (!unopenable(finding) && opened.has(comparablePath(finding.path)))
     if (verdict.mustFix !== undefined && (verdict.mustFix.must || read)) {
-      finding.mustFix = verdict.mustFix
+      finding.mustFix = { ...verdict.mustFix, at: answeredNow }
     }
     // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
     // only applies, when the verifier read the file it names and said why. Without both it stays blocking
@@ -2073,13 +2085,10 @@ async function runPasses(
         const entry =
           earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
         const opened = openedByFinding.get(entry.id) ?? followupOpened
-        return stands(part, cited, opened) && since(part, cited, opened) === 'changed'
+        return stands(part, cited, opened) && sinceCleared(part, cited, opened) === 'changed'
       },
-      moved: (part, cited) => {
-        const entry =
-          earlier.find((one) => partsOf(one).some((other) => other.id === part.id)) ?? part
-        return movedSince(part, cited, openedByFinding.get(entry.id) ?? followupOpened)
-      },
+      answered: sinceItsAnswer,
+      mark: answeredNow,
     })
     const lists = grouped()
     let { groups } = lists

@@ -23,7 +23,8 @@ import {
   disprovePrompt,
   followupPrompt,
 } from '../../src/core/prompts.js'
-import { BIG_OPTIONS, WIDE, review } from '../bigRig.js'
+import { runPanel } from '../../src/core/panel.js'
+import { BIG_OPTIONS, WIDE, added, bigPanel, request, review } from '../bigRig.js'
 import type { Sized } from '../bigRig.js'
 import { openApproval } from '../approvalFixtures.js'
 import { finding } from '../findingFixtures.js'
@@ -31,6 +32,7 @@ import {
   AGREED,
   GONE,
   PATH,
+  renaming,
   answered,
   confirming,
   deleting,
@@ -120,9 +122,10 @@ describe('what the panel keeps', () => {
 
   it('keeps the answer on the finding it was given for, and in the record', async () => {
     const panel = await run(confirming({ must_fix: false, must_fix_why: 'It can follow.' }))
-    assert.deepEqual(panel.blocking[0]?.mustFix, { must: false, why: 'It can follow.' })
+    const given = { must: false, why: 'It can follow.', at: { head: 'c'.repeat(40) } }
+    assert.deepEqual(panel.blocking[0]?.mustFix, given)
     const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
-    assert.deepEqual(record.findings[0]?.mustFix, { must: false, why: 'It can follow.' })
+    assert.deepEqual(record.findings[0]?.mustFix, given)
   })
 
   it('records a finding above a nit with no answer as not answered', async () => {
@@ -422,7 +425,8 @@ describe('a finding carried from an earlier review', () => {
     for (const answer of [YES, NO]) {
       const [earlier] = earlierOf(answer)
       assert.ok(earlier)
-      assert.deepEqual(carriedFinding(earlier, false).mustFix, answer)
+      const carried = carriedFinding(earlier, false).mustFix
+      assert.deepEqual([carried?.must, carried?.why], [answer.must, answer.why])
     }
     for (const none of [null, undefined]) {
       const [earlier] = earlierOf(none)
@@ -463,69 +467,201 @@ describe('a finding carried from an earlier review', () => {
   it('takes no "it can follow" from a check that did not open the file', async () => {
     assert.equal(await settled(undefined, { must_fix: false }, false), undefined)
   })
+})
 
-  /** What the change since the earlier review's commit did to the finding's file. */
-  const SINCE = {
-    changed: { changedSince: async () => [PATH] },
-    unchanged: { changedSince: async () => ['src/other.ts'] },
-    unread: { changedSince: async () => null },
-    'the same commit': { commit: HEAD, changedSince: async () => [PATH] },
-  }
-  const after = async (
-    stored: MustFix | undefined,
-    fresh: boolean | undefined,
-    since: keyof typeof SINCE,
-    opens = true,
-  ) => {
-    const reply = {
-      id: 'E1',
-      answer: 'still',
-      cited: 'src/a.ts:1 still does',
-      ...(fresh === undefined ? {} : { must_fix: fresh }),
-    }
-    const { panel } = await panelWith(
-      { followup: answered(JSON.stringify({ answers: [reply] }), opens) },
-      { earlier: earlierFindingsOf(recordOf(stored), {}) },
-      SINCE[since],
-    )
-    return panel.blocking[0]?.mustFix?.must
+/** Where a finding was first raised, where its answer was last given, and the commit under review. */
+const RAISED = 'a'.repeat(40)
+const MARK = 'b'.repeat(40)
+const NOW = 'c'.repeat(40)
+
+/** The record of a review at `MARK` that holds one finding, its answer given there. */
+const marked = (stored: MustFix | undefined, over: Partial<Finding> = {}) => {
+  const kept = finding('F1', {
+    severity: 'minor',
+    title: 'A small thing',
+    body: 'It goes wrong.',
+    path: PATH,
+    line: 1,
+    ...over,
+    ...(stored === undefined ? {} : { mustFix: { ...stored, at: { head: MARK, text: 't1' } } }),
+  })
+  const { panel } = outcomeOf({ kept: [kept] })
+  const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+  for (const one of record.findings) one.raised = { head: RAISED, text: 't1' }
+  return { ...record, headSha: MARK }
+}
+
+type Later = {
+  commit?: string
+  textHash?: string
+  /** The files that changed since `MARK`; null when git cannot say. Since the raising commit the file always did. */
+  since?: string[] | null
+}
+
+const followingUp = async (
+  record: ReturnType<typeof marked>,
+  reply: Record<string, unknown>,
+  later: Later = {},
+  replies: Parameters<typeof panelWith>[0] = {},
+) => {
+  const since = later.since === undefined ? [PATH] : later.since
+  const answer = { id: 'E1', answer: 'still', cited: 'src/a.ts:1 still does', ...reply }
+  const { panel } = await panelWith(
+    { followup: answered(JSON.stringify({ answers: [answer] })), ...replies },
+    { earlier: earlierFindingsOf(record, {}) },
+    {
+      commit: later.commit ?? NOW,
+      textHash: later.textHash ?? 't1',
+      changedSince: async (from) => (from === RAISED ? [PATH] : since),
+    },
+  )
+  return panel
+}
+
+const freshly = (must: boolean | undefined): Record<string, unknown> =>
+  must === undefined ? {} : { must_fix: must }
+
+describe('a stored answer and a fresh one', () => {
+  const SINCE = { changed: [PATH], unchanged: ['README.md'], unread: null }
+  const STORED = { yes: YES, no: NO, none: undefined }
+  const FRESH = { yes: true, no: false, none: undefined }
+  const Y = true
+  const N = false
+  const H = undefined
+  /** Stored by row, fresh yes, no and none by column; `H` is no answer, which holds. */
+  const TABLE = {
+    changed: { yes: [Y, N, Y], no: [Y, N, H], none: [Y, N, H] },
+    unchanged: { yes: [Y, Y, Y], no: [Y, N, N], none: [Y, N, H] },
+    unread: { yes: [Y, Y, Y], no: [Y, N, H], none: [Y, N, H] },
   }
 
-  for (const since of Object.keys(SINCE) as (keyof typeof SINCE)[]) {
-    const moved = since === 'changed'
-    it(`merges the stored and the fresh answer, ${since}`, async () => {
-      assert.equal(await after(YES, true, since), true)
-      assert.equal(await after(YES, false, since), !moved, 'a "yes" needs a change to go')
-      assert.equal(await after(YES, undefined, since), true)
-      assert.equal(await after(NO, true, since), true)
-      assert.equal(await after(NO, false, since), false)
-      assert.equal(await after(NO, undefined, since), false)
-      assert.equal(await after(undefined, true, since), true)
-      assert.equal(await after(undefined, false, since), false)
-      assert.equal(await after(undefined, undefined, since), undefined)
+  for (const [since, changed] of Object.entries(SINCE)) {
+    it(`merges them by the table, and the decision follows, ${since}`, async () => {
+      for (const [stored, answer] of Object.entries(STORED)) {
+        for (const [at, fresh] of Object.values(FRESH).entries()) {
+          const panel = await followingUp(marked(answer), freshly(fresh), { since: changed })
+          const must = panel.blocking[0]?.mustFix?.must
+          const row = TABLE[since as keyof typeof TABLE][stored as keyof typeof STORED]
+          assert.equal(must, row[at], `stored ${stored}, fresh ${at}`)
+          const v = panelVerdict(panel)
+          assert.ok(v.ok)
+          assert.equal(approves(v.verdict, 'balanced'), must === false, `${stored} ${at}`)
+        }
+      }
     })
   }
 
-  it('keeps a "yes" at the commit it was last held at, though the file changed since it was raised', async () => {
-    const record = recordOf(YES)
-    const [kept] = record.findings
-    assert.ok(kept)
-    kept.raised = { head: 'b'.repeat(40) }
-    const reply = { id: 'E1', answer: 'still', cited: 'src/a.ts:1', must_fix: false }
-    const at = async (commit: string) => {
-      const { panel } = await panelWith(
-        { followup: answered(JSON.stringify({ answers: [reply] })) },
-        { earlier: earlierFindingsOf(record, {}) },
-        { commit, changedSince: async () => [PATH] },
-      )
-      return panel.blocking[0]?.mustFix?.must
-    }
-    assert.equal(await at(HEAD), true)
-    assert.equal(await at('c'.repeat(40)), false)
+  it('keeps a "yes" when the "no" comes from a check that did not open the file', async () => {
+    const record = marked(YES)
+    const { panel } = await panelWith(
+      {
+        followup: answered(
+          JSON.stringify({
+            answers: [{ id: 'E1', answer: 'still', cited: 'src/a.ts:1', must_fix: false }],
+          }),
+          false,
+        ),
+      },
+      { earlier: earlierFindingsOf(record, {}) },
+      { commit: NOW, changedSince: async () => [PATH] },
+    )
+    assert.equal(panel.blocking[0]?.mustFix?.must, true)
   })
 
-  it('keeps a stored "yes" when the "no" comes from a check that did not open the file', async () => {
-    assert.equal(await after(YES, false, 'changed', false), true)
+  it('marks an answer where it was given, and a kept one where it was before', async () => {
+    const at = async (stored: MustFix, fresh: boolean | undefined) => {
+      const panel = await followingUp(marked(stored), freshly(fresh), { since: [] })
+      const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 2 })
+      return record.findings[0]?.mustFix?.at
+    }
+    assert.deepEqual(await at(YES, undefined), { head: MARK, text: 't1' })
+    assert.deepEqual(await at(YES, false), { head: MARK, text: 't1' })
+    assert.deepEqual(await at(NO, undefined), { head: MARK, text: 't1' })
+    assert.deepEqual(await at(NO, true), { head: NOW, text: 't1' })
+    assert.deepEqual(await at(NO, false), { head: NOW, text: 't1' })
+  })
+
+  it('takes a "yes" with no mark as given at its review, and a "no" with none as changed', async () => {
+    const unmarked = (stored: MustFix) => {
+      const record = marked(stored)
+      for (const one of record.findings) delete one.mustFix?.at
+      return record
+    }
+    const fixed = { answer: 'fixed' }
+    const same = { commit: MARK, since: [] }
+    assert.equal((await followingUp(unmarked(YES), fixed, same)).blocking.length, 1)
+    assert.equal(
+      (await followingUp(unmarked(YES), freshly(false), same)).blocking[0]?.mustFix?.must,
+      true,
+    )
+    assert.equal((await followingUp(unmarked(NO), {}, same)).blocking[0]?.mustFix, undefined)
+  })
+})
+
+describe('what clears or lifts a "yes" without a change of the code', () => {
+  const fixed = { answer: 'fixed' }
+
+  it('takes no "fixed" for a minor with a "yes" until something changed since it was given', async () => {
+    for (const later of [
+      { commit: MARK, since: [] },
+      { since: ['README.md'] },
+      { since: null },
+      { since: [], textHash: 't2' },
+    ]) {
+      const panel = await followingUp(marked(YES), fixed, later)
+      assert.equal(panel.blocking[0]?.mustFix?.must, true, JSON.stringify(later))
+    }
+    assert.equal((await followingUp(marked(YES), fixed, { since: [PATH] })).blocking.length, 0)
+    assert.equal((await followingUp(marked(NO), fixed, { since: [] })).blocking.length, 0)
+  })
+
+  it('takes no fresh "no" after an unrelated commit or an edited description', async () => {
+    for (const later of [
+      { since: ['README.md'] },
+      { since: ['README.md'], textHash: 't2' },
+      { commit: MARK, since: [], textHash: 't2' },
+    ]) {
+      const panel = await followingUp(marked(YES), freshly(false), later)
+      assert.equal(panel.blocking[0]?.mustFix?.must, true, JSON.stringify(later))
+    }
+  })
+
+  it('counts an edited description for a finding about the text', async () => {
+    const about = marked(YES, { claim: true })
+    const panel = await followingUp(about, freshly(false), { since: [], textHash: 't2' })
+    assert.equal(panel.blocking[0]?.mustFix?.must, false)
+  })
+
+  it('fills no missing answer of a finding reported again from an old "no" whose file changed', async () => {
+    const replies = { correctness: reporting('minor'), cross: AGREED, verify: confirming({}) }
+    for (const [since, must] of [
+      [[PATH], undefined],
+      [['README.md'], false],
+    ] as const) {
+      const panel = await followingUp(marked(NO), {}, { since: [...since] }, replies)
+      assert.equal(panel.blocking.length, 1)
+      assert.equal(panel.blocking[0]?.mustFix?.must, must)
+    }
+  })
+})
+
+describe('the follow-up prompt', () => {
+  it('shows the shape of a "still" answer with its three must_fix fields', () => {
+    const last = followupPrompt({ title: 't', body: '', commitMessages: [], diff: '' }, [])
+      .split('\n\n')
+      .at(-1)
+    const example = /\{"answers":\[.*\]\}/.exec(last ?? '')?.[0] ?? ''
+    const still = (JSON.parse(example) as { answers: Record<string, unknown>[] }).answers.find(
+      (one) => one.answer === 'still',
+    )
+    assert.deepEqual(Object.keys(still ?? {}).sort(), [
+      'answer',
+      'cited',
+      'id',
+      'must_fix',
+      'must_fix_kind',
+      'must_fix_why',
+    ])
   })
 })
 
@@ -537,7 +673,7 @@ describe('a finding reported again', () => {
       body: 'It goes wrong.',
       path: PATH,
       line: 1,
-      ...(stored === undefined ? {} : { mustFix: stored }),
+      ...(stored === undefined ? {} : { mustFix: { ...stored, at: { head: 'c'.repeat(40) } } }),
     })
     const { panel: before } = outcomeOf({ kept: [kept] })
     const record = buildReviewRecord({ job: JOB, panel: before, passUsage: [], step: {}, now: 1 })
@@ -594,7 +730,11 @@ describe('two earlier records of one finding', () => {
 
   it('asks about findings linked as one problem, and answers for each of them', async () => {
     const two = [
-      finding('F1', { severity: 'minor', title: 'one', mustFix: NO }),
+      finding('F1', {
+        severity: 'minor',
+        title: 'one',
+        mustFix: { ...NO, at: { head: 'c'.repeat(40) } },
+      }),
       finding('F2', { severity: 'minor', title: 'two', line: 12 }),
     ]
     const { panel: before } = outcomeOf({ kept: two })
@@ -629,6 +769,94 @@ describe('two earlier records of one finding', () => {
         fresh === undefined ? [false, undefined] : [fresh, fresh],
       )
     }
+  })
+})
+
+describe('a renamed file', () => {
+  it('is not a deleted one: a "no" about its old name counts for nothing', async () => {
+    const found = answered(
+      JSON.stringify({
+        findings: [
+          {
+            id: 'f1',
+            severity: 'minor',
+            category: 'correctness',
+            path: GONE,
+            line: null,
+            title: 'A caller is left',
+            body: 'It moved.',
+          },
+        ],
+      }),
+    )
+    const { panel } = await panelWith(
+      { correctness: found, cross: AGREED, verify: confirming({ must_fix: false }) },
+      {},
+      renaming(),
+    )
+    assert.equal(panel.blocking[0]?.path, GONE)
+    assert.equal(panel.blocking[0]?.mustFix, undefined)
+  })
+})
+
+describe('a file a large review deletes', () => {
+  const gone = (text: string): string =>
+    [
+      `diff --git a/${GONE} b/${GONE}`,
+      'deleted file mode 100644',
+      `--- a/${GONE}`,
+      '+++ /dev/null',
+      '@@ -1,1700 +0,0 @@',
+      ...Array.from({ length: 1700 }, (_, i) => `-${text}${i}`),
+    ].join('\n')
+
+  const answerOfGone = async (text: string) => {
+    const diff = `${added(PATH, 1600, 'x')}\n${gone(text)}\n`
+    const found = JSON.stringify({
+      findings: [
+        {
+          id: 'f0',
+          severity: 'minor',
+          category: 'correctness',
+          path: GONE,
+          line: null,
+          title: 'thing',
+          body: 'It goes wrong.',
+        },
+      ],
+    })
+    const rig = bigPanel([PATH], (pass, prompt) => {
+      const ids = [...new Set(prompt.match(/"id": "F\d+"/g))].map((one) => one.slice(7, -1))
+      if (pass === 'correctness') return { text: found }
+      if (pass === 'cross') {
+        const assessments = ids.map((id) => ({
+          id,
+          stance: 'agree',
+          severity: 'minor',
+          reason: '',
+        }))
+        return { text: JSON.stringify({ assessments }) }
+      }
+      if (pass !== 'verifier') return {}
+      const verdicts = ids.map((id) => ({
+        id,
+        verdict: 'confirmed',
+        rests_on: 'code',
+        reason: 'x',
+        must_fix: false,
+      }))
+      return { text: JSON.stringify({ verdicts }), reads: [PATH] }
+    })
+    const result = await runPanel(rig.deps, request(diff, [PATH, GONE]), BIG_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.ok(result.panel.big !== undefined, 'read in parts')
+    assert.equal(result.panel.blocking[0]?.path, GONE)
+    return result.panel.blocking[0]?.mustFix?.must
+  }
+
+  it('gives no answer when the diff it was shown was cut', async () => {
+    assert.equal(await answerOfGone('y'), false)
+    assert.equal(await answerOfGone('y'.repeat(220)), undefined)
   })
 })
 

@@ -76,7 +76,11 @@ function keptFinding(
           mustFix:
             finding.mustFix === undefined
               ? null
-              : { must: finding.mustFix.must, why: cleanForRecord(finding.mustFix.why) },
+              : {
+                  must: finding.mustFix.must,
+                  why: cleanForRecord(finding.mustFix.why),
+                  ...(finding.mustFix.at === undefined ? {} : { at: finding.mustFix.at }),
+                },
         }),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),

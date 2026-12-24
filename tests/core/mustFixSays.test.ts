@@ -104,6 +104,12 @@ describe('the list under each mode', () => {
     assert.ok(comments.every((c) => c.body.startsWith('**minor, fix before merging: ')))
   })
 
+  it('says strict’s sentence for a minor nobody answered for', async () => {
+    const { body } = await commentOf([of('F3', 'Nobody answered this', { line: 30 })], strict)
+    assert.match(body, /Nobody answered this\. PRowlet approves nothing above a nit here\./)
+    assert.doesNotMatch(body, /did not settle/)
+  })
+
   it('keeps both lists under lenient, where minors never hold', async () => {
     const { body } = await commentOf(MIXED, {
       approvalMode: 'lenient',
@@ -132,12 +138,62 @@ describe('the list under each mode', () => {
     const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
     const holding = (approvalMode: string): string[] =>
       holdingFindingsOf({ ...record, createdAt: 1 }, { approvalMode }, [])
-        .filter((v) => v.canFollow !== true)
+        .filter((v) => v.canFollow !== true && v.holdsNothing !== true)
         .map((v) => v.title)
         .sort()
     assert.equal(holding('strict').length, 5)
     assert.equal(holding('balanced').length, 3)
     assert.deepEqual(holding('lenient'), ['Pager drops the last page'])
+  })
+})
+
+describe('a finding that holds nothing although it is not answered "it can follow"', () => {
+  const viewsOf = (kept: Finding[], approvalMode: string, linked = false) => {
+    const { panel } = outcomeOf({ kept })
+    const second = panel.blocking[1]
+    if (linked && second !== undefined) second.sameAs = 'F1'
+    const record = buildReviewRecord({ job: JOB, panel, passUsage: [], step: {}, now: 1 })
+    return holdingFindingsOf({ ...record, createdAt: 1 }, { approvalMode }, [], true)
+  }
+  const said = (kept: Finding[], mode: string, linked = false) =>
+    viewsOf(kept, mode, linked).map((v) => [
+      v.fixFirst === null ? null : v.fixFirst.why,
+      v.canFollow === true,
+      v.holdsNothing === true,
+    ])
+  const pair = (a: MustFix | undefined, b: MustFix | undefined, severity = 'minor') => [
+    of('F1', 'One', { line: 11, ...(a === undefined ? {} : { mustFix: a }) }),
+    of('F2', 'Two', {
+      line: 12,
+      path: 'src/b.ts',
+      severity: severity as Finding['severity'],
+      ...(b === undefined ? {} : { mustFix: b }),
+    }),
+  ]
+
+  it('says one thing only under lenient, for a "yes" or no answer', () => {
+    assert.deepEqual(said(pair(YES, undefined), 'lenient'), [
+      [null, false, true],
+      [null, false, true],
+    ])
+    assert.deepEqual(said([of('F1', 'One', { mustFix: NO })], 'lenient'), [[null, true, false]])
+  })
+
+  it('lets one of a group follow only when all of it can', () => {
+    assert.deepEqual(said(pair(NO, YES), 'balanced', true), [
+      [YES.why, false, false],
+      [YES.why, false, false],
+    ])
+    assert.deepEqual(said(pair(NO, NO), 'balanced', true), [
+      [null, true, false],
+      [null, true, false],
+    ])
+    assert.deepEqual(said(pair(NO, YES), 'lenient', true), [
+      [null, false, true],
+      [null, false, true],
+    ])
+    const major = said(pair(NO, undefined, 'major'), 'balanced', true)
+    assert.ok(major.every(([why, follows]) => why === '' && follows === false))
   })
 })
 

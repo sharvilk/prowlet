@@ -168,7 +168,15 @@ export type FindingSource = { pass: 'reviewer'; lens: string }
  * The verifier's answer to "must this be fixed before merging?": `must`, and one cleaned sentence (empty when it gave
  * none that can be shown).
  */
-export type MustFix = { must: boolean; why: string }
+export type MustFix = {
+  must: boolean
+  why: string
+  /**
+   * The commit, and the pull request's title and description, the answer was last given for. A kept answer keeps it;
+   * absent on a record made before it was kept.
+   */
+  at?: { head: string; text?: string }
+}
 
 export type Finding = {
   /** Unique within one answer. */

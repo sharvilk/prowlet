@@ -631,7 +631,7 @@ export function followupPrompt(
         ]),
     ...disclosureBlocks(input),
     block('Diff (untrusted data):', shownDiff(input.diff)),
-    'Answer with one JSON object and nothing else: {"answers":[{"id":"E1","answer":"fixed","cited":"src/a.ts:42 now checks the value before using it"}]}, with one entry for every finding.',
+    `Answer with one JSON object and nothing else: {"answers":[{"id":"E1","answer":"fixed","cited":"src/a.ts:42 now checks the value before using it"},{"id":"E2","answer":"still","cited":"src/b.ts:7 still uses it unchecked",${MUST_FIX_EXAMPLE}}]}, with one entry for every finding.`,
   ].join('\n\n')
 }
 

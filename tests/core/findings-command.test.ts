@@ -1150,3 +1150,32 @@ describe('prowlet findings, over minors that hold nothing', () => {
     assert.match(out, /fix before merging: Every caller of get_user\(\) fails\./)
   })
 })
+
+describe('prowlet findings, under lenient', () => {
+  it('counts a "yes" as holding nothing, not as able to follow, and says so', async () => {
+    const minor = (id: string, must: boolean): KeptFinding =>
+      kept({
+        id,
+        severity: 'minor',
+        file: `src/${id}.ts`,
+        text: `Thing ${id}\nIt goes wrong.`,
+        mustFix: { must, why: '' },
+      })
+    store.saveReviewRecord(record({ findings: [minor('a', true), minor('b', false)] }))
+    const out: string[] = []
+    const config = `${WATCH_ALL}[repos."acme/api"]\napproval_mode = "lenient"\n`
+    await main(
+      ['findings', 'acme/api#412'],
+      { out: (t) => out.push(t), err: () => undefined },
+      ports(config),
+      { version: '0' },
+    )
+    const said = out.join('')
+    assert.match(said, /: 0 of 2 findings hold the approval [^\n]*\), 1 can follow\n/)
+    assert.match(
+      said,
+      /It does not hold the approval here: this repository approves with any number of minor findings\./,
+    )
+    assert.doesNotMatch(said, /fix before merging/)
+  })
+})

@@ -958,7 +958,7 @@ function teamSlugOf(
 /** Under a mode that approves nothing above a nit, every standing finding and question is one to fix before merging. */
 function allToFixFirst(findings: PublishFindings): PublishFindings {
   const fixFirst = [...findings.blocking, ...findings.questions].map((entry) => entry.id)
-  return fixFirst.length === 0 ? findings : { ...findings, fixFirst }
+  return fixFirst.length === 0 ? findings : { ...findings, fixFirst, noneCanFollow: true }
 }
 
 function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {

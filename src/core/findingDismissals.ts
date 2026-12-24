@@ -78,8 +78,10 @@ export type HoldingFinding = {
   countsAsMinor: boolean
   /** Set when it is to fix before merging, with the one sentence why (empty when there is none); null when it can follow, or the review did not say. */
   fixFirst: { why: string } | null
-  /** Set when it holds nothing under the repository's approval mode: a plain minor that can follow the merge. */
+  /** Set when it, and every finding of its problem, was answered "it can follow" and holds nothing here. */
   canFollow?: true
+  /** Set when its problem holds nothing here although not all of it was answered "it can follow" (`lenient`). */
+  holdsNothing?: true
   /** `refOf` its fingerprint, severity and security flag. */
   ref: string
   /** The live dismissal that reaches this finding, or null. */
@@ -99,6 +101,10 @@ export type HoldingFinding = {
   /** PRowlet's standing request for changes on the pull request rests on it (set by `findingsViewOf` from the request ledger; false here). */
   restsRequest: boolean
 }
+
+/** What a card says of a finding that holds nothing under the mode and was not answered "it can follow". */
+export const HOLDS_NOTHING =
+  'It does not hold the approval here: this repository approves with any number of minor findings.'
 
 /** A review record as far as the owner's findings view reads it: what the page reads to show the same entries. */
 export type ViewedRecord = Pick<StoredReviewRecord, 'findings' | 'createdAt' | 'postedKind'> &
@@ -166,6 +172,41 @@ export function holdingFindingsOf(
   const mode = approvalModeOf(settings)
   const earlier = earlierFindingsOf(record, settings)
   const groups = problemGroupsOf(record, earlier, dismissals, foldDuplicates)
+  /** A dismissed finding, or one a note set aside, holds nothing whatever its answer. */
+  const heldBack = (finding: EarlierFinding): boolean => {
+    const dismissal = live.get(finding.key)
+    if (finding.asideNote !== undefined) return true
+    const security = isSecurityFinding(finding.category, finding.lens)
+    return (
+      dismissal !== undefined &&
+      dismissalReach(dismissal, { severity: finding.severity, security }) === 'covers'
+    )
+  }
+  const own = earlier.map((finding) =>
+    heldBack(finding) ? null : fixFirstOf(record, finding, mode),
+  )
+  /**
+   * What the card says of a finding, read over its whole problem group, which the posted review shows as one entry:
+   * it follows only when every standing member does, and is to fix first when any member is.
+   */
+  const standingIn = (index: number): number[] =>
+    (groups[index] ?? [index]).filter((at) => {
+      const member = earlier[at] as EarlierFinding
+      return isStanding(member) && !heldBack(member)
+    })
+  const cardOf = (
+    index: number,
+  ): Pick<HoldingFinding, 'fixFirst' | 'canFollow' | 'holdsNothing'> => {
+    const finding = earlier[index] as EarlierFinding
+    if (heldBack(finding) || !isStanding(finding)) return { fixFirst: own[index] ?? null }
+    const members = standingIn(index).map((at) => earlier[at] as EarlierFinding)
+    if (members.every((member) => followsUnder(member, mode))) {
+      const all = members.every((member) => member.mustFix?.must === false)
+      return { fixFirst: null, ...(all ? { canFollow: true } : { holdsNothing: true }) }
+    }
+    const first = standingIn(index).find((at) => own[at] !== null)
+    return { fixFirst: own[index] ?? (first === undefined ? null : (own[first] ?? null)) }
+  }
   return earlier.map((finding, index) => {
     const group = groups[index] ?? [index]
     const others = group.filter((at) => at !== index).map((at) => `F${at + 1}`)
@@ -191,12 +232,7 @@ export function holdingFindingsOf(
         finding.severity === 'minor' &&
         !weighsAsSecurity(finding.category, finding.lens, finding.severity) &&
         !isIntentOrClaimFinding(finding.lens, finding.claim),
-      // A finding a dismissal or a note holds back holds nothing, whatever its answer.
-      fixFirst:
-        (dismissal !== undefined && reach === 'covers') || finding.asideNote !== undefined
-          ? null
-          : fixFirstOf(record, finding, mode),
-      ...(followsUnder(finding, mode) ? { canFollow: true as const } : {}),
+      ...cardOf(index),
       ref: refOf(finding.key, finding.severity, security),
       dismissed:
         dismissal === undefined || reach !== 'covers'

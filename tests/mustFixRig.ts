@@ -174,3 +174,16 @@ export const deleting = (binary = false): Partial<PanelRequest> => ({
   ].join('\n'),
   changedFiles: [PATH, GONE],
 })
+
+/** The request of a change that renames \`GONE\` to another name. */
+export const renaming = (): Partial<PanelRequest> => ({
+  diff: [
+    DIFF.trimEnd(),
+    `diff --git a/${GONE} b/src/new.ts`,
+    'similarity index 100%',
+    `rename from ${GONE}`,
+    'rename to src/new.ts',
+    '',
+  ].join('\n'),
+  changedFiles: [PATH, 'src/new.ts'],
+})
