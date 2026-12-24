@@ -22,7 +22,7 @@ import {
   outcomeOf,
 } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
-import { OWNER, TEAM_CORE } from '../fixtures/github.js'
+import { TEAM_CORE } from '../fixtures/github.js'
 import type { PullOptions } from '../fixtures/github.js'
 
 function prng(seed: number): () => number {
@@ -288,8 +288,6 @@ describe('property: an approval is written exactly when every gate holds, at bot
         !labelBlocks(after.labels ?? []) &&
         !skipLabel &&
         !skipAuthor &&
-        !unrequested &&
-        (after.users === undefined || after.users.includes(OWNER)) &&
         stateAllows(stateLater === undefined ? state : stateLater, acceptStaleLater ?? acceptStale)
       const expected = decisionOk && lookOk
 

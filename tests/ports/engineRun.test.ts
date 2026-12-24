@@ -150,17 +150,15 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
           ahead,
         }),
       )
-    const argvOf = (run: Run, budget: string, model: string | null): string[] => {
+    const argvOf = (budget: string, model: string | null): string[] => {
       const args = flags(budget)
       const at = args.indexOf('--output-format')
       const own = model === null ? [] : ['--model', model]
-      const effort = run === trace ? 'xhigh' : 'medium'
-      return [...args.slice(0, at), ...own, '--effort', effort, ...args.slice(at)]
+      return [...args.slice(0, at), ...own, '--effort', 'medium', ...args.slice(at)]
     }
     assert.deepEqual(
       trace.argv,
       argvOf(
-        trace,
         share(0, ['trace', 'correctness', 'intent', 'security', 'cross', 'verifier', 'tiebreak']),
         'opus',
       ),
@@ -169,18 +167,17 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
     assert.deepEqual(
       correctness.argv,
       argvOf(
-        correctness,
         share(1, ['correctness', 'intent', 'security', 'cross', 'verifier', 'tiebreak']),
         null,
       ),
     )
     assert.deepEqual(
       intent.argv,
-      argvOf(intent, share(2, ['intent', 'security', 'cross', 'verifier', 'tiebreak']), null),
+      argvOf(share(2, ['intent', 'security', 'cross', 'verifier', 'tiebreak']), null),
     )
     assert.deepEqual(
       security.argv,
-      argvOf(security, share(3, ['security', 'cross', 'verifier', 'tiebreak']), null),
+      argvOf(share(3, ['security', 'cross', 'verifier', 'tiebreak']), null),
     )
 
     for (const run of [trace, correctness, intent, security]) {

@@ -419,6 +419,8 @@ flow(
       await page.click('button[data-key="review-pull"]')
       await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
       assert.ok((await page.text('#confirm')).includes('Review again'))
+      assert.ok((await page.text('#confirm')).includes('cannot clear a serious finding'))
+      await page.shot('review-again-question')
       await page.click('#confirm-no')
       assert.equal(
         await server.store.listJobs(['queued']).filter((j) => j.number === 124).length,

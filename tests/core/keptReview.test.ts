@@ -182,6 +182,8 @@ describe('the record of a finished review', () => {
       outcome: { kind, reviewId: null, postedHead: job.headSha, repositoryId: '1' },
     })
     assert.equal(build(outcome('needs_you')), true)
+    // text that matched the safety scan makes a posted review no evidence either
+    assert.equal(build({ ...outcome('posted'), scanHeld: true }), true)
     assert.equal(
       build({ notification: { kind: 'needs_you' } }),
       true,

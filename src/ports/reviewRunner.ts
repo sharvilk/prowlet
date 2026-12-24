@@ -31,8 +31,11 @@
 // check). A stop request that lands during any git call returns the `aborted` failure, never a refusal, so
 // the job goes back with no attempt counted.
 
+import { createHash } from 'node:crypto'
+
 import { fail } from '../core/engineTypes.js'
 import { runPanel } from '../core/panel.js'
+import type { PanelOptions } from '../core/panel.js'
 import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
 import type { Timeouts } from '../core/giveUp.js'
@@ -70,9 +73,26 @@ const reviewMdInput = (text: string) => ({
 /** Where the default branch's tip is kept in the clone. */
 const DEFAULT_TIP_REF = 'refs/prowlet/default'
 
+/** What the record keeps of the title and description, to tell later whether either was edited. */
+const textHashOf = (title: string, body: string): string =>
+  createHash('sha256')
+    .update(JSON.stringify([title, body]))
+    .digest('hex')
+
 /** The ledger as the runner sees it: each run noted with the job it belongs to. */
 export function forJob(ledger: PassLedger, jobId: number | null): PassTracker {
   return { begin: (pgid, folder) => ledger.begin({ pgid, folder, jobId }) }
+}
+
+/** The question of an approval is asked with the full text too, as the publish step's scan reads it. */
+function withPullText(
+  options: PanelOptions,
+  pullText: { body: string; commitMessages: readonly string[] },
+): PanelOptions {
+  const { wouldApprove } = options
+  return wouldApprove === undefined
+    ? options
+    : { ...options, wouldApprove: (look) => wouldApprove({ ...look, pullText }) }
 }
 
 export function gitReviewRunner(deps: {
@@ -402,11 +422,13 @@ export function gitReviewRunner(deps: {
           commitsCut: capped.commitsCut,
           diff: diff.value,
           changedFiles,
+          textHash: textHashOf(job.title, capped.body),
+          changedSince: (from) => access.changedBetween(dir, from, job.headSha, signal),
           reviewMd,
           repoMemory,
           ...(signal === undefined ? {} : { signal }),
         },
-        options,
+        withPullText(options, { body: text.body, commitMessages }),
       )
       // The full text goes on to the publish step, whose pre-trust scan must see what was cut.
       return result.ok ? { ...result, pullText: { body: text.body, commitMessages } } : result

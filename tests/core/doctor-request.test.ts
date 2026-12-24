@@ -33,6 +33,7 @@ function stateOf(
   const base: StateView = {
     getState: () => ({ ...INITIAL_WATCH_STATE, requestChangesOff: over.off === true }),
     listJobs: () => [],
+    listUsage: () => [],
     listStandingChangeRequests: () => over.standing ?? [],
   }
   return new Proxy(base as StateView & Seen, {

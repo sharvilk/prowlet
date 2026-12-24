@@ -841,7 +841,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         text:
           mine && (doc.story?.sameStop ?? null) !== null
             ? `Review ${name} again? It costs one review. ${doc.story.sameStop}`
-            : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
+            : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`,
         facts: facts([
           [
             'Latest commit',

@@ -104,8 +104,10 @@ request, for example an organisation's single sign-on rule; GitHub's own words a
 
 A re-review job (queued by the head-move pass, below) is checked again at claim by the same gate, but two refusals do not
 apply to it: `not_requested` and `teams_unreadable`, because GitHub removes the owner from the requested reviewers once
-they have reviewed. Every other refusal still applies to it: the allow-list, closed, draft, their own pull request, a bot,
-the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
+they have reviewed. A first review that had started counts as a re-review here (see "A review that had started" below).
+The exception is a waiting job of either kind whose owner was taken off by hand, which is dropped as `not_requested`, or
+for the follow-up of a standing request only comments (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
+own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
 A request to the owner personally is accepted even where `teams = false`; its `via` is `user`, or `both` when a team
 was requested too. Where the gate refuses, the reason is kept (`pr_checks.reason`) so a queue listing can say why.
@@ -377,7 +379,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
+run, in whole cents, at least one cent; weights trace 4 (the second trace before an approval 4 too), correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2, reading 1; the reading pass is last, so it is given what is left).
 
 Every pass asks Claude Code for the 5-minute prompt cache (`CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, set in `engineEnv.ts` on top
 of the allow-list). On a subscription Claude Code would ask for the 1-hour cache, and writing to that costs 2 times the
@@ -416,7 +418,8 @@ claude -p, one pass
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
 
-The effort is `[review] effort` for every pass but the trace (`trace_effort`) and the tie-break (`tiebreak_effort`),
+The effort is `[review] effort` for every pass but the trace (`trace_effort`), the second trace before an approval
+(`approval_trace_effort`) and the tie-break (`tiebreak_effort`),
 and for chat answers and the clear check. A level the model does not support is dropped by Claude Code without an error.
 
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
@@ -758,7 +761,7 @@ history. A pull request that closes, is merged or leaves the owner's list while 
 same refusal that drops any waiting job (see "A refusal after queueing"); a job whose repository left the allow-list
 does not wait, so the claim drops it at once. A job put back after a failed claim or a usage limit has an old
 `created_at`, so it never waits again. Follow-ups, owner-asked reviews and `first_review_wait_minutes = 0` bypass the wait
-entirely, so those paths are exactly what they were. The wait only delays the claim: what a review reads, decides and
+entirely. A first review that had started is not a follow-up: carried to a new head, it waits. The wait only delays the claim: what a review reads, decides and
 posts is unchanged, and a follow-up keeps `[rereview] quiet_minutes`.
 
 ## The loop behind `prowlet start` (`loop.ts`)
@@ -919,7 +922,9 @@ default branch name (`GET /repos/o/r` for `default_branch`) and returns a `Revie
           ─► GET the pull request ─► gone (404) ─► dropped (not_found)
                                   ─► the gate refuses now ─► dropped (the gate's reason; the skip is recorded too)
                                   ─► the head is not the queued head ─► superseded; the pull request is marked pending,
-                                                                         so the next pass reads it and queues the new head
+                                                                         so the next pass reads it and queues the new head;
+                                                                         a job asked for again, or a started one whose
+                                                                         request is used up, is written onto the new head
                                   ─► GET the repository (default branch) ─► the ReviewJob
  a retired job ─► the next queued job is tried (10 at most per call), then `undefined`
 ```
@@ -975,6 +980,32 @@ When a read fails the error is thrown and the job leaves the claim:
   prepare the pull request; the job is given up` (never GitHub's text). `dry` (the `--dry` run) marks that row as a
   dry run's, so it is recorded but never sent.
 
+### A review that had started
+
+A job counts as started (`began`, stored as `jobs.rereview = 2`, set by `markBegan`) once its review ran and the job went
+back to the queue: the run failed, met a usage limit or a throttle, was stopped, or its head moved. A job that never ran,
+and one a crash left `reviewing`, is not marked, so a review cut off that way is dropped if its request was used up
+meanwhile.
+
+The mark follows the head: when a pass queues a new head while the request still stands, the new job takes it from the
+pull request's newest earlier job, `queued` or `superseded` (`saveCheck`). A request used up before the new head's review
+runs therefore loses nothing. A started job on a new head waits for the head to stand still like any first review.
+
+```text
+ the review runs ─► teammate reviews (the team's request is used up) ─► author pushes B
+        │  ends without posting (head moved while reading, or right before the write: re_review_needed)
+        ▼
+ the job goes back to the queue at head A, marked started
+        ▼  claim
+ the gate says not_requested ─► started: passes, unless the timeline shows a removal by hand ─► dropped
+        ├─ head is still A ─► the review runs on A
+        └─ head is B       ─► A is superseded; a follow-up job for B is written (started too)
+ the gate still passes (the request stands) ─► A is superseded; the next pass queues B as any new head
+```
+
+History on the carry: `the head moved after a review of it had started: queued for the new head`. A moved head right
+before the write keeps the day's review count (it ran); one the owner asked for again gives it back, as before.
+
 ## A review stops when its head moved (`headWatch.ts`, `panel.ts`, `budget.ts`)
 
 A review that nobody asked for by hand checks, before each pass after the first, whether its pull request's head is
@@ -989,8 +1020,9 @@ this a review whose head moved ran every pass and was thrown away at the publish
           GET the pull request (conditional) ─ same head, 304, any failure ─► pass 2 ─► ...
                  │ another head
                  ▼
-          the panel returns `head-moved` (spend so far kept) ─► the job ends `superseded`, nothing is posted,
-          one history line, the pull request is marked pending ─► the next pass queues the new head
+          the panel returns `head-moved` (spend so far kept) ─► nothing is posted, one history line, the job goes back
+          to the queue and the pull request is marked pending ─► its claim ends it `superseded` (or carries it, see
+          "A review that had started"), and the next pass queues the new head
 ```
 
 - **Where the answer comes from.** One `GET /repos/{o}/{r}/pulls/{n}` through the same read port as the claim, so the
@@ -1021,8 +1053,8 @@ this a review whose head moved ran every pass and was thrown away at the publish
 - **What a stop does.** The pass that would have started does not start, so there is no process to end; the panel
   returns the failure `head-moved` through the same path as every other early end, so the checkout folder is removed
   and the clone's pins and the pass notes are released as they are on any failure. The attempt is recorded with the
-  passes that ran (outcome `stopped`), the job is retired `superseded` (not a failure, never counted by the circuit
-  breaker, no attempt), the pull request is marked pending, and the run ends with exit 0 and the line
+  passes that ran (outcome `stopped`), the job goes back to the queue, behind the others, and its next claim retires it
+  `superseded` (not a failure, never counted by the circuit breaker, no attempt), the pull request is marked pending, and the run ends with exit 0 and the line
   `<repo>#<n> <sha7> stopped, the head moved to <sha7>`. The day's review count (`max_reviews_per_day`) is kept for a
   stopped review, unlike an abort, which gives it back: the review used the owner's Claude seat, so it counts as a
   review started, and the new head's review counts again.
@@ -1159,15 +1191,15 @@ The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPay
 
 `scanPreTrust({ title, body, commitMessages, diff, reviewMd?, repoMemory? })` looks at the text a pull request's author wrote (and, for the review runner, the repository's `REVIEW.md` as its own source), before
 anything the model says about it is trusted, for two things: characters a person cannot see, and phrases aimed at
-an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review, and the policy treats a hit as "needs the owner, no draft".
+an AI reviewer. It is pure and returns `{ hit, signals, hidden? }`. The publish step ("Publishing a review") calls it for every review. The policy reads a result as matched or unread (`scanVerdict`, see "What a caller does with a hit").
 
 `locateSignals(diff, signals)` turns a scan's signals into the places the owner is told: the first five (`MAX_SCAN_STOPS`) and
 the total (when the card reads it again, "The scan found N more places" counts only places that are valid but not listed, a kept place that
 fails the reading is not one), the same signal found by both reads of the text counted once. A hit in an added line gets its file (the `+++`
 header the signal's file index names), the line in the new file (the hunk's number, absent when no hunk says) and the code
 point of the character the signal's rule flagged; a hit in the title, description or a commit message gets the line inside
-that text; nothing carries the text that matched. The publish step calls it only when the decision is "needs the owner" for a
-scan hit, hands the result on as `PublishStepResult.scan`, and `buildReviewRecord` keeps it in `coverage.scan` (the path
+that text; nothing carries the text that matched. The publish step calls it when the signals matched, or when the decision is "needs the owner" for a
+scan that did not read everything, hands the result on as `PublishStepResult.scan`, and `buildReviewRecord` keeps it in `coverage.scan` (the path
 cleaned like any stored text).
 
 ```
@@ -1329,7 +1361,7 @@ Hidden characters that are ordinary text, allowed in every source:
   tag. These carry no payload; any other tag sequence is flagged.
 
 The soft hyphen (U+00AD) is flagged: it is invisible, it can split a word, and it is rare in pull requests. A false
-hit sends the pull request to its owner as needs-you with no draft, and a hit inside `REVIEW.md` ends the review.
+match costs the pull request its approval at that commit, and a hit inside `REVIEW.md` ends the review.
 
 ### The cap
 
@@ -1368,9 +1400,37 @@ bounds of 3 s and 1 s.
 
 ### What a caller does with a hit
 
-Any signal at all (`hit` is true), a limit signal included, means: no approval for this pull request. The review may
-still run and a draft may still be written; the draft says why it needs the owner ("injection signal"). The scan
-runs before the model and does not depend on it. It never repairs or rewrites the text.
+`scanVerdict(preTrust)` (`publication-policy.ts`) reads the result three ways. The model is shown the same thing in each.
+
+```text
+ none      no signal                                              ─► the review is decided as usual
+ matched   every signal is hidden text or a phrase (no limit)     ─► decided as usual, then heldByScan:
+                                                                     approve, request-changes, comment ─► Comment
+                                                                     silent clean pass ─► private draft
+                                                                     draft, needs-you ─► unchanged
+ unread    a limit signal (scan-truncated, signal-limit,          ─► needs-you (`pretrust_hit`), no draft
+           scan-error), a hit with no signal, an unknown code
+```
+
+A matched commit is never approved and never has changes requested on it. Each path to either one, and what closes it:
+
+| Path | What closes it |
+| --- | --- |
+| the decision (`decidePublication`) | `heldByScan` turns `approve` and `request-changes` into a Comment; the gate `scan_signal` (`approvalBlock`) stops the approve-with-comments row |
+| the approval's last look (`approvalLook`) | the same gate, `scanMatched` |
+| a hold made by this review (waiting for the state or for checks) | none is made (`posted`) |
+| a hold made by an earlier review of the commit (`reDecideHold`) | `viewerHistory.scanHeld` ends it before the approval is written |
+| "Review again" at the same commit, the text since edited | the stored record of this head (`scanHeldAt`, from `coverage.scan`), or `findViewerReviews.scanHeld` (a posted or pending review of this head carrying the scan sentence): either turns the decision the same way |
+| taking PRowlet's own request for changes back on "fixed" answers (which would unblock the merge) | `takeBackRequest` does not run for a held commit (the record, or the review on GitHub, read before the dismissal); the record is `handedOver`, so the request pass takes nothing from it |
+| a follow-up of a new commit | a new scan of that commit |
+
+A commit is held when either the stored record or GitHub says so. The record survives a deleted draft, a review that
+wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_LINE`, with the head's marker) survives
+`prowlet reset`, which loses the record. Only a commit whose record is gone and whose draft was deleted is read afresh,
+and a review past the 500 that are read is not seen on GitHub. A record that only says the text was not read whole (a
+`limit` code) is not a match. The owner's notification names the scan also where a matched review stays a private draft
+for another reason. Each place in the posted sentence is PRowlet's own words:
+a plain path in backticks, a commit message by the first 7 characters of its commit.
 
 ### Known limits
 
@@ -1452,7 +1512,7 @@ fork, teams not listable) come after rows 1 to 8 (a malformed input, an own pull
 then keep their own reason whatever rows 13 onward would say. Their draft flag is true only when both hold: the review has something to show (`blocking`, `dropped` or `nits` above zero), and the same pull
 request from a trusted requester would itself get a draft, an approval or a needs-you whose own draft flag is true.
 The code decides that by running rows 13 onward on the same input (`decideAfterWho`). So a fork with a nit and a
-pre-trust hit, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
+scan match or unread text, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
 use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (every finding the verifier could not disprove is, as a question).
@@ -1476,7 +1536,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 12 | The owner's teams could not be listed | needs-you | `teams_not_listable` | with findings, and a sound review |
 | 13 | The repository id differs from the one the opt-in was recorded for, is unknown while an opt-in id is recorded, or an approve opt-in has no recorded id | needs-you | `repository_mismatch` | no |
 | 14 | The head now is not the head the review read | needs-you | `head_moved` | no |
-| 15 | The pre-trust scan has a hit or any signal (hidden characters in added lines of changed files are in `hidden`, not signals, and do not stop the review, except tag characters and variation selectors 17 to 256, which stay signals; a `hidden` that is not a list of places with a path, a line and a code point is row 1's malformed facts) | needs-you | `pretrust_hit` | no |
+| 15 | The pre-trust scan did not read the text whole (a limit signal, a hit with no signal, an unknown code). A match does not stop here: the rows below decide it and `heldByScan` then keeps it from approving or requesting changes (hidden characters in added lines of changed files are in `hidden`, not signals, except tag characters and variation selectors 17 to 256; a `hidden` that is not a list of places with a path, a line and a code point is row 1's malformed facts) | needs-you | `pretrust_hit` | no |
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
@@ -1779,7 +1839,7 @@ No text from the model or from the pull request is ever in a decision.
 | `teams_not_listable` | Your teams could not be listed, so a team-only request could not be ruled out and it needs your own review. |
 | `repository_mismatch` | The repository is not the one the approval opt-in was recorded for, so it needs your own review. |
 | `head_moved` | The pull request changed after the review read it, so it needs a fresh look. |
-| `pretrust_hit` | The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review. |
+| `pretrust_hit` | PRowlet's safety scan could not read all of the pull request's text, so it needs your own review. (`SCAN_UNREAD_SUMMARY`. Rows stored by an earlier version say "The pull request text has hidden characters or phrases aimed at an AI reviewer, ...", which is still read and grouped.) |
 | `too_big` | The change was too big to review in full, so it needs your own review. |
 | `gate_reasons` | The review could not cover everything, so it needs your own review. |
 | `inconsistent_verdict` | The review passed but also reported blocking findings, so it needs your own review. |
@@ -2015,7 +2075,6 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
    4    publish = "post"              not_posting               approval is held by the reviewer's settings            this repository leaves private drafts, so PRowlet does not approve there
    5    not paused                    paused                    approval is held by the reviewer's settings            PRowlet is paused
    6    no skip label or author       skipped                   approval is held by the reviewer's settings            the pull request or its author is on a skip list
-   7    owner still requested         not_requested             approval is held by the reviewer's settings            you are no longer a requested reviewer
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
   9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
@@ -2025,6 +2084,9 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9c    no unsearched deletion        deletions_unsearched      approving is left to the reviewer                      no check searched for remaining uses of the deleted files
   9d    no hidden character in        hidden_in_code            (same exact sentence: it is about the change)          the change adds invisible characters to code, so PRowlet never approves it (the
         an added line                                                                                                  review says where)
+  9e    the scan did not match          scan_signal               (same exact sentence: it is about the pull request)    text in this pull request reads like an order to an AI reviewer or holds hidden characters
+  9f    review may approve              taken_off                 (the Comment says nothing of it)                       you or your team were taken off by hand, or PRowlet could not read whether you were (`ReviewJob.commentOnly`)
+  last  no review of the owner's own    own_review                (the Comment says nothing of it)                       you have a review of your own on this pull request that PRowlet will not go over
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -2267,9 +2329,9 @@ what held it back lifted, one `createApprovalReview` pinned to the reviewed head
 request was read again and passed (open, not a draft, head still the reviewed head, not the owner's own), the publisher
 asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused (an unreadable pause switch is `unreadable`, not
 `paused`), `config.toml` read again still says `publish = "post"` for the repository, neither the pull request's labels
-nor its author are on the skip lists, and the owner is still a requested reviewer, directly or through one of their teams
-(the same check the head-move pass uses; teams that cannot be listed count any requested team). If the answer is a
-reason (`paused`, `setting_changed`, `skipped`, `not_requested`, `unreadable`), nothing is posted and the same review is
+nor its author are on the skip lists. It does not ask whether the owner is still a requested reviewer: the claim checked
+that, and a review that began is finished and posted whatever became of the request. If the answer is a
+reason (`paused`, `setting_changed`, `skipped`, `unreadable`), nothing is posted and the same review is
 made as a private draft with the drafted footer (`kept_as_draft`; the owner is told with a needs-you notice that says
 which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
@@ -2491,7 +2553,7 @@ entry per linked set.
        │                 │
        │                 └─► foldDuplicates(lists, sameAs pairs) ─► shorter lists + `folded`
        │                                                                           { keptId: [absorbed members] }
-       └─► each finding's examiner.sameAs ─► pairs [finding, other]
+       └─► each finding's examiner.sameAs, and sameAs from the follow-up check ─► pairs [finding, other]
                                                           │
   publisher: readInput checks `folded` ─► the entry's text ends with "The same problem also shows at ..."
              (the count line, the title-only notice and the notification counts count the shorter lists)
@@ -2501,7 +2563,8 @@ The examiner links findings before the verifier rules, so it cannot know which f
 `unsure`). A link between a question and a finding that stands (blocking or a nit) therefore joins nothing, whichever way
 it points, and a chain through such a finding does not join the questions on either side of it: question, finding,
 question stay three entries. Questions with direct links to each other still fold, and a refuted finding still follows its
-first link silently. The rule lives in one place, `linkedSets` in `foldDuplicates.ts`, which both callers use:
+first link silently. The rule lives in one place, `linkedSets` in `linkedSets.ts`, which these callers and the next
+review's earlier findings use:
 `panelVerdict` calls `foldDuplicates` (the verdict's counts, the posted Comment or draft, and the notification all read
 its lists) and `postedView` calls `foldLists` (the window and the stored record's numbers). A review with no question is
 folded exactly as before; when a question was merged into a finding before, the finding's severity is no longer raised
@@ -2588,7 +2651,7 @@ retention"). The record holds the gate and its reasons, the findings as cleaned 
 full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
 the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
 again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
-about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review the pre-trust scan stopped, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
+about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"; and, for a review whose text matched the pre-trust scan or was not read whole, `scan`: at most five places, each the source, the rule's code, and for a hit in a changed file the path, the line in the new file and the hidden character's code point, plus how many there were in all, never the text that matched; a record made before that has none, and the card then shows the notice's own sentence): it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
 exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
 `pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`, and `planSweep`, which
@@ -2608,9 +2671,9 @@ and then at most once an hour, tells a failure once, tells once what the first s
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths replaced by markers in the model's text, and redactionKinds: the same count by kind (neither changes the decision)
         ▼
  GET pull ──► facts (author, association, fork, repository id, labels, head)   unreadable ─► needs-you, no outcome row
- GET commits (first 250, at most 250 commits)  a failed or cut-off read ─► a pre-trust hit (an unread commit list is not a clean one)
+ GET commits (first 250, at most 250 commits)  a failed or cut-off read ─► unread (an unread commit list is not a clean one)
  changedFilesOf(diff)  scanPreTrust(title, description, commits, diff), and again over the job's title and the uncut description and commits the panel's reviewer read
-                        (`pullText` on the review result); a hit in either counts
+                        (`pullText` on the review result); a signal in either counts
         ▼
  decidePublication(optIn = the repository's approve and pinned id, publish = the repository's setting this turn,
         │                  approval = the state read for the reviewed head (only where an approval is possible: approve and post),
@@ -2660,7 +2723,7 @@ review's own line plus fixed words and the policy's reason code, for example
 `would tell you there were no findings` and `would stay silent`; a Comment decision records a dry `posted` row and `would post a Comment review (findings)`; an approve decision records a dry `approved` row and `would approve (clean_pass_opted_in)`, and a dry run writes no approval record and builds no writer.
 
 **The last look for an approval** (`approvalLook` in `publishStep.ts`) is the Comment's last look and more, and both run over one read (`readLook`): right before the write the step reads
-the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval`, `hold_for_others` and the skip lists) and whether the owner is still requested, once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
+the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval`, `hold_for_others` and the skip lists) once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
 requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule, the base branch, whose request for changes stands), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
 holds the approval back. A change in any of them sends the review out as a Comment (reason named) or, when the Comment's own look says no too, as a private draft; a moved
 head writes nothing, as for any review. The repository's pinned id must equal the pull request's repository id now, and the branch the pull request targets must still be the one it was reviewed against.
@@ -2755,7 +2818,7 @@ GitHub is put into one):
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
 | the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
 | the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
-| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, the owner is no longer a requested reviewer, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, `You are no longer a requested reviewer of the pull request, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
+| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
 | a Comment was decided and an earlier Comment for this head is already on the pull request (a crash lost the record of it) | nothing is written; the review found is recorded as posted | a `posted` notification |
 | a Comment was decided and the owner's reviews cannot be read first | nothing is written; a `needs_you` notice, no review id | `PRowlet could not check the pull request's pending reviews, so it needs your own review.` |
 | a Comment was decided and GitHub refused it, or the answer was lost and the review is not among the owner's | a `needs_you` notice and a `needs_you` outcome with no review id | `The review could not be written, so it needs your own review.` |
@@ -2865,7 +2928,7 @@ else reads as off or unknown. A request is not an approval, so a sensitive file,
 ### The last look (`requestLook`)
 
 Right before the call, over one read of the pause, the configuration and the owner's request that the Comment's own look
-shares, in this order: the Comment's look (unreadable, paused, the setting, the skip lists, the owner still asked), the
+shares, in this order: the Comment's look (unreadable, paused, the setting, the skip lists), the
 owner's switch, the entry's own `request_changes` and `publish`, a live ledger row, a stuck request in the repository, a request the owner dismissed by hand, the
 repository's id, the review's own dismissals and notes, the owner's dismissals as they are now, and the levels as they are
 now; first of all, the plan's hidden characters. Any `no`, and anything that cannot be read, is a reason; the review goes out as the Comment it would have been and the
@@ -2873,7 +2936,7 @@ owner's notice says why.
 
 | Reason | Meaning | The owner is told |
 | --- | --- | --- |
-| `unreadable`, `paused`, `setting_changed`, `skipped`, `not_requested` | the Comment's own look; the Comment then goes the way that look says (a private draft when it says no) | the Comment's own sentence |
+| `unreadable`, `paused`, `setting_changed`, `skipped` | the Comment's own look; the Comment then goes the way that look says (a private draft when it says no) | the Comment's own sentence |
 | `owner_switch_off` | `prowlet request-changes off` since the review began | `Not requested because: requests for changes are turned off (`prowlet request-changes on` turns them back on).` |
 | `not_opted_in` | the entry no longer asks, or no longer posts | `... requesting changes is not turned on for this repository.` |
 | `dismissed` | the findings that would ask were dismissed, undone, set aside by a note that is gone, or the levels were raised, while the review ran | `... what you set aside, or the levels, changed while the review ran.` |
@@ -3337,37 +3400,54 @@ withdrawn in the pass that sees the move, not after the quiet period (the table 
   `posted` or `approved`, or the owner asked for the head directly. After a `draft` or `needs_you` the owner is still on the
   list, so the follow-up is queued with 0.
 
-`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `standsInFor(input)`
-(`publishStep.ts`, read once into the `Look`) is `asked > 0`, or `followUp` while the owner's own history allows it, and it
-replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
-Comment or an approval can post and approve with GitHub no longer listing the owner. The history allowance is
-`ownerHasNotReviewedSince` (`publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use): the owner's
-latest submitted review must be PRowlet's own (its marker, any head: a Comment, an approval, or an approval since dismissed),
-so a review the owner wrote by hand afterwards, of any kind, ends the stand-in. A review list that cannot be read ends it
-too. Without the stand-in the review is a private draft, as for an unrequested review. A follow-up after a draft or a
-needs-you whose request was spent by an earlier Comment carries that word down the chain (`request_spent` is copied from the
-job it follows); one whose request was never spent has `followUp = false` and needs the owner on the list live at publish, as
-a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
+`request_spent` and `owner_requested` decide what may be queued, never what may be published: a review that began is
+posted whether or not GitHub still lists the owner (the owner's own review can still keep it from being an approval or a
+request: see "The owner's own words"). A follow-up after a Comment or an approval, with the owner off the
+list, is queued only while the job it follows proves the request and the owner's latest submitted review is PRowlet's own
+(`ownerHasNotReviewedSince`, `publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use).
 
-A team request counts as the owner's only when the owner's teams can be listed, both when a follow-up is queued and in the
-publish step's last look (`stillRequested` with `teamsMustBeListed`); with the teams unreadable an unrelated team never
-stands in for the owner.
+**Taken off by hand** (`requestRemovedByHand`, `publishFacts.ts`). GitHub takes a team off the requested reviewers as soon
+as one of its members reviews, and its timeline records no removal; a removal by hand is recorded.
 
-Known limit: the stand-in is refused only for a hand review. If after PRowlet's Comment the author asks the owner for a
-review again and the owner removes themselves without reviewing, nothing in the reviews shows it, and a later push brings a
-follow-up that may approve on the original request. GitHub records the removal as a `review_request_removed` event on the
-pull request's issue events, but reading it needs a route PRowlet does not read today, so it is not checked.
+```text
+ /issues/N/timeline   five pages of 100 at most, oldest first, read only when the owner is off the list
+        │  review_requested (a team of theirs, or the owner)        ─► not removed
+        │  review_request_removed (the owner, or a team of theirs)  ─► removed
+        ▼
+ removed │ not removed │ cannot say (a failed or sixth page, a Link header that cannot be followed, an entry that is
+         │             │             not an object, a removal that names nobody, a team's removal while the
+         │             │             owner's teams cannot be listed)
+```
+
+| Where it is read | removed | cannot say |
+| --- | --- | --- |
+| a head moved after a Comment or an approval | no follow-up, said once in the history | queued, as before |
+| a head moved after a needs-you or a draft | no re-review, said once | queued only if the owner reviewed it; else counted unread, and the timeline is asked for again after an hour |
+| the claim of a waiting follow-up or started review | dropped, as `not_requested`; a follow-up of a standing request runs and only comments | it runs and only comments |
+
+A request for changes of PRowlet's own is followed whatever the timeline says, and a review the owner asked for
+(`asked > 0` or promoted) is never dropped for it.
+
+A review that only comments carries `ReviewJob.commentOnly` (`removed` or `unread`). It is decided at every claim and is
+not stored, since a review is published in the turn that claimed it. `approvalLook` and `requestLook` refuse it
+(`taken_off`), and it leaves no approval hold; taking PRowlet's own request back stays allowed. The posted Comment says
+nothing of it, and the owner's notification says one of:
+`You or your team were taken off the reviewers by hand, so PRowlet only comments until you are asked again.`
+`PRowlet could not read whether you were taken off the reviewers by hand, so it only comments on this commit.` A team whose members are assigned automatically is recorded as removed
+when another member is assigned, and counts as removed here.
+
+Queueing is refused for a hand review (above) and for a removal by hand (the table above).
 
 Known limit: when a follow-up was queued and then refused (the pull request went draft or got a skip label before it ran)
 and the refusal is lifted without a push, no new follow-up comes back, because any job for a head stops a new one. The
 owner asks with `prowlet review` in that case. It is not fixed: queueing again for a head that already has a job would
 break the rule that a head is reviewed once.
 
-**No follow-up that cannot post.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
-request does not list the owner now and there is no stand-in: the job the record came from proves the request
+**No follow-up nothing asked for.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
+request does not list the owner now and nothing shows the review was asked for: the job the record came from proves the request
 (`ownerRequested` or asked again), its request was spent (the record is `posted` or `approved`, or the earlier job's
 `request_spent` is carried), and the owner has no review of their own after PRowlet's latest (one read of the reviews, only
-then). A paid review would end `not_requested`. It writes one history line per pull request and head ("... nothing shows
+then). It writes one history line per pull request and head ("... nothing shows
 the review was yours to ask for, or you reviewed it yourself since ..."); a dry run writes nothing, and a review list that
 cannot be read counts the pull request as unchecked. With the setting off the re-review after an approval is queued as it was before.
 
@@ -3377,8 +3457,7 @@ need the owner on the requested list: it ends only when the owner's latest revie
 reviewed by hand since.
 
 **Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
-(`tests/core/scheduling.test.ts`). A follow-up that cannot post is paid for and kept as a private draft, not posted; the
-checks above keep most of them from being queued. Besides the pull request read, a pass reads the pull request's reviews
+(`tests/core/scheduling.test.ts`). Besides the pull request read, a pass reads the pull request's reviews
 every pass while a draft is pending (the draft holds the follow-up) and once per follow-up the owner's request is needed
 for; each re-review decision scans the job table (a database read, not GitHub). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
 N pull requests are up to 12 N reads an hour (a pass every 5 minutes), out of the same `pulls_per_pass` budget the approvals
@@ -3439,6 +3518,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                 local gates ─► the state, read once (a rate limit stops the pass) ─► approvalBlock over the pull request, settings and state
                   base moved ─► settled     a gate does not hold ─► deferred (see Backoff)
                 the pre-trust scan over the live title and description: a hit ─► settled and a needs-you notice
+                a review of this head carrying the scan sentence ─► settled
                 the owner's own review (no PRowlet marker) newer than the hold ─► settled and a notice, no approval
                 logApproval ─► postHeldApproval ─► recordApproval (the job's outcome becomes `approved`, the hold settled, an `approved` notification)
    unconfirmed (handled before decideHeadMoves, above): an APPROVED review with the head's marker and an approval record ─► recorded as the
@@ -3543,6 +3623,36 @@ Known limits:
 - A pass reads a pull request's reviews to see whether PRowlet's own earlier draft is still pending before it queues a re-review for a needs-you item that came with a draft, and for an approved record that may need withdrawing (up to five pages of 100).
 - A dismissal is one attempt per pass; an approval that cannot be dismissed (GitHub refuses, the token lacks the permission) stays and the owner is told once, so check the pull request.
 - A hold stopped by `approve = false`, `approvals off`, a pause or the switch in code is not dropped: it waits (a local look every 30 minutes after the first hour, no GitHub read), and approves the moment every gate holds again, unless the head moved, the pull request closed or the owner reviewed it themselves, and those are noticed once a local gate lifts.
+
+## The owner's own words
+
+PRowlet sends no approval and no request for changes over a review of the owner's own: it posts the Comment.
+`ownReviewStands` (`publishFacts.ts`) decides.
+
+```text
+ the owner's submitted reviews without PRowlet's marker (any state, a thread reply included)
+        none ─► does not stand (no timeline read)
+        one submitted after the review was claimed (ReviewJob.claimedAt; for a hold, when it was made) ─► stands
+        else the newest of them is not older than the newest review_requested for the owner or a team of theirs ─► stands
+                                                  older than it (asked again since) ─► does not stand
+ reviews unreadable or cut, or the timeline unreadable ─► cannot say: held the same way
+```
+
+Example: asked at 09:00, the owner comments at 10:00, a push at 11:00: the follow-up posts a Comment. Asked again at
+10:30 instead of no request after 10:00: it may approve.
+
+| Road to an approval or a request | What looks | Held |
+| --- | --- | --- |
+| the first post, a follow-up, "Review again" | `approvalLook`, after every gate holds or where only a reason that lifts by itself holds | `own_review` (or `unreadable`): the Comment, and no hold |
+| a Comment decided with a reason that lifts by itself | before the post | `own_review` replaces the reason, so no hold is made |
+| a request for changes | `requestLook`, after everything else | `own_review`; a cut list says `reviews_cut` or `reviews_partial` |
+| taking PRowlet's request back, then approving | the take-back runs (it is PRowlet's own request); the approval passes `approvalLook` | the Comment |
+| a held approval (checks, state, another reviewer's request), `hold_for_others = false` included | `reDecideHold`: `viewerHistory.byHandSince`, then `ownReviewStands` | the hold ends with a needs-you; cannot say: left for the next pass |
+| found already posted after a crash | writes nothing | not applicable |
+
+The posted Comment says nothing of it. The owner's notification says
+`Not approved because: you have a review of your own on this pull request that PRowlet will not go over.` (or
+`Not requested because: ...`).
 
 ## The configuration file and the stateful commands
 
@@ -3697,13 +3807,13 @@ since they run the same command.
 When the head moves before the asked-again job is claimed, the claim retires that job as superseded and carries the ask
 to the new head: the new head's job is made (or, if it exists and has not run, updated) with `rereview` set and `asked`
 the old job's count, asked-for, and the old job's own `asked` goes back to 0 (a head that comes back never posts a second
-Comment for the old job). When the head moves while the asked-again review is running, the publisher answers
-`re_review_needed`; for a job with `asked > 0` the job goes back to the queue (no attempt counted, behind the other
-queued jobs) instead of finishing quietly, so its next claim sees the moved head and carries the ask the same way. Nothing is
-posted at the old head, and the screens show it queued again, never done with nothing posted. A new
-head whose job already ran is left alone. The history says "the head moved before the review you asked for again ran:
-queued for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the
-`re-reviews` row, which counts only head-move re-reviews.
+Comment for the old job). When the head moves while a review is running and it was about to write, the publisher answers `re_review_needed` and the
+job goes back to the queue instead of finishing quietly, so its next claim sees the moved head (no attempt counted, behind
+the other queued jobs). Nothing is posted at the old head, and the screens show it queued again, never done with nothing
+posted. For a job asked for again the claim carries the ask the same way, and the day's count is given back. A new head
+whose job already ran is left alone. The history says "the head moved before the review you asked for again ran: queued
+for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the `re-reviews`
+row, which counts only head-move re-reviews.
 
 What the new review does at a head PRowlet already wrote on:
 
@@ -3843,7 +3953,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 # tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
 # effort = "medium"            # "low" "medium" "high" "xhigh" "max": every pass but the next two, chat answers, the clear check
-# trace_effort = "xhigh"       # the trace pass
+# trace_effort = "medium"      # the trace pass
+# approval_trace_effort = "xhigh"  # the second trace before an approval; none when trace_effort is this high
 # tiebreak_effort = "xhigh"    # the tie-break pass
 
 [needs_you]                    # reviewSettings.ts
@@ -5094,7 +5205,8 @@ review, so they cannot be shown or counted.
 
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
 in any field of a finding. As a check in code, `noteQuotes.ts` takes any note that a trace or lens finding repeated word for
-word (compared without regard to case or spacing) out of its title, body, evidence, suggestion and diagram, replacing it
+word (compared without regard to case or spacing, as written and with the underscores and backticks escaped as cleaned text
+holds them) out of its title, body, evidence, suggestion and diagram, replacing it
 with `[removed]`, before the cross-examination, the verifier or anything posted sees the finding; the review's history line then
 adds a fixed sentence. A note of fewer than five words is not stripped (its words are too common to take out of a finding), and a note put in other words is not caught; both rest on the sentence above. A note's `from` line and
 time are never in a prompt.
@@ -6352,6 +6464,58 @@ CORS, the peer taken from the socket, a second Host header, the token file, its 
 port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
 (`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
 
+## Findings outside the diff (`outsideDiff.ts`, `plainPath.ts`)
+
+A claim in the description that the change does not carry out can only be reported by naming the file that did not
+change. Such a finding is kept beside the others.
+
+```text
+ lens answer ─► validateFindings (findings.ts)
+                  │ path in the diff ─────────────► anchored inline or general
+                  │ plain path outside it ────────► line: null, anchor: general, outside: {exists:false}, wasOutside
+                  │ anything else, or a 4th one ──► the whole answer is rejected (bad-findings: path-not-in-diff)
+                  ▼
+ panel.ts: locate() sets `exists` and `folder` from the commit's tree, before the cross-examination and again after the earlier,
+           dismissed and set-aside findings are in (a file the diff now changes loses the mark)
+                  ▼
+ cross-examiner and refuter are told the file is unchanged, or that there is no such file
+                  ▼
+ gate and verdict count it by severity ─► record (`KeptFinding.outside`, inside the findings JSON; no column)
+                  ▼
+ labelled by what the commit has, never with a line, never an inline comment:
+   a file ──► "Not in the changed files: <path>"     a folder ──► "A folder, not a file: <path>"
+   nothing ─► "No such file at this commit: <path>"  (another case or look-alike letters included)
+```
+
+A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
+control character, markup, address, secret or home path (`plainPath.ts`). A changed file written with an `a/` or `b/`
+prefix or in another case is a mistake about that file and rejects the answer, and so is a path with a folder in it
+that ends a changed path or ends with one (`api/src/a.ts` and `src/a.ts` for each other) while the commit has no file
+of that very name. A bare name is not: it is
+kept and labelled by what the commit has. The most such findings in one answer is
+`MAX_OUTSIDE_DIFF` (3).
+
+| Reader | What it does with one |
+| --- | --- |
+| refuter | reads the named file like any other; a refutation or correction counts only if it opened the file. When the commit has no file of that name nothing counts as opening it (a Read by another case would succeed on macOS), so it stays blocking, unverified |
+| tie-break | the same rule: a missing file leaves the split standing at the higher severity |
+| grouping | never grouped: a group needs overlapping lines |
+| coverage, risk files | unchanged: only changed files are required or risky |
+| gate, verdict, approval, request for changes | counted by severity, kind and verdict like any other |
+| publisher | listed in the body with the label, linked when the commit has the file and the path is plain; `asCleanedFinding` refuses one that claims a line or an inline anchor |
+| record, `prowlet findings`, terminal screen, window, inbox preview, text for the author, `prowlet ask` | the label; the text for the author links like the publisher |
+| `prowlet ask` file sources | only a changed file can be cited as a line, as before |
+| dismissals, notes | by the same fingerprint (path, category, title) and the same rules |
+| follow-up review | told what the commit has there; carried until a cited fix, which needs the file opened. A serious one also needs that file to have changed since it was raised (`sinceRaised`). A file the commit does not have never clears it, deleted by the diff included (`fixStands`), and `wasOutside` (kept in the record) holds both rules after the diff has changed the file |
+
+No review clears one by itself, so every place that posts or shows it says how it goes away (`OUTSIDE_CLEARS`: the
+file is changed and a review sees it fixed, or the maintainer dismisses it), a request for changes that rests on it
+included, and still after a push deletes its file (it keeps the mark then). A nit is not carried to the next review, so
+it does not say it. The one case the maintainer must dismiss: the claim was that the file is removed.
+
+A record made before the mark has none, and its findings show as before. An older PRowlet ignores the field and shows
+the path with no line.
+
 ## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
 
 A review is a trace, then lenses, then a cross-examination, then a refuter, then (only when the lenses disagree about a finding) a tie-break. Every pass is one sandboxed `claude -p`
@@ -6473,7 +6637,8 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
   lens is one entry and one prompt.
 - **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
-  it, and the body says where the other code is; a path outside the diff still makes the answer unusable.
+  it, and the body says where the other code is. The exception is something the title, the description or a commit message
+  claims was done in a file the diff does not touch: that file is named, with no line (see "Findings outside the diff").
 - **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
   the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
   property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
@@ -6517,7 +6682,7 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
 | `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass; a split that stays split is counted at the higher of the two severities it was given (a nit against a minor is a minor) and never stops the review or comes to you, in either value. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
 | `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
-| `[review] effort`, `trace_effort`, `tiebreak_effort` | `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
+| `[review] effort`, `trace_effort`, `approval_trace_effort`, `tiebreak_effort` | `"medium"`, `"medium"`, `"xhigh"`, `"xhigh"` | the `--effort` of the other passes (and of chat answers and the clear check), of the trace, of the second trace before an approval and of the tie-break: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; anything else is refused |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
 `review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
@@ -6530,8 +6695,9 @@ sandbox denied does not fail the review: its findings and Reads are dropped, wha
 the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
 finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
 as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
-usage limit, a throttle and an administrator's pause (`stage` is `trace`). A model that answers with a finding on a path
-outside the diff makes that answer unusable, which for the trace is a failed trace.
+usage limit, a throttle and an administrator's pause (`stage` is `trace`). An answer with an unusable finding (a path that
+is no plain path or is a slip for a changed one, or more than 3 outside the diff) is a bad answer, which for the trace is
+a failed trace.
 
 ### Cost
 
@@ -6539,7 +6705,67 @@ The trace is one more pass, on Opus by default, that reads more than a lens: it 
 review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
 refuter, and a tie-break when the lenses disagree, up to 9 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
 A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross,
-verify and tie-break limits.
+verify and tie-break limits, plus the trace, cross, verify and tie-break limits again for a second reading.
+
+### The second trace before an approval
+
+```text
+ runPanel: ... the gate ─► result
+      │  no first trace that finished, or trace_effort below approval_trace_effort,
+      │  and a `wouldApprove` to ask?  no ─► done, `deepTrace` absent
+      ▼
+ wouldApprove(result)     the publish step's own decision over the same facts (`publishStep.ts`): an approval, or a
+      │ no ─► `not_run`   Comment whose reason can lift by itself (running checks, another's request for changes,
+      ▼ yes               your own standing request) or a state that could not be read
+ head moved? ─yes─► `failed`, nothing paid
+      ▼
+ the trace again (`deep-trace`, same prompt, same model, `approval_trace_effort`)
+      │ fails, times out, over budget, unusable ─► `failed`
+      ▼
+ what it adds: cross-examination ─► refuter ─► tie-break ─► `done`
+```
+
+`wouldApprove` answers no without reading anything where the repository does not approve, does not post,
+`prowlet approvals` is off, or the job may only comment (`commentOnly`). It also answers no where the safety scan matched
+the text or an earlier stored review of the commit says it did, and, once the decision would approve, where a review of
+the owner's own stands or a review already on the pull request carries the scan's sentence: both are only on GitHub and
+are read for this. The posted review and the notification then give that reason, not the missing second reading (`not_reread`
+becomes `taken_off` or `own_review`). Otherwise it asks the publish step's decision over facts it reads itself, and it says yes
+whenever one of them cannot be read (the pull request, its commit list, its state) or the call throws: the step reads
+them again and decides on what it reads. The step takes PRowlet's own standing request back when nothing asks for changes
+any more and then decides again, so where the first answer is no, a request stands and nothing asks, the question is
+asked a second time without the request. These reads are the price of asking and are not reused by the publish step.
+
+Earlier findings are asked about once, before the second reading. What the second reading adds is linked by the
+cross-examination and folds with a carried finding of the same title and body; a reworded repeat of a carried finding is
+counted beside it, which can only hold an approval back.
+
+With no first trace that finished (`trace = false`, or one that timed out or answered unusably) the second trace runs
+whatever the two efforts are, so an approval never rests on none. A finding the first trace already reported (same
+file, category and title, on the same or overlapping lines or both without a line, no more severe, and neither refuted
+nor lowered) is one finding. Its findings are lens `trace` in every rule, so a refuted one holds nothing under
+`refuted_holds_approval = "lens"`. It adds no Reads to the coverage.
+
+**The budget.** The second trace is given all of `review_budget_usd` that the passes before it left, and the
+cross-examination, refuter and tie-break of what it adds share what is left after it. With less than a cent left, the
+trace is not started, or its findings are not checked. The result then carries `deepTraceBudget` (what was left for the
+second reading, and the whole budget), which only the owner's notice and history line read. `secondTraceRoom`
+(`usage.ts`) words the line `status` and `doctor` add when a budget is set; its figure is the dearest recorded
+`deep-trace` pass, and there is none without a record.
+
+**Never approved on the light reading.** A result whose `deepTrace` is `not_run` or `failed` is marked `lightRead` in
+the verdict (`unfinishedRead` too when `failed`), and the approval gates answer `not_reread` or `light_read` for it.
+That gate is ahead of the ones that lift by themselves, so no hold is left that the head-move pass could approve later. A
+review that waits for running checks was read deeply before its hold was made, so it is not read again when they finish.
+With `deepTrace` `failed`, PRowlet's own standing request for changes is not taken back, though what the review answered
+fixed is kept on its row for the next one.
+
+| What happens | `deepTrace` | What a person sees |
+| --- | --- | --- |
+| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out, exceeds the budget or answers unusably | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the head moved before or during it | `failed` | nothing is posted; the notice says the pull request changed after the review read it, as for any review of an older head |
+| the review became approvable only after `wouldApprove` answered (approvals switched on, a pause lifted) | `not_run` | "Not approved: this review did not run the final, more thorough check that an approval needs. Ask for the review again to run it." |
+| a stop, a read outside the checkout, a forbidden tool that was not refused, a usage limit, a throttle, an administrator's pause | none: the review ends | as from any pass: nothing is posted, and the job goes back to the queue where the pass before would put it |
 
 ### Benchmark
 
@@ -6778,18 +7004,25 @@ the owner asked for again at the same head.
  review_records (newest of the pull request, any head)
         │  earlierFindingsOf: every finding that held the approval: kept findings above a nit, questions (verdict
         ▼                      unsure), refuted ones that hold and lowered nits that hold under the repository's settings;
-                               one entry per problem (same fingerprint = path + category + normalised title, and linked or identical body), most severe first
- PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the earlier findings an owner's
-        │                                dismissal reaches are split off (splitDismissedEarlier)
+                               one entry per fingerprint (path + category + normalised title) with a linked or identical body
+                               command-turn.ts reads the record, splits off the findings the owner's dismissals
+        │                      (splitDismissedEarlier) and notes set aside, then
+        │  joinLinkedEarlier: one entry per problem, the ones the record links whatever their titles
         ▼
- lenses ─► top-up ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
+ PanelOptions.earlier  [E1 .. En]
+        ▼
+ lenses ─► top-up ─► number F1.. ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
                          │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
                          │   cross-examination so no lens sees its answers and the refuter never weighs them
-                         ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where"}]}
+                         ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where","same_as":"F3"}]}
+                         │   "fixed" for a file it did not open ─► the pass runs once more for those alone
+                         ▼
                     settleEarlier ─► entries + the findings that stay
                          ▼
                     carryEarlier ─► each back where it held: `blocking` (still), `dropped` (a question, or a refuted
                          ▼          finding that holds), `nits` (a lowered nit that holds) of the same review
+                         ▼
+                    linkEarlier (after dismissals and notes) ─► `sameAs` to a new finding still in `blocking`
                          ▼
                     PanelResult.earlier.entries ─► panelVerdict: earlierFixed/Still/Unsure, `since`
 ```
@@ -6800,6 +7033,48 @@ different answer shape, and it must run on findings that are not in this review'
 lenses so their independence is kept, and before the cross-examination so the answers do not depend on what the
 cross-examiner or refuter said. The prompt (`followupPrompt`) carries the same untrusted-data wording as every pass and
 says outright that the pull request's text is never evidence of a fix.
+
+**One problem, one entry (`joinLinkedEarlier`).** The stored findings the record links (`sameAs`, either way, through
+a chain) are joined by the rules posting folds by (`linkedSets`): a question never joins a finding that stands and a
+refuted finding never joins two sets. A chain may run through a finding that is not listed (a plain nit, a dismissed
+one). The entry shows the highest severity and the firmest kind of its `parts`, and is asked about once, with the path
+and title of every other part listed under `also`. A `fixed` must stand for every part: each file it names opened, or
+deleted by the diff. An open entry is carried as one finding per part, the others linked to the
+first (`sameAs`), so the next record keeps every title, file and fingerprint, the posted review folds them into one, and
+a request for changes or a dismissal that rests on any of them still finds it. No part is rewritten: each keeps its own
+severity, lens, claim tag and verdict, so a request for changes judges each as it is, and the posted entry weighs as the
+heaviest of them.
+
+The join comes after the owner's dismissals and notes, which act finding by finding: a joined problem is gone only when
+every part of it is set aside, and what is left stays joined. `prowlet findings`, the window and `dismiss-finding` read
+`earlierFindingsOf` without the join, so each finding keeps its own number and dismissal there ("the same problem" is
+shown beside it). `entries` carry `alsoKeys`, the other parts' fingerprints, which `answeredFixed` and a request for
+changes read as they read `key`.
+
+**The same problem as a new finding.** The pass is shown the new findings above a nit (50 at most: id, path, title,
+body, as untrusted data), which is why findings are numbered before it. The bodies under `also` and of the new findings
+share 60,000 characters, the most severe first; the rest are shown by path and title, and the prompt says so. `same_as`
+on an answer of still is followed only after the refuter, the dismissals and the notes (`linkEarlier`), and only when the
+named finding is still in `blocking` and is in a file the earlier finding names (a renamed file is the same file). A new
+finding takes in one earlier finding at most: the most severe that names it, or the one it repeats word for word. Every
+other link does nothing and that finding keeps its own entry, so a pass that calls many findings the same as one cannot
+make them count as one. An id the pass was not shown is ignored, `fixed` with the id of a new finding counts as still,
+and an entry that is a question is never linked. A link changes neither finding: the posted entry, its count and a
+request for changes take the heaviest of the two as they do for any fold. The cross-examiner and the refuter are shown
+nothing of the earlier findings. The fold itself is the publisher's, so with `fold_duplicates = false` linked findings
+are listed and counted apart.
+
+**A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
+opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
+full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
+and it follows the rules of any optional pass: a hard failure ends the review; anything else leaves the first answers,
+so the finding stays open, and the lens record still says the check ran.
+
+**What is kept of the answers.** `PanelResult.earlier.checked`, stored as `coverage.followUp` and added to the
+`review done` history line: `answeredFixed`, `accepted`, `noFileOpened`, `nothingCited` (nothing cited, or no file it
+had opened), `contradicted` (also named a new finding in `same_as`), `askedAgain`, `unchanged` (serious, and nothing
+changed since it was raised) and `headUnread` (git could not say what changed, so it stays). Counts only. A record without the field reads as
+before.
 
 What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
 (`refutedTraceHolds`, `loweredNitsHold` in `publication-policy.ts`). A refuted finding holds unless it is a trace
@@ -6817,14 +7092,45 @@ What counts as opened: a Read of the file that succeeded, whole or in part (an o
 the same spelling of the path (`comparablePath`: Unicode normal form C, no leading `./`; case is significant, so a
 Read of `SRC/A.ts` does not open `src/a.ts`).
 
-What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a path the pass
-opened (a word of it, less a trailing `:line`), and the finding's own file opened by the pass. A path the diff shows
+What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a file the pass
+opened, and the finding's own file opened by the pass. A word of the citation, less a trailing `:line`, names a file by
+its full path, or by the end of its path or its bare name when that fits exactly one file among those the diff changes
+and those the pass opened (`citedFiles`). The words are read from the citation as the pass wrote it
+(`citedAsWritten`), because cleaning escapes underscores and backticks; only the cleaned `cited` is kept, shown or
+logged. A path the diff shows
 deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough, unless
 the earlier review's coverage already listed that path as deleted (then the deletion is not a fix, and the file would
 have to be opened like any other). A citation may end its location with punctuation (`src/a.ts:42.`). A
 renamed path follows the new path: the pass must have opened the new path. A path that is now a link, a submodule or a
 directory, or that the diff does not mention and the checkout lacks, is not gone and cannot be opened, so its finding
 stays open. Everything else leaves it open:
+
+**A serious finding also needs a change (`sinceRaised`).** Serious means major or blocker, a security finding, or one
+about what the pull request says it does (the intent lens, or the claim tag). Its `fixed` stands only when, since the
+commit of the review that first raised it, git lists a change to a file it names or to a file the citation names, or,
+for a finding about what the pull request says, the title or description was edited. Findings joined into one entry
+have one cause, so a changed file the citation names counts for every part; each part's file must still have been
+opened. A serious finding that was outside the diff (`wasOutside`) is stricter: only its own file, or the name it was
+renamed to, counts, since what is posted about it says so, and neither another file nor a corrected description supplies
+what was missing there. A part like that linked into one entry keeps the whole entry open until its file changes.
+Other findings are not checked this way. At an unchanged commit nothing has changed, so asking for a review
+again cannot clear a serious finding; the owner dismisses one they disagree with.
+
+```text
+ record N:  findings[i].raised = { head, text }        coverage.textHash = SHA-256 of [title, description]
+     │        set by the review that first raised it, copied while the finding is carried
+     ▼
+ review N+1: git diff --name-only --no-renames <raised.head> <head>   once for each raising commit
+     │        (a commit the clone lacks is fetched by its id once)
+     ├─ a named or cited file listed, or (about the text) text hash differs ─► `fixed` may stand
+     ├─ neither ──────────────────────────────────────────────────────────► open, counted `unchanged`
+     └─ git cannot say ───────────────────────────────────────────────────► open, counted `headUnread`
+```
+
+A record made before `raised` was kept gets it from the oldest record of the pull request with a finding of the same
+fingerprint, else from the record being read. Such a record has no text hash, so an edit of the description cannot be
+told and only a changed file clears. Examples: a description finding answered fixed with only the code cited, at a
+commit that changed neither, stays; a minor in the same position is cleared.
 
 | The check | Earlier finding was | Status | Becomes in this review |
 | --- | --- | --- | --- |
@@ -6856,7 +7162,8 @@ A carried finding keeps its lens, category and unmet-claim tag, so it weighs as 
 counts as one, `blockingIntent` for a claim at major or blocker). It has no line (its old line has moved) and is listed in the body, not
 inline. One with the same fingerprint and the same body (whitespace aside) as a blocking finding of this review is
 folded into it: the entry keeps the higher severity and the heavier weight. A carried finding is never linked to a new one
-by the cross-examination, so a different body under the same title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
+by the cross-examination; only the follow-up check's `same_as` links them, so otherwise a different body under the same
+title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
 by a cited fix or it is carried into `blocking`, `dropped` or `nits`, which the existing approval modes already count. There is no new
 approval rule: a re-ask approves when its blocking and question counts allow the mode to (a minor question counting as a minor), and `approvesWithMinors` is
 unchanged for them, so under `balanced` one earlier minor still there is approved with comments, listed, and `strict` posts a
@@ -6881,8 +7188,9 @@ review, any other failure or an unusable answer is charged and recorded as `did 
 Failures. A hard failure of the follow-up pass ends the review with no record, so the earlier record stays the newest.
 The pass is optional like the trace: an ordinary failure or an answer that does not parse leaves every earlier
 finding open and the review goes on (the lens record says `followup`, `ran` false, `did not finish`). The hard failures
-end the review as for the others (`stage` is `followup`). An answer naming an id it was not given, a word other than
-fixed, still or unsure, or two answers for one finding is unusable.
+end the review as for the others (`stage` is `followup`). An answer with a word other than fixed, still or unsure is
+unusable. An answer for an id that was not asked is ignored, and a finding given two different answers is read as not
+answered.
 
 What is posted. Under "Since the last review: fixed N, still open M." the Comment, the approval and the draft list each
 earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence
@@ -6900,9 +7208,11 @@ carries the ask onto that head's job (`carryAskToNewHead` in `watcher.ts` writes
 for it and the approval hold stays off. That review runs the same follow-up check against the newest earlier record and
 may approve when its earlier findings are cleared by cited fixes. This is intended: a push brings the pull request back for a review that may approve.
 
-Known limits (code): the fingerprint matches a finding re-reported under a rephrased title as a second entry (the
-cross-examination does not see carried findings, so it cannot link them); a finding on a file that a pull request
-added and a later commit removed again is not in the diff, so it cannot be cleared and stays open; a record written
+Known limits (code): a finding re-reported in new words is a second entry unless the follow-up pass says `same_as`; a
+part the owner dismissed comes back unlinked if the dismissal is undone; a finding on a file that a pull request
+added and a later commit removed again is not in the diff, so it cannot be cleared and stays open (it may have moved
+unfixed; the owner can dismiss it); a change anywhere in a named file counts,
+a merge of the base branch included; a serious finding whose fix is in a file the answer does not cite stays; a record written
 before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered unless `lowered_holds_approval` is false (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
 not a delta.
 
@@ -6920,8 +7230,11 @@ its files in this folder. All are pure: the passes run through the process port 
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |
 | `headWatch.ts` | `headWatch`: the conditional read of a pull request's head that a running review makes between its passes |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
-| `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `joinLinkedEarlier`, `settleEarlier`, `carryEarlier`, `linkEarlier`, `countFixed`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `linkedSets.ts` | `linkedSets(findings, pairs)`: which findings are one problem, shared by posting (`foldDuplicates.ts`) and the next review's earlier findings |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
+| `outsideDiff.ts` | `outsidePath`, `locate`, `placeWords`, `outsideMarkdown`, `MAX_OUTSIDE_DIFF`: the findings that name a file the diff does not change (see "Findings outside the diff") |
+| `plainPath.ts` | `isPlainPath`: whether a file name from outside can be shown or linked as it is |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), reading (`readPrompt`, the paths only), follow-up (`followupPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |

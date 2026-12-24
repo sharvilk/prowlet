@@ -74,6 +74,7 @@ export const PASS_WORDS = {
   verifier: 'Verifier',
   tiebreak: 'Tie-break',
   reading: 'Reading',
+  'deep-trace': 'Deep trace',
 }
 const passWord = (name) => PASS_WORDS[name] ?? 'Another pass'
 
@@ -101,11 +102,23 @@ const isDismissed = (finding) => finding.posted === 'dismissed'
 /** A finding one of the owner's notes set aside: the review did not list it, so it is drawn only in its own list. */
 const isSetAside = (finding) => finding.posted === 'set-aside'
 
+/** A finding's file, saying what the reviewed commit has there when the review's diff did not change it. */
+const pathWords = (place) => {
+  if (place.outside === undefined) return place.file
+  if (place.outside.exists) return `Not in the changed files: ${place.file}`
+  return place.outside.folder
+    ? `A folder, not a file: ${place.file}`
+    : `No such file at this commit: ${place.file}`
+}
+
+const OUTSIDE_CLEARS =
+  'It clears when the file is changed and a review sees it fixed, or when the maintainer dismisses it.'
+
 /** "Also found at a.ts:12 and b.ts:40": where the findings folded into this one point. */
 function alsoAtWords(finding) {
   const places = Array.isArray(finding.alsoAt) ? finding.alsoAt : []
   if (places.length === 0) return null
-  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : p.file))
+  const where = places.map((p) => (Number.isInteger(p.line) ? `${p.file}:${p.line}` : pathWords(p)))
   const last = where.length > 1 ? where.pop() : null
   return `Also found at ${last === null ? where[0] : `${where.join(', ')} and ${last}`}`
 }
@@ -120,7 +133,7 @@ export function verdictWords(finding) {
 }
 
 const lineText = (finding) => {
-  if (!Number.isInteger(finding.line)) return finding.file
+  if (!Number.isInteger(finding.line)) return pathWords(finding)
   return Number.isInteger(finding.endLine) && finding.endLine > finding.line
     ? `${finding.file}:${finding.line}-${finding.endLine}`
     : `${finding.file}:${finding.line}`
@@ -206,6 +219,9 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
     alsoAtWords(finding) === null ? null : h('p', { class: 'finding-note' }, alsoAtWords(finding)),
+    finding.outside === undefined && !(finding.alsoAt ?? []).some((a) => a.outside !== undefined)
+      ? null
+      : h('p', { class: 'finding-note' }, OUTSIDE_CLEARS),
     hold !== null && hold.f.restsRequest === true
       ? h(
           'p',
@@ -559,7 +575,7 @@ function fileGroups(findings, card) {
   for (const f of findings) {
     if (many && f.file !== file) {
       file = f.file
-      out.push(h('p', { class: 'file-head' }, h('code', {}, file)))
+      out.push(h('p', { class: 'file-head' }, h('code', {}, pathWords(f))))
     }
     out.push(card(f, many))
   }

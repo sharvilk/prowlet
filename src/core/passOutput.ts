@@ -263,6 +263,7 @@ export function parseFindings(
   text: string,
   diff: ParsedDiff,
   source: FindingSource,
+  inCommit?: ReadonlySet<string>,
 ): Result<ValidatedFindings> {
   const json = readJson(text, hasList('findings'))
   if (!json.ok) {
@@ -271,7 +272,7 @@ export function parseFindings(
       json.ambiguous ? ambiguousDetail('reviewer') : 'the reviewer answer is not JSON',
     )
   }
-  const checked = validateFindings(json.value, diff, source)
+  const checked = validateFindings(json.value, diff, source, inCommit)
   if (!checked.ok) {
     return fail('bad-findings', `${checked.rejection.reason}: ${checked.rejection.detail}`)
   }
@@ -441,17 +442,34 @@ export function parseTiebreak(text: string, unitIds: readonly string[]): Result<
 const FOLLOWUP_ANSWERS = ['fixed', 'still', 'unsure'] as const
 
 /** What the follow-up check answered for one earlier finding. */
-export type FollowupAnswer = { answer: (typeof FOLLOWUP_ANSWERS)[number]; cited: string }
+export type FollowupAnswer = {
+  answer: (typeof FOLLOWUP_ANSWERS)[number]
+  cited: string
+  /**
+   * The citation as the pass wrote it, to look for paths in: cleaning escapes underscores and backticks. It is never
+   * kept, logged, posted or put in a prompt; `cited` is.
+   */
+  citedAsWritten?: string
+  /** The new finding it says is the same problem; never set beside `fixed`. */
+  sameAs?: string
+  /** It said both fixed and `same_as` a new finding, which counts as still there. */
+  contradicted?: true
+}
 
 /** The follow-up answers by finding id, and what was removed from the citations. */
 export type ParsedFollowup = { byId: Map<string, FollowupAnswer>; signals: TextSignals }
 
 /**
- * The follow-up check's answer. An id it was not given, a word that is not fixed, still or unsure, two answers for one
- * finding or a citation over the limit make the whole answer unusable; a finding left out is not an error, it is read as
- * still there.
+ * The follow-up check's answer. A word that is not fixed, still or unsure or a citation over the limit make the whole
+ * answer unusable. An answer for an id it was not given is ignored. A finding left out is not an error, it is read as
+ * still there, and so is one given two different answers. A `same_as` that is not the id of a new finding the pass was shown (`found`) is ignored; one that is,
+ * beside `fixed`, makes the answer "still".
  */
-export function parseFollowup(text: string, ids: readonly string[]): Result<ParsedFollowup> {
+export function parseFollowup(
+  text: string,
+  ids: readonly string[],
+  found: readonly string[] = [],
+): Result<ParsedFollowup> {
   const json = readJson(text, hasList('answers'))
   if (!json.ok) {
     return fail(
@@ -463,16 +481,14 @@ export function parseFollowup(text: string, ids: readonly string[]): Result<Pars
     return fail('bad-verdicts', 'the follow-up answer has no "answers" list')
   }
   const byId = new Map<string, FollowupAnswer>()
+  const conflicted = new Set<string>()
   let signals = NO_SIGNALS
   for (const [index, item] of (json.value.answers as unknown[]).entries()) {
     const position = `answer ${index + 1}`
     if (!isRecord(item) || typeof item.id !== 'string') {
       return fail('bad-verdicts', `${position} has no id`)
     }
-    if (!ids.includes(item.id)) {
-      return fail('bad-verdicts', `${position} is not a finding it was given`)
-    }
-    if (byId.has(item.id)) return fail('bad-verdicts', `${position}: its finding has two answers`)
+    if (!ids.includes(item.id)) continue
     if (
       typeof item.answer !== 'string' ||
       !(FOLLOWUP_ANSWERS as readonly string[]).includes(item.answer)
@@ -486,8 +502,23 @@ export function parseFollowup(text: string, ids: readonly string[]): Result<Pars
     const cited = scrubText(rawCited, 'line')
     if (cited === null) return fail('bad-verdicts', `${position}: its citation would not settle`)
     signals = addSignals(signals, cited.signals)
-    byId.set(item.id, { answer: item.answer as FollowupAnswer['answer'], cited: cited.text })
+    const answer = item.answer as FollowupAnswer['answer']
+    const same = typeof item.same_as === 'string' && found.includes(item.same_as)
+    const contradicted = answer === 'fixed' && same
+    const given: FollowupAnswer = {
+      answer: contradicted ? 'still' : answer,
+      cited: cited.text,
+      citedAsWritten: rawCited,
+      ...(same ? { sameAs: item.same_as as string } : {}),
+      ...(contradicted ? { contradicted: true as const } : {}),
+    }
+    const before = byId.get(item.id)
+    if (before !== undefined && JSON.stringify(before) !== JSON.stringify(given)) {
+      conflicted.add(item.id)
+    }
+    byId.set(item.id, given)
   }
+  for (const id of conflicted) byId.delete(id)
   return { ok: true, value: { byId, signals } }
 }
 

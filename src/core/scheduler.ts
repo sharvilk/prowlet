@@ -243,6 +243,7 @@ export function panelOptionsFor(
     tiebreakModel: review.tiebreakModel,
     effort: review.effort,
     traceEffort: review.traceEffort,
+    approvalTraceEffort: review.approvalTraceEffort,
     tiebreakEffort: review.tiebreakEffort,
     lensesDisagree: review.lensesDisagree,
     ...(timeouts.traceMs === undefined ? {} : { traceTimeoutMs: timeouts.traceMs }),

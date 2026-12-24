@@ -216,7 +216,6 @@ describe('validateFindings: anchoring to the diff', () => {
 
   it('rejects a file the diff does not show, however it is spelled', () => {
     for (const path of [
-      'src/c.ts',
       'a/src/a.ts',
       'b/src/a.ts',
       'src/a.ts ',
