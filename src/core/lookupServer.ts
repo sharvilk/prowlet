@@ -5,22 +5,27 @@
 //   any other request ─► an empty result                              a notification ─► nothing
 //
 //   git_log, git_blame ─► path checked as text against the commit's own files ─► git, fixed arguments
+//                        └─► the pull request's own commits told apart: marked, or bare (lookups.ts)
 //   ci_log, pr_comments ─► the facts PRowlet read before the first pass
 //
 // Anything that is not what a tool's schema says is answered as an error, and nothing that goes wrong ends the
 // server: a slow or failing git is an answer that says so.
 
 import { headOf } from './gitText.js'
-import { cleanLine, cleanOutside } from './lookupText.js'
+import { cleanLine, cleanOutside, endOf } from './lookupText.js'
 import type { FactCheck, FactComment, LookupFacts } from './lookupFacts.js'
 import { LOOKUP_SERVER, LOOKUP_TOOLS } from './lookups.js'
-import type { LookupTool } from './lookups.js'
+import type { HistoryForm, LookupTool } from './lookups.js'
 
 export const MAX_LINES = 200
 export const MAX_COMMITS = 10
 /** The most characters one answer holds. */
 export const ANSWER_CHARS = 20_000
 const PATH_CHARS = 4096
+const SUMMARY_SHARE = 2000
+const ANNOTATION_SHARE = 4000
+/** Room for the line that says a log's start is cut, and the line breaks around it. */
+const CUT_NOTE_CHARS = 40
 const BODY_LINES = 6
 const BODY_CHARS = 600
 const DEFAULT_PROTOCOL = '2024-11-05'
@@ -34,6 +39,9 @@ export type LookupSource = {
   /** The regular files of the commit under review. */
   files: () => Promise<ReadonlySet<string> | null>
   git: LookupGit
+  /** The ids of the pull request's own commits; null when they cannot be told. */
+  own: () => Promise<ReadonlySet<string> | null>
+  history: HistoryForm
   /** The tools this pass was given. */
   tools: readonly LookupTool[]
 }
@@ -52,6 +60,8 @@ export const LOOKUP_GIT_ARGS: readonly string[] = [
     'core.attributesFile=/dev/null',
     'log.showSignature=false',
     'log.mailmap=false',
+    // a name in decomposed Unicode is matched as the commit holds it, not rewritten on the way in (macOS)
+    'core.precomposeunicode=false',
     'protocol.allow=never',
   ].flatMap((setting) => ['-c', setting]),
 ]
@@ -146,17 +156,32 @@ function rangeOf(args: Record<string, unknown>): { start: number; end: number } 
   return { start, end }
 }
 
+const OWN_MARK = "[in this pull request: the author's claim]"
+const BARE = 'a commit of this pull request'
+
+/** Without the pull request's own commits no history is told: a forged one could not be told from a real one. */
+async function ownOf(source: LookupSource): Promise<ReadonlySet<string>> {
+  return (await source.own()) ?? refuse("the pull request's own commits could not be told apart")
+}
+
+/** The day of a commit time in UTC, the one form both history tools use. */
+const dayOf = (seconds: string): string => {
+  const at = new Date(Number(seconds) * 1000)
+  return Number.isNaN(at.getTime()) ? '' : at.toISOString().slice(0, 10)
+}
+
 async function gitLog(source: LookupSource, args: Record<string, unknown>): Promise<string> {
   const commit = source.facts?.commit ?? refuse('the history could not be read')
   const path = await pathOf(source, args['path'])
   const range = rangeOf(args)
+  const own = await ownOf(source)
   const out = await source.git([
     'log',
     `--max-count=${MAX_COMMITS}`,
     '--no-color',
     '--no-ext-diff',
     '--no-textconv',
-    '--format=%h%x00%cs%x00%an%x00%s%x00%b%x00',
+    '--format=%H%x00%h%x00%ct%x00%an%x00%s%x00%b%x00',
     ...(range === null
       ? [commit, '--', path]
       : ['--no-patch', `-L${range.start},${range.end}:${path}`, commit]),
@@ -166,23 +191,37 @@ async function gitLog(source: LookupSource, args: Record<string, unknown>): Prom
   }
   const fields = out.split('\0')
   const commits: string[] = []
-  for (let at = 0; at + 4 < fields.length; at += 5) {
-    const [id = '', date = '', author = '', subject = '', body = ''] = fields.slice(at, at + 5)
-    const message = cleanOutside(body.split('\n').slice(0, BODY_LINES).join('\n'), BODY_CHARS)
+  for (let at = 0; at + 5 < fields.length; at += 6) {
+    const [full = '', id = '', time = '', author = '', subject = '', body = ''] = fields.slice(
+      at,
+      at + 6,
+    )
+    const mine = own.has(full.trim())
+    if (mine && source.history === 'bare') {
+      commits.push(`${id} ${BARE} changed ${range === null ? 'the file' : 'these lines'}`)
+      continue
+    }
+    // Cleaned whole before it is cut to lines and length, so a secret is never half shown.
+    const message = cleanOutside(body, BODY_CHARS).split('\n').slice(0, BODY_LINES).join('\n')
+    const mark = mine ? ` ${OWN_MARK}` : ''
     commits.push(
       [
-        `${id.trim()} ${date} ${cleanLine(author, 100)}: ${cleanLine(subject, 200)}`,
+        `${id}${mark} ${dayOf(time)} ${cleanLine(author, 100)}: ${cleanLine(subject, 200)}`,
         ...(message === '' ? [] : message.trimEnd().split('\n')).map((line) => `    ${line}`),
       ].join('\n'),
     )
   }
-  return commits.length === 0 ? 'No commit changed it.' : commits.join('\n')
+  // Some commit changed every file of the commit: nothing listed means it cannot be told, never "none".
+  if (commits.length === 0)
+    return refuse('git listed no commit for it, so its history is not known')
+  return commits.join('\n')
 }
 
 async function gitBlame(source: LookupSource, args: Record<string, unknown>): Promise<string> {
   const commit = source.facts?.commit ?? refuse('the history could not be read')
   const path = await pathOf(source, args['path'])
   const range = rangeOf(args) ?? refuse('"start" and "end" are needed')
+  const own = await ownOf(source)
   const out = await source.git([
     'blame',
     '--porcelain',
@@ -211,30 +250,47 @@ async function gitBlame(source: LookupSource, args: Record<string, unknown>): Pr
     const known = about.get(id)
     if (known === undefined) continue
     if (line.startsWith('committer-time ')) {
-      const at = new Date(Number(line.slice(15)) * 1000)
-      known.date = Number.isNaN(at.getTime()) ? '' : at.toISOString().slice(0, 10)
+      known.date = dayOf(line.slice(15))
     } else if (line.startsWith('summary ')) {
       known.subject = cleanLine(line.slice(8), 200)
     }
   }
+  if (lines.length === 0) return refuse('git listed no line, so their history is not known')
   return lines
     .map(({ number, id: of }) => {
+      const start = `line ${number}: ${of.slice(0, 8)}`
+      const mine = own.has(of)
+      if (mine && source.history === 'bare') return `${start} ${BARE}`
       const known = about.get(of)
-      return `line ${number}: ${of.slice(0, 8)} ${known?.date ?? ''} ${known?.subject ?? ''}`
+      return `${start}${mine ? ` ${OWN_MARK}` : ''} ${known?.date ?? ''} ${known?.subject ?? ''}`
     })
     .join('\n')
 }
 
 const RESULT_WORDS = { ok: 'passed', fail: 'failed', running: 'running', unknown: 'unknown' }
 
-function checkText(check: FactCheck): string {
-  return [
+const atMost = (text: string, max: number): string =>
+  text.length <= max ? text : `${headOf(text, max)}\n[cut]`
+
+/**
+ * One check within `room` characters. The summary and the annotations get a small share, so that what is left,
+ * most of it, is the end of the log: the part that says why it failed.
+ */
+function checkText(check: FactCheck, room: number): string {
+  const summary = Math.min(SUMMARY_SHARE, Math.floor(room / 8))
+  const annotations = Math.min(ANNOTATION_SHARE, Math.floor(room / 4))
+  const before = [
     `${check.name}: ${RESULT_WORDS[check.result]}`,
-    ...(check.summary === '' ? [] : ['Summary:', check.summary]),
-    ...(check.annotations.length === 0 ? [] : ['Annotations:', ...check.annotations]),
-    ...(check.log === null ? [] : ['The end of its log:', check.log]),
-    ...(check.unread ? ['Part of this check could not be read.'] : []),
-  ].join('\n')
+    ...(check.summary === '' ? [] : ['Summary:', atMost(check.summary, summary)]),
+    ...(check.annotations.length === 0
+      ? []
+      : ['Annotations:', atMost(check.annotations.join('\n'), annotations)]),
+  ]
+  const after = check.unread ? ['Part of this check could not be read.'] : []
+  if (check.log === null) return [...before, ...after].join('\n')
+  const used = [...before, 'The end of its log:', ...after].join('\n').length
+  const log = endOf(check.log, Math.max(0, room - used - CUT_NOTE_CHARS))
+  return [...before, 'The end of its log:', log, ...after].join('\n')
 }
 
 function ciLog(source: LookupSource, args: Record<string, unknown>): string {
@@ -248,7 +304,8 @@ function ciLog(source: LookupSource, args: Record<string, unknown>): string {
   const name = nameOf(args['name'], 'name')
   const named = checks.entries.filter((check) => check.name === name)
   if (named.length === 0) return refuse(`no check has that name; ask without a name for the list`)
-  return `${named.map(checkText).join('\n\n')}${partial}`
+  const room = Math.floor((ANSWER_CHARS - partial.length) / named.length) - 2
+  return `${named.map((check) => checkText(check, room)).join('\n\n')}${partial}`
 }
 
 function commentText(comment: FactComment): string {
@@ -341,4 +398,14 @@ export async function answerLine(source: LookupSource, line: string): Promise<st
   }
   if (method === 'tools/call') return reply(id, { result: await call(source, params) })
   return reply(id, { result: {} })
+}
+
+/** Whether a line asks for a tool: the only kind of request that can take long. */
+export function isToolCall(line: string): boolean {
+  try {
+    const message: unknown = JSON.parse(line)
+    return isRecord(message) && message['method'] === 'tools/call'
+  } catch {
+    return false
+  }
 }

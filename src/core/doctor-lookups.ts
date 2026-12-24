@@ -25,7 +25,8 @@ export async function lookupChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const runs = async (program: string, args: string[], stdin?: string): Promise<string | null> => {
     try {
       const ran = await processes.run(program, args, {
-        cwd: app.paths.folder,
+        // neither program cares where it runs, and PRowlet's own folder may not be there yet
+        cwd: '/',
         env: setup.env,
         timeoutMs: START_MS,
         group: true,

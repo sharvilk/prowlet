@@ -6,7 +6,7 @@ import { homedir, userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 import { EXIT, main } from './core/cli.js'
-import { LOOKUP_COMMAND, LOOKUP_TOOLS_ENV } from './core/lookups.js'
+import { LOOKUP_COMMAND, LOOKUP_HISTORY_ENV, LOOKUP_TOOLS_ENV } from './core/lookups.js'
 import type { Io } from './core/commands.js'
 import { nodeApp, StateHomeError } from './ports/app.js'
 import { systemClock } from './ports/clock.js'
@@ -54,6 +54,7 @@ export function run(
       input: process.stdin,
       output: process.stdout,
       tools: shell.env[LOOKUP_TOOLS_ENV],
+      history: shell.env[LOOKUP_HISTORY_ENV],
     }).then(() => {
       process.stdin.destroy()
       return EXIT.ok

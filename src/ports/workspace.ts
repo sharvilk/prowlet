@@ -488,6 +488,7 @@ export function lookupGit(
   runDir: string,
   objectsDir: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): (args: readonly string[], cap: number) => ReturnType<LookupGit> {
   const scratch = join(runDir, SCRATCH_NAME)
   const privateEnv = {
@@ -500,6 +501,7 @@ export function lookupGit(
     GIT_NO_LAZY_FETCH: '1',
   }
   return async (args, cap) => {
+    if (signal?.aborted === true) return null
     try {
       const ran = await processes.run('git', [...LOOKUP_GIT_ARGS, ...args], {
         cwd: scratch,
@@ -508,6 +510,7 @@ export function lookupGit(
         outputCap: cap,
         endAtCap: true,
         graceMs: 1000,
+        ...(signal === undefined ? {} : { signal }),
       })
       return ran.timedOut || ran.truncated || ran.aborted || ran.exit.code !== 0 ? null : ran.stdout
     } catch {

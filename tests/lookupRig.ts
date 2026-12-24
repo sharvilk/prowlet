@@ -13,6 +13,8 @@ export const ENTRY = fileURLToPath(new URL('./lookupEntry.js', import.meta.url))
 
 export const factsFor = (commit: string, over: Partial<LookupFacts> = {}): LookupFacts => ({
   commit,
+  // no commit of the pull request's own unless a test names the base
+  base: commit,
   comments: { ok: true, complete: true, entries: [] },
   checks: { ok: true, complete: true, entries: [] },
   ...over,
@@ -44,20 +46,42 @@ type Answer = {
   error?: { code: number }
 }
 
-/** One server process, given every line at once; it answers them in order and ends when its input does. */
+// Stands where `claude` stands: it starts the server, writes it every line and closes its input only after
+// the answer to the last one, so that no call is still waiting when the input closes.
+const CALLER = `
+const { spawn } = require('node:child_process')
+const server = spawn(process.execPath, process.argv.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] })
+let input = ''
+let said = ''
+server.stdin.on('error', () => undefined)
+process.stdin.on('data', (d) => (input += d)).on('end', () => server.stdin.write(input))
+server.stdout.setEncoding('utf8').on('data', (d) => {
+  said += d
+  process.stdout.write(d)
+  if (said.includes('"id":"last-line"')) server.stdin.end()
+})
+server.on('close', (code) => (process.exitCode = code ?? 1))
+`
+const LAST = 'last-line'
+
+/** One server process, given every line at once; it answers them in order. */
 export async function talk(
   runDir: string,
   lines: readonly string[],
   env: Record<string, string> = {},
   tools: string = LOOKUP_TOOLS.join(','),
 ): Promise<Answer[]> {
-  const ran = await nodeProcesses.run(process.execPath, [ENTRY, LOOKUP_COMMAND, runDir], {
-    cwd: runDir,
-    env: { PATH: process.env.PATH ?? '', HOME: runDir, [LOOKUP_TOOLS_ENV]: tools, ...env },
-    stdin: lines.map((line) => `${line}\n`).join(''),
-    timeoutMs: 60_000,
-    group: true,
-  })
+  const ran = await nodeProcesses.run(
+    process.execPath,
+    ['-e', CALLER, ENTRY, LOOKUP_COMMAND, runDir],
+    {
+      cwd: runDir,
+      env: { PATH: process.env.PATH ?? '', HOME: runDir, [LOOKUP_TOOLS_ENV]: tools, ...env },
+      stdin: [...lines, request('ping', undefined, LAST)].map((line) => `${line}\n`).join(''),
+      timeoutMs: 60_000,
+      group: true,
+    },
+  )
   if (ran.exit.code !== 0 || ran.timedOut || ran.stderr !== '') {
     throw new Error(`the server did not end cleanly: ${ran.stderr}`)
   }
@@ -65,9 +89,10 @@ export async function talk(
     .split('\n')
     .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as Answer)
+    .filter((answer) => answer.id !== LAST)
 }
 
-export const request = (method: string, params?: unknown, id = 1): string =>
+export const request = (method: string, params?: unknown, id: number | string = 1): string =>
   JSON.stringify({ jsonrpc: '2.0', id, method, params })
 
 export type Said = { text: string; error: boolean }

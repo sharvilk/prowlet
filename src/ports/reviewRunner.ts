@@ -189,7 +189,7 @@ export function gitReviewRunner(deps: {
     }
   }
 
-  return async (job, options, signal) => {
+  return async (job, options, signal, optionalReads) => {
     const cancelled = () => ({
       stage: 'workspace' as const,
       ...fail('aborted', 'the review was cancelled'),
@@ -459,11 +459,12 @@ export function gitReviewRunner(deps: {
             ? {
                 lookupFacts: () =>
                   gatherLookupFacts(
-                    deps.github(),
+                    optionalReads ?? deps.github(),
                     {
                       repo: `${job.repo.owner}/${job.repo.name}`.toLowerCase(),
                       number: job.number,
                       commit: job.headSha,
+                      base: job.baseSha,
                       author: job.author,
                     },
                     signal,

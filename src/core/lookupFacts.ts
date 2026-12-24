@@ -3,16 +3,20 @@
 // The tool server reads that file and nothing else from the network. Every read is a GET through the port handed
 // in; one that fails leaves its part marked unread, and never fails the review. Every text is cleaned here.
 //
-//   issues/{n}/comments, pulls/{n}/comments ─► comments (the newest MAX_COMMENTS)
+//   issues/{n}/comments, pulls/{n}/comments, pulls/{n}/reviews ─► comments (the newest MAX_COMMENTS)
 //   commits/{sha}/check-runs, commits/{sha}/status ─► checks (the newest of each name)
 //   failed checks only: check-runs/{id}/annotations, and for GitHub Actions actions/jobs/{id}/logs
+//
+// These reads are optional. Every one carries the review's stop signal, and after the first that is rate
+// limited, or refused by the request reserve, no other is sent: what was not read says so.
 
-import { readConversationComments, readLineComments } from './askReads.js'
+import { COMMENT_PAGES, readConversationComments, readLineComments } from './askReads.js'
 import type { CommentEntry } from './askReads.js'
-import { eachPage, readGithub } from './github-api.js'
-import { arr, splitRepoKey } from './github-parse.js'
+import { eachPage, rateLimitWait, readGithub } from './github-api.js'
+import { GithubError } from './github-errors.js'
+import { USER_LOGIN, arr, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
-import { cleanLine, cleanOutside, plainText } from './lookupText.js'
+import { cleanLine, cleanOutside, cleanTail, plainText } from './lookupText.js'
 import { latestByName, parseCheckRunsPage, parseStatusesPage } from './prStateChecks.js'
 import type { CheckEntry, Outcome } from './prStateChecks.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -59,6 +63,8 @@ export type Part<T> = { ok: true; complete: boolean; entries: T[] } | { ok: fals
 export type LookupFacts = {
   /** The commit under review: the only history the git tools show. */
   commit: string
+  /** The commit the pull request goes into. What `commit` reaches and this does not is the pull request's own. */
+  base: string
   comments: Part<FactComment>
   checks: Part<FactCheck>
 }
@@ -72,21 +78,59 @@ export type LookupTarget = {
   repo: RepoKey
   number: number
   commit: string
+  base: string
   /** The pull request's author. */
   author: string
+}
+
+/** A review PRowlet wrote carries its hidden marker; its own words are never given back to it. */
+const OWN_REVIEW = /<!--\s*prowlet/i
+
+type Said = Pick<CommentEntry, 'login' | 'body' | 'at' | 'path' | 'line'>
+
+/** The text of every submitted review: a point is often made only there. A pending one is not said yet. */
+async function reviewBodies(
+  http: GithubHttp,
+  target: LookupTarget,
+): Promise<{ entries: Said[]; complete: boolean }> {
+  const { owner, name } = splitRepoKey(target.repo)
+  const entries: Said[] = []
+  const end = await eachPage(
+    http,
+    (page) => `/repos/${owner}/${name}/pulls/${target.number}/reviews?per_page=100&page=${page}`,
+    (body) => {
+      for (const raw of arr(body, 'reviews')) {
+        if (!isRecord(raw) || raw['state'] === 'PENDING') continue
+        const said = text(raw['body'])
+        if (OWN_REVIEW.test(said)) continue
+        const login = optionalRecord(raw, 'user')?.['login']
+        const at = Date.parse(text(raw['submitted_at']))
+        entries.push({
+          login: typeof login === 'string' && USER_LOGIN.test(login) ? login : null,
+          body: said,
+          at: Number.isNaN(at) ? null : at,
+          path: null,
+          line: null,
+        })
+      }
+    },
+    COMMENT_PAGES,
+  )
+  return { entries, complete: end === 'last' }
 }
 
 async function comments(http: GithubHttp, target: LookupTarget): Promise<Part<FactComment>> {
   try {
     const talk = await readConversationComments(http, target.repo, target.number)
     const lines = await readLineComments(http, target.repo, target.number)
-    const all: CommentEntry[] = [...talk.entries, ...lines.entries]
+    const reviews = await reviewBodies(http, target)
+    const all: Said[] = [...talk.entries, ...lines.entries, ...reviews.entries]
       .filter((entry) => entry.body.trim() !== '')
       .sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
     const kept = all.slice(-MAX_COMMENTS)
     return {
       ok: true,
-      complete: talk.complete && lines.complete && kept.length === all.length,
+      complete: talk.complete && lines.complete && reviews.complete && kept.length === all.length,
       entries: kept.map((entry) => ({
         who: entry.login ?? 'someone',
         author: entry.login?.toLowerCase() === target.author.toLowerCase(),
@@ -189,7 +233,8 @@ async function annotations(
 
 /**
  * The end of a job's log. The port follows GitHub's redirect to where the log is stored without the token. The
- * first line is dropped when the log was cut, since it may start in the middle of anything.
+ * first line is dropped when the log was cut, since it may start in the middle of anything; a cut log that is
+ * all one line cannot be shown safely. All that was read is redacted before it is cut to size.
  */
 async function jobLog(http: GithubHttp, target: LookupTarget, jobId: number): Promise<string> {
   const { owner, name } = splitRepoKey(target.repo)
@@ -198,16 +243,15 @@ async function jobLog(http: GithubHttp, target: LookupTarget, jobId: number): Pr
   })
   if (typeof res.body !== 'string') throw new Error('the log was not text')
   let tail = plainText(res.body).replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /gm, '')
-  if (Buffer.byteLength(res.body) >= LOG_TAIL_BYTES - 3) tail = tail.slice(tail.indexOf('\n') + 1)
-  // The end is what says why it failed, so the cut is made at the start.
-  return cleanOutside(tail.slice(-LOG_CHARS), LOG_CHARS + 200)
+  if (Buffer.byteLength(res.body) >= LOG_TAIL_BYTES - 3) {
+    const first = tail.indexOf('\n')
+    if (first < 0) throw new Error('the end of the log is one cut line')
+    tail = tail.slice(first + 1)
+  }
+  return cleanTail(tail, LOG_CHARS)
 }
 
-async function checks(
-  http: GithubHttp,
-  target: LookupTarget,
-  stopped: () => boolean,
-): Promise<Part<FactCheck>> {
+async function checks(http: GithubHttp, target: LookupTarget): Promise<Part<FactCheck>> {
   const listed = await listChecks(http, target)
   if (!listed.read) return { ok: false }
   const latest = new Set(latestByName(listed.details.map((detail) => detail.entry)))
@@ -227,7 +271,7 @@ async function checks(
       log: null,
       unread: false,
     }
-    const failed = detail.entry.outcome === 'fail' && !stopped()
+    const failed = detail.entry.outcome === 'fail'
     if (failed && detail.annotated && annotated < MAX_ANNOTATED) {
       annotated++
       try {
@@ -249,17 +293,46 @@ async function checks(
   return { ok: true, complete: listed.complete && kept.length <= MAX_CHECKS, entries }
 }
 
+/**
+ * The port these reads go through: the stop signal on each, and nothing more sent once one answer says this
+ * token is rate limited, whether GitHub said it or the request reserve did. The port handed in is the one the
+ * rest of PRowlet reads through, so it records what GitHub said as for any other read.
+ */
+function optionalReads(http: GithubHttp, signal: AbortSignal | undefined): GithubHttp {
+  let limited = false
+  return {
+    async get(path, options) {
+      if (limited || signal?.aborted === true) {
+        throw new GithubError('rate_limited', 'this read was not sent')
+      }
+      try {
+        const res = await http.get(path, {
+          ...options,
+          ...(signal === undefined ? {} : { signal }),
+        })
+        if ((res.status === 403 || res.status === 429) && rateLimitWait(res) !== null) {
+          limited = true
+        }
+        return res
+      } catch (error) {
+        if (error instanceof GithubError && error.kind === 'rate_limited') limited = true
+        throw error
+      }
+    },
+  }
+}
+
 /** Reads everything the two GitHub tools answer from. A part that cannot be read says so; this never rejects. */
 export async function gatherLookupFacts(
   http: GithubHttp,
   target: LookupTarget,
   signal?: AbortSignal,
 ): Promise<LookupFacts> {
-  const stopped = (): boolean => signal?.aborted === true
-  const unread = { ok: false } as const
+  const port = optionalReads(http, signal)
   return {
     commit: target.commit,
-    comments: stopped() ? unread : await comments(http, target),
-    checks: stopped() ? unread : await checks(http, target, stopped).catch(() => unread),
+    base: target.base,
+    comments: await comments(port, target),
+    checks: await checks(port, target).catch(() => ({ ok: false }) as const),
   }
 }

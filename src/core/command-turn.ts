@@ -1121,6 +1121,8 @@ export async function claimAndReview(
         }),
     },
     stop,
+    // Observed and guarded like the watch pass's reads, so the reserve holds them back and learns from them.
+    deps.http,
   )
   const record = summarizeReview(result)
   const now = clock.now()

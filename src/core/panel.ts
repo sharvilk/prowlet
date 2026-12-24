@@ -48,7 +48,7 @@ import { scanPreTrust } from './pretrust.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import type { LookupFacts } from './lookupFacts.js'
-import { lookupBlock, passTools } from './lookups.js'
+import { lookupBlock, passHistory, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
@@ -982,7 +982,7 @@ async function runPasses(
     const lookups =
       lookupDir === null || program === undefined || tools.length === 0
         ? undefined
-        : { program, runDir: lookupDir, tools }
+        : { program, runDir: lookupDir, tools, history: passHistory(pass) }
     const ran = await runPass(
       deps,
       claudeFile,

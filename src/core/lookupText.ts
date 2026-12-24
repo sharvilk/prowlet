@@ -4,7 +4,8 @@
 //   text ─► colour codes and line endings normalised ─► safety scan (a paragraph that reads like an order to an
 //   AI reviewer is left out and said so) ─► secrets and home folders redacted ─► cut
 //
-// Redaction comes before the cut, so a secret is never half shown.
+// Redaction comes before every cut, so a secret is never half shown: not by these, and not by one a caller
+// makes to what comes out of here.
 
 import { redactHomePaths, redactSecrets } from './redact.js'
 import { scanRepoFile } from './repoParagraphs.js'
@@ -20,15 +21,33 @@ export function plainText(text: string): string {
   return text.replace(NOISE, '').replace(/\r\n?/g, '\n')
 }
 
-/** The scanned and redacted text, at most `max` characters. */
-export function cleanOutside(text: string, max: number): string {
+/** The whole text, scanned and redacted. */
+function safeText(text: string): string {
   const plain = plainText(text)
   if (plain.trim() === '') return ''
   const scanned = scanRepoFile(plain)
   if (scanned.kind === 'refused') return LEFT_OUT
-  const safe = redactHomePaths(redactSecrets(scanned.text).text).text
+  return redactHomePaths(redactSecrets(scanned.text).text).text
+}
+
+/** The scanned and redacted text, at most `max` characters from its start. */
+export function cleanOutside(text: string, max: number): string {
+  const safe = safeText(text)
   if (safe.length <= max) return safe
   return `${headOf(safe, max)}\n[cut: ${safe.length - max} more characters]`
+}
+
+/** The same, keeping the end: for a log, where the end says why it failed. */
+export function cleanTail(text: string, max: number): string {
+  return endOf(safeText(text), max)
+}
+
+/** The last `max` characters of text that is already safe to show, after a line saying its start is cut. */
+export function endOf(safe: string, max: number): string {
+  if (safe.length <= max) return safe
+  const tail = safe.slice(safe.length - max)
+  const first = tail.charCodeAt(0)
+  return `[the start is cut]\n${first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail}`
 }
 
 /** The same for a name or a title: one line, with no control characters. */

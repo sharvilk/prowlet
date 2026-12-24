@@ -25,10 +25,10 @@ after(async () => {
 
 const STUB = (record: string): string => `#!${process.execPath}
 const fs = require('node:fs')
-const { spawnSync } = require('node:child_process')
+const { spawn } = require('node:child_process')
 let input = ''
 process.stdin.setEncoding('utf8')
-process.stdin.on('data', (d) => (input += d)).on('end', () => {
+process.stdin.on('data', (d) => (input += d)).on('end', async () => {
   const args = process.argv.slice(2)
   const after = (flag) => (args.indexOf(flag) < 0 ? undefined : args[args.indexOf(flag) + 1])
   const config = JSON.parse(after('--mcp-config')).mcpServers.prowlet
@@ -41,8 +41,16 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
   let answers = ''
   if (config !== undefined) {
     const calls = allowed.map((name, i) => ({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: name.split('__')[2], arguments: name.endsWith('git_log') ? { path: 'app.txt' } : name.endsWith('git_blame') ? { path: 'app.txt', start: 1, end: 1 } : {} } }))
-    const ran = spawnSync(config.command, config.args, { env: { ...process.env, ...config.env }, input: calls.map((c) => JSON.stringify(c)).join('\\n') + '\\n', encoding: 'utf8', timeout: 30000 })
-    answers = ran.stdout
+    // as claude does: the server's input stays open until every call has its answer
+    const server = spawn(config.command, config.args, { env: { ...process.env, ...config.env }, stdio: ['pipe', 'pipe', 'inherit'] })
+    server.stdout.setEncoding('utf8').on('data', (d) => {
+      answers += d
+      if (answers.split('\\n').length > calls.length) server.stdin.end()
+    })
+    const timer = setTimeout(() => server.kill('SIGKILL'), 30000)
+    server.stdin.write(calls.map((c) => JSON.stringify(c)).join('\\n') + '\\n')
+    await new Promise((done) => server.once('close', done))
+    clearTimeout(timer)
     allowed.forEach((name, i) => use('l' + i, name, {}, 'x'))
   }
   use('r', 'Read', { file_path: process.cwd() + '/app.txt' }, 'x')
@@ -72,6 +80,7 @@ async function review(name: string, options: Partial<PanelOptions>) {
   await git(repo, 'commit', '--quiet', '-am', 'change')
   const commit = await git(repo, 'rev-parse', 'HEAD')
   const diff = await git(repo, 'diff', 'HEAD~1', 'HEAD')
+  const base = await git(repo, 'rev-parse', 'HEAD~1')
   const record = join(root, 'seen.jsonl')
   const claude = join(root, 'claude')
   await writeFile(claude, STUB(record))
@@ -101,6 +110,7 @@ async function review(name: string, options: Partial<PanelOptions>) {
         const entry = { who: 'bob', author: false, at: 0, path: null, line: null }
         return Promise.resolve(
           factsFor(commit, {
+            base,
             comments: { ok: true, complete: true, entries: [{ ...entry, text: 'SEEN-BY-BOB' }] },
           }),
         )
@@ -128,13 +138,15 @@ describe('a review with lookups on', () => {
     assert.equal(finders.length - refuter.length >= 4, true)
     assert.equal(refuter.length, 1)
     assert.ok(others.length >= 1, 'the cross-examination has no tools')
-    for (const one of finders) {
-      assert.match(one.input, /You can also look things up/)
-      assert.match(one.answers, /a: change/)
-    }
+    for (const one of finders) assert.match(one.input, /You can also look things up/)
     for (const one of finders.filter((f) => !refuter.includes(f))) {
       assert.match(one.answers, /SEEN-BY-BOB/)
+      assert.match(one.answers, /\[in this pull request: the author's claim\] \S+ a: change/)
     }
+    // the refuter: the pull request's commit bare, the base's in full
+    assert.match(refuter[0]?.answers ?? '', /a commit of this pull request/)
+    assert.doesNotMatch(refuter[0]?.answers ?? '', /a: change|: change/)
+    assert.match(refuter[0]?.answers ?? '', /a: base/)
     assert.doesNotMatch(refuter[0]?.answers ?? '', /SEEN-BY-BOB/)
     assert.doesNotMatch(refuter[0]?.input ?? '', /pr_comments|ci_log/)
     for (const one of others) assert.doesNotMatch(one.input, /look things up/)

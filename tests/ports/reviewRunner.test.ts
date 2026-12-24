@@ -290,12 +290,23 @@ describe('running the engine on a queued job', () => {
       gh.on('/repos/acme/api/issues/7/comments', json(200, []))
       gh.on('/repos/acme/api/pulls/7/comments', json(200, []))
       gh.on(`/repos/acme/api/commits/${w.head}/`, json(200, { check_runs: [], statuses: [] }))
+      gh.on('/repos/acme/api/pulls/7/reviews', json(200, []))
+      const guarded = new FakeGithub()
+      guarded.on('/repos/acme/api', (path, options) => {
+        void gh.get(path, options)
+        return path.includes('/commits/')
+          ? json(200, { check_runs: [], statuses: [] })
+          : json(200, [])
+      })
       const runner = w.runner({
         github: () => gh,
         lookupProgram: { file: '/nonexistent', args: [] },
       })
-      const result = await runner(w.job(), { ...DEFAULT_PANEL_OPTIONS, lookups })
+      const options = { ...DEFAULT_PANEL_OPTIONS, lookups }
+      const result = await runner(w.job(), options, undefined, guarded)
       assert.ok(result.ok, JSON.stringify(result))
+      // the lookup reads go through the port handed in for reads the review can do without
+      assert.equal(guarded.calls.length, lookups ? 5 : 0)
       assert.equal(gh.paths('/repos/acme/api/issues/7/comments').length, lookups ? 1 : 0)
       assert.equal(gh.paths(`/repos/acme/api/commits/${w.head}/`).length, lookups ? 2 : 0)
     }
