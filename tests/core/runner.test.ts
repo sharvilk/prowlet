@@ -204,11 +204,13 @@ describe('the shared run plumbing, through the panel', () => {
   ]
   for (const [name, reply, kind] of badRuns) {
     it(`fails closed in the first lens pass on ${name}, and cleans up`, async () => {
-      const { deps, log, calls } = setup([reply])
+      // an unreadable answer is asked for once more, so it takes two
+      const replies = kind === 'bad-findings' ? [reply, reply] : [reply]
+      const { deps, log, calls } = setup(replies)
       const r = await runOn(deps)
       assert.ok(!r.ok && r.stage === 'correctness' && r.failure.kind === kind)
       assert.equal(log.at(-1), 'dispose')
-      assert.ok(calls.length <= 1, 'no later pass ran')
+      assert.ok(calls.length <= replies.length, 'no later pass ran')
     })
   }
 
@@ -236,7 +238,7 @@ describe('the shared run plumbing, through the panel', () => {
   })
 
   it('keeps a failure and says so when the workspace cannot be removed either', async () => {
-    const { deps } = setup([ok('nonsense')])
+    const { deps } = setup([ok('nonsense'), ok('nonsense')])
     deps.workspace.dispose = async () => {
       throw new Error('busy')
     }

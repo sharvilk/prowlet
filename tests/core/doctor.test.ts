@@ -1921,9 +1921,9 @@ describe('doctor: the service agrees with the service commands', () => {
 
   it('a review that is old by the built-in timeouts is life when [timeouts] allow it that long', async () => {
     const raised = `${GOOD_CONFIG}\n[timeouts]\nlens_minutes = 60\n`
-    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 290 * 60_000, config: raised })
+    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 330 * 60_000, config: raised })
     assert.equal((await live.checks()).by('service.heartbeat').status, 'ok')
-    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 290 * 60_000 })
+    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 330 * 60_000 })
     assert.equal((await dead.checks()).by('service.heartbeat').status, 'fail')
   })
 
