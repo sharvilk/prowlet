@@ -363,8 +363,15 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   const answering = asks.run()
 
+  /** While the reserve holds until `reset`, a pass waits for it, but wakes for the next head-move pass on the way. */
+  const secondsUntilReset = (reset: number): number =>
+    Math.max(1, Math.ceil((Math.min(reset, nextHeadMoveAt) - clock.now()) / 1000))
+
   /** The head-move pass when it is due, leaving out the pull requests under review. */
-  const moveHeads = async (leave: NonNullable<WatchDeps['leave']> = []): Promise<void> => {
+  const moveHeads = async (
+    leave: NonNullable<WatchDeps['leave']> = [],
+    rereview: State['config']['rereview'] = state.config.rereview,
+  ): Promise<void> => {
     if (clock.now() < nextHeadMoveAt) return
     nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
     await headMovePass({
@@ -375,8 +382,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       dry,
       account: state.config.github.account,
       limits: state.config.limits,
-      onNewCommits: state.config.rereview.onNewCommits,
-      quietMinutes: state.config.rereview.quietMinutes,
+      onNewCommits: rereview.onNewCommits,
+      quietMinutes: rereview.quietMinutes,
       memory: headMoveMemory,
       leave,
       approval: {
@@ -415,18 +422,20 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         const report =
           syncReserve() === null ? await watchOnce({ ...deps, leave: underReview }) : null
         if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
+        const holding = syncReserve()
         const reserveStopped =
-          syncReserve() !== null && (report === null || report.failure?.reserved === true)
-        // Approvals are taken back in a gap as between reviews. Not while config.toml names another account: the loop
-        // signs that one in before anything more is written.
+          holding !== null && (report === null || report.failure?.reserved === true)
+        // Approvals are taken back in a gap as between reviews, and a follow-up is queued only as config.toml asks for
+        // it now. Not while the file names another account: the loop signs that one in before anything more is written.
         const read = await reread(state)
         const otherAccount =
           read.kind === 'text' &&
           !sameLogin(read.config.github.account, state.config.github.account)
         if ((report?.failure === undefined || reserveStopped) && !otherAccount)
-          await moveHeads(underReview)
+          await moveHeads(underReview, read.kind === 'text' ? read.config.rereview : undefined)
+        if (report !== null) for (const event of passEvents(report)) logEvent(state, event)
+        if (reserveStopped) return { pollSeconds: secondsUntilReset(holding) }
         if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
-        for (const event of passEvents(report)) logEvent(state, event)
         if (report.failure !== undefined) say(`pass failed: ${watchFailureDetail(report.failure)}`)
         return {
           pollSeconds: report.pollSeconds,
@@ -494,8 +503,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       if (reserveStopped) {
         // Not a failure of the pass: it waits for the reset, but wakes for the next head-move pass on the way.
         if (report !== null) for (const event of passEvents(report)) logEvent(state, event)
-        const wakeAt = Math.min(holding, nextHeadMoveAt)
-        return { pollSeconds: Math.max(1, Math.ceil((wakeAt - clock.now()) / 1000)) }
+        return { pollSeconds: secondsUntilReset(holding) }
       }
       if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
       for (const event of passEvents(report)) logEvent(state, event)

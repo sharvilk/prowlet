@@ -525,6 +525,68 @@ describe('a big review lets ordinary ones pass', () => {
     assert.equal(dismissedAtLastPart, 1, 'withdrawn while the large review was still under way')
   })
 
+  it('takes an approval back within minutes when the request reserve began in a gap', async () => {
+    let resetAt: number | null = null
+    w.gh.on('/notifications?all=true&per_page=1', () =>
+      json(200, [], {
+        'x-poll-interval': '60',
+        ...(resetAt === null
+          ? {}
+          : {
+              'x-ratelimit-resource': 'core',
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '10',
+              'x-ratelimit-reset': String(Math.floor(resetAt / 1000)),
+            }),
+      }),
+    )
+    let dismissedAtLastPart = -1
+    const run = scripted({
+      gaps: 4,
+      during: (at) => {
+        w.clock.set(w.clock.now() + MIN)
+        if (at === 0) {
+          queued(2)
+          pullWithReviews(headOf(2))
+        }
+        if (at === 1) resetAt = w.clock.now() + 58 * MIN
+        if (at === 2) pullWithReviews(sha(0xcc))
+        if (at === 3) dismissedAtLastPart = w.count('DISMISSED')
+      },
+    })
+    const booted = await boot(w, { reviewer: run.reviewer })
+    booted.store.pinRepository('acme/api', '5001', w.clock.now())
+    bigFirst()
+    const config = `${APPROVE}first_review_wait_minutes = 0\n[limits]\nreserve_requests = 100\n`
+    await booted.start(config, 3)
+    assert.equal(w.count('APPROVED'), 1)
+    assert.equal(dismissedAtLastPart, 1, 'withdrawn in the gap after the push, not at the reset')
+  })
+
+  for (const switchedOff of [false, true]) {
+    it(`${switchedOff ? 'queues no' : 'queues a'} follow-up for a push once follow-ups are ${switchedOff ? 'switched off' : 'on'}`, async () => {
+      const on = `${NOW}[rereview]\non_new_commits = true\nquiet_minutes = 0\n`
+      const run = scripted({
+        gaps: 3,
+        during: (at) => {
+          if (at === 0) {
+            queued(2)
+            pullWithReviews(headOf(2))
+          }
+          if (at !== 1) return
+          pullWithReviews(sha(0xcc))
+          if (switchedOff)
+            booted.configure(on.replace('on_new_commits = true', 'on_new_commits = false'))
+        },
+      })
+      const booted = await boot(w, { reviewer: run.reviewer })
+      booted.store.pinRepository('acme/api', '5001', w.clock.now())
+      bigFirst()
+      await booted.start(on, 4)
+      assert.equal(run.ran.filter((one) => one === '#2').length, switchedOff ? 1 : 2)
+    })
+  }
+
   it('gives no way in a dry run', async () => {
     const hooks: unknown[] = []
     const booted = await boot(w, {

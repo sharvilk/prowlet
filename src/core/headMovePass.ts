@@ -143,7 +143,7 @@ export type HeadMovePassDeps = {
    * approved outcome is re-reviewed at once.
    */
   onNewCommits?: boolean
-  /** Pull requests under review: nothing is read or decided for them this pass. */
+  /** Pull requests under review: this pass decides nothing for them. A lost request for changes is still recorded. */
   leave?: readonly { repo: string; number: number }[]
   /** `[rereview] quiet_minutes`: how long the new head must have been the head first (with `onNewCommits`). Absent counts as 0. */
   quietMinutes?: number
