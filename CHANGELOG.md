@@ -24,6 +24,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request merged while PRowlet was reading it is no longer dropped in silence. Where the repository posts, the
+  review goes out as an ordinary Comment that says so (never an approval or a request for changes), also when it was
+  merged with a later commit than the one read. Where the review would have been a private draft, you are told it was
+  merged and how many findings there are (`prowlet findings` shows those above a nit). One closed without merging stops the review before its
+  next pass, with nothing posted.
 - A pull request left for you to review now says so when a private draft is waiting: "Draft ready, your own review
   needed" instead of "Needs you". With or without a draft the reason comes first, then the title and the counts. The
   webhook's message, the 4-hour reminder, `prowlet inbox`, `prowlet tui` and the window use the same words. The

@@ -83,7 +83,7 @@ describe('a pull request merged while it was read, where the repository posts', 
     assert.equal(step.notification?.kind, 'needs_you')
     assert.equal(
       step.notification?.summary,
-      'Merged while PRowlet was reading it, so no draft was made. `prowlet findings` shows 1 major finding and 1 nit.',
+      'Merged while PRowlet was reading it, so no draft was made. The review found 1 major finding and 1 nit; `prowlet findings` shows those above a nit.',
     )
     assert.equal(step.reviewId, null)
     assert.equal(step.outcome?.holdsApproval, undefined)

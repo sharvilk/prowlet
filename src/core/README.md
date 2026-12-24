@@ -1068,6 +1068,42 @@ this a review whose head moved ran every pass and was thrown away at the publish
   its end resets.
   If the owner stops PRowlet just as the answer arrives, the owner's stop wins: the job goes back as for any stop, and
   the run exits as stopped.
+
+### Closed or merged while it is read
+
+The same question also reads `state` and `merged`, before every pass after the first and whatever has been spent.
+
+```text
+ before pass N ─► GET pulls/N ─► closed, not merged ─► `pull-request-closed`: the review stops; nothing is posted
+                              ├► merged ──────────► the review goes on: no head check, no second reading, no pass over
+                              │                     documents and tests, no `for_approval` top-up
+                              └► open, or a read that fails ─► as above
+```
+
+- **Closed.** The attempt is recorded with what it spent (outcome `stopped`), the history line is
+  `stopped: the pull request was closed without merging`, and it is no failure: the job goes back to the queue and the
+  pull request is marked pending, so the next pass reads it and drops the job (`not_open`). Reopened, it is found again.
+  A review you asked for and a dry run stop for a close too; a merge and a moved head change nothing for them.
+- **Merged.** A merge cannot be undone, so GitHub is not asked again. The publish step then writes a Comment or nothing
+  (below). A big review follows the same rules between its passes, and its parts' top-ups follow `topup`.
+
+**The last look on a merged pull request** (`publisher.ts`). Whatever was decided, only the Comment can be written, on
+the commit that was read, after the Comment's own last look. Under its first line it says
+`This pull request was merged while PRowlet was reading it.`, and, when the pull request's head is another commit,
+`The review read <sha7>; later commits were not read.` It says nothing about approving, a standing request or the
+state notes. The approval and request pieces are dropped before anything is asked of them, so no approval record and no
+request row is written, and no approval hold is left.
+
+| What the review would be | Open | Merged (same or later commit) | Closed without merging |
+| --- | --- | --- | --- |
+| Comment, approval, request for changes (`publish = "post"`) | as decided | a Comment that says it was merged | nothing |
+| the same, and the last look says paused, not posting, skipped or unreadable | a private draft | no draft; a notice | nothing |
+| draft, or needs-you with a draft (any repository) | a private draft | no draft; a notice | nothing |
+| needs-you with no draft, silent, your own pull request | as decided | as decided | nothing |
+
+The notice starts `Merged while PRowlet was reading it`: `: a Comment review was posted.` for a posted one, else
+`, so no draft was made.` and the count of its findings (`prowlet findings` shows those above a nit). A later commit on a merged
+pull request is no `re_review_needed`: the pull request is done.
 - **History.** One line of kind `review_done` for each stop: `stopped: the head moved to <sha7> during the review`
   (the checks themselves write nothing). The usage line of the passes that ran is written as for any attempt.
 - **Errors.** None reaches a person: a read that fails is silent by design. The new engine failure kind is `head-moved`
@@ -3031,7 +3067,8 @@ GitHub is put into one):
 | the review text will not pass the cleaning a second time, or the panel's result contradicts itself | `needs_you` notice, no outcome row, no read | `The review result could not be read, so it needs your own review.` |
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
 | the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
-| the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
+| the pull request is closed without merging, a draft, gone, unreadable a second time, or (still open) its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
+| the pull request was merged while it was read (see "Closed or merged while it is read") | `createCommentReview` once, or nothing where the review would be a draft | `posted` with `Merged while PRowlet was reading it: a Comment review was posted.`, or `needs_you` with no review id | `posted` or `needs_you`, never a hold |
 | a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
 | a Comment was decided and an earlier Comment for this head is already on the pull request (a crash lost the record of it) | nothing is written; the review found is recorded as posted | a `posted` notification |
 | a Comment was decided and the owner's reviews cannot be read first | nothing is written; a `needs_you` notice, no review id | `PRowlet could not check the pull request's pending reviews, so it needs your own review.` |
@@ -7611,7 +7648,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |
-| `headWatch.ts` | `headWatch`: the conditional read of a pull request's head that a running review makes between its passes |
+| `headWatch.ts` | `headWatch`: the conditional read of a pull request that a running review makes between its passes: has its head moved, was it closed or merged |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
 | `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `joinLinkedEarlier`, `settleEarlier`, `carryEarlier`, `linkEarlier`, `countFixed`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `linkedSets.ts` | `linkedSets(findings, pairs)`: which findings are one problem, shared by posting (`foldDuplicates.ts`) and the next review's earlier findings |

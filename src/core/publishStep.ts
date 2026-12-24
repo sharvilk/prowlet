@@ -1038,12 +1038,14 @@ function postedMerged(input: PublishStepInput, p: Plan, reviewId: number): Publi
   }
 }
 
-/** A merged pull request gets no draft: the owner is told how many findings the review record holds. */
+/** A merged pull request gets no draft: the owner is told how many findings it had; a refuted one is not counted. */
 function mergedNotPosted(input: PublishStepInput, p: Plan): PublishStepResult {
-  const read =
-    total(p.findings) === 0
-      ? 'The review had no findings.'
-      : `\`prowlet findings\` shows ${countLine(p.findings)}.`
+  const found: PublishFindings = { ...p.findings, dropped: [] }
+  const where =
+    found.blocking.length + found.questions.length === 0
+      ? ''
+      : '; `prowlet findings` shows those above a nit'
+  const read = `The review found ${countLine(found)}${where}.`
   const why = p.decision.kind === 'needs-you' ? ` ${p.decision.summary}` : ''
   return notice(
     input,
