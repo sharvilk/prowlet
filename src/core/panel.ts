@@ -37,6 +37,7 @@
 // split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
+import { locate, unopenable } from './outsideDiff.js'
 import { halfSpent, passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
@@ -735,6 +736,7 @@ async function runPasses(
   // A tree that lists nothing while the folder holds files means the index is gone; the twin check
   // would then pass everything.
   if (treePaths.length === 0 && regularFiles.size > 0) throw new Error('the tree listing is empty')
+  const inCommit = new Set(treePaths.map(comparablePath))
   const byFold = new Map<string, Set<string>>()
   for (const path of treePaths) {
     const fold = foldName(path)
@@ -1026,7 +1028,7 @@ async function runPasses(
       return { ok: false, stage: 'trace', failure: ran.failure }
     }
     const answer = ran.ok
-      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' })
+      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' }, inCommit)
       : null
     if (ran.ok && answer?.ok) {
       signals = addSignals(signals, answer.value.signals)
@@ -1068,7 +1070,7 @@ async function runPasses(
     const ahead: PassName[] = [...lensesToRun.slice(index), ...fu, 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
-    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
+    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens }, inCommit)
     if (!answer.ok) {
       return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
     }
@@ -1130,7 +1132,7 @@ async function runPasses(
       topUpPrompt(input, targets),
       options.topupTimeoutMs,
       ['top-up', ...fu, 'cross', 'verifier', ...tb],
-      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }),
+      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
     )
     if (topUp !== null && 'stop' in topUp) return topUp.stop
     if (topUp !== null) {
@@ -1151,6 +1153,7 @@ async function runPasses(
 
   // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
   const work = shuffled(itemsOf(found), deps.rng)
+  for (const item of work) locate(item.finding, diff, inCommit)
   work.forEach((item, index) => {
     item.finding.id = `F${index + 1}`
   })
@@ -1162,7 +1165,18 @@ async function runPasses(
   // stays open; so does every one beyond the cap, which is not asked about.
   let answers: ReadonlyMap<string, FollowupAnswer> | null = null
   let checked: FixedCounts | undefined
+  /** An earlier finding as this commit and diff place it, whatever the record said of its file. */
+  const placedNow = (finding: EarlierFinding): EarlierFinding => {
+    const now = { ...finding }
+    locate(now, diff, inCommit)
+    if (finding.parts !== undefined) now.parts = finding.parts.map(placedNow)
+    return now
+  }
   const diffPaths = [...request.changedFiles, ...diff.files.map((file) => file.path)]
+  const newPath = (path: string): string => {
+    const fate = fateOf(diff, path)
+    return fate.kind === 'renamed' ? fate.to : path
+  }
   // A `fixed` stands only for a file the follow-up pass opened (the new path of a rename), or one the diff deletes.
   const stands = (part: EarlierFinding, cited: string, opened: ReadonlySet<string>): boolean =>
     fixStands({
@@ -1171,6 +1185,8 @@ async function runPasses(
       opened,
       fate: fateOf(diff, part.path),
       deletedBefore: part.deletedBefore,
+      wasOutside: part.wasOutside === true,
+      missing: !inCommit.has(comparablePath(newPath(part.path))),
       changed: diffPaths,
     })
   /** What changed since each raising commit, read once each; null for one that could not be read. */
@@ -1214,7 +1230,8 @@ async function runPasses(
   const ownFiles = (earlierOne: EarlierFinding): string[] =>
     partsOf(earlierOne).flatMap((part) => {
       const fate = fateOf(diff, part.path)
-      if (fate.kind === 'deleted' && !part.deletedBefore) return []
+      // One that was outside the diff is not excused by its file being deleted.
+      if (fate.kind === 'deleted' && !part.deletedBefore && part.wasOutside !== true) return []
       return [fate.kind === 'renamed' ? fate.to : part.path]
     })
   const notAllOpened = (earlierOne: EarlierFinding, opened: ReadonlySet<string>): boolean =>
@@ -1243,7 +1260,7 @@ async function runPasses(
     const followUpPass = (subjects: readonly EarlierFinding[], mustOpen?: readonly string[]) =>
       optionalPass(
         'followup',
-        followupPrompt(authorText, forFollowup(subjects), {
+        followupPrompt(authorText, forFollowup(subjects.map(placedNow)), {
           found: reported,
           ...(mustOpen === undefined ? {} : { mustOpen }),
         }),
@@ -1390,8 +1407,8 @@ async function runPasses(
       // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
       // only applies, when the verifier read the file it names and said why. Without both it stays blocking
       // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
-      // refute everything or to lower everything. Every finding names a
-      // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
+      // refute everything or to lower everything. A finding outside the
+      // diff whose file the commit does not have, on a deleted file, or on a renamed file's old path, names a file
       // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
       const finding = item.finding
       if (verdict.outside === true) {
@@ -1401,6 +1418,7 @@ async function runPasses(
         // A higher corrected severity is kept (when the verifier opened the file); a lower one is not applied.
         if (
           verdict.severity !== undefined &&
+          !unopenable(finding) &&
           opened.has(comparablePath(finding.path)) &&
           SEVERITIES.indexOf(verdict.severity) > SEVERITIES.indexOf(finding.severity)
         ) {
@@ -1411,7 +1429,7 @@ async function runPasses(
       const unfounded =
         verdict.verdict === 'confirmed' && verdict.severity === undefined
           ? null
-          : !opened.has(comparablePath(finding.path))
+          : unopenable(finding) || !opened.has(comparablePath(finding.path))
             ? 'not read by the verifier'
             : verdict.reason.trim() === ''
               ? 'no reason given'
@@ -1501,6 +1519,7 @@ async function runPasses(
         if (
           decision === undefined ||
           !opened.has(comparablePath(unit.path)) ||
+          unit.members.some(unopenable) ||
           decision.reason.trim() === ''
         )
           continue
@@ -1551,6 +1570,15 @@ async function runPasses(
   linkEarlier(byNotes.lists, settled, diff)
   blocking = byNotes.lists.blocking
   dropped = byNotes.lists.dropped
+  // A carried or set-aside finding stands where this diff puts it: its file may have joined or left the change.
+  for (const finding of [
+    ...blocking,
+    ...dropped,
+    ...byNotes.lists.nits,
+    ...[...setAside, ...noteAside, ...aside.raised].map((one) => one.finding),
+  ]) {
+    locate(finding, diff, inCommit)
+  }
   // A group that held only because of a set-aside finding no longer holds.
   if (setAside.length > 0 || noteAside.length > 0) {
     groups = restatusGroups(groups, { blocking, dropped })

@@ -49,6 +49,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A follow-up review no longer clears a serious earlier finding (major or blocker, security, or about what the pull
   request says) when nothing it rests on changed since it was raised, so asking for a review again at an unchanged
   commit cannot clear one.
+- A review is no longer thrown away and started over because one finding names a file the pull request does not change,
+  which is how "the description claims a fix in this file, and the change does not touch it" reads. The finding is kept
+  with no line number, is never an inline comment and holds an approval by its severity like any other. It reads
+  `Not in the changed files: <path>` (linked to the file in the posted review), or says that there is no such file at the
+  commit, or that the path is a folder. It clears when the file is changed and a review sees it fixed, or when you dismiss
+  it; deleting the file does not clear it. An answer with more than three of them, a path that is not a plain path of the
+  repository, or one that is nearly a changed file's path is still refused.
 
 ## [0.1.0-beta.18] - 2026-12-23
 

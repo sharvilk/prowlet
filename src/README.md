@@ -1198,7 +1198,8 @@ The reviewer's answer is untrusted text from a model that has read hostile files
  answer text ─► one JSON object ─► validateFindings(raw, parseDiff(diff), source)         core/findings.ts
                                       │
                                       ├─ shape, sizes, severity, category, ids, lines   ─ any fault: the whole answer is rejected
-                                      ├─ path must be a file of the diff                ─ else the whole answer is rejected
+                                      ├─ path is a file of the diff, or a plain path    ─ else the whole answer is rejected
+                                      │     outside it (kept with no line, 3 at most)
                                       ├─ text fields cleaned (core/markup.ts, core/redact.ts):
                                       │     prose (title, body, verdict reasons)         code (evidence, suggestion)
                                       │     1 invisible characters out                   1 invisible characters out
@@ -1258,8 +1259,16 @@ Choices the validator makes, and why:
   written as the diff spells it. A file named in two sections of one diff is one file with the hunks of both, so a line
   in either is inline, and it is deleted only when every section deletes it (git prints a link replaced by a file as a
   deletion and an addition of one path).
-- A path that is not a file of the diff rejects the whole answer, rather than dropping that finding: dropping would let
-  a real blocker with a mistyped path vanish and the run look clean. A file the diff shows but a line it does not (or a
+- A path that is not a file of the diff and cannot be kept as one outside it (below) rejects the whole answer, rather
+  than dropping that finding: dropping would let a real blocker with a mistyped path vanish and the run look clean.
+- **A finding outside the diff** (`core/outsideDiff.ts`) is one whose path is a plain path of the repository that the
+  diff does not change, the usual case being "the description claims a fix in this file, and the change does not touch
+  it". It is kept: `line` and `endLine` null, `anchor` general, `outside: { exists }`. A plain path is relative, with no
+  `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`, control character, markup, address, secret or home
+  path, and at most 512 characters; a changed file in another case, or a path with a folder in it that ends a changed
+  path or ends with one (an `a/` or `b/` prefix among them) while the commit has no file of that very name, is a mistake about that file and is not one. More than 3 in one answer reject it: a claim missing from one or two files is ordinary, four or
+  more is an answer that did not read the diff.
+- A file the diff shows but a line it does not (or a
   deleted, binary or renamed-away file, or no line at all) is kept as `general`.
 - A range is inline only when all of it is in one hunk, because a multi-line comment cannot span two.
 - **The cleaning model: escape the syntax, never detect it.** Telling code from prose, a link from text, a table
@@ -1405,8 +1414,8 @@ Choices the validator makes, and why:
   fixture and a seeded fuzz corpus of cleaned text, and the test fails on a link, an image, an autolink, an element
   outside paragraphs, headings, lists, tables and code spans, or a mention or reference outside a code span. GitHub's
   own mention and cross-reference rules are not in that parser, so those are checked by pattern.
-- **Paths.** `Finding.path` is the file as the diff names it, at most 512 characters, and only text the diff already
-  contains; it is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
+- **Paths.** `Finding.path` is the file as the diff names it, or a plain path outside the diff, at most 512 characters.
+  It is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
   field, never bare in Markdown.
 - **Limits:** 50 findings, titles of 200 characters, bodies of 6000, evidence and suggestions of 4000, paths of 512. Over
   any of them rejects the answer, and the same limits are checked again on the cleaned text, because cleaning makes
@@ -1426,7 +1435,7 @@ Choices the validator makes, and why:
 | `unsafe-text` | the written text, or the text read another way, still holds a secret, path, address, mention, reference, bot command or live Markdown character | the same, saying which field |
 | `empty-text` | the title or body is empty once cleaned (for example only invisible characters) | the same |
 | `bad-line` | a line that is not a whole number from 1, an `endLine` before `line`, or one without `line` | the same |
-| `path-not-in-diff` | the path is not a file of the diff (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not) | the same |
+| `path-not-in-diff` | the path is not a file of the diff and not a plain path outside it (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not), or more than 3 findings name files outside the diff | the same |
 
 Every detail is one of these sentences, with only a position, a field name or a limit filled in (`N` is the finding's
 position in the answer, starting at 1):
@@ -1447,7 +1456,7 @@ position in the answer, starting at 1):
 | `unsafe-text` | `finding N: "<field>" still holds a secret, path, address, mention or command once cleaned` |
 | `empty-text` | `finding N: its title or body is empty once cleaned` |
 | `bad-line` | `finding N: "line" is not a line number` (or `"endLine"`), or `finding N: "endLine" is without a "line" or before it` |
-| `path-not-in-diff` | `finding N: its "path" is not a file in the diff` |
+| `path-not-in-diff` | `finding N: its "path" is not a file in the diff`, or `finding N: more than 3 findings name a file that is not in the diff` |
 
 The reason of a failed answer is prefixed to the detail (`bad-findings`: `<reason>: <detail>`), and an answer that is
 with no JSON object in it that parses (cut off, or none at all) is `the reviewer answer is not JSON`. A verdict reason (the verifier's explanation of a verdict) is

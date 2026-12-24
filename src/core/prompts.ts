@@ -11,6 +11,7 @@
 // the passes that look for security problems.
 
 import { CATEGORIES, LIMITS, SEVERITIES } from './findings.js'
+import { MAX_OUTSIDE_DIFF, outsideFileNote } from './outsideDiff.js'
 import { shownDiff, shownText } from './pretrust.js'
 import type { EarlierFinding } from './earlierFindings.js'
 import type { Finding, Severity } from './findings.js'
@@ -185,9 +186,9 @@ export const READING_DISCIPLINE = [
   OUTSIDE_CHECKOUT_FINDER,
 ].join('\n\n')
 
-/** Where a finding that shows only outside the diff is put: a finding must name a changed file. */
+/** Where a finding that shows only outside the diff is put: on a changed file, unless what is wrong is that another one did not change. */
 const FINDING_PLACE =
-  'A finding must name a file the diff changes. When a problem shows in code outside the diff, put it on the changed file and line that cause it (or make it reachable), and say in the body where the other code is.'
+  'A finding names a file the diff changes. When a problem shows in code outside the diff, put it on the changed file and line that cause it (or make it reachable), and say in the body where the other code is. The one exception: when what the title, the description or a commit message claims was done in a file the diff does not touch is not there, name that file and leave out the line. A caller or other code that was not updated is not this case: put it on the changed line that breaks it.'
 
 /**
  * The changed files a Read can open, with their paths, as data. A pass is not told to open all of them: what it
@@ -227,7 +228,7 @@ export const RESTS_ON_RULE =
 export const FINDING_SHAPE = `Each finding has these fields. id, severity, category, path, title and body are required; line, endLine, evidence, suggestion, diagram and claim are optional.
 - severity: one of ${SEVERITIES.map((s) => `"${s}"`).join(', ')}, as defined above.
 - category: one of ${CATEGORIES.map((c) => `"${c}"`).join(', ')}.
-- path: the file exactly as the diff names it (no leading "./", "a/" or "b/"). A path that is not in the diff makes the whole answer unusable.
+- path: the file exactly as the diff names it (no leading "./", "a/" or "b/"). Name the changed file that causes the problem. Name a file the diff does not change only when what the title, the description or a commit message claims was done there is not there. A caller or other code that was not updated is not this case. Such a finding has no line, and an answer with more than ${MAX_OUTSIDE_DIFF} of them is unusable.
 - line: a line number in the NEW version of the file, and it should be a line the diff shows (an added or context line). endLine, if given, is the last line of a range in the same hunk. Leave both out for a finding about the file as a whole.
 - title states the problem in one line, at most about 90 characters. body is at most three short sentences: what breaks, the concrete case that triggers it, and what to do about it. Do not restate the pull request or the code the reader can see in the diff. A nit's body is one sentence at most. evidence is the code you quote. suggestion is replacement code, only when you are sure of it.
 - diagram (optional, and most findings have none): a small plain-text picture, at most ${LIMITS.diagramLines} lines of at most ${LIMITS.diagramWidth} characters, only when a flow, an ordering, a race or a state change is clearer as a picture than in words. ASCII characters only, no tabs, no Markdown. A diagram never replaces the body. For example, for a race, the "diagram" value is these four lines:
@@ -462,6 +463,7 @@ function forPrompt(findings: readonly Finding[]) {
     title: f.title,
     body: f.body,
     evidence: f.evidence,
+    ...(f.outside === undefined ? {} : { file: outsideFileNote(f.outside) }),
   }))
 }
 
@@ -484,13 +486,14 @@ export function disprovePrompt(input: DisclosureInput, findings: readonly Findin
   ].join('\n\n')
 }
 
-/** One earlier finding as the follow-up check sees it. */
+/** One earlier finding as the follow-up check sees it; `file` says what a file the diff does not change is now. */
 export type EarlierForPrompt = Pick<
   EarlierFinding,
   'id' | 'severity' | 'category' | 'path' | 'title' | 'body'
 > & {
+  file?: string
   /** The other findings of the same problem. */
-  also?: Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body'>[]
+  also?: (Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body'> & { file?: string })[]
 }
 
 /** The most characters of finding bodies the follow-up prompt shows beside the first body of each earlier finding. */
@@ -566,7 +569,16 @@ export function followupPrompt(
           ...(also === undefined
             ? {}
             : {
-                also: also.map((part) => withBody({ path: part.path, title: part.title }, part)),
+                also: also.map((part) =>
+                  withBody(
+                    {
+                      path: part.path,
+                      title: part.title,
+                      ...(part.file === undefined ? {} : { file: part.file }),
+                    },
+                    part,
+                  ),
+                ),
               }),
         })),
         null,

@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { OutsideDiff } from './outsideDiff.js'
 import type { ScanStops } from './pretrust.js'
 import type { RepoMemoryRecord } from './repoMemory.js'
 import type {
@@ -151,6 +152,10 @@ export type KeptFinding = {
   noteAside?: string
   lens: string
   verdict: string
+  /** Set when the diff did not change the file: the finding has no line. Absent on a record made before such findings were kept. */
+  outside?: OutsideDiff
+  /** Set when the finding is, or was in an earlier review, outside the diff: deleting its file never clears it. */
+  wasOutside?: true
   /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent when it is a major or a blocker (a tagged minor counts as a minor). */
   claim?: true
   /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which a later review keeps holding an approval unless the repository sets `lowered_holds_approval = false`. A nit with no such field comes from an older record and is read as lowered. */

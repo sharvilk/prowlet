@@ -263,6 +263,7 @@ export function parseFindings(
   text: string,
   diff: ParsedDiff,
   source: FindingSource,
+  inCommit?: ReadonlySet<string>,
 ): Result<ValidatedFindings> {
   const json = readJson(text, hasList('findings'))
   if (!json.ok) {
@@ -271,7 +272,7 @@ export function parseFindings(
       json.ambiguous ? ambiguousDetail('reviewer') : 'the reviewer answer is not JSON',
     )
   }
-  const checked = validateFindings(json.value, diff, source)
+  const checked = validateFindings(json.value, diff, source, inCommit)
   if (!checked.ok) {
     return fail('bad-findings', `${checked.rejection.reason}: ${checked.rejection.detail}`)
   }
