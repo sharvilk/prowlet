@@ -2656,11 +2656,11 @@ describe('/api/settings', () => {
     assert.equal(answer.body, JSON.stringify(settingsDocument(config())))
     const body = parse(answer) as {
       account: string
-      notify: { macos: boolean; webhook: boolean }
+      notify: { macos: boolean; webhook: boolean; headline: string }
       windowPort: number
     }
     assert.equal(body.account, 'octo-owner')
-    assert.deepEqual(body.notify, { macos: false, webhook: false })
+    assert.deepEqual(body.notify, { macos: false, webhook: false, headline: 'reason_first' })
     assert.equal(body.windowPort, 47615)
     assert.equal(answer.body.includes(FAKE_GITHUB_TOKEN), false)
     assert.equal(answer.body.includes(TOKEN), false)
@@ -3528,5 +3528,28 @@ describe('the finding actions', () => {
     await r.handle(request({ target: '/api/pull/acme/api/412' }))
     assert.ok(r.reads.includes('getLatestReviewRecord') && r.reads.includes('listDismissals'))
     assert.ok(!r.reads.some((name) => /^(dismiss|revoke|save)/.test(name)))
+  })
+})
+
+describe('[notify] headline in the window’s documents', () => {
+  it('a held item carries it in the inbox, its pull request and the Needs you list, and none does under needs_you', async () => {
+    sent({ kind: 'needs_you', number: 7, summary: 'Left to you', reviewId: '5' })
+    const headlines = async (toml: string): Promise<(string | undefined)[]> => {
+      const r = rig({ toml })
+      const read = async (target: string): Promise<Record<string, { headline?: string }[]>> =>
+        parse(await r.handle(request({ target }))) as Record<string, { headline?: string }[]>
+      return [
+        (await read('/api/inbox'))['needsYou']?.[0]?.headline,
+        (await read('/api/pull/acme/api/7'))['notifications']?.[0]?.headline,
+        (await read('/api/lists/needs-you'))['rows']?.[0]?.headline,
+      ]
+    }
+    const held = 'Draft ready, your own review needed'
+    assert.deepEqual(await headlines(''), [held, held, held])
+    assert.deepEqual(await headlines('[notify]\nheadline = "needs_you"\n'), [
+      undefined,
+      undefined,
+      undefined,
+    ])
   })
 })

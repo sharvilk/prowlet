@@ -62,13 +62,16 @@ describe('cleanLine', () => {
 describe('notificationText', () => {
   it('a long pull request title gives way, so the whole summary survives in the body', () => {
     const summary = unrecordedSummary('a'.repeat(40))
-    const text = notificationText({
-      ...event,
-      kind: 'needs_you',
-      counts: undefined,
-      title: 'x'.repeat(120),
-      summary,
-    })
+    const text = notificationText(
+      {
+        ...event,
+        kind: 'needs_you',
+        counts: undefined,
+        title: 'x'.repeat(120),
+        summary,
+      },
+      'needs_you',
+    )
     assert.ok(text.body.endsWith(summary), text.body)
     assert.ok(text.body.length <= 200, `${text.body.length}`)
     assert.ok(text.body.startsWith('\u201cx'), text.body)
@@ -84,7 +87,7 @@ describe('notificationText', () => {
 
   it('says what each kind is', () => {
     const title = (kind: NotifyEvent['kind']): string => notificationText({ ...event, kind }).title
-    assert.equal(title('needs_you'), 'PRowlet: Needs you')
+    assert.equal(title('needs_you'), 'PRowlet: Your own review needed')
     assert.equal(title('no_findings'), 'PRowlet: No findings')
     assert.equal(title('approved'), 'PRowlet: Approved')
     assert.equal(title('failed'), 'PRowlet: Review failed')

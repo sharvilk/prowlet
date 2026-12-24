@@ -1,7 +1,12 @@
 // The notifier: sends one event down every channel the config turns on and reports each outcome. It
 // never throws, so a failed notification cannot stop the watcher; the sender decides what to record.
 
-import type { NotifyChannel, NotifyEvent, NotifyResult } from '../core/notifyEvent.js'
+import type {
+  HeadlineStyle,
+  NotifyChannel,
+  NotifyEvent,
+  NotifyResult,
+} from '../core/notifyEvent.js'
 import type { ProcessPort } from '../core/ports.js'
 import { sendMacos } from './notifyMacos.js'
 import { sendWebhook } from './notifyWebhook.js'
@@ -12,6 +17,8 @@ export type NotifyConfig = {
   macos: boolean
   /** The webhook address; empty means no webhook. */
   webhook: string
+  /** What a held pull request says first; absent means the default. */
+  headline?: HeadlineStyle
 }
 
 export type Notifier = {
@@ -58,7 +65,11 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
           macos = Symbol('unreadable')
         }
         if (macos === true)
-          jobs.push(contained('macos', () => sendMacos(deps.processes, event, deps.platform)))
+          jobs.push(
+            contained('macos', () =>
+              sendMacos(deps.processes, event, deps.platform, config.headline),
+            ),
+          )
         else if (macos !== false && macos !== undefined && macos !== null)
           jobs.push(Promise.resolve(configError('macos')))
         let webhook: unknown
@@ -69,7 +80,14 @@ export function createNotifier(config: NotifyConfig, deps: NotifierDeps): Notifi
         }
         if (typeof webhook === 'string') {
           if (webhook.trim() !== '') {
-            jobs.push(contained('webhook', () => sendWebhook(webhook, event, deps.webhook)))
+            jobs.push(
+              contained('webhook', () =>
+                sendWebhook(webhook, event, {
+                  ...deps.webhook,
+                  ...(config.headline === undefined ? {} : { headline: config.headline }),
+                }),
+              ),
+            )
           }
         } else if (webhook !== undefined && webhook !== null) {
           jobs.push(Promise.resolve(configError('webhook')))

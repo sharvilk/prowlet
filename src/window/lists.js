@@ -589,7 +589,12 @@ function previewPanel(row) {
       'div',
       { class: 'pv-top' },
       h('span', { class: 'mono' }, name),
-      kindTag(row.part === 'draft' ? 'draft_ready' : 'needs_you', row.counts),
+      kindTag(
+        row.part === 'draft' ? 'draft_ready' : 'needs_you',
+        row.counts,
+        row.why,
+        row.headline,
+      ),
     ),
     h('h2', { id: 'pv-h', class: 'pv-title' }, titleOf(row)),
     row.author === null ? null : h('p', { class: 'pv-meta' }, row.author),

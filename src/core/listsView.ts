@@ -175,6 +175,8 @@ export type ListRow = {
   title: string
   /** PRowlet's own sentence for why it needs you; null when it recorded none. */
   why: string | null
+  /** The words for a held pull request, as on its inbox item; absent when the kind's own apply. */
+  headline?: string
   counts: FindingCounts | null
   author: string | null
   /** The worst kept finding of a draft, from the pull request's newest review record; null for anything else or when it kept none. */
@@ -248,6 +250,7 @@ function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | 
     number: item.number,
     title: item.title,
     why: item.why,
+    ...(item.headline === undefined ? {} : { headline: item.headline }),
     counts: item.counts,
     author: pull ? deps.authorOf(item.repo as string, item.number as number) : null,
     top: topFor(item, record),

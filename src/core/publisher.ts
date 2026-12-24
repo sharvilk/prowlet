@@ -55,7 +55,10 @@ import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
 import type { HiddenInCode, ScanStop, ScanStops } from './pretrust.js'
 import { readScan } from './stopCard.js'
 import { fenceFor } from './prompts.js'
-import type { NitDetail } from './publishingSettings.js'
+import { DEFAULT_FOOTER_STYLE, FOOTER_STYLES } from './publishingSettings.js'
+import type { FooterStyle, NitDetail } from './publishingSettings.js'
+import { isFileKind, namesLine, whyLine } from './lensLine.js'
+import type { FileKind } from './fileKinds.js'
 import type { Decision } from './publication-types.js'
 import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
 import type { BigRead, FolderCount } from './panelResult.js'
@@ -249,12 +252,6 @@ export type HowRead = Pick<
 >
 
 /** The passes of a large review, in words: the footer names them apart from the lenses. */
-const LENS_LABELS: Readonly<Record<string, string>> = {
-  lighter: 'tests and documents, lighter',
-  skimmed: 'recorded data, samples',
-  across: 'across the parts',
-}
-
 const NOTHING_LOOKED = 'Nothing of this large pull request was looked at.'
 
 type Shared = {
@@ -274,6 +271,10 @@ type Shared = {
   binary: readonly string[]
   /** Files only the reading pass opened: the footer names them as opened, not reviewed. Absent means none. */
   openedOnly?: readonly string[]
+  /** `[publishing] footer_style`; absent means `full`. */
+  footerStyle?: FooterStyle
+  /** The kinds of the risk-listed files changed, which say why the scrutiny pass ran. */
+  riskKinds?: readonly FileKind[]
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
   /** For a big pull request, how it was read. */
@@ -921,10 +922,16 @@ function footerFiles(input: ReadInput): string[] {
 
 /** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
 function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
+  const first = footerFirstLine(input.ownerLogin, input.reviewedHead, posted)
+  if (input.footerStyle === 'one_line') return [first]
   const lenses =
-    input.lensesRan.length === 0
-      ? 'none'
-      : input.lensesRan.map((lens) => shown(LENS_LABELS[lens] ?? lens)).join(', ')
+    input.footerStyle === 'names'
+      ? namesLine(input.lensesRan, shown)
+      : whyLine(
+          input.lensesRan,
+          { riskKinds: input.riskKinds ?? [], opened: (input.openedOnly ?? []).length > 0 },
+          shown,
+        )
   const all = footerFiles(input)
   // A large review says by folder what it read; its footer names only a few files.
   const most = input.howRead === undefined ? all.length : MAX_FOLDERS
@@ -934,11 +941,7 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
   // A large review never says "none": it has said by folder what was read and what was not.
   const untrue = all.length === 0 && input.howRead !== undefined
-  return [
-    footerFirstLine(input.ownerLogin, input.reviewedHead, posted),
-    `Lenses that ran: ${lenses}.`,
-    ...(untrue ? [] : [`Reviewed from the diff only: ${files}.`]),
-  ]
+  return [first, lenses, ...(untrue ? [] : [`Reviewed from the diff only: ${files}.`])]
 }
 
 const TITLES_ONLY_NOTICE = (n: number): string =>
@@ -1677,6 +1680,8 @@ function readInput(given: PublishInput): ReadInput | null {
       binary,
       openedOnly,
       footerFiles,
+      footerStyle,
+      riskKinds,
       foldNits,
       nitDetail,
       diagrams,
@@ -1768,6 +1773,11 @@ function readInput(given: PublishInput): ReadInput | null {
     ) {
       return null
     }
+    if (footerStyle !== undefined && !FOOTER_STYLES.includes(footerStyle as FooterStyle)) {
+      return null
+    }
+    const kinds: unknown = riskKinds ?? []
+    if (!Array.isArray(kinds) || !kinds.every(isFileKind)) return null
     if (
       nitDetail !== undefined &&
       nitDetail !== 'short' &&
@@ -1883,6 +1893,8 @@ function readInput(given: PublishInput): ReadInput | null {
       binary: media,
       openedOnly: opened,
       footerFiles: footerFiles ?? null,
+      footerStyle: (footerStyle as FooterStyle | undefined) ?? DEFAULT_FOOTER_STYLE,
+      riskKinds: kinds,
       ...(read === undefined ? {} : { howRead: read }),
       foldNits: foldNits ?? true,
       nitDetail: nitDetail ?? 'title',

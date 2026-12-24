@@ -36,7 +36,7 @@ import type { Clock } from './ports.js'
 import { conditionKey, readTouch } from './touched.js'
 import type { GithubHttp } from './watch-ports.js'
 import { channelName } from './notifyEvent.js'
-import type { NotifyResult } from './notifyEvent.js'
+import type { HeadlineStyle, NotifyResult } from './notifyEvent.js'
 
 /** Longer than the webhook's own worst case (10 s, a 2 s pause, 10 s) so a slow send is not cut short. */
 export const SEND_LIMIT_MS = 30_000
@@ -58,6 +58,8 @@ const SEND_BATCH = 20
 export type SenderDeps = {
   store: NotificationStore
   notifier: NotifierPort
+  /** `[notify] headline` in force now; a reminder names its item by it. Absent means the default. */
+  headline?: () => HeadlineStyle
   github: GithubHttp
   clock: Clock
   /** Times a send out; separate from the loop's sleeper so the two never share a clock. */
@@ -233,7 +235,7 @@ export function createSender(deps: SenderDeps): Sender {
       const now = clock.now()
       if (touch === 'touched') store.markTouched(item.id, now)
       else if (touch === 'untouched') {
-        if (store.raiseReminder(item.id, reminderNotification(item, now))) {
+        if (store.raiseReminder(item.id, reminderNotification(item, now, deps.headline?.()))) {
           raised = true
           // Just read: the sweep's first look comes after the usual wait, not in this same pass.
           store.deferTouchCheck(item.id, now + sweepEvery(item, now))

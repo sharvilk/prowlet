@@ -98,7 +98,9 @@ import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import type { HowRead } from './publisher.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
-import type { NitDetail } from './publishingSettings.js'
+import type { FooterStyle, NitDetail } from './publishingSettings.js'
+import { riskFiles } from './fileKinds.js'
+import type { FileKind } from './fileKinds.js'
 import type { RedactionKinds } from './redact.js'
 import type {
   ApprovalHold,
@@ -243,6 +245,8 @@ export type PublishStepInput = {
   foldNits: boolean
   /** `[publishing] nit_detail`: what a posted nit shows. */
   nitDetail: NitDetail
+  /** `[publishing] footer_style`: how much the review's footer says. */
+  footerStyle: FooterStyle
   /** `[publishing] diagrams`: whether a posted finding carries its diagram. */
   diagrams: boolean
   dry: boolean
@@ -622,6 +626,8 @@ type Plan = {
   findings: PublishFindings
   /** The lenses that ran and the files the review did not open: the footer says both. */
   lensesRan: readonly string[]
+  /** The kinds of the risk-listed files changed: why the scrutiny pass ran. Absent with no verdict. */
+  riskKinds?: readonly FileKind[]
   notOpened: readonly string[]
   /** How a big pull request was read; absent for an ordinary one. */
   howRead?: HowRead
@@ -725,6 +731,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
       ),
       findings: verdict.findings,
       lensesRan: verdict.verdict.lensesRan,
+      riskKinds: riskFiles(verdict.verdict.riskFiles).map((file) => file.kind),
       notOpened: verdict.notRead,
       deleted: verdict.deleted,
       binary: verdict.binary,
@@ -885,6 +892,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
         : settled,
     findings: verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
+    riskKinds: riskFiles(verdict.verdict.riskFiles).map((file) => file.kind),
     notOpened: verdict.notRead,
     deleted: verdict.deleted,
     binary: verdict.binary,
@@ -1925,6 +1933,8 @@ async function liveEffect(
     binary: p.binary,
     ...(p.openedOnly === undefined ? {} : { openedOnly: p.openedOnly }),
     footerFiles: input.footerFiles,
+    footerStyle: input.footerStyle,
+    ...(p.riskKinds === undefined ? {} : { riskKinds: p.riskKinds }),
     foldNits: input.foldNits,
     nitDetail: input.nitDetail,
     diagrams: input.diagrams,

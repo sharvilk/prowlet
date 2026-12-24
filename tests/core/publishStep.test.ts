@@ -285,6 +285,24 @@ describe('the panel verdict', () => {
     assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.malformed_verdict)
   })
 
+  it('says why scrutiny ran by the kinds of the files, never their names', async () => {
+    const t = build({
+      footerStyle: 'full',
+      outcome: outcomeOf({
+        kept: [blocker()],
+        read: ['src/a.ts'],
+        lenses: ['correctness', 'intent', 'scrutiny'],
+        riskFiles: [{ path: '.github/workflows/ci.yml', kind: 'ci' }],
+      }),
+    })
+    await t.step()
+    const body = t.w.created()[0]?.body ?? ''
+    assert.match(
+      body,
+      /^Lenses: correctness, intent \(always\); scrutiny \(a CI file changed\)\.$/m,
+    )
+  })
+
   it('shows the lenses that ran and the files not opened in the draft’s footer', async () => {
     const t = build({
       outcome: outcomeOf({

@@ -3986,7 +3986,7 @@ describe('the review panel in the run loop', () => {
     assert.match(out, /left a private draft \(gate_revise\) as review 4242\n$/)
     assert.deepEqual(kinds(), ['draft_ready'])
     const body = r.writerDouble.created()[0]?.body ?? ''
-    assert.ok(body.includes('Lenses that ran: `correctness`, `intent`.'), body)
+    assert.match(body, /^Lenses: (trace, )?correctness, intent.*\(always\)\.$/m, body)
     assert.ok(body.includes('Reviewed from the diff only: none.'), body)
   })
 

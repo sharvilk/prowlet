@@ -11,7 +11,8 @@
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model, ask_stream, ask_model, ask_budget_usd   (scheduler.ts)
-//   [notify]     macos (true or false), webhook ("" or an address)
+//   [notify]     macos (true or false), webhook ("" or an address), headline ("reason_first", the default, "needs_you" or
+//                "reason_only": what a pull request left for you to review says first)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
 //   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
 //   [window]     enabled (true unless false: false starts no local API), port (the local API the window and the menu bar read; 127.0.0.1 only)
@@ -24,6 +25,8 @@
 //   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
 //   [publishing] fold_nits (a posted review lists every nit in one closed section at the end, never inline; true) (publishingSettings.ts)
 //   [publishing] nit_detail ("title": place and title; "short": place, title and first sentence; "full": the body; default "title") (publishingSettings.ts)
+//   [publishing] footer_style ("full": each pass and why it ran; "names": the names alone; "one_line": the footer's first
+//                line only; default "full") (publishingSettings.ts)
 //   [publishing] diagrams (a posted finding carries its diagram, when it has one; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //   [rereview]   on_new_commits (a push to a reviewed pull request brings it back for a follow-up review; true),
@@ -76,11 +79,13 @@ import type { RereviewSettings } from './retention.js'
 import { describeAskSchedule, resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
+import { DEFAULT_HEADLINE_STYLE, HEADLINE_STYLES } from './notifyEvent.js'
+import type { HeadlineStyle } from './notifyEvent.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 
 /** The notifier's settings (the same shape `createNotifier` takes). */
-export type NotifySettings = { macos: boolean; webhook: string }
+export type NotifySettings = { macos: boolean; webhook: string; headline: HeadlineStyle }
 
 export type ProwletConfig = {
   watch: WatchConfig
@@ -167,6 +172,7 @@ const KNOWN_KEYS = new Set([
   'limits.ask_scope',
   'notify.macos',
   'notify.webhook',
+  'notify.headline',
   'github.account',
   'clones.max_gib',
   'window.enabled',
@@ -179,7 +185,7 @@ const KNOWN_KEYS = new Set([
   ...Object.values(PUBLISHING_KEYS).map((key) => `publishing.${key}`),
   ...Object.values(REREVIEW_KEYS).map((key) => `rereview.${key}`),
 ])
-const NOTIFY_KEYS = ['macos', 'webhook']
+const NOTIFY_KEYS = ['macos', 'webhook', 'headline']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
 
 /**
@@ -286,7 +292,7 @@ export function resolveUnpinnedConfig(
     else for (const issue of resolved.issues) add(`schedule.${issue.key}`, issue.message)
   }
 
-  let notify: NotifySettings = { macos: false, webhook: '' }
+  let notify: NotifySettings = { macos: false, webhook: '', headline: DEFAULT_HEADLINE_STYLE }
   const notifyTable = root['notify']
   if (notifyTable !== undefined && !isTable(notifyTable)) add('notify', "'notify' must be a table")
   else if (notifyTable !== undefined) {
@@ -307,6 +313,12 @@ export function resolveUnpinnedConfig(
         if (checked.ok) notify = { ...notify, webhook: checked.url }
         else add('notify.webhook', checked.message.replace(/^notify\.webhook /, ''))
       }
+    }
+    const headline = notifyTable['headline']
+    if (headline !== undefined) {
+      if ((HEADLINE_STYLES as readonly unknown[]).includes(headline))
+        notify = { ...notify, headline: headline as HeadlineStyle }
+      else add('notify.headline', 'must be "reason_first", "needs_you" or "reason_only"')
     }
   }
 
@@ -408,7 +420,12 @@ export function resolveUnpinnedConfig(
  */
 export function describeSettings(config: ProwletConfig): string[] {
   const clones = config.clones.maxGib === null ? [] : [`clones.max_gib = ${config.clones.maxGib}`]
+  const headline =
+    config.notify.headline === DEFAULT_HEADLINE_STYLE
+      ? []
+      : [`notify.headline = "${config.notify.headline}"`]
   return [
+    ...headline,
     ...clones,
     ...describeLimits(config.limits),
     ...describeAskSchedule(config.schedule),

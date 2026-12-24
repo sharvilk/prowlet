@@ -44,6 +44,8 @@ const outcomeWords = (o, doc) =>
   doc.notifications.some((n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested')
     ? 'Requested changes on GitHub'
     : (OUTCOME_WORDS[o.kind] ?? 'Did something')
+/** A notice in words: a held item's own headline where it has one. */
+const noticeWords = (n) => n.headline ?? kindWords(n.kind, n.why)
 /** The job's state in words; a finished job that stopped before reading the commit says so instead of "Finished". */
 const jobWord = (j, doc) =>
   j.state === 'done' && doc.story?.notRun === true && j.headSha === doc.story.head
@@ -884,7 +886,7 @@ function timelinePanel(doc, now) {
       at: Date.parse(n.at),
       commit: n.commit ?? null,
       iso: n.at,
-      parts: [n.dry ? `${kindWords(n.kind, n.why)} (dry run)` : kindWords(n.kind, n.why)],
+      parts: [n.dry ? `${noticeWords(n)} (dry run)` : noticeWords(n)],
       repeats: NOTICE_REPEATS[n.kind] ?? null,
     })),
     ...doc.activity.map((a) => ({
@@ -1022,7 +1024,7 @@ function stopItem(doc, n, stop, now, many) {
   return h(
     'div',
     { class: 'why has-stop' },
-    many ? [kindTag(n.kind, n.counts), ' '] : null,
+    many ? [kindTag(n.kind, n.counts, n.why, n.headline), ' '] : null,
     h(
       'dl',
       { class: 'stop-rows' },
@@ -1127,7 +1129,9 @@ function detailPanels(doc, now, empty, waiting) {
                   : h(
                       'div',
                       { class: 'why' },
-                      waiting.length > 1 ? [kindTag(n.kind, n.counts), ' '] : null,
+                      waiting.length > 1
+                        ? [kindTag(n.kind, n.counts, n.why, n.headline), ' ']
+                        : null,
                       h(
                         'span',
                         {},
@@ -1243,7 +1247,7 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
       .map((n) =>
         n.kind === 'draft_ready' && emptyDraft(doc)
           ? h('span', { class: 'tag t-draft' }, 'Draft ready · no findings')
-          : kindTag(n.kind, n.counts),
+          : kindTag(n.kind, n.counts, n.why, n.headline),
       ),
   ])
   const state = split ? stateOf(doc) : null
