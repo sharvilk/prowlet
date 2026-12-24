@@ -74,6 +74,28 @@ describe('a turn and the passes a review keeps', () => {
     assert.equal(await reviewed(() => panelReview({})), null)
   })
 
+  for (const [name, merged] of [
+    ['closed without merging', false],
+    ['merged', true],
+  ] as const) {
+    it(`${merged ? 'keeps' : 'removes'} them for a waiting pull request that was ${name}`, async () => {
+      const booted = await boot(w, { reviewer: () => panelReview({}) })
+      w.gh.on('/repos/acme/api/pulls/2', () =>
+        json(200, {
+          ...(pullJson({ number: 2, head: sha(2), users: [OWNER] }) as object),
+          state: 'closed',
+          merged,
+        }),
+      )
+      enqueue(w.opened.at(-1)!, 2, sha(2))
+      w.opened.at(-1)!.saveKeptPass('acme/api', 2, row(Date.now()))
+      await booted.start(`${POST}first_review_wait_minutes = 0\n`, 1)
+      const [job] = booted.store.listPullJobs('acme/api', 2, 5)
+      assert.equal(job?.state, 'dropped')
+      assert.equal(booted.store.findKeptPass('acme/api', 2, 'h1') !== null, merged)
+    })
+  }
+
   it('keeps them for the next try when a usage limit ends the review', async () => {
     const limited = (): PanelReviewResult => {
       const parsed = parseEnvelope(ranWith({ code: 1, stdout: `${SESSION_LIMIT}\n` }))

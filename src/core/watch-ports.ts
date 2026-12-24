@@ -618,6 +618,8 @@ export type WatchStore = NotificationStore & {
   findKeptPass(repo: string, number: number, hash: string): KeptPassRow | null
   /** Keeps one, replacing the row with the same hash; the oldest rows past the limits are removed. */
   saveKeptPass(repo: string, number: number, row: KeptPassRow): void
+  /** Removes the kept passes of one pull request: it was closed without merging. */
+  forgetKeptPasses(repo: string, number: number): void
   /** Removes every kept pass. */
   clearKeptPasses(): void
   retire(

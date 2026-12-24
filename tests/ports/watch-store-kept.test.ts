@@ -114,6 +114,20 @@ describe('the kept passes', () => {
     assert.equal(has(1), false)
   })
 
+  it('keeps them when the job of a merged pull request is dropped as not open', () => {
+    const id = claimed(1)
+    save(1)
+    store.retire(id, 'dropped', 'not_open', NOW)
+    assert.equal(has(1), true)
+  })
+
+  it('removes the ones of one pull request when asked', () => {
+    save(1)
+    save(2)
+    store.forgetKeptPasses('ACME/api', 1)
+    assert.deepEqual([has(1), has(2)], [false, true])
+  })
+
   it('removes them when the job is dropped, and keeps them when a newer commit supersedes it', () => {
     for (const [number, state] of [
       [1, 'dropped'],
@@ -127,7 +141,7 @@ describe('the kept passes', () => {
     assert.equal(has(2), true)
   })
 
-  it('removes them when the pull request is read as closed or merged, or leaves the watch list', () => {
+  it('removes them when the pull request is read as closed, not merged, or leaves the watch list', () => {
     for (const number of [1, 2, 3, 4, 5]) save(number)
     store.noteHeadSeen('acme/api', 1, 'a'.repeat(40), NOW, 'closed')
     store.noteHeadSeen('acme/api', 2, 'a'.repeat(40), NOW, 'merged')
@@ -136,6 +150,7 @@ describe('the kept passes', () => {
       [4, 'not_open'],
       [5, 'repo_not_allowed'],
     ] as const) {
+      // `not_open` does not say whether it was merged: whoever read the pull request removes them
       store.saveCheck({
         repo: 'acme/api',
         number,
@@ -150,8 +165,20 @@ describe('the kept passes', () => {
     }
     assert.deepEqual(
       [1, 2, 3, 4, 5].map((n) => has(n)),
-      [false, false, true, false, false],
+      [false, true, true, true, false],
     )
+  })
+
+  it('removes a closed pull request’s by the sweep, and leaves a merged one’s', () => {
+    for (const [number, state] of [
+      [1, 'closed'],
+      [2, 'merged'],
+    ] as const) {
+      store.noteHeadSeen('acme/api', number, 'a'.repeat(40), NOW, state)
+      save(number)
+    }
+    store.sweepRetention(NOW, 7)
+    assert.deepEqual([has(1), has(2)], [false, true])
   })
 
   it('removes them after two days, by the retention sweep', () => {

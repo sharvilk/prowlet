@@ -630,8 +630,8 @@ export const MIGRATIONS: readonly string[] = [
   `,
   // Version 30: the finder passes a big review has finished, so that a review stopped part way does not pay for them
   // again. A row holds the parsed answer and the paths the pass opened, never a prompt or a diff. Rows are removed
-  // when their review is finished, when the pull request closes or leaves the watch list, by `reset`, and after two
-  // days; their number is bounded per pull request and in all.
+  // when their review is finished, when the pull request closes without merging or leaves the watch list, by `reset`,
+  // and after two days; their number is bounded per pull request and in all.
   `
   CREATE TABLE kept_passes (
     repo TEXT NOT NULL,
@@ -1748,7 +1748,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           check.fingerprint,
           check.detail,
         )
-        if (check.reason === 'not_open' || check.reason === 'repo_not_allowed') {
+        // `not_open` covers a merged pull request too, whose passes stay: whoever read it removes a closed one's
+        if (check.reason === 'repo_not_allowed') {
           forgetKept(check.repo, check.number)
         }
         if (job === undefined) {
@@ -2072,7 +2073,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           id,
         )
         if (changed === 0 || state !== 'dropped') return
-        forgetKeptOfJob(id)
+        if (reason !== 'not_open') forgetKeptOfJob(id)
         const job = get('SELECT repo, number, owner_requested FROM jobs WHERE id = ?', id)
         if (job === undefined || job['owner_requested'] !== 1 || alreadyTold === true) return
         tellDrop(job['repo'] as string, job['number'] as number, reason, now)
@@ -2722,6 +2723,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       })
     },
 
+    forgetKeptPasses(repo, number) {
+      forgetKept(repo, number)
+    },
+
     clearKeptPasses() {
       run('DELETE FROM kept_passes')
     },
@@ -3087,7 +3092,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       repo = repo.toLowerCase()
       return transaction(() => {
-        if (state === 'closed' || state === 'merged') forgetKept(repo, number)
+        if (state === 'closed') forgetKept(repo, number)
         const row = get(
           'SELECT head_sha, first_seen_at FROM head_seen WHERE repo = ? AND number = ?',
           repo,
