@@ -567,7 +567,7 @@ describe('folding through the panel verdict', () => {
     assert.doesNotMatch(one.body, /minor finding/)
     assert.equal(
       one.comments[0]?.body,
-      '**major: title F2**\n\nbody F2\n\nThe same problem also shows at `src/a.ts:11`.',
+      '**major, fix before merging: title F2**\n\nbody F2\n\nThe same problem also shows at `src/a.ts:11`.',
     )
     const two = await write(false)
     assert.equal(two.comments.length, 2)
@@ -583,7 +583,7 @@ describe('folding through the panel verdict', () => {
     const panel = grouped(outcomeOf({ kept: [a, b] }).panel, [['F1', 'F2']])
     const text = await posted(panel)
     assert.match(text, /off by one/)
-    assert.match(text, /\*\*major: other/)
+    assert.match(text, /\*\*major, fix before merging: other/)
     assert.doesNotMatch(text, /The same problem also shows/)
   })
 
@@ -598,7 +598,7 @@ describe('folding through the panel verdict', () => {
     assert.deepEqual(renderingProblems(sentenceIn(text)), [])
     assert.match(
       text,
-      /\*\*major: title F1\*\*\n\nbody F1\n\nThe same problem also shows at `src\/a\.ts:40`\./,
+      /\*\*major, fix before merging: title F1\*\*\n\nbody F1\n\nThe same problem also shows at `src\/a\.ts:40`\./,
     )
   })
 

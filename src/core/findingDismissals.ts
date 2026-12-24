@@ -16,7 +16,7 @@ import type { OutsideDiff } from './outsideDiff.js'
 import { outsideOf } from './outsideDiff.js'
 import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
-import type { EarlierKind, HoldSettings } from './earlierFindings.js'
+import type { EarlierFinding, EarlierKind, HoldSettings } from './earlierFindings.js'
 import { isSecurityFinding, weighsAsSecurity } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import { postedViewOfRecord } from './postedFindings.js'
@@ -72,6 +72,8 @@ export type HoldingFinding = {
    * it says. An approval counts it as one minor toward the mode's limit; it does not hold the approval by itself.
    */
   countsAsMinor: boolean
+  /** Set when it is to fix before merging, with the one sentence why (empty when there is none); null when it can follow, or the review did not say. */
+  fixFirst: { why: string } | null
   /** `refOf` its fingerprint, severity and security flag. */
   ref: string
   /** The live dismissal that reaches this finding, or null. */
@@ -102,6 +104,27 @@ export function liveDismissals(all: readonly StoredDismissal[]): Map<string, Sto
   for (const entry of all)
     if (entry.revokedAt === null && !live.has(entry.fingerprint)) live.set(entry.fingerprint, entry)
   return live
+}
+
+/**
+ * Whether a holding finding is one to fix before merging. One the verifier refuted or lowered is not. A major, a
+ * blocker, a security or an intent finding always is; a minor is on a "yes", or when the review that kept it recorded
+ * that nobody answered. A minor of a record made before the question was asked says nothing.
+ */
+function fixFirstOf(
+  record: ViewedRecord,
+  finding: EarlierFinding,
+  security: boolean,
+): { why: string } | null {
+  if (finding.kind !== 'blocking' && finding.kind !== 'question') return null
+  const answer = finding.mustFix
+  if (answer?.must === true) return { why: answer.why }
+  const always = security || finding.severity !== 'minor' || finding.lens === 'intent'
+  if (always) return { why: '' }
+  const ids = new Set(finding.storedIds ?? [])
+  return record.findings.some((kept) => ids.has(kept.id) && kept.mustFix === null)
+    ? { why: '' }
+    : null
 }
 
 /**
@@ -143,6 +166,11 @@ export function holdingFindingsOf(
         !weighsAsSecurity(finding.category, finding.lens, finding.severity) &&
         finding.lens !== 'intent' &&
         !finding.claim,
+      // A finding a dismissal or a note holds back holds nothing, whatever its answer.
+      fixFirst:
+        (dismissal !== undefined && reach === 'covers') || finding.asideNote !== undefined
+          ? null
+          : fixFirstOf(record, finding, security),
       ref: refOf(finding.key, finding.severity, security),
       dismissed:
         dismissal === undefined || reach !== 'covers'

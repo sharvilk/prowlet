@@ -699,9 +699,9 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /F2 minor src\/b\.ts The retry charges twice$/m)
     assert.match(
       shown,
-      /a question: it counts as one minor toward the limit of the approval mode \(under strict, any\s+minor holds the approval\)/,
+      /a question rated minor: it holds the approval only when it must be fixed before merging/,
     )
-    assert.equal(shown.match(/it counts as one minor/g)?.length, 1)
+    assert.equal(shown.match(/a question rated minor/g)?.length, 1)
   })
 
   it('shows a finding an owner’s note set aside with the note that did it', () => {

@@ -124,6 +124,10 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
       lines.push(
         `  ${finding.id}  ${finding.severity}  ${placeWords(finding.path, finding.outside)}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}`,
       )
+      if (finding.fixFirst !== null) {
+        const why = finding.fixFirst.why === '' ? '' : `: ${finding.fixFirst.why}`
+        lines.push(`      fix before merging${why}`)
+      }
       if (finding.outside !== undefined) lines.push(`      ${OUTSIDE_CLEARS}`)
       if (finding.restsRequest) {
         lines.push(

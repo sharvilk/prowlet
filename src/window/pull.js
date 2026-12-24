@@ -269,6 +269,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
   return [
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
+    fixFirstNote(f.fixFirst),
     f.countsAsMinor === true ? h('p', { class: 'finding-note' }, COUNTS_WORDS) : null,
     h(
       'div',
@@ -289,7 +290,19 @@ function holdNotes({ f, doc, head, now }, dismissed) {
 }
 
 const COUNTS_WORDS =
-  'A question: it counts as one minor toward the limit of the approval mode, and under strict any minor holds the approval.'
+  'A question rated minor: it holds the approval only when it must be fixed before merging, and under strict any minor holds it.'
+
+/** "Fix before merging", with its sentence when there is one. */
+const fixFirstNote = (fixFirst) =>
+  fixFirst === null || typeof fixFirst !== 'object'
+    ? null
+    : h(
+        'p',
+        { class: 'finding-note' },
+        typeof fixFirst.why === 'string' && fixFirst.why !== ''
+          ? `Fix before merging: ${fixFirst.why}`
+          : 'Fix before merging.',
+      )
 
 const RAISED_WORDS = {
   severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',

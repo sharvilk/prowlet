@@ -179,6 +179,21 @@ function entryWeight(
   return WEIGHTS.find((weight) => weights.includes(weight)) ?? 'major'
 }
 
+/**
+ * The ids of the listed entries an author has to fix before an approval: every standing entry and question except a
+ * plain minor one that was answered "it can follow".
+ */
+function firstList(
+  listed: PublishFindings,
+  plainMinors: readonly CleanedFinding[],
+  minorQuestions: readonly PanelFinding[],
+): string[] {
+  const plain = new Set([...plainMinors, ...minorQuestions].map((one) => one.id))
+  return [...listed.blocking, ...listed.questions]
+    .filter((entry) => !plain.has(entry.id) || entry.mustFix?.must !== false)
+    .map((entry) => entry.id)
+}
+
 const isMinorEntry = (
   entry: CleanedFinding,
   blocking: readonly PanelFinding[],
@@ -408,12 +423,13 @@ export function panelVerdict(
       !isIntentOrClaimFinding(finding.lens, finding.claim),
   )
   const plainMinors = listed.blocking.filter((entry) => isMinorEntry(entry, panel.blocking, listed))
+  const fixFirst = firstList(listed, plainMinors, minorQuestions)
   const answers = [...plainMinors.map((e) => e.mustFix), ...minorQuestions.map((f) => f.mustFix)]
   return {
     ok: true,
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
-    findings,
+    findings: fixFirst.length === 0 ? findings : { ...findings, fixFirst },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     openedNotReviewed: unique(panel.openedNotReviewed ?? []),

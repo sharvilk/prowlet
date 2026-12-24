@@ -161,6 +161,7 @@ describe('prowlet findings', () => {
       [
         'acme/api#412: 2 of 2 findings hold the approval in its newest review (head aaaaaaa)',
         '  F1  major  src/a.ts  The loop skips the last row',
+        '      fix before merging',
         '  F2  minor  src/b.ts  The retry charges twice',
         '',
       ].join('\n'),
@@ -1099,7 +1100,7 @@ describe('a standing request for changes', () => {
     const { out } = await run('findings', 'acme/api#412')
     assert.match(
       out,
-      /F1 {2}major {2}src\/a\.ts {2}The loop skips the last row\n {6}requests changes: PRowlet's request for changes on this pull request rests on it\n/,
+      /F1 {2}major {2}src\/a\.ts {2}The loop skips the last row\n {6}fix before merging\n {6}requests changes: PRowlet's request for changes on this pull request rests on it\n/,
     )
     assert.doesNotMatch(out.split('F2')[1] ?? '', /requests changes/)
   })

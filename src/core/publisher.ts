@@ -154,6 +154,11 @@ export type PublishFindings = {
    * request still stands lists them the same way; every other review ignores the field.
    */
   requesting?: readonly string[]
+  /**
+   * The ids of the `blocking` and `questions` entries to fix before merging: they are named at the top of the review.
+   * Absent when there is none.
+   */
+  fixFirst?: readonly string[]
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
@@ -289,6 +294,8 @@ type Shared = {
    * folds: it shows its nits inline, in full.
    */
   foldNits?: boolean
+  /** Whether the review starts with what to fix before merging; absent is true. */
+  fixFirst?: boolean
   /**
    * `[publishing] nit_detail`: a posted review lists a nit by its place and title alone (`title`, the default); by its
    * place and title, then its first sentence (`short`); or with its whole body (`full`). Either way a folded nit
@@ -801,6 +808,59 @@ function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
 }
 
+/** The entries named at the top as ones to fix before merging; none on an approval or with the setting off. */
+function fixFirstIds(input: ReadInput): ReadonlySet<string> {
+  return new Set(
+    input.fixFirst && input.headline !== 'approved_with_comments'
+      ? (input.findings.fixFirst ?? [])
+      : [],
+  )
+}
+
+/** A finding's heading on its changed line, which also says when it is one to fix before merging. */
+function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
+  if (!fixFirstIds(input).has(finding.id)) return heading(finding)
+  return heading(finding).replace(': ', ', fix before merging: ')
+}
+
+/** The most lines of the list of what to fix first; the rest are counted. */
+const MAX_FIX_FIRST = 20
+
+/** Why an entry is in the list, when there is more to say than its severity. */
+function whyFirst(finding: CleanedFinding): string {
+  const { mustFix } = finding
+  if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
+  if (mustFix === undefined && finding.severity === 'minor') {
+    return 'Nobody said it can follow, so it is listed here.'
+  }
+  return ''
+}
+
+/** "Fix before merging (N)": each entry's place, title and sentence, the most severe first. The findings stay where they are. */
+function fixFirstLines(input: ReadInput): string[] {
+  const ids = fixFirstIds(input)
+  if (ids.size === 0) return []
+  const marked = [
+    ...input.findings.blocking.map((finding) => ({ finding, kind: 'finding' as const })),
+    ...input.findings.questions.map((finding) => ({ finding, kind: 'question' as const })),
+  ]
+    .filter(({ finding }) => ids.has(finding.id))
+    .sort((a, b) => SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity))
+  const items = marked.slice(0, MAX_FIX_FIRST).map(({ finding, kind }) => {
+    const title = finding.title.replace(/\s+/g, ' ').trim()
+    const why = whyFirst(finding)
+    const said = why === '' ? '' : `${ENDS_SENTENCE.test(title) ? '' : '.'} ${why}`
+    const line = `${LABELS[kind](finding.severity)}: ${title}${said}`
+    return `- ${place(finding, reviewedOf(input))} ${inert(line)}`
+  })
+  const more = marked.length - items.length
+  return [
+    `**Fix before merging (${marked.length})**`,
+    ...items,
+    ...(more === 0 ? [] : [`and ${more} more`]),
+  ]
+}
+
 function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
   const line = finding.line ?? 1
   const end = finding.endLine
@@ -810,7 +870,7 @@ function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
     side: 'RIGHT',
     body: compactNit(input, finding)
       ? compactNitText(input, finding, heading(finding))
-      : `${heading(finding)}\n\n${textOf(finding, '', detailOf(input))}`,
+      : `${inlineHeading(input, finding)}\n\n${textOf(finding, '', detailOf(input))}`,
   }
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
 }
@@ -875,6 +935,9 @@ type Sections = {
   requesting: readonly CleanedFinding[]
   /** Those of `requesting` that are not inline comments: their text is in the body. */
   requestingInBody: readonly CleanedFinding[]
+  /** The listed findings that can follow the merge, and how many there are, the ones on changed lines counted. */
+  later: readonly CleanedFinding[]
+  laterCount: number
   blocking: readonly CleanedFinding[]
   questions: readonly CleanedFinding[]
   dropped: readonly CleanedFinding[]
@@ -1216,6 +1279,15 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
 }
 
 /** The groups in the order the body lists them, with how each item is labelled. */
+const laterTitle = (sections: Sections): string => `**Can follow later (${sections.laterCount})**`
+
+/** The heading of the listed ones that can follow; it says when some of them are comments on the changed lines instead. */
+function laterHeading(sections: Sections): string {
+  const inline = sections.laterCount - sections.later.length
+  const rest = inline === 0 ? '' : `, ${inline} of them on the changed lines`
+  return `Can follow later (${sections.laterCount}${rest})`
+}
+
 function groups(
   sections: Sections,
   withNits = true,
@@ -1224,6 +1296,7 @@ function groups(
     { title: REQUEST_GROUP, items: sections.requesting, kind: 'finding' },
     { title: 'Questions, listed here', items: sections.questions, kind: 'question' },
     { title: 'Findings, listed here', items: sections.blocking, kind: 'finding' },
+    { title: laterHeading(sections), items: sections.later, kind: 'finding' },
     {
       title: 'Refuted by the verifier, shown so none is lost',
       items: sections.dropped,
@@ -1273,6 +1346,12 @@ function render(
   nitLimit: number = Infinity,
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
+  const first = fixFirstLines(input)
+  if (first.length > 0) lines.push('', ...first)
+  // With nothing of the later ones listed below, one line says where they are.
+  if (first.length > 0 && sections.laterCount > 0 && sections.later.length === 0) {
+    lines.push('', `${laterTitle(sections)}: in the comments on the changed lines.`)
+  }
   // The closed nits section, last before the footer and the marker.
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
@@ -1434,13 +1513,19 @@ function plan(
       ? (input.findings.requesting ?? [])
       : [],
   )
+  const first = fixFirstIds(input)
+  // "Can follow later" is said only beside a list of what to fix first.
+  const follows = (finding: CleanedFinding): boolean => first.size > 0 && !first.has(finding.id)
+  const listedAbove = rest.filter((f) => isAboveNit(f.severity) && !asks.has(f.id))
   return {
     comments,
     sections: {
       inlineMarker: comments.some((comment) => SHOWN_MARKER.test(comment.body)),
       requesting: input.findings.blocking.filter((f) => asks.has(f.id)),
       requestingInBody: rest.filter((f) => asks.has(f.id)),
-      blocking: rest.filter((f) => isAboveNit(f.severity) && !asks.has(f.id)),
+      blocking: listedAbove.filter((f) => !follows(f)),
+      later: listedAbove.filter(follows),
+      laterCount: input.findings.blocking.filter((f) => follows(f) && !asks.has(f.id)).length,
       questions: input.findings.questions,
       dropped: input.findings.dropped,
       nits: input.foldNits ? input.findings.nits : rest.filter((f) => !isAboveNit(f.severity)),
@@ -1478,6 +1563,7 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
     adoptOrphan: NonNullable<ChangesInput['adoptOrphan']> | null
   } | null
   foldNits: boolean
+  fixFirst: boolean
   nitDetail: NitDetail
   diagrams: boolean
   redacted: boolean
@@ -1665,6 +1751,16 @@ function readRequesting(
   return named.length === ids.length && new Set(named).size === named.length ? named : null
 }
 
+/** A copy of the `fixFirst` ids that name a listed entry. It only words the review, so anything else is left out. */
+function readFixFirst(
+  value: unknown,
+  listed: readonly CleanedFinding[],
+): { fixFirst?: readonly string[] } {
+  if (!Array.isArray(value)) return {}
+  const ids = new Set<unknown>(value)
+  return { fixFirst: listed.filter((entry) => ids.has(entry.id)).map((entry) => entry.id) }
+}
+
 /**
  * The input tested field by field against its declared type, each field read once, or null. Nothing
  * else in `publish` runs before this, and nothing after it reads `given` again.
@@ -1687,6 +1783,7 @@ function readInput(given: PublishInput): ReadInput | null {
       footerStyle,
       riskKinds,
       foldNits,
+      fixFirst,
       nitDetail,
       diagrams,
       stateNotes,
@@ -1890,6 +1987,7 @@ function readInput(given: PublishInput): ReadInput | null {
         nits: groups.nits,
         ...(foldedIn === undefined ? {} : { folded: foldedIn }),
         ...(requestingIn === undefined ? {} : { requesting: requestingIn }),
+        ...readFixFirst(findings.fixFirst, [...groups.blocking, ...groups.questions]),
       },
       lensesRan: lenses,
       notOpened: skipped,
@@ -1901,6 +1999,7 @@ function readInput(given: PublishInput): ReadInput | null {
       riskKinds: kinds,
       ...(read === undefined ? {} : { howRead: read }),
       foldNits: foldNits ?? true,
+      fixFirst: fixFirst !== false,
       nitDetail: nitDetail ?? 'title',
       diagrams: diagrams ?? true,
       redacted: redacted === true,

@@ -640,6 +640,7 @@ function findingLines(
       id: f.id,
       what: `${f.severity}  ${placeWords(f.path, f.outside)}  ${plainTitle(f.title)}`,
       countsAsMinor: f.countsAsMinor,
+      fixFirst: f.fixFirst,
       outside: f.outside !== undefined,
       dismissed: f.dismissed,
       setAsideByNote: f.setAsideByNote,
@@ -650,6 +651,7 @@ function findingLines(
       dismissed: { reason: f.reason, at: f.at },
       setAsideByNote: null,
       countsAsMinor: false,
+      fixFirst: null,
       outside: false,
     })),
   ]
@@ -659,13 +661,17 @@ function findingLines(
       span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
       span(safe(`${entry.id}  ${entry.what}`), 'text'),
     ])
+    if (entry.fixFirst !== null) {
+      const why = entry.fixFirst.why === '' ? '' : `: ${safe(entry.fixFirst.why)}`
+      lines.push(...paragraph(`fix before merging${why}`, 'normal', width, `${MARGIN}      `))
+    }
     if (entry.outside) {
       lines.push(...paragraph(OUTSIDE_CLEARS, 'normal', width, `${MARGIN}      `))
     }
     if (entry.countsAsMinor) {
       lines.push(
         ...paragraph(
-          'a question: it counts as one minor toward the limit of the approval mode (under strict, any minor holds the approval)',
+          'a question rated minor: it holds the approval only when it must be fixed before merging (under strict, any minor holds it)',
           'normal',
           width,
           `${MARGIN}      `,

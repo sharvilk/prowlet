@@ -816,6 +816,7 @@ describe('the [publishing] table', () => {
   const DEFAULTS = {
     foldDuplicates: true,
     foldNits: true,
+    fixFirst: true,
     nitDetail: 'title',
     diagrams: true,
     footerStyle: 'full',

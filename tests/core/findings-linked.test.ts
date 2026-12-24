@@ -500,6 +500,7 @@ const unlisted = (id: string, over: Partial<HoldingFinding> = {}): HoldingFindin
   kind: 'blocking',
   security: false,
   countsAsMinor: false,
+  fixFirst: null,
   ref: 'r',
   dismissed: null,
   raised: null,

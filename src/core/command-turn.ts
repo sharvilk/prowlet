@@ -1221,6 +1221,7 @@ export async function claimAndReview(
       ...facts,
       footerFiles: config.limits.footerFiles,
       foldNits: config.publishing.foldNits,
+      fixFirst: config.publishing.fixFirst,
       nitDetail: config.publishing.nitDetail,
       diagrams: config.publishing.diagrams,
       footerStyle: config.publishing.footerStyle,
