@@ -315,6 +315,23 @@ describe('the history of a pull request’s own commits', () => {
   })
 })
 
+describe('a long commit message', () => {
+  it('is redacted whole before it is cut to its first lines', async () => {
+    const made = await repository('long-message')
+    const work = join(made.repo, '..')
+    const keyLines = Array.from({ length: 8 }, (_, i) => `QUJDREVGR0hJSktMTU5PUFFS${i}abcdefg=`)
+    // a key whose first line was lost: only its END line, past the lines shown, says what the rest is
+    const body = [...keyLines, `-----END ${'PRIVATE'} KEY-----`].join('\n')
+    await writeFile(join(work, 'src', 'a.ts'), 'keyed\n')
+    await git(work, 'commit', '--quiet', '-am', `oops\n\n${body}`)
+    const head = await git(work, 'rev-parse', 'HEAD')
+    const { runDir } = await prepare(made.root, made.repo, factsFor(head))
+    const [log] = await callAll(runDir, [['git_log', { path: 'src/a.ts' }]])
+    assert.match(log?.text ?? '', /oops/)
+    assert.doesNotMatch(log?.text ?? '', /QUJDREVG/)
+  })
+})
+
 describe('one commit’s date', () => {
   it('is the same day, in UTC, from the log and from the blame', async () => {
     const made = await repository('dates')

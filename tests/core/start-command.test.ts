@@ -290,10 +290,10 @@ function rig() {
     reclaimKilledPasses: () => Promise.resolve(NOTHING_RECLAIMED),
     passNotes: () => Promise.resolve(0),
     cloneStoreBytes: () => Promise.resolve(0),
-    reviewer: () => async (job, options, signal) => {
+    reviewer: () => async (job, options, signal, optionalReads) => {
       reviewed.push(`${job.repo.owner}/${job.repo.name}#${job.number}`)
       optionsSeen.push(options)
-      return atHead(job.headSha, await state.reviewer(job, options, signal))
+      return atHead(job.headSha, await state.reviewer(job, options, signal, optionalReads))
     },
   }
   const windowDouble = fakeWindow()
@@ -5291,6 +5291,24 @@ describe('the request reserve', () => {
     }
   }
   const reserveRows = () => store.listEvents(100).filter((e) => e.kind === 'request_reserve')
+
+  it('hands the review a port for its optional reads that the reserve guards and learns from', async () => {
+    const r = rig()
+    r.state.config = LIMITED
+    let remaining = 5000
+    budget(r, () => remaining)
+    enqueue(1)
+    let refused: unknown
+    r.state.reviewer = async (_job, _options, _signal, reads) => {
+      remaining = 120
+      await reads?.get('/user')
+      refused = await reads?.get('/user').catch((error: unknown) => error)
+      return ok(0)
+    }
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.equal((refused as { reserved?: boolean } | undefined)?.reserved, true)
+  })
 
   it('holds the notification sender too: a waiting item is not read while the reserve holds, and is read after', async () => {
     const r = rig()
