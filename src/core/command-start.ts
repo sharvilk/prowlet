@@ -306,7 +306,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       logBoundFailed = true
     }
   }
-  // The head-move pass runs inside the watch turn, at most once per HEAD_MOVE_EVERY_MS.
+  // The head-move pass runs inside the watch turn (a gap's included), at most once per HEAD_MOVE_EVERY_MS.
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
   say(`prowlet: watching${dry ? ` (${DRY_NOTE}; no notifications sent)` : ''}; Ctrl-C stops it`)
@@ -363,6 +363,46 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   const answering = asks.run()
 
+  /** The head-move pass when it is due, leaving out the pull requests under review. */
+  const moveHeads = async (leave: NonNullable<WatchDeps['leave']> = []): Promise<void> => {
+    if (clock.now() < nextHeadMoveAt) return
+    nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
+    await headMovePass({
+      http: deps.http,
+      reserve: { heldUntil: reserve.heldUntil, approvedHttp: observed },
+      store,
+      clock,
+      dry,
+      account: state.config.github.account,
+      limits: state.config.limits,
+      onNewCommits: state.config.rereview.onNewCommits,
+      quietMinutes: state.config.rereview.quietMinutes,
+      memory: headMoveMemory,
+      leave,
+      approval: {
+        writer: () => {
+          // A pass writes as soon as it has the writer, so a stop already asked for is its whole check.
+          const gate = attemptGate(stop)
+          if (!gate.admit()) throw new Error('a stop was requested')
+          return app.approvalWriter(gate)
+        },
+        readState: (repo, number) =>
+          readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
+        readSettings: (repo) => postSettingsNow(state, repo),
+        // A review is given only the newest notes of a repository, so a note beyond that cap reads as gone here and
+        // a held approval that rested on it ends: the safe direction.
+        readNoteIds: async (repo) => {
+          const owned = await notesForReview(app.profile, repo)
+          return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null
+        },
+        sleep: (ms) => sleeper.sleep(ms, stop),
+      },
+      ...(context.ports.approvalSwitchOverride === undefined
+        ? {}
+        : { approvalSwitchOverride: context.ports.approvalSwitchOverride }),
+    })
+  }
+
   // What one big review's gaps run (loop.ts). The settings in force are never replaced here, so the account and the
   // limits the big review started under stay as they were until it has posted. A gap starts a review only while
   // config.toml still reads as those settings: the loop applies a change before it claims anything.
@@ -371,16 +411,21 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     return {
       async watch() {
         const failedBefore = store.getState().lastFailure?.kind
+        const underReview = store.listJobs(['reviewing'])
         const report =
-          syncReserve() === null
-            ? await watchOnce({
-                ...deps,
-                leave: store.listJobs(['reviewing']),
-              })
-            : null
-        syncReserve()
+          syncReserve() === null ? await watchOnce({ ...deps, leave: underReview }) : null
+        if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
+        const reserveStopped =
+          syncReserve() !== null && (report === null || report.failure?.reserved === true)
+        // Approvals are taken back in a gap as between reviews. Not while config.toml names another account: the loop
+        // signs that one in before anything more is written.
+        const read = await reread(state)
+        const otherAccount =
+          read.kind === 'text' &&
+          !sameLogin(read.config.github.account, state.config.github.account)
+        if ((report?.failure === undefined || reserveStopped) && !otherAccount)
+          await moveHeads(underReview)
         if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
-        raiseAccountFailure(state, report.failure, failedBefore, dry)
         for (const event of passEvents(report)) logEvent(state, event)
         if (report.failure !== undefined) say(`pass failed: ${watchFailureDetail(report.failure)}`)
         return {
@@ -445,42 +490,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       if (!dry) sweeper.run()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
-      if ((report?.failure === undefined || reserveStopped) && clock.now() >= nextHeadMoveAt) {
-        nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
-        await headMovePass({
-          http: deps.http,
-          reserve: { heldUntil: reserve.heldUntil, approvedHttp: observed },
-          store,
-          clock,
-          dry,
-          account: state.config.github.account,
-          limits: state.config.limits,
-          onNewCommits: state.config.rereview.onNewCommits,
-          quietMinutes: state.config.rereview.quietMinutes,
-          memory: headMoveMemory,
-          approval: {
-            writer: () => {
-              // A pass writes as soon as it has the writer, so a stop already asked for is its whole check.
-              const gate = attemptGate(stop)
-              if (!gate.admit()) throw new Error('a stop was requested')
-              return app.approvalWriter(gate)
-            },
-            readState: (repo, number) =>
-              readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
-            readSettings: (repo) => postSettingsNow(state, repo),
-            // A review is given only the newest notes of a repository, so a note beyond that cap reads as gone here and
-            // a held approval that rested on it ends: the safe direction.
-            readNoteIds: async (repo) => {
-              const owned = await notesForReview(app.profile, repo)
-              return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null
-            },
-            sleep: (ms) => sleeper.sleep(ms, stop),
-          },
-          ...(context.ports.approvalSwitchOverride === undefined
-            ? {}
-            : { approvalSwitchOverride: context.ports.approvalSwitchOverride }),
-        })
-      }
+      if (report?.failure === undefined || reserveStopped) await moveHeads()
       if (reserveStopped) {
         // Not a failure of the pass: it waits for the reset, but wakes for the next head-move pass on the way.
         if (report !== null) for (const event of passEvents(report)) logEvent(state, event)

@@ -455,6 +455,55 @@ describe('a big review lets ordinary ones pass', () => {
     })
   }
 
+  /** Pull request 2 as `pull` serves it, with the reviews written on it, which taking an approval back reads. */
+  function pullWithReviews(head: string): void {
+    w.gh.on('/repos/acme/api/pulls/2', (path) => {
+      if (path.includes('/commits')) return json(200, [{ commit: { message: 'a change' } }])
+      const one = /\/reviews\/(\d+)/.exec(path)
+      if (one !== null) {
+        return json(
+          200,
+          w.reviews.find((r) => r.id === Number(one[1])),
+        )
+      }
+      if (path.includes('/reviews')) {
+        const submitted = new Date(w.clock.now()).toISOString()
+        return json(
+          200,
+          w.reviews.map((r) => ({ ...r, submitted_at: submitted })),
+        )
+      }
+      return json(200, {
+        ...(pullJson({ number: 2, head, users: [OWNER] }) as object),
+        mergeable: true,
+        mergeable_state: 'clean',
+      })
+    })
+  }
+
+  it('takes an approval given in one gap back in a later one, once the head has moved', async () => {
+    let dismissedAtLastPart = -1
+    const run = scripted({
+      gaps: 3,
+      during: (at) => {
+        if (at === 0) {
+          queued(2)
+          pullWithReviews(headOf(2))
+        }
+        if (at === 1) {
+          assert.equal(w.count('APPROVED'), 1, 'approved in the first gap')
+          pullWithReviews(sha(0xcc))
+        }
+        if (at === 2) dismissedAtLastPart = w.count('DISMISSED')
+      },
+    })
+    const booted = await boot(w, { reviewer: run.reviewer })
+    booted.store.pinRepository('acme/api', '5001', w.clock.now())
+    bigFirst()
+    await booted.start(`${APPROVE}first_review_wait_minutes = 0\n`, 3)
+    assert.equal(dismissedAtLastPart, 1, 'withdrawn while the large review was still under way')
+  })
+
   it('gives no way in a dry run', async () => {
     const hooks: unknown[] = []
     const booted = await boot(w, {
