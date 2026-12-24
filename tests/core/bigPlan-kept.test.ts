@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { bigFacts } from '../../src/core/bigFacts.js'
-import { keptPlanOf, planBig, planFrom } from '../../src/core/bigPlan.js'
+import { keptPlanOf, lookedAt, planBig, planFrom } from '../../src/core/bigPlan.js'
 import type { BigPlan, Diagnosis } from '../../src/core/bigPlan.js'
 import { WIDE, diffOfFiles } from '../bigRig.js'
 import type { Sized } from '../bigRig.js'
@@ -118,6 +118,34 @@ describe('a plan kept for the next commit', () => {
     // the data is raised again from what was asked, never grouped as code
     const groups = (JSON.parse(kept) as { groups: { files: string[] }[] }).groups
     assert.ok(!groups.some((group) => group.files.includes('tests/fixtures/one.json')))
+  })
+
+  it('has not looked at a skimmed file whose diff has another length', () => {
+    const recorded = (lines: number): Sized[] => [
+      ['a/f.ts', 10],
+      ['b/f.ts', 10],
+      ['c/f.ts', 10],
+      ['d/f.ts', 10],
+      ['tests/fixtures/one.json', lines],
+      ['tests/fixtures/two.json', lines],
+    ]
+    const files = factsOf(recorded(3))
+    const kept = JSON.stringify(keptPlanOf(planBig(files, null), [], files))
+    assert.deepEqual(planFrom(kept, files)?.settled?.unlooked, [])
+    // a file that is no longer the last of the diff has not changed
+    const followed = factsOf([...recorded(3), ['z/f.ts', 1]])
+    assert.deepEqual(planFrom(kept, followed)?.settled?.unlooked, [])
+    const grown = factsOf(recorded(40))
+    const unlooked = planFrom(kept, grown)?.settled?.unlooked ?? []
+    assert.equal(unlooked.length, 2)
+    // once asked about, the new length is the one the plan was made with
+    const asked = lookedAt(
+      kept,
+      [],
+      grown.filter((file) => unlooked.includes(file.path)),
+    )
+    assert.deepEqual(planFrom(asked, grown)?.settled?.unlooked, [])
+    assert.equal((JSON.parse(asked) as { seen: string[] }).seen.length, 6)
   })
 
   it('remembers that the groups are the folders', () => {

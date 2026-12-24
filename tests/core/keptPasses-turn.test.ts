@@ -119,6 +119,22 @@ describe('a turn and the passes a review keeps', () => {
     assert.equal(job?.state, 'done')
   })
 
+  it('removes them when a merged pull request’s head had moved', async () => {
+    const merged = (): PanelReviewResult => {
+      w.gh.on('/repos/acme/api/pulls/2', (path) => {
+        if (path.includes('/commits')) return json(200, [])
+        if (path.includes('/reviews')) return json(200, [])
+        return json(200, {
+          ...(pullJson({ number: 2, head: sha(3), users: [OWNER] }) as object),
+          state: 'closed',
+          merged: true,
+        })
+      })
+      return panelReview({})
+    }
+    assert.equal(await reviewed(merged), null)
+  })
+
   it('says in the history and the record how many passes were taken', async () => {
     const big = (): PanelReviewResult => {
       const result = panelReview({})

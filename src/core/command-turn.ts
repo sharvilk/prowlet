@@ -1135,6 +1135,11 @@ export async function claimAndReview(
         repoSettings.approveRequiresFullRead &&
         repoSettings.publish === 'post' &&
         approvalsOnAtStart(store),
+      approvingRepository:
+        repoSettings.approve &&
+        repoSettings.publish === 'post' &&
+        approvalsOnAtStart(store) &&
+        job.commentOnly === undefined,
       // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
       wouldApprove: (look) =>
         wouldApprove({

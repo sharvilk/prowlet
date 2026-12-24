@@ -345,6 +345,9 @@ describe('a big review stopped part way', () => {
 describe('whether an opened file differs', () => {
   it('compares names as the file system does, and a folder covers its files', () => {
     assert.equal(openedDiffers(['src/A.ts'], ['src/a.ts']), true)
+    // as git writes it, with a capital letter on either side
+    assert.equal(openedDiffers(['src/App.tsx'], ['src/App.tsx']), true)
+    assert.equal(openedDiffers(['src/app.tsx'], ['src/App.tsx']), true)
     assert.equal(openedDiffers(['src/'], ['src/a.ts']), true)
     assert.equal(openedDiffers(['src/a.ts'], ['src/b.ts']), false)
     assert.equal(openedDiffers(['prowlet-inert-AGENTS.md'], ['AGENTS.md']), true)
@@ -372,6 +375,7 @@ describe('what is not kept', () => {
       roots: ['/checkout'],
       diff,
       inCommit: new Set(['a/f.ts']),
+      approving: true,
     })
     const read = parseFindings(finding('a/f.ts'), diff, { pass: 'reviewer', lens: 'trace' })
     assert.ok(read.ok)
@@ -476,6 +480,7 @@ describe('what a kept pass gives back', () => {
         roots: ['/checkout'],
         diff,
         inCommit: new Set(['a/f.ts']),
+        approving: true,
       })
     const read = parseFindings(finding('a/f.ts'), diff, { pass: 'reviewer', lens: 'trace' })
     assert.ok(read.ok)

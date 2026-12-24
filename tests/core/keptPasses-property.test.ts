@@ -189,7 +189,7 @@ describe('a review with kept passes and one without, given the same answers', ()
 
 /**
  * A pull request over several commits. Each commit may change the file outside the change that the code calls,
- * rewrite a file, and add recorded data, a test or code in a new folder.
+ * rewrite a file, fill a recording with many more lines, and add recorded data, a test or code in a new folder.
  */
 function history(seed: number, commits: number): { files: Sized[]; outside: number }[] {
   const roll = dice(`history ${seed}`)
@@ -211,6 +211,13 @@ function history(seed: number, commits: number): { files: Sized[]; outside: numb
         i === edited ? `${text}y` : text!,
       ])
     }
+    if (roll(3) === 0) {
+      files = files.map(([path, lines, text]): Sized => [
+        path,
+        path.endsWith('.json') ? 4000 : lines,
+        text!,
+      ])
+    }
     const added: Sized[] = []
     if (roll(2) === 0) added.push([`tests/fixtures/n${c}.json`, 40, `v${c} `])
     if (roll(3) === 0) added.push([`tests/n${c}.test.ts`, 40, `v${c} `])
@@ -226,8 +233,10 @@ function history(seed: number, commits: number): { files: Sized[]; outside: numb
  * reviews which group the files differently still hear the same:
  * - a fault in the code's own lines, or in how it uses the outside file for a pass that opens that one;
  * - a caller the outside file's last change broke, which only a trace finds, by a search of the whole checkout;
+ * - a check the code relies on that another part or the outside file no longer makes, which only the security pass
+ *   reports, a minor, having searched the whole checkout;
  * - in a test or recorded data, a fault only the passes over code report, so only where a closer read was asked;
- * - the diagnosis asks for that closer read of the same files at every commit.
+ * - the diagnosis asks for that closer read of the same tests at every commit, and of a recording by its size.
  */
 function world(seed: number, at: { files: Sized[]; outside: number }) {
   const chance = (sides: number, ...words: unknown[]): boolean =>
@@ -248,7 +257,13 @@ function world(seed: number, at: { files: Sized[]; outside: number }) {
         name: `g${n}`,
         files: paths.filter((path) => dice(`group ${seed} ${path}`)(2) === n),
       }))
-      const closer = paths.filter((path) => path.startsWith('tests/') && chance(3, 'closer', path))
+      const lines = (path: string): number =>
+        Number(new RegExp(`"path":"${path}"[^}]*"lines":"\\+(\\d+)`).exec(prompt)?.[1])
+      const closer = paths.filter((path) =>
+        path.endsWith('.json')
+          ? lines(path) > 1000
+          : path.startsWith('tests/') && chance(3, 'closer', path),
+      )
       return { text: JSON.stringify({ shape: 'parts', groups, closer }) }
     }
     if (pass === 'verifier') {
@@ -275,12 +290,19 @@ function world(seed: number, at: { files: Sized[]; outside: number }) {
       if (pass === 'trace' && chance(4, 'broken', path, at.outside)) return [fault(path)]
       const own = ['correctness', 'trace'].includes(pass) && chance(14, 'own', path, text)
       const uses = chance(4, 'calls', path) && chance(6, 'uses', path, text, at.outside)
+      const others = at.files
+        .filter(([other]) => other !== path && !other.startsWith('tests/'))
+        .map(([, , text]) => text)
+      const unchecked = pass === 'security' && chance(8, 'relies', path, ...others, at.outside)
+      if (unchecked) return [{ ...fault(path, 'minor'), category: 'security' }]
       return own || (pass === 'correctness' && uses) ? [fault(path, 'major')] : []
     })
     return {
       text: JSON.stringify({ findings }),
       reads: [...shown.map(([path]) => path), ...(opensOutside ? [OTHER] : [])],
-      ...(pass === 'trace' ? { searches: [{ name: 'Grep', input: { pattern: 'caller' } }] } : {}),
+      ...(pass === 'trace' || pass === 'security'
+        ? { searches: [{ name: 'Grep', input: { pattern: 'caller' } }] }
+        : {}),
     }
   }
 }
@@ -312,9 +334,11 @@ describe('kept passes over three or more commits', () => {
             messages: commits.slice(0, c + 1).map((_, i) => `change ${i}`),
             changed: (from) => {
               const then = commits[Number(from[0]) - 1]!
-              const before = new Map(then.files.map(([path, , text]) => [path, text]))
+              const before = new Map(then.files.map(([path, ...rest]) => [path, rest.join()]))
               return [
-                ...at.files.filter(([path, , text]) => before.get(path) !== text).map(([p]) => p),
+                ...at.files
+                  .filter(([path, ...rest]) => before.get(path) !== rest.join())
+                  .map(([p]) => p),
                 ...(then.outside === at.outside ? [] : [OTHER]),
               ]
             },

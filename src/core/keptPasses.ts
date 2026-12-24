@@ -7,9 +7,14 @@
 //                                 commit? yes ─► the kept answer goes through the same parser as a fresh one, free
 //                                         no  ─► the pass runs
 //
-// Two things a kept answer did not look at are looked at again (bigReview.ts): a trace taken from an earlier commit is
-// not the reading an approval rests on, so its part is traced again before one; and the diagnosis is asked about tests,
-// documents and data added since the kept plan was made.
+// What a kept answer did not look at is looked at again: a trace taken from an earlier commit is not the reading an
+// approval rests on, so its part is traced again before one; the diagnosis is asked about tests, documents and data
+// added since the kept plan was made, and data whose diff changed length (bigReview.ts); and where the review could
+// approve, a security pass that searched the whole checkout runs again once any file changed (below), since a finding
+// of that lens holds an approval and nothing later stands in for it.
+//
+// Known limit: a correctness pass that learned something by such a search is taken after a new commit. The trace of its
+// part, run again on the new commit before an approval, is what asks the same question there.
 //
 // The hash leaves out what every commit changes and no answer rests on (see `PassAsk.same`), so that a new commit
 // costs the parts it changed. The diagnosis's plan is kept under no prompt at all and taken while it still serves
@@ -226,6 +231,10 @@ function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRe
   return reads
 }
 
+/** A Grep or Glob that had no place: it looked through the whole checkout. */
+const searchedAll = (read: KeptRead): boolean =>
+  (read.tool === 'Grep' || read.tool === 'Glob') && read.searched === undefined
+
 const isCount = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
 
@@ -291,6 +300,8 @@ export type PassKeeperInput = {
   roots: readonly string[]
   diff: ParsedDiff
   inCommit: ReadonlySet<string>
+  /** The repository approves and posts, so this review could end as an approval. */
+  approving: boolean
 }
 
 export function createPassKeeper(input: PassKeeperInput): PassKeeper {
@@ -325,9 +336,12 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
         const at = read.path ?? read.searched
         return at === undefined ? [] : [at]
       })
-      if (row.commit !== commit && opened.length > 0) {
+      // Any file at all may be what such a search would show differently: a merge of the base can remove a check.
+      const all = input.approving && ask.pass === 'security' && body.reads.some(searchedAll)
+      if (row.commit !== commit && (all || opened.length > 0)) {
         const changed = await changedFrom(row.commit)
-        if (changed === null || openedDiffers(opened, changed)) return null
+        if (changed === null) return null
+        if (all ? changed.length > 0 : openedDiffers(opened, changed)) return null
       }
       const toolCalls: ToolCall[] = body.reads.map(({ searched: _, ...read }) => read)
       const from = { toolCalls, earlier: row.commit !== commit, createdAt: row.createdAt }

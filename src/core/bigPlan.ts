@@ -35,7 +35,10 @@ export type Diagnosis = {
    */
   settled?: {
     byFolder: boolean
-    /** Tests, documents and skimmed files the plan was made without: nobody has said how closely to read them. */
+    /**
+     * Tests, documents and skimmed files the plan was made without, and skimmed files whose diff had another length
+     * then: nobody has said how closely to read them.
+     */
     unlooked: string[]
   }
 }
@@ -49,6 +52,8 @@ export type KeptPlan = {
   groups: { name: string; files: string[] }[]
   /** Every changed path there was when the diagnosis was asked. */
   seen: string[]
+  /** The length of each skimmed file's diff when the diagnosis was last asked about it. */
+  sizes: [path: string, chars: number][]
 }
 
 export type BigGroup = {
@@ -172,6 +177,21 @@ function raisedData(files: readonly BigFile[], closer: readonly string[]): BigFi
   return taken
 }
 
+/** A file's diff length as it is compared: the last file of a diff carries the newline the diff ends with. */
+const lengthOf = (file: BigFile): number => file.section.replace(/\n$/, '').length
+
+const sizesOf = (files: readonly BigFile[]): KeptPlan['sizes'] =>
+  files.filter((file) => file.level === 'skimmed').map((file) => [file.path, lengthOf(file)])
+
+const keptSizes = (value: unknown): KeptPlan['sizes'] =>
+  Array.isArray(value)
+    ? (value as unknown[]).flatMap((one): KeptPlan['sizes'] =>
+        Array.isArray(one) && typeof one[0] === 'string' && typeof one[1] === 'number'
+          ? [[one[0], one[1]]]
+          : [],
+      )
+    : []
+
 export function keptPlanOf(
   plan: BigPlan,
   closer: readonly string[],
@@ -185,6 +205,7 @@ export function keptPlanOf(
       .filter((group) => group.data !== true)
       .map((group) => ({ name: group.name, files: group.files.map((file) => file.path) })),
     seen: files.map((file) => file.path),
+    sizes: sizesOf(files),
   }
 }
 
@@ -209,18 +230,26 @@ export function planFrom(text: string, files: readonly BigFile[]): Diagnosis | n
   if (toGroup.filter((file) => !known.has(file.path)).length * 4 > toGroup.length) return null
   const grouped = new Set(diagnosis.groups.flatMap((group) => group.files))
   if (grouped.size > 0 && !toGroup.some((file) => grouped.has(file.path))) return null
-  const unlooked = files.filter((file) => file.level !== 'full' && !known.has(file.path))
+  const sizes = new Map(keptSizes(value['sizes']))
+  // A skimmed file already asked for is read whatever its size; any other is judged by it.
+  const resized = (file: BigFile): boolean =>
+    file.level === 'skimmed' && !closer.has(file.path) && sizes.get(file.path) !== lengthOf(file)
+  const unlooked = files.filter(
+    (file) => file.level !== 'full' && (!known.has(file.path) || resized(file)),
+  )
   return { ...diagnosis, settled: { byFolder, unlooked: unlooked.map((file) => file.path) } }
 }
 
-/** A kept plan's text after the diagnosis was asked about `paths`: its groups stay as they are. */
+/** A kept plan's text after the diagnosis was asked about `files`: its groups stay as they are. */
 export function lookedAt(
   text: string,
   closer: readonly string[],
-  paths: readonly string[],
+  files: readonly BigFile[],
 ): string {
   const plan = JSON.parse(text) as KeptPlan
-  return JSON.stringify({ ...plan, closer, seen: [...plan.seen, ...paths] })
+  const seen = [...new Set([...plan.seen, ...files.map((file) => file.path)])]
+  const sizes = [...new Map([...keptSizes(plan.sizes), ...sizesOf(files)])]
+  return JSON.stringify({ ...plan, closer, seen, sizes })
 }
 
 export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null): BigPlan {

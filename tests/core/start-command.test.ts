@@ -3922,6 +3922,7 @@ describe('the review panel in the run loop', () => {
       refutedHoldsApproval: 'lens',
       loweredHoldsApproval: false,
       approvalPossible: false,
+      approvingRepository: false,
       trace: true,
       traceModel: 'opus',
       traceTimeoutMs: 20 * MIN,
@@ -4887,12 +4888,13 @@ describe('approval through the real run loop', () => {
 
   it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {
     const seen: PanelOptions[] = []
-    const cases: [string, PanelOptions['topup'], boolean][] = [
-      [APPROVE_CONFIG, 'for_approval', true],
-      [`${APPROVE_CONFIG}approve_requires_full_read = false\n`, 'for_approval', false],
-      [`${APPROVE_CONFIG}topup = "never"\n`, 'never', true],
-      [`${APPROVE_CONFIG}topup = "always"\n`, 'always', true],
-      [`${CONFIG}[repos."acme/api"]\npublish = "post"\n`, 'for_approval', false],
+    // the top-up needs the full-read guard; whether the repository approves at all does not
+    const cases: [string, PanelOptions['topup'], boolean, boolean][] = [
+      [APPROVE_CONFIG, 'for_approval', true, true],
+      [`${APPROVE_CONFIG}approve_requires_full_read = false\n`, 'for_approval', false, true],
+      [`${APPROVE_CONFIG}topup = "never"\n`, 'never', true, true],
+      [`${APPROVE_CONFIG}topup = "always"\n`, 'always', true, true],
+      [`${CONFIG}[repos."acme/api"]\npublish = "post"\n`, 'for_approval', false, false],
     ]
     for (const [config] of cases) {
       const r = rig()
@@ -4909,8 +4911,8 @@ describe('approval through the real run loop', () => {
       store = await openWatchStore(':memory:')
     }
     assert.deepEqual(
-      seen.map((o) => [o.topup, o.approvalPossible]),
-      cases.map(([, topup, possible]) => [topup, possible]),
+      seen.map((o) => [o.topup, o.approvalPossible, o.approvingRepository]),
+      cases.map(([, topup, possible, approves]) => [topup, possible, approves]),
     )
   })
 

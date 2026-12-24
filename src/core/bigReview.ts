@@ -569,7 +569,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       diagnosis = { ...diagnosis, closer }
       if (second.kept?.taken === false) {
         second.kept.save(
-          { diagnosis: lookedAt(asked.value.text, closer, unlooked) },
+          {
+            diagnosis: lookedAt(
+              asked.value.text,
+              closer,
+              big.files.filter((file) => asks.has(file.path)),
+            ),
+          },
           taken.createdAt,
         )
       }

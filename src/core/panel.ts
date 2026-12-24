@@ -233,6 +233,11 @@ export type PanelOptions = {
    */
   approvalPossible?: boolean
   /**
+   * The repository approves and posts (approvals on and `approve = true`), with or without the full-read guard: a big
+   * review then takes fewer kept passes (keptPasses.ts). Absent means yes.
+   */
+  approvingRepository?: boolean
+  /**
    * The repository's `refuted_holds_approval`; absent means `lens`. Under `lens` the trace pass's candidates do not
    * count when the top-up decides whether an approval could follow, since the verifier may refute them and a refuted
    * trace candidate holds nothing.
@@ -970,6 +975,7 @@ async function runPasses(
           roots: typeof spellings === 'string' ? [spellings] : spellings,
           diff,
           inCommit,
+          approving: options.approvingRepository !== false,
         })
   /** How many passes were taken from an earlier review: they cost this one nothing. */
   let takenPasses = 0

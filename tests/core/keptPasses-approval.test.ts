@@ -8,7 +8,7 @@ import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import { RECORDED_PRINT_LIMIT } from '../fixtures/usageLimit.js'
 import { DAY, OTHER, ROOMY, THREE, keptStore, label, planFor, sha, turn } from '../keptRig.js'
-import type { Kept } from '../keptRig.js'
+import type { Kept, Turn } from '../keptRig.js'
 import { WIDE, passOf } from '../bigRig.js'
 import type { Answer, Sized } from '../bigRig.js'
 
@@ -319,5 +319,133 @@ describe('what tells a pass from another', () => {
     })
     const run = await turn(kept)
     assert.equal(run.passes[0], 'correctness a')
+  })
+})
+
+describe('a security pass that searched the whole checkout', () => {
+  const stopped = (answer: Answer = SEARCHED) =>
+    turn(kept, {
+      options: approving,
+      reply: (pass) => (pass === 'across' ? LIMIT : answer),
+    })
+  const securityRuns = async (over: Turn): Promise<string[]> => {
+    const run = await turn(kept, {
+      commit: sha(2),
+      changed: [OTHER],
+      options: approving,
+      reply: (pass) => (pass === 'across' ? LIMIT : {}),
+      ...over,
+    })
+    return run.passes.filter((pass) => /^(trace|correctness|security) /.test(pass))
+  }
+
+  it('is run again when any file changed, the change’s own or not', async () => {
+    await stopped()
+    assert.deepEqual(await securityRuns({}), ['security a', 'security b', 'security c'])
+  })
+
+  it('is run again when it opened nothing and git cannot say what changed', async () => {
+    await stopped({ ...SEARCHED, reads: [] })
+    assert.deepEqual(await securityRuns({ changed: null }), [
+      'security a',
+      'security b',
+      'security c',
+    ])
+  })
+
+  it('is taken when no file changed', async () => {
+    await stopped()
+    assert.deepEqual(await securityRuns({ changed: [] }), [])
+  })
+
+  it('is taken where the repository approves nothing', async () => {
+    await stopped()
+    const options = { ...approving, approvingRepository: false }
+    assert.deepEqual(await securityRuns({ options }), [])
+  })
+
+  it('is taken when the search had a place that did not change', async () => {
+    await stopped({ searches: [{ name: 'Grep', input: { pattern: 'gone', path: 'a' } }] })
+    assert.deepEqual(await securityRuns({}), [])
+  })
+})
+
+describe('recorded data the plan has seen at another size', () => {
+  const RECORDING = 'tests/fixtures/customers.json'
+  const sized = (lines: number): Sized[] => [
+    ['a/f.ts', 1600, WIDE],
+    ['b/f.ts', 1600, WIDE],
+    [RECORDING, lines],
+  ]
+  /** Asks for a closer read once the table says the recording is large. */
+  const bySize = (pass: string, prompt: string): Answer => {
+    if (pass === 'across') return LIMIT
+    if (pass !== 'diagnosis') return {}
+    const lines = Number(/customers\.json"[^}]*"lines":"\+(\d+)/.exec(prompt)?.[1])
+    const plan = JSON.parse(planFor(sized(1).slice(0, 2))) as object
+    return { text: JSON.stringify({ ...plan, closer: lines > 1000 ? [RECORDING] : [] }) }
+  }
+  const second = (lines: number) =>
+    turn(kept, {
+      files: sized(lines),
+      commit: sha(2),
+      changed: [RECORDING],
+      reply: bySize,
+    })
+
+  it('asks the diagnosis again, and only once', async () => {
+    await turn(kept, { files: sized(3), reply: bySize })
+    const run = await second(4000)
+    assert.equal(run.passes[0], 'diagnosis')
+    const read = run.calls.filter((call) => passOf(call.prompt) === 'correctness')
+    assert.ok(read.some((call) => call.prompt.includes(`+++ b/${RECORDING}`)))
+    const again = await second(4000)
+    assert.ok(!again.passes.includes('diagnosis'), again.passes.join())
+  })
+})
+
+describe('what taking a pass must not change', () => {
+  const budgetOf = (call: { args: readonly string[] } | undefined): number =>
+    Number(call?.args[call.args.indexOf('--max-budget-usd') + 1])
+
+  it('gives a taken pass no share of the money of a paid one', async () => {
+    await turn(kept, {
+      options: BUDGET(30),
+      reply: (pass, prompt) =>
+        label(prompt) === 'trace a' ? { reads: ['a/f.ts', OTHER] } : pass === 'across' ? LIMIT : {},
+    })
+    const run = await turn(kept, { commit: sha(2), changed: [OTHER], options: BUDGET(30) })
+    assert.equal(run.passes[0], 'trace a')
+    // the one pass of the one part that pays: all of what the parts may spend
+    assert.ok(budgetOf(run.calls[0]) > 20, run.calls[0]?.args.join(' '))
+  })
+
+  it('bounds the top-up of a part taken whole', async () => {
+    const options: PanelOptions = { ...BUDGET(30), topup: 'always' }
+    const unopened = (pass: string, prompt: string): Answer =>
+      pass === 'across' ? LIMIT : /^\+\+\+ b\/a\//m.test(prompt) ? { reads: [] } : {}
+    await turn(kept, { options, reply: unopened })
+    const run = await turn(kept, { options })
+    assert.equal(run.passes[0], 'top-up a')
+    // the parts' share of the money, not the whole review's
+    assert.ok(budgetOf(run.calls[0]) <= 22.5, run.calls[0]?.args.join(' '))
+  })
+
+  it('counts three failures in a row also with a taken pass between them', async () => {
+    const failed: Answer = { over: { timedOut: true } }
+    await turn(kept, {
+      reply: (_pass, prompt) =>
+        label(prompt) === 'trace a'
+          ? { text: 'no answer' }
+          : label(prompt) === 'intent a'
+            ? LIMIT
+            : {},
+    })
+    const run = await turn(kept, {
+      reply: (_pass, prompt) =>
+        ['trace a', 'intent a', 'security a'].includes(label(prompt)) ? failed : {},
+    })
+    assert.ok(!run.passes.includes('trace b'), run.passes.join())
+    assert.equal(panelOf(run.result).big?.hold, 'big_stopped')
   })
 })
