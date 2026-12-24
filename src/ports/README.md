@@ -743,6 +743,7 @@ deferApprovalHold(jobId, nextCheckAt)     postpones a hold; it stays open (the p
 leaveApprovalUnconfirmed(jobId, now)      a held approval becomes `unconfirmed`, due at once
 settleApprovalHold(jobId, now)            sets settled_at on an open hold; never deletes
 markApprovalSettled(jobId, now)           sets jobs.approval_settled_at once
+isApprovalSettled(jobId)                  whether that time is set (the menu bar: a withdrawn approval is not "just approved")
 recordApproval(jobId, reviewId, now, notification?)
                                           one transaction: the job's outcome becomes `approved` with the review id and
                                           outcome_at = now (only from a live `posted` or `needs_you` outcome, not forgotten), the hold is

@@ -19,6 +19,8 @@ import { after, before, describe, it } from 'node:test'
 
 import { BUNDLE_MARKER } from '../../src/core/menubar-applet.js'
 import { DEFAULT_TILES_FOLDER, nodeAppletFiles } from '../../src/ports/menubar.js'
+import { ICON_PIXELS } from '../../src/core/menubar-applet.js'
+import { ICON_STATES } from '../../src/core/menubar-model.js'
 
 const TILES = join(import.meta.dirname, '..', '..', '..', 'src', 'menubar-tiles')
 
@@ -48,7 +50,7 @@ describe('addResources', () => {
     await nodeAppletFiles({ tiles: TILES }).addResources(bundle)
     const copied = readdirSync(join(bundle, 'Contents', 'Resources', 'tiles'))
     assert.equal(copied.length, readdirSync(TILES).filter((n) => n.endsWith('.png')).length)
-    assert.ok(copied.includes('needs-2-36.png') && copied.includes('problem-18.png'))
+    assert.ok(copied.includes('needs-reviewing-40.png') && copied.includes('problem-20.png'))
     assert.ok(
       copied.every((name) => name.endsWith('.png')),
       'no README or other file goes in',
@@ -327,7 +329,8 @@ describe('lock', () => {
 describe('the tile pictures', () => {
   it('are as wide and as high as the size in their name, and there is one per state and size', () => {
     const names = readdirSync(TILES).filter((name) => name.endsWith('.png'))
-    assert.equal(names.length, 90)
+    const wanted = ICON_STATES.flatMap((state) => ICON_PIXELS.map((size) => `${state}-${size}.png`))
+    assert.deepEqual([...names].sort(), wanted.sort())
     for (const name of names) {
       const match = /^[a-z0-9-]+-(\d+)\.png$/.exec(name)
       assert.ok(match !== null, name)

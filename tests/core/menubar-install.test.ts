@@ -169,7 +169,11 @@ describe('menubar install', () => {
     assert.equal(m.files.files.has(PATHS.builtSource), false, 'the build folder is gone again')
     assert.equal(
       source?.text,
-      appletSource({ nodePath: '/opt/node/bin/node', cliPath: '/opt/prowlet/bin/prowlet.mjs' }),
+      appletSource({
+        nodePath: '/opt/node/bin/node',
+        cliPath: '/opt/prowlet/bin/prowlet.mjs',
+        stateFolder: FOLDER,
+      }),
     )
     const agent = m.files.files.get(PATHS.agent)
     assert.ok(agent?.text.split('\n')[1] === AGENT_MARKER)

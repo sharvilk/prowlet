@@ -2474,6 +2474,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    isApprovalSettled(jobId) {
+      const row = get('SELECT approval_settled_at AS at FROM jobs WHERE id = ?', jobId)
+      return typeof row?.['at'] === 'number'
+    },
+
     markApprovalSettled(jobId, now) {
       checkNow(now)
       run(

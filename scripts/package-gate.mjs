@@ -16,7 +16,7 @@
 //   font        a bundled font file (one of the seven named in FONT_FILES) that is not a woff2 file; a woff2 file under
 //               any other name is scanned like any other file
 //   dist        a source map, type declaration, .ts or .md file inside dist/
-//   binary      a file with a NUL byte that is not one of the exact files BINARY_FILES allows (today the menu bar's 90
+//   binary      a file with a NUL byte that is not one of the exact files BINARY_FILES allows (today the menu bar's 20
 //               owl pictures and the window's seven fonts, by exact name); any other file under dist/menubar-tiles; or
 //               an allowed picture that is not a plain PNG: IHDR first, at least one IDAT, IEND last with length 0, only
 //               the image chunks, each chunk of bounded size, so no text chunk can carry metadata or a private string.
@@ -45,21 +45,16 @@ export { identityOf, loadIdentity }
 export const TILE_STATES = [
   'idle',
   'needs',
-  'needs-1',
-  'needs-2',
-  'needs-3',
-  'needs-4',
-  'needs-5',
-  'needs-6',
-  'needs-7',
-  'needs-8',
-  'needs-9',
-  'needs-9plus',
   'reviewing',
+  'needs-reviewing',
+  'waiting',
+  'retrying',
+  'quiet',
+  'approved',
   'paused',
   'problem',
 ]
-export const TILE_SIZES = [16, 18, 22, 32, 36, 44]
+export const TILE_SIZES = [20, 40]
 const TILES_FOLDER = 'dist/menubar-tiles/'
 const TILE_PATHS = new Set(
   TILE_STATES.flatMap((state) => TILE_SIZES.map((size) => `${TILES_FOLDER}${state}-${size}.png`)),

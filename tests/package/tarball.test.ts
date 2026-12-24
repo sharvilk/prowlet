@@ -135,7 +135,7 @@ describe('the tarball gate rules for binary files', () => {
   before(async () => {
     gate = await load<Gate>('package-gate.mjs')
   })
-  const TILE = readFileSync(join(ROOT, 'src', 'menubar-tiles', 'idle-16.png'))
+  const TILE = readFileSync(join(ROOT, 'src', 'menubar-tiles', 'idle-20.png'))
 
   /** A package holding the given bytes at each path, read as text and as bytes the way the gate does. */
   function withBytes(files: Record<string, Buffer>): Input {
@@ -160,7 +160,7 @@ describe('the tarball gate rules for binary files', () => {
   }
 
   it('passes a plain picture of the menu bar, though its bytes read as text would trip the text rules', () => {
-    assert.deepEqual(gate.checkPackage(withBytes({ 'dist/menubar-tiles/idle-16.png': TILE })), [])
+    assert.deepEqual(gate.checkPackage(withBytes({ 'dist/menubar-tiles/idle-20.png': TILE })), [])
     const lookAlike = Buffer.concat([
       Buffer.from(`\0 R0 D-020 V4 S1 ${FIRST_NAME.toLowerCase()}\n`),
       Buffer.alloc(4),
@@ -180,7 +180,7 @@ describe('the tarball gate rules for binary files', () => {
       ['not a PNG', Buffer.from('\0\0\0 not a png at all, but long enough'), /not a PNG/],
     ]
     for (const [name, bytes, why] of cases) {
-      const problems = gate.checkPackage(withBytes({ 'dist/menubar-tiles/idle-16.png': bytes }))
+      const problems = gate.checkPackage(withBytes({ 'dist/menubar-tiles/idle-20.png': bytes }))
       assert.ok(
         problems.some((p) => p.startsWith('binary:') && why.test(p)),
         `${name}: ${problems.join(' | ')}`,
@@ -232,7 +232,7 @@ describe('the tarball gate rules for binary files', () => {
 
   it('refuses a picture with a bad structure under a tile name', () => {
     const problems = gate.checkPackage(
-      withBytes({ 'dist/menubar-tiles/idle-16.png': png([IHDR, IEND]) }),
+      withBytes({ 'dist/menubar-tiles/idle-20.png': png([IHDR, IEND]) }),
     )
     assert.ok(
       problems.some((p) => p.startsWith('binary:') && /no image data/.test(p)),
@@ -243,16 +243,16 @@ describe('the tarball gate rules for binary files', () => {
   it("searches a picture's bytes for the private needles, and never repeats one", () => {
     const hidden = png([IHDR, ['IDAT', Buffer.from(`xx ${NEEDLE} xx`, 'latin1')], IEND])
     const problems = gate.checkPackage({
-      ...withBytes({ 'dist/menubar-tiles/idle-16.png': hidden }),
+      ...withBytes({ 'dist/menubar-tiles/idle-20.png': hidden }),
       needles: [NEEDLE],
     })
     assert.ok(
-      problems.some((p) => p.startsWith('needle:') && p.includes('idle-16.png')),
+      problems.some((p) => p.startsWith('needle:') && p.includes('idle-20.png')),
       problems.join(' | '),
     )
     assert.ok(problems.every((p) => !p.includes(NEEDLE)))
     const clean = gate.checkPackage({
-      ...withBytes({ 'dist/menubar-tiles/idle-16.png': TILE }),
+      ...withBytes({ 'dist/menubar-tiles/idle-20.png': TILE }),
       needles: [NEEDLE],
     })
     assert.deepEqual(clean, [], 'control: a real picture with the needle configured is clean')
@@ -260,10 +260,10 @@ describe('the tarball gate rules for binary files', () => {
 
   it('refuses a file under the pictures folder that is not an owl picture, even a text one', () => {
     for (const [path, text] of [
-      ['dist/menubar-tiles/idle-16.png', 'plain text named like a picture'],
+      ['dist/menubar-tiles/idle-20.png', 'plain text named like a picture'],
       ['dist/menubar-tiles/notes.txt', 'hello'],
       ['dist/menubar-tiles/idle-17.png', 'x'],
-      ['dist/menubar-tiles/sub/idle-16.png', 'x'],
+      ['dist/menubar-tiles/sub/idle-20.png', 'x'],
     ] as const) {
       const problems = gate.checkPackage(withBytes({ [path]: Buffer.from(text) }))
       assert.ok(
@@ -273,14 +273,14 @@ describe('the tarball gate rules for binary files', () => {
     }
   })
 
-  it('allows exactly the ninety owl pictures by name: fifteen states at six sizes, as the source lists them', () => {
+  it('allows exactly the twenty owl pictures by name: ten states at two sizes, as the source lists them', () => {
     assert.deepEqual(gate.TILE_STATES, [...ICON_STATES])
-    assert.deepEqual(gate.TILE_SIZES, [16, 18, 22, 32, 36, 44])
+    assert.deepEqual(gate.TILE_SIZES, [20, 40])
     const files: Record<string, Buffer> = {}
     for (const state of gate.TILE_STATES) {
       for (const size of gate.TILE_SIZES) files[`dist/menubar-tiles/${state}-${size}.png`] = TILE
     }
-    assert.equal(Object.keys(files).length, 90)
+    assert.equal(Object.keys(files).length, 20)
     assert.deepEqual(gate.checkPackage(withBytes(files)), [])
   })
 
@@ -906,22 +906,14 @@ describe('the staged package', () => {
       'the window folder README stays in the source, not the package',
     )
     // The menu bar's owl pictures ship: every state at every size, and no README with them.
-    const states = [
-      'idle',
-      'needs',
-      ...Array.from({ length: 9 }, (_, i) => `needs-${i + 1}`),
-      'needs-9plus',
-      'reviewing',
-      'paused',
-      'problem',
-    ]
+    const states = [...ICON_STATES]
     for (const state of states) {
-      for (const size of [16, 18, 22, 32, 36, 44]) {
+      for (const size of [20, 40]) {
         const file = `dist/menubar-tiles/${state}-${size}.png`
         assert.ok(expected.includes(file), `${file} is packed`)
       }
     }
-    assert.equal(expected.filter((f) => f.startsWith('dist/menubar-tiles/')).length, 90)
+    assert.equal(expected.filter((f) => f.startsWith('dist/menubar-tiles/')).length, 20)
     assert.ok(
       !expected.some((file) => file.startsWith('dist/menubar-tiles/') && file.endsWith('.md')),
       'the pictures folder README stays in the source, not the package',

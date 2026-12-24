@@ -166,7 +166,6 @@ describe('every reason an item can wait', () => {
               inbox: inbox({ needsYou: [item({ number: 20629, repo, kind, why, counts, ageMs })] }),
               windowEnabled: true,
               dailyCap: 10,
-              drawCount: false,
             })
             const row = menu.rows.find(
               (r) => r.kind === 'item' && r.spoken.startsWith('Needs you: '),
@@ -217,7 +216,6 @@ describe('every reason an item can wait', () => {
         inbox: inbox({ needsYou: [item({ number: 1, repo: null, title, why })] }),
         windowEnabled: true,
         dailyCap: 10,
-        drawCount: false,
       })
       const row = menu.rows.find((r) => r.kind === 'item' && r.spoken.startsWith('Needs you: '))
       assert.ok(row?.kind === 'item')

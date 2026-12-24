@@ -2,8 +2,11 @@
 // terminal, the window and `prowlet status` work the same without it. Two more words exist for the applet and are not
 // listed in the help:
 //
-//   menubar model --json   the menu as JSON: the inbox, turned into the icon, the count and the rows (the applet only
-//                          draws it); read from the state database like `inbox`, and nothing is sent anywhere
+//   menubar model --json [--states 2]
+//                          the menu as JSON: the inbox, turned into the icon, the count and the rows (the applet only
+//                          draws it); read from the state database like `inbox`, and nothing is sent anywhere. The
+//                          applet of this build asks with `--states 2`; without it the answer is version 1, with the
+//                          states an applet installed by an older version knows
 //   menubar link <url>     opens one pull request's page where `open_links_with` says; any other address is refused
 //
 // Exit codes: 0 done (including "not built yet on this system"); 1 refused or failed, with one stderr line saying
@@ -11,14 +14,17 @@
 
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, loadConfig, usage, withState } from './command-common.js'
-import { buildMenuModel } from './menubar-model.js'
+import { LEGACY_MODEL_VERSION, MENU_MODEL_VERSION, buildMenuModel } from './menubar-model.js'
+import type { StatesVersion } from './menubar-model.js'
 import { describeStatus, installMenubar, menubarStatus, removeMenubar } from './menubar-install.js'
 import type { MenubarOutcome } from './menubar-install.js'
 import { isPullPageUrl } from './openLinks.js'
 import { firstReviewWaits } from './firstReviewWait.js'
+import { nextQuietStart } from './scheduler.js'
 import { inboxDocument, readInbox } from './views.js'
 
 const SYNOPSIS = 'menubar install|remove|status'
+const MODEL_SYNOPSIS = 'menubar model --json [--states 2]'
 const NOT_A_PULL_PAGE = 'only a pull request page on github.com can be opened; nothing was started'
 
 export async function menubarCommand(context: CommandContext): Promise<number> {
@@ -28,10 +34,10 @@ export async function menubarCommand(context: CommandContext): Promise<number> {
     case 'remove':
     case 'status':
       return rest.length === 0 ? visible(context, word) : usage(context, SYNOPSIS)
-    case 'model':
-      return rest.length === 1 && rest[0] === '--json'
-        ? model(context)
-        : usage(context, 'menubar model --json')
+    case 'model': {
+      const states = statesAsked(rest)
+      return states === null ? usage(context, MODEL_SYNOPSIS) : model(context, states)
+    }
     case 'link':
       return rest.length === 1
         ? link(context, rest[0] as string)
@@ -39,6 +45,14 @@ export async function menubarCommand(context: CommandContext): Promise<number> {
     default:
       return usage(context, SYNOPSIS)
   }
+}
+
+/** Which states the asker knows, from the words after `model`; null for words that are not one of the two forms. */
+function statesAsked(words: readonly string[]): StatesVersion | null {
+  const [json, flag, value, ...more] = words
+  if (json !== '--json' || more.length > 0) return null
+  if (flag === undefined) return LEGACY_MODEL_VERSION
+  return flag === '--states' && value === String(MENU_MODEL_VERSION) ? MENU_MODEL_VERSION : null
 }
 
 function report(context: CommandContext, outcome: MenubarOutcome): number {
@@ -63,24 +77,34 @@ async function visible(
   return EXIT_OK
 }
 
-async function model(context: CommandContext): Promise<number> {
+async function model(context: CommandContext, states: StatesVersion): Promise<number> {
   return withState(context, async ({ config, store }) => {
     const { clock, app } = context.ports
+    const { timeZone, quietHours } = config.schedule
+    const now = clock.now()
     const view = readInbox(
       store,
       await app.lock.inspect(),
-      config.schedule.timeZone,
-      clock.now(),
+      timeZone,
+      now,
       undefined,
       undefined,
       [],
-      firstReviewWaits(store, config.watch, clock.now()).until,
+      firstReviewWaits(store, config.watch, now).until,
+      quietHours,
+    )
+    const withdrawn = view.recent.flatMap((item) =>
+      item.kind === 'approved' && item.jobId !== null && store.isApprovalSettled(item.jobId)
+        ? [item.id]
+        : [],
     )
     const menu = buildMenuModel({
       inbox: inboxDocument(view),
+      states,
+      withdrawn: new Set(withdrawn),
+      quietStartsAt: nextQuietStart(now, quietHours, timeZone),
       windowEnabled: config.window.enabled,
       dailyCap: config.schedule.dailyCap,
-      drawCount: false,
       reviewing: store
         .listJobs(['reviewing'])
         .map((job) => ({ repo: job.repo, number: job.number })),

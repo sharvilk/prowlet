@@ -4,8 +4,9 @@
 //
 //   appletSource ──► osacompile -s ──► PRowlet.app ──► plutil (agent app, name) ──► codesign -s - ──► launchctl
 //
-// The source holds no data from outside: two absolute paths PRowlet checked (node and the `prowlet` command; a path with
-// a control or separator character is refused here), a fixed fallback menu, the 15 icon names and the poll interval.
+// The source holds no data from outside: three absolute paths PRowlet checked (node, the `prowlet` command and the
+// state folder; a path with a control or separator character is refused here), a fixed fallback menu, the icon names
+// and the intervals.
 // Every program the applet starts is a file and an argument vector (NSTask), never a shell string, so nothing it reads
 // can be taken for shell syntax.
 
@@ -41,8 +42,18 @@ export class OldAppKept extends Error {
 export const TILES_FOLDER = 'tiles'
 /** The priority of the VoiceOver announcement: medium. */
 export const ANNOUNCE_PRIORITY = 50
-/** How often the applet asks for the menu, in seconds. */
+/** How often the applet looks at the two files of the state database, in seconds. Looking starts no program. */
+export const WATCH_SECONDS = 2
+/** After a question, a change in those files waits this long, in seconds, before the next one. */
+export const CHANGE_GAP_SECONDS = 3
+/** The longest the applet goes without asking for the menu, in seconds: how a PRowlet that died is noticed. */
 export const POLL_SECONDS = 30
+/** The files, in the state folder, whose change time and size say that PRowlet wrote something. */
+export const WATCHED_FILES = ['state.db', 'state.db-wal'] as const
+/** The size of the owl in the menu bar, in points. */
+export const ICON_POINTS = 20
+/** The sizes, in pixels, of each state's two pictures: one and two pixels a point. */
+export const ICON_PIXELS = [ICON_POINTS, ICON_POINTS * 2] as const
 /** The longest the applet waits for the menu before it ends the command, in seconds. */
 export const COMMAND_SECONDS = 10
 /** The longest a clicked command may run before it is ended: opening the window alone may take ten seconds. */
@@ -89,6 +100,8 @@ export type AppletInput = {
   nodePath: string
   /** The absolute path of the `prowlet` command file. */
   cliPath: string
+  /** The absolute path of the state folder, whose database the applet watches. */
+  stateFolder: string
 }
 
 /** A value as an AppleScript string literal: backslash and double quote escaped, nothing else is special inside one. */
@@ -103,11 +116,12 @@ export function appleScriptString(text: string): string {
 export const hasControl = (text: string): boolean => /[\p{C}\p{Zl}\p{Zp}]/u.test(text)
 
 export function appletSource(input: AppletInput): string {
-  if (hasControl(input.nodePath) || hasControl(input.cliPath)) {
+  if ([input.nodePath, input.cliPath, input.stateFolder].some(hasControl)) {
     throw new Error('a path holds a control or separator character')
   }
   const fallback = JSON.stringify(unreachableModel())
   const icons = ICON_STATES.map((name) => appleScriptString(name)).join(', ')
+  const watched = WATCHED_FILES.map((name) => appleScriptString(name)).join(', ')
   return `${SOURCE_MARKER}
 use AppleScript version "2.4"
 use framework "Foundation"
@@ -116,10 +130,16 @@ use scripting additions
 
 property prowletNode : ${appleScriptString(input.nodePath)}
 property prowletCli : ${appleScriptString(input.cliPath)}
+property stateFolder : ${appleScriptString(input.stateFolder)}
+property watchedFiles : {${watched}}
 property fallbackModel : ${appleScriptString(fallback)}
 property iconNames : {${icons}}
 property modelVersion : ${MENU_MODEL_VERSION}
+property watchSeconds : ${WATCH_SECONDS}
+property changeGapSeconds : ${CHANGE_GAP_SECONDS}
 property pollSeconds : ${POLL_SECONDS}
+property iconPoints : ${ICON_POINTS}
+property iconPixels : {${ICON_PIXELS.join(', ')}}
 property commandSeconds : ${COMMAND_SECONDS}
 property clickSeconds : ${CLICK_SECONDS}
 property alertProgram : ${appleScriptString(ALERT_PROGRAM)}
@@ -130,6 +150,7 @@ property announcePriority : ${ANNOUNCE_PRIORITY}
 global statusItem, theMenu, currentModel, lastAttention
 global pollTask, pollDone, pollData, pollDeadline, pollAgain, clickTasks, clickDeadlines, timerArmed
 global clickPipes, clickErrors, alertTask, alertDeadline, pollHandle
+global askedMark, askedAt, refreshAt, refreshAsked
 
 on run
 	set theApp to current application's NSApplication's sharedApplication()
@@ -141,6 +162,10 @@ on run
 	set pollData to missing value
 	set pollAgain to false
 	set timerArmed to false
+	set askedMark to ""
+	set askedAt to 0
+	set refreshAt to missing value
+	set refreshAsked to 0
 	set clickTasks to current application's NSMutableArray's array()
 	set clickDeadlines to current application's NSMutableArray's array()
 	set clickPipes to current application's NSMutableArray's array()
@@ -152,13 +177,77 @@ on run
 	theMenu's setAutoenablesItems:false
 	theMenu's setDelegate:me
 	statusItem's setMenu:theMenu
+	current application's NSWorkspace's sharedWorkspace()'s notificationCenter()'s addObserver:me selector:"wokeUp:" |name|:(current application's NSWorkspaceDidWakeNotification) object:(missing value)
 	my startPoll()
 end run
 
+-- Every watchSeconds: two file reads, and a question only when something says the answer may be another one. Never
+-- two questions at once: while one runs nothing is read, and what changed meanwhile is seen at the next look.
 on idle
-	if pollTask is missing value then my startPoll()
-	return pollSeconds
+	my lookAndAsk()
+	return watchSeconds
 end idle
+
+on lookAndAsk()
+	if pollTask is not missing value then return
+	if my dueToAsk(my stateMark(stateFolder), askedMark, (my epochSeconds()) - askedAt, my epochSeconds(), refreshAt, refreshAsked) then my startPoll()
+end lookAndAsk
+
+-- Whether to ask now. The files changed: once changeGapSeconds have passed since the last question. The moment the
+-- last answer named has passed: once for that moment, so a moment that does not move forward cannot ask in a loop.
+-- pollSeconds without any of these, or a clock that was set back: ask.
+on dueToAsk(theMark, markAsked, sinceAsked, nowSeconds, namedMoment, momentAsked)
+	if sinceAsked is greater than or equal to pollSeconds or sinceAsked is less than 0 then return true
+	if theMark is not markAsked and sinceAsked is greater than or equal to changeGapSeconds then return true
+	if namedMoment is missing value then return false
+	return namedMoment is greater than momentAsked and nowSeconds is greater than or equal to namedMoment
+end dueToAsk
+
+-- What is noted as a question starts. The files are read before it runs, so a change that lands while it runs still
+-- differs from what was noted and is asked about next.
+on noteAsked()
+	set askedMark to my stateMark(stateFolder)
+	set askedAt to my epochSeconds()
+	if refreshAt is not missing value then
+		if askedAt is greater than or equal to refreshAt then set refreshAsked to refreshAt
+	end if
+end noteAsked
+
+-- The size and change time of each watched file. A file that is not there and an empty one read the same: opening the
+-- database, which the question itself does, can create and remove an empty write-ahead log.
+on stateMark(theFolder)
+	set theMark to ""
+	repeat with aName in watchedFiles
+		set theMark to theMark & my fileMark(theFolder & "/" & (aName as text)) & "|"
+	end repeat
+	return theMark
+end stateMark
+
+on fileMark(filePath)
+	set theAttributes to current application's NSFileManager's defaultManager()'s attributesOfItemAtPath:filePath |error|:(missing value)
+	if theAttributes is missing value then return "none"
+	set theSize to ((theAttributes's objectForKey:(current application's NSFileSize))'s stringValue()) as text
+	if theSize is "0" then return "none"
+	set changedAt to (theAttributes's objectForKey:(current application's NSFileModificationDate))'s timeIntervalSince1970()
+	return theSize & "@" & (((current application's NSNumber's numberWithDouble:changedAt)'s stringValue()) as text)
+end fileMark
+
+on epochSeconds()
+	return (current application's NSDate's |date|()'s timeIntervalSince1970()) as real
+end epochSeconds
+
+-- A question asked for by something that happened: now, or right after the one that is running.
+on askSoon()
+	if pollTask is missing value then
+		my startPoll()
+	else
+		set pollAgain to true
+	end if
+end askSoon
+
+on wokeUp:aNote
+	my askSoon()
+end wokeUp:
 
 on reopen
 	my startCommand({"open"})
@@ -196,7 +285,8 @@ end timerFired:
 -- notification), so output of any size cannot fill the pipe and block the command.
 on startPoll()
 	set pollAgain to false
-	set theTask to my newTask({"menubar", "model", "--json"})
+	my noteAsked()
+	set theTask to my newTask({"menubar", "model", "--json", "--states", (modelVersion as text)})
 	set outPipe to current application's NSPipe's pipe()
 	set outHandle to outPipe's fileHandleForReading()
 	theTask's setStandardOutput:outPipe
@@ -301,11 +391,7 @@ on reapClicks()
 				clickDeadlines's removeObjectAtIndex:i
 				if failed then my showAlert(my failureMessage(errorData))
 				if crashed then my showAlert(${appleScriptString(ALERT_UNKNOWN)})
-				if pollTask is missing value then
-					my startPoll()
-				else
-					set pollAgain to true
-				end if
+				my askSoon()
 			end if
 		else if expired then
 			theTask's terminate()
@@ -391,23 +477,47 @@ end parseModel
 
 on render(theModel)
 	set currentModel to theModel
+	my readRefresh(theModel)
 	set iconName to (theModel's objectForKey:"icon") as text
 	if iconNames does not contain iconName then set iconName to "problem"
 	set spoken to (theModel's objectForKey:"spoken") as text
 	set button to statusItem's button()
-	set tilePath to ((current application's NSBundle's mainBundle()'s resourcePath()) as text) & "/${TILES_FOLDER}/" & iconName & "-36.png"
-	set tile to (current application's NSImage's alloc()'s initWithContentsOfFile:tilePath)
-	if tile is not missing value then
-		tile's setSize:{18, 18}
-		tile's setTemplate:false
-		tile's setAccessibilityDescription:spoken
-		button's setImage:tile
+	set theOwl to my owlImage(((current application's NSBundle's mainBundle()'s resourcePath()) as text) & "/${TILES_FOLDER}", iconName)
+	if theOwl is not missing value then
+		theOwl's setAccessibilityDescription:spoken
+		button's setImage:theOwl
 	end if
 	button's setTitle:((theModel's objectForKey:"countText") as text)
 	button's setAccessibilityLabel:spoken
 	button's setAccessibilityHelp:"Opens the PRowlet menu"
 	my announceChange(theModel, spoken)
 end render
+
+-- One image holding the state's pictures at one and two pixels a point, so each bar is drawn from the sharp one. It is
+-- not a template image: macOS must not recolour it.
+on owlImage(theFolder, iconName)
+	set theOwl to current application's NSImage's alloc()'s initWithSize:{iconPoints, iconPoints}
+	set added to 0
+	repeat with pixels in iconPixels
+		set rep to current application's NSBitmapImageRep's imageRepWithContentsOfFile:(theFolder & "/" & iconName & "-" & (pixels as text) & ".png")
+		if rep is not missing value then
+			rep's setSize:{iconPoints, iconPoints}
+			theOwl's addRepresentation:rep
+			set added to added + 1
+		end if
+	end repeat
+	if added is 0 then return missing value
+	theOwl's setTemplate:false
+	return theOwl
+end owlImage
+
+-- The next moment the answer changes by itself, in seconds since 1970; a null or an absent one is no moment.
+on readRefresh(theModel)
+	set refreshAt to missing value
+	set theMoment to theModel's objectForKey:"refreshAt"
+	if theMoment is missing value then return
+	if (theMoment's isKindOfClass:(current application's NSNumber)) as boolean then set refreshAt to (theMoment's doubleValue()) as real
+end readRefresh
 
 -- VoiceOver does not speak a status item's name changing, so a move into needs-you or into a problem is announced,
 -- once, on the poll that first sees it. The first poll after launch only records where things stand.
