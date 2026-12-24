@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.20] - 2026-12-24
+
 ### Changed
 
 - The menu bar owl has new pictures and ten states: it now also shows needs-you with a review running, waiting for
