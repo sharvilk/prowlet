@@ -65,7 +65,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- The window's status bar no longer cuts off today's cost in a narrow window: "Usage limit: clear" makes room for it.
+- The window's status bar no longer cuts off today's cost in a narrow window, or takes a third row from the page in a very
+  narrow one: "Usage limit: clear" makes room, and at phone width the time zone does too.
 - `prowlet usage` and the window count a pass that ran twice in one review in full. Only its first run was kept, so they
   showed less than was used; reviews already recorded stay as they are.
 - The time after which a review counts as stuck includes every second try (267 minutes with the built-in time limits, 227

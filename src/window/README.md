@@ -152,8 +152,8 @@ out otherwise), the usage-limit state ("Usage limit: clear" or "until Dec 26, 12
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
 **Usage limit until Dec 26, 12:02 AM zone** (with its day: a weekly limit ends days from now), **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
-counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, the usage-limit state and the
-cost stay.
+counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, a usage limit that holds and the
+cost stay. At 560 px and under the time zone and "Usage limit: clear" are hidden too, so the bar takes two rows, not three.
 
 **The brand.** The top bar's lockup is the owl's face beside the wordmark "PRowlet" in bold JetBrains Mono. The palette is
 tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green `#5CF25C` (the
