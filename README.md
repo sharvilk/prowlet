@@ -298,9 +298,9 @@ some files were not opened (or only in part); installed packages changed; a chec
 then it says that nothing was looked at. A review that did not read everything never says it found nothing blocking in
 the pull request, only in what it read.
 
-**The safety scan first.** The whole text of a big pull request is scanned before anything is paid for. A phrase that
-looks aimed at the reviewer does not stop the review there; text that cannot be read whole, or more matches than the
-scan keeps (100), ends it as too big, with nothing spent.
+**The safety scan first.** The whole text of a big pull request is scanned before anything is paid for. A match of the
+scan's phrases or hidden characters is dealt with when the review is posted, as in any review; text that cannot be read
+whole, or more matches than the scan keeps (100), ends the review as too big, with nothing spent.
 
 **The posted review** says how it was read in one line, counted from what was opened, and names no setting:
 
