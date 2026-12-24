@@ -260,7 +260,7 @@ export type WatchState = {
    * When the owner last asked for a review themselves (`prowlet review`, Review again), by the id of the job that ask
    * started; no entry for a job that something else queued.
    */
-  ownAsks?: Readonly<Record<string, number>>
+  ownAsks: Readonly<Record<string, number>>
   /** The owner paused reviewing (`prowlet pause`): the watcher still queues, nothing is reviewed until `resume`. */
   paused: boolean
   /** When it was paused (ms); null while not paused. */
@@ -437,6 +437,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   lastLimitTail: null,
   approvalsOff: false,
   requestChangesOff: false,
+  ownAsks: {},
   paused: false,
   pausedAt: null,
   pausedFor: null,

@@ -1637,7 +1637,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
   /** Records when the owner's own ask started a job's review; null drops it, as for a job queued by something else. */
   const noteOwnAsk = (jobId: number, at: number | null): void => {
-    const { [jobId]: earlier, ...others } = readState().ownAsks ?? {}
+    const { [jobId]: earlier, ...others } = readState().ownAsks
     if (at === null && earlier === undefined) return
     writeState({ ownAsks: at === null ? others : { ...others, [jobId]: at } })
   }

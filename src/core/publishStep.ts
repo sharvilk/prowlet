@@ -1300,7 +1300,7 @@ async function ownWords(
     input.job.number,
     { login, teamIds },
     input.job.claimedAt ?? Number.POSITIVE_INFINITY,
-    { at: input.state.ownAsks?.[input.job.jobId], requestHolds },
+    { at: input.state.ownAsks[input.job.jobId], requestHolds },
   )
   if (stands === false) return null
   if (stands === true) return { why: 'own_review' }
