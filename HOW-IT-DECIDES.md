@@ -23,13 +23,16 @@ Think a decision is wrong, or have a case it handles badly? Open an issue and na
 
 ## What blocks an approval
 
-### "Must this be fixed before merging?" will replace a number of minor findings
+### "Must this be fixed before merging?" decides, not a number of minor findings
 
-**Decided 2026-12-24.** In the default mode, `balanced`, a review can today be approved with at most five minor findings.
-That number will go. The pass that already opens each finding's file and tries to disprove it will also say whether it
-must be fixed before merging. One minor that must will hold the approval; any number that can follow will be listed with
-it. A minor nobody answered for will hold: no answer is never a yes. A major or a blocker, and anything above a nit from
-the security check, will hold whatever the answer.
+**Released in 0.1.0-beta.22.** In the default mode, `balanced`, a review could be approved with at most five minor
+findings. That number is gone. The pass that already opens each finding's file and tries to disprove it also says whether
+it must be fixed before merging. One minor that must holds the approval; any number that can follow are listed with it. A
+minor nobody answered for holds: no answer is never a yes. A major or a blocker, and anything above a nit from the
+security check, holds whatever the answer.
+
+An answer counts for the code it was given for. In a later review, a minor's "must be fixed" is taken back only after
+something it was about has changed; asking again about the same code does not lift it.
 
 **Why.** Five says how big a pull request is, not whether it is ready. In 101 reviews the median number of minors grew
 from 3 (under 100 changed lines) to 14.5 (1,000 to 3,000 lines), and 31 of the 34 reviews of that size were over five. At
@@ -43,11 +46,11 @@ against the judge.
 **Considered:** a limit that grows with the size of the change (it still only counts), and letting the question decide
 about major and security findings too (two more approvals against the judge in the second round).
 
-### A small mismatch between the description and the code will be one minor finding
+### A small mismatch between the description and the code is one minor finding
 
-**Decided 2026-12-24.** One pass compares the code with what the pull request says it does. Today even a small mismatch
-blocks every approval. With the change above the question will decide about it too. A serious one, and an open question
-about it, will block as before.
+**Released in 0.1.0-beta.22.** One pass compares the code with what the pull request says it does. Even a small mismatch
+used to block every approval. Now the question above decides about it too. A serious one, and an open question about it,
+block as before.
 
 **Why.** "The text names six kinds, the code handles five" is worth a comment and seldom worth waiting for. This rests on
 little evidence: four such findings, all of which both models let follow.
@@ -71,9 +74,10 @@ nits out of the way, 10 with both.
 
 ### Three approval modes, and `balanced` is the default
 
-**Released in 0.1.0-beta.10.** `strict` approves nothing above a nit, `balanced` carries up to five minor findings (the
-first entry says what will replace the number), `lenient` carries any number of them. No mode approves beside a major or a blocker, a finding
-above a nit from the security check, or an open question that is major, from the security check, or about what the pull request says it does.
+**Released in 0.1.0-beta.10.** `strict` approves nothing above a nit, `balanced` carries minor findings that can
+follow after the merge (until 0.1.0-beta.21, up to five), `lenient` carries any number of them. No mode approves beside a
+major or a blocker, a finding above a nit from the security check, or an open question that is major, from the security
+check, or about what the pull request says it does.
 
 **Why.** A reviewer who holds back every approval for a small remark is one people stop asking.
 
@@ -136,10 +140,10 @@ paid for again. The pass across the parts and the checks will still run again.
 **Why.** 21% of what the maintainer's reviews had cost went into reviews of every size whose author heard nothing, many of
 them stopped before their end.
 
-### A pull request merged while PRowlet reads it will still get its review
+### A pull request merged while PRowlet reads it still gets its review
 
-**Decided 2026-12-24.** As an ordinary comment that says so where PRowlet posts, never an approval or a request for changes; where it
-leaves drafts, you are told. One that is closed without merging will stop the review.
+**Released in 0.1.0-beta.22.** As an ordinary comment that says so where PRowlet posts, never an approval or a request for
+changes; where it leaves drafts, you are told. One that is closed without merging stops the review.
 
 **Why.** 5 of 121 reviews ended after their pull request was merged. Their 80 findings, at least one of them serious, were told to
 nobody.
@@ -179,12 +183,14 @@ A pull request from a fork, or from an author who is not a member, owner or coll
 
 **Why.** Their text is the one you know least about, and an answer in your name should not be automatic there.
 
-### The author will read first what has to be fixed
+### The author reads first what has to be fixed
 
-**Decided 2026-12-24.** A review will start with "Fix before merging", with the reason a finding cannot wait where there
-is one, and then what can follow later.
+**Released in 0.1.0-beta.22.** A review starts with "Fix before merging", with the reason a finding cannot wait where there
+is one, and then says what can follow later.
 
 **Why.** Twenty findings in one list hide the one that matters.
+
+**Setting:** `[publishing] fix_first = false` leaves the list out.
 
 ### Few words
 
