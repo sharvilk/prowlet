@@ -595,6 +595,10 @@ describe('a stored answer and a fresh one', () => {
       true,
     )
     assert.equal((await followingUp(unmarked(NO), {}, same)).blocking[0]?.mustFix, undefined)
+    const changed = { since: [PATH] }
+    assert.equal((await followingUp(unmarked(YES), fixed, changed)).blocking.length, 0)
+    const lifted = await followingUp(unmarked(YES), freshly(false), changed)
+    assert.equal(lifted.blocking[0]?.mustFix?.must, false)
   })
 })
 

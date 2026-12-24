@@ -499,9 +499,17 @@ above a nit is in the first list and nothing is said to follow. A request for ch
 `[publishing] fix_first = false` leaves it all out. `prowlet findings`, the window and the terminal screen mark the same
 findings, and `prowlet findings` counts only those that hold under the repository's mode and says how many can follow.
 
-When a later review finds an earlier finding still there, it asks the question again. A new "yes" always counts. A new
-"no" takes an earlier "yes" back only when something the finding could rest on changed since it was raised, so asking
-again at the same commit changes nothing.
+An answer counts for the code it was given for, so a later review that finds the finding still there asks again and
+merges the two as below. "Changed" means that since that answer a file the finding names changed, or, for a finding
+about what the pull request says, its title or description; where that cannot be read, a "yes" stays and a "no" goes.
+
+| Stored | New "yes" | New "no" | No new answer |
+| --- | --- | --- | --- |
+| yes | yes | no if something changed, else yes | yes |
+| no | yes | no | no if nothing changed, else none |
+| none | yes | no | none |
+
+"None" holds the approval as a "yes" does.
 
 | What the review has left | `strict` | `balanced` (default) | `lenient` |
 | --- | --- | --- | --- |
@@ -725,7 +733,8 @@ many "fixed" answers there were, how many stood, and why the others were thrown 
                         │   (one question for each problem, however many findings describe it)
                         ▼
    fixed, citing a file it opened, in a file it opened (or a deleted file) ─► cleared, listed as fixed
-   (a serious one only if something changed since it was raised)
+   (a serious one only if something changed since it was raised;
+    a minor with a "yes" only if something changed since that answer)
    still · unsure · no answer · fixed with no citation ─► stays: still = a finding at its earlier severity,
                                                            unsure = an open question
                         ▼

@@ -1912,19 +1912,24 @@ of one the change deletes (a binary file's diff shows nothing, and a large revie
 is at most 300 characters, and an odd one is dropped without losing the answer. The owner's notice says how many minors
 got no answer. A finding reported again keeps a "yes" from either report.
 
-**The answer of an earlier finding.** The follow-up check is asked in the same words for every earlier finding it says is
-still there or is unsure about (`answerAfter` in `earlierFindings.ts`):
+**The answer of an earlier finding.** An answer counts for the code it was given for. The record keeps with each one the
+commit, and the title and description, it was given for (`mustFix.at`), and a kept answer keeps that mark. The follow-up
+check is asked in the same words for every earlier finding it says is still there or is unsure about, and `answerAfter`
+in `earlierFindings.ts` merges the two:
 
-| Stored \ fresh | yes | no | none |
+| Stored | New "yes" | New "no" | No new answer |
 | --- | --- | --- | --- |
-| yes | yes | no only if something changed since it was raised, else yes | yes |
-| no | yes | no | no |
-| none | yes | no | none (holds) |
+| yes | yes | no if something changed, else yes | yes |
+| no | yes | no | no if nothing changed, else none |
+| none | yes | no | none |
 
-"Changed" is the rule a serious `fixed` answer uses (`sinceRaised`): a file the finding or the citation names, or, for a
-finding about what the pull request says, its title or description. A change that could not be read is no change. It is
-also no change when the commit and the text are the ones the stored "yes" was last held at, so asking again never talks
-a "yes" away.
+"None" holds the approval. "Changed" (`sinceAnswered`) means that since the stored answer's mark a file the finding names
+changed, or, for a finding about what the pull request says, the title or description. What cannot be read is no change
+for a "yes" and a change for a "no". A record made before the mark was kept reads a "yes" as given at its own commit and
+a "no" as changed.
+
+A `fixed` answer for a minor with a stored "yes" also needs a change since that mark, by the rule a serious `fixed`
+answer uses since the finding was raised (`sinceRaised`, so a file the citation names counts too).
 
 Under `strict` (and a mode value PRowlet does not know) every standing finding and question is in the first list,
 whatever was answered.
@@ -4465,7 +4470,7 @@ dismissals, and `labelsOf` gives every stored finding the findings view's number
 each view entry stands for (`HoldingFinding.storedIds`). A finding the view does not list (a nit, a refuted finding that
 holds nothing under the repository's settings) is named `U1`, `U2`, ... in the record's order; no command accepts a `U`
 name (`isFindingId` is false), so it never borrows a number. A dismissed finding or one a note set aside stays listed, so it
-keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss; `findingsViewOf` gives the sentence without its Markdown escapes. `HoldingFinding.canFollow` marks one that holds nothing under the repository's approval mode (under `balanced` a plain minor answered "no", under `lenient` any plain minor, under `strict` none): `prowlet findings` counts the others as holding and says how many can follow. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
+keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss; `findingsViewOf` gives the sentence without its Markdown escapes. `HoldingFinding.canFollow` marks one that holds nothing under the repository's approval mode and whose whole problem group was answered "no"; `HoldingFinding.holdsNothing` marks one whose group holds nothing although not all of it was answered "no" (only under `lenient`), and every surface then says `HOLDS_NOTHING` and no "fix before merging". `prowlet findings` counts neither as holding and says how many can follow. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
 source stores `title` (with GitHub's escaping, as stored), `file` and `numbered`: numbers change when a newer review
 arrives or a finding is dismissed, so an answer read later still says which finding it meant. `prowlet ask` shows the title
 as text (the escaping undone, still cleaned) and, in `--json`, marks a source saved before this existed as
@@ -5332,7 +5337,7 @@ not hold the approval.`, or `2 findings you dismissed are listed` with, for bloc
 review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
 several).
 
-**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval" (or "what can follow later" when nothing does): each
+**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval" (or "what can follow later" when all of it can, or "what does not hold the approval" when none holds): each
 finding with its id, one that holds nothing with "can follow later", the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
 choose, `x` dismisses the chosen holding finding: the footer becomes `Why is F1 of <pull> not a problem? <text>`, every
 key is text (`q` is not quit; only Ctrl-C leaves), Backspace deletes, Esc cancels, Enter with no text says a reason is

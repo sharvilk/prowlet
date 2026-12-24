@@ -27,8 +27,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
   the security lens and an open question about what the text says hold as before. Under `balanced`, an approval that was
   waiting for checks when you upgrade is not sent, and the review stays the Comment it posted; under `lenient` it is
   sent. `strict` is unchanged; `lenient` carries any minor as before, now one of the intent lens too.
-- A later review asks that question again about every earlier finding that is still there. A new "must fix" always
-  counts, and a new "can follow" takes one back only when something the finding could rest on changed since.
+- An answer to that question counts for the code it was given for. A later review asks it again about every earlier
+  finding still there: a new "must fix" always counts; a stored one is taken back, by a new "can follow" or by "fixed"
+  on a minor, only after a change since it was given; and a stored "can follow" that is not repeated is dropped once
+  something changed.
+
+  | Stored | New "yes" | New "no" | No new answer |
+  | --- | --- | --- | --- |
+  | yes | yes | no if something changed, else yes | yes |
+  | no | yes | no | no if nothing changed, else none (holds) |
+  | none | yes | no | none (holds) |
 - `prowlet findings` counts only the findings that hold under the repository's approval mode, and says how many can
   follow.
 
