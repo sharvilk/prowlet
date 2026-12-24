@@ -1,6 +1,6 @@
 // Reads the stream one `claude -p --output-format stream-json --verbose` run printed: one JSON
 // object per line, the model's tool calls as they happen, and a last `result` line that is the
-// envelope the engine has always read.
+// envelope the engine has always read. A call to a lookup tool the pass was given (lookups.ts) is counted, not forbidden.
 //
 //   {"type":"system","subtype":"init",...}
 //   {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{...}}]}}

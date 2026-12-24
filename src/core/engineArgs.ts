@@ -185,7 +185,8 @@ export function settingsJson(readDeny: readonly string[]): string {
 
 /**
  * Print mode, nothing loaded from the project (only the user's own settings), one inline settings
- * argument that denies reads of their credential folders, no MCP servers, only the three read-only tools,
+ * argument that denies reads of their credential folders, no MCP server but PRowlet's own lookup server when a pass
+ * is given lookups, only the three read-only tools and that server's,
  * anything else denied instead of asked, a spending cap only when there is a budget, a `--model` only when the
  * owner set one, and always an `--effort`. Output is a stream of JSON lines on standard output (`--verbose` is what `-p` needs to stream): the
  * tool calls as they happen, then the final result line.

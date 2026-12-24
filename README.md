@@ -230,7 +230,16 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | reading | the full-read guard would hold an approval and every file left unread is an ordinary documentation or test file | as the lenses | `read_docs_and_tests` per repository; a fixed 2-minute limit |
 
 Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
-request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook.
+request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook,
+or you turn lookups on.
+
+**Lookups** (`[review] lookups = true`, off unless set). The passes that look for problems can ask four read-only tools
+of PRowlet's own: the commits that changed a file, who last changed each line, the checks on the commit (with the end of
+a failed GitHub Actions job's log), and the comments already on the pull request. The refuter gets the two about history
+only; every other pass gets none. With them on, the history, the comments, the check results and the end of failed logs
+that a pass asks for go to Claude too. PRowlet reads GitHub itself before the first pass, so the tools hold no token and
+open no connection. Text that reads like an order to an AI reviewer is left out, and secrets are replaced, before a pass
+sees it. A problem a teammate already raised is still reported.
 
 ### Big pull requests
 
@@ -409,7 +418,9 @@ These still go to you, with nothing posted: a fork or an author who is not a mem
 the review was not allowed; a commit list that could not be read in full; and text the scan did not read whole (cut off,
 more matches than it keeps, or an error).
 
-What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.
+What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`. With
+`[review] lookups = true` it also sends what a pass looks up: commit messages and authors of a file, comments on the
+pull request, check results and the end of failed logs.
 Titles and summaries go to a webhook only if you set one.
 `claude` keeps each review's transcript under `~/.claude/projects/` for its `cleanupPeriodDays` setting (30 days by
 default).
@@ -940,6 +951,7 @@ refused.
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
 | `[review]` | `big_min_lines` (3000), `big_min_files` (100) | from this many changed lines or files a pull request is reviewed in parts (see [Big pull requests](#big-pull-requests)); 0 turns that size off |
 | | `big_review_budget_usd` (30) | what one big pull request may spend in all; 0 for no limit. 30 buys about three parts of code of up to 60 files each: a part gets at least $6, and at most `[schedule] review_budget_usd` |
+| `[review]` | `lookups` (`false`) | the passes that look for problems may look up a file's history, the checks and the comments (see [The passes](#the-passes)) |
 | `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
 | | `effort` (`"medium"`), `trace_effort` (`"medium"`), `approval_trace_effort` (`"xhigh"`), `tiebreak_effort` (`"xhigh"`) | how hard Claude works: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. `effort` is for every pass but the traces and the tie-break, chat answers and the usage-limit check. `approval_trace_effort` is the second trace a review that would be approved gets first. In a [big pull request](#big-pull-requests) that second trace goes part by part. See [What it costs](#what-it-costs) |
 | `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` skips the judge pass; either way a finding still split counts at the higher severity it was given (a nit against a minor is a minor, a nit against a major a major) and never stops the review or goes to you |

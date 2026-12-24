@@ -59,6 +59,11 @@ Comment review. A report is in scope when it concerns:
   using any of these, a way to make the allowance hide an order, or a hidden character in an added line that the model
   is shown unmarked in the diff or that does not keep the pull request from being approved, is in scope.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
+- **The lookup tools** (`[review] lookups`, off unless set): a way to make one read anything but the history of a file
+  of the commit under review and what PRowlet read for that review, run a program or reach the network (also through the
+  repository's or the clone's configuration, attributes or hooks), see the GitHub token, write anywhere, or get a
+  comment or a log to the refuter. A comment, log or commit message that steers a review and gets past the scan is in
+  scope too. The tools are served by a process `claude` starts for one pass, which speaks only on its pipes.
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),
   approve one it should not (a request that came through a team may be approved: that is intended), request changes where it should not (no opt-in, a finding that is not confirmed or below the configured level, a second request on one pull request, while a gate does not hold), post a
