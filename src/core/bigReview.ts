@@ -503,7 +503,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       hide()
       continue
     }
-    if (started > 0) await ctx.standAside()
     const ready =
       part.kind === 'skimmed'
         ? startGlance(started === 0)
@@ -513,6 +512,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       hide()
       continue
     }
+    // only before a part that is going to run: parts there is no money for give no gap
+    if (started > 0) await ctx.standAside()
     started++
     partBroke = false
     if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)

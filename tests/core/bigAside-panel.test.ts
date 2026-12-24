@@ -75,6 +75,29 @@ describe('where a big review gives way', () => {
     assert.equal(gaps.length, 4 + readings.length)
   })
 
+  it('gives no gap for a part there is no money to run', async () => {
+    const many: Sized[] = Array.from({ length: 12 }, (_, i) => [`m${i}/a.ts`, 1600, WIDE])
+    const names = many.map(([path]) => path)
+    const groups = names.map((path, i) => ({ name: `g${i}`, files: [path] }))
+    const rig = bigPanel(names, (pass) =>
+      pass === 'diagnosis'
+        ? { text: JSON.stringify({ shape: 'parts', groups }), cost: 0.1 }
+        : { cost: 2 },
+    )
+    const gaps: number[] = []
+    const result = await runPanel(rig.deps, request(diffOfFiles(many), names), {
+      ...BIG_OPTIONS,
+      totalBudgetUsd: 10,
+      big: { ...BIG_OPTIONS.big!, budgetUsd: 25 },
+      standAside: async () => void gaps.push(rig.calls.length),
+    })
+    assert.ok(result.ok)
+    assert.ok(gaps.length >= 2 && gaps.length < 12, String(gaps))
+    for (const [i, at] of gaps.entries()) {
+      assert.ok((gaps[i + 1] ?? rig.calls.length) > at, `no pass after the gap at ${at}: ${gaps}`)
+    }
+  })
+
   it('never in an ordinary review', async () => {
     const { gaps, result } = await run(BIG_OPTIONS, undefined, [['src/a.ts', 10]])
     assert.ok(result.ok)
