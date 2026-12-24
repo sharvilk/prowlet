@@ -28,6 +28,8 @@
 //                            is built and fits ─► the ledger row ─► one createChangesReview; when the look says no, the
 //                            Comment above goes out instead with the reason
 //                   everything else: no write, a notice (or nothing)
+//        a pull request merged while it was read: the Comment alone, saying so, with no hold and no request row; where
+//        the review would have been a draft, a notice with the count of its findings
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row
 // and a few fixed words. Nothing here names the writer's request call, a dismissal or a deletion (the publisher writes
@@ -59,6 +61,7 @@ import {
   dryPostedNotification,
   publisherNotification,
   APPROVED_WITH_PREFIX,
+  MAX_SUMMARY_CHARS,
   REASON_PREFIX,
   REQUEST_NOT_MADE_PREFIX,
   REQUEST_PREFIX,
@@ -97,7 +100,7 @@ import type {
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import type { HowRead } from './publisher.js'
-import { NOT_POSTED_SUMMARIES, SENTENCES, publish, sinceCounts } from './publisher.js'
+import { NOT_POSTED_SUMMARIES, SENTENCES, countLine, publish, sinceCounts } from './publisher.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import { riskFiles } from './fileKinds.js'
 import type { FileKind } from './fileKinds.js'
@@ -374,6 +377,7 @@ export const NOT_REQUESTED_SUMMARIES: Readonly<
   hidden_in_code: 'the change adds invisible characters to code (the review says where)',
   refused: 'GitHub refused it',
   not_sent: 'PRowlet could not send it',
+  unread_before_write: 'PRowlet could not read the pull request again right before requesting them',
   own_review: 'you have a review of your own on this pull request that PRowlet will not go over',
   taken_off: 'PRowlet only comments on this review',
 }
@@ -424,32 +428,34 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
  * The owner's one line about the earlier findings of the pull request: how many are fixed and how many are still open,
  * and the findings of this review the owner had dismissed (a blocker or a security finding is named as such).
  */
-const sinceClause = (p: Pick<Plan, 'since'>): string => {
+const sinceClause = (p: Pick<Plan, 'since' | 'merged'>): string => {
   if (p.since === undefined) return ''
   const counts = sinceCounts(p.since)
   const earlier =
     counts.fixed + counts.open === 0
       ? ''
       : `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`
-  return [earlier, dismissedClause(p.since)].filter((part) => part !== '').join(' ')
+  return [earlier, dismissedClause(p.since, p.merged === true)]
+    .filter((part) => part !== '')
+    .join(' ')
 }
 
 /**
  * What the owner is told of the findings they dismissed that this review met again: how many do not hold (any blocker or
  * security finding by name), and how many the dismissal no longer reaches because they are rated higher now or are
- * security findings now, which hold the approval.
+ * security findings now, which hold the approval. Of a merged pull request nothing holds, so nothing is said of it.
  */
-function dismissedClause(since: Since): string {
+function dismissedClause(since: Since, merged: boolean): string {
   const listed = since.dismissed ?? []
   const raised = listed.filter((entry) => entry.raised !== undefined)
   const reached = listed.filter((entry) => entry.raised === undefined)
   const total = reached.length + (since.moreDismissed ?? 0)
-  return [reachedClause(reached, total), raisedClause(raised)]
+  return [reachedClause(reached, total, merged), raisedClause(raised, merged)]
     .filter((part) => part !== '')
     .join(' ')
 }
 
-function reachedClause(reached: readonly DismissedNote[], total: number): string {
+function reachedClause(reached: readonly DismissedNote[], total: number, merged: boolean): string {
   if (total === 0) return ''
   const blockers = reached.filter((entry) => entry.severity === 'blocker').length
   const security = reached.filter((entry) => entry.security).length
@@ -459,10 +465,10 @@ function reachedClause(reached: readonly DismissedNote[], total: number): string
       ? [security === 1 ? 'a security finding' : `${security} security findings`]
       : []),
   ]
-  return `${total === 1 ? 'A finding you dismissed is' : `${total} findings you dismissed are`} listed${named.length === 0 ? '' : `, including ${named.join(' and ')}`}; ${total === 1 ? 'it does' : 'they do'} not hold the approval.`
+  return `${total === 1 ? 'A finding you dismissed is' : `${total} findings you dismissed are`} listed${named.length === 0 ? '' : `, including ${named.join(' and ')}`}${merged ? '' : `; ${total === 1 ? 'it does' : 'they do'} not hold the approval`}.`
 }
 
-function raisedClause(raised: readonly DismissedNote[]): string {
+function raisedClause(raised: readonly DismissedNote[], merged: boolean): string {
   if (raised.length === 0) return ''
   const higher = raised.filter((entry) => entry.raised === 'severity').length
   const security = raised.length - higher
@@ -473,7 +479,7 @@ function raisedClause(raised: readonly DismissedNote[]): string {
       ? [one ? 'a security finding now' : `${security} now a security finding`]
       : []),
   ].join(' and ')
-  return `You dismissed ${one ? 'a finding' : `${raised.length} findings`} earlier that this review met again ${one ? how : `(${how})`}; the dismissal does not reach ${one ? 'it' : 'them'}, so ${one ? 'it holds' : 'they hold'} the approval.`
+  return `You dismissed ${one ? 'a finding' : `${raised.length} findings`} earlier that this review met again ${one ? how : `(${how})`}; the dismissal does not reach ${one ? 'it' : 'them'}${merged ? '' : `, so ${one ? 'it holds' : 'they hold'} the approval`}.`
 }
 
 /** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
@@ -653,6 +659,8 @@ type Plan = {
   /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
   redactions: number
   redactionKinds: RedactionKinds
+  /** The pull request was merged when the step first read it. */
+  merged?: boolean
   /** The review's verdict, which a hold that waits for running checks keeps to decide the minors rule again. */
   verdict?: ReviewVerdict
   /** The base repository's id, null when the pull request could not be read. */
@@ -809,7 +817,8 @@ async function plan(input: DecisionInput): Promise<Plan> {
   const prState = wantsApproval ? await readStateOf(input, repo) : undefined
   const policyInput: PolicyInput = {
     verdict: verdict.verdict,
-    currentHead: details.pull.headSha,
+    // A merged pull request is done: what was read is what is decided on, and the Comment says of any later commit.
+    currentHead: details.pull.merged ? job.headSha : details.pull.headSha,
     facts,
     optIn: { approve: input.approval.approve, repositoryId: input.approval.repositoryPin },
     labels: [...details.pull.labels],
@@ -884,6 +893,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
   const settled = before === null ? decision : heldByScan(decision, verdict.verdict)
   return {
     // no second reading is paid for a review that may only comment, and that is then what is said of it
+    ...(details.pull.merged ? { merged: true } : {}),
     decision:
       job.commentOnly !== undefined &&
       settled.kind === 'comment' &&
@@ -936,10 +946,46 @@ function teamSlugOf(
   return team?.slug ?? null
 }
 
+/** What a dry run records for a merged pull request: the Comment that says so, or nothing where a draft would be. */
+function dryMerged(input: PublishStepInput, p: Plan): PublishStepResult {
+  const { decision, findings } = p
+  const { notified, now } = input
+  const done = { events: [], reviewId: null }
+  const counts = countsOf(findings)
+  if (
+    decision.kind === 'comment' ||
+    decision.kind === 'approve' ||
+    decision.kind === 'request-changes'
+  ) {
+    return {
+      ...done,
+      notification: {
+        ...dryPostedNotification(notified, counts, now),
+        summary: `${MERGED_SUMMARY}: a Comment review would be posted.`,
+      },
+      note: `would post a Comment review that says it was merged meanwhile (${decision.reason})`,
+    }
+  }
+  const why = decision.kind === 'needs-you' ? ` ${decision.summary}` : ''
+  return {
+    ...done,
+    notification: mergedNeedsNobody(p)
+      ? mergedNothingFound(input, p, 'would be made', true)
+      : needsYouNotification(
+          notified,
+          wholeWords(`${MERGED_SUMMARY}, so no draft would be made.${why}`),
+          now,
+          true,
+        ),
+    note: `would write nothing: merged meanwhile, so no draft is made (${decision.reason})`,
+  }
+}
+
 function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
   const { decision, findings } = p
   const { notified, now } = input
   const done = { events: [], reviewId: null }
+  if (p.merged === true && decision.kind !== 'silent') return dryMerged(input, p)
   switch (decision.kind) {
     case 'silent':
       return decision.noFindingsDue
@@ -1017,6 +1063,106 @@ function outcomeFor(
       }
 }
 
+/** What the owner is told first of a review whose pull request was merged while it was read. */
+export const MERGED_SUMMARY = 'Merged while PRowlet was reading it'
+
+/** The warnings of an open pull request's review in words for a merged one: nothing approves it, so none speaks of that. */
+export const MERGED_NOTICES = {
+  scanPosted:
+    'The safety scan matched text in this pull request: the review says where, and a person should look.',
+  scan: 'The safety scan matched text in this pull request, so a person should look.',
+  hiddenPosted:
+    'The change adds invisible characters to code: the review says where, and a person should look.',
+  hidden: 'The change adds invisible characters to code, so a person should look.',
+} as const
+
+/** A merged notice cut to what a row keeps, between words. */
+function wholeWords(summary: string): string {
+  if (summary.length <= MAX_SUMMARY_CHARS) return summary
+  const cut = summary.slice(0, MAX_SUMMARY_CHARS)
+  return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,;:.]$/, '')}\u2026`
+}
+
+/** A notice of a merged pull request says that first, whatever it goes on to say. */
+const mergedFirst = (summary: string, p: Plan): string =>
+  p.merged !== true || summary.startsWith(MERGED_SUMMARY)
+    ? summary
+    : wholeWords(`${MERGED_SUMMARY}. ${summary}`)
+
+/** Whether a review holds something only a person can judge: a scan match, hidden characters or replaced secrets. */
+const warns = (p: Plan): boolean =>
+  p.scanHold !== undefined || p.hidden !== null || p.redactions > 0
+
+/**
+ * Everything an open pull request's owner would be told beside this review, for a merged one: what looked like secrets
+ * and the warnings first, so a long line loses its end and not those.
+ */
+function mergedClauses(p: Plan, posted: boolean): string[] {
+  return [
+    redactionClause(p.redactions, p.redactionKinds),
+    p.scanHold === undefined ? '' : MERGED_NOTICES[posted ? 'scanPosted' : 'scan'],
+    p.hidden === null ? '' : MERGED_NOTICES[posted ? 'hiddenPosted' : 'hidden'],
+    p.commentOnly === undefined ? '' : COMMENT_ONLY_NOTICES[p.commentOnly],
+    splitClause(p),
+    sinceClause(p),
+  ]
+}
+
+/** A Comment on a merged pull request: nothing is left to hold, so no approval hold and nothing to wait for. */
+function postedMerged(input: PublishStepInput, p: Plan, reviewId: number): PublishStepResult {
+  const said = [`${MERGED_SUMMARY}: a Comment review was posted.`, ...mergedClauses(p, true)]
+  return {
+    notification: reviewNotification(input, reviewId, {
+      kind: 'posted',
+      counts: countsOf(p.findings),
+      summary: wholeWords(said.filter((part) => part !== '').join(' ')),
+    }),
+    ...outcomeFor(input, p, 'posted', reviewId),
+    note: `the pull request was merged meanwhile; posted a Comment review as review ${reviewId}`,
+    events: [],
+    reviewId,
+  }
+}
+
+/** A merged pull request's review that leaves the owner nothing to do: at most nits, no warning, no reason to look. */
+const mergedNeedsNobody = (p: Plan): boolean =>
+  p.findings.blocking.length + p.findings.questions.length === 0 &&
+  p.decision.kind !== 'needs-you' &&
+  !warns(p)
+
+/** Such a review is told once, with its nits counted, and does not wait for the owner. */
+const mergedNothingFound = (
+  input: PublishStepInput,
+  p: Plan,
+  made: 'was made' | 'would be made',
+  dry: boolean,
+): NewNotification => ({
+  ...noFindingsNotification(input.notified, input.now, dry),
+  counts: countsOf({ ...p.findings, dropped: [] }),
+  summary: `${MERGED_SUMMARY}, so no draft ${made}. It found nothing above a nit.`,
+})
+
+/** A merged pull request gets no draft: the owner is told how many findings it had; a refuted one is not counted. */
+function mergedNotPosted(input: PublishStepInput, p: Plan): PublishStepResult {
+  const note = 'the pull request was merged meanwhile; nothing was posted and no draft was made'
+  if (mergedNeedsNobody(p)) {
+    return { ...quiet(note), notification: mergedNothingFound(input, p, 'was made', false) }
+  }
+  const found: PublishFindings = { ...p.findings, dropped: [] }
+  const where =
+    found.blocking.length + found.questions.length === 0
+      ? ''
+      : '; `prowlet findings` shows those above a nit'
+  const said = [
+    `${MERGED_SUMMARY}, so no draft was made.`,
+    `The review found ${countLine(found)}${where}.`,
+    ...mergedClauses(p, false),
+    // why it needed the owner goes last: it is what a long line may lose
+    p.decision.kind === 'needs-you' ? p.decision.summary : '',
+  ]
+  return notice(input, p, wholeWords(said.filter((part) => part !== '').join(' ')), note)
+}
+
 /** A needs-you notice with no review to point at, and its outcome row when the repository id is known. */
 function notice(
   input: PublishStepInput,
@@ -1028,7 +1174,7 @@ function notice(
   flags: { unconfirmedApproval?: true } = {},
 ): PublishStepResult {
   return {
-    notification: needsYouNotification(input.notified, summary, input.now, false),
+    notification: needsYouNotification(input.notified, mergedFirst(summary, p), input.now, false),
     ...(recordOutcome ? outcomeFor(input, p, 'needs_you', null, flags) : {}),
     note,
     events,
@@ -1077,7 +1223,7 @@ function recorded(
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
       counts,
-      ...(told === undefined ? {} : { summary: told }),
+      ...(told === undefined ? {} : { summary: mergedFirst(told, p) }),
     }),
     ...outcomeFor(input, p, heldForOwner ? 'needs_you' : 'draft', reviewId),
     note: `${note} as review ${reviewId}`,
@@ -2108,6 +2254,8 @@ async function liveEffect(
     result = await publish({ ...shared, decision, writer: input.writer() })
   }
   if ('body' in result && result.body !== undefined) trace.body = result.body
+  // merged since the step's first read: every notice from here says so
+  if ('merged' in result && result.merged !== undefined) p.merged = true
   switch (result.kind) {
     case 'approved':
       trace.reviewId = result.reviewId
@@ -2141,6 +2289,7 @@ async function liveEffect(
     case 'posted':
       trace.reviewId = result.reviewId
       trace.posted = true
+      if (result.merged !== undefined) return postedMerged(input, p, result.reviewId)
       return posted(
         input,
         p,
@@ -2257,6 +2406,8 @@ async function liveEffect(
       return notice(input, p, BAD_INPUT_SUMMARY, result.sentence, [
         'the publisher refused its input: this is a PRowlet fault, not a pull request one',
       ])
+    case 'merged_not_posted':
+      return mergedNotPosted(input, p)
     case 're_review_needed':
       // The head moved while the review ran: the job goes back to the queue, and its claim carries it to the new head.
       return { ...quiet(result.sentence), moved: true }

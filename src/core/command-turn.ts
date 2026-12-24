@@ -1069,22 +1069,21 @@ export async function claimAndReview(
   // What the record links as one problem is checked once; a part set aside above stays out of it.
   const earlier = joinLinkedEarlier(noteSplit.open, lastRecord)
   let noteQuoted = false
-  // A review nobody asked for asks, between passes, whether its pull request moved on; a dry run posts nothing and an
-  // owner-asked review is the owner's to cut short, so neither is stopped by it.
+  // Between passes a review asks whether its pull request was closed or merged and, when nobody asked for it, whether
+  // it moved on; a dry run posts nothing and an owner-asked review is the owner's to cut short, so for those only a
+  // close counts.
   const moved: { to: string | null } = { to: null }
-  const watch =
-    dry || job.ownerAsked === true
-      ? undefined
-      : headWatch({
-          http: deps.http,
-          // A time limit runs on the deadlines clock, never the loop's pacing sleeper.
-          sleep: (ms, signal) => context.ports.deadlines.sleep(ms, signal),
-          owner: job.repo.owner,
-          name: job.repo.name,
-          number: job.number,
-          head: job.headSha,
-          signal: stop,
-        })
+  const closeOnly = dry || job.ownerAsked === true
+  const watch = headWatch({
+    http: deps.http,
+    // A time limit runs on the deadlines clock, never the loop's pacing sleeper.
+    sleep: (ms, signal) => context.ports.deadlines.sleep(ms, signal),
+    owner: job.repo.owner,
+    name: job.repo.name,
+    number: job.number,
+    head: job.headSha,
+    signal: stop,
+  })
   const result = await app.reviewer(config)(
     job,
     {
@@ -1101,7 +1100,10 @@ export async function claimAndReview(
           }),
       ...(noteSplit.aside.length === 0 ? {} : { noteAsideEarlier: noteSplit.aside }),
       ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
-      ...(watch === undefined
+      pullEnded: closeOnly
+        ? async () => ((await watch.ended()) === 'closed' ? 'closed' : null)
+        : watch.ended,
+      ...(closeOnly
         ? {}
         : {
             headMoved: async () => {
@@ -1154,7 +1156,7 @@ export async function claimAndReview(
           ? stop.aborted
             ? 'stopped'
             : 'done'
-          : record.failure.kind === 'aborted' || record.failure.kind === 'head-moved'
+          : ['aborted', 'head-moved', 'pull-request-closed'].includes(record.failure.kind)
             ? 'stopped'
             : 'failed',
       },
@@ -1378,10 +1380,16 @@ export async function claimAndReview(
   const { failure } = record
   keep()
   // An owner's stop that arrived with the answer wins: the job goes back as for any stop and the run exits as stopped.
-  if (failure.kind === 'head-moved' && moved.to !== null && !stop.aborted) {
-    // The pull request has a newer head: nothing was posted (what was spent is recorded above). The job goes back, the
-    // next claim retires it as superseded and the pull request is read again, which queues the new head.
-    const head = moved.to
+  const closed = failure.kind === 'pull-request-closed'
+  const movedTo = failure.kind === 'head-moved' ? moved.to : null
+  if ((closed || movedTo !== null) && !stop.aborted) {
+    // The pull request was closed or has a newer head: nothing was posted (what was spent is recorded above) and nothing
+    // failed. The job goes back and the pull request is read again, which retires the job: as dropped for a closed one
+    // (a reopened one is found again), as superseded for a new head, which is queued.
+    const why =
+      movedTo === null
+        ? 'the pull request was closed without merging'
+        : `the head moved to ${shortSha(movedTo)}`
     settle(() => {
       store.requeue(job.jobId, now)
       store.recordPending(
@@ -1402,14 +1410,12 @@ export async function claimAndReview(
     log({
       kind: 'review_done',
       ...target,
-      detail: `stopped: the head moved to ${shortSha(head)} during the review`,
+      detail: closed ? `stopped: ${why}` : `stopped: ${why} during the review`,
     })
-    say(
-      `${prefix}; review: ${label} ${shortSha(job.headSha)} stopped, the head moved to ${shortSha(head)}`,
-    )
+    say(`${prefix}; review: ${label} ${shortSha(job.headSha)} stopped, ${why}`)
     return { code: EXIT_OK, ran: false, moved: true }
   }
-  if (failure.kind === 'aborted' || failure.kind === 'head-moved') {
+  if (closed || failure.kind === 'aborted' || failure.kind === 'head-moved') {
     store.abandonClaim(job.jobId, now, ticket.day)
     log({ kind: 'review_requeued', ...target, detail: 'the review was stopped: back in the queue' })
     say(`${prefix}; review: ${label} was stopped and is back in the queue`)
