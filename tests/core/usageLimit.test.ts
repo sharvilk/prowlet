@@ -30,6 +30,8 @@ import {
   PLAIN_429,
   OPUS_LIMIT,
   PRE_WARNING,
+  RECORDED_PRINT_LIMIT,
+  RECORDED_RESETS_AT_S,
   SESSION_LIMIT,
   SESSION_LIMIT_WITH_ZONE,
   WEEKLY_LIMIT,
@@ -172,6 +174,24 @@ describe('recognising a usage limit (synthetic, unverified wording)', () => {
       assert.equal(parsed.failure.limit?.reset?.hour, 15)
     })
   }
+
+  it('reads the limit recorded from claude -p, and waits past the moment its event names', () => {
+    const lines = RECORDED_PRINT_LIMIT.stdout.trim().split('\n')
+    const parsed = parseEnvelope({ ...RECORDED_PRINT_LIMIT, stdout: lines.at(-1) ?? '' })
+    assert.ok(!parsed.ok)
+    assert.equal(parsed.failure.kind, 'usage-limit')
+    const hit = parsed.failure.limit
+    assert.ok(hit)
+    assert.equal(hit.scope, '5-hour')
+    const { until } = pauseAfterLimit({
+      hit,
+      now: at('2026-12-24T09:38:00Z'),
+      ownerTimeZone: LA,
+      previous: null,
+      rng: NO_JITTER,
+    })
+    assert.equal(until, RECORDED_RESETS_AT_S * 1000 + RESET_MARGIN_MIN_MS)
+  })
 
   it('does not mistake an ordinary non-JSON success for a limit', () => {
     const parsed = parseEnvelope(ranWith({ code: 0, stdout: 'hello' }))
