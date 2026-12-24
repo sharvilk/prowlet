@@ -278,12 +278,13 @@ function dismissedNotes(panel: PanelResult): DismissedNote[] {
 
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 
-/** Every "this is the same problem as that" the cross-examiner gave, as pairs of finding ids. */
+/** Every "this is the same problem as that" the cross-examiner or the follow-up check gave, as pairs of finding ids. */
 function samePairs(panel: PanelResult): SamePair[] {
   const pairs: SamePair[] = []
   for (const finding of [...panel.blocking, ...panel.nits, ...panel.dropped]) {
-    const other = finding.examiner?.sameAs
-    if (typeof other === 'string') pairs.push([finding.id, other])
+    for (const other of [finding.examiner?.sameAs, finding.sameAs]) {
+      if (typeof other === 'string') pairs.push([finding.id, other])
+    }
   }
   return pairs
 }

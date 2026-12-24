@@ -2491,7 +2491,7 @@ entry per linked set.
        │                 │
        │                 └─► foldDuplicates(lists, sameAs pairs) ─► shorter lists + `folded`
        │                                                                           { keptId: [absorbed members] }
-       └─► each finding's examiner.sameAs ─► pairs [finding, other]
+       └─► each finding's examiner.sameAs, and sameAs from the follow-up check ─► pairs [finding, other]
                                                           │
   publisher: readInput checks `folded` ─► the entry's text ends with "The same problem also shows at ..."
              (the count line, the title-only notice and the notification counts count the shorter lists)
@@ -2501,7 +2501,8 @@ The examiner links findings before the verifier rules, so it cannot know which f
 `unsure`). A link between a question and a finding that stands (blocking or a nit) therefore joins nothing, whichever way
 it points, and a chain through such a finding does not join the questions on either side of it: question, finding,
 question stay three entries. Questions with direct links to each other still fold, and a refuted finding still follows its
-first link silently. The rule lives in one place, `linkedSets` in `foldDuplicates.ts`, which both callers use:
+first link silently. The rule lives in one place, `linkedSets` in `linkedSets.ts`, which these callers and the next
+review's earlier findings use:
 `panelVerdict` calls `foldDuplicates` (the verdict's counts, the posted Comment or draft, and the notification all read
 its lists) and `postedView` calls `foldLists` (the window and the stored record's numbers). A review with no question is
 folded exactly as before; when a question was merged into a finding before, the finding's severity is no longer raised
@@ -5094,7 +5095,8 @@ review, so they cannot be shown or counted.
 
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
 in any field of a finding. As a check in code, `noteQuotes.ts` takes any note that a trace or lens finding repeated word for
-word (compared without regard to case or spacing) out of its title, body, evidence, suggestion and diagram, replacing it
+word (compared without regard to case or spacing, as written and with the underscores and backticks escaped as cleaned text
+holds them) out of its title, body, evidence, suggestion and diagram, replacing it
 with `[removed]`, before the cross-examination, the verifier or anything posted sees the finding; the review's history line then
 adds a fixed sentence. A note of fewer than five words is not stripped (its words are too common to take out of a finding), and a note put in other words is not caught; both rest on the sentence above. A note's `from` line and
 time are never in a prompt.
@@ -6778,18 +6780,25 @@ the owner asked for again at the same head.
  review_records (newest of the pull request, any head)
         │  earlierFindingsOf: every finding that held the approval: kept findings above a nit, questions (verdict
         ▼                      unsure), refuted ones that hold and lowered nits that hold under the repository's settings;
-                               one entry per problem (same fingerprint = path + category + normalised title, and linked or identical body), most severe first
- PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the earlier findings an owner's
-        │                                dismissal reaches are split off (splitDismissedEarlier)
+                               one entry per fingerprint (path + category + normalised title) with a linked or identical body
+                               command-turn.ts reads the record, splits off the findings the owner's dismissals
+        │                      (splitDismissedEarlier) and notes set aside, then
+        │  joinLinkedEarlier: one entry per problem, the ones the record links whatever their titles
         ▼
- lenses ─► top-up ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
+ PanelOptions.earlier  [E1 .. En]
+        ▼
+ lenses ─► top-up ─► number F1.. ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
                          │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
                          │   cross-examination so no lens sees its answers and the refuter never weighs them
-                         ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where"}]}
+                         ▼   {"answers":[{"id":"E1","answer":"fixed|still|unsure","cited":"where","same_as":"F3"}]}
+                         │   "fixed" for a file it did not open ─► the pass runs once more for those alone
+                         ▼
                     settleEarlier ─► entries + the findings that stay
                          ▼
                     carryEarlier ─► each back where it held: `blocking` (still), `dropped` (a question, or a refuted
                          ▼          finding that holds), `nits` (a lowered nit that holds) of the same review
+                         ▼
+                    linkEarlier (after dismissals and notes) ─► `sameAs` to a new finding still in `blocking`
                          ▼
                     PanelResult.earlier.entries ─► panelVerdict: earlierFixed/Still/Unsure, `since`
 ```
@@ -6800,6 +6809,48 @@ different answer shape, and it must run on findings that are not in this review'
 lenses so their independence is kept, and before the cross-examination so the answers do not depend on what the
 cross-examiner or refuter said. The prompt (`followupPrompt`) carries the same untrusted-data wording as every pass and
 says outright that the pull request's text is never evidence of a fix.
+
+**One problem, one entry (`joinLinkedEarlier`).** The stored findings the record links (`sameAs`, either way, through
+a chain) are joined by the rules posting folds by (`linkedSets`): a question never joins a finding that stands and a
+refuted finding never joins two sets. A chain may run through a finding that is not listed (a plain nit, a dismissed
+one). The entry shows the highest severity and the firmest kind of its `parts`, and is asked about once, with the path
+and title of every other part listed under `also`. A `fixed` must stand for every part: each file it names opened, or
+deleted by the diff. An open entry is carried as one finding per part, the others linked to the
+first (`sameAs`), so the next record keeps every title, file and fingerprint, the posted review folds them into one, and
+a request for changes or a dismissal that rests on any of them still finds it. No part is rewritten: each keeps its own
+severity, lens, claim tag and verdict, so a request for changes judges each as it is, and the posted entry weighs as the
+heaviest of them.
+
+The join comes after the owner's dismissals and notes, which act finding by finding: a joined problem is gone only when
+every part of it is set aside, and what is left stays joined. `prowlet findings`, the window and `dismiss-finding` read
+`earlierFindingsOf` without the join, so each finding keeps its own number and dismissal there ("the same problem" is
+shown beside it). `entries` carry `alsoKeys`, the other parts' fingerprints, which `answeredFixed` and a request for
+changes read as they read `key`.
+
+**The same problem as a new finding.** The pass is shown the new findings above a nit (50 at most: id, path, title,
+body, as untrusted data), which is why findings are numbered before it. The bodies under `also` and of the new findings
+share 60,000 characters, the most severe first; the rest are shown by path and title, and the prompt says so. `same_as`
+on an answer of still is followed only after the refuter, the dismissals and the notes (`linkEarlier`), and only when the
+named finding is still in `blocking` and is in a file the earlier finding names (a renamed file is the same file). A new
+finding takes in one earlier finding at most: the most severe that names it, or the one it repeats word for word. Every
+other link does nothing and that finding keeps its own entry, so a pass that calls many findings the same as one cannot
+make them count as one. An id the pass was not shown is ignored, `fixed` with the id of a new finding counts as still,
+and an entry that is a question is never linked. A link changes neither finding: the posted entry, its count and a
+request for changes take the heaviest of the two as they do for any fold. The cross-examiner and the refuter are shown
+nothing of the earlier findings. The fold itself is the publisher's, so with `fold_duplicates = false` linked findings
+are listed and counted apart.
+
+**A second try.** A `fixed` that cannot stand, because a file the finding names was not opened or its citation names no
+opened file, runs the pass once more for those entries only, with every file they name listed and a request to cite the
+full path and line. It is not made when a named file cannot be opened (the checkout does not hold it). It is skipped when the total budget is spent,
+and it follows the rules of any optional pass: a hard failure ends the review; anything else leaves the first answers,
+so the finding stays open, and the lens record still says the check ran.
+
+**What is kept of the answers.** `PanelResult.earlier.checked`, stored as `coverage.followUp` and added to the
+`review done` history line: `answeredFixed`, `accepted`, `noFileOpened`, `nothingCited` (nothing cited, or no file it
+had opened), `contradicted` (also named a new finding in `same_as`), `askedAgain`, `unchanged` (serious, and nothing
+changed since it was raised) and `headUnread` (git could not say what changed, so it stays). Counts only. A record without the field reads as
+before.
 
 What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
 (`refutedTraceHolds`, `loweredNitsHold` in `publication-policy.ts`). A refuted finding holds unless it is a trace
@@ -6817,14 +6868,42 @@ What counts as opened: a Read of the file that succeeded, whole or in part (an o
 the same spelling of the path (`comparablePath`: Unicode normal form C, no leading `./`; case is significant, so a
 Read of `SRC/A.ts` does not open `src/a.ts`).
 
-What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a path the pass
-opened (a word of it, less a trailing `:line`), and the finding's own file opened by the pass. A path the diff shows
+What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a file the pass
+opened, and the finding's own file opened by the pass. A word of the citation, less a trailing `:line`, names a file by
+its full path, or by the end of its path or its bare name when that fits exactly one file among those the diff changes
+and those the pass opened (`citedFiles`). The words are read from the citation as the pass wrote it
+(`citedAsWritten`), because cleaning escapes underscores and backticks; only the cleaned `cited` is kept, shown or
+logged. A path the diff shows
 deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough, unless
 the earlier review's coverage already listed that path as deleted (then the deletion is not a fix, and the file would
 have to be opened like any other). A citation may end its location with punctuation (`src/a.ts:42.`). A
 renamed path follows the new path: the pass must have opened the new path. A path that is now a link, a submodule or a
 directory, or that the diff does not mention and the checkout lacks, is not gone and cannot be opened, so its finding
 stays open. Everything else leaves it open:
+
+**A serious finding also needs a change (`sinceRaised`).** Serious means major or blocker, a security finding, or one
+about what the pull request says it does (the intent lens, or the claim tag). Its `fixed` stands only when, since the
+commit of the review that first raised it, git lists a change to a file it names or to a file the citation names, or,
+for a finding about what the pull request says, the title or description was edited. Findings joined into one entry
+have one cause, so a changed file the citation names counts for every part; each part's file must still have been
+opened. Other findings are not checked this way. At an unchanged commit nothing has changed, so asking for a review
+again cannot clear a serious finding; the owner dismisses one they disagree with.
+
+```text
+ record N:  findings[i].raised = { head, text }        coverage.textHash = SHA-256 of [title, description]
+     │        set by the review that first raised it, copied while the finding is carried
+     ▼
+ review N+1: git diff --name-only --no-renames <raised.head> <head>   once for each raising commit
+     │        (a commit the clone lacks is fetched by its id once)
+     ├─ a named or cited file listed, or (about the text) text hash differs ─► `fixed` may stand
+     ├─ neither ──────────────────────────────────────────────────────────► open, counted `unchanged`
+     └─ git cannot say ───────────────────────────────────────────────────► open, counted `headUnread`
+```
+
+A record made before `raised` was kept gets it from the oldest record of the pull request with a finding of the same
+fingerprint, else from the record being read. Such a record has no text hash, so an edit of the description cannot be
+told and only a changed file clears. Examples: a description finding answered fixed with only the code cited, at a
+commit that changed neither, stays; a minor in the same position is cleared.
 
 | The check | Earlier finding was | Status | Becomes in this review |
 | --- | --- | --- | --- |
@@ -6856,7 +6935,8 @@ A carried finding keeps its lens, category and unmet-claim tag, so it weighs as 
 counts as one, `blockingIntent` for a claim at major or blocker). It has no line (its old line has moved) and is listed in the body, not
 inline. One with the same fingerprint and the same body (whitespace aside) as a blocking finding of this review is
 folded into it: the entry keeps the higher severity and the heavier weight. A carried finding is never linked to a new one
-by the cross-examination, so a different body under the same title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
+by the cross-examination; only the follow-up check's `same_as` links them, so otherwise a different body under the same
+title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
 by a cited fix or it is carried into `blocking`, `dropped` or `nits`, which the existing approval modes already count. There is no new
 approval rule: a re-ask approves when its blocking and question counts allow the mode to (a minor question counting as a minor), and `approvesWithMinors` is
 unchanged for them, so under `balanced` one earlier minor still there is approved with comments, listed, and `strict` posts a
@@ -6881,8 +6961,9 @@ review, any other failure or an unusable answer is charged and recorded as `did 
 Failures. A hard failure of the follow-up pass ends the review with no record, so the earlier record stays the newest.
 The pass is optional like the trace: an ordinary failure or an answer that does not parse leaves every earlier
 finding open and the review goes on (the lens record says `followup`, `ran` false, `did not finish`). The hard failures
-end the review as for the others (`stage` is `followup`). An answer naming an id it was not given, a word other than
-fixed, still or unsure, or two answers for one finding is unusable.
+end the review as for the others (`stage` is `followup`). An answer with a word other than fixed, still or unsure is
+unusable. An answer for an id that was not asked is ignored, and a finding given two different answers is read as not
+answered.
 
 What is posted. Under "Since the last review: fixed N, still open M." the Comment, the approval and the draft list each
 earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence
@@ -6900,9 +6981,11 @@ carries the ask onto that head's job (`carryAskToNewHead` in `watcher.ts` writes
 for it and the approval hold stays off. That review runs the same follow-up check against the newest earlier record and
 may approve when its earlier findings are cleared by cited fixes. This is intended: a push brings the pull request back for a review that may approve.
 
-Known limits (code): the fingerprint matches a finding re-reported under a rephrased title as a second entry (the
-cross-examination does not see carried findings, so it cannot link them); a finding on a file that a pull request
-added and a later commit removed again is not in the diff, so it cannot be cleared and stays open; a record written
+Known limits (code): a finding re-reported in new words is a second entry unless the follow-up pass says `same_as`; a
+part the owner dismissed comes back unlinked if the dismissal is undone; a finding on a file that a pull request
+added and a later commit removed again is not in the diff, so it cannot be cleared and stays open (it may have moved
+unfixed; the owner can dismiss it); a change anywhere in a named file counts,
+a merge of the base branch included; a serious finding whose fix is in a file the answer does not cite stays; a record written
 before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered unless `lowered_holds_approval` is false (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
 not a delta.
 
@@ -6920,7 +7003,8 @@ its files in this folder. All are pure: the passes run through the process port 
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |
 | `headWatch.ts` | `headWatch`: the conditional read of a pull request's head that a running review makes between its passes |
 | `changeRequest.ts` | `kindOf`, `requests`, `entryRequests`, `RequestLevels` and `DEFAULT_REQUEST_LEVELS`: which findings may request changes, from a finding's verdict, kind and severity and the repository's levels (see "Which findings may request changes") |
-| `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `joinLinkedEarlier`, `settleEarlier`, `carryEarlier`, `linkEarlier`, `countFixed`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `linkedSets.ts` | `linkedSets(findings, pairs)`: which findings are one problem, shared by posting (`foldDuplicates.ts`) and the next review's earlier findings |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |

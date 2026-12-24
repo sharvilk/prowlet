@@ -64,8 +64,9 @@ import {
   stepEvents,
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
-import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
+import { earlierFindingsOf, joinLinkedEarlier, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
+import type { FixedCounts } from './panelResult.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
@@ -118,6 +119,32 @@ export const NOTES_CAPPED =
 export const NOTE_QUOTED =
   'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
+
+/** What became of the follow-up check's "fixed" answers, in words; nothing when it gave no answers. */
+export function followUpNote(checked: FixedCounts | undefined): string {
+  if (checked === undefined) return ''
+  const thrown =
+    checked.noFileOpened +
+    checked.nothingCited +
+    checked.contradicted +
+    checked.unchanged +
+    checked.headUnread
+  const why = [
+    ...(checked.noFileOpened > 0 ? [`${checked.noFileOpened} with no file opened`] : []),
+    ...(checked.nothingCited > 0 ? [`${checked.nothingCited} with nothing cited`] : []),
+    ...(checked.contradicted > 0 ? [`${checked.contradicted} also called still there`] : []),
+    ...(checked.unchanged > 0
+      ? [`${checked.unchanged} with no change in a file it names or cites`]
+      : []),
+    ...(checked.headUnread > 0
+      ? [`${checked.headUnread} whose raising commit could not be read`]
+      : []),
+  ].join(', ')
+  return (
+    `; follow-up: answered fixed ${checked.answeredFixed}, accepted ${checked.accepted}, thrown away ${thrown}` +
+    (why === '' ? '' : ` (${why})`)
+  )
+}
 
 /** The closing words about a pass that did not finish and that the review went on without. */
 export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]): string {
@@ -973,16 +1000,22 @@ export async function claimAndReview(
       { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
     ]),
   )
+  const lastRecord = store.getLatestReviewRecord(target.repo, job.number)
   const split = splitDismissedEarlier(
-    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
-      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-    }),
+    earlierFindingsOf(
+      lastRecord,
+      {
+        refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+        loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+      },
+      store.listReviewRecords(target.repo, job.number),
+    ),
     dismissed,
   )
   // A finding an earlier review's note set aside stays set aside while that note is still given to reviews.
   const noteSplit = splitNoteAsideEarlier(split.open, notes, target.repo)
-  const earlier = noteSplit.open
+  // What the record links as one problem is checked once; a part set aside above stays out of it.
+  const earlier = joinLinkedEarlier(noteSplit.open, lastRecord)
   let noteQuoted = false
   // A review nobody asked for asks, between passes, whether its pull request moved on; a dry run posts nothing and an
   // owner-asked review is the owner's to cut short, so neither is stopped by it.
@@ -1249,6 +1282,7 @@ export async function claimAndReview(
     const note =
       (step.note === '' ? '' : `; ${step.note}`) +
       unfinishedNote(record.panel.lenses) +
+      followUpNote(record.panel.earlier?.checked) +
       (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
       (asideSentence === '' ? '' : `; ${asideSentence}`) +
       (memorySentence === '' ? '' : `; ${memorySentence}`)

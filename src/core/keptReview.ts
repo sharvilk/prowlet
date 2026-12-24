@@ -12,7 +12,7 @@
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
-import type { PanelFinding, PanelResult } from './panelResult.js'
+import type { FixedCounts, PanelFinding, PanelResult } from './panelResult.js'
 import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
 import { sumUsage } from './usage.js'
@@ -31,13 +31,22 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
 }
 
+/** The finding this one is linked to: by the follow-up check, else by the cross-examiner. */
+const sameAsOf = (finding: PanelFinding): string | null | undefined =>
+  finding.sameAs ?? finding.examiner?.sameAs
+
 function keptFinding(
+  panel: PanelResult,
   finding: PanelFinding,
   kept: boolean,
   dismissed = false,
   noteAside?: string,
 ): KeptFinding {
   return {
+    raised: finding.raised ?? {
+      head: panel.head,
+      ...(panel.textHash === undefined ? {} : { text: panel.textHash }),
+    },
     id: cleanForRecord(finding.id),
     severity: finding.severity,
     category: finding.category,
@@ -56,9 +65,7 @@ function keptFinding(
     ...(finding.claim === true ? { claim: true as const } : {}),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),
-    ...(finding.examiner?.sameAs == null
-      ? {}
-      : { sameAs: cleanForRecord(finding.examiner.sameAs) }),
+    ...(sameAsOf(finding) == null ? {} : { sameAs: cleanForRecord(sameAsOf(finding) as string) }),
     ...(finding.tiebreak === null
       ? {}
       : {
@@ -72,15 +79,17 @@ function keptFinding(
 
 function findingsOf(panel: PanelResult): KeptFinding[] {
   return [
-    ...panel.blocking.map((f) => keptFinding(f, true)),
-    ...panel.nits.map((f) => keptFinding(f, true)),
-    ...panel.dropped.map((f) => keptFinding(f, false)),
+    ...panel.blocking.map((f) => keptFinding(panel, f, true)),
+    ...panel.nits.map((f) => keptFinding(panel, f, true)),
+    ...panel.dropped.map((f) => keptFinding(panel, f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
-    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped', true)),
+    ...(panel.dismissed ?? []).map((d) =>
+      keptFinding(panel, d.finding, d.held !== 'dropped', true),
+    ),
     // A finding one of the owner's notes set aside is kept as it stood, marked with the note, so the next review keeps
     // it set aside while the note exists and holds it again once the note is gone.
     ...(panel.noteAside ?? []).map((d) =>
-      keptFinding(d.finding, d.held !== 'dropped', false, d.noteId),
+      keptFinding(panel, d.finding, d.held !== 'dropped', false, d.noteId),
     ),
   ]
 }
@@ -125,11 +134,17 @@ function scanOf(scan: ScanStops | undefined): { scan?: ScanStops } {
   }
 }
 
+/** What became of the follow-up check's "fixed" answers, as counts; nothing when the check gave no answers. */
+function followUpOf(panel: PanelResult): { followUp?: FixedCounts } {
+  const checked = panel.earlier?.checked
+  return checked === undefined ? {} : { followUp: { ...checked } }
+}
+
 /** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
 function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
   const keys = (panel.earlier?.entries ?? [])
     .filter((entry) => entry.status === 'fixed')
-    .map((entry) => entry.key)
+    .flatMap((entry) => [entry.key, ...(entry.alsoKeys ?? [])])
   return keys.length === 0 ? {} : { answeredFixed: keys }
 }
 
@@ -145,7 +160,9 @@ function coverageOf(
   return {
     verdictsKept: true,
     ...(handedOver ? { handedOver: true as const } : {}),
+    ...(panel.textHash === undefined ? {} : { textHash: panel.textHash }),
     ...answeredFixedOf(panel),
+    ...followUpOf(panel),
     ...(foldDuplicates === undefined ? {} : { foldDuplicates }),
     readInFull: paths(coverage.filesCovered.filter((path) => !opened.has(path))),
     diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead, ...opened]),
