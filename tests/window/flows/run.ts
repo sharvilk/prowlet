@@ -427,6 +427,14 @@ flow(
         'reviewed in parts: 2 groups of code ran. It was planned as mostly recorded data.',
       ])
         await has(page, text)
+      // The picture is of what a person sees: the panel scrolled clear of the status bar.
+      await page.eval("document.querySelector('.files-fold').scrollIntoView({ block: 'center' })")
+      assert.ok(
+        await page.eval<boolean>(
+          "document.querySelector('.files-fold').getBoundingClientRect().bottom <= document.getElementById('statusbar').getBoundingClientRect().top",
+        ),
+        'the "Files read" panel is not covered by the status bar',
+      )
       await page.shotOf('big-review-files', '.files-fold')
       await page.shotOf('big-review-passes', '.passes')
     })
