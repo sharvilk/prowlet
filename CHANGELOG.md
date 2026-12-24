@@ -30,6 +30,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A branch with a merge rule PRowlet cannot check (code scanning, required deployments) no longer pays for a second
   reading before an approval that could never be given. The review gives the rule as its reason, as before, and leaves
   no held approval: removing the rule does not approve that commit; ask for the review again.
+- A review is no longer thrown away, and started again from the beginning, the first time a lens, the
+  cross-examination or the refuter answers with something PRowlet cannot read. That pass is asked once more in the same
+  review, and only the second answer counts. At most two passes of a review are asked again, and `prowlet log` says
+  which. A big pull request is reviewed as before.
+- The failure for such an answer no longer says it "is not JSON", which was not always so. It says the answer could not
+  be read, how long it was, and whether it held no JSON object, one that does not parse, or several different ones.
 - A review no longer ends when the follow-up check's second try is given a prompt too large for it: the answers of the
   first try stand.
 
