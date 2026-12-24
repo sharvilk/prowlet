@@ -70,6 +70,14 @@ function keptFinding(
     ...outsideOf(finding.outside),
     ...(finding.wasOutside === true ? { wasOutside: true as const } : {}),
     ...(finding.claim === true ? { claim: true as const } : {}),
+    ...(finding.severity === 'nit'
+      ? {}
+      : {
+          mustFix:
+            finding.mustFix === undefined
+              ? null
+              : { must: finding.mustFix.must, why: cleanForRecord(finding.mustFix.why) },
+        }),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),
     ...(sameAsOf(finding) == null ? {} : { sameAs: cleanForRecord(sameAsOf(finding) as string) }),

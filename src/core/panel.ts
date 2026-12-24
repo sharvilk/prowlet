@@ -1777,6 +1777,7 @@ async function runPasses(
   ): boolean {
     const softens =
       verdict.verdict !== 'confirmed' ||
+      verdict.mustFix?.must === false ||
       (verdict.severity !== undefined &&
         SEVERITIES.indexOf(verdict.severity) < SEVERITIES.indexOf(finding.severity))
     const path = comparablePath(finding.path)
@@ -1794,6 +1795,13 @@ async function runPasses(
     verdict: FindingVerdict,
     opened: ReadonlySet<string>,
   ): void {
+    // "It can follow" counts only from a pass that opened the file; "fix it first" holds, so it needs no proof. A
+    // later answer replaces an earlier one, and one that says nothing leaves nothing.
+    delete finding.mustFix
+    const read = !unopenable(finding) && opened.has(comparablePath(finding.path))
+    if (verdict.mustFix !== undefined && (verdict.mustFix.must || read)) {
+      finding.mustFix = verdict.mustFix
+    }
     // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
     // only applies, when the verifier read the file it names and said why. Without both it stays blocking
     // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
@@ -1826,6 +1834,8 @@ async function runPasses(
             : null
     if (unfounded === null || verdict.verdict === 'confirmed') unjudged.delete(finding)
     else unjudged.add(finding)
+    // A verdict thrown away takes its answer with it.
+    if (unfounded !== null && verdict.verdict !== 'confirmed') delete finding.mustFix
     if (unfounded === null) {
       finding.verdict = verdict.verdict
       finding.verifierReason = verdict.reason

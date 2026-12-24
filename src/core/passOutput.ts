@@ -6,6 +6,7 @@
 import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
 import type { FindingVerdict, Result, Verdict } from './engineTypes.js'
+import { MUST_FIX_LIMIT } from './prompts.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, scrubText, validateFindings } from './findings.js'
 import type {
   Finding,
@@ -13,6 +14,7 @@ import type {
   Severity,
   TextSignals,
   ValidatedFindings,
+  MustFix,
 } from './findings.js'
 import { isRecord } from './jsonShape.js'
 
@@ -318,7 +320,7 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   }
   const byId = new Map<
     string,
-    { verdict: Verdict; reason: string; severity?: Severity; outside?: true }
+    { verdict: Verdict; reason: string; severity?: Severity; outside?: true; mustFix?: MustFix }
   >()
   let signals = NO_SIGNALS
   // A rejection names a position, never what the model wrote: its words could carry a link or a secret.
@@ -347,6 +349,9 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
       )
     }
     signals = addSignals(signals, reason.signals)
+    const asked = item.verdict === 'refuted' ? undefined : readMustFix(item)
+    if (asked !== undefined) signals = addSignals(signals, asked.signals)
+    const mustFix = asked === undefined ? {} : { mustFix: asked.answer }
     const corrected = item.verdict === CORRECTED
     if (
       corrected &&
@@ -367,6 +372,7 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
         verdict: 'unsure',
         reason: reason.text === '' ? OUTSIDE_REASON : OUTSIDE_REASON_PREFIX + reason.text,
         outside: true,
+        ...mustFix,
         ...(corrected && reason.text.trim() !== '' && typeof item.severity === 'string'
           ? { severity: item.severity as Severity }
           : {}),
@@ -376,6 +382,7 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
     byId.set(item.id, {
       verdict: corrected ? 'confirmed' : (item.verdict as Verdict),
       reason: reason.text,
+      ...mustFix,
       ...(corrected && typeof item.severity === 'string'
         ? { severity: item.severity as Severity }
         : {}),
@@ -393,6 +400,21 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
       }),
     },
   }
+}
+
+/**
+ * The "must_fix" of one answer: undefined unless it is a boolean, so nothing else ever reads as "it can follow". An odd
+ * sentence (not text, too long, one that would not settle) is dropped, never the answer.
+ */
+function readMustFix(
+  item: Record<string, unknown>,
+): { answer: MustFix; signals: TextSignals } | undefined {
+  if (typeof item.must_fix !== 'boolean') return undefined
+  const raw = typeof item.must_fix_why === 'string' ? item.must_fix_why : ''
+  const flat = raw.length > REASON_LIMIT ? '' : raw.replace(/\s+/g, ' ').trim()
+  const done = flat.length > MUST_FIX_LIMIT ? null : scrubText(flat, 'line')
+  const why = done === null || done.text.length > MUST_FIX_LIMIT ? '' : done.text
+  return { answer: { must: item.must_fix, why }, signals: done?.signals ?? NO_SIGNALS }
 }
 
 /** What the tie-break settled one unit as. */

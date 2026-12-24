@@ -164,6 +164,12 @@ export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
 /** Which pass and lens produced a finding. Set by PRowlet, never read from the model's answer. */
 export type FindingSource = { pass: 'reviewer'; lens: string }
 
+/**
+ * The verifier's answer to "must this be fixed before merging?": `must`, and one cleaned sentence (empty when it gave
+ * none that can be shown).
+ */
+export type MustFix = { must: boolean; why: string }
+
 export type Finding = {
   /** Unique within one answer. */
   id: string
@@ -188,6 +194,8 @@ export type Finding = {
    * description or commit messages claim. Only the value `true` counts; anything else is false.
    */
   claim?: boolean
+  /** Set by the verifier or the follow-up check, never by a finder. Absent: nobody answered, which is never "no". */
+  mustFix?: MustFix
   /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the

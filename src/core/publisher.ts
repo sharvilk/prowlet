@@ -114,6 +114,11 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
       return null
     }
   }
+  if (f.mustFix !== undefined) {
+    const { mustFix } = f
+    if (!isRecord(mustFix) || typeof mustFix.must !== 'boolean') return null
+    if (typeof mustFix.why !== 'string' || !stable(mustFix.why, 'line')) return null
+  }
   for (const n of [f.line, f.endLine]) {
     if (n !== null && !isCount(n)) return null
   }
