@@ -1,10 +1,11 @@
-// The window's "Post the draft": submits the private draft review PRowlet left on a pull request as a Comment, from
-// the owner's own account, after one more look at everything that could have changed since the draft was written.
-// It is the only code that posts an existing draft. It never approves and never requests changes: the writer's call
+// "Post the draft", from the window or from `prowlet tui`: submits the private draft review PRowlet left on a pull
+// request as a Comment, from the owner's own account, after one more look at everything that could have changed since
+// the draft was written. It is the only code that posts an existing draft. It never approves and never requests changes: the writer's call
 // has the event fixed to COMMENT.
 //
 //   pull request ─► store: newest outcome is a draft with a review id ─► the repository is allow-listed
 //        │             no administrator's switch-off ─► PRowlet is not paused ─► the stored login is the pinned account
+//        │             from the terminal: it is the draft the question was about
 //        ▼
 //   GitHub (read): the pull request is open and still at the draft's head
 //                  the viewer's pending review for that head carries PRowlet's marker and is the recorded review
@@ -14,8 +15,8 @@
 //
 // The local refusals come first and ask GitHub nothing. The approvals switch, the no-approve label and a repository's
 // `approve = false` do not stop a post: a Comment is not an approval, and a repository left on `publish = "draft"` can
-// still be posted by the owner's own click. Every refusal is one sentence and writes nothing. The sentences are the
-// window's own words; none carries text from GitHub or from the pull request.
+// still be posted by the owner's own click. Every refusal is one sentence and writes nothing. The sentences are fixed
+// words; none carries text from GitHub or from the pull request.
 
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
@@ -35,7 +36,13 @@ import {
 
 const SYNOPSIS = 'post-draft <owner/repo#N | link>'
 
-/** The refusals, in the words the window shows. */
+/** A private draft PRowlet left: its commit and its review id on GitHub. */
+export type DraftRef = { head: string; reviewId: number }
+
+/** Where the owner said yes; from the terminal with the draft its question was about. */
+export type PostedFrom = { where: 'window' } | { where: 'terminal'; draft: DraftRef }
+
+/** The refusals, in the words the owner reads. */
 export const POST_REFUSALS = {
   noDraft: 'there is no PRowlet draft waiting on this pull request',
   notListed:
@@ -43,6 +50,7 @@ export const POST_REFUSALS = {
   adminOff:
     'Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works',
   paused: 'PRowlet is paused; resume it first',
+  changed: 'PRowlet has left another draft since you were asked; look at it first',
   noLogin: 'PRowlet has not signed in to GitHub yet, so it cannot tell whose draft this is',
   wrongAccount: 'GitHub is answering as another account than the one PRowlet is pinned to',
   unreadable: 'GitHub could not be asked just now; try again in a minute',
@@ -66,7 +74,7 @@ export const POSTED_SENTENCE = (repo: string, number: number, head: string): str
 /** The local record of a post that went out: false when the store could not be brought up to date. */
 function recordPost(
   store: WatchStore,
-  post: { repo: string; number: number; jobId: number; headSha: string },
+  post: { repo: string; number: number; jobId: number; headSha: string; from: PostedFrom },
   now: number,
 ): boolean {
   try {
@@ -77,7 +85,7 @@ function recordPost(
         repo: post.repo,
         number: post.number,
         headSha: post.headSha,
-        detail: 'you posted the draft as a Comment review from the window',
+        detail: `you posted the draft as a Comment review from the ${post.from.where}`,
       },
       now,
     )
@@ -87,7 +95,7 @@ function recordPost(
   }
 }
 
-export async function postDraftCommand(context: CommandContext): Promise<number> {
+export async function postDraftCommand(context: CommandContext, from: PostedFrom): Promise<number> {
   const [text, ...rest] = context.args
   if (rest.length > 0) return usage(context, SYNOPSIS)
   const ref = readPullRef(context, text, SYNOPSIS)
@@ -109,6 +117,12 @@ export async function postDraftCommand(context: CommandContext): Promise<number>
     if (state.login === null) return refuse(POST_REFUSALS.noLogin)
     if (state.login.toLowerCase() !== config.github.account.toLowerCase()) {
       return refuse(POST_REFUSALS.wrongAccount)
+    }
+    if (
+      from.where === 'terminal' &&
+      (from.draft.head !== waiting.headSha || from.draft.reviewId !== waiting.reviewId)
+    ) {
+      return refuse(POST_REFUSALS.changed)
     }
 
     const http = app.github()
@@ -145,7 +159,7 @@ export async function postDraftCommand(context: CommandContext): Promise<number>
     }
 
     const now = clock.now()
-    const recorded = recordPost(store, { repo, number, ...waiting }, now)
+    const recorded = recordPost(store, { repo, number, ...waiting, from }, now)
     context.io.out(
       `${POSTED_SENTENCE(repo, number, waiting.headSha)}${recorded ? '' : RECORD_LAG}\n`,
     )

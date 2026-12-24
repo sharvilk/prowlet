@@ -9,7 +9,7 @@
 // The window's actions (pause, resume, review again, dismiss, dismiss a finding with or without keeping its reason as a
 // note, undo a dismissal, post the draft, keep a note, remove a note) run the terminal's own command handlers
 // (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`, `dismissFindingCommand`,
-// `undismissFindingCommand`, `rememberCommand`, `memoryCommand`; `postDraftCommand` is the window's own) with the same ports,
+// `undismissFindingCommand`, `rememberCommand`, `memoryCommand`, and `postDraftCommand`, which `prowlet tui` runs too) with the same ports,
 // each with an `Io` that keeps what the command printed; the answer is the command's last line, cleaned like the
 // terminal UI's notice. A question and its cancel are not commands run whole: they call the storing half of
 // `prowlet ask` (askEnqueue.ts) and the store's cancel, and wake the service's chat worker; neither waits for it.
@@ -196,7 +196,8 @@ export function windowActions(
         '--ref',
         seen.ref,
       ]),
-    postDraft: (repo, number) => run(postDraftCommand, [`${repo}#${number}`]),
+    postDraft: (repo, number) =>
+      run((context) => postDraftCommand(context, { where: 'window' }), [`${repo}#${number}`]),
     rememberNote: (repo, text) => run(rememberCommand, [repo, text]),
     removeNote: (id) => run(memoryCommand, ['remove', id]),
   }

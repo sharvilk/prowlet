@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
 import { DISMISS_LOG_DETAIL } from '../../src/core/command-dismiss.js'
+import { markerFor } from '../../src/core/marker.js'
 import {
   ACTIVITY_ROWS,
   NO_TERMINAL_LINE,
@@ -27,6 +28,9 @@ import type {
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { fakeLinks, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
+import { fakeWriter } from '../fakeWriter.js'
+import type { FakeWriter } from '../fakeWriter.js'
+import { pullJson } from '../fixtures/github.js'
 import { PALETTE_ESCAPE, escapesOf, hasControl, stripEscapes } from '../tuiFixtures.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
@@ -203,6 +207,7 @@ async function start(
     config?: { kind: 'unreadable' } | { kind: 'text'; text: string }
     inspect?: () => Promise<{ held: true; pid: number }>
     github?: FakeGithub
+    writer?: FakeWriter
   } = {},
 ): Promise<Rig> {
   const base = fakePorts({ clock: fixedClock(T0) })
@@ -240,6 +245,9 @@ async function start(
         Promise.resolve(options.config ?? { kind: 'text' as const, text: WATCH_ALL }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       ...(options.github === undefined ? {} : { github: () => options.github as FakeGithub }),
+      ...(options.writer === undefined
+        ? {}
+        : { submitWriter: () => (options.writer as FakeWriter).writer }),
       lock: {
         ...base.app.lock,
         inspect: options.inspect ?? (() => Promise.resolve({ held: true as const, pid: 4123 })),
@@ -936,6 +944,190 @@ describe('prowlet tui: review again at the same head', () => {
     store.claimNext(T0)
     rig.screen.press('r')
     await shows(rig, 'Reviewing now')
+    await rig.stop()
+  })
+})
+
+describe('prowlet tui: posting the draft', () => {
+  const HEAD = 'a'.repeat(40)
+  /** A finished review that left a draft on the commit. */
+  const reviewedAt = (headSha: string, reviewId: number, at: number): void => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: at - HOUR,
+        fingerprint: null,
+        detail: null,
+      },
+      job(412, { state: 'queued', headSha }),
+    )
+    const claimed = store.claimNext(at - HOUR)
+    assert.ok(claimed)
+    store.finish(
+      claimed.id,
+      'done',
+      at,
+      1,
+      false,
+      row({ jobId: claimed.id, headSha, reviewId: String(reviewId), createdAt: at }),
+      { kind: 'needs_you', reviewId, postedHead: headSha, repositoryId: '5001' },
+    )
+  }
+  const drafted = (): { github: FakeGithub; writer: FakeWriter } => {
+    reviewedAt(HEAD, 5150, T0 - 2 * HOUR)
+    store.patchState({ login: 'octo-owner' })
+    const github = new FakeGithub()
+    github.on(
+      '/repos/acme/api/pulls/412$',
+      json(200, pullJson({ repo: 'acme/api', number: 412, head: HEAD })),
+    )
+    github.on(
+      '/repos/acme/api/pulls/412/reviews',
+      json(200, [
+        {
+          id: 5150,
+          user: { login: 'octo-owner' },
+          state: 'PENDING',
+          body: `Findings.\n\n${markerFor(HEAD)}`,
+        },
+      ]),
+    )
+    return { github, writer: fakeWriter() }
+  }
+
+  it('P asks with the pull request and the commit; n posts nothing; y posts it as a Comment and the item leaves the list', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(150, 30)
+    rig.screen.press('P')
+    await shows(
+      rig,
+      'Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit aaaaaaa)? (y/n)',
+    )
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    assert.deepEqual(github.calls, [], 'GitHub is asked nothing before a yes')
+    assert.deepEqual(writer.calls, [])
+    rig.screen.press('P')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'posted the draft on acme/api#412 as a Comment review (commit aaaaaaa)')
+    assert.deepEqual(writer.submitted(), [
+      { repo: 'acme/api', number: 412, reviewId: 5150, commitId: HEAD },
+    ])
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'posted')
+    assert.equal(store.listInboxCandidates(10).length, 0)
+    await rig.stop()
+  })
+
+  it('posts nothing when a new review left another draft while the question was open', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(150, 30)
+    rig.screen.press('P')
+    await shows(rig, '(commit aaaaaaa)? (y/n)')
+    reviewedAt('b'.repeat(40), 5151, T0 - HOUR)
+    rig.screen.press('y')
+    await shows(rig, 'PRowlet has left another draft since you were asked; look at it first')
+    assert.deepEqual(github.calls, [])
+    assert.deepEqual(writer.calls, [])
+    await rig.stop()
+  })
+
+  it('a long paste, which arrives in several pieces, posts nothing', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    const text = 'Please check why the retry loop never ends, and say why you think so. '.repeat(30)
+    for (let at = 0; at < text.length; at += 1022) {
+      rig.screen.press(text.slice(at, at + 1022))
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    assert.ok(text.slice(1022).includes('y'), 'a later piece holds a y')
+    assert.deepEqual(github.calls, [])
+    assert.deepEqual(writer.calls, [])
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    await rig.stop()
+  })
+
+  it('takes no answer while the window is too small to show the question', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(19, 30)
+    rig.screen.press('P')
+    await shows(rig, 'the window is')
+    rig.screen.press('y')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.deepEqual(writer.calls, [])
+    rig.screen.resize(150, 30)
+    await shows(rig, '(commit aaaaaaa)? (y/n)')
+    rig.screen.press('n')
+    await rig.stop()
+  })
+
+  it('left while the draft is being posted, it says in the terminal how the post ended', async () => {
+    const { github, writer } = drafted()
+    let answer!: () => void
+    const held = new Promise<void>((resolve) => (answer = resolve))
+    const real = writer.writer.submitPendingReview
+    writer.writer.submitPendingReview = async (input) => {
+      const result = await real(input)
+      await held
+      return result
+    }
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.press('P')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await waitFor(() => writer.submitted().length === 1, 'the post to start')
+    rig.screen.press('\u0003')
+    await waitFor(() => rig.out.length === 1, 'the line that it waits')
+    assert.equal(rig.screen.rawOn, false, 'the terminal is given back first')
+    answer()
+    assert.equal(await rig.done, 130)
+    assert.deepEqual(rig.out, [
+      'prowlet: the draft was being posted; waiting for the answer (Ctrl-C again leaves without it)\n',
+      'prowlet: posted the draft on acme/api#412 as a Comment review (commit aaaaaaa)\n',
+    ])
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'posted')
+  })
+
+  it('a y typed ahead with the P posts nothing', async () => {
+    const { github, writer } = drafted()
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.press('Py')
+    await shows(rig, 'press y or n')
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    assert.deepEqual(writer.calls, [])
+    await rig.stop()
+  })
+
+  it('shows the refusal in one line when the pull request moved, and writes nothing', async () => {
+    const { github, writer } = drafted()
+    github.on(
+      '/repos/acme/api/pulls/412$',
+      json(200, pullJson({ repo: 'acme/api', number: 412, head: 'f'.repeat(40) })),
+    )
+    const rig = await start({ github, writer })
+    await opened(rig)
+    rig.screen.resize(150, 30)
+    rig.screen.press('P')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'the pull request has a newer commit than the draft; review it again instead')
+    assert.deepEqual(writer.calls, [])
     await rig.stop()
   })
 })

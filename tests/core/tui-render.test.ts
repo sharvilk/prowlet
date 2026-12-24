@@ -166,10 +166,45 @@ describe('the inbox screen, plain', () => {
     )
   })
 
+  it('asks before it posts a draft, always naming it as a Comment, and shows the draft on the detail screen', () => {
+    const key = `${NEEDS_FIRST.repo}#${NEEDS_FIRST.number}`
+    const base = initialState(
+      snapshot({ drafts: { [key]: { head: 'abc1234'.padEnd(40, '0'), reviewId: 5150 } } }),
+    )
+    const asked = (width: number): string =>
+      render(keys(base, 'P'), plainView(width, 12)).at(-1) ?? ''
+    assert.equal(
+      asked(160),
+      ' Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)? (y/n)',
+    )
+    assert.equal(
+      asked(110),
+      ' Post the draft on acme/api#412 as a Comment, with any comment you added to it (commit abc1234)? (y/n)',
+    )
+    // the commit is named at every width an owner is likely to have, the name cut from its start before it
+    assert.equal(asked(80), ' Post the draft on acme/api#412 as a Comment (abc1234)? (y/n)')
+    assert.equal(asked(60), ' Post the draft on …e/api#412 as a Comment (abc1234)? (y/n)')
+    const detail = render(keys(base, 'enter'), plainView(120, 30))
+    assert.ok(
+      detail.includes(
+        '  draft         private, on commit abc1234; P posts it as a Comment, with any comment you added to it on GitHub',
+      ),
+      detail.join('\n'),
+    )
+    const without = render(keys(inbox(), 'enter'), plainView(100, 30))
+    assert.ok(!without.some((line) => line.startsWith('  draft ')))
+  })
+
   it('ends every question with (y/n) and keeps the number of a long name', () => {
     const long = item({ id: 9, repo: 'octo/insights-dashboard-web', number: 1234 })
-    const base = initialState(snapshot({ needsYou: [long], recent: [] }))
-    for (const key of ['d', 'R']) {
+    const base = initialState(
+      snapshot({
+        needsYou: [long],
+        recent: [],
+        drafts: { 'octo/insights-dashboard-web#1234': { head: 'a'.repeat(40), reviewId: 1 } },
+      }),
+    )
+    for (const key of ['d', 'R', 'P']) {
       for (const width of [80, 60, 30]) {
         const line = render(keys(base, key), plainView(width, 12)).at(-1) ?? ''
         assert.ok(line.endsWith('(y/n)'), `${key} ${width}: ${line}`)

@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet tui` can post PRowlet's private draft: `P` on a pull request asks, naming it and the draft's commit, and `y`
+  posts the draft as a Comment review from your GitHub account. It is what the window's **Post as a Comment review**
+  does, with the same checks. If PRowlet has left another draft since the question, nothing is posted.
+
 ### Changed
 
 - A pull request left for you to review now says so when a private draft is waiting: "Draft ready, your own review
@@ -42,6 +48,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   before: a longer one, or one with a way up or out that is over 512 characters or has more than 64 alternatives.
 - The same check now sees two more ways out: braces written so that they hide a folder outside, and a `..` with a space
   behind it.
+
+### Security
+
+- `prowlet tui`: a long paste could answer an open question, since the terminal delivers it in pieces and a `y` in a
+  later piece counted. It could dismiss an item or queue a review. A `y` or `n` now counts only when it arrives alone.
 
 ## [0.1.0-beta.20] - 2026-12-24
 

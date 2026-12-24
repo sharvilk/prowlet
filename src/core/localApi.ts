@@ -27,7 +27,7 @@
 //                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
 //                      be in the store (else 404). Each runs a fixed command, through `WindowActions` (the terminal's
-//                      own for all but post-draft, which is the window's own), and answers with its sentence.
+//                      own; post-draft is what the P key of `prowlet tui` runs), and answers with its sentence.
 //   POST /api/findings/dismiss    { repository, number, id, head, ref, reason, includeSameTitle?, remember? }   the same guards; the pull request must
 //   POST /api/findings/undismiss  { repository, number, id, head, ref }           be in the store (else 404); a field of
 //                      another shape or any other field is a 400. `head` is the head of the review record the finding was
@@ -411,7 +411,7 @@ export type FindingSeen = { head: string; ref: string }
 /**
  * The things a session may ask for: all but one are the very command the terminal runs (`prowlet pause`, `resume`,
  * `review`, `dismiss`, `dismiss-finding`, `undismiss-finding`, `remember`, `memory remove`) with the same checks, and
- * post-draft is the window's own, with the checks in `postDraft.ts`; `ask` and `cancelAsk` are the storing half of
+ * post-draft, which has no command, runs `postDraft.ts` as the P key of `prowlet tui` does; `ask` and `cancelAsk` are the storing half of
  * `prowlet ask` and its cancel. `repo` is the lower-case `owner/name` the path named.
  */
 export type WindowActions = {

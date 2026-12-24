@@ -1,12 +1,13 @@
-// `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
-// GitHub, never the token), writes only through the actions, and refreshes itself every few seconds; the keys that
-// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume`, `prowlet review`,
-// `prowlet dismiss-finding` and `prowlet undismiss-finding`.
+// `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records, writes only
+// through the actions, and refreshes itself every few seconds; the keys that change anything run the very same commands
+// as `prowlet dismiss`, `prowlet pause`, `prowlet resume`, `prowlet review`, `prowlet dismiss-finding` and
+// `prowlet undismiss-finding`. Only posting a draft (`postDraft.ts`, the code the window's button runs) asks GitHub and
+// uses the token, after a yes to a question that names the pull request and the draft's commit.
 //
 //   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
 //                               │ action
 //                               ▼
-//             quit · refresh · dismiss · review · dismiss-finding · undismiss-finding · pause · resume · copy · open
+//             quit · refresh · dismiss · review · post-draft · dismiss-finding · undismiss-finding · pause · resume · copy · open
 //                                                                                     (this file runs them)
 //   timer (the sleeper port) ─► refresh: loadSnapshot reads the store, `withData` keeps the selection
 //
@@ -28,6 +29,8 @@ import { dismissCommand } from './command-dismiss.js'
 import { dismissFindingCommand, undismissFindingCommand } from './command-findings.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
+import { postDraftCommand } from './postDraft.js'
+import { waitingDraft } from './pullDetail.js'
 import { errorCodeOf } from './engineTypes.js'
 import { findingsViewOf, holdSettingsOf } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
@@ -35,7 +38,7 @@ import { cleanLine } from './notifyEvent.js'
 import type { Ports, StopSignal } from './ports.js'
 import { parseKeys } from './tui-keys.js'
 import type { ColorMode } from './tui-render.js'
-import { maxScroll, render } from './tui-render.js'
+import { maxScroll, render, tooSmall } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
 import { dashboardData } from './tui-data.js'
@@ -65,6 +68,10 @@ export const ACTIVITY_ROWS = 200
 
 const NOTICE_MAX = 400
 const ANSWER_HINT = 'press y or n'
+const POST_UNDER_WAY =
+  'the draft was being posted; waiting for the answer (Ctrl-C again leaves without it)'
+const POST_UNKNOWN =
+  'it is not known whether the draft was posted; look at the pull request on GitHub'
 const PBCOPY = '/usr/bin/pbcopy'
 const COPY_TIMEOUT_MS = 5_000
 
@@ -127,6 +134,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
     const waits = firstReviewWaits(store, config.watch, now).until
     const pulls: Record<string, PullView> = {}
     const pullsTruncated: Record<string, boolean> = {}
+    const drafts: Snapshot['drafts'] = {}
     for (const item of [...inbox.needsYou, ...inbox.recent]) {
       if (item.repo === null || item.number === null || item.url === null) continue
       const key = pullKey(item.repo, item.number)
@@ -139,13 +147,16 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         store.listPullEvents(item.repo, item.number, PULL_EVENT_ROWS + 1),
         PULL_EVENT_ROWS,
       )
+      const outcomes = store.listOutcomes(item.repo, item.number)
+      const draft = waitingDraft(outcomes)
+      if (draft !== null) drafts[key] = { head: draft.headSha, reviewId: draft.reviewId }
       pulls[key] = pullView({
         repo: item.repo,
         number: item.number,
         notifications: notifications.rows,
         jobs,
         firstWaits: waits,
-        outcomes: store.listOutcomes(item.repo, item.number),
+        outcomes,
         events: pullEvents.rows,
         state,
         now,
@@ -166,6 +177,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       activityTruncated: events.length > ACTIVITY_ROWS,
       pulls,
       pullsTruncated,
+      drafts,
       dashboard: dashboardData({
         jobs,
         notifications: rows,
@@ -200,7 +212,7 @@ export const uiCommand: Handler = async (context: CommandContext): Promise<numbe
   let failed = false
   let code = 0
   try {
-    code = await session(ports, color, first.snapshot)
+    code = await session(ports, color, first.snapshot, (line) => io.out(`prowlet: ${line}\n`))
   } catch (error) {
     failed = true
     crash = error
@@ -212,7 +224,12 @@ export const uiCommand: Handler = async (context: CommandContext): Promise<numbe
   return code
 }
 
-async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise<number> {
+async function session(
+  ports: Ports,
+  color: ColorMode,
+  first: Snapshot,
+  say: (line: string) => void,
+): Promise<number> {
   const { screen } = ports
   let state: UiState = initialState(first)
   const aborted = new AbortController()
@@ -258,14 +275,24 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
 
   /** Runs one of the commands the keys stand for, shows its answer, then reads the store again. */
   const runCommand = async (handler: Handler, commandArgs: readonly string[]): Promise<void> => {
+    await showAnswer(await answerOf(handler, commandArgs))
+  }
+
+  const answerOf = async (handler: Handler, commandArgs: readonly string[]): Promise<string> => {
     const printed = capture()
     const exit = await handler({ args: commandArgs, io: printed.io, ports })
     const answer = lastLine(printed.text())
-    const notice = answer === '' ? `finished with exit code ${exit}` : answer
-    if (closed) return
-    state = withNotice(state, notice)
-    await refresh(notice)
+    return answer === '' ? `finished with exit code ${exit}` : answer
   }
+
+  const showAnswer = async (answer: string): Promise<void> => {
+    if (closed) return
+    state = withNotice(state, answer)
+    await refresh(answer)
+  }
+
+  /** The answer of a draft being posted, while it is: the one action whose result must be told even after the screen is left. */
+  const underWay: { post: Promise<string> | null } = { post: null }
 
   const copy = async (url: string): Promise<void> => {
     let copied = false
@@ -358,6 +385,21 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
         await runCommand(reviewCommand, [pullKey(item.repo, item.number)])
         return
       }
+      case 'post-draft': {
+        const { item, draft } = action
+        if (item.repo === null || item.number === null) return show('this item has no pull request')
+        const post = answerOf(
+          (context) => postDraftCommand(context, { where: 'terminal', draft }),
+          [pullKey(item.repo, item.number)],
+        )
+        underWay.post = post
+        const answer = await post
+        // left while it ran: the way out below tells the answer
+        if (closed) return
+        underWay.post = null
+        await showAnswer(answer)
+        return
+      }
     }
   }
 
@@ -368,13 +410,16 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
   }
 
   // Input chunks are numbered as they arrive; `askedAt` is how many had arrived when the open question was drawn.
-  // A y or n from a chunk up to that number was typed before the question could be seen, so it is no answer.
+  // A y or n from a chunk up to that number was typed before the question could be seen, so it is no answer. Neither is
+  // one that came with other keys: a long paste arrives in several chunks, so a later one can hold a y nobody meant.
   let arrived = 0
   let askedAt = 0
 
-  const onKey = (key: string, chunk: number): Promise<void> => {
+  const onKey = (key: string, chunk: number, alone: boolean): Promise<void> => {
     if (closed) return Promise.resolve()
-    if (state.confirm !== null && (key === 'y' || key === 'n') && chunk <= askedAt) {
+    const answering = state.confirm !== null && (key === 'y' || key === 'n')
+    // a window too small to draw the question has not asked it
+    if (answering && (chunk <= askedAt || !alone || tooSmall(screen.size()))) {
       show(ANSWER_HINT)
       return Promise.resolve()
     }
@@ -396,7 +441,7 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
         if (keys.includes('ctrl-c')) return finish(EXIT_SIGINT)
         const chunkNumber = ++arrived
         enqueue(async () => {
-          for (const key of keys) await onKey(key, chunkNumber)
+          for (const key of keys) await onKey(key, chunkNumber, keys.length === 1)
         })
       },
       onResize: () => enqueue(draw),
@@ -418,5 +463,9 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     closeInput()
     closed = true
     screen.write(LEAVE_SCREEN)
+    if (underWay.post !== null) {
+      say(POST_UNDER_WAY)
+      say(await underWay.post.catch(() => POST_UNKNOWN))
+    }
   }
 }

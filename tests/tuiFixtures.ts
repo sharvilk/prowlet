@@ -150,6 +150,7 @@ export function snapshot(
     recent?: InboxItem[]
     health?: HealthView
     dashboard?: DashboardData
+    drafts?: Snapshot['drafts']
   } = {},
 ): Snapshot {
   const needsYou = over.needsYou ?? [NEEDS_FIRST, NEEDS_SECOND]
@@ -223,6 +224,7 @@ export function snapshot(
     activityTruncated: false,
     pulls,
     pullsTruncated: {},
+    drafts: over.drafts ?? {},
     dashboard: over.dashboard ?? dashboard(),
   }
 }
