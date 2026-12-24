@@ -1322,11 +1322,10 @@ out of money before it finished: each had at most $6. Raise `big_review_budget_u
 
 **Read again before an approval, part by part.** A part is traced at `trace_effort`; the pass across runs at the deeper of
 that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for each part that was read and had no trace
-as deep as an approval needs, the lighter batches included (skimmed files are never in it). The second reading of the
-It also holds one for a part whose trace was taken from a review of an earlier commit, however deep it was: a reading
-of another commit is not the second reading of this one ("A big review keeps the passes it finished"). The second reading of the
-panel ("The second trace before an approval") runs those one after another instead of one prompt with the whole diff, each
-with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
+as deep as an approval needs, the lighter batches included (skimmed files are never in it). It also holds one for a part
+whose trace was taken from a review of an earlier commit, however deep it was: a reading of another commit is not the
+second reading of this one ("A big review keeps the passes it finished"). The second reading of the panel ("The second
+trace before an approval") runs those one after another instead of one prompt with the whole diff, each with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
 review with a hold (`big_*`) never pays for it.
 
 ```text
@@ -1397,7 +1396,7 @@ of the same pull request pays for the parts that changed, the pass across and th
 ```text
  first review:  plan ✓  part 1 ✓ ✓ ✓ ✓   part 2 ✓ ✓ ✓ ✓   part 3 ✗ (usage limit, kill, new commit)
                   │         └──── each kept the moment its answer was read ────┘
-                  ▼   table kept_passes: hash, pass, commit, cost, parsed answer, paths opened and searched
+                  ▼   table kept_passes: hash, pass, commit, parsed answer, paths opened and searched
  next review:   the plan: a kept one younger than two days, under the same model, effort, tools and version,
                   that still serves the files?                                        no ─► ask the diagnosis
                 each pass of a part:
@@ -1405,6 +1404,8 @@ of the same pull request pays for the parts that changed, the pass across and th
                            tools, PRowlet's version) equal?                           no ─► run it
                   younger than two days?                                              no ─► run it
                   no file it opened or searched changed since its commit (git)?       no ─► run it
+                  a security pass that searched everything, where the review could
+                  approve: no file at all changed since its commit?                   no ─► run it
                   yes ─► its answer goes through the same parser, note cleaning, placing and checks; free
                 always run again: across the parts, follow-up, cross-examination, verifier, tie-break, top-up,
                                   second reading
@@ -1415,7 +1416,7 @@ pass. Everything else runs again, so the checks that drop or keep a finding alwa
 finding is placed on the new diff and sent to the verifier like a fresh one, so one that a commit fixed elsewhere can be
 refuted there.
 
-**Nothing becomes easier to approve.** Two rules see to what a kept pass or a kept plan did not look at:
+**What an approval does not rest on.** Three rules see to what a kept pass or a kept plan did not look at:
 
 - A trace taken from a review of an **earlier commit** does not count as the reading an approval rests on, also where
   `trace_effort` is as deep as `approval_trace_effort`. Its part is traced again before an approval, on the commit under
@@ -1424,6 +1425,19 @@ refuted there.
   (tests, documents, recorded data and the like), the diagnosis is asked again (and paid for), and only its request for a closer read of those
   files is used; the groups stay. Its answer is kept with the plan, at the plan's age, so the same files are not asked
   about twice. An answer that cannot be read is not kept, and the question is asked again the next time.
+  The plan also holds the length of each skimmed file's diff: a file of another length counts as added (a recording
+  that grew from 3 lines to 4,000 may now be worth reading), unless a closer read of it was already asked for.
+- A **security** finding holds an approval at any severity, so no later trace stands in for the security pass. Where
+  the review could approve (the repository has `approve = true`, posts, and approvals are on), a security pass whose
+  Grep or Glob had no place, so that it looked through the whole checkout, is run again when git lists any file changed
+  since its commit, in the change or not: a merge of the base can remove a check too. Elsewhere it is taken like any
+  other pass. Nearly every security pass searches that way, so a new commit on an approving repository pays for the
+  security pass of every part.
+
+With these rules one case is still easier to approve than a review that keeps nothing, and it is accepted: a
+**correctness** pass that learned something by a search of the whole checkout is taken after a new commit, although the
+search might now answer differently. Before an approval the trace of that part is run again on the new commit, deeper,
+and asks the same question; it may not find what the correctness pass would have.
 
 ```text
  kept plan has seen:  a.ts  b.ts
@@ -1472,11 +1486,11 @@ one can move files between batches.
 Glob that is its `path` and the folders its pattern names before the first wildcard. A search of the whole checkout is
 not compared: nearly every pass makes one, so comparing it would run everything after any commit. What such a search
 showed a taken pass may be out of date. The pass across and the checks run on the newest commit, and before an approval
-a part with a taken trace is traced again; a correctness or security pass taken after such a search is not run again.
-What a lookup tool showed a pass is not compared either.
+a part with a taken trace is traced again. A security pass is run again where the review could approve (above); a
+correctness pass taken after such a search is not. What a lookup tool showed a pass is not compared either.
 
-**What is stored** is the answer as parsed and cleaned (no more code than its findings quote), or the plan's groups and
-paths; the paths and line ranges opened, the places searched, the commit and the hash. Never the text a pass was sent,
+**What is stored** is the answer as parsed and cleaned (no more code than its findings quote), or the plan's groups,
+paths and the lengths of its skimmed files' diffs; the paths and line ranges opened, the places searched, the commit and the hash. Never the text a pass was sent,
 so never a prompt or a diff. A pass is not kept when its answer still holds something redaction would take out, when it
 was refused a tool or worked on a place outside the checkout, when a path or a Glob pattern it used was too long to
 record, or when its text is over 500,000 characters.

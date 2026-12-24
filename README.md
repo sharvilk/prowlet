@@ -374,8 +374,10 @@ one stood aside. `run --once` and dry runs do not stand aside.
 **What is not paid twice.** When a usage limit, a restart or a new commit stops a big review, the next one takes the
 passes that had finished, for up to two days: after a new commit, those of the parts it left alone, except the one that
 compares the commit messages with the code. The checks and the pass across always run again, and before an approval so
-does the trace of any part whose trace came from an earlier commit. A review that keeps its passes stops at a new commit
-however much it has spent, unless you asked for it or it is a dry run.
+does the trace of any part whose trace came from an earlier commit. Where the repository approves, a security pass that
+searched the whole checkout runs again too once any file changed. A review that keeps its passes stops at a new commit
+however much it has spent, unless you asked for it or it is a dry run; so while commits keep coming to a big pull
+request, its review waits for a pause and nothing is posted about an old commit.
 
 **Limits.** `max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
 [What stays fixed](#what-stays-fixed).

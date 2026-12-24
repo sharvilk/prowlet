@@ -15,7 +15,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A big review that a usage limit, a restart or a new commit stopped keeps the parts it finished, for up to two days:
   the next review of the pull request pays for the parts that changed, the pass that compares the commit messages with
   the code, the pass across and the checks, and keeps the earlier grouping of the files. Before an approval, a part whose
-  trace came from an earlier commit is traced again, and the plan is asked about tests, documents and data added since.
+  trace came from an earlier commit is traced again, and the plan is asked about tests, documents and data added since,
+  and about recorded data whose diff changed length. Where the repository approves, a security pass that searched the
+  whole checkout runs again once any file changed.
   A big review stops at a new commit however much it has spent, unless you asked for it or it is a dry run. The history
   line says how many passes were taken. The state database gains a table, so an older PRowlet does not open it.
 
