@@ -41,6 +41,8 @@ export type FailureKind =
   | 'pull-request-moved'
   | 'head-moved'
   | 'too-big'
+  // a large pull request whose text holds more matches than the safety scan keeps
+  | 'scan-overflow'
   | 'prompt-too-large'
   | 'sanitize-failed'
   | 'unreadable-tree'

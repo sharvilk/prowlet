@@ -8,8 +8,9 @@
 //   skimmed  lockfiles, installed packages (node_modules) and recorded data inside a test or fixture folder:
 //            the model sees names, sizes and a few samples, while the pre-trust scan still reads every line
 //
-// Data is skimmed only in one of the folders named below, and only when no other changed file that is not data
-// names it or its folder: data the program or a test uses is read. Markup (.html, .xml) can be the product
+// Data is skimmed only in a data folder that is, or lies below, a test folder (a bare fixtures or recordings folder
+// can be what a framework loads in production), and only when no other changed file that is not data names it or
+// its folder: data the program or a test uses is read, after the code and the tests. Markup (.html, .xml) can be the product
 // itself, so it is skimmed only under __snapshots__ or cassettes. node_modules below src is code.
 //
 // Never skimmed, whatever folder it is in: anything under db/, config/, deploy/, public/, static/, infra*/, k8s/
@@ -38,6 +39,8 @@ export type BigFile = {
   status: 'added' | 'modified' | 'deleted' | 'renamed'
   /** The file's own part of the diff. */
   section: string
+  /** Data that is read because a changed file names it; it goes after the code and the tests. */
+  named?: true
   /** A tool says it generated this large file: it is read after the others. */
   generatedLarge?: boolean
   /** Lines of this part of the diff were cut away, so no prompt shows them. */
@@ -62,6 +65,19 @@ const DATA_FOLDERS = new Set([
   '__snapshots__',
   'cassettes',
   'recordings',
+])
+/** Test folders: a data folder counts only when it is one of these or lies below one. */
+const TEST_ROOTS = new Set([
+  'test',
+  'tests',
+  '__tests__',
+  'spec',
+  'e2e',
+  'testdata',
+  'test-data',
+  '__fixtures__',
+  '__snapshots__',
+  'cassettes',
 ])
 const DATA_FILE = /\.(json|jsonl|ndjson|csv|txt|snap|har|xml|html)$/
 const MARKUP_FILE = /\.(xml|html)$/
@@ -103,7 +119,9 @@ export function diffSections(diff: string): Map<string, string> {
 function isRecordedData(folders: readonly string[], name: string, binary: boolean): boolean {
   if (!(binary ? BINARY_RECORDING : DATA_FILE).test(name)) return false
   const named = MARKUP_FILE.test(name) ? MARKUP_FOLDERS : DATA_FOLDERS
-  return folders.some((folder) => named.has(folder))
+  return (
+    folders.some((folder) => named.has(folder)) && folders.some((folder) => TEST_ROOTS.has(folder))
+  )
 }
 
 function kindOfOne(path: string, binary: boolean, chartRoots: string[]): [BigKind, ReadLevel] {
@@ -225,7 +243,7 @@ function readNamedData(files: BigFile[]): BigFile[] {
     const name = parts.pop() ?? ''
     // The last two folders, so that one common word such as "tests" alone names nothing.
     const folder = parts.length > 1 ? parts.slice(-2).join('/') : `${parts.join('')}/`
-    return names(name) || names(folder) ? { ...file, kind: 'source', level: 'full' } : file
+    return names(name) || names(folder) ? { ...file, level: 'full', named: true } : file
   })
 }
 

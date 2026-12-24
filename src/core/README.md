@@ -1166,7 +1166,7 @@ cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same
     │
  diagnosis (no tools) ──► planBig: every file in a group; a level only rises; folders when it fails;
     │                     small groups joined; risk groups first; large generated files last;
-    │                     skimmed files it asks for: one group at most, after everything else
+    │                     data the change names, then skimmed files it asks for (one group at most), go last
     │                     (bigSplit: a diff longer than a pass is cut into pieces, over several groups)
     ├─ each group: trace, correctness, intent, security, scrutiny (risk files), then top-up
     ├─ lighter batches: the lighter pass (with trace and intent when there is no code), top-up
@@ -1182,18 +1182,22 @@ notes as background; the judging passes none. A group's prompts carry a map of t
 own introduction and gets, per group, the added, removed and edited declarations and exported names read by code from
 the hunk headers and `+`/`-` lines (`bigDeclarations.ts`, at most 100,000 characters, risk files first).
 
-**Levels.** `skimmed` is only: recorded data in a test or fixture folder (`spec` alone is not one), lockfiles,
+**Levels.** `skimmed` is only: recorded data in a data folder that is, or lies below, a test folder (`test`, `tests`,
+`__tests__`, `spec`, `e2e`, `testdata`, `test-data`, `__fixtures__`, `__snapshots__`, `cassettes`; a bare `fixtures`,
+`fixture` or `recordings` folder is read, and `spec` or `e2e` alone holds no skimmed data), lockfiles,
 `node_modules` not below `src/`. Markup (`.html`, `.xml`) only under `__snapshots__` or `cassettes`. A data file is
 `full` when the changed lines or context of a file that is not skimmed hold its name or the last two parts of its
 folder's path (`readNamedData`; diff headers are not searched, so a file does not name itself). This is a plain text
-search: a loader that names only the folder's last part is not seen. Anything under `db`, `config`, `deploy`, `public`,
+search: a loader that names only the folder's last part is not seen. Named data keeps its kind, is marked `named` and
+is grouped after the code and the tests, in as many parts as it takes. Anything under `db`, `config`, `deploy`, `public`,
 `static`, `infra*`, `k8s` or `helm`, any configuration file, anything on the risk list but a lockfile, an executable and
 a link are `full`. A test or document is `lighter`, the rest `full`. A skimmed file the diagnosis names in `closer`
 goes into one last group (`data: true`) while it fits one pass, in the diagnosis's order; the rest stay skimmed.
 Coverage is computed from the whole diff without the files that are still skimmed, so a raised file has to be opened.
 
 **The scan first.** For a big pull request `runPanel` runs `scanPreTrust` with `inSlices` before the first pass. Any
-signal of kind `limit` (`scan-truncated`, `signal-limit`, `scan-error`) ends the review as `too-big` with nothing paid;
+signal of kind `limit` ends the review with nothing paid: `scan-overflow` when it is only `signal-limit` (more matches
+than the result keeps), else `too-big` (`scan-truncated`, `scan-error`);
 steering and hidden-character matches do not stop it here, and the publish step scans again as for any review.
 
 **Money.** The diagnosis takes at most $2 (5%). `BIG_RESERVE_SHARE` (a quarter) is kept for the pass across and the
@@ -1225,8 +1229,8 @@ did not run".
 | `hold` | When | What a posted Comment says |
 | --- | --- | --- |
 | `big_data_only` | only skimmed files; no pass across runs. With no lens run it is still posted | it is only recorded data, lock files or installed packages |
-| `big_stopped` | Claude stopped answering after something was read, so no more parts were started | the review stopped part way through |
-| `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole (files not reached, or money), else a part could not be read |
+| `big_stopped` | Claude stopped answering after something was read, so no more parts were started | a part could not be read |
+| `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
 | `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
 | `big_installed` | a changed path under `node_modules` | it changes installed packages |
 | `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish | one of the checks did not finish |

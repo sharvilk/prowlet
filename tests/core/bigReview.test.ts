@@ -262,7 +262,10 @@ describe('the posted review of a big pull request', () => {
     assert.equal(step.outcome?.kind, 'posted', JSON.stringify(step))
     const body = t.w.commented()[0]?.body ?? ''
     assert.match(body, /reviewed in parts/)
-    assert.match(body, /1 not reached: `web\/` 1 of 1\.$/m)
+    assert.match(
+      body,
+      /1 not reached, past the reviewer's limit for one review: `web\/` 1 of 1\.$/m,
+    )
     assert.match(
       body,
       /Not approved because: this pull request is too large to read whole within the reviewer's limits/,

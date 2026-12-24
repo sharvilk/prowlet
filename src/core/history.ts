@@ -45,6 +45,8 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
   'pull-request-moved': 'the pull request moved since it was claimed',
   'head-moved': 'the pull request moved on during the review, so the review was stopped',
   'too-big': 'the pull request is too big for one review; review it yourself',
+  'scan-overflow':
+    'the safety scan found more matches than it can list in this pull request, so it needs your own review',
   'prompt-too-large':
     'the pull request was too large to send to the model in full, so a review of it would be partial; review it yourself',
   'sanitize-failed': 'the checkout could not be made safe to read; review it yourself',

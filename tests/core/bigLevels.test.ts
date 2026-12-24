@@ -20,7 +20,7 @@ describe('what may be skimmed', () => {
       'testdata/a.har',
       'src/__snapshots__/a.snap',
       'cassettes/a.json',
-      'recordings/a.txt',
+      'e2e/recordings/a.txt',
       'node_modules/left-pad/index.js',
       'composer.lock',
       'go.sum',
@@ -92,11 +92,11 @@ describe('what may be skimmed', () => {
 
 describe('data the program uses, and installed packages', () => {
   it('reads data when a source file of the change names it', () => {
-    const paths = ['src/plans.ts', 'src/fixtures/plans.json', 'src/fixtures/other.json']
+    const paths = ['src/plans.ts', 'src/test/plans.json', 'src/test/other.json']
     const diff = [
-      added('src/plans.ts', 1, "import plans from './fixtures/plans.json' // "),
-      added('src/fixtures/plans.json', 2),
-      added('src/fixtures/other.json', 2),
+      added('src/plans.ts', 1, "import plans from './test/plans.json' // "),
+      added('src/test/plans.json', 2),
+      added('src/test/other.json', 2),
     ].join('\n')
     assert.deepEqual(
       bigFacts(`${diff}\n`, paths).map((f) => f.level),

@@ -190,7 +190,7 @@ export type BigDone = {
   notReached: string[]
   /** Paths some of whose changed lines reached no pass that finished. */
   linesNotShown: string[]
-  /** A part never started because the money for the parts ran out. */
+  /** Money ran out before something was read. */
   outOfMoney: boolean
   /** The groups of code in which a pass finished. */
   groupsRan: number
@@ -247,7 +247,7 @@ function partsOf(plan: BigPlan, trace: boolean): Part[] {
         : ['lighter'],
     }
   })
-  // Data the diagnosis raised goes after the code, the tests and the documents.
+  // Recorded data that is read after all goes after the code, the tests and the documents.
   const data = (part: Part): boolean => part.kind === 'group' && plan.groups[part.at]?.data === true
   return [
     ...groups.filter((part) => !data(part)),
@@ -298,6 +298,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let last = null as { failure: EngineFailure; stage: PassName } | null
   /** Some pass ran out of money. */
   let broke = false
+  /** The same of the part that is running. */
+  let partBroke = false
 
   const tally = (lens: LensName): Tally => {
     const known = tallies.get(lens) ?? { findings: 0, costUsd: 0, readCalls: 0, ran: 0 }
@@ -333,6 +335,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       ctx.charge(ran)
       last = { failure: ran.failure, stage: pass }
       broke ||= ran.failure.kind === 'budget'
+      partBroke ||= ran.failure.kind === 'budget'
       missed()
       inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
       if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') {
@@ -498,6 +501,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       continue
     }
     started++
+    partBroke = false
     if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)
     const diff = diffOf(part.files)
     const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
@@ -553,8 +557,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     }
     if (part.kind !== 'skimmed' && !mainRan) for (const file of part.files) inPart.add(file.path)
     if (part.kind === 'skimmed') skimmedSeen = read > 0
-    else if (read === 0) hide()
-    else {
+    else if (read === 0) {
+      // Money, not a failure, is why this part's files were not read.
+      outOfMoney ||= partBroke
+      hide()
+    } else {
       partsRan++
       if (part.kind === 'group') groupsRan++
       for (const file of part.files) shown.add(file.path)

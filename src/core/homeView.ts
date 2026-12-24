@@ -124,11 +124,12 @@ const REASON_GROUP: Record<NeedsYouReason, HomeGroupKey> = {
   note_set_aside: 'other',
 }
 
-/** The reasons a review never ran for, whose sentence is the engine's: only these three belong to a group. */
+/** The reasons a review never ran for, whose sentence is the engine's: only these belong to a group. */
 const ENGINE_GROUP: readonly [Parameters<typeof engineReason>[0], HomeGroupKey][] = [
   ['too-big', 'too_big'],
   ['prompt-too-large', 'too_big'],
   ['review-md-hit', 'forks'],
+  ['scan-overflow', 'forks'],
 ]
 
 /** The recorded sentence of each reason that has a group, to the group. A needs-you row keeps the sentence, not the code. */

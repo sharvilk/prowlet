@@ -225,7 +225,7 @@ export type BigRead = {
   inPart: string[]
   /** What was not reached, by folder, the riskiest first. */
   unread: FolderCount[]
-  /** A part never started because the money for the whole ran out. */
+  /** Money kept something from being read: a part never started, or spent its share and finished no pass. */
   outOfMoney: boolean
   /** The groups of code in which a pass finished. */
   groups: number

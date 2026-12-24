@@ -52,6 +52,7 @@ import {
   outsideReadNotification,
   promptTooLargeNotification,
   reviewMdHitNotification,
+  scanOverflowNotification,
   tooBigNotification,
   unreadableTreeNotification,
 } from './notifications.js'
@@ -1327,6 +1328,7 @@ export async function claimAndReview(
   }
   if (
     failure.kind === 'too-big' ||
+    failure.kind === 'scan-overflow' ||
     failure.kind === 'prompt-too-large' ||
     failure.kind === 'review-md-hit' ||
     failure.kind === 'unreadable-tree' ||
@@ -1348,9 +1350,11 @@ export async function claimAndReview(
           ? promptTooLargeNotification(notified, now, dry)
           : failure.kind === 'review-md-hit'
             ? reviewMdHitNotification(notified, now, dry)
-            : failure.kind === 'outside-read'
-              ? outsideReadNotification(notified, now, dry)
-              : unreadableTreeNotification(notified, failure.kind, now, dry),
+            : failure.kind === 'scan-overflow'
+              ? scanOverflowNotification(notified, now, dry)
+              : failure.kind === 'outside-read'
+                ? outsideReadNotification(notified, now, dry)
+                : unreadableTreeNotification(notified, failure.kind, now, dry),
     )
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
     say(`${prefix}; review: ${label} failed: ${failureSentence(engineReason(failure.kind))}`)

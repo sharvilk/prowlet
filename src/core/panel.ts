@@ -777,11 +777,15 @@ async function runPasses(
       diff: request.diff,
       inSlices: true,
     })
-    if (scan.signals.some((signal) => signal.kind === 'limit')) {
-      const { failure } = fail(
-        'too-big',
-        'the text of this large pull request could not be scanned whole for hidden or steering text',
-      )
+    const limits = scan.signals.filter((signal) => signal.kind === 'limit')
+    if (limits.length > 0) {
+      // More matches than it keeps is its own reason: the pull request is not too big.
+      const { failure } = limits.every((signal) => signal.code === 'signal-limit')
+        ? fail('scan-overflow', 'the safety scan found more matches than it can list')
+        : fail(
+            'too-big',
+            'the text of this large pull request could not be scanned whole for hidden or steering text',
+          )
       return { ok: false, stage: 'correctness', failure }
     }
   }

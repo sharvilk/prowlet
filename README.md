@@ -241,14 +241,17 @@ size off, and both at 0 turn this off.
 
 | Skimmed | |
 | --- | --- |
-| Recorded data | `.json`, `.jsonl`, `.ndjson`, `.csv`, `.txt`, `.snap`, `.har` files, and `.har`, `.snap`, `.pcap`, `.pcapng` files git calls binary, inside a folder named `test`, `tests`, `__tests__`, `fixture`, `fixtures`, `__fixtures__`, `testdata`, `test-data`, `__snapshots__`, `cassettes` or `recordings` |
+| Recorded data | `.json`, `.jsonl`, `.ndjson`, `.csv`, `.txt`, `.snap`, `.har` files, and `.har`, `.snap`, `.pcap`, `.pcapng` files git calls binary, inside a folder named `test`, `tests`, `__tests__`, `__fixtures__`, `testdata`, `test-data`, `__snapshots__` or `cassettes`, or a `fixture`, `fixtures` or `recordings` folder below one of those, `spec` or `e2e` |
 | Recorded markup | `.html` and `.xml` only under `__snapshots__` or `cassettes` |
 | Lockfiles and installed packages | a lockfile; anything under `node_modules` that is not below `src/` |
 
 A data file is read in full after all when another changed file that is not data names it or its folder (its file name,
-or the last two parts of its folder's path, as plain text): data the program or a test uses is not skipped over. A
-`spec` folder is not a data folder, so an API contract under `spec/` is read; `spec/fixtures/` is one through
-`fixtures`.
+or the last two parts of its folder's path, as plain text): data the program or a test uses is not skipped over. Such
+data is read after the code and the tests. A bare `fixtures` or `recordings` folder is read, since a framework can load
+it in production (`users/fixtures/groups.json`); so is an API contract directly under `spec/` or `e2e/`.
+
+Limit: the name search is plain text. A loader that names only a data file's last folder (`//go:embed recordings`), or
+builds the name at run time, is not seen, and that data stays skimmed.
 
 Never skimmed, whatever folder it is in: anything under `db/`, `config/`, `deploy/`, `public/`, `static/`, `infra*/`,
 `k8s/` or `helm/` at any depth; YAML, TOML, INI and `.env*` files, `CMakeLists.txt`, `package.json`, `tsconfig*.json`
@@ -300,7 +303,8 @@ the pull request, only in what it read.
 
 **The safety scan first.** The whole text of a big pull request is scanned before anything is paid for. A match of the
 scan's phrases or hidden characters is dealt with when the review is posted, as in any review; text that cannot be read
-whole, or more matches than the scan keeps (100), ends the review as too big, with nothing spent.
+whole ends the review as too big, and more matches than the scan keeps (100) ends it with that said to you (not that
+it is too big), with nothing spent either way.
 
 **The posted review** says how it was read in one line, counted from what was opened, and names no setting:
 
@@ -311,13 +315,13 @@ past the reviewer's limit for one review: `src/jobs/` 140 of 140, `src/cli/` 40 
 
 (one line in the review; wrapped here). A file is "read in full" only when it was opened whole and its part's
 correctness pass finished (the lighter pass, for a test or document). At most 12 folders are named, then "and N more
-folders". The reason it was not approved says no more than was missed: "too large to read whole" or "a part could not
-be read" only when something was not reached or shown; files that were shown and not opened are "reviewed from the diff
-only", as in any review; a pass that failed while everything was read is "one of the checks did not finish". "Lenses
-that ran" names a lens only when a pass of it finished; the other passes are "tests and documents, lighter", "recorded
-data, samples" and "across the parts". `prowlet findings` and the window list the files not reached, read in part and
-only skimmed; the window and the activity line also say what the grouping pass made of the pull request, or that it was
-grouped by folder instead.
+folders". The reason it was not approved says no more than was missed: "too large to read whole" only when money or size
+kept files from being read, "a part could not be read" when a part failed or Claude stopped; files that were shown and
+not opened are "reviewed from the diff only", as in any review; a pass that failed while everything was read is "one of
+the checks did not finish". "Lenses that ran" names a lens only when a pass of it finished; the other passes are "tests
+and documents, lighter", "recorded data, samples" and "across the parts". `prowlet findings` and the window list the
+files not reached, read in part and only skimmed; the window and the activity line also say what the grouping pass made
+of the pull request, or that it was grouped by folder instead.
 
 **The queue.** A big pull request waits while an ordinary one is waiting, for at most 6 hours. One you asked for
 yourself (`prowlet review`) does not wait.

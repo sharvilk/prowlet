@@ -453,7 +453,7 @@ const PART_UNREAD = 'a part of this large pull request could not be read'
 const PUBLIC_BIG: Partial<Record<NotApprovedWhy, string>> = {
   big_data_only:
     'it is only recorded data, lock files or installed packages, which are only skimmed',
-  big_stopped: 'the review stopped part way through',
+  big_stopped: PART_UNREAD,
   big_not_reached: PART_UNREAD,
   big_unopened: PART_UNREAD,
   big_installed:
@@ -466,7 +466,7 @@ export function publicNotApprovedSentence(
   notes: readonly StateNote[],
   tooLarge = true,
 ): string {
-  // Files left out are a matter of size; lines or recorded data that no pass was shown are a part not read.
+  // Only money or size makes it too large; a part that failed is a part not read.
   const big = why === 'big_not_reached' && tooLarge ? TOO_LARGE : PUBLIC_BIG[why]
   if (big !== undefined) return big
   const voice = NOT_APPROVED_VOICE[why]

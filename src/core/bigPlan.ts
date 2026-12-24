@@ -8,7 +8,8 @@
 // the diagnosis forgot, or a diagnosis that failed or made no sense, falls back to grouping by folder. Small
 // groups are joined in the diagnosis's order, so the number of groups is never more than grouping by folder
 // would give plus two. Large files a tool says it generated are read after the others. Recorded data and other
-// skimmed files that the diagnosis asks to have read go last of all, in one part at most; the rest stay skimmed.
+// data that changed code names goes after the code and the tests; skimmed files the diagnosis asks to have read go
+// last of all, in one part at most, and the rest stay skimmed.
 
 import type { BigFile } from './bigFacts.js'
 import { piecesOf } from './bigSplit.js'
@@ -33,7 +34,7 @@ export type Diagnosis = {
 export type BigGroup = {
   name: string
   files: BigFile[]
-  /** Skimmed files the diagnosis asked to have read: they go after everything else. */
+  /** Recorded data that is read after all: it goes after the code and the tests. */
   data?: true
 }
 
@@ -161,8 +162,11 @@ export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null):
     return [file.level === 'lighter' && closer.has(file.path) ? { ...file, level: 'full' } : file]
   })
   const full = raised
-    .filter((file) => file.level === 'full')
+    .filter((file) => file.level === 'full' && file.named !== true)
     .flatMap((file) => piecesOf(file, GROUP_CHARS))
+  const named = inRuns(
+    raised.filter((file) => file.named === true).flatMap((file) => piecesOf(file, GROUP_CHARS)),
+  )
   const last = full.filter((file) => file.generatedLarge === true && file.kind !== 'sensitive')
   const first = full.filter((file) => !last.includes(file))
   const left = new Map<string, BigFile[]>()
@@ -196,6 +200,14 @@ export function planBig(files: readonly BigFile[], diagnosis: Diagnosis | null):
     groups: [
       ...inOrder.filter(risky),
       ...inOrder.filter((group) => !risky(group)),
+      ...named.map((files, i) => ({
+        name:
+          named.length === 1
+            ? 'recorded data the change names'
+            : `recorded data the change names (${i + 1})`,
+        files,
+        data: true as const,
+      })),
       ...(data.length === 0
         ? []
         : [{ name: 'recorded data the plan asked for', files: data, data: true as const }]),

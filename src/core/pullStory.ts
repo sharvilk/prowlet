@@ -176,6 +176,7 @@ const BUDGET_STOP = failureSentence(engineReason('budget')).split(' (')[0] ?? ''
 /** The sentences of the failures no retry can change, to what would have to differ for the next review to get further. */
 const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
   [failureSentence(engineReason('too-big')), UNLESS_PROWLET],
+  [failureSentence(engineReason('scan-overflow')), UNLESS_PROWLET],
   [failureSentence(engineReason('prompt-too-large')), UNLESS_PROWLET],
   [failureSentence(engineReason('unreadable-tree')), UNLESS_PROWLET],
   [failureSentence(engineReason('review-md-hit')), UNLESS_REVIEW_MD],

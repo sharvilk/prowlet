@@ -933,9 +933,6 @@ export const requestHeadline = (ownerLogin: string, problems: number): string =>
 const readSoFar = (files: number): string =>
   files === 0 ? 'what was read' : `the ${plural(files, 'file', 'files')} read`
 
-const tooLargeToRead = (read: HowRead | undefined): boolean =>
-  read !== undefined && (read.outOfMoney || read.notReached.length > 0)
-
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
@@ -952,11 +949,7 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   if (input.headline !== 'findings') {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
     const said = posted
-      ? publicNotApprovedSentence(
-          input.notApproved,
-          input.stateNotes,
-          tooLargeToRead(input.howRead),
-        )
+      ? publicNotApprovedSentence(input.notApproved, input.stateNotes, input.howRead?.outOfMoney)
       : notApprovedSentence(input.notApproved, input.stateNotes)
     const unread = input.notOpened.length
     // Files a large review was shown and did not open are told as in any other review.
@@ -1178,7 +1171,7 @@ function render(
           ? publicNotApprovedSentence(
               input.notApproved,
               input.stateNotes,
-              tooLargeToRead(input.howRead),
+              input.howRead?.outOfMoney,
             )
           : '',
       )
