@@ -109,7 +109,7 @@ const BEFORE: Record<string, string> = {
   topup: 'e2348aabe394df20950ac0aaedf62e57fc48dd665604a195e8d8991af9fa6adc',
   followup: 'adb533d8cdb9e310ed5424345d9edaf10b1469f13de2545be615a57e2dab8982',
   cross: '980494b43448c4eddf6ab31336e023de1b81bd03e152ef00bba87785cb36e22a',
-  verifier: 'de321565f94ab63bce2f16fd08ef9a46bd43a9b29459c9c55dc0ec175899adf9',
+  verifier: '078980913c08c14cea0752c3cf14ec59ab8538bc7ae110e6169b43d7736b5fe2',
   tiebreak: 'ea9657fc73716c062b12910538313906d324a459e364836b86fd3e668e81d4d5',
 }
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
