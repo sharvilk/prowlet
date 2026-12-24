@@ -37,6 +37,7 @@ import {
   APPROVED_HEADLINE,
   APPROVED_WITH_COMMENTS_HEADLINE,
   NOT_APPROVED_WHY,
+  SCAN_LINE,
   notApprovedSentence,
   onlyChecksRunning,
   publicNotApprovedSentence,
@@ -50,7 +51,8 @@ import { USER_LOGIN } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
-import type { HiddenInCode } from './pretrust.js'
+import type { HiddenInCode, ScanStop, ScanStops } from './pretrust.js'
+import { readScan } from './stopCard.js'
 import { fenceFor } from './prompts.js'
 import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
@@ -145,7 +147,7 @@ export type PublishFindings = {
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
-export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'not_requested' | 'unreadable'
+export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'unreadable'
 
 /**
  * Why a request for changes that was decided went out as the Comment it would have been. The first five are the
@@ -164,6 +166,8 @@ export type NotRequestedWhy =
   | 'reviews_partial'
   | 'not_logged'
   | 'hidden_in_code'
+  | 'own_review'
+  | 'taken_off'
   | 'refused'
   | 'not_sent'
 
@@ -271,6 +275,11 @@ type Shared = {
   diagrams?: boolean
   /** Where the change adds hidden characters to code: the body says each place in one fixed sentence, then how many more. Absent when it adds none. */
   hidden?: HiddenInCode
+  /**
+   * Set when the safety scan matched: the body says why PRowlet does not approve, with the places when this review
+   * found them (null when an earlier review of the commit did). Absent otherwise.
+   */
+  scanHold?: { places: ScanStops | null }
   /** True when some of the review's text was replaced with a REDACTED marker: the body says so in one neutral line, never naming a kind or a count. */
   redacted?: boolean
   /** The owner's login, for the footer. */
@@ -493,8 +502,6 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
     'The repository no longer posts reviews, so the review stays a private draft for you to send.',
   skipped:
     'The pull request or its author is now on a skip list, so the review stays a private draft for you to send.',
-  not_requested:
-    'You are no longer a requested reviewer of the pull request, so the review stays a private draft for you to send.',
   unreadable:
     'The check right before posting could not be made, so the review stays a private draft for you to send.',
 }
@@ -957,10 +964,15 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
       input.notApproved === 'unread' && unread > 0
         ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
         : said
-    const lines =
-      input.headline === 'approved'
-        ? [APPROVED_HEADLINE]
-        : [`No blocking findings. Not approved because: ${sentence}.`]
+    // with a scan match the reason is the section right below; the owner's own review, or their being taken off the
+    // reviewers, is between the owner and PRowlet
+    const short =
+      input.scanHold === null &&
+      input.notApproved !== 'own_review' &&
+      input.notApproved !== 'taken_off'
+        ? `No blocking findings. Not approved because: ${sentence}.`
+        : 'No blocking findings.'
+    const lines = input.headline === 'approved' ? [APPROVED_HEADLINE] : [short]
     const { nits } = input.findings
     if (nits.length > 0) {
       lines.push(
@@ -993,6 +1005,54 @@ export function hiddenLines(hidden: HiddenInCode | null | undefined): string[] {
         `- An invisible character (${codePointLabel(place.cp)}) is in ${shown(place.path)} at line ${place.line}; write it as an escape.`,
     ),
     ...(hidden.more > 0 ? [`- and ${hidden.more} more`] : []),
+  ]
+}
+
+/** A path that can be named as it is: nothing in it reads as markup, a mention or a reference. */
+const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/
+
+/**
+ * Where one signal stands, in PRowlet's words. A line number and a plain path are all that is taken from the pull
+ * request: never the text that matched, and no file name the scan flagged or that could read as markup.
+ */
+function scanPlace(stop: ScanStop, all: readonly ScanStop[]): string {
+  const line = stop.line === undefined ? '' : `, line ${stop.line}`
+  switch (stop.source) {
+    case 'title':
+      return 'the title'
+    case 'body':
+      return `the description${line}`
+    case 'commit':
+      return `${stop.commit === undefined ? 'a commit message' : `the message of commit ${stop.commit}`}${line}`
+    case 'file-name':
+      return 'the name of a changed file'
+    case 'added-line': {
+      const { path } = stop
+      const named =
+        path !== undefined &&
+        PLAIN_PATH.test(path) &&
+        !all.some((other) => other.source === 'file-name' && other.path === path)
+      return `${named ? shown(path) : 'a changed file'}${line}`
+    }
+    default:
+      return 'the pull request'
+  }
+}
+
+/**
+ * The section of a review whose pull request's text matched the safety scan: the one sentence that says why PRowlet
+ * does not approve, and where to look. It holds no text of the pull request.
+ */
+export function scanLines(places: ScanStops | null): string[] {
+  if (places === null) {
+    return [`${SCAN_LINE} An earlier review of this commit found it and says where.`]
+  }
+  const where = [...new Set(places.signals.map((stop) => scanPlace(stop, places.signals)))]
+  const more = places.total - places.signals.length
+  return [
+    `${SCAN_LINE} Most such matches are ordinary words, so this needs a person’s look:`,
+    ...where.map((place) => `- ${place}`),
+    ...(more > 0 ? [`- and ${more} more`] : []),
   ]
 }
 
@@ -1138,6 +1198,7 @@ function render(
   const fold = nitFold(input, sections.nits, full, nitLimit)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
   if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
+  if (input.scanHold !== null) lines.push('', ...scanLines(input.scanHold.places))
   const hiddenSection = hiddenLines(input.hidden)
   if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
   if (input.since !== undefined) {
@@ -1305,7 +1366,7 @@ function plan(
 }
 
 /** What `publish` keeps of its input after the one check: its own copy of every field it uses. */
-type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
+type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
   decision: { kind: Decision['kind']; reason: Decision['reason']; draftAllowed: boolean }
   readPull: PullReader
   /** The writer's draft call, read once at the check and bound to its writer. */
@@ -1337,6 +1398,7 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden'> & {
   diagrams: boolean
   redacted: boolean
   hidden: HiddenInCode | null
+  scanHold: { places: ScanStops | null } | null
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
   headline:
     'approved' | 'approved_with_comments' | 'short' | 'findings' | 'requested' | 'request_stands'
@@ -1625,7 +1687,8 @@ function readInput(given: PublishInput): ReadInput | null {
       return null
     if (foldNits !== undefined && typeof foldNits !== 'boolean') return null
     if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
-    const { redacted, hidden } = given as unknown as Record<string, unknown>
+    const { redacted, hidden, scanHold } = given as unknown as Record<string, unknown>
+    if (scanHold !== undefined && !isRecord(scanHold)) return null
     if (redacted !== undefined && typeof redacted !== 'boolean') return null
     const hiddenIn = hidden === undefined ? null : readHidden(hidden)
     if (hidden !== undefined && hiddenIn === null) return null
@@ -1714,6 +1777,8 @@ function readInput(given: PublishInput): ReadInput | null {
       diagrams: diagrams ?? true,
       redacted: redacted === true,
       hidden: hiddenIn,
+      // places that cannot be read are left out; the sentence still stands
+      scanHold: scanHold === undefined ? null : { places: readScan(scanHold['places']) },
       stateNotes: notes,
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
@@ -2226,6 +2291,8 @@ function isOwnRequestReason(why: NotRequestedWhy): why is Exclude<NotRequestedWh
     why === 'reviews_partial' ||
     why === 'not_logged' ||
     why === 'hidden_in_code' ||
+    why === 'own_review' ||
+    why === 'taken_off' ||
     why === 'refused' ||
     why === 'not_sent'
   )

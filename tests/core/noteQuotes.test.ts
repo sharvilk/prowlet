@@ -3,12 +3,21 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { scrubText } from '../../src/core/findings.js'
 import { NOTE_REMOVED, withoutQuotedNotes } from '../../src/core/noteQuotes.js'
 import { finding } from '../findingFixtures.js'
 
 const FACT = 'SQL migrations are applied by hand.'
 
 describe('withoutQuotedNotes', () => {
+  it('removes a note with an underscore or backticks from text already cleaned', () => {
+    const note = 'the acme_billing job runs `sync` every night'
+    const body = scrubText(`This breaks: ${note}.`, 'prose')?.text ?? ''
+    const out = withoutQuotedNotes([finding('f1', { body })], [note])
+    assert.equal(out.changed, 1)
+    assert.equal(out.findings[0]?.body, `This breaks: ${NOTE_REMOVED}.`)
+  })
+
   it('replaces a note in any text field, whatever its case or spacing', () => {
     const f = finding('f1', {
       title: 'sql  MIGRATIONS are applied\nby hand.',

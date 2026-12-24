@@ -2,6 +2,7 @@
 // finding that holds a note (compared without regard to case or the amount of white space) has that part replaced
 // before the finding goes any further.
 
+import { scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 
 /** What replaces a quoted note. */
@@ -12,9 +13,12 @@ const escape = (word: string): string => word.replace(/[.*+?^${}()|[\]\\]/g, '\\
 /** A note shorter than this many words is not stripped: its words are too common to take out of a finding. */
 export const MIN_STRIPPED_WORDS = 5
 
-/** One expression per note, matching its words with any white space between them, in any case. */
+/**
+ * One expression per note, as written and as a finding's cleaned text holds it (underscores and backticks are
+ * escaped there), matching its words with any white space between them, in any case. */
 function patterns(facts: readonly string[]): RegExp[] {
   return facts
+    .flatMap((fact) => [fact, scrubText(fact, 'prose')?.text ?? fact])
     .map((fact) =>
       fact
         .trim()

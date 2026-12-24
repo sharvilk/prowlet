@@ -30,26 +30,13 @@ import type { Severity } from './findings.js'
 import { asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 
-const SECTIONS = ['blocking', 'questions', 'nits', 'dropped'] as const
-type Section = (typeof SECTIONS)[number]
-const REFUTED = SECTIONS.indexOf('dropped')
-const QUESTION = SECTIONS.indexOf('questions')
+import { REFUTED, SECTIONS, idNumber, linkedSets } from './linkedSets.js'
+import type { Foldable, Member, SamePair, Section } from './linkedSets.js'
+
+export type { Foldable, SamePair } from './linkedSets.js'
 
 /** A finding the verifier could not disprove (verdict `unsure`) is posted as a question, whatever else is said of it. */
 export const isQuestionVerdict = (verdict: string): boolean => verdict === 'unsure'
-
-/** What the fold reads of a finding: enough to rank it and to raise its severity. */
-export type Foldable = {
-  readonly id: string
-  readonly severity: Severity
-  readonly anchor: 'inline' | 'general'
-  readonly line: number | null
-}
-
-type Member<T extends Foldable = CleanedFinding> = { finding: T; section: number }
-
-/** The examiner's claim that finding `from` reports the same problem as finding `to`. */
-export type SamePair = readonly [from: string, to: string]
 
 /** The four lists a review is posted from, in the section order the fold ranks by. */
 export type FoldLists<T> = {
@@ -74,7 +61,6 @@ const highestOf = <T extends Foldable>(members: readonly Member<T>[]): Severity 
     'nit',
   )
 
-const idNumber = (finding: Foldable): number => Number(finding.id.slice(1))
 const hasLine = (finding: Foldable): boolean => finding.anchor === 'inline' && finding.line !== null
 
 /** Negative when `a` is the one to keep. */
@@ -85,83 +71,6 @@ function rank<T extends Foldable>(a: Member<T>, b: Member<T>): number {
     Number(hasLine(b.finding)) - Number(hasLine(a.finding)) ||
     idNumber(a.finding) - idNumber(b.finding)
   )
-}
-
-/**
- * The members split into sets of findings linked by a pair, in either direction, through any chain. Only links
- * between members that are not refuted join sets: a refuted finding is a loose claim, and letting it bridge two
- * confirmed findings would hide one of them. A refuted member linked to a set is attached to it (when linked to
- * several, to the set of its first link by F-number, and the sets stay apart); refuted members linked only to each
- * other form a set of their own.
- */
-function linkedSets<T extends Foldable>(
-  present: readonly Member<T>[],
-  pairs: readonly SamePair[],
-): Member<T>[][] {
-  const byId = new Map(present.map((m) => [m.finding.id, m]))
-  const live = (id: string): boolean => {
-    const member = byId.get(id)
-    return member !== undefined && member.section !== REFUTED
-  }
-  const unionFind = (ids: readonly string[], joins: readonly SamePair[]) => {
-    const parent = new Map<string, string>(ids.map((id) => [id, id]))
-    const root = (id: string): string => {
-      let at = id
-      while (parent.get(at) !== at) at = parent.get(at) as string
-      return at
-    }
-    for (const [from, to] of joins) {
-      if (parent.has(from) && parent.has(to)) parent.set(root(from), root(to))
-    }
-    return root
-  }
-  const confirmed = present.filter((m) => m.section !== REFUTED)
-  const refuted = present.filter((m) => m.section === REFUTED)
-  // The examiner links before the verifier has ruled, so a link can join a question to a finding that stands; it
-  // never does here, in either direction or through a chain: a question is its own entry, and questions may fold
-  // with each other.
-  const asked = (id: string): boolean => byId.get(id)?.section === QUESTION
-  const rootOf = unionFind(
-    confirmed.map((m) => m.finding.id),
-    pairs.filter(([from, to]) => live(from) && live(to) && asked(from) === asked(to)),
-  )
-  const sets = new Map<string, Member<T>[]>()
-  for (const member of confirmed) {
-    const key = rootOf(member.finding.id)
-    sets.set(key, [...(sets.get(key) ?? []), member])
-  }
-  // A refuted member joins the set of its first link (lowest F-number); one linked only to a refuted member that
-  // already joined follows that one, so repeat until nothing more attaches.
-  const home = new Map<string, Member<T>[]>()
-  for (const member of confirmed)
-    home.set(member.finding.id, sets.get(rootOf(member.finding.id)) as Member<T>[])
-  let loose = [...refuted].sort((a, b) => idNumber(a.finding) - idNumber(b.finding))
-  for (let moved = true; moved;) {
-    moved = false
-    for (const member of loose) {
-      const id = member.finding.id
-      const target = pairs
-        .flatMap(([from, to]) => (from === id ? [to] : to === id ? [from] : []))
-        .filter((other) => home.has(other))
-        .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))[0]
-      if (target === undefined) continue
-      const set = home.get(target) as Member<T>[]
-      set.push(member)
-      home.set(id, set)
-      moved = true
-    }
-    loose = loose.filter((member) => !home.has(member.finding.id))
-  }
-  const refutedRoot = unionFind(
-    loose.map((m) => m.finding.id),
-    pairs,
-  )
-  const refutedSets = new Map<string, Member<T>[]>()
-  for (const member of loose) {
-    const key = refutedRoot(member.finding.id)
-    refutedSets.set(key, [...(refutedSets.get(key) ?? []), member])
-  }
-  return [...sets.values(), ...refutedSets.values()]
 }
 
 /**

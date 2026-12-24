@@ -141,6 +141,8 @@ export function world(folder: string) {
   gh.on('/notifications?all=true&since=', json(200, []))
   gh.on('/search/issues', json(200, searchJson([])))
   gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
+  // nothing happened on the pull request: nobody was taken off the requested reviewers
+  gh.on('/repos/acme/api/issues/1/timeline', json(200, []))
   gh.on('/repos/acme/api/pulls/1', (p) => {
     if (p.includes('/commits')) return json(200, [{ commit: { message: 'a change' } }])
     const single = /\/reviews\/(\d+)/.exec(p)

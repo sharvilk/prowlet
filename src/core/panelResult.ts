@@ -84,6 +84,10 @@ export type PanelFinding = Finding & {
    * keeps it; it is never posted.
    */
   tiebreak: { severity: Severity; reason: string } | null
+  /** The id of another finding of this review that is the same problem, set by the follow-up check for an earlier finding; posted like the examiner's link. */
+  sameAs?: string
+  /** Set on a finding carried from an earlier review; a finding without it was raised by this one. */
+  raised?: Raised
 }
 
 /**
@@ -140,10 +144,35 @@ export type EarlierEntry = {
   status: EarlierStatus
   /** Where the check found it fixed or still there, cleaned; always set for `fixed`. */
   cited: string
+  /** The fingerprints of the other findings this entry stands for, when findings with different titles were one problem. */
+  alsoKeys?: string[]
 }
 
+/** What became of the follow-up check's "fixed" answers, as counts. */
+export type FixedCounts = {
+  /** Earlier findings it answered fixed, in either try. */
+  answeredFixed: number
+  /** Of those, the ones that stand as fixed. */
+  accepted: number
+  /** Thrown away because a file the finding names was not opened. */
+  noFileOpened: number
+  /** Thrown away because it cited nothing, or no file it had opened. */
+  nothingCited: number
+  /** Thrown away because it also said the finding is one with a finding still there. */
+  contradicted: number
+  /** Findings it was asked about a second time, to open the file first. */
+  askedAgain: number
+  /** Thrown away because a serious finding was answered fixed and nothing changed since it was raised. */
+  unchanged: number
+  /** Thrown away because git could not say what changed since a serious finding was raised. */
+  headUnread: number
+}
+
+/** Where a finding was first raised: the commit, and the hash of the pull request's title and description read then. */
+export type Raised = { head: string; text?: string }
+
 /** The earlier findings a review checked, each once. Absent when the pull request had none. */
-export type EarlierOutcome = { entries: EarlierEntry[] }
+export type EarlierOutcome = { entries: EarlierEntry[]; checked?: FixedCounts }
 
 /** A finding of this review that the owner had dismissed on this pull request: it does not hold the approval, and the review lists it as dismissed. */
 export type DismissedFinding = {
@@ -205,6 +234,8 @@ export type PanelResult = {
   reasons: GateReason[]
   /** The commit the panel read: the request's, never a model's claim. */
   head: string
+  /** The hash of the title and description the panel was given, when the request carried one. */
+  textHash?: string
   /** Findings above a nit that the verifier confirmed, or that it was never asked about. */
   blocking: PanelFinding[]
   nits: PanelFinding[]

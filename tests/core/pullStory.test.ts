@@ -20,7 +20,7 @@ import type {
   PullSince,
   StoredOutcome,
 } from '../../src/core/watch-ports.js'
-import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from '../../src/core/publication-policy.js'
 import { pullView } from '../../src/core/views.js'
 
 const NOW = Date.parse('2026-11-25T21:00:00Z')
@@ -939,6 +939,13 @@ describe('the card of a review that left the pull request to its owner', () => {
       /^This review was not posted, .*It found 1 major, 11 minors, 1 nit\.$/,
     )
     assert.equal(stop?.approval, 'The 1 major would have stopped an approval too.')
+  })
+
+  it('shows the places for a text that was not scanned in full, and none when something else stopped it', () => {
+    const over = { coverage: { ...record().coverage, scan: SCAN } as never }
+    assert.equal(cardOf(needsYou({ why: SCAN_UNREAD_SUMMARY }), over)?.stopped.length, 3)
+    const other = cardOf(needsYou({ why: NEEDS_YOU_SUMMARIES.gate_stop }), over)
+    assert.deepEqual([other?.stopped, other?.todo], [[], null])
   })
 
   it('for a record made before the places were kept, has no places and keeps the same two facts', () => {

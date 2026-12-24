@@ -377,13 +377,7 @@ describe('the last look before the Comment is posted', () => {
     assert.deepEqual(asked, [open])
   })
 
-  for (const why of [
-    'paused',
-    'setting_changed',
-    'skipped',
-    'not_requested',
-    'unreadable',
-  ] as const) {
+  for (const why of ['paused', 'setting_changed', 'skipped', 'unreadable'] as const) {
     it(`${why}: the review is left a private draft, with its fixed sentence`, async () => {
       const { input, w } = comment({ beforeSubmit: () => Promise.resolve(why) })
       const r = await publish(input)
@@ -535,10 +529,8 @@ describe('a Comment that GitHub refuses or may have taken', () => {
   it('a draft a Comment was turned into says why when its answer is lost or a draft is already pending', async () => {
     const lost = fakeWriter()
     lost.createWith(() => ({ ok: false, kind: 'network', message: 'x' }))
-    const a = await publish(
-      comment({ beforeSubmit: () => Promise.resolve('not_requested') }, lost).input,
-    )
-    assert.equal(a.kind === 'write_failed' && a.why, 'not_requested')
+    const a = await publish(comment({ beforeSubmit: () => Promise.resolve('paused') }, lost).input)
+    assert.equal(a.kind === 'write_failed' && a.why, 'paused')
     assert.equal(
       a.kind === 'write_failed' && a.maybePosted,
       undefined,
