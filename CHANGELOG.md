@@ -38,7 +38,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - The pass that tries to disprove findings is now told that it must open a finding's file for a refutation or a lower
   severity to count, and when it did not, it is asked once more about just those findings. Before, such answers were
-  thrown away and the finding stayed. This costs one more short pass only when it happens.
+  thrown away and the finding stayed. The second try costs one more pass, only when it happens, and with
+  `review_budget_usd` set it leaves the reading before an approval its share.
 - The help no longer lists `replies`, `stats`, `eval` and `self-review`, which did nothing yet. Typing one is now an
   unknown command (exit 2).
 - A review PRowlet has started is finished and posted, unless PRowlet itself was cut off. A teammate reviewing first, or
@@ -64,6 +65,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The window's status bar no longer cuts off today's cost in a narrow window: "Usage limit: clear" makes room for it.
+- `prowlet usage` and the window count a pass that ran twice in one review in full. Only its first run was kept, so they
+  showed less than was used; reviews already recorded stay as they are.
+- The time after which a review counts as stuck includes every second try (267 minutes with the built-in time limits, 227
+  before), so a long review is not taken for a dead service.
 - A follow-up review notices a fix. A cited file with an underscore in its name, or written in backticks, was never
   recognised, so the finding stayed. A file may now also be cited by a shortened path that fits only one file. The check
   is told to open every file a finding names and to cite the full path, and when its "fixed" falls short on either it is

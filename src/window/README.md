@@ -146,7 +146,7 @@ rate limit, a refused sign-in, no network); then, aligned to the right, "Last Gi
 never shrinks or drops, the freshness: "updated 3 s ago" (the page's last contact), "Stale: last read 24 s ago" in
 amber while the poll fails (the age of the last read of the documents that worked) or "Could not read the page:
 retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
-check, only as far as the room needs; GitHub
+check, then "Usage limit: clear" (a limit that holds stays), only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
 out otherwise), the usage-limit state ("Usage limit: clear" or "until Dec 26, 12:02 AM zone or sooner"; "or sooner" while PRowlet keeps checking, so not while it is paused or stopped), and today's cost in mono at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),

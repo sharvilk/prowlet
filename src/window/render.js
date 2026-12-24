@@ -1803,6 +1803,7 @@ export function statusBarView(health, fresh = null) {
       health.usageLimit === null
         ? 'Usage limit: clear'
         : `Usage limit: until ${limitEndWords(health)}`,
+      health.usageLimit === null ? 'sb-seg sb-clear' : 'sb-seg',
     ),
     cost === null
       ? null

@@ -239,7 +239,8 @@ prowlet usage   last 7 days (rolling)
 and the table header and the JSON `window` value say which (`today (calendar day)`, `last 7 days (rolling)`,
 `all time`). A pass that was cut off before `claude` printed its result (a time limit, a stop, an over-long output, a
 failed start) is a row with no figures: its cells are `-`, never zero, the sums add only what was reported, and a `*`
-after the dollars marks a row that includes such passes, with a note under the table. The `*` also marks a row with a
+after the dollars marks a row that includes such passes, with a note under the table. A pass that ran twice in one attempt
+is one row, and has the `*` when either of its runs reported nothing or not everything. The `*` also marks a row with a
 pass that reported tokens but no cost, or whose tokens came from the top-level `usage` (main thread only) because
 `modelUsage` was missing or incomplete: its dollars or tokens are understated. In `--json` those figures are `null`,
 `unreportedPasses` counts the passes with none and `partialPasses` the passes with partial figures.
@@ -1877,7 +1878,8 @@ share of whatever is left when it starts. A top-up starved by a small budget cos
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on
 shrinks by it and it appears in the review's cost and its pass count.
 A second try (the follow-up check's, the refuter's) has no share reserved: it takes its pass's share of what is left when it
-starts, is skipped when the total is spent, and what it costs is no longer there for the reading pass or the second reading.
+starts, is skipped when the total is spent, and what it costs is no longer there for the reading pass or the second reading. The
+refuter's also counts the second trace among the passes still to run, where one may run, so it cannot take the money for it.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
 
@@ -1985,7 +1987,7 @@ is stored in `pass_usage`, one row per job, attempt and pass (below).
 `number`, the four token counts, `cost_usd`, `turns`, `duration_ms`, `api_duration_ms` (all null when `claude` did not
 say) and `models` (JSON, per model). Unique on job, attempt and pass. Written once per review attempt by `recordUsage`,
 in the same turn as the outcome, even when the attempt failed, one row for every pass that ran (all figures null for a
-pass cut off before `claude` reported). Rows are kept and never pruned (up to six per attempt). An older database gets the empty
+pass cut off before `claude` reported). Rows are kept and never pruned (one for each kind of pass that ran in an attempt). An older database gets the empty
 table when it is opened (see ports/README.md).
 
 The temp folder `<os temp folder>/prowlet-workspaces/run-XXXX/` (the `tree` it checked out, git's private repository

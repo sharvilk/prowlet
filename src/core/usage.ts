@@ -205,45 +205,57 @@ export function addKnown(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : a + b
 }
 
-function combineRuns(a: RunUsage, b: RunUsage): RunUsage {
-  const models = new Map(a.models.map((m) => [m.model, m]))
-  for (const m of b.models) {
-    const same = models.get(m.model)
-    models.set(
-      m.model,
-      same === undefined
-        ? m
-        : {
-            model: m.model,
-            inputTokens: addKnown(same.inputTokens, m.inputTokens),
-            outputTokens: addKnown(same.outputTokens, m.outputTokens),
-            cacheReadTokens: addKnown(same.cacheReadTokens, m.cacheReadTokens),
-            cacheWriteTokens: addKnown(same.cacheWriteTokens, m.cacheWriteTokens),
-            costUsd: addKnown(same.costUsd, m.costUsd),
-          },
-    )
+/**
+ * The runs of one pass in one attempt as one row. When one of them reported nothing, or not everything, the row keeps a
+ * model entry with no counts: that is what marks its sums as incomplete (see `isPartialUsage`).
+ */
+function combineRuns(runs: readonly RunUsage[]): RunUsage {
+  const reported = runs.flatMap((run) => run.models)
+  const names = [...new Set(reported.map((m) => m.model))]
+  const total = (figure: (run: RunUsage) => number | null): number | null => sumOf(runs.map(figure))
+  const row: RunUsage = {
+    inputTokens: total((run) => run.inputTokens),
+    outputTokens: total((run) => run.outputTokens),
+    cacheReadTokens: total((run) => run.cacheReadTokens),
+    cacheWriteTokens: total((run) => run.cacheWriteTokens),
+    costUsd: total((run) => run.costUsd),
+    turns: total((run) => run.turns),
+    durationMs: total((run) => run.durationMs),
+    apiDurationMs: total((run) => run.apiDurationMs),
+    models: names.map((model) => {
+      const own = reported.filter((m) => m.model === model)
+      return {
+        model,
+        inputTokens: sumOf(own.map((m) => m.inputTokens)),
+        outputTokens: sumOf(own.map((m) => m.outputTokens)),
+        cacheReadTokens: sumOf(own.map((m) => m.cacheReadTokens)),
+        cacheWriteTokens: sumOf(own.map((m) => m.cacheWriteTokens)),
+        costUsd: sumOf(own.map((m) => m.costUsd)),
+      }
+    }),
   }
-  return {
-    inputTokens: addKnown(a.inputTokens, b.inputTokens),
-    outputTokens: addKnown(a.outputTokens, b.outputTokens),
-    cacheReadTokens: addKnown(a.cacheReadTokens, b.cacheReadTokens),
-    cacheWriteTokens: addKnown(a.cacheWriteTokens, b.cacheWriteTokens),
-    costUsd: addKnown(a.costUsd, b.costUsd),
-    turns: addKnown(a.turns, b.turns),
-    durationMs: addKnown(a.durationMs, b.durationMs),
-    apiDurationMs: addKnown(a.apiDurationMs, b.apiDurationMs),
-    models: [...models.values()],
+  const incomplete = runs.some((run) => isEmptyUsage(run) || isPartialUsage(run))
+  const [first] = names
+  if (!incomplete || first === undefined || isPartialUsage(row)) return row
+  const unknown: ModelUsage = {
+    model: first,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    costUsd: null,
   }
+  return { ...row, models: [...row.models, unknown] }
 }
 
-/** One entry for each pass name, in the order first run: a pass that ran twice has its two runs added up. */
+/** One entry for each pass name, in the order first run: the runs of a pass that ran more than once are added up. */
 export function byPassName(passes: readonly PassUsage[]): PassUsage[] {
-  const named = new Map<PassName, RunUsage>()
-  for (const { pass, usage } of passes) {
-    const earlier = named.get(pass)
-    named.set(pass, earlier === undefined ? usage : combineRuns(earlier, usage))
-  }
-  return [...named].map(([pass, usage]) => ({ pass, usage }))
+  const named = new Map<PassName, RunUsage[]>()
+  for (const { pass, usage } of passes) named.set(pass, [...(named.get(pass) ?? []), usage])
+  return [...named].map(([pass, runs]) => {
+    const [only] = runs
+    return { pass, usage: runs.length === 1 && only !== undefined ? only : combineRuns(runs) }
+  })
 }
 
 /** Adds runs up; a figure no run reported stays null. */

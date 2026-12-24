@@ -6825,15 +6825,20 @@ filters nothing, and the cross-examination and the refuter do the filtering.
                                     │ some, and money left
                                     ▼
                  refuter again, those findings only, their files listed to open first
-                                    ├─ answers ─► replace the first ones, judged against what THIS pass opened
+                                    ├─ an answer that counts ─► replaces the first one
+                                    ├─ any other answer, or none ─► first result stands
                                     └─ fails in an ordinary way (time, budget, unusable) ─► first result stands
   ```
+
+  An answer counts here when it confirms the finding from the code, or when THIS pass opened the file and gave a reason.
+  So a finding that was confirmed at first is never weakened by a second answer without evidence. Where the review may
+  be read again before an approval, the try leaves the second trace its share of the money.
 
   Not asked again: a finding with no reason given, one that stands confirmed (unless a lower severity was thrown away),
   one that rests on something outside the checkout (already a question), and one whose file the checkout does not hold.
   There is never a third try. It keeps the pass name `verifier`, so a review that used it records two such passes, both
   charged; `verifierUnread` counts what is still unread afterwards. Hard failures (a stop, an outside read, a usage
-  limit and the like) end the review, as for the follow-up check's second try. The second reading before an approval
+  limit and the like) end the review, as for the follow-up check's second try; a prompt too large for this try does not. The second reading before an approval
   uses the same step.
 - **What a finding rests on** (`RESTS_ON_RULE`, `parseVerdicts`). For every finding the refuter also answers `rests_on`:
   `code` when the checkout alone proves it (the code, its own configuration, its tests, the diff), or `outside` when it

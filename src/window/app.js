@@ -497,6 +497,8 @@ function fitStatusBar() {
   const drop = [
     ...statusbar.querySelectorAll('.sb-zone'),
     ...statusbar.querySelectorAll('.sb-checked'),
+    // no limit is no news; a limit that holds stays
+    ...statusbar.querySelectorAll('.sb-clear'),
   ]
   for (const seg of drop) seg.hidden = false
   for (const seg of drop) {
