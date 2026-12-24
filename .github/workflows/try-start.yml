@@ -1,0 +1,39 @@
+# Starts CI (ci.yml) on a trial branch: `pnpm push` pushes a commit to try/** and waits for this run, and only a commit
+# that passed goes to a pull request's branch. Started with the run's own token, so the CI run belongs to
+# github-actions[bot], and a failed trial is mailed to nobody (as macos-start.yml does it for macOS). A trial never
+# starts the macOS check: macos-start.yml acts on a push to main only.
+#
+# Only `gh`, no checkout and no action, so nothing from the branch is run here, and the branch name reaches the script
+# through `env`, never written into it.
+
+name: Try start
+
+on:
+  push:
+    branches: ['try/**']
+
+permissions:
+  actions: write
+
+jobs:
+  start:
+    name: start CI on the trial branch
+    if: ${{ github.event.deleted != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start ci.yml on this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          for try in 1 2 3; do
+            if gh workflow run ci.yml --repo "$REPO" --ref "$BRANCH"; then
+              echo "started CI on $BRANCH"
+              exit 0
+            fi
+            echo "try $try did not work"
+            sleep "${RETRY_SECONDS:-20}"
+          done
+          exit 1
