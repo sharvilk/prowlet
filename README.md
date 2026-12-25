@@ -96,11 +96,35 @@ prowlet init
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
 behind your recent review requests and asks which to review, then installs the background service, which starts at
-login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it then offers the owl in
-your menu bar (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
+login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it can also add the owl to
+your menu bar once the service runs (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
 account PRowlet acts as to the one `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can use
 (it is signed in only through `GH_TOKEN` or `GITHUB_TOKEN`, or it is too old to list its accounts), `init` stops, writes
 nothing and tells you to run `gh auth login` and try again.
+
+At a terminal, `init` asks its questions first and then runs by itself, showing every step from the start. Ctrl-C or
+Ctrl-D at a question stops it there (exit code 130 or 1), and it says what, if anything, was written:
+
+```text
+  Setting up PRowlet · 8 steps
+
+    ✔   git on this Mac        found
+    ✔   GitHub sign-in         signed in as @sam
+    ✔   Claude sign-in         signed in as sam@example.com
+    ✔   Your repositories      acme/api
+    ✔   Settings               saved in config.toml
+    ✔   Background service     installed, starts when you log in
+  (● ●) First look at GitHub   12 s, can take up to 90 s
+        Reading which pull requests ask for you.
+    ○   Owl in the menu bar
+```
+
+`restart`, `doctor`, `menubar install` and `reset` show their steps the same way, and `ask` waits with the same owl eyes.
+A step that fails is marked `✖`, followed by why, the commands to type and what was left behind. In a pipe or a script,
+with `--plain`, `NO_COLOR`, `TERM=dumb` or `CI` set, and with `--json`, each prints plain lines and draws nothing. With
+standard error redirected, the errors go there as plain lines and nothing coloured does. A terminal narrower than 60
+columns, or too short for the list, gets one line for each finished step. Ctrl-C leaves the terminal as it was, and so
+does Ctrl-Z: the list is drawn again when the command comes back.
 
 ```bash
 prowlet doctor
@@ -108,6 +132,8 @@ prowlet doctor
 
 `doctor` checks the logins, the token scopes, the Node version, the service, your configuration and the Claude Code
 version, and says what to do about anything that is not right. A warning is advice; a failure makes `doctor` exit with 1.
+At a terminal it shows one line for each group of checks, then only the warnings and failures; `prowlet doctor --plain`
+lists every check and the choices that are yours.
 
 The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and

@@ -64,9 +64,9 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'init',
     summary: 'set up GitHub, Claude and the repositories, then run in the background',
     options: {
-      synopsis: '--no-service | --no-menubar | --yes | --repos <l> | --webhook <url>|-',
+      synopsis: '--no-service | --no-menubar | --yes | --repos <l> | --webhook <url>|- | --plain',
       summary:
-        'configure only · no menu bar owl · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs)',
+        'configure only · no menu bar owl · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs) · plain lines at a terminal',
     },
     handler: initCommand,
   },
@@ -92,6 +92,10 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'restart',
     summary:
       'restart the background service, whatever version it is (after an update or a change to config.toml)',
+    options: {
+      synopsis: '--plain',
+      summary: 'print plain lines at a terminal, drawing nothing',
+    },
     handler: restartCommand,
   },
   {
@@ -100,8 +104,9 @@ export const COMMANDS: readonly Command[] = [
     summary:
       'start fresh: move the history (reviews, findings, inbox, activity, usage) aside; the settings, the sign-in, the clones, the pause and approvals switches and the approvals still standing carry on (stops and starts the background service)',
     options: {
-      synopsis: '--yes',
-      summary: 'ask nothing; without it a terminal is asked first and anything else is refused',
+      synopsis: '--yes | --plain',
+      summary:
+        'ask nothing; without it a terminal is asked first and anything else is refused · plain lines at a terminal',
     },
     handler: resetCommand,
   },
@@ -216,6 +221,10 @@ export const COMMANDS: readonly Command[] = [
     summary:
       'the owl in the macOS menu bar: how many pull requests need you, and two clicks to each one (init offers it)',
     choices: ['install', 'remove', 'status', 'model', 'link'],
+    options: {
+      synopsis: '--plain',
+      summary: 'with `install`: print plain lines at a terminal, drawing nothing',
+    },
     handler: menubarCommand,
   },
   {
@@ -246,9 +255,9 @@ export const COMMANDS: readonly Command[] = [
     summary:
       'ask the background service a question about a pull request PRowlet has reviewed, and wait for the answer (it only reads: nothing is written to GitHub)',
     options: {
-      synopsis: '--history | --json',
+      synopsis: '--history | --json | --plain',
       summary:
-        "the pull request's questions and answers, oldest first · print the record as JSON, ten fields: { id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }, with cost_usd null when none was reported and standard output holding only records. Exit codes of this command: 0 answered · 1 failed or refused · 2 a usage mistake · 3 still working (it keeps running: see it with --history) · 130 cancelled with Ctrl-C",
+        "the pull request's questions and answers, oldest first · print the record as JSON, ten fields: { id, state, answer, sources, cost_usd, model, seconds, failure, notes, asked_at }, with cost_usd null when none was reported and standard output holding only records. Exit codes of this command: 0 answered · 1 failed or refused · 2 a usage mistake · 3 still working (it keeps running: see it with --history) · 130 cancelled with Ctrl-C. --plain waits in plain lines at a terminal",
     },
     handler: askCommand,
   },
@@ -289,8 +298,8 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'doctor',
     summary: 'check the logins, token scopes, service and Claude Code version',
     options: {
-      synopsis: '--json',
-      summary: 'print the results as JSON',
+      synopsis: '--json | --plain',
+      summary: 'print the results as JSON · list every check in plain lines at a terminal',
     },
     handler: doctorCommand,
   },

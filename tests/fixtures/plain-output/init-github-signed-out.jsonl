@@ -1,0 +1,4 @@
+["out","✔ Claude: signed in as me@example.com\n"]
+["err","prowlet: GitHub: not signed in; run `gh auth login`\n"]
+["err","prowlet: nothing was written\n"]
+["exit",1]

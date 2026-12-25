@@ -783,26 +783,48 @@ async function windowEnabled(ports: DoctorPorts): Promise<boolean | null> {
   }
 }
 
+/** The groups the checks run in, in the order their results are listed. */
+export type DoctorStage = 'mac' | 'signIns' | 'service' | 'settings' | 'versions' | 'menubar'
+
+/** Runs every check; `watch` hears each group start, and again with its results. */
 export async function runDoctor(
   ports: DoctorPorts,
   store: StateView | null,
   openFailure: string | null = null,
+  watch: (stage: DoctorStage, results?: readonly CheckResult[]) => void = () => undefined,
 ): Promise<CheckResult[]> {
+  const all: CheckResult[] = []
+  const stage = async (
+    id: DoctorStage,
+    checks: (() => Promise<CheckResult[]> | CheckResult[])[],
+  ): Promise<void> => {
+    watch(id)
+    const found: CheckResult[] = []
+    for (const check of checks) found.push(...(await check()))
+    watch(id, found)
+    all.push(...found)
+  }
+  watch('mac')
   const context = await checkContext(ports)
-  return [
-    ...platformChecks(ports.setup),
-    ...(await signInChecks(ports, context, await pinnedAccount(ports))),
-    ...(await serviceChecks(ports, store, openFailure, await windowEnabled(ports))),
-    ...stateDatabaseChecks(openFailure),
-    ...(await fileChecks(ports, store)),
-    ...(await approvalChecks(ports)),
-    ...(await requestChecks(ports, store)),
-    ...(await lookupChecks(ports)),
-    await shimCheck(ports, context),
-    ...(await settingsChecks(ports.setup)),
-    ...(await versionChecks(ports, context)),
-    await leftoverCheck(ports),
-    await passNotesCheck(ports),
-    ...(await menubarChecks(ports)),
-  ]
+  await stage('mac', [() => platformChecks(ports.setup)])
+  await stage('signIns', [async () => signInChecks(ports, context, await pinnedAccount(ports))])
+  await stage('service', [
+    async () => serviceChecks(ports, store, openFailure, await windowEnabled(ports)),
+    () => stateDatabaseChecks(openFailure),
+  ])
+  await stage('settings', [
+    () => fileChecks(ports, store),
+    () => approvalChecks(ports),
+    () => requestChecks(ports, store),
+    () => lookupChecks(ports),
+    async () => [await shimCheck(ports, context)],
+    () => settingsChecks(ports.setup),
+  ])
+  await stage('versions', [
+    () => versionChecks(ports, context),
+    async () => [await leftoverCheck(ports)],
+    async () => [await passNotesCheck(ports)],
+  ])
+  await stage('menubar', [() => menubarChecks(ports)])
+  return all
 }

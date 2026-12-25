@@ -83,7 +83,7 @@ const THROTTLE_SECONDS = 30
  */
 export const EXIT_TIMEOUT_SECONDS = 180
 /** `launchctl bootout` waits for the loaded job to exit, up to that job's `ExitTimeOut`; this is how long it is given. */
-const BOOTOUT_TIMEOUT_MS = (EXIT_TIMEOUT_SECONDS + 30) * 1000
+export const BOOTOUT_TIMEOUT_MS = (EXIT_TIMEOUT_SECONDS + 30) * 1000
 /**
  * How long to wait, after `launchctl bootout` returns or a bootstrap is refused, for launchd to finish tearing the old
  * job down. It can still be stopping for a moment after bootout returns, and a bootstrap beside it is refused with
@@ -112,7 +112,11 @@ export type ServicePlan = {
   logPath: string
 }
 
-export type Failure = { ok: false; reason: string }
+/**
+ * `reason` is what a script and the failed step read. `advice` is what a person at a terminal reads instead, in plain
+ * sentences with what to do; without it the reason is shown as it is.
+ */
+export type Failure = { ok: false; reason: string; advice?: string }
 export type Outcome = { ok: true; message: string } | Failure
 
 export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
@@ -193,6 +197,32 @@ export function launchdPlist(input: FileInput): string {
     '',
   ].join('\n')
 }
+
+/** What the system is called in a sentence a person reads. */
+const systemName = (kind: ServiceKind): string => (kind === 'launchd' ? 'macOS' : 'Linux')
+
+const NOT_STARTED = (kind: ServiceKind): string =>
+  kind === 'launchd'
+    ? 'macOS did not start PRowlet in the background. Check that PRowlet is allowed under Login Items in System Settings, then run `prowlet service install`.'
+    : 'Linux did not start PRowlet in the background. Run `prowlet service install` again, and `prowlet doctor` if it fails again.'
+
+const unreadableFile = (file: string, reason: string): Failure => ({
+  ok: false,
+  reason,
+  advice: `PRowlet could not read its startup file at ${file}. Check who owns it, then try again.`,
+})
+
+const unwritableFile = (file: string): string =>
+  `PRowlet could not write its startup file at ${file}. Check that you can write to that folder.`
+
+const noManager = (why: string): Failure => ({
+  ok: false,
+  reason: why,
+  advice: 'PRowlet cannot run in the background here. Run it with `prowlet start` in a terminal.',
+})
+
+const stillStopping = (command: string): string =>
+  `PRowlet did not stop in time. It may still be finishing a write to GitHub. Run \`${command}\` in a minute.`
 
 /** A path as the rest of a line: `%` doubled, which systemd would read as a specifier. */
 const percent = (text: string): string => text.replaceAll('%', '%%')
@@ -356,7 +386,13 @@ async function locateTools(setup: SetupPorts): Promise<{ ok: true; tools: Tools 
     if (path === undefined) missing.push(`\`${name}\``)
     else found[name] = path
   }
-  if (missing.length > 0) return { ok: false, reason: `${missing.join(' and ')} not found on PATH` }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      reason: `${missing.join(' and ')} not found on PATH`,
+      advice: `PRowlet cannot find ${missing.join(' and ')} on your PATH. Install what is missing, then run \`prowlet service install\`.`,
+    }
+  }
   return { ok: true, tools: found as Tools }
 }
 
@@ -385,7 +421,14 @@ export async function buildPlan(
     ...Object.values(input).filter((v): v is string => typeof v === 'string'),
     ...runtime.extraEnv.map(([, value]) => value),
   ]
-  if (values.some(hasControl)) return { ok: false, reason: 'a path holds a control character' }
+  if (values.some(hasControl)) {
+    return {
+      ok: false,
+      reason: 'a path holds a control character',
+      advice:
+        'A folder name on this machine holds a character a startup file cannot carry. Rename it, then run `prowlet service install`.',
+    }
+  }
   return kind === 'launchd'
     ? {
         ok: true,
@@ -532,6 +575,7 @@ export async function lockHolderKind(
 const foreign = (file: string): Failure => ({
   ok: false,
   reason: `${file} exists and PRowlet did not write it; move it aside, then run again`,
+  advice: `PRowlet did not write the file at ${file}, so it left it alone. Move it aside, then try again.`,
 })
 
 /** Whether the live service was started by this very PRowlet: the same version, command file and node (the stable path counts as the same node). */
@@ -590,10 +634,16 @@ async function restartSystemd(
   return { ...ran, what: '`systemctl --user restart`' }
 }
 
+const notRestarted = (kind: ServiceKind, ran: { what: string; why: string }): Failure => ({
+  ok: false,
+  reason: `${ran.what} failed (${ran.why})`,
+  advice: `${systemName(kind)} did not restart PRowlet. Run \`prowlet restart\` again, and \`prowlet doctor\` if it fails again.`,
+})
+
 /** What `restartService` did: restarted the live service, or found nothing to restart and said why. */
 export type RestartOutcome =
-  | { ok: true; message: string; kind: ServiceKind }
-  | { ok: false; reason: string }
+  | { ok: true; message: string; note?: string; kind: ServiceKind }
+  | Failure
   | { ok: 'foreground'; pid: number }
 
 /**
@@ -608,18 +658,20 @@ export type RestartOutcome =
 export async function restartService(ports: ServicePorts): Promise<RestartOutcome> {
   const { setup } = ports
   const manager = await detectManager(setup)
-  if (manager.kind === 'none') return { ok: false, reason: manager.why }
+  if (manager.kind === 'none') return noManager(manager.why)
   const file = serviceFile(setup, manager.kind)
   let existing: string | undefined
   try {
     existing = await setup.files.read(file)
   } catch (error) {
-    return { ok: false, reason: `${file} could not be read (${errorCodeOf(error)})` }
+    return unreadableFile(file, `${file} could not be read (${errorCodeOf(error)})`)
   }
   if (existing === undefined || !isOurs(existing, manager.kind)) {
     return {
       ok: false,
       reason: 'no background service is installed; `prowlet service install` sets it up',
+      advice:
+        'PRowlet is not set up to run in the background. Run `prowlet service install` to set it up.',
     }
   }
   if (!(await unitState(ports, manager.kind)).live) {
@@ -627,6 +679,8 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
       ok: false,
       reason:
         'the background service is installed but not running; `prowlet service install` loads it',
+      advice:
+        'The background service is installed but not running. Run `prowlet service install` to start it.',
     }
   }
   let held: { held: false } | { held: true; pid: number } = { held: false }
@@ -652,14 +706,35 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
     return rewriteLaunchd(ports, file, existing, built.plan.contents)
   }
   const ran = manager.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
-  if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
-  const note = built.ok
-    ? ''
-    : `. The startup file could not be refreshed (${built.reason}); once that is fixed, run \`prowlet service install\``
+  if (!ran.ok) return notRestarted(manager.kind, ran)
   return {
     ok: true,
-    message: `Restarted the background service (${file})${note}`,
+    message: `Restarted the background service (${file})`,
+    ...(built.ok
+      ? {}
+      : {
+          note: `The startup file could not be refreshed (${built.reason}); once that is fixed, run \`prowlet service install\``,
+        }),
     kind: manager.kind,
+  }
+}
+
+/** Where the service stands now: its startup file as it is (null without one of PRowlet's) and whether it is loaded. */
+export async function serviceStanding(
+  ports: ServicePorts,
+): Promise<{ file: string | null; loaded: boolean }> {
+  const { setup } = ports
+  const manager = await detectManager(setup)
+  if (manager.kind === 'none') return { file: null, loaded: false }
+  let text: string | undefined
+  try {
+    text = await setup.files.read(serviceFile(setup, manager.kind))
+  } catch {
+    // unreadable: not a startup file PRowlet can vouch for
+  }
+  return {
+    file: text !== undefined && isOurs(text, manager.kind) ? text : null,
+    loaded: (await unitState(ports, manager.kind)).live,
   }
 }
 
@@ -672,7 +747,7 @@ export type StopOutcome =
   | { ok: true; state: 'none' }
   | { ok: true; state: 'idle'; kind: ServiceKind }
   | { ok: true; state: 'stopped'; kind: ServiceKind; file: string }
-  | { ok: false; reason: string; issued?: { kind: ServiceKind; file: string } }
+  | (Failure & { issued?: { kind: ServiceKind; file: string } })
   | { ok: 'foreground'; pid: number }
 
 /**
@@ -694,7 +769,7 @@ export async function stopService(
   try {
     existing = await setup.files.read(file)
   } catch (error) {
-    return { ok: false, reason: `${file} could not be read (${errorCodeOf(error)})` }
+    return unreadableFile(file, `${file} could not be read (${errorCodeOf(error)})`)
   }
   if (existing === undefined) return { ok: true, state: 'none' }
   const live = (await unitState(ports, manager.kind)).live
@@ -703,6 +778,7 @@ export async function stopService(
       ? {
           ok: false,
           reason: `a service is running from ${file}, which PRowlet did not write, so reset will not stop it; stop it yourself, then run \`prowlet reset\` again`,
+          advice: `A service PRowlet did not set up is running from ${file}, so reset left it alone. Stop it yourself, then run \`prowlet reset\` again.`,
         }
       : { ok: true, state: 'none' }
   }
@@ -734,6 +810,9 @@ export async function stopService(
       reason: timedOut
         ? 'the service did not stop in time (it may still be finishing a GitHub write)'
         : `the service could not be stopped (${ran.why})`,
+      advice: timedOut
+        ? stillStopping('prowlet reset')
+        : `${systemName(manager.kind)} could not stop PRowlet. Run \`prowlet reset\` again, and \`prowlet doctor\` if it fails again.`,
       issued,
     }
   }
@@ -741,6 +820,7 @@ export async function stopService(
     return {
       ok: false,
       reason: `the service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write`,
+      advice: stillStopping('prowlet reset'),
       issued,
     }
   }
@@ -760,6 +840,7 @@ export async function startService(
     return {
       ok: false,
       reason: `${stopped.kind === 'launchd' ? '`launchctl bootstrap`' : '`systemctl --user start`'} failed (${ran.why})`,
+      advice: NOT_STARTED(stopped.kind),
     }
   }
   return { ok: true, message: 'Started the background service' }
@@ -770,7 +851,7 @@ export type Recovery =
   | { state: 'running' }
   | { state: 'started' }
   | { state: 'stopping' }
-  | { state: 'start_failed'; reason: string }
+  | { state: 'start_failed'; reason: string; advice?: string }
 
 /**
  * After a stop that was given but reported a failure: looks at the service, gives a job that is still being torn down
@@ -788,7 +869,9 @@ export async function recoverService(
   }
   if (live) return { state: 'running' }
   const started = await startService(ports, stopped)
-  return started.ok ? { state: 'started' } : { state: 'start_failed', reason: started.reason }
+  if (started.ok) return { state: 'started' }
+  const { reason, advice } = started
+  return { state: 'start_failed', reason, ...(advice === undefined ? {} : { advice }) }
 }
 
 /**
@@ -827,10 +910,11 @@ async function rewriteLaunchd(
   }
   if (!(await hasScreenSession(ports))) {
     const ran = await restartLaunchd(ports)
-    if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
+    if (!ran.ok) return notRestarted('launchd', ran)
     return {
       ok: true,
-      message: `Restarted the background service (${file}) as it was. The startup file has changed, so run \`prowlet restart\` at the screen (not over SSH or from a script) to load it`,
+      message: `Restarted the background service (${file}) as it was`,
+      note: 'The startup file has changed, so run `prowlet restart` at the screen (not over SSH or from a script) to load it',
       kind: 'launchd',
     }
   }
@@ -839,13 +923,15 @@ async function rewriteLaunchd(
   if (!out.ok && (await isLoaded(ports, 'launchd'))) {
     return {
       ok: false,
-      reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
+      reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. Run \`prowlet service install\` in a minute`,
+      advice: stillStopping('prowlet service install'),
     }
   }
   if (!(await waitUntilUnloaded(ports))) {
     return {
       ok: false,
-      reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
+      reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. Run \`prowlet service install\` in a minute`,
+      advice: stillStopping('prowlet service install'),
     }
   }
   const written = await write(contents)
@@ -863,14 +949,20 @@ async function rewriteLaunchd(
     return {
       ok: false,
       reason: `${refusal}. The service is not loaded and the previous startup file could not be put back: run \`prowlet service install\``,
+      advice:
+        'PRowlet is not running in the background, and its old startup file could not be put back. Run `prowlet service install`.',
     }
   }
   const back = await bootstrapAgent(ports, file)
+  const why = written === null ? 'macOS did not load the new startup file.' : unwritableFile(file)
   return {
     ok: false,
     reason: back.ok
       ? `${refusal}. The new startup file was not loaded; the previous one is back in place and the service is running as before. Run \`prowlet restart\` again once the cause is fixed`
       : `${refusal}. The service is not loaded (${back.why}): run \`prowlet service install\`, or sign out and in at the screen`,
+    advice: back.ok
+      ? `${why} The old one is back and PRowlet runs as before. Run \`prowlet restart\` again once the cause is fixed.`
+      : NOT_STARTED('launchd'),
   }
 }
 
@@ -904,6 +996,8 @@ export type InstallOutcome =
 export type InstallOptions = {
   /** Restart a live service even when its file is unchanged (its settings file changed). */
   restart?: boolean
+  /** Called before a running service is stopped, which can take up to `BOOTOUT_TIMEOUT_MS`. */
+  onStop?: () => void
 }
 
 /**
@@ -917,7 +1011,7 @@ export async function installService(
 ): Promise<InstallOutcome> {
   const { setup } = ports
   const manager = await detectManager(setup)
-  if (manager.kind === 'none') return { ok: false, reason: manager.why }
+  if (manager.kind === 'none') return noManager(manager.why)
   const built = await buildPlan(ports, manager.kind)
   if (!built.ok) return built
   const { plan } = built
@@ -926,7 +1020,7 @@ export async function installService(
   try {
     existing = await setup.files.read(plan.file)
   } catch (error) {
-    return { ok: false, reason: `${plan.file} could not be read (${errorCodeOf(error)})` }
+    return unreadableFile(plan.file, `${plan.file} could not be read (${errorCodeOf(error)})`)
   }
   if (existing !== undefined && !isOurs(existing, plan.kind)) return foreign(plan.file)
 
@@ -946,17 +1040,23 @@ export async function installService(
     try {
       await setup.files.writeAtomic(plan.file, plan.contents, 0o644)
     } catch (error) {
-      return { ok: false, reason: `${plan.file} could not be written (${errorCodeOf(error)})` }
+      return {
+        ok: false,
+        reason: `${plan.file} could not be written (${errorCodeOf(error)})`,
+        advice: `${unwritableFile(plan.file)} Then run \`prowlet service install\`.`,
+      }
     }
   }
 
   const failed = (what: string, ran: { why: string }): Failure => ({
     ok: false,
     reason: `${what} failed (${ran.why})`,
+    advice: NOT_STARTED(plan.kind),
   })
+  if (loaded) options.onStop?.()
   if (restart) {
     const ran = plan.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
-    if (!ran.ok) return failed(ran.what, ran)
+    if (!ran.ok) return notRestarted(plan.kind, ran)
     return {
       ok: true,
       message: `Restarted the background service (${plan.file})`,
@@ -977,18 +1077,26 @@ export async function installService(
         return {
           ok: false,
           reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. The new file is in place: run \`prowlet service install\` again in a minute`,
+          advice: stillStopping('prowlet service install'),
         }
       }
       if (!(await waitUntilUnloaded(ports))) {
         return {
           ok: false,
           reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. The new file is in place: run \`prowlet service install\` again in a minute`,
+          advice: stillStopping('prowlet service install'),
         }
       }
     }
     const ran = await bootstrapAgent(ports, plan.file)
     if (!ran.ok) {
-      return { ok: false, reason: bootstrapRefused(setup, plan.file, ran.short) }
+      return {
+        ok: false,
+        reason: bootstrapRefused(setup, plan.file, ran.short),
+        advice: overSsh(setup)
+          ? 'PRowlet is set up, but macOS cannot start it over SSH. It starts at your next login at the screen.'
+          : NOT_STARTED('launchd'),
+      }
     }
   } else {
     const reload = await runTool(ports, 'systemctl', ['--user', 'daemon-reload'])
@@ -996,6 +1104,7 @@ export async function installService(
       return {
         ok: false,
         reason: `the systemd user manager did not answer (${reload.why}); run \`loginctl enable-linger ${setup.user}\`, sign in again, and retry`,
+        advice: `The systemd user manager did not answer. Run \`loginctl enable-linger ${setup.user}\`, sign in again, then run \`prowlet service install\`.`,
       }
     }
     const ran = await runTool(ports, 'systemctl', ['--user', 'enable', '--now', SYSTEMD_UNIT])
@@ -1279,6 +1388,15 @@ async function recentLife(ports: ServicePorts): Promise<Liveness> {
 }
 
 /** How a liveness reads to a person, and whether it counts as the service running. */
+/** How the first look at GitHub ended, inside a sentence for a person: "first look at GitHub did not finish". */
+export function lookThat(liveness: Liveness): string {
+  const failed =
+    liveness.kind === 'failed' || (liveness.kind === 'doubtful' && liveness.why === 'last_failed')
+  return failed
+    ? 'first look at GitHub failed. It keeps trying'
+    : 'first look at GitHub did not finish'
+}
+
 export function describeLiveness(
   liveness: Liveness,
   logPath: string,

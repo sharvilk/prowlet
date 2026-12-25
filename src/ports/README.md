@@ -1123,6 +1123,22 @@ dies of an uncaught exception or `process.exit` leaves the shell usable; `tests/
 process that way and checks the sequence was the last thing written. Raw mode turns Ctrl-C into the byte `0x03`, so the
 UI reads it as a key; a SIGTERM or SIGHUP still arrives as a signal through `signals.ts`.
 
+## liveTerminal.ts: standard output as a terminal to draw on
+
+`nodeLiveTerminal()` is the `live` member of `Ports`, used by the commands that show their steps
+([../core/README.md](../core/README.md#showing-that-a-command-is-working-progressts-progressviewts)). `every` runs a
+timer that never keeps the process alive and also redraws on a resize. `guard(restore, job)` calls `restore` on process
+exit and on SIGINT, SIGTERM, SIGHUP and SIGQUIT, then sends the signal again so that the process ends by it; when
+something else listens for that signal, the guard does nothing and leaves it to that listener. On SIGTSTP it calls
+`job.suspend` and lets the process stop, and `job.resume` on SIGCONT, or after 100 ms where nothing stopped it (no shell
+with job control). Both return a function that removes every listener they added. `errorTty` says whether standard
+error is a terminal too. `foreground` says whether the process is in the terminal's foreground group; Node has no call
+for that, so `inForeground` in `process.ts` runs `/bin/ps` and waits for it (at most 1 s). It answers yes
+where there is no `ps`, and no when it took too long. `tests/ports/liveTerminal.test.ts` ends a guarded process each way, and runs commands on a
+pseudo-terminal with Ctrl-C, Ctrl-D, Ctrl-Z and Ctrl-\.
+
+The terminal port's `ask` answers `null` both for Ctrl-C and for an ended input; `interrupted()` tells them apart.
+
 ## terminalOutput.ts: writing when the other end is gone
 
 `quietWriter(stream)` returns the function `src/index.ts` gives the commands as `io.out` and `io.err` (one for stdout,

@@ -1,0 +1,3 @@
+["out","Restarted the background service (/home/test/Library/LaunchAgents/dev.prowlet.service.plist)\n"]
+["err","prowlet: its first check failed (GitHub could not be reached); PRowlet keeps retrying. Check `prowlet status` and /home/test/.prowlet/prowlet.log\n"]
+["exit",1]

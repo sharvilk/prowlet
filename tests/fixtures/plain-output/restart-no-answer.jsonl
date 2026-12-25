@@ -1,0 +1,3 @@
+["out","Restarted the background service (/home/test/Library/LaunchAgents/dev.prowlet.service.plist)\n"]
+["err","prowlet: restarted, but it has not finished a check or claimed a review yet; check `prowlet status` and /home/test/.prowlet/prowlet.log\n"]
+["exit",1]

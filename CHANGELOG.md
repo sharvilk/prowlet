@@ -10,6 +10,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
+  what each found, how long a slow one has run and may take, and after a failure what to do, in plain sentences, with
+  the commands to type. `init` asks its questions before it starts. `prowlet ask` waits with the same owl eyes. In a
+  pipe or a script, and with `NO_COLOR`, `CI` set, `TERM=dumb` or `--json`, the output is what it was; `--plain` asks
+  for that output at a terminal.
+- At a terminal, Ctrl-C or Ctrl-D at one of `prowlet init`'s questions stops it (exit code 130 or 1) and it says what
+  was written; before, it was read as "no" and the setup went on.
+
+### Fixed
+
+- When `prowlet restart` has a changed startup file to load and the old service does not stop in time, it now names the
+  command that starts it, `prowlet service install`. `prowlet restart`, which it named before, could not.
+
 ## [0.1.0-beta.22] - 2026-12-24
 
 ### Added
