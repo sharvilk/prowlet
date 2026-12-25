@@ -370,6 +370,90 @@ describe('a security pass that searched the whole checkout', () => {
   })
 })
 
+describe('the other passes after a search of the whole checkout', () => {
+  const RISKY = 'a/password_reset.ts'
+  const TESTS = 'tests/t.test.ts'
+  const files: Sized[] = [[RISKY, 1600, WIDE], ...THREE.slice(1), [TESTS, 300]]
+  const DATA = 'tests/fixtures/one.json'
+  const named = (prompt: string): string =>
+    prompt.includes('closer look to the risky files') ? 'scrutiny a' : label(prompt)
+  const ranAgain = async (over: Partial<PanelOptions> = {}): Promise<string[]> => {
+    const all: Sized[] = [...files, [DATA, 3]]
+    const options = { ...approving, ...over }
+    await turn(kept, {
+      files: all,
+      options,
+      reply: (pass) => (pass === 'across' ? LIMIT : SEARCHED),
+    })
+    const run = await turn(kept, {
+      files: all,
+      commit: sha(2),
+      changed: [OTHER],
+      options,
+      reply: (pass) => (pass === 'across' ? LIMIT : {}),
+    })
+    return run.calls.map((call) => named(call.prompt)).filter((pass) => pass !== 'across')
+  }
+
+  it('run again where the repository approves, except the correctness pass and the trace', async () => {
+    assert.deepEqual((await ranAgain()).sort(), [
+      'intent a',
+      'intent b',
+      'intent c',
+      'lighter tests',
+      'scrutiny a',
+      'security a',
+      'security b',
+      'security c',
+      'skimmed',
+    ])
+  })
+
+  it('are taken where it approves nothing', async () => {
+    assert.deepEqual(await ranAgain({ approvingRepository: false }), [])
+  })
+})
+
+describe('a test the plan has seen at another size', () => {
+  const TEST = 'tests/helpers.test.ts'
+  const sized = (lines: number): Sized[] => [
+    ['a/f.ts', 1600, WIDE],
+    ['b/f.ts', 1600, WIDE],
+    [TEST, lines],
+  ]
+  /** Asks for a closer read once the table says the test is large. */
+  const bySize = (pass: string, prompt: string): Answer => {
+    if (pass === 'across') return LIMIT
+    if (pass !== 'diagnosis') return {}
+    const lines = Number(/helpers\.test\.ts"[^}]*"lines":"\+(\d+)/.exec(prompt)?.[1])
+    const plan = JSON.parse(planFor(sized(1).slice(0, 2))) as object
+    return { text: JSON.stringify({ ...plan, closer: lines > 1000 ? [TEST] : [] }) }
+  }
+  const at = (lines: number, commit: string) =>
+    turn(kept, { files: sized(lines), commit, changed: [TEST], reply: bySize })
+
+  it('asks the diagnosis once when it more than doubled, and gets the closer read', async () => {
+    await at(3, sha(1))
+    const run = await at(1900, sha(2))
+    assert.equal(run.passes[0], 'diagnosis')
+    const read = run.calls.filter((call) => passOf(call.prompt) === 'correctness')
+    assert.ok(read.some((call) => call.prompt.includes(`+++ b/${TEST}`)))
+    const again = await at(1900, sha(3))
+    assert.ok(!again.passes.includes('diagnosis'), again.passes.join())
+  })
+
+  it('asks it again when less than half is left', async () => {
+    await at(500, sha(1))
+    assert.equal((await at(200, sha(2))).passes[0], 'diagnosis')
+  })
+
+  it('asks nothing for a small edit', async () => {
+    await at(500, sha(1))
+    const run = await at(700, sha(2))
+    assert.ok(!run.passes.includes('diagnosis'), run.passes.join())
+  })
+})
+
 describe('recorded data the plan has seen at another size', () => {
   const RECORDING = 'tests/fixtures/customers.json'
   const sized = (lines: number): Sized[] => [

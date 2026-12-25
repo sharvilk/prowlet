@@ -9,9 +9,9 @@
 //
 // What a kept answer did not look at is looked at again: a trace taken from an earlier commit is not the reading an
 // approval rests on, so its part is traced again before one; the diagnosis is asked about tests, documents and data
-// added since the kept plan was made, and data whose diff changed length (bigReview.ts); and where the review could
-// approve, a security pass that searched the whole checkout runs again once any file changed (below), since a finding
-// of that lens holds an approval and nothing later stands in for it.
+// added since the kept plan was made, and about those whose size changed (bigReview.ts); and where the repository
+// approves, a pass that searched the whole checkout runs again once any file changed (below), since such a search may
+// answer differently now and nothing later asks the same.
 //
 // Known limit: a correctness pass that learned something by such a search is taken after a new commit. The trace of its
 // part, run again on the new commit before an approval, is what asks the same question there.
@@ -300,9 +300,12 @@ export type PassKeeperInput = {
   roots: readonly string[]
   diff: ParsedDiff
   inCommit: ReadonlySet<string>
-  /** The repository approves and posts, so this review could end as an approval. */
+  /** The repository approves and posts, so this review could end as an approval once the owner's switch is on. */
   approving: boolean
 }
+
+/** The passes whose question is asked again on the newest commit before an approval, or that find nothing themselves. */
+const ASKED_AGAIN: ReadonlySet<PassName> = new Set<PassName>(['trace', 'correctness', 'diagnosis'])
 
 export function createPassKeeper(input: PassKeeperInput): PassKeeper {
   const { settings, commit } = input
@@ -337,7 +340,7 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
         return at === undefined ? [] : [at]
       })
       // Any file at all may be what such a search would show differently: a merge of the base can remove a check.
-      const all = input.approving && ask.pass === 'security' && body.reads.some(searchedAll)
+      const all = input.approving && !ASKED_AGAIN.has(ask.pass) && body.reads.some(searchedAll)
       if (row.commit !== commit && (all || opened.length > 0)) {
         const changed = await changedFrom(row.commit)
         if (changed === null) return null

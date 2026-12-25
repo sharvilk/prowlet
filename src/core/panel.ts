@@ -233,8 +233,8 @@ export type PanelOptions = {
    */
   approvalPossible?: boolean
   /**
-   * The repository approves and posts (approvals on and `approve = true`), with or without the full-read guard: a big
-   * review then takes fewer kept passes (keptPasses.ts). Absent means yes.
+   * The repository approves and posts (`approve = true`), with or without the full-read guard and whatever the owner's
+   * switch says now: a big review then takes fewer kept passes (keptPasses.ts). Absent means yes.
    */
   approvingRepository?: boolean
   /**

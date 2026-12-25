@@ -492,7 +492,7 @@ finished").
 | `repo`, `number`, `hash` | the pull request and the hash that tells the pass apart (for a pass of a part, its prompt without the map of the other parts and, for the trace, the commit messages; for the plan, no prompt), with model, effort, tools and version; together the key |
 | `pass`, `commit_sha`, `created_at` | which pass (`diagnosis` is the plan), the commit it read, and when the answer was made (milliseconds): its age. A plan asked about new files keeps the age it had |
 | `used_at` | when it was last saved or taken |
-| `body` | JSON: the parsed answer (findings with what the cleaner removed, or the plan: its groups of paths) and the tool calls: tool, path opened, place searched, line range. Never a prompt or a diff |
+| `body` | JSON: the parsed answer (findings with what the cleaner removed, or the plan: its groups of paths, and the length of the diff of each test, document and skimmed file) and the tool calls: tool, path opened, place searched, line range. Never a prompt or a diff |
 
 `saveKeptPass` replaces the row of the same key and then applies the limits: 126 rows for the pull request (the plan and
 five passes for each of 25 parts), then 400 rows and 50,000,000 characters of `body` in all (`KEPT_PASSES_PER_PULL`,

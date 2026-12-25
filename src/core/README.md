@@ -1404,8 +1404,8 @@ of the same pull request pays for the parts that changed, the pass across and th
                            tools, PRowlet's version) equal?                           no ─► run it
                   younger than two days?                                              no ─► run it
                   no file it opened or searched changed since its commit (git)?       no ─► run it
-                  a security pass that searched everything, where the review could
-                  approve: no file at all changed since its commit?                   no ─► run it
+                  where the repository approves, a pass that searched everything
+                  (not a trace or a correctness pass): no file at all changed?        no ─► run it
                   yes ─► its answer goes through the same parser, note cleaning, placing and checks; free
                 always run again: across the parts, follow-up, cross-examination, verifier, tie-break, top-up,
                                   second reading
@@ -1422,17 +1422,21 @@ refuted there.
   `trace_effort` is as deep as `approval_trace_effort`. Its part is traced again before an approval, on the commit under
   review. One taken from a review of the same commit counts.
 - The kept plan was made without the **files added since**. When some of them would be read only in part or skimmed
-  (tests, documents, recorded data and the like), the diagnosis is asked again (and paid for), and only its request for a closer read of those
-  files is used; the groups stay. Its answer is kept with the plan, at the plan's age, so the same files are not asked
-  about twice. An answer that cannot be read is not kept, and the question is asked again the next time.
-  The plan also holds the length of each skimmed file's diff: a file of another length counts as added (a recording
-  that grew from 3 lines to 4,000 may now be worth reading), unless a closer read of it was already asked for.
-- A **security** finding holds an approval at any severity, so no later trace stands in for the security pass. Where
-  the review could approve (the repository has `approve = true`, posts, and approvals are on), a security pass whose
-  Grep or Glob had no place, so that it looked through the whole checkout, is run again when git lists any file changed
-  since its commit, in the change or not: a merge of the base can remove a check too. Elsewhere it is taken like any
-  other pass. Nearly every security pass searches that way, so a new commit on an approving repository pays for the
-  security pass of every part.
+  (tests, documents, recorded data and the like), the diagnosis is asked again (and paid for), and only its request for
+  a closer read of those files is used; the groups stay. Its answer is kept with the plan, at the plan's age, so the
+  same files are not asked about twice. An answer that cannot be read is not kept, and the question is asked again the
+  next time. The plan also holds the length of the diff of each of these files. A skimmed file of any other length
+  counts as added (a recording that grew from 3 lines to 4,000 may now be worth reading), and so does a test or a
+  document whose diff became more than twice as long, or less than half; not one a closer read was already asked for.
+  This does not depend on whether the repository approves, so a commit that changes a skimmed file pays for one
+  diagnosis everywhere.
+- Before an approval nothing asks the question of the **security, scrutiny, intent, lighter or skimmed** pass a second
+  time, and a finding of theirs can hold it. So where the repository approves (`approve = true`, and it posts), such a
+  pass whose Grep or Glob had no place, so that it looked through the whole checkout, is run again when git lists any
+  file changed since its commit, in the change or not: a merge of the base can remove a check too. The owner's switch
+  (`prowlet approvals off`) does not matter here, since it can be turned on while the review runs. Elsewhere the pass is
+  taken like any other. Nearly every security pass searches that way, so a new commit on an approving repository pays
+  for the security pass of every part, and for the scrutiny pass of the parts with risky files.
 
 With these rules one case is still easier to approve than a review that keeps nothing, and it is accepted: a
 **correctness** pass that learned something by a search of the whole checkout is taken after a new commit, although the
@@ -1486,12 +1490,13 @@ one can move files between batches.
 Glob that is its `path` and the folders its pattern names before the first wildcard. A search of the whole checkout is
 not compared: nearly every pass makes one, so comparing it would run everything after any commit. What such a search
 showed a taken pass may be out of date. The pass across and the checks run on the newest commit, and before an approval
-a part with a taken trace is traced again. A security pass is run again where the review could approve (above); a
-correctness pass taken after such a search is not. What a lookup tool showed a pass is not compared either.
+a part with a taken trace is traced again. Where the repository approves, the other passes that searched this way are
+run again (above); a correctness pass is not. What a lookup tool showed a pass is not compared either.
 
 **What is stored** is the answer as parsed and cleaned (no more code than its findings quote), or the plan's groups,
-paths and the lengths of its skimmed files' diffs; the paths and line ranges opened, the places searched, the commit and the hash. Never the text a pass was sent,
-so never a prompt or a diff. A pass is not kept when its answer still holds something redaction would take out, when it
+paths and the lengths of the diffs of its tests, documents and skimmed files; the paths and line ranges opened, the
+places searched, the commit and the hash. Never the text a pass was sent, so never a prompt or a diff. A pass is not
+kept when its answer still holds something redaction would take out, when it
 was refused a tool or worked on a place outside the checkout, when a path or a Glob pattern it used was too long to
 record, or when its text is over 500,000 characters.
 

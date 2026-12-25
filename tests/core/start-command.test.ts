@@ -4916,6 +4916,23 @@ describe('approval through the real run loop', () => {
     )
   })
 
+  it('tells the reviewer that the repository approves also while approvals are off: they can be turned on during it', async () => {
+    const { r } = setup()
+    store.patchState({ approvalsOff: true })
+    const seen: PanelOptions[] = []
+    r.state.reviewer = (_job, options) => {
+      seen.push(options)
+      store.patchState({ approvalsOff: false })
+      return Promise.resolve(panelReview({}))
+    }
+    await r.run('run', '--once')
+    assert.deepEqual(
+      seen.map((o) => [o.approvalPossible, o.approvingRepository]),
+      [[false, true]],
+    )
+    assert.deepEqual(kinds(), ['approved'])
+  })
+
   it("tells the reviewer the repository's read_docs_and_tests and approval_mode", async () => {
     const seen: PanelOptions[] = []
     const cases = [

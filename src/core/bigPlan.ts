@@ -36,8 +36,8 @@ export type Diagnosis = {
   settled?: {
     byFolder: boolean
     /**
-     * Tests, documents and skimmed files the plan was made without, and skimmed files whose diff had another length
-     * then: nobody has said how closely to read them.
+     * Tests, documents and skimmed files the plan was made without, and those whose diff had another size then
+     * (`resized`): nobody has said how closely to read them.
      */
     unlooked: string[]
   }
@@ -52,7 +52,7 @@ export type KeptPlan = {
   groups: { name: string; files: string[] }[]
   /** Every changed path there was when the diagnosis was asked. */
   seen: string[]
-  /** The length of each skimmed file's diff when the diagnosis was last asked about it. */
+  /** The length of the diff of each test, document and skimmed file when the diagnosis was last asked about it. */
   sizes: [path: string, chars: number][]
 }
 
@@ -181,7 +181,17 @@ function raisedData(files: readonly BigFile[], closer: readonly string[]): BigFi
 const lengthOf = (file: BigFile): number => file.section.replace(/\n$/, '').length
 
 const sizesOf = (files: readonly BigFile[]): KeptPlan['sizes'] =>
-  files.filter((file) => file.level === 'skimmed').map((file) => [file.path, lengthOf(file)])
+  files.filter((file) => file.level !== 'full').map((file) => [file.path, lengthOf(file)])
+
+/**
+ * Whether a file's diff has another size than the plan was made for. Recorded data only gets a glance, so any change
+ * counts; a test or a document is read, so it counts once it is more than twice as long, or less than half.
+ */
+function resized(file: BigFile, was: number | undefined): boolean {
+  const now = lengthOf(file)
+  if (was === undefined || file.level === 'skimmed') return now !== was
+  return now > 2 * was || 2 * now < was
+}
 
 const keptSizes = (value: unknown): KeptPlan['sizes'] =>
   Array.isArray(value)
@@ -231,11 +241,11 @@ export function planFrom(text: string, files: readonly BigFile[]): Diagnosis | n
   const grouped = new Set(diagnosis.groups.flatMap((group) => group.files))
   if (grouped.size > 0 && !toGroup.some((file) => grouped.has(file.path))) return null
   const sizes = new Map(keptSizes(value['sizes']))
-  // A skimmed file already asked for is read whatever its size; any other is judged by it.
-  const resized = (file: BigFile): boolean =>
-    file.level === 'skimmed' && !closer.has(file.path) && sizes.get(file.path) !== lengthOf(file)
+  // A file already asked for is read closely whatever its size; any other is judged by it.
   const unlooked = files.filter(
-    (file) => file.level !== 'full' && (!known.has(file.path) || resized(file)),
+    (file) =>
+      file.level !== 'full' &&
+      (!known.has(file.path) || (!closer.has(file.path) && resized(file, sizes.get(file.path)))),
   )
   return { ...diagnosis, settled: { byFolder, unlooked: unlooked.map((file) => file.path) } }
 }
