@@ -613,7 +613,7 @@ describe('publishing a review: a dry run', () => {
     )
     assert.equal(
       await note({ pull: { head: HEAD, author: OWNER } }),
-      'would stay silent (own_pull_request)',
+      'would put nothing on GitHub: your own pull request',
     )
   })
 
