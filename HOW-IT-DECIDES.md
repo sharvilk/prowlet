@@ -277,6 +277,17 @@ found, how long a slow one may take, and what to type when one fails. In a scrip
 
 **Why.** The first setup looked stuck: it waited up to 90 seconds without a word.
 
+### The window will stay signed in until you close it
+
+**Decided 2026-12-25.** It will no longer end after 12 hours in which nobody looked at it, and after an upgrade it will take
+the new page by itself, once nothing typed or running would be lost. `prowlet window sign-out` still ends every window at
+once.
+
+**Why.** A covered window asks for nothing, so one left open overnight was signed out by the morning. The limit protected
+little: it ended a copied sign-in only when nobody used the copy, and a program that reads your browser's files can also
+read the key file the sign-in comes from. What remains is mainly another web server on your Mac, which your browser hands
+the sign-in when you visit it, and a browser extension that may read cookies; [SECURITY.md](SECURITY.md) says what that means and how to end it.
+
 ### An owl in the menu bar, with ten states
 
 **Released in 0.1.0-beta.20.** Green when all is well, grey when it waits or is paused, rose for a problem. It asks for the

@@ -51,6 +51,7 @@ const settings = resolved.config
 const SID = `v1.${T0}.${hmacBase64Url(TOKEN, `${SESSION_LABEL}${T0}`)}`
 function apiOver(notes: ApiNotes, config: ProwletConfig = settings) {
   const handle = createLocalApi({
+    version: '1.0.0',
     notes,
     token: TOKEN,
     safeEqual,

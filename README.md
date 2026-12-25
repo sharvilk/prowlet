@@ -1828,7 +1828,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   commit on GitHub, and a comment opens there. A pull request with no review has no input: it says a review must exist
   first, with **Review again**. The tab also says when the pull request is closed, or has commits newer than the review the
   answers are about. A question you typed and did not send stays for that pull request until you send it or close the
-  window (a reload of the page loses it).
+  window (a reload by hand loses it, the one after an upgrade keeps it).
 - **Activity**: everything PRowlet did, newest first, with filter chips by kind (reviews, posts, approvals, holds, failures,
   notices) and by repository; holds and failures are marked.
 - **Usage**: what reviews used of your Claude (dollars at API prices, not a bill): today, 7 days and 30 days, a bar chart
@@ -1931,9 +1931,14 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
   itself, also when you paste it into a tab that already shows "Open PRowlet again".
 - **A window stays open across a restart.** Its sign-in is a cookie signed with a token that stays in `~/.prowlet`
   (mode 0600), so `prowlet restart` or an upgrade does not end it: the window shows "Could not reach PRowlet" while the
-  service is down and carries on by itself when it is back. The cookie slides forward while the window is open and ends
-  after 12 hours of disuse; it stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
-  ends every window's sign-in at once; each then shows "needs a new link" until you run `prowlet open`.
+  service is down and carries on by itself when it is back. After an upgrade the window loads the new page by
+  itself, once, with your tabs and what you had typed, and waits while you are typing, a dialog or a message is open, or
+  an action is running. A window
+  left covered or unused is still signed in when you come back: the cookie lasts 400 days after its last use, the
+  longest a browser keeps one. It stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
+  ends every window's sign-in, and any copy of it, at once; each then shows "needs a new link" until you choose **Open PRowlet** in the owl's
+  menu or run `prowlet open`. A window left showing that message carries on by itself when you come back to it, once the
+  same browser is signed in again.
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,
@@ -1990,7 +1995,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
         │  1. a one-time code (made by `prowlet open`; 60 seconds, single use)
-        │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (12 hours)
+        │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (400 days, renewed in use)
         │  3. GET  /api/inbox | /api/lists/... | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
         ▼
  PRowlet service ──reads──► its state database      (a read never calls GitHub or sends your GitHub token anywhere; only the post action does, below)
@@ -1998,7 +2003,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
 
 - **The token** is made once and kept across restarts in `~/.prowlet/window-token` (readable by you only, mode 0600).
   Only a program that can read that file can ask for a one-time code, and a code is traded once for a session cookie that
-  holds a time and a MAC made with the token, never the token, and that ends after 12 hours without use or when `prowlet window sign-out` replaces the token. Without a valid
+  holds a time and a MAC made with the token, never the token, and that ends when `prowlet window sign-out` replaces the token, when the browser drops the cookie, or after 400 days without use. Without a valid
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
 - **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>`, `/api/lists/backlog` and

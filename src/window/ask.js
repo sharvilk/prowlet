@@ -230,6 +230,31 @@ export function askAgainDraft(draft, question) {
   return `\n${draft}\n`.includes(`\n${question}\n`) ? draft : `${draft}\n${question}`
 }
 
+/**
+ * What a page hands of a conversation to the page that replaces it: the question typed and not sent, and the word on a
+ * send that got no answer. Null when there is neither.
+ */
+export function leaveAsk({ draft, refusal, refusalEnds, unsure }) {
+  return draft.trim() === '' && unsure === null ? null : { draft, refusal, refusalEnds, unsure }
+}
+
+/** A conversation as the page before left it (`leaveAsk`); a part of another shape is as in a new one. */
+export function takeAsk(left) {
+  const { draft, refusal, refusalEnds, unsure } = left
+  const said = typeof refusal === 'string'
+  const lost =
+    typeof unsure?.question === 'string' &&
+    typeof unsure.at === 'number' &&
+    (unsure.after === null || typeof unsure.after === 'number')
+  return {
+    ...newAskState(),
+    draft: typeof draft === 'string' ? draft : '',
+    refusal: said ? refusal : null,
+    refusalEnds: said && typeof refusalEnds === 'string' ? refusalEnds : null,
+    unsure: lost ? unsure : null,
+  }
+}
+
 const PLAIN = 200
 
 /** A reply's `error` as a sentence: a capital first and a full stop. */

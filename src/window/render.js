@@ -2026,10 +2026,31 @@ export const commandButton = (kind) =>
 /** The screen of a window whose session ended: what to do, with the command to copy. */
 export function signedOutView() {
   return [
-    ...messageView('Open PRowlet again', 'This window needs a new link. Run this in a terminal:'),
+    ...messageView(
+      'Open PRowlet again',
+      'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run this in a terminal:',
+    ),
     h('p', { class: 'big' }, h('code', {}, OPEN_COMMAND)),
     h('p', {}, commandButton('command')),
   ]
+}
+
+/**
+ * One try at the session for each time a signed-out window is shown: focus and visibility both tell of one showing, and
+ * a refused request is worth a line in the service's log. `rearm` when the window is left.
+ */
+export function newSignInRetry() {
+  let tried = false
+  return {
+    take() {
+      if (tried) return false
+      tried = true
+      return true
+    },
+    rearm() {
+      tried = false
+    },
+  }
 }
 
 /** Whether a failed read has nothing of the address to show: the screen on the page belongs to another address. */
@@ -2371,6 +2392,84 @@ export function readPulse(body) {
   if (typeof body.mark !== 'string' || typeof body.health !== 'object' || body.health === null)
     return null
   return { mark: body.mark, health: body.health }
+}
+
+/** The running PRowlet's version as a pulse carries it; null when it carries none (an older service) or nonsense. */
+export function pulseApp(body) {
+  const app = typeof body === 'object' && body !== null ? body.app : null
+  return typeof app === 'string' && app !== '' && app.length <= 64 ? app : null
+}
+
+/** The shortest time between two reloads of one tab for a new version. */
+export const RELOAD_GAP_MS = 60_000
+/** How many versions one tab remembers having reloaded for. */
+export const RELOADS_KEPT = 16
+const RELOADS_KEY = 'prowlet-reloads'
+
+/**
+ * Whether the tab may reload itself for this version, and if so records that it did, with what the page hands to the one
+ * that comes (`left`, read by `takeLeft`). The record is in the tab's session store, which a reload keeps, so a version
+ * gets one reload, and a service that keeps naming new ones gets one a `RELOAD_GAP_MS`. A store that cannot be read or
+ * written means no reload, so nothing handed over is ever lost.
+ */
+export function claimReload(storageOf, version, now, left) {
+  try {
+    const storage = storageOf()
+    const done = JSON.parse(storage.getItem(RELOADS_KEY) ?? '{"versions":[]}')
+    if (done.versions.includes(version)) return false
+    if (typeof done.at === 'number' && Math.abs(now - done.at) < RELOAD_GAP_MS) return false
+    const versions = [...done.versions, version].slice(-RELOADS_KEPT)
+    storage.setItem(RELOADS_KEY, JSON.stringify({ versions, at: now, left }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The `[key, value]` pairs in what a page left whose value is of that type; anything else in it is dropped. */
+const pairsOf = (type, list) =>
+  (Array.isArray(list) ? list : []).filter(
+    (pair) =>
+      Array.isArray(pair) &&
+      pair.length === 2 &&
+      typeof pair[0] === 'string' &&
+      typeof pair[1] === type &&
+      pair[1] !== null,
+  )
+
+/**
+ * What the page before the reload left, taken once: the open tabs, the pull request's inner tab, and by their keys the
+ * dismissal reasons typed and the conversations with a question not sent or not settled. Nothing after a reload by hand.
+ */
+export function takeLeft(storageOf) {
+  const left = { tabs: [], tab: TABS[0], reasons: [], asks: [] }
+  try {
+    const storage = storageOf()
+    const { left: found, ...record } = JSON.parse(storage.getItem(RELOADS_KEY) ?? '{}')
+    if (typeof found !== 'object' || found === null) return left
+    storage.setItem(RELOADS_KEY, JSON.stringify(record))
+    return {
+      tabs: (Array.isArray(found.tabs) ? found.tabs : [])
+        .filter((ref) => pullHref(ref?.repo, ref?.number) !== null)
+        .slice(-MAX_TABS)
+        .map(({ repo, number }) => ({ repo, number })),
+      tab: TABS.includes(found.tab) ? found.tab : left.tab,
+      reasons: pairsOf('string', found.reasons),
+      asks: pairsOf('object', found.asks),
+    }
+  } catch {
+    return left
+  }
+}
+
+/**
+ * Whether reloading the page now would interrupt or lose something: the new note's words, text in the field that has the
+ * focus, a question being sent, a dialog, the palette or a menu that is open, a message on show, an action under way.
+ * What was typed elsewhere does not hold it: `takeLeft` brings that back.
+ */
+export function holdsReload({ note, typing, asks, dialog, menu, message, busy }) {
+  if (dialog || menu || message || busy || note.trim() !== '' || typing.trim() !== '') return true
+  return asks.some((ask) => ask.sending)
 }
 
 /** How long ago, in the words the status bar uses: "just now", "12 s ago", "3 min ago", "2 h ago". */

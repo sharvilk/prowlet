@@ -94,6 +94,17 @@ type Render = {
     kind?: string,
   ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
   newActionGate(): { busy(): boolean; start(): boolean; release(): void }
+  pulseApp(body: unknown): string | null
+  RELOAD_GAP_MS: number
+  RELOADS_KEPT: number
+  claimReload(storageOf: () => unknown, version: string, now: number, left?: unknown): boolean
+  takeLeft(storageOf: () => unknown): {
+    tabs: Ref[]
+    tab: string
+    reasons: [string, string][]
+    asks: [string, unknown][]
+  }
+  holdsReload(page: Record<string, unknown>): boolean
   TABS: string[]
   COPIED: string
   COPY_FAILED: string
@@ -3553,5 +3564,182 @@ describe('the frame as built', () => {
       assert.match(app, /if \(result\.go !== null\) location\.hash = result\.go/)
       assert.match(app, /redraw\(tabbar, tabBarView\(location\.hash, tabs\)/)
     })
+  })
+})
+
+describe('a page from before an upgrade', () => {
+  const T = Date.parse('2026-12-07T15:05:00.000Z')
+  /** A session store as the browser's: what one tab keeps across its own reloads. */
+  const session = (): {
+    getItem(key: string): string | null
+    setItem(key: string, value: string): void
+  } => {
+    const kept = new Map<string, string>()
+    return {
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }
+  }
+
+  it('reads the running version from a pulse; a pulse without one says nothing', () => {
+    assert.equal(render.pulseApp({ mark: 'm', health: {}, app: '1.2.3' }), '1.2.3')
+    for (const body of [null, 'x', {}, { app: 4 }, { app: '' }, { app: 'v'.repeat(65) }])
+      assert.equal(render.pulseApp(body), null, JSON.stringify(body))
+  })
+
+  it('reloads once for a new version, however often it is heard again', () => {
+    const storage = session()
+    const claim = (version: string, at: number): boolean =>
+      render.claimReload(() => storage, version, at)
+    assert.equal(claim('2.0.0', T), true)
+    for (let n = 1; n <= 5; n++)
+      assert.equal(claim('2.0.0', T + n * 10 * render.RELOAD_GAP_MS), false)
+    assert.equal(claim('3.0.0', T + 100 * render.RELOAD_GAP_MS), true)
+  })
+
+  it('cannot loop: versions that alternate reload once each, and new ones are a gap apart', () => {
+    const storage = session()
+    const claim = (version: string, at: number): boolean =>
+      render.claimReload(() => storage, version, at)
+    // two services answering in turn, every 2 seconds for an hour
+    let reloads = 0
+    for (let n = 0; n < 1800; n++) if (claim(n % 2 === 0 ? 'a' : 'b', T + n * 2000)) reloads++
+    assert.equal(reloads, 2)
+    // a service that makes up a new version for every answer
+    let madeUp = 0
+    for (let n = 0; n < 300; n++) if (claim(`odd-${n}`, T + 10_000_000 + n * 2000)) madeUp++
+    assert.equal(madeUp, Math.ceil((300 * 2000) / render.RELOAD_GAP_MS))
+  })
+
+  it('keeps a bounded record of what it reloaded for', () => {
+    const storage = session()
+    for (let n = 0; n < 3 * render.RELOADS_KEPT; n++)
+      render.claimReload(() => storage, `${n}`, T + n * 2 * render.RELOAD_GAP_MS)
+    const kept = JSON.parse(storage.getItem('prowlet-reloads') ?? '{}') as { versions: string[] }
+    assert.equal(kept.versions.length, render.RELOADS_KEPT)
+  })
+
+  it('does not reload when the reload cannot be remembered', () => {
+    const refused = (): never => {
+      throw new Error('storage is refused')
+    }
+    assert.equal(render.claimReload(refused, '2.0.0', T), false)
+    const full = { getItem: () => null, setItem: refused }
+    assert.equal(
+      render.claimReload(() => full, '2.0.0', T),
+      false,
+    )
+    const broken = { getItem: () => '{', setItem: () => undefined }
+    assert.equal(
+      render.claimReload(() => broken, '2.0.0', T),
+      false,
+    )
+  })
+
+  it('hands the tabs and what was typed to the page the reload brings up, once', () => {
+    const storage = session()
+    const left = {
+      tabs: [
+        { repo: 'acme/api', number: 101 },
+        { repo: 'acme/web', number: 7 },
+      ],
+      tab: 'ask',
+      reasons: [['acme/api#101:0a1b2c3d', 'checked by hand']],
+      asks: [['acme/web#7', { draft: 'why does this' }]],
+    }
+    assert.equal(
+      render.claimReload(() => storage, '2.0.0', T, left),
+      true,
+    )
+    assert.deepEqual(
+      render.takeLeft(() => storage),
+      left,
+    )
+    const nothing = { tabs: [], tab: 'detail', reasons: [], asks: [] }
+    assert.deepEqual(
+      render.takeLeft(() => storage),
+      nothing,
+      'a reload by hand later does not bring it back',
+    )
+    assert.equal(
+      render.claimReload(() => storage, '2.0.0', T + 10 * render.RELOAD_GAP_MS, left),
+      false,
+      'the version is still remembered once its page took what was left',
+    )
+    assert.equal(
+      render.claimReload(() => storage, '3.0.0', T + 10 * render.RELOAD_GAP_MS, left),
+      true,
+      'and the record is still one that a later version can use',
+    )
+  })
+
+  it('takes only what a page can have left, and never more tabs than fit', () => {
+    const nothing = { tabs: [], tab: 'detail', reasons: [], asks: [] }
+    const taken = (text: string): unknown =>
+      render.takeLeft(() => ({ getItem: () => text, setItem: () => undefined }))
+    const good = { repo: 'acme/api', number: 5 }
+    const odd = [null, 4, 'x', {}, { repo: '../x', number: 1 }, { repo: 'acme/api', number: 0 }]
+    assert.deepEqual(
+      taken(
+        JSON.stringify({
+          left: {
+            tabs: [...odd, { ...good, more: 1 }],
+            tab: 'elsewhere',
+            reasons: [['k', 'kept'], ['k'], ['k', 4], 'kv', null],
+            asks: [
+              ['k', 'text'],
+              ['k', null],
+              [4, {}],
+              ['k', { draft: 'why' }],
+            ],
+          },
+        }),
+      ),
+      { ...nothing, tabs: [good], reasons: [['k', 'kept']], asks: [['k', { draft: 'why' }]] },
+    )
+    const many = Array.from({ length: 20 }, (_, n) => ({ repo: 'acme/api', number: n + 1 }))
+    assert.deepEqual(taken(JSON.stringify({ left: { tabs: many } })), {
+      ...nothing,
+      tabs: many.slice(-render.MAX_TABS),
+    })
+    for (const text of ['{', '{}', '4', 'null', '{"left":4}', '{"left":null}'])
+      assert.deepEqual(taken(text), nothing, text)
+    assert.deepEqual(
+      render.takeLeft(() => {
+        throw new Error('storage is refused')
+      }),
+      nothing,
+    )
+  })
+
+  it('waits while something would be interrupted, and only then', () => {
+    const idle = {
+      note: '',
+      typing: '',
+      asks: [{ draft: '', sending: false, cancelling: null }],
+      dialog: false,
+      menu: false,
+      message: false,
+      busy: false,
+    }
+    const held: [string, Record<string, unknown>][] = [
+      ['a note half typed', { note: 'Keep the' }],
+      ['words in the field that has the focus', { typing: 'why does' }],
+      ['a question being sent', { asks: [...idle.asks, { draft: 'why', sending: true }] }],
+      ['an open dialog or the palette', { dialog: true }],
+      ['an open menu', { menu: true }],
+      ['a message on show', { message: true }],
+      ['an action under way', { busy: true }],
+    ]
+    for (const [what, over] of held)
+      assert.equal(render.holdsReload({ ...idle, ...over }), true, what)
+    const free: [string, Record<string, unknown>][] = [
+      ['nothing', {}],
+      ['blanks', { note: '  \n ', typing: ' ' }],
+      ['a question typed on another pull request', { asks: [{ draft: 'why', sending: false }] }],
+      ['a question that was cancelled', { asks: [{ draft: '', sending: false, cancelling: 4 }] }],
+    ]
+    for (const [what, over] of free)
+      assert.equal(render.holdsReload({ ...idle, ...over }), false, what)
   })
 })

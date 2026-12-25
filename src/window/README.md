@@ -102,7 +102,7 @@ button, since the link is then hidden. `setLists` and the listeners beside it ar
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
 opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
 as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
-only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
+only (stored for the moment of a reload after an upgrade, below) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
 `app.js`, again on every resize) keeps Home, the tab on screen and then the others in order while they fit, and a
 "N more" button after them says how many are not shown; it opens the palette with the open tabs first. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
 on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) opens the
@@ -229,13 +229,13 @@ The page says nothing it cannot back up, and no click leads nowhere.
 | The session ended | the message gives `prowlet open` with a **Copy command** button, and the top bar says nothing about the service's state |
 | Back or Forward to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page; whichever element scrolls is found at the time, the screen or, in a narrow window, the page); a click on a link, tab, palette item or menu row opens it at the top, told apart by the mark the page leaves on each history entry it has shown |
 | Review again on a commit whose review ended for a cause a new one meets again (too big, a `REVIEW.md` hit, an unreadable tree, the safety scan, a path outside the checkout, the review budget) | the pull request page's header and confirmation say to expect the same stop, and what would have to differ (`story.sameStop`, made in `src/core/pullStory.ts`); it is not blocked. The row menus on Home and the lists do not carry the pull request's record, so their confirmation does not say it |
-| A reason typed in **Dismiss** or **Remember this**, then the address changes, or the command refuses it | the dialog for that finding opens with it again, until it has been sent and accepted; an emptied field forgets it. Kept for the life of the page only |
+| A reason typed in **Dismiss** or **Remember this**, then the address changes, or the command refuses it | the dialog for that finding opens with it again, until it has been sent and accepted; an emptied field forgets it. Kept for the life of the page, and handed over when it reloads after an upgrade |
 
 ## Staying live
 
 ```
  every 2 s while the window is visible
-   GET /api/pulse ──► { mark, health }                    cheap: the store's change mark and the health block
+   GET /api/pulse ──► { mark, app, health }               cheap: the store's change mark, the running version, the health block
         │                    │
         │                    └─► status bar (figures and "updated N s ago") drawn at once
         └─ mark differs from the last one, or the last poll failed, or 10 s since the last read
@@ -282,6 +282,56 @@ The page says nothing it cannot back up, and no click leads nowhere.
   heavy documents are read as often as before (every 10 seconds). The price of seeing a change in 2 seconds instead of
   10 is 70 more store reads a minute while nothing changes (61% more on Home, 38% on a pull request page). When
   something does change, the heavy read happens at once instead of up to 10 seconds later.
+
+### When the session is refused
+
+A `403` turns the whole window into "Open PRowlet again", which says the two ways back: **Open PRowlet** in the owl's
+menu, or `prowlet open` (with a button that copies it). The poll stops. Either way opens a window that signs in, and a
+window of the same browser shares its cookie, so the old one can recover:
+
+```
+ the signed-out window is shown or gets focus ──► one GET /api/pulse
+        ├─ 200  ──► carries on at the same address, with what was typed
+        └─ 403, or no answer ──► stays; the next try is after it was left (hidden or unfocused) and shown again
+```
+
+Nothing is asked while it stays out of sight or in front: asking again would be refused again, and a refusal is worth a line in the
+service's log (at most one a minute).
+The page the service sends for a used or expired code has the same words and no script, so it does not recover.
+
+### Taking the new page after an upgrade
+
+A window stays open for weeks, and an upgraded service serves a newer page than the one in it. So the page compares
+the versions the pulses name and loads itself again, at the same address.
+
+```
+ first pulse that names a version ──► pageVersion (the PRowlet this page was read from)
+ every pulse of the 2 s poll      ──► serviceVersion
+        │
+        ├─ the same, or a pulse without `app` (an older service)          ──► nothing
+        └─ another ──► would it interrupt something? (`holdsReload`) ── yes ──► wait for a later tick
+                              │ no
+                              └─► `claimReload` ── already reloaded for it, or less than 60 s ago ──► nothing
+                                        └─ recorded, with what the page hands over ──► location.reload()
+                                                                                              │
+                                             the new page takes it once (`takeLeft`) ◄────────┘
+```
+
+- **Held back** while any of these is true: words in the new note field or in the field that has the focus, a question
+  being sent, an open dialog, palette, row menu or the narrow window's lists, a message on show (a failure can carry the
+  only copy of what was typed) or the field of an address to copy, an action still running. Each of them ends with what
+  the owner does on the screen in front of them, so nothing holds an old page for good.
+- **Handed over:** the open tabs, the pull request's inner tab (Detail or Ask), and what was typed and not sent on any
+  screen: dismissal reasons kept for their dialog, and questions, with the word on one that got no answer (`leaveAsk` and
+  `takeAsk` in `ask.js`), so a later read still finds out whether it was taken. `takeLeft` drops whatever is not of that shape. The
+  opened groups, the chips and the scroll position start afresh.
+- **When:** at a tick of the 2 s poll, and right after the first good read when a signed-in window is shown again.
+- **No reload loop.** The tab's session storage keeps, under `prowlet-reloads`, the versions it reloaded for (the last
+  16, `RELOADS_KEPT`) and when. A version gets one reload; a service that answered with a new one every time would get
+  at most one a minute (`RELOAD_GAP_MS`). Storage that cannot be read or written means no reload.
+- **Known limits.** Going back to an older version and then to the same newer one does not reload a second time. If the
+  service stops between the poll and the reload, the browser shows its own error page (Chrome tried again by itself once
+  the service was back; other browsers were not tried). A reload by hand mends both.
 
 ## Home
 
@@ -715,8 +765,8 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 - `ask.js` holds the decisions and the words as pure functions (tested in `tests/window/ask.test.ts`); the block headed
   "The Ask tab" in `app.js` does the requests, the timer and the DOM.
 - **What is remembered** is one state per pull request, for the life of the page: the turns read, where the reader was,
-  and the question typed and not sent. It survives a redraw, a tab switch, Back and another pull request. A reload of the
-  page forgets it; a pending question is stored by the service, so it is picked up when the tab is opened again.
+  and the question typed and not sent. It survives a redraw, a tab switch, Back and another pull request. A reload by
+  hand forgets it, the reload after an upgrade keeps the question; a pending question is stored by the service, so it is picked up when the tab is opened again.
 - **Never sent twice.** The state is marked as sending before the request starts, a pending turn blocks sending, and the
   service refuses a second question of a pull request or of a window (`409`). A question asked from the terminal or with
   `prowlet ask` says so beside it.
@@ -773,7 +823,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | No answer to a cancel | "PRowlet could not cancel the question. Try again." |
 | `404` on Cancel | "There is nothing to cancel: that question has already ended." |
 | A read fails | "Could not read the conversation from PRowlet." and Retry; the 500 ms poll stops until a read works |
-| `403` | the window's "needs a new link" message |
+| `403` | the window's "needs a new link" message (below) |
 
 No alert watches the tab: it runs in the owner's browser, and the service logs its own refusals.
 
