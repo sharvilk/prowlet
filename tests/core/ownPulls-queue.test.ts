@@ -8,14 +8,23 @@ import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import { createScheduling } from '../../src/core/scheduling.js'
-import { claimReviewJob } from '../../src/core/watcher.js'
+import { turnOrder } from '../../src/core/ownQueue.js'
+import { claimReviewJob, watchOnce } from '../../src/core/watcher.js'
 import type { Beside, WatchDeps } from '../../src/core/watcher.js'
 import { parseWatchConfig } from '../../src/core/watch-scope.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock, scriptedRng } from '../fakes.js'
 import { FakeGithub, json } from '../fake-github.js'
-import { OWNER, pullJson, sha } from '../fixtures/github.js'
+import {
+  OWNER,
+  TEAM_CORE,
+  pullJson,
+  searchJson,
+  sha,
+  teamsJson,
+  viewerJson,
+} from '../fixtures/github.js'
 
 const T0 = Date.parse('2026-11-25T12:00:00Z')
 const MIN = 60_000
@@ -196,6 +205,9 @@ describe('the queue with pull requests of the owner’s own in it', () => {
     store.patchState({ followUpReadyAt: T0 + 16 * MIN })
     assert.deepEqual(await drain(r.deps), [1])
     mine({ number: 3 })
+    // one that has just ended still holds back: the head-move pass queues it next
+    store.patchState({ followUpReadyAt: T0 - 5 * MIN })
+    assert.deepEqual(await drain(r.deps), [])
     store.patchState({ followUpReadyAt: T0 - 16 * MIN })
     assert.deepEqual(await drain(r.deps), [3])
   })
@@ -211,8 +223,54 @@ describe('the queue with pull requests of the owner’s own in it', () => {
       for (const n of await drain(r.deps)) if (n === 1) ownAt = minutes
     }
     assert.equal(ownAt, 120)
-    assert.deepEqual(store.getState().ownHeldSince, { 'acme/api#1': T0 })
+    assert.deepEqual(store.getState().ownHeldSince, {})
   })
+
+  it('gives the next review of a pull request held back before two hours of its own', async () => {
+    const r = rig({ config: standing(10) })
+    both()
+    assert.deepEqual(await drain(r.deps), [])
+    r.clock.set(T0 + 10 * MIN)
+    assert.deepEqual(await drain(r.deps), [2, 1])
+    assert.deepEqual(store.getState().ownHeldSince, {})
+    r.clock.set(T0 + 5 * 60 * MIN)
+    mine({ number: 1, age: -300, headSha: sha(0x99), rereview: true })
+    put({ number: 4, age: -300 })
+    assert.deepEqual(await drain(r.deps), [])
+  })
+
+  for (const [name, end] of [
+    ['the key goes off', 'off'],
+    ['the pull request is dropped', 'dropped'],
+  ] as const) {
+    it(`forgets since when an own review was held back when ${name}`, async () => {
+      const r = rig({ config: standing(10) })
+      both()
+      await drain(r.deps)
+      assert.deepEqual(store.getState().ownHeldSince, { 'acme/api#1': T0 })
+      if (end === 'dropped') {
+        store.saveCheck({
+          repo: 'acme/api',
+          number: 1,
+          seenUpdatedAt: null,
+          verdict: 'skipped',
+          reason: 'draft',
+          baseline: false,
+          checkedAt: T0,
+          fingerprint: null,
+          detail: null,
+        })
+      }
+      const off = parseWatchConfig({ repos: { 'acme/api': {} } })
+      assert.ok(off.ok)
+      r.gh.on('/user', json(200, viewerJson()))
+      r.gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
+      r.gh.on('/notifications', json(200, []))
+      r.gh.on('/search/issues', json(200, searchJson([])))
+      await watchOnce({ ...r.deps, ...(end === 'off' ? { config: off.config } : {}) })
+      assert.deepEqual(store.getState().ownHeldSince, {})
+    })
+  }
 
   for (const [name, setUp] of [
     [
@@ -267,6 +325,27 @@ describe('the queue with pull requests of the owner’s own in it', () => {
   })
 })
 
+describe('the order shown as next in line', () => {
+  const shown = (): number[] => {
+    const queued = store.listJobs(['queued'])
+    const wait = new Map(queued.filter((j) => j.number > 1).map((j) => [j.id, T0 + j.number * MIN]))
+    return turnOrder(queued, store.getState(), wait, T0).map((j) => j.number)
+  }
+
+  it('keeps the store’s order of colleagues’ waiting heads when no own review is queued', () => {
+    put({ number: 40 })
+    put({ number: 2 })
+    assert.deepEqual(shown(), [40, 2])
+  })
+
+  it('puts a head about to stand still first once an own review is queued', () => {
+    put({ number: 40 })
+    put({ number: 2 })
+    mine({ number: 1 })
+    assert.deepEqual(shown(), [2, 1, 40])
+  })
+})
+
 describe('the last part of the day’s limit', () => {
   const day = '2026-11-25'
   const schedule = (dailyCap: number | null) => ({
@@ -298,6 +377,33 @@ describe('the last part of the day’s limit', () => {
     mine({ number: 2, asked: 1 })
     put({ number: 3 })
     assert.deepEqual(await drain(r.deps), [2, 3])
+  })
+
+  it('lets the claim run for an own one it has not yet seen held, so that since when is noted', async () => {
+    const clock = fixedClock(T0)
+    const waiting = parseWatchConfig({
+      watch: { own_pull_requests: 'private' },
+      repos: { 'acme/api': { first_review_wait_minutes: 10 } },
+    })
+    assert.ok(waiting.ok)
+    const scheduling = createScheduling({
+      clock,
+      store,
+      sessions: { detect: () => Promise.resolve('closed') },
+      config: { ...DEFAULT_SCHEDULE, timeZone: 'UTC', waitForInteractive: false },
+      watch: waiting.config,
+      retries: DEFAULT_RETRIES,
+      limits: NO_LIMITS,
+      timeouts: DEFAULT_TIMEOUTS,
+      rng: scriptedRng(0.5),
+    })
+    mine({ number: 1, age: 90 })
+    put({ number: 2 })
+    assert.equal((await scheduling.nextAction()).action, 'run')
+    const r = rig({ config: waiting.config })
+    assert.equal(await claimReviewJob(r.deps), undefined)
+    assert.deepEqual(store.getState().ownHeldSince, { 'acme/api#1': T0 })
+    assert.notEqual((await scheduling.nextAction()).action, 'run')
   })
 
   it('says there is nothing to review, not that a review may start, when only such own ones wait', async () => {

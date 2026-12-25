@@ -502,6 +502,10 @@ own_pull_requests = "post"      # one repository can differ
 It is never an approval and never a request for changes, whatever `approve` and `request_changes` say: GitHub allows
 neither on your own pull request. A review PRowlet could not finish or trust is not posted; you are told instead.
 
+Turning it on never starts a pile of reviews: what was open in a repository while the setting was off for it waits for
+a click, however it came on (its own entry changed or removed, a wider entry added, `allow` changed). The same holds
+for a new `[github] account`.
+
 ```text
  every five minutes: your open pull requests in the repositories you list
    ├─ a draft, or with a skip label ─────────► not yet

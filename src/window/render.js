@@ -807,6 +807,10 @@ function removeNoteView(action, doc) {
   }
 }
 
+/** What a review costs and where it goes, for a row that does not say whose pull request it is. */
+const REVIEW_COST =
+  "It costs one review of the latest commit, and what it finds goes where that repository's settings say."
+
 /**
  * What "Review again" asks. With no document of this pull request the page cannot know what a review of it will post,
  * unless the row said it is the owner's own.
@@ -819,7 +823,7 @@ function reviewAgainText(name, own, doc) {
   if (own !== undefined) {
     return `${ownReviewAgain(name, own)}${doc === null ? '' : ` ${UNCHANGED_COMMIT}`}`
   }
-  if (doc === null) return `Review ${name} again? It costs one review of the latest commit.`
+  if (doc === null) return `Review ${name} again? ${REVIEW_COST}`
   return `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. ${UNCHANGED_COMMIT}`
 }
 
@@ -867,7 +871,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
             action.from === BACKLOG_LATER_ORIGIN
               ? 'PRowlet found it after the first start, when it was already open before it, so it held it back and has not reviewed it.'
               : 'PRowlet held it back at the first start and has not reviewed it.'
-          } It costs one review of the latest commit.`,
+          } ${REVIEW_COST}`,
           facts: facts([
             ['Starts', 'after the reviews ahead of it'],
             [

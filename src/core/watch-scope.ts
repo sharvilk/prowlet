@@ -537,6 +537,68 @@ export function ownScopesOf(config: WatchConfig): string[] {
   return config.allow === 'all' && on(undefined) ? [...listed, '*'] : listed
 }
 
+/** Every entry where `own_pull_requests` is off now. */
+export function ownOffOf(config: WatchConfig): string[] {
+  return config.repos
+    .filter((r) => (r.settings.ownPullRequests ?? config.ownPullRequests ?? 'off') === 'off')
+    .map((r) => r.pattern)
+}
+
+/** At most this many entries that were off are remembered (`ownBackOn`). */
+const OWN_BACK_ON_MOST = 100
+
+/**
+ * `ownBackOn` after a look at the configuration: an entry that was off and is not any more, changed or removed, turned
+ * the key on for its repositories now, whatever older place covers them. A time that no place is older than says
+ * nothing and goes. Past the limit the oldest is given to every place instead, which only lists more.
+ */
+export function ownTimes(
+  before: {
+    since: Readonly<Record<string, number>>
+    off: readonly string[]
+    backOn: Readonly<Record<string, number>>
+  },
+  config: WatchConfig,
+  now: number,
+): { ownSince: Record<string, number>; ownOff: string[]; ownBackOn: Record<string, number> } {
+  const off = ownOffOf(config)
+  const scopes = ownScopesOf(config)
+  const since = scopes.map((scope): [string, number] => [scope, before.since[scope] ?? now])
+  const backOn = { ...before.backOn }
+  for (const pattern of before.off) if (!off.includes(pattern)) backOn[pattern] = now
+  const kept = Object.entries(backOn)
+    .filter(([pattern, at]) => !off.includes(pattern) && since.some(([, from]) => from < at))
+    .sort(([, a], [, b]) => b - a)
+  const floor = kept[OWN_BACK_ON_MOST]?.[1] ?? 0
+  return {
+    ownSince: Object.fromEntries(since.map(([scope, from]) => [scope, Math.max(from, floor)])),
+    ownOff: off,
+    ownBackOn: Object.fromEntries(kept.slice(0, OWN_BACK_ON_MOST)),
+  }
+}
+
+/**
+ * From when the owner's pull requests in a repository queue by themselves: when its place (`ownScopeOf`) turned the key
+ * on, or later, when an entry that had it off for this repository stopped doing so. Undefined before the place was seen.
+ */
+export function ownCountsFrom(
+  state: {
+    ownSince: Readonly<Record<string, number>>
+    ownBackOn: Readonly<Record<string, number>>
+  },
+  config: WatchConfig,
+  repo: RepoKey,
+): number | undefined {
+  const scope = ownScopeOf(config, repo)
+  const since = scope === null ? undefined : state.ownSince[scope]
+  if (since === undefined) return undefined
+  const named = config.repos.some((r) => r.pattern === repo)
+  const again = Object.entries(state.ownBackOn)
+    .filter(([pattern]) => pattern === repo || (!named && matches(pattern, repo)))
+    .map(([, at]) => at)
+  return Math.max(since, ...again)
+}
+
 /** The allow-list entry that covers a repository: '*' when everything is watched, null when none does. */
 export function scopeOf(config: WatchConfig, repo: RepoKey): string | null {
   if (config.allow === 'all') return '*'

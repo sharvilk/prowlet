@@ -1,5 +1,6 @@
-// Days at random: colleagues' requests, pull requests of the owner's own, pushes, restarts, pauses, the day's limit and
-// the key going off and on, with what must hold after every step and once everything is quiet.
+// Days at random: colleagues' requests, pull requests of the owner's own, pushes, closes and reopenings, reviews that
+// record no outcome, restarts, pauses, the day's limit through the real scheduler, and the key going off and on by
+// entries added, changed and removed, with what must hold after every step and once everything is quiet.
 
 import assert from 'node:assert/strict'
 import { rm, mkdtemp } from 'node:fs/promises'
@@ -7,6 +8,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
+import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
+import { createScheduling } from '../../src/core/scheduling.js'
+import { ownCountsFrom, ownPullRequestsFor } from '../../src/core/watch-scope.js'
 import { firstReviewWaits } from '../../src/core/firstReviewWait.js'
 import {
   OWN_HELD_MOST_MS,
@@ -18,6 +24,7 @@ import {
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
+import { scriptedRng } from '../fakes.js'
 import { OWNER } from '../fixtures/github.js'
 import { MIN, config, ownRig } from '../ownRig.js'
 import type { Pull } from '../ownRig.js'
@@ -36,8 +43,11 @@ type Seen = {
   own: number
   followUps: number
   listed: number
-  held: number
   soon: number
+  kept: number
+  reopened: number
+  unrecorded: number
+  entries: number
 }
 
 async function day(seed: number, folder: string, seen: Seen): Promise<void> {
@@ -48,9 +58,27 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
   const cap = [null, 6, 12][roll(3)] as number | null
   r.state.cap = cap
   const posted = roll(2) === 0
-  const on = config(posted ? 'post' : 'private')
-  const off = config('off')
+  const value = posted ? 'post' : 'private'
+  const wait = { first_review_wait_minutes: [0, 10, 30][roll(3)] }
+  const owner = { 'acme/*': wait }
+  // every way the key is on or off for acme/api: its own entry there, changed or gone, under a wider one
+  const settings = [
+    config(value, { 'acme/api': wait }),
+    config(value, owner),
+    config(value, { ...owner, 'acme/api': { ...wait, own_pull_requests: 'off' } }),
+    config(value, { ...owner, 'acme/api': wait }),
+    config('off', { 'acme/api': wait }),
+  ]
+  const on = settings[roll(2)] as (typeof settings)[number]
   r.state.watch = on
+  /** Since when the key has been on for acme/api, as this test saw it; undefined while it is off. */
+  let onSince: number | undefined
+  const note = (): void => {
+    if (ownPullRequestsFor(r.state.watch, 'acme/api') === 'off') onSince = undefined
+    else onSince ??= r.clock.now()
+  }
+  /** When the newest review of each pull request of the owner's began. */
+  const reviewedAt = new Map<number, number>()
   let number = 0
   let paused = false
   /** Head reviewed, by pull request and commit. */
@@ -62,7 +90,22 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
 
   const claim = async (step: string): Promise<boolean> => {
     const started = store.reviewsOn(today())
-    if (cap !== null && started >= cap) return false
+    const scheduling = createScheduling({
+      clock: r.clock,
+      store,
+      sessions: { detect: () => Promise.resolve('closed') },
+      config: { ...DEFAULT_SCHEDULE, dailyCap: cap, timeZone: 'UTC', waitForInteractive: false },
+      watch: r.state.watch,
+      retries: DEFAULT_RETRIES,
+      limits: NO_LIMITS,
+      timeouts: DEFAULT_TIMEOUTS,
+      rng: scriptedRng(0.5),
+    })
+    const action = (await scheduling.nextAction()).action
+    if (cap !== null && started >= cap) {
+      assert.notEqual(action, 'run', `${step}: the day's limit was passed`)
+      return false
+    }
     const { ids, until } = firstReviewWaits(store, r.state.watch, r.clock.now())
     const waits = new Set(ids)
     const soon = colleagueDueSoon(
@@ -72,10 +115,13 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
       store.getState().followUpReadyAt,
       r.clock.now(),
     )
+    // read before the claim: handing a job out ends its time
+    const held = store.getState().ownHeldSince
     const since = (j: { repo: string; number: number }): number =>
-      r.clock.now() - (store.getState().ownHeldSince[pullName(j)] ?? r.clock.now())
+      r.clock.now() - (held[pullName(j)] ?? r.clock.now())
     const before = store.listJobs(['queued']).filter((j) => !waits.has(j.id))
-    const job = await r.claim()
+    // the scheduler may say that nothing can start only when the claim would find nothing
+    const job = action === 'run' ? await r.claim() : undefined
     const after = store.listJobs(['queued'])
     const own = before.find((j) => j.id === job?.jobId)
     if (own !== undefined && givesWay(own, OWNER)) {
@@ -94,11 +140,12 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
         left.every((j) => givesWay(j, OWNER) && (keptForColleagues(cap, started) || soon)),
         `${step}: a job that may start was left`,
       )
-      if (left.length > 0 && soon) seen.soon++
-      else if (left.length > 0) seen.held++
+      if (left.length > 0 && keptForColleagues(cap, started)) seen.kept++
+      else if (left.length > 0 && soon) seen.soon++
       return false
     }
-    store.addReviews(today(), 1)
+    scheduling.recordStart()
+    if (job.author === OWNER) reviewedAt.set(job.number, r.clock.now())
     const at = `${job.number}@${job.headSha}`
     assert.ok(!reviewedHeads.has(at), `${step}: ${at} reviewed twice`)
     running = job
@@ -108,16 +155,32 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
     if (running === undefined) return
     reviewedHeads.add(`${running.number}@${running.headSha}`)
     seen.claims++
-    r.finish(running, posted && running.author === OWNER)
+    if (running.author === OWNER && roll(6) === 0) {
+      store.finish(running.jobId, 'done', r.clock.now(), 1, false)
+      seen.unrecorded++
+    } else r.finish(running, posted && running.author === OWNER)
     running = undefined
   }
 
   const anyPull = (): Pull | undefined => [...r.pulls.values()][roll(r.pulls.size || 1)]
 
-  await r.pass(0)
+  const pass = async (step: string, minutes: number): Promise<void> => {
+    note()
+    await r.pass(minutes)
+    for (const job of store.listJobs(['queued'])) {
+      const pull = r.pulls.get(`acme/api#${job.number}`)
+      if (job.author !== OWNER || pull === undefined || onSince === undefined) continue
+      assert.ok(
+        pull.createdAt >= onSince || (reviewedAt.get(job.number) ?? -1) >= onSince,
+        `${step}: #${job.number} queued although it was open while the key was off`,
+      )
+    }
+  }
+
+  await pass('start', 0)
   for (let i = 0; i < 90; i++) {
     const step = `seed ${seed}, step ${i}`
-    const what = roll(20)
+    const what = roll(23)
     if (what < 3) r.open(++number, false)
     else if (what < 6) r.open(++number, true, { createdAt: r.clock.now() + 3 * MIN })
     else if (what < 10) {
@@ -130,17 +193,31 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
       if (running !== undefined) store.unclaim(running.jobId, r.clock.now())
       running = undefined
     } else if (what === 11) paused = !paused
-    else if (what === 12) r.state.watch = r.state.watch === on ? off : on
-    await r.pass(roll(8) === 0 ? 600 : 1 + roll(14))
+    else if (what === 12) {
+      r.state.watch = settings[roll(settings.length)] as typeof on
+      seen.entries++
+    } else if (what >= 20) {
+      const pull = anyPull()
+      if (pull !== undefined) {
+        if (pull.closed === true) seen.reopened++
+        pull.closed = pull.closed !== true
+        pull.updatedAt = r.clock.now()
+      }
+    }
+    await pass(step, roll(8) === 0 ? 600 : 1 + roll(14))
     finish()
     if (!paused && (await claim(step)) && roll(4) !== 0) finish()
   }
 
   // Everything goes quiet with the key on: the queue empties and every reviewed pull request is brought up to date.
   r.state.watch = on
+  for (const pull of r.pulls.values()) {
+    pull.closed = false
+    pull.updatedAt = r.clock.now()
+  }
   finish()
   for (let i = 0; i < 400; i++) {
-    await r.pass(i % 4 === 0 ? 24 * 60 : 20)
+    await pass(`seed ${seed}, quiet ${i}`, i % 4 === 0 ? 24 * 60 : 20)
     let more = true
     while (more) {
       more = await claim(`seed ${seed}, quiet ${i}`)
@@ -163,7 +240,7 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
     if (mine.filter((j) => j.state === 'done').length > 1) seen.followUps++
     if (state !== 'backlog') continue
     seen.listed++
-    const since = store.getState().ownSince['acme/api'] ?? 0
+    const since = ownCountsFrom(store.getState(), on, 'acme/api') ?? 0
     assert.ok(
       store.listOutcomes('acme/api', pull.number).every((o) => o.outcomeAt < since),
       `seed ${seed}: #${pull.number} waits for a click although it was reviewed with the key on`,
@@ -175,7 +252,17 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
 describe('days at random', () => {
   it('never put an own pull request ahead of a colleague’s, follow every reviewed one, and end empty', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'prowlet-own-day-'))
-    const seen: Seen = { claims: 0, own: 0, followUps: 0, listed: 0, held: 0, soon: 0 }
+    const seen: Seen = {
+      claims: 0,
+      own: 0,
+      followUps: 0,
+      listed: 0,
+      soon: 0,
+      kept: 0,
+      reopened: 0,
+      unrecorded: 0,
+      entries: 0,
+    }
     try {
       for (let seed = 1; seed <= 24; seed++) await day(seed, folder, seen)
     } finally {

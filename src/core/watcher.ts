@@ -36,9 +36,11 @@ import { claimFailedNotification } from './notifications.js'
 import { decisionFingerprint, needsCheck } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
 import {
+  ownCountsFrom,
   ownPullRequestsFor,
   ownScopeOf,
   ownScopesOf,
+  ownTimes,
   resolveRepo,
   scopeOf,
   scopesOf,
@@ -52,6 +54,7 @@ import {
   givesWay,
   keptForColleagues,
   pullName,
+  stillHeld,
 } from './ownQueue.js'
 import { localDay } from './zonedTime.js'
 import { requestRemovedByHand } from './publishFacts.js'
@@ -169,6 +172,7 @@ export async function watchOnce(deps: WatchDeps): Promise<PassReport> {
   // is what keeps everything open there then out of the queue.
   noteOwnScopes(store, config, now)
   dropOwnJobs(store, config, now)
+  forgetHeld(store)
   if (watchesNothing(config)) {
     report.idle = true
     store.patchState({ lastPassAt: now, lastFailure: null })
@@ -251,7 +255,8 @@ async function identity(deps: WatchDeps, report: PassReport, now: number): Promi
   }
   const teamIds = await getTeamIds(http)
   if (teamIds === null) report.events.push({ type: 'teams_unreadable' })
-  store.patchState({ login, teamIds, identityCheckedAt: now })
+  if (s.ownLogin !== null && !sameLogin(s.ownLogin, login)) forgetFormerOwn(deps, s.ownLogin, now)
+  store.patchState({ login, teamIds, identityCheckedAt: now, ownLogin: login })
   return { login, teamIds }
 }
 
@@ -470,13 +475,12 @@ async function ownSearchStage(
 
   const items: PendingInput[] = []
   for (const h of hits) {
-    const scope = ownScopeOf(config, h.repo)
-    if (scope === null) continue
+    if (ownScopeOf(config, h.repo) === null) continue
     const known = store.getCheck(h.repo, h.number)
     // A decision made before the key was turned on here is made again, so that the pull request is listed.
     const settled =
       known !== undefined &&
-      known.checkedAt >= (ownSince[scope] ?? now) &&
+      known.checkedAt >= (ownCountsFrom(store.getState(), config, h.repo) ?? now) &&
       !needsCheck(known, h.updatedAt, decisionFingerprint(config, viewer, h.repo), now)
     if (settled) continue
     items.push({
@@ -524,11 +528,49 @@ function dropOwnJobs(store: WatchStore, config: WatchConfig, now: number): void 
 }
 
 function noteOwnScopes(store: WatchStore, config: WatchConfig, now: number): void {
-  const before = store.getState().ownSince
-  const after = Object.fromEntries(
-    ownScopesOf(config).map((scope) => [scope, before[scope] ?? now]),
-  )
-  if (JSON.stringify(after) !== JSON.stringify(before)) store.patchState({ ownSince: after })
+  const { ownSince, ownOff, ownBackOn } = store.getState()
+  const next = ownTimes({ since: ownSince, off: ownOff, backOn: ownBackOn }, config, now)
+  if (JSON.stringify(next) !== JSON.stringify({ ownSince, ownOff, ownBackOn })) {
+    store.patchState(next)
+  }
+}
+
+/**
+ * The `[github] account` changed: nothing of the former account's own pull requests is its owner's any more. Their
+ * waiting jobs are dropped, so that none runs as a colleague's follow-up and is written to GitHub; their outcomes are
+ * hidden from the head-move pass; and every place counts from now, for the new account. What the new account is asked
+ * to review of them is found by the review-request search as any pull request is.
+ */
+function forgetFormerOwn(deps: WatchDeps, former: string, now: number): void {
+  const { store, config } = deps
+  for (const job of store.listJobs(['queued', 'backlog'])) {
+    if (!isOwnPull(job.author, former)) continue
+    const previous = store.getCheck(job.repo, job.number)
+    store.saveCheck({
+      repo: job.repo,
+      number: job.number,
+      seenUpdatedAt: previous?.seenUpdatedAt ?? null,
+      verdict: 'skipped',
+      // not `not_requested`: a waiting follow-up survives that one
+      reason: 'own_pull_request',
+      baseline: previous?.baseline === true,
+      checkedAt: now,
+      // nothing was decided for the new account: the next hit reads it again
+      fingerprint: null,
+      detail: null,
+    })
+  }
+  for (const { repo, number } of store.listOutcomePulls(null, 0, true)) {
+    if (isOwnPull(store.listPullJobs(repo, number, 1)[0]?.author, former)) {
+      store.forgetOutcomes(repo, number, now)
+    }
+  }
+  store.patchState({
+    ownSince: Object.fromEntries(ownScopesOf(config).map((scope) => [scope, now])),
+    ownBackOn: {},
+    ownHeldSince: {},
+    lastOwnSearchAt: null,
+  })
 }
 
 /** True means stop the pass (a global failure). */
@@ -716,7 +758,14 @@ async function confirmOne(
   }
   // New commits on a pull request of the owner's that was already reviewed: whether and when they are read again is
   // the follow-up's to say, with its switch and its quiet period, so nothing is queued here.
-  if (ownScope !== null && !asked && reviewedElsewhere(store, names, p.number, pull.headSha)) {
+  // A review with no outcome row has nothing for that pass to follow (it ran past a close, or recorded nothing), so
+  // the new head is queued here like any.
+  if (
+    ownScope !== null &&
+    !asked &&
+    names.some((repo) => store.listOutcomes(repo, p.number).length > 0) &&
+    reviewedElsewhere(store, names, p.number, pull.headSha)
+  ) {
     store.saveCheck(check)
     return false
   }
@@ -743,7 +792,8 @@ async function confirmOne(
         (check.baseline ||
           p.listed ||
           Date.parse(pull.createdAt) <
-            (state.ownSince[ownScope] ?? clock.now()) + OWN_CLOCK_MARGIN_MS)
+            (ownCountsFrom(store.getState(), config, pull.repo) ?? clock.now()) +
+              OWN_CLOCK_MARGIN_MS)
   const saved = store.saveCheck(
     { ...check, baseline },
     {
@@ -833,6 +883,28 @@ export async function claimReviewJob(
   deps: WatchDeps,
   dry = false,
   beside?: Beside,
+): Promise<ReviewJob | undefined> {
+  try {
+    return await claimNextJob(deps, dry, beside)
+  } finally {
+    forgetHeld(deps.store)
+  }
+}
+
+/** Ends the held-back time of every pull request that has no own review queued any more. */
+function forgetHeld(store: WatchStore): void {
+  const { login, ownHeldSince } = store.getState()
+  if (Object.keys(ownHeldSince).length === 0) return
+  const next = stillHeld(ownHeldSince, store.listJobs(['queued']), login)
+  if (Object.keys(next).length !== Object.keys(ownHeldSince).length) {
+    store.patchState({ ownHeldSince: next })
+  }
+}
+
+async function claimNextJob(
+  deps: WatchDeps,
+  dry: boolean,
+  beside: Beside | undefined,
 ): Promise<ReviewJob | undefined> {
   const sweep = deps.limits.claimSweepJobs ?? Infinity
   // Nothing is claimed under a login that has not been checked against the pin: a pass checks `/user` first.

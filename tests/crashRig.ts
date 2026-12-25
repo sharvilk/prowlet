@@ -299,6 +299,8 @@ export type BootOptions = {
     /** The hook a big review is given to let ordinary ones pass. */
     standAside: (() => Promise<void>) | undefined
     signal: AbortSignal | undefined
+    /** Whether the reviewer was told the repository approves, so that a second reading may be worth paying for. */
+    approvingRepository: boolean | undefined
   }) => PanelReviewResult | Promise<PanelReviewResult>
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
@@ -400,6 +402,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
           earlier: [...earlier],
           number: job.number,
           standAside: options.standAside,
+          approvingRepository: options.approvingRepository,
           keptPasses: options.keptPasses,
           signal,
         }),

@@ -429,19 +429,21 @@ describe('what is already open when the key is switched on', () => {
 })
 
 describe('after the first review of your own pull request', () => {
-  const finishFirst = (): void => {
-    const job = store.claimNext(T0 + 40 * MIN, [])
-    assert.ok(job)
-    store.finish(job.id, 'done', T0 + 40 * MIN, 0, false)
-  }
-
   it('queues nothing for new commits by itself: the quiet period and its switch are not this path', async () => {
     const w = world()
     w.mine({ number: 1, createdAt: at(10) })
     await pass(w, ON, 0)
     await pass(w, ON, 30)
     await pass(w, ON, 31)
-    finishFirst()
+    const first = store.claimNext(T0 + 40 * MIN, [])
+    assert.ok(first)
+    // with its outcome, which the head-move pass follows
+    store.finish(first.id, 'done', T0 + 40 * MIN, 0, false, undefined, {
+      kind: 'needs_you',
+      reviewId: null,
+      postedHead: first.headSha,
+      repositoryId: '5001',
+    })
     w.mine({ number: 1, createdAt: at(10), head: sha(0xc1) }, at(45))
     await pass(w, ON, 50)
     await pass(w, ON, 51)

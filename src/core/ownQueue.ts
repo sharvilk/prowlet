@@ -28,6 +28,19 @@ export const pullName = (job: Pick<QueuedJob, 'repo' | 'number'>): string =>
   `${job.repo.toLowerCase()}#${job.number}`
 
 /**
+ * `ownHeldSince` without the pull requests that have no own review queued any more: claimed, dropped or superseded,
+ * the time ends with the job, so that the next review of the pull request gives way for two hours of its own.
+ */
+export function stillHeld(
+  since: Readonly<Record<string, number>>,
+  queued: readonly QueuedJob[],
+  login: string | null,
+): Record<string, number> {
+  const waiting = new Set(queued.filter((job) => givesWay(job, login)).map(pullName))
+  return Object.fromEntries(Object.entries(since).filter(([name]) => waiting.has(name)))
+}
+
+/**
  * Whether a colleague's review is about to become ready: a queued first review whose head has at most 15 minutes left
  * to stand still (`waits`, by job id), or a follow-up whose quiet period ends within that. A job that waits for
  * anything else counts for nothing.
@@ -52,7 +65,8 @@ export function colleagueDueSoon(
 /**
  * The queued jobs in the order they get their turn, for a place in line and "next in line": `ordered` is the store's
  * claim order. Colleagues' ready ones, then the owner's own; an own one that is held back for a colleague whose head is
- * about to stand still comes after that one; heads still waiting come last, colleagues' first.
+ * about to stand still comes after that one; heads still waiting come last, colleagues' first. Without an own job
+ * queued the order is the store's: ready ones, then the waiting ones.
  */
 export function turnOrder(
   ordered: readonly QueuedJob[],
@@ -62,6 +76,7 @@ export function turnOrder(
 ): QueuedJob[] {
   const { login, followUpReadyAt, ownHeldSince } = state
   const soon = colleagueDueSoon(ordered, login, waits, followUpReadyAt, now)
+  const anyOwn = ordered.some((job) => job.state === 'queued' && givesWay(job, login))
   const turn = (job: QueuedJob): number => {
     const own = givesWay(job, login)
     const readyAt = waits.get(job.id)
@@ -70,7 +85,8 @@ export function turnOrder(
       return soon && now - (ownHeldSince[pullName(job)] ?? now) < OWN_HELD_MOST_MS ? 3 : 1
     }
     if (own) return 5
-    return readyAt - now <= COLLEAGUE_SOON_MS ? 2 : 4
+    // waiting colleagues are told apart only to place an own one among them
+    return anyOwn && readyAt - now <= COLLEAGUE_SOON_MS ? 2 : 4
   }
   return [...ordered].sort((a, b) => turn(a) - turn(b))
 }

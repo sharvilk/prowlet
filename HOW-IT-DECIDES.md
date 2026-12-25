@@ -118,7 +118,7 @@ anybody's, and always wait behind the pull requests that ask for you. GitHub let
 or ask for changes on it, so neither will PRowlet.
 
 It stays off after an upgrade: setup asks, and nobody's Claude seat is used for something new without a yes. What is
-already open when you turn it on waits until you start it.
+already open when you turn it on for a repository waits until you start it.
 
 **Why.** The best moment to hear about a problem is before anyone else spends time on it.
 

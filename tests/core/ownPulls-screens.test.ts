@@ -85,7 +85,7 @@ describe('the dialogs say what a review of your own does on GitHub', () => {
     )
     assert.equal(
       await text('review-again', null),
-      'Review acme/api#7 again? It costs one review of the latest commit.',
+      "Review acme/api#7 again? It costs one review of the latest commit, and what it finds goes where that repository's settings say.",
     )
     assert.equal(
       await text('review-again', null, { own: 'post' }),
