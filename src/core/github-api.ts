@@ -258,7 +258,11 @@ export async function listNotificationsSince(
 }
 
 export async function searchReviewRequests(http: GithubHttp, page: number): Promise<SearchPage> {
-  const q = encodeURIComponent(REVIEW_REQUESTED_QUERY)
+  return searchPage(http, REVIEW_REQUESTED_QUERY, page)
+}
+
+async function searchPage(http: GithubHttp, query: string, page: number): Promise<SearchPage> {
+  const q = encodeURIComponent(query)
   const res = await readGithub(
     http,
     `/search/issues?q=${q}&per_page=${SEARCH_PAGE_SIZE}&page=${page}`,

@@ -332,6 +332,32 @@ async function notificationsStage(deps: WatchDeps, report: PassReport, now: numb
   }
 }
 
+/** Every page of one search, as far as GitHub gives them; `complete` when nothing can have been missed. */
+async function listSearch(
+  report: PassReport,
+  read: (page: number) => ReturnType<typeof searchReviewRequests>,
+): Promise<{ hits: { repo: RepoKey; number: number; updatedAt: string }[]; complete: boolean }> {
+  const hits: { repo: RepoKey; number: number; updatedAt: string }[] = []
+  let incomplete = false
+  let total = 0
+  const totals = new Set<number>()
+  for (let page = 1; page <= SEARCH_MAX_PAGES; page++) {
+    const result = await read(page)
+    hits.push(...result.hits)
+    report.malformed += result.malformed
+    total = result.totalCount
+    totals.add(total)
+    incomplete ||= result.incomplete
+    if (result.hits.length < SEARCH_PAGE_SIZE || page * SEARCH_PAGE_SIZE >= total) break
+  }
+  // GitHub stops at 1,000 results, says when its own search came back partial, and the pages are
+  // fetched one after another: a pull request leaving the results between two fetches shifts the
+  // rest and can hide one. So the listing counts as complete only when every page reported the
+  // same total and the distinct pull requests seen add up to it.
+  const distinct = new Set(hits.map((h) => `${h.repo}#${h.number}`)).size
+  return { hits, complete: !incomplete && totals.size === 1 && distinct === total }
+}
+
 async function searchStage(
   deps: WatchDeps,
   report: PassReport,
@@ -345,25 +371,7 @@ async function searchStage(
   const due = !s.baselineDone || s.lastSearchAt === null || now - s.lastSearchAt >= every
   if (!due) return
 
-  const hits: { repo: RepoKey; number: number; updatedAt: string }[] = []
-  let incomplete = false
-  let total = 0
-  const totals = new Set<number>()
-  for (let page = 1; page <= SEARCH_MAX_PAGES; page++) {
-    const result = await searchReviewRequests(http, page)
-    hits.push(...result.hits)
-    report.malformed += result.malformed
-    total = result.totalCount
-    totals.add(total)
-    incomplete ||= result.incomplete
-    if (result.hits.length < SEARCH_PAGE_SIZE || page * SEARCH_PAGE_SIZE >= total) break
-  }
-  // GitHub stops at 1,000 results, says when its own search came back partial, and the pages are
-  // fetched one after another: a pull request leaving the results between two fetches shifts the
-  // rest and can hide one. So the listing counts as complete only when every page reported the
-  // same total and the distinct pull requests seen add up to it.
-  const distinct = new Set(hits.map((h) => `${h.repo}#${h.number}`)).size
-  const complete = !incomplete && totals.size === 1 && distinct === total
+  const { hits, complete } = await listSearch(report, (page) => searchReviewRequests(http, page))
   if (!complete) report.events.push({ type: 'search_incomplete' })
 
   const watched = hits.filter((h) => resolveRepo(config, h.repo).allowed)
