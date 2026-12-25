@@ -6780,7 +6780,7 @@ Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port,
 machine that the browser visits would see it. That is why the cookie holds only a time and a MAC, never the token, and
 why it is worthless once the token is replaced. A session cookie someone copies out of the browser works until
 `prowlet window sign-out` runs or the token file goes missing or loses its privacy (any of which issues a
-new token), or 400 days after it was issued; it survives a restart, an upgrade and a reboot. The token in the state folder is a long-lived credential at rest
+new token), or 400 days pass without anyone using it (using a copy renews it); it survives a restart, an upgrade and a reboot. The token in the state folder is a long-lived credential at rest
 (in backups too) that can mint codes and sign cookies. Because a browser sends a `127.0.0.1` cookie to every local port,
 another local web page server the browser visits could see the cookie, and use it until then; that is why it is HttpOnly and
 SameSite=Strict and every API route also checks Sec-Fetch-Site, Origin and Host. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both texts

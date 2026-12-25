@@ -105,14 +105,19 @@ that comes next. Its threat model:
   Every `/api` request needs a session whose MAC matches, compared in constant time. A restart ends every code but no
   session. The old swap of the token itself for a session was removed: nothing needs it any more.
 - **What a copied session cookie can do, and for how long.** It opens every `/api` route from a program that can send
-  the headers a browser would, until `prowlet window sign-out` runs, or the token file goes
-  missing or loses its privacy (any of which issues a new token and refuses every earlier cookie), or 400 days pass after
-  it was issued. It survives a restart, an upgrade and a reboot. So there is no idle end that would cut off a copy: run
-  `prowlet window sign-out` if you think one was taken. The cost is small because the programs that can take the cookie
-  from your browser run as you, and you also own the token file, which never expired. The token in the state folder is a long-lived credential at rest, in backups too:
-  whoever reads it can mint codes and sign cookies. A browser sends a `127.0.0.1` cookie to every local port, so another
-  local web page server the browser visits could see the cookie, and use it until then; this is why the cookie is `HttpOnly` and
-  `SameSite=Strict` and every API route also checks `Sec-Fetch-Site`, `Origin` and `Host`.
+  the headers a browser would, until `prowlet window sign-out` runs, or the token file goes missing or loses its privacy
+  (any of which issues a new token and refuses every earlier cookie), or 400 days pass without anyone using it. Using a
+  copy renews it, as it does the original. It survives a restart, an upgrade and a reboot. **Run
+  `prowlet window sign-out` if you think one was taken.**
+  - _Who can take one._ A program that reads your browser's own files runs as you, and can read the token file too, which
+    never expires: whoever has that file can mint codes and sign cookies (backups of it count). The other way is another
+    web server on this machine: a browser sends a `127.0.0.1` cookie to every local port, so a server your browser visits
+    at `127.0.0.1`, also one in a container or of another account that cannot read your files, is handed the cookie. This
+    is why the cookie is `HttpOnly` and `SameSite=Strict` and every API route also checks `Sec-Fetch-Site`, `Origin` and
+    `Host`; those checks stop web pages, not such a program.
+  - _What the limit of 12 hours without use did_ (up to 0.1.0-beta.23). It ended a copy nobody used for that long, for
+    example one in a log file. It never stopped a program that kept using its copy. A cookie which that limit had ended
+    works again after the upgrade while the token is the same, so sign out once after upgrading if a copy may lie around.
 - **`POST /open` is a top-level form navigation only.** It accepts a request only when `Sec-Fetch-Mode` is `navigate`,
   `Sec-Fetch-Dest` is `document`, `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own
   form for a pasted address), `Origin` is `null` or the page's own origin, the content type is a form and the body is one

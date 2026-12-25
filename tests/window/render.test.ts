@@ -97,10 +97,14 @@ type Render = {
   pulseApp(body: unknown): string | null
   RELOAD_GAP_MS: number
   RELOADS_KEPT: number
-  claimReload(storageOf: () => unknown, version: string, now: number): boolean
-  leaveTabs(storageOf: () => unknown, tabs: Ref[]): void
-  takeTabs(storageOf: () => unknown): Ref[]
-  holdsUnsaved(page: Record<string, unknown>): boolean
+  claimReload(storageOf: () => unknown, version: string, now: number, left?: unknown): boolean
+  takeLeft(storageOf: () => unknown): {
+    tabs: Ref[]
+    tab: string
+    reasons: [string, string][]
+    drafts: [string, string][]
+  }
+  holdsReload(page: Record<string, unknown>): boolean
   TABS: string[]
   COPIED: string
   COPY_FAILED: string
@@ -3632,72 +3636,100 @@ describe('a page from before an upgrade', () => {
     )
   })
 
-  it('hands the open tabs to the page the reload brings up, once', () => {
+  it('hands the tabs and what was typed to the page the reload brings up, once', () => {
     const storage = session()
-    const tabs = [
-      { repo: 'acme/api', number: 101 },
-      { repo: 'acme/web', number: 7 },
-    ]
-    render.leaveTabs(() => storage, tabs)
-    assert.deepEqual(
-      render.takeTabs(() => storage),
-      tabs,
+    const left = {
+      tabs: [
+        { repo: 'acme/api', number: 101 },
+        { repo: 'acme/web', number: 7 },
+      ],
+      tab: 'ask',
+      reasons: [['acme/api#101:0a1b2c3d', 'checked by hand']],
+      drafts: [['acme/web#7', 'why does this']],
+    }
+    assert.equal(
+      render.claimReload(() => storage, '2.0.0', T, left),
+      true,
     )
     assert.deepEqual(
-      render.takeTabs(() => storage),
-      [],
-      'a reload by hand later does not bring them back',
+      render.takeLeft(() => storage),
+      left,
+    )
+    const nothing = { tabs: [], tab: 'detail', reasons: [], drafts: [] }
+    assert.deepEqual(
+      render.takeLeft(() => storage),
+      nothing,
+      'a reload by hand later does not bring it back',
+    )
+    assert.equal(
+      render.claimReload(() => storage, '2.0.0', T + 10 * render.RELOAD_GAP_MS, left),
+      false,
+      'the version is still remembered once its page took what was left',
     )
   })
 
-  it('takes only pull requests from the tabs left, and never more than fit', () => {
-    const holding = (text: string): unknown => ({ getItem: () => text, setItem: () => undefined })
-    const odd = [null, 4, 'x', {}, { repo: '../x', number: 1 }, { repo: 'acme/api', number: 0 }]
+  it('takes only what a page can have left, and never more tabs than fit', () => {
+    const nothing = { tabs: [], tab: 'detail', reasons: [], drafts: [] }
+    const taken = (text: string): unknown =>
+      render.takeLeft(() => ({ getItem: () => text, setItem: () => undefined }))
     const good = { repo: 'acme/api', number: 5 }
+    const odd = [null, 4, 'x', {}, { repo: '../x', number: 1 }, { repo: 'acme/api', number: 0 }]
     assert.deepEqual(
-      render.takeTabs(() => holding(JSON.stringify([...odd, { ...good, more: 1 }]))),
-      [good],
+      taken(
+        JSON.stringify({
+          left: {
+            tabs: [...odd, { ...good, more: 1 }],
+            tab: 'elsewhere',
+            reasons: [['k', 'kept'], ['k'], ['k', 4], 'kv', null],
+            drafts: { k: 'v' },
+          },
+        }),
+      ),
+      { ...nothing, tabs: [good], reasons: [['k', 'kept']] },
     )
     const many = Array.from({ length: 20 }, (_, n) => ({ repo: 'acme/api', number: n + 1 }))
+    assert.deepEqual(taken(JSON.stringify({ left: { tabs: many } })), {
+      ...nothing,
+      tabs: many.slice(-render.MAX_TABS),
+    })
+    for (const text of ['{', '{}', '4', 'null', '{"left":4}', '{"left":null}'])
+      assert.deepEqual(taken(text), nothing, text)
     assert.deepEqual(
-      render.takeTabs(() => holding(JSON.stringify(many))),
-      many.slice(-render.MAX_TABS),
+      render.takeLeft(() => {
+        throw new Error('storage is refused')
+      }),
+      nothing,
     )
-    for (const text of ['{', '{}', '4', 'null'])
-      assert.deepEqual(
-        render.takeTabs(() => holding(text)),
-        [],
-        text,
-      )
-    const refused = (): never => {
-      throw new Error('storage is refused')
-    }
-    assert.deepEqual(render.takeTabs(refused), [])
-    assert.doesNotThrow(() => render.leaveTabs(refused, [good]))
   })
 
-  it('waits while anything typed or under way would be lost', () => {
+  it('waits while something would be interrupted, and only then', () => {
     const idle = {
       note: '',
-      reasons: 0,
+      typing: '',
       asks: [{ draft: '', sending: false, cancelling: null }],
       dialog: false,
       menu: false,
+      message: false,
       busy: false,
     }
-    assert.equal(render.holdsUnsaved(idle), false)
-    assert.equal(render.holdsUnsaved({ ...idle, note: '  \n ' }), false)
     const held: [string, Record<string, unknown>][] = [
       ['a note half typed', { note: 'Keep the' }],
-      ['a dismissal reason kept for its dialog', { reasons: 1 }],
-      ['a question half typed, on any pull request', { asks: [...idle.asks, { draft: 'why' }] }],
-      ['a question being sent', { asks: [{ draft: '', sending: true }] }],
-      ['a question being cancelled', { asks: [{ draft: '', cancelling: 4 }] }],
+      ['words in the field that has the focus', { typing: 'why does' }],
+      ['a question being sent', { asks: [...idle.asks, { draft: 'why', sending: true }] }],
       ['an open dialog or the palette', { dialog: true }],
       ['an open menu', { menu: true }],
+      ['a message on show', { message: true }],
       ['an action under way', { busy: true }],
     ]
     for (const [what, over] of held)
-      assert.equal(render.holdsUnsaved({ ...idle, ...over }), true, what)
+      assert.equal(render.holdsReload({ ...idle, ...over }), true, what)
+    const free: [string, Record<string, unknown>][] = [
+      ['nothing', {}],
+      ['blanks', { note: '  \n ', typing: ' ' }],
+      ['a question typed on another pull request', { asks: [{ draft: 'why', sending: false }] }],
+      ['a question that was cancelled', { asks: [{ draft: '', sending: false, cancelling: 4 }] }],
+    ]
+    for (const [what, over] of free)
+      assert.equal(render.holdsReload({ ...idle, ...over }), false, what)
   })
 })

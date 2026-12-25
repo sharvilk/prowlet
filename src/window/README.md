@@ -295,7 +295,8 @@ window of the same browser shares its cookie, so the old one can recover:
         └─ 403, or no answer ──► stays; the next try is after it was left (hidden or unfocused) and shown again
 ```
 
-Nothing is asked while it stays out of sight or in front, because each refused request is a line in the service's log.
+Nothing is asked while it stays out of sight or in front: asking again would be refused again, and a refusal is worth a line in the
+service's log (at most one a minute).
 The page the service sends for a used or expired code has the same words and no script, so it does not recover.
 
 ### Taking the new page after an upgrade
@@ -308,21 +309,28 @@ the versions the pulses name and loads itself again, at the same address.
  every pulse of the 2 s poll      ──► serviceVersion
         │
         ├─ the same, or a pulse without `app` (an older service)          ──► nothing
-        └─ another ──► would something be lost? (`holdsUnsaved`) ── yes ──► wait for a later tick
+        └─ another ──► would it interrupt something? (`holdsReload`) ── yes ──► wait for a later tick
                               │ no
                               └─► `claimReload` ── already reloaded for it, or less than 60 s ago ──► nothing
-                                        └─ recorded ──► location.reload()
+                                        └─ recorded, with what the page hands over ──► location.reload()
+                                                                                              │
+                                             the new page takes it once (`takeLeft`) ◄────────┘
 ```
 
-- **Held back** while any of these is true: words in the new note field, a dismissal reason kept for its dialog, a
-  question typed on any pull request, a question being sent or cancelled, an open dialog, palette, row menu or the
-  narrow window's lists, an action still running.
+- **Held back** while any of these is true: words in the new note field or in the field that has the focus, a question
+  being sent, an open dialog, palette, row menu or the narrow window's lists, a message on show (a failure can carry the
+  only copy of what was typed) or the field of an address to copy, an action still running. Each of them ends with what
+  the owner does on the screen in front of them, so nothing holds an old page for good.
+- **Handed over:** the open tabs, the pull request's inner tab (Detail or Ask), and what was typed and not sent on any
+  screen: questions, and dismissal reasons kept for their dialog. `takeLeft` drops whatever is not of that shape. The
+  opened groups, the chips and the scroll position start afresh.
+- **When:** at a tick of the 2 s poll, and right after the first read when the window is shown again.
 - **No reload loop.** The tab's session storage keeps, under `prowlet-reloads`, the versions it reloaded for (the last
   16, `RELOADS_KEPT`) and when. A version gets one reload; a service that answered with a new one every time would get
   at most one a minute (`RELOAD_GAP_MS`). Storage that cannot be read or written means no reload.
-- **The open tabs come along:** `leaveTabs` puts them in the tab's session storage just before the reload and the new
-  page takes them once (`takeTabs`, which drops whatever is not a pull request's address). The opened groups and the
-  chips start afresh.
+- **Known limits.** Going back to an older version and then to the same newer one does not reload a second time. If the
+  service stops between the poll and the reload, the browser shows its own error page (Chrome tried again by itself once
+  the service was back; other browsers were not tried). A reload by hand mends both.
 
 ## Home
 
@@ -756,8 +764,8 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 - `ask.js` holds the decisions and the words as pure functions (tested in `tests/window/ask.test.ts`); the block headed
   "The Ask tab" in `app.js` does the requests, the timer and the DOM.
 - **What is remembered** is one state per pull request, for the life of the page: the turns read, where the reader was,
-  and the question typed and not sent. It survives a redraw, a tab switch, Back and another pull request. A reload of the
-  page forgets it; a pending question is stored by the service, so it is picked up when the tab is opened again.
+  and the question typed and not sent. It survives a redraw, a tab switch, Back and another pull request. A reload by
+  hand forgets it, the reload after an upgrade keeps the question; a pending question is stored by the service, so it is picked up when the tab is opened again.
 - **Never sent twice.** The state is marked as sending before the request starts, a pending turn blocks sending, and the
   service refuses a second question of a pull request or of a window (`409`). A question asked from the terminal or with
   `prowlet ask` says so beside it.

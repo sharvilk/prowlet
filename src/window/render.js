@@ -2037,7 +2037,7 @@ export function signedOutView() {
 
 /**
  * One try at the session for each time a signed-out window is shown: focus and visibility both tell of one showing, and
- * every refused request is a line in the service's log. `rearm` when the window is left.
+ * a refused request is worth a line in the service's log. `rearm` when the window is left.
  */
 export function newSignInRetry() {
   let tried = false
@@ -2407,59 +2407,67 @@ export const RELOADS_KEPT = 16
 const RELOADS_KEY = 'prowlet-reloads'
 
 /**
- * Whether the tab may reload itself for this version, and if so records that it did. The record is in the tab's session
- * store, which a reload keeps, so a version gets one reload, and a service that keeps naming new ones gets one a
- * `RELOAD_GAP_MS`. A store that cannot be read or written means no reload.
+ * Whether the tab may reload itself for this version, and if so records that it did, with what the page hands to the one
+ * that comes (`left`, read by `takeLeft`). The record is in the tab's session store, which a reload keeps, so a version
+ * gets one reload, and a service that keeps naming new ones gets one a `RELOAD_GAP_MS`. A store that cannot be read or
+ * written means no reload, so nothing handed over is ever lost.
  */
-export function claimReload(storageOf, version, now) {
+export function claimReload(storageOf, version, now, left) {
   try {
     const storage = storageOf()
     const done = JSON.parse(storage.getItem(RELOADS_KEY) ?? '{"versions":[]}')
     if (done.versions.includes(version)) return false
     if (typeof done.at === 'number' && Math.abs(now - done.at) < RELOAD_GAP_MS) return false
     const versions = [...done.versions, version].slice(-RELOADS_KEPT)
-    storage.setItem(RELOADS_KEY, JSON.stringify({ versions, at: now }))
+    storage.setItem(RELOADS_KEY, JSON.stringify({ versions, at: now, left }))
     return true
   } catch {
     return false
   }
 }
 
-const TABS_KEY = 'prowlet-tabs'
+/** The pairs of texts in what a page left, `[key, typed]`; anything else in it is dropped. */
+const textPairs = (list) =>
+  Array.isArray(list)
+    ? list.filter(
+        (pair) =>
+          Array.isArray(pair) && pair.length === 2 && pair.every((t) => typeof t === 'string'),
+      )
+    : []
 
-/** Leaves the open tabs in the tab's session store for the page a reload brings up. */
-export function leaveTabs(storageOf, tabs) {
-  try {
-    storageOf().setItem(TABS_KEY, JSON.stringify(tabs))
-  } catch {
-    // the new page then starts with no tabs
-  }
-}
-
-/** The tabs the page before the reload left, taken once; whatever is not a pull request's address is dropped. */
-export function takeTabs(storageOf) {
+/**
+ * What the page before the reload left, taken once: the open tabs, the pull request's inner tab, and the dismissal
+ * reasons and questions typed and not sent, by their keys. Nothing after a reload by hand.
+ */
+export function takeLeft(storageOf) {
+  const left = { tabs: [], tab: TABS[0], reasons: [], drafts: [] }
   try {
     const storage = storageOf()
-    const left = JSON.parse(storage.getItem(TABS_KEY) ?? '[]')
-    storage.setItem(TABS_KEY, '[]')
-    return left
-      .filter((ref) => pullHref(ref?.repo, ref?.number) !== null)
-      .slice(-MAX_TABS)
-      .map(({ repo, number }) => ({ repo, number }))
+    const { left: found, ...record } = JSON.parse(storage.getItem(RELOADS_KEY) ?? '{}')
+    if (typeof found !== 'object' || found === null) return left
+    storage.setItem(RELOADS_KEY, JSON.stringify(record))
+    return {
+      tabs: (Array.isArray(found.tabs) ? found.tabs : [])
+        .filter((ref) => pullHref(ref?.repo, ref?.number) !== null)
+        .slice(-MAX_TABS)
+        .map(({ repo, number }) => ({ repo, number })),
+      tab: TABS.includes(found.tab) ? found.tab : left.tab,
+      reasons: textPairs(found.reasons),
+      drafts: textPairs(found.drafts),
+    }
   } catch {
-    return []
+    return left
   }
 }
 
 /**
- * Whether reloading the page now would lose something: words typed and not sent (the new note, a dismissal reason kept
- * for its dialog, a question on any pull request), a dialog, the palette or a menu that is open, or a request under way.
+ * Whether reloading the page now would interrupt or lose something: the new note's words, text in the field that has the
+ * focus, a question being sent, a dialog, the palette or a menu that is open, a message on show, an action under way.
+ * What was typed elsewhere does not hold it: `takeLeft` brings that back.
  */
-export function holdsUnsaved({ note, reasons, asks, dialog, menu, busy }) {
-  if (dialog || menu || busy || reasons > 0 || note.trim() !== '') return true
-  return asks.some(
-    (ask) => ask.draft.trim() !== '' || ask.sending || (ask.cancelling ?? null) !== null,
-  )
+export function holdsReload({ note, typing, asks, dialog, menu, message, busy }) {
+  if (dialog || menu || message || busy || note.trim() !== '' || typing.trim() !== '') return true
+  return asks.some((ask) => ask.sending)
 }
 
 /** How long ago, in the words the status bar uses: "just now", "12 s ago", "3 min ago", "2 h ago". */

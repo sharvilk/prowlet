@@ -4180,35 +4180,50 @@ flow(
       assert.notEqual(await session(), aged, 'the cookie was not renewed')
       assert.equal(await page.eval(signedOut), false)
     })
+    const openTabs = async (): Promise<unknown> =>
+      page.eval(
+        "[...document.querySelectorAll('#tabbar a[href]')].map((a) => a.getAttribute('href'))",
+      )
+    const sameMark = 'window.__same = true'
+    const question = "document.getElementById('ask-input')"
     await step(
-      'a new version reloads the page once, and not over a half-typed question',
+      'a new version reloads the page once, not while a question is typed, and brings it along',
       async () => {
         await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
         await page.click('button[data-tab="ask"]')
-        await page.waitFor("!!document.getElementById('ask-input')", 'the question box')
+        await page.waitFor(`!!${question}`, 'the question box')
         await page.click('#ask-input')
         await page.type('why does this')
-        const openTabs = async (): Promise<unknown> =>
-          page.eval(
-            "[...document.querySelectorAll('#tabbar a[href]')].map((a) => a.getAttribute('href'))",
-          )
-        const tabsBefore = (await openTabs()) as string[]
-        assert.ok(tabsBefore.length > 1, 'no pull request is open in a tab')
-        await page.eval('window.__same = true')
+        const before = (await openTabs()) as string[]
+        assert.ok(before.length > 1, 'no pull request is open in a tab')
+        await page.eval(sameMark)
         server.upgrade('9.9.9')
         await sleep(3 * PULSE_MS)
-        assert.equal(await page.eval('window.__same'), true, 'reloaded over typed words')
-        assert.equal(await page.eval("document.getElementById('ask-input').value"), 'why does this')
-        await page.eval(
-          "(() => { const box = document.getElementById('ask-input'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })) })()",
-        )
+        assert.equal(await page.eval('window.__same'), true, 'reloaded while typing')
+        await page.eval(`${question}.blur()`)
         await page.waitFor('window.__same === undefined', 'the reload', 4 * PULSE_MS)
-        await page.waitFor(title('Add retry to the uploader'), 'the same address again')
+        await page.waitFor(`${question}?.value === 'why does this'`, 'the question in its box')
         assert.equal(await hash(page), '#/pull/acme/api/101')
-        assert.deepEqual(await openTabs(), tabsBefore, 'the open tabs did not come along')
-        await page.eval('window.__same = true')
+        assert.deepEqual(await openTabs(), before, 'the open tabs did not come along')
+        await page.eval(sameMark)
         await sleep(3 * PULSE_MS)
         assert.equal(await page.eval('window.__same'), true, 'reloaded a second time')
+      },
+    )
+    await step(
+      'a window shown after an upgrade takes the new page at once, and a question left elsewhere stays',
+      async () => {
+        await page.eval('window.sessionStorage.clear()')
+        await go(page, '#/', title('Home'))
+        await page.eval(sameMark)
+        server.upgrade('9.9.10')
+        await page.eval(shownAgain)
+        await page.waitFor('window.__same === undefined', 'the reload', PULSE_MS)
+        await page.waitFor(title('Home'), 'Home again')
+        await page.click('a[href="#/pull/acme/api/101"]')
+        await page.waitFor(title('Add retry to the uploader'), 'the pull request')
+        await page.click('button[data-tab="ask"]')
+        await page.waitFor(`${question}?.value === 'why does this'`, 'the question left there')
       },
     )
     await step(

@@ -284,7 +284,9 @@ the new page by itself, once nothing typed or running would be lost. `prowlet wi
 once.
 
 **Why.** A covered window asks for nothing, so one left open overnight was signed out by the morning. The limit protected
-little: a program that can take the sign-in from your browser can also read the key file it comes from.
+little: it ended a copied sign-in only when nobody used the copy, and a program that reads your browser's files can also
+read the key file the sign-in comes from. What remains is another web server on your Mac, which your browser hands the
+sign-in when you visit it; [SECURITY.md](SECURITY.md) says what that means and how to end it.
 
 ### An owl in the menu bar, with ten states
 

@@ -1932,10 +1932,11 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
 - **A window stays open across a restart.** Its sign-in is a cookie signed with a token that stays in `~/.prowlet`
   (mode 0600), so `prowlet restart` or an upgrade does not end it: the window shows "Could not reach PRowlet" while the
   service is down and carries on by itself when it is back. After an upgrade the window loads the new page by
-  itself, once, with your tabs, and waits while you have something typed, a dialog open or an action running. A window
+  itself, once, with your tabs and what you had typed, and waits while you are typing, a dialog or a message is open, or
+  an action is running. A window
   left covered or unused is still signed in when you come back: the cookie lasts 400 days after its last use, the
   longest a browser keeps one. It stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
-  ends every window's sign-in at once; each then shows "needs a new link" until you choose **Open PRowlet** in the owl's
+  ends every window's sign-in, and any copy of it, at once; each then shows "needs a new link" until you choose **Open PRowlet** in the owl's
   menu or run `prowlet open`. A window left showing that message carries on by itself when you come back to it, once the
   same browser is signed in again.
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from

@@ -45,11 +45,10 @@ import {
   frameErrorView,
   hashAction,
   holdWords,
-  holdsUnsaved,
+  holdsReload,
   loadedScreen,
   isPaletteKey,
   isPaletteShortcut,
-  leaveTabs,
   newActionGate,
   newNavigationFocus,
   newPoll,
@@ -88,7 +87,7 @@ import {
   signatureOf,
   statusBarView,
   tabAfterLoad,
-  takeTabs,
+  takeLeft,
   tabBarView,
   tabRef,
   toDom,
@@ -197,8 +196,10 @@ let signedIn = true
 let shown = null
 let frameShown = null
 let lastInbox = null
-// The pull requests opened as tabs; kept for the life of the page, and handed over once when it reloads for a new version.
-let tabs = takeTabs(() => window.sessionStorage)
+// What the page before a reload for a new version handed over; empty on every other load.
+const handed = takeLeft(() => window.sessionStorage)
+// The pull requests opened as tabs; kept for the life of the page and handed over when it reloads for a new version.
+let tabs = handed.tabs
 let tab = 'detail'
 // Home's list on show and the groups opened; kept for the life of the page only.
 let homeUi = newHomeUi()
@@ -233,19 +234,35 @@ function noteVersion(body) {
   serviceVersion = version
 }
 
-/** Reloads the page at its address when the service runs another version, unless something would be lost: then a later tick. */
+/**
+ * Reloads the page at its address when the service runs another version, with the open tabs and what was typed and not
+ * sent. Not while that would interrupt something: then a later tick does it.
+ */
 function takeNewPage() {
   if (serviceVersion === pageVersion) return false
-  const held = holdsUnsaved({
+  const field = document.activeElement
+  const held = holdsReload({
     note: noteDraft,
-    reasons: keptReasons.size,
+    typing:
+      field instanceof window.HTMLTextAreaElement || field instanceof window.HTMLInputElement
+        ? field.value
+        : '',
     asks: [...askStates.values()],
     dialog: document.querySelector('dialog[open]') !== null,
     menu: listsOpen() || screen.querySelector('details.row-menu[open]') !== null,
+    message: !notice.hidden || !copyField.hidden,
     busy: gate.busy(),
   })
-  if (held || !claimReload(() => window.sessionStorage, serviceVersion, Date.now())) return false
-  leaveTabs(() => window.sessionStorage, tabs)
+  if (held) return false
+  const left = {
+    tabs,
+    tab,
+    reasons: [...keptReasons],
+    drafts: [...askStates]
+      .filter(([, ask]) => ask.draft.trim() !== '')
+      .map(([key, ask]) => [key, ask.draft]),
+  }
+  if (!claimReload(() => window.sessionStorage, serviceVersion, Date.now(), left)) return false
   location.reload()
   return true
 }
@@ -939,7 +956,7 @@ const includeField = document.getElementById('confirm-include')
 const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
 // Reasons typed and not yet accepted, by finding: a refusal or a change of address does not lose them.
-const keptReasons = new Map()
+const keptReasons = new Map(handed.reasons)
 
 /** Keeps what is typed in the open reason dialog before it is closed from outside; an emptied field forgets the reason. */
 function keepReason() {
@@ -1420,7 +1437,7 @@ function askFor(button) {
 // are never rebuilt while the tab stays on the same pull request.
 
 // One conversation for each pull request opened, with the question typed and not sent; kept for the life of the page.
-const askStates = new Map()
+const askStates = new Map(handed.drafts.map(([key, draft]) => [key, { ...newAskState(), draft }]))
 // Where the owner was in each transcript.
 const askPlaces = new Map()
 const askLoads = newRequestCounter()
@@ -1821,6 +1838,8 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     if (!signedIn) return retrySignIn()
     await render({ moveFocus: false, manual: false })
+    // an upgrade while the window was out of sight: before the owner starts reading
+    if (takeNewPage()) return
     schedule()
   } else {
     signInRetry.rearm()
@@ -1834,4 +1853,5 @@ if (first.kind === 'signIn') {
   signIn(first.code)
 } else {
   await navigate()
+  selectTab(handed.tab)
 }
