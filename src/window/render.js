@@ -41,6 +41,7 @@ const ATTRIBUTES = new Set([
   'data-tab',
   'data-copy',
   'data-from',
+  'data-own',
   'data-list',
   'data-group',
   'data-fold',
@@ -95,6 +96,7 @@ export function toDom(doc, node) {
     if (name === 'data-copy' && !['link', 'findings', ...Object.keys(COMMANDS)].includes(text))
       continue
     if (name === 'data-from' && ![...BACKLOG_ORIGINS, LIMIT_ORIGIN].includes(text)) continue
+    if (name === 'data-own' && !OWN_MODES.includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue

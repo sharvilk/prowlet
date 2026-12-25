@@ -121,6 +121,17 @@ describe('the dialogs say what a review of your own does on GitHub', () => {
       { dismiss: false, own: 'private' },
     )
     assert.equal(button.attrs['data-own'], 'private')
+    // and it is still there on the element the page builds, which keeps only the attributes it knows
+    const kept = new Map<string, string>()
+    const doc = {
+      createTextNode: (text: string) => text,
+      createElement: () => ({
+        setAttribute: (name: string, value: string) => kept.set(name, value),
+        appendChild: () => undefined,
+      }),
+    }
+    render.toDom(doc, button)
+    assert.equal(kept.get('data-own'), 'private')
   })
 
   it('the window and the engine word the wait alike', async () => {
