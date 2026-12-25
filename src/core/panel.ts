@@ -46,6 +46,9 @@
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
+import type { Again, KeptHandle } from './bigReview.js'
+import { createPassKeeper } from './keptPasses.js'
+import type { KeptPassSettings, PassKeeper, TakenPass } from './keptPasses.js'
 import { scanPreTrust } from './pretrust.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
@@ -160,6 +163,8 @@ export type PanelOptions = {
    * then `totalBudgetUsd` bounds each part. Absent means every review is the ordinary one.
    */
   big?: BigOptions
+  /** Keep a big review's finished finder passes and take them again (keptPasses.ts); absent means neither. */
+  keptPasses?: KeptPassSettings
   /** Give the passes that look for problems the lookup tools (lookups.ts). Absent means no pass has them. */
   lookups?: boolean
   /** The model the trace pass runs on; absent means the built-in `opus`, null means `model`. */
@@ -192,9 +197,10 @@ export type PanelOptions = {
    */
   totalBudgetUsd: number | null
   /**
-   * Asked before each pass after the first, while the review has spent less than half of its budget: the new head's
-   * commit id when the pull request's head moved on, null when it did not or could not be read. A commit id ends the
-   * review there with `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
+   * Asked before each pass to be paid for, except the review's first, while the review has spent less than half of its
+   * budget; a big review that keeps its passes asks however much it has spent. The new head's commit id when the pull
+   * request's head moved on, null when it did not or could not be read. A commit id ends the review there with
+   * `head-moved`, before any further pass is paid for. Absent means the head is never asked about.
    */
   headMoved?: () => Promise<string | null>
   /**
@@ -226,6 +232,11 @@ export type PanelOptions = {
    * `approve = true`, posting, and the full-read guard on). Absent means yes.
    */
   approvalPossible?: boolean
+  /**
+   * The repository approves and posts (`approve = true`), with or without the full-read guard and whatever the owner's
+   * switch says now: a big review then takes fewer kept passes (keptPasses.ts). Absent means yes.
+   */
+  approvingRepository?: boolean
   /**
    * The repository's `refuted_holds_approval`; absent means `lens`. Under `lens` the trace pass's candidates do not
    * count when the top-up decides whether an approval could follow, since the verifier may refute them and a refuted
@@ -351,6 +362,8 @@ export type PanelRequest = {
 export type PanelDeps = ReviewDeps & {
   /** The shuffle that hides which lens found what. */
   rng: Rng
+  /** The hash of a pass's text and settings; without it no pass is kept. */
+  hash?: (text: string) => string
 }
 
 export type PanelStage = 'workspace' | PassName
@@ -951,6 +964,48 @@ async function runPasses(
   const topUpMoot = async (): Promise<boolean> =>
     (options.topup ?? 'for_approval') === 'for_approval' && (await mergedNow())
 
+  const keeper: PassKeeper | null =
+    big === null || options.keptPasses === undefined || deps.hash === undefined
+      ? null
+      : createPassKeeper({
+          settings: options.keptPasses,
+          hash: deps.hash,
+          commit: request.commit,
+          changedSince: request.changedSince,
+          roots: typeof spellings === 'string' ? [spellings] : spellings,
+          diff,
+          inCommit,
+          approving: options.approvingRepository !== false,
+        })
+  /** How many passes were taken from an earlier review: they cost this one nothing. */
+  let takenPasses = 0
+
+  /** What a pass would be sent, and what tells it from another. */
+  function askOf(
+    pass: PassName,
+    prompt: string,
+    model: string | null,
+    effort: Effort,
+    noTools: boolean,
+    again: Again,
+  ) {
+    const tools = lookupDir === null || noTools ? [] : passTools(pass)
+    const lookups =
+      lookupDir === null || program === undefined || tools.length === 0
+        ? undefined
+        : { program, runDir: lookupDir, tools, history: passHistory(pass) }
+    const after = lookups === undefined ? '' : lookupBlock(tools)
+    const ask = {
+      pass,
+      same: `${again.same ?? prompt}${after}`,
+      model,
+      effort,
+      tools: noTools ? [] : ['Read', 'Grep', 'Glob', ...(lookups?.tools ?? [])],
+      ...(again.usable === undefined ? {} : { usable: again.usable }),
+    }
+    return { lookups, sent: `${prompt}${after}`, ask }
+  }
+
   async function run(
     pass: PassName,
     prompt: string,
@@ -959,8 +1014,15 @@ async function runPasses(
     model: string | null = options.model ?? null,
     effort: Effort = options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
     noTools = false,
+    again: Again = {},
   ): Promise<
-    | { ok: true; value: StreamRun; chargedUsd: number }
+    | {
+        ok: true
+        value: StreamRun
+        chargedUsd: number
+        /** A finder pass of a big review: how to keep it once its answer is read, or what restores a kept one. */
+        kept?: KeptHandle
+      }
     | {
         ok: false
         failure: EngineFailure
@@ -971,10 +1033,47 @@ async function runPasses(
       }
   > {
     const total = options.totalBudgetUsd
-    // Between passes a review stops when its pull request was closed, whatever it has spent, and, while it has spent
-    // less than half of its budget, when the head of one still open moved on. Nothing has been started for this pass, so
+    const { lookups, sent, ask } = askOf(pass, prompt, model, effort, noTools, again)
+    const taken: TakenPass | null =
+      keeper === null || request.signal?.aborted === true
+        ? null
+        : again.taken === undefined
+          ? await keeper.take(ask)
+          : again.taken
+    if (taken !== null) {
+      takenPasses++
+      passRecords.push({
+        pass,
+        costUsd: 0,
+        readCalls: readCount(taken.toolCalls),
+        ...lookupCount(taken.toolCalls),
+        forbiddenRefused: 0,
+        outsideRefused: 0,
+        kept: true,
+      })
+      return {
+        ok: true,
+        value: {
+          text: taken.text,
+          costUsd: 0,
+          usage: NO_USAGE,
+          toolCalls: taken.toolCalls,
+          forbiddenRefused: 0,
+        },
+        chargedUsd: 0,
+        kept: {
+          taken: true,
+          restore: taken.restore,
+          earlier: taken.earlier,
+          createdAt: taken.createdAt,
+        },
+      }
+    }
+    // Between passes a review stops when its pull request was closed, whatever it has spent, and when the head of one
+    // still open moved on: always when it keeps its passes, for nothing is lost by stopping, else only while it has
+    // spent less than half of its budget. Nothing has been started for this pass, so
     // there is nothing to end and nothing more to pay.
-    if (passUsage.length > 0 && request.signal?.aborted !== true) {
+    if (passUsage.length + takenPasses > 0 && request.signal?.aborted !== true) {
       const ended = await endedNow()
       let stop: { kind: 'pull-request-closed' | 'head-moved'; detail: string } | null =
         ended === 'closed'
@@ -983,12 +1082,13 @@ async function runPasses(
       if (
         ended === null &&
         options.headMoved !== undefined &&
-        !halfSpent({
-          totalUsd: total,
-          spentUsd,
-          ran: passUsage.map((used) => used.pass),
-          ahead,
-        })
+        (keeper !== null ||
+          !halfSpent({
+            totalUsd: total,
+            spentUsd,
+            ran: passUsage.map((used) => used.pass),
+            ahead,
+          }))
       ) {
         let moved: string | null = null
         try {
@@ -1023,17 +1123,12 @@ async function runPasses(
         : total === null
           ? null
           : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
-    const tools = lookupDir === null || noTools ? [] : passTools(pass)
-    const lookups =
-      lookupDir === null || program === undefined || tools.length === 0
-        ? undefined
-        : { program, runDir: lookupDir, tools, history: passHistory(pass) }
     const ran = await runPass(
       deps,
       claudeFile,
       root,
       {
-        prompt: lookups === undefined ? prompt : `${prompt}${lookupBlock(tools)}`,
+        prompt: sent,
         budgetUsd,
         timeoutMs,
         model,
@@ -1135,7 +1230,29 @@ async function runPasses(
       forbiddenRefused: ran.value.forbiddenRefused,
       outsideRefused: outside.refused,
     })
-    return { ok: true, value: ran.value, chargedUsd: costUsd }
+    const done = ran.value
+    return {
+      ok: true,
+      value: done,
+      chargedUsd: costUsd,
+      ...(keeper === null
+        ? {}
+        : {
+            kept: {
+              taken: false as const,
+              save: (content: Parameters<PassKeeper['save']>[1], since?: number) =>
+                keeper.save(
+                  ask,
+                  content,
+                  {
+                    toolCalls: done.toolCalls,
+                    forbiddenRefused: done.forbiddenRefused + outside.refused,
+                  },
+                  since,
+                ),
+            },
+          }),
+    }
   }
 
   type OkRun = Extract<Awaited<ReturnType<typeof run>>, { ok: true }>
@@ -1288,6 +1405,8 @@ async function runPasses(
   const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
   const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
   const traceIsDeep = !isLighterEffort(traceEffort, approvalEffort)
+  /** The effort of a reading an approval rests on: never below that of the first trace. */
+  const deepEffort = traceIsDeep ? traceEffort : approvalEffort
   const wholeTrace = (): string =>
     tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
   const traceRun = (
@@ -1399,7 +1518,7 @@ async function runPasses(
       efforts: {
         lens: options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
         trace: traceEffort,
-        across: traceIsDeep ? traceEffort : approvalEffort,
+        across: deepEffort,
       },
       traceIsDeep,
       timeouts: {
@@ -1417,6 +1536,10 @@ async function runPasses(
       reads: (calls) => coverageCalls.push(...calls),
       coverage: () => coverageOf(coverageCalls),
       after: [...fu, 'cross', 'verifier', ...tb],
+      find: async (pass, prompt, model, effort, noTools = false, again) =>
+        keeper === null || request.signal?.aborted === true
+          ? null
+          : keeper.take(askOf(pass, prompt, model, effort, noTools, again).ask),
       standAside: async () => options.standAside?.(),
       found,
       records: lensRecords,
@@ -2248,7 +2371,14 @@ async function runPasses(
     const { settled, aside, setAside, byNotes, noteAside, blocking, dropped, groups } = now
     return makePanelResult({
       ...(openedNotReviewed.length === 0 ? {} : { openedNotReviewed }),
-      ...(bigDone === null ? {} : { big: bigRead(bigDone, coverage, unchecked) }),
+      ...(bigDone === null
+        ? {}
+        : {
+            big: {
+              ...bigRead(bigDone, coverage, unchecked),
+              ...(takenPasses === 0 ? {} : { reused: takenPasses }),
+            },
+          }),
       ...gateFacts,
       head: request.commit,
       ...(request.textHash === undefined ? {} : { textHash: request.textHash }),
@@ -2369,7 +2499,7 @@ async function runPasses(
     // A big review keeps a share for the checks, so a last part that fails leaves them something.
     const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
     const ahead = [...deepReads.slice(at).map((): PassName => 'deep-trace'), ...checks]
-    const second = await traceRun('deep-trace', prompt, ahead, approvalEffort)
+    const second = await traceRun('deep-trace', prompt, ahead, deepEffort)
     if (!second.ok) {
       const ended = charged('deep-trace', second)
       if (ended !== null) return ended

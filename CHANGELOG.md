@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A big review that a usage limit, a restart or a new commit stopped keeps the parts it finished, for up to two days:
+  the next review of the pull request pays for the parts that changed, the pass that compares the commit messages with
+  the code, the pass across and the checks, and keeps the earlier grouping of the files. Before an approval, a part whose
+  trace came from an earlier commit is traced again, and the plan is asked about tests, documents and data added since,
+  about data whose diff changed length, and about tests and documents that more than doubled or halved. Where the
+  repository approves, any other pass that searched the whole checkout, except the correctness pass, runs again once any
+  file changed.
+  A big review stops at a new commit however much it has spent, unless you asked for it or it is a dry run. The history
+  line says how many passes were taken. The state database gains a table, so an older PRowlet does not open it.
 - At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
   what each found, how long a slow one has run and may take, and after a failure what to do, in plain sentences, with
   the commands to type. `init` asks its questions before it starts. `prowlet ask` waits with the same owl eyes. In a

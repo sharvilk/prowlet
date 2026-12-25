@@ -3922,6 +3922,7 @@ describe('the review panel in the run loop', () => {
       refutedHoldsApproval: 'lens',
       loweredHoldsApproval: false,
       approvalPossible: false,
+      approvingRepository: false,
       trace: true,
       traceModel: 'opus',
       traceTimeoutMs: 20 * MIN,
@@ -3934,13 +3935,16 @@ describe('the review panel in the run loop', () => {
       big: { minLines: 3000, minFiles: 100, budgetUsd: 30 },
       tiebreakTimeoutMs: 10 * MIN,
     } as const
-    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
-    assert.deepEqual(seen[5], seen[4])
-    assert.deepEqual(seen[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })
+    // each job's kept passes are bound to its own pull request: functions, compared apart from the values
+    assert.ok(seen.every((options) => options.keptPasses !== undefined))
+    const values = seen.map(({ keptPasses: _, ...options }) => options)
+    assert.deepEqual(values[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
+    assert.deepEqual(values[5], values[4])
+    assert.deepEqual(values[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })
     assert.equal(seen[0]?.totalBudgetUsd, null)
-    assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
-    assert.deepEqual(seen[2], seen[0])
-    assert.deepEqual(seen[3], seen[1])
+    assert.deepEqual(values[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
+    assert.deepEqual(values[2], values[0])
+    assert.deepEqual(values[3], values[1])
   })
 
   it("hands the panel the repository's refuted_holds_approval", async () => {
@@ -4884,12 +4888,13 @@ describe('approval through the real run loop', () => {
 
   it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {
     const seen: PanelOptions[] = []
-    const cases: [string, PanelOptions['topup'], boolean][] = [
-      [APPROVE_CONFIG, 'for_approval', true],
-      [`${APPROVE_CONFIG}approve_requires_full_read = false\n`, 'for_approval', false],
-      [`${APPROVE_CONFIG}topup = "never"\n`, 'never', true],
-      [`${APPROVE_CONFIG}topup = "always"\n`, 'always', true],
-      [`${CONFIG}[repos."acme/api"]\npublish = "post"\n`, 'for_approval', false],
+    // the top-up needs the full-read guard; whether the repository approves at all does not
+    const cases: [string, PanelOptions['topup'], boolean, boolean][] = [
+      [APPROVE_CONFIG, 'for_approval', true, true],
+      [`${APPROVE_CONFIG}approve_requires_full_read = false\n`, 'for_approval', false, true],
+      [`${APPROVE_CONFIG}topup = "never"\n`, 'never', true, true],
+      [`${APPROVE_CONFIG}topup = "always"\n`, 'always', true, true],
+      [`${CONFIG}[repos."acme/api"]\npublish = "post"\n`, 'for_approval', false, false],
     ]
     for (const [config] of cases) {
       const r = rig()
@@ -4906,9 +4911,26 @@ describe('approval through the real run loop', () => {
       store = await openWatchStore(':memory:')
     }
     assert.deepEqual(
-      seen.map((o) => [o.topup, o.approvalPossible]),
-      cases.map(([, topup, possible]) => [topup, possible]),
+      seen.map((o) => [o.topup, o.approvalPossible, o.approvingRepository]),
+      cases.map(([, topup, possible, approves]) => [topup, possible, approves]),
     )
+  })
+
+  it('tells the reviewer that the repository approves also while approvals are off: they can be turned on during it', async () => {
+    const { r } = setup()
+    store.patchState({ approvalsOff: true })
+    const seen: PanelOptions[] = []
+    r.state.reviewer = (_job, options) => {
+      seen.push(options)
+      store.patchState({ approvalsOff: false })
+      return Promise.resolve(panelReview({}))
+    }
+    await r.run('run', '--once')
+    assert.deepEqual(
+      seen.map((o) => [o.approvalPossible, o.approvingRepository]),
+      [[false, true]],
+    )
+    assert.deepEqual(kinds(), ['approved'])
   })
 
   it("tells the reviewer the repository's read_docs_and_tests and approval_mode", async () => {

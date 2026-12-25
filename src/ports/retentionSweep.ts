@@ -22,6 +22,7 @@ import {
   USAGE_KEEP_DAYS,
 } from '../core/retention.js'
 import type { PullFacts } from '../core/retention.js'
+import { KEPT_PASS_MS } from '../core/keptPasses.js'
 import type { NotificationCondition } from '../core/notifications.js'
 import { conditionStands } from '../core/touched.js'
 import type { RetentionSweep } from '../core/watch-ports.js'
@@ -280,6 +281,18 @@ export function sweepRetention(db: DatabaseSync, input: SweepInput): RetentionSw
       )
       db.exec('DROP TABLE sweep_forget')
     }
+
+    // A kept finder pass goes after two days, and when its pull request was closed without merging.
+    count(
+      'kept_passes',
+      removed(
+        db,
+        `DELETE FROM kept_passes WHERE created_at <= ? OR EXISTS (
+           SELECT 1 FROM head_seen h WHERE h.repo = kept_passes.repo AND h.number = kept_passes.number
+             AND h.pull_state = 'closed')`,
+        now - KEPT_PASS_MS,
+      ),
+    )
 
     // 4. the logs
     count(

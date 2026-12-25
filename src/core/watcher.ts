@@ -438,6 +438,17 @@ function askedOrReviewed(store: WatchStore, repos: readonly string[], number: nu
   )
 }
 
+/** A pull request closed without merging will not be reviewed: what an unfinished review of it kept goes. */
+function forgetClosed(
+  store: WatchStore,
+  number: number,
+  pull: PullFacts,
+  repos: readonly RepoKey[],
+): void {
+  if (pull.state !== 'closed' || pull.merged) return
+  for (const repo of new Set(repos)) store.forgetKeptPasses(repo, number)
+}
+
 /** Reads one pending pull request and decides it. True means stop the pass (a global failure). */
 async function confirmOne(
   deps: WatchDeps,
@@ -523,6 +534,7 @@ async function confirmOne(
     return false
   }
   pinSeen({ store, clock, config }, pull)
+  forgetClosed(store, p.number, pull, [p.repo, pull.repo])
 
   // The repository GitHub says the pull request is in now decides the allow-list and keys the job.
   const fingerprint = decisionFingerprint(config, viewer, pull.repo)
@@ -810,7 +822,10 @@ async function prepareClaimed(
       teamIds: state.teamIds,
     }
     const pull = await getPull(http, job.repo, job.number, onBody)
-    if (pull !== null) pinSeen(deps, pull)
+    if (pull !== null) {
+      pinSeen(deps, pull)
+      forgetClosed(store, job.number, pull, [job.repo, pull.repo])
+    }
     const answered = (): void => {
       if (state.lastServerAttempt !== null && !state.lastServerAttempt.answered)
         store.patchState({ lastServerAttempt: { ...state.lastServerAttempt, answered: true } })

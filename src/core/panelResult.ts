@@ -142,6 +142,8 @@ export type PassRecord = {
   lookups?: number
   /** Calls to a forbidden tool that the sandbox refused. */
   forbiddenRefused: number
+  /** Taken from an earlier review of the pull request: it cost this one nothing. */
+  kept?: true
   /** Reads, Greps and Globs that named a path outside the checkout and were refused (a call that worked ends the review instead). */
   outsideRefused: number
 }
@@ -265,6 +267,8 @@ export type BigRead = {
   notReached: string[]
   /** The paths of files the model was only given the names and a few samples of. */
   skimmed: string[]
+  /** How many passes were taken from an earlier review of the pull request; absent when none was. */
+  reused?: number
 }
 /**
  * The second, deeper reading an approval needs. `not_run`: the review would not have been approved when it was asked.

@@ -307,6 +307,12 @@ export function nodeHistory(
         } catch (error) {
           return failure('recovery', error)
         }
+        // what a big review had kept is never carried over, and must not live on in the history either
+        try {
+          store.clearKeptPasses()
+        } catch (error) {
+          return failure('recovery', error)
+        }
         const sqlite = await loadSqlite()
         try {
           db = new sqlite.DatabaseSync(paths.state) as unknown as Db
