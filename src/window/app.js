@@ -49,6 +49,7 @@ import {
   loadedScreen,
   isPaletteKey,
   isPaletteShortcut,
+  leaveTabs,
   newActionGate,
   newNavigationFocus,
   newPoll,
@@ -87,6 +88,7 @@ import {
   signatureOf,
   statusBarView,
   tabAfterLoad,
+  takeTabs,
   tabBarView,
   tabRef,
   toDom,
@@ -195,8 +197,8 @@ let signedIn = true
 let shown = null
 let frameShown = null
 let lastInbox = null
-// The pull requests opened as tabs; kept for the life of the page only, never stored.
-let tabs = []
+// The pull requests opened as tabs; kept for the life of the page, and handed over once when it reloads for a new version.
+let tabs = takeTabs(() => window.sessionStorage)
 let tab = 'detail'
 // Home's list on show and the groups opened; kept for the life of the page only.
 let homeUi = newHomeUi()
@@ -243,6 +245,7 @@ function takeNewPage() {
     busy: gate.busy(),
   })
   if (held || !claimReload(() => window.sessionStorage, serviceVersion, Date.now())) return false
+  leaveTabs(() => window.sessionStorage, tabs)
   location.reload()
   return true
 }

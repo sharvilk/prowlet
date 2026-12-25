@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The window stays signed in until you close it. A window that was covered, minimised or on a sleeping Mac for 12 hours
+  used to end with "This window needs a new link"; now it carries on when you look at it again. `prowlet window
+  sign-out` still ends every window at once. The other side of it: a sign-in copied out of your browser also works until
+  then, no longer for 12 hours without use (see SECURITY.md).
+- After an upgrade an open window loads the new page by itself, once, and keeps your open tabs. It waits while you have
+  something typed, a dialog open or an action running. A window opened with an older version needs to be opened once
+  more.
+- "This window needs a new link" says to choose **Open PRowlet** in the owl's menu, and such a window carries on by
+  itself when you come back to it after opening PRowlet again in the same browser.
+
 ## [0.1.0-beta.23] - 2026-12-25
 
 ### Added

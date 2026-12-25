@@ -102,7 +102,7 @@ button, since the link is then hidden. `setLists` and the listeners beside it ar
 **Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
 opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
 as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
-only (nothing is stored) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
+only (stored for the moment of a reload after an upgrade, below) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
 `app.js`, again on every resize) keeps Home, the tab on screen and then the others in order while they fit, and a
 "N more" button after them says how many are not shown; it opens the palette with the open tabs first. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
 on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) opens the
@@ -320,7 +320,9 @@ the versions the pulses name and loads itself again, at the same address.
 - **No reload loop.** The tab's session storage keeps, under `prowlet-reloads`, the versions it reloaded for (the last
   16, `RELOADS_KEPT`) and when. A version gets one reload; a service that answered with a new one every time would get
   at most one a minute (`RELOAD_GAP_MS`). Storage that cannot be read or written means no reload.
-- What the page keeps only in memory and nobody typed (the open tabs, the opened groups, the chips) starts afresh.
+- **The open tabs come along:** `leaveTabs` puts them in the tab's session storage just before the reload and the new
+  page takes them once (`takeTabs`, which drops whatever is not a pull request's address). The opened groups and the
+  chips start afresh.
 
 ## Home
 

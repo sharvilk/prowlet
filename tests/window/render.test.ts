@@ -98,6 +98,8 @@ type Render = {
   RELOAD_GAP_MS: number
   RELOADS_KEPT: number
   claimReload(storageOf: () => unknown, version: string, now: number): boolean
+  leaveTabs(storageOf: () => unknown, tabs: Ref[]): void
+  takeTabs(storageOf: () => unknown): Ref[]
   holdsUnsaved(page: Record<string, unknown>): boolean
   TABS: string[]
   COPIED: string
@@ -3628,6 +3630,50 @@ describe('a page from before an upgrade', () => {
       render.claimReload(() => broken, '2.0.0', T),
       false,
     )
+  })
+
+  it('hands the open tabs to the page the reload brings up, once', () => {
+    const storage = session()
+    const tabs = [
+      { repo: 'acme/api', number: 101 },
+      { repo: 'acme/web', number: 7 },
+    ]
+    render.leaveTabs(() => storage, tabs)
+    assert.deepEqual(
+      render.takeTabs(() => storage),
+      tabs,
+    )
+    assert.deepEqual(
+      render.takeTabs(() => storage),
+      [],
+      'a reload by hand later does not bring them back',
+    )
+  })
+
+  it('takes only pull requests from the tabs left, and never more than fit', () => {
+    const holding = (text: string): unknown => ({ getItem: () => text, setItem: () => undefined })
+    const odd = [null, 4, 'x', {}, { repo: '../x', number: 1 }, { repo: 'acme/api', number: 0 }]
+    const good = { repo: 'acme/api', number: 5 }
+    assert.deepEqual(
+      render.takeTabs(() => holding(JSON.stringify([...odd, { ...good, more: 1 }]))),
+      [good],
+    )
+    const many = Array.from({ length: 20 }, (_, n) => ({ repo: 'acme/api', number: n + 1 }))
+    assert.deepEqual(
+      render.takeTabs(() => holding(JSON.stringify(many))),
+      many.slice(-render.MAX_TABS),
+    )
+    for (const text of ['{', '{}', '4', 'null'])
+      assert.deepEqual(
+        render.takeTabs(() => holding(text)),
+        [],
+        text,
+      )
+    const refused = (): never => {
+      throw new Error('storage is refused')
+    }
+    assert.deepEqual(render.takeTabs(refused), [])
+    assert.doesNotThrow(() => render.leaveTabs(refused, [good]))
   })
 
   it('waits while anything typed or under way would be lost', () => {

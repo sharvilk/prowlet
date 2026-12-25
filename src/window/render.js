@@ -2425,6 +2425,32 @@ export function claimReload(storageOf, version, now) {
   }
 }
 
+const TABS_KEY = 'prowlet-tabs'
+
+/** Leaves the open tabs in the tab's session store for the page a reload brings up. */
+export function leaveTabs(storageOf, tabs) {
+  try {
+    storageOf().setItem(TABS_KEY, JSON.stringify(tabs))
+  } catch {
+    // the new page then starts with no tabs
+  }
+}
+
+/** The tabs the page before the reload left, taken once; whatever is not a pull request's address is dropped. */
+export function takeTabs(storageOf) {
+  try {
+    const storage = storageOf()
+    const left = JSON.parse(storage.getItem(TABS_KEY) ?? '[]')
+    storage.setItem(TABS_KEY, '[]')
+    return left
+      .filter((ref) => pullHref(ref?.repo, ref?.number) !== null)
+      .slice(-MAX_TABS)
+      .map(({ repo, number }) => ({ repo, number }))
+  } catch {
+    return []
+  }
+}
+
 /**
  * Whether reloading the page now would lose something: words typed and not sent (the new note, a dismissal reason kept
  * for its dialog, a question on any pull request), a dialog, the palette or a menu that is open, or a request under way.

@@ -4188,6 +4188,12 @@ flow(
         await page.waitFor("!!document.getElementById('ask-input')", 'the question box')
         await page.click('#ask-input')
         await page.type('why does this')
+        const openTabs = async (): Promise<unknown> =>
+          page.eval(
+            "[...document.querySelectorAll('#tabbar a[href]')].map((a) => a.getAttribute('href'))",
+          )
+        const tabsBefore = (await openTabs()) as string[]
+        assert.ok(tabsBefore.length > 1, 'no pull request is open in a tab')
         await page.eval('window.__same = true')
         server.upgrade('9.9.9')
         await sleep(3 * PULSE_MS)
@@ -4199,6 +4205,7 @@ flow(
         await page.waitFor('window.__same === undefined', 'the reload', 4 * PULSE_MS)
         await page.waitFor(title('Add retry to the uploader'), 'the same address again')
         assert.equal(await hash(page), '#/pull/acme/api/101')
+        assert.deepEqual(await openTabs(), tabsBefore, 'the open tabs did not come along')
         await page.eval('window.__same = true')
         await sleep(3 * PULSE_MS)
         assert.equal(await page.eval('window.__same'), true, 'reloaded a second time')

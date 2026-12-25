@@ -277,6 +277,15 @@ found, how long a slow one may take, and what to type when one fails. In a scrip
 
 **Why.** The first setup looked stuck: it waited up to 90 seconds without a word.
 
+### The window will stay signed in until you close it
+
+**Decided 2026-12-25.** It will no longer end after 12 hours in which nobody looked at it, and after an upgrade it will take
+the new page by itself, once nothing typed or running would be lost. `prowlet window sign-out` still ends every window at
+once.
+
+**Why.** A covered window asks for nothing, so one left open overnight was signed out by the morning. The limit protected
+little: a program that can take the sign-in from your browser can also read the key file it comes from.
+
 ### An owl in the menu bar, with ten states
 
 **Released in 0.1.0-beta.20.** Green when all is well, grey when it waits or is paused, rose for a problem. It asks for the
