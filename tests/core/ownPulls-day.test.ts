@@ -8,7 +8,13 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { firstReviewWaits } from '../../src/core/firstReviewWait.js'
-import { givesWay, keptForColleagues } from '../../src/core/ownQueue.js'
+import {
+  OWN_HELD_MOST_MS,
+  colleagueDueSoon,
+  givesWay,
+  keptForColleagues,
+  pullName,
+} from '../../src/core/ownQueue.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -25,7 +31,14 @@ function random(seed: number): (n: number) => number {
   }
 }
 
-type Seen = { claims: number; own: number; followUps: number; listed: number; held: number }
+type Seen = {
+  claims: number
+  own: number
+  followUps: number
+  listed: number
+  held: number
+  soon: number
+}
 
 async function day(seed: number, folder: string, seen: Seen): Promise<void> {
   const file = join(folder, `${seed}.db`)
@@ -50,7 +63,17 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
   const claim = async (step: string): Promise<boolean> => {
     const started = store.reviewsOn(today())
     if (cap !== null && started >= cap) return false
-    const waits = new Set(firstReviewWaits(store, r.state.watch, r.clock.now()).ids)
+    const { ids, until } = firstReviewWaits(store, r.state.watch, r.clock.now())
+    const waits = new Set(ids)
+    const soon = colleagueDueSoon(
+      store.listJobs(['queued']),
+      OWNER,
+      until,
+      store.getState().followUpReadyAt,
+      r.clock.now(),
+    )
+    const since = (j: { repo: string; number: number }): number =>
+      r.clock.now() - (store.getState().ownHeldSince[pullName(j)] ?? r.clock.now())
     const before = store.listJobs(['queued']).filter((j) => !waits.has(j.id))
     const job = await r.claim()
     const after = store.listJobs(['queued'])
@@ -60,14 +83,19 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
       const colleague = after.filter((j) => j.author !== OWNER && !waits.has(j.id))
       assert.deepEqual(colleague, [], `${step}: an own one went ahead of a colleague's`)
       assert.ok(!keptForColleagues(cap, started), `${step}: an own one took a kept review`)
+      assert.ok(
+        !soon || since(own) >= OWN_HELD_MOST_MS,
+        `${step}: an own one went ahead of a colleague's that was nearly ready`,
+      )
     }
     if (job === undefined) {
       const left = after.filter((j) => !waits.has(j.id))
       assert.ok(
-        left.every((j) => givesWay(j, OWNER) && keptForColleagues(cap, started)),
+        left.every((j) => givesWay(j, OWNER) && (keptForColleagues(cap, started) || soon)),
         `${step}: a job that may start was left`,
       )
-      if (left.length > 0) seen.held++
+      if (left.length > 0 && soon) seen.soon++
+      else if (left.length > 0) seen.held++
       return false
     }
     store.addReviews(today(), 1)
@@ -147,7 +175,7 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
 describe('days at random', () => {
   it('never put an own pull request ahead of a colleague’s, follow every reviewed one, and end empty', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'prowlet-own-day-'))
-    const seen: Seen = { claims: 0, own: 0, followUps: 0, listed: 0, held: 0 }
+    const seen: Seen = { claims: 0, own: 0, followUps: 0, listed: 0, held: 0, soon: 0 }
     try {
       for (let seed = 1; seed <= 24; seed++) await day(seed, folder, seen)
     } finally {

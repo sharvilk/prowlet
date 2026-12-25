@@ -57,7 +57,14 @@ import { firstReviewWaits } from './firstReviewWait.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchConfig } from './watch-scope.js'
 import { localDay } from './zonedTime.js'
-import { givesWay, keptForColleagues } from './ownQueue.js'
+import {
+  OWN_HELD_MOST_MS,
+  colleagueDueSoon,
+  givesWay,
+  keptForColleagues,
+  pullName,
+} from './ownQueue.js'
+import type { QueuedJob } from './watch-types.js'
 
 /** Failures that can only come after the model ran and was billed. The others (a signed-out `claude`, an outage, a refused checkout) cost nothing unless their envelope reported a cost. */
 const SEAT_KINDS: ReadonlySet<string> = new Set([
@@ -231,7 +238,13 @@ export function createScheduling(deps: {
         ? { until: new Map<number, number>(), ids: [], earliest: null }
         : firstReviewWaits(store, deps.watch, now)
     const reviewsToday = store.reviewsOn(localDay(now, config.timeZone))
-    const { login } = store.getState()
+    const { login, followUpReadyAt, ownHeldSince } = store.getState()
+    const soon = colleagueDueSoon(jobs, login, waits.until, followUpReadyAt, now)
+    // One the claim has not yet seen held still counts, so that the claim runs and notes since when.
+    const heldBack = (j: QueuedJob): boolean =>
+      soon &&
+      now - (ownHeldSince[pullName(j)] ?? -Infinity) < OWN_HELD_MOST_MS &&
+      givesWay(j, login)
     // The owner's own do not count as waiting while the rest of the day is kept for colleagues: no claim would take one.
     const kept = keptForColleagues(config.dailyCap, reviewsToday)
     return {
@@ -242,7 +255,8 @@ export function createScheduling(deps: {
           j.state === 'queued' &&
           !waits.until.has(j.id) &&
           !underReview.has(pullKey(j)) &&
-          !(kept && givesWay(j, login)),
+          !(kept && givesWay(j, login)) &&
+          !heldBack(j),
       ).length,
       firstReviewReadyAt: waits.earliest,
       running: jobs.some((j) => j.state === 'reviewing' && j.id !== besides),

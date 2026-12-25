@@ -160,17 +160,77 @@ describe('the queue with pull requests of the owner’s own in it', () => {
     assert.deepEqual(await drain(r.deps), [1])
   })
 
-  it('takes an own one while a colleague’s first review still waits for its head to stand still', async () => {
+  const standing = (minutes: number): WatchDeps['config'] => {
     const waiting = parseWatchConfig({
       watch: { own_pull_requests: 'private' },
-      repos: { 'acme/api': {} },
+      repos: { 'acme/api': { first_review_wait_minutes: minutes } },
     })
     assert.ok(waiting.ok)
-    const r = rig({ config: waiting.config })
+    return waiting.config
+  }
+  /** A colleague's job waiting for its head, and an own one that is past its own wait. */
+  const both = (): void => {
     mine({ number: 1, age: 90 })
     put({ number: 2 })
+  }
+
+  it('takes no own one while a colleague’s head has at most 15 minutes left to stand still', async () => {
+    const r = rig({ config: standing(10) })
+    both()
+    assert.deepEqual(await drain(r.deps), [])
+    r.clock.set(T0 + 10 * MIN)
+    assert.deepEqual(await drain(r.deps), [2, 1])
+  })
+
+  it('takes the own one when the colleague’s wait ends later than that', async () => {
+    const r = rig({ config: standing(20) })
+    both()
     assert.deepEqual(await drain(r.deps), [1])
   })
+
+  it('holds the own one back before a colleague’s follow-up that ends its quiet period soon', async () => {
+    const r = rig()
+    mine({ number: 1 })
+    store.patchState({ followUpReadyAt: T0 + 10 * MIN })
+    assert.deepEqual(await drain(r.deps), [])
+    store.patchState({ followUpReadyAt: T0 + 16 * MIN })
+    assert.deepEqual(await drain(r.deps), [1])
+    mine({ number: 3 })
+    store.patchState({ followUpReadyAt: T0 - 16 * MIN })
+    assert.deepEqual(await drain(r.deps), [3])
+  })
+
+  it('takes an own one that has given way for two hours, however often the colleague opens more', async () => {
+    const r = rig({ config: standing(10) })
+    mine({ number: 1, age: 90 })
+    let ownAt: number | undefined
+    for (let minutes = 0; minutes <= 200 && ownAt === undefined; minutes += 5) {
+      r.clock.set(T0 + minutes * MIN)
+      // another colleague's pull request every five minutes, so that one is always about to be ready
+      put({ number: 100 + minutes, age: -minutes })
+      for (const n of await drain(r.deps)) if (n === 1) ownAt = minutes
+    }
+    assert.equal(ownAt, 120)
+    assert.deepEqual(store.getState().ownHeldSince, { 'acme/api#1': T0 })
+  })
+
+  for (const [name, setUp] of [
+    [
+      'failed for good',
+      () => {
+        put({ number: 2 })
+        store.releaseClaim(store.claimNext(T0, [])!.id, T0, 'x', 1)
+      },
+    ],
+    ['in the backlog', () => put({ number: 2, state: 'backlog' })],
+  ] as const) {
+    it(`is not held back by a colleague’s job that is ${name}`, async () => {
+      const r = rig({ config: standing(10) })
+      setUp()
+      mine({ number: 1, age: 90 })
+      assert.deepEqual(await drain(r.deps), [1])
+    })
+  }
 
   it('takes an own one when the sweep is one job and nothing else waits', async () => {
     const r = rig({ limits: { ...NO_LIMITS, claimSweepJobs: 1 } })

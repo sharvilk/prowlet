@@ -224,6 +224,10 @@ export type WatchState = {
   ownSince: Readonly<Record<string, number>>
   /** When the search for the owner's own pull requests was last asked, whether or not it answered. */
   lastOwnSearchAt: number | null
+  /** When the soonest follow-up of a colleague's pull request that was in its quiet period ends, as the head-move pass last saw it. */
+  followUpReadyAt: number | null
+  /** By `owner/repo#N`: since when the owner's own review has been giving way to a colleague's head that was about to stand still. */
+  ownHeldSince: Readonly<Record<string, number>>
   mode: DiscoveryMode
   modeReason: string | null
   /** When search-only mode last tried the notifications API again. */
@@ -430,6 +434,8 @@ export const INITIAL_WATCH_STATE: WatchState = {
   lastSearchAt: null,
   ownSince: {},
   lastOwnSearchAt: null,
+  followUpReadyAt: null,
+  ownHeldSince: {},
   mode: 'notifications',
   modeReason: null,
   notificationsProbeAt: null,

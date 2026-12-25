@@ -107,6 +107,7 @@ export type HeadMovePassDeps = {
     | 'leaveApprovalUnconfirmed'
     | 'markApprovalSettled'
     | 'recordApproval'
+    | 'patchState'
     | 'touchJobNotifications'
     | 'logApproval'
     | 'approvalLogged'
@@ -333,6 +334,8 @@ type PullContext = {
   unread: string[]
   /** Re-reviews held back because PRowlet's earlier draft is still pending. */
   waiting: { count: number }
+  /** When the soonest quiet period of a colleague's pull request ends, among those this pass read. */
+  quiet: { readyAt: number }
   /** `[rereview] on_new_commits` is on: the queued job is a follow-up, and says so. */
   onNewCommits: boolean
   /** Every job, read once and only if a re-review needs it. */
@@ -641,11 +644,20 @@ async function apply(c: PullContext, decision: HeadMoveDecision): Promise<void> 
     case 'none':
       // an approval found already dismissed needs no more reads
       if (decision.reason === 'already_dismissed') settledApproval(c, decision.record)
+      if (decision.reason === 'new_head_in_quiet_period') noteQuiet(c)
       return
     case 'withdraw':
     case 'wait':
       return
   }
+}
+
+/** The claim holds the owner's own reviews back shortly before this one is ready (`ownQueue.ts`). */
+function noteQuiet(c: PullContext): void {
+  if (isOwnPull(c.pull.author.login, c.login)) return
+  const seen = c.deps.store.headSeenAt(c.repo, c.number, c.pull.headSha)
+  if (seen === null || seen === undefined) return
+  c.quiet.readyAt = Math.min(c.quiet.readyAt, seen + (c.deps.quietMinutes ?? 0) * 60_000)
 }
 
 /** Remembers, in the state database, that this record's approval is gone, so its reviews are not read again. */
@@ -837,7 +849,7 @@ function requestContext(
   login: string,
   allJobs: () => QueuedJob[],
   log: PullContext['log'],
-  shared: Pick<PullContext, 'reasons' | 'unread' | 'waiting' | 'onNewCommits'>,
+  shared: Pick<PullContext, 'reasons' | 'unread' | 'waiting' | 'quiet' | 'onNewCommits'>,
 ): PullContext {
   return {
     deps,
@@ -851,6 +863,19 @@ function requestContext(
     allJobs,
     log,
     ...shared,
+  }
+}
+
+/** Keeps the soonest end of a colleague's quiet period; one still ahead from an earlier pass stands if it is sooner. */
+function keepQuietEnd(deps: HeadMovePassDeps, found: number): void {
+  try {
+    const stored = deps.store.getState().followUpReadyAt
+    const ahead = stored !== null && stored > deps.clock.now() ? stored : Infinity
+    const soonest = Math.min(ahead, found)
+    const next = soonest === Infinity ? null : soonest
+    if (next !== stored) deps.store.patchState({ followUpReadyAt: next })
+  } catch {
+    // the claim then holds nothing back for it
   }
 }
 
@@ -935,6 +960,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   const unread: string[] = []
   const reasons = new Set<string>()
   const waiting = { count: 0 }
+  const quiet = { readyAt: Infinity }
 
   const holdEnv: HoldEnv | null =
     deps.approval === undefined
@@ -1057,6 +1083,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
                     reasons,
                     unread,
                     waiting,
+                    quiet,
                     onNewCommits,
                   },
                 ),
@@ -1120,6 +1147,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         login,
         unread,
         waiting,
+        quiet,
         onNewCommits,
         allJobs,
         log,
@@ -1152,6 +1180,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     log({ repo: null, number: null, headSha: null, detail: UNREAD_LINE(unread.length) })
   }
   if (memory !== undefined) memory.unread = unreadKey
+  if (!deps.dry) keepQuietEnd(deps, quiet.readyAt)
   const waitLine = waiting.count === 0 ? '' : WAIT_LINE(waiting.count)
   if (waitLine !== '' && (memory === undefined || memory.wait !== waitLine)) {
     log({ repo: null, number: null, headSha: null, detail: waitLine })

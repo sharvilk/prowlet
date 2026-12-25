@@ -46,7 +46,13 @@ import {
 } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 import { isOwnPull } from './publication-policy.js'
-import { givesWay, keptForColleagues } from './ownQueue.js'
+import {
+  OWN_HELD_MOST_MS,
+  colleagueDueSoon,
+  givesWay,
+  keptForColleagues,
+  pullName,
+} from './ownQueue.js'
 import { localDay } from './zonedTime.js'
 import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
@@ -840,7 +846,9 @@ export async function claimReviewJob(
   let takeAny = false
   // The owner's own pull requests are passed over until no colleague's can be claimed (ownQueue.ts).
   let takeOwn = false
-  const own = (): number[] => (takeOwn ? [] : givingWay(deps, login).map((j) => j.id))
+  // Those still held back for a colleague whose head is about to stand still.
+  let held: number[] = []
+  const own = (): number[] => (takeOwn ? held : givingWay(deps, login).map((j) => j.id))
   for (let tried = 0; tried < sweep; tried++) {
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
@@ -855,6 +863,7 @@ export async function claimReviewJob(
       }
       if (takeOwn || !ownMayStart(deps, login, now, beside)) return undefined
       takeOwn = true
+      if (!dry) held = holdOwn(deps, login, now)
       // a change of what may be taken is not one of the jobs the sweep limit counts
       tried--
       continue
@@ -910,6 +919,30 @@ function ownMayStart(deps: WatchDeps, login: string, now: number, beside?: Besid
     schedule.dailyCap,
     deps.store.reviewsOn(localDay(now, schedule.timeZone)),
   )
+}
+
+/**
+ * The own jobs that are not claimed yet although nothing else can be: a colleague's review is about to be ready. Since
+ * when each has been held is kept by pull request, so that it is taken after two hours whatever is pushed.
+ */
+function holdOwn(deps: WatchDeps, login: string, now: number): number[] {
+  const waits = firstReviewWaits(deps.store, deps.config, now)
+  const { followUpReadyAt, ownHeldSince } = deps.store.getState()
+  const queued = deps.store.listJobs(['queued'])
+  const soon = colleagueDueSoon(queued, login, waits.until, followUpReadyAt, now)
+  const since: Record<string, number> = {}
+  const skip: number[] = []
+  for (const job of queued) {
+    if (!givesWay(job, login) || waits.until.has(job.id)) continue
+    const began = ownHeldSince[pullName(job)] ?? (soon ? now : undefined)
+    if (began === undefined) continue
+    since[pullName(job)] = began
+    if (soon && now - began < OWN_HELD_MOST_MS) skip.push(job.id)
+  }
+  if (JSON.stringify(since) !== JSON.stringify(ownHeldSince)) {
+    deps.store.patchState({ ownHeldSince: since })
+  }
+  return skip
 }
 
 /** What a claim beside a big review that stands aside passes over, kept between its claims. */

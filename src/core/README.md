@@ -380,10 +380,16 @@ so a restart, a follow-up or a job put back in the queue changes nothing.
                   └─► nothing left? ─► your own, when both of these hold:
                         the day's count is below the part kept for colleagues
                         no colleague's big review is standing aside for this claim
+                        no colleague's review is about to be ready (2 hours at most)
 ```
 
 - "Can be claimed" leaves out a colleague's first review that still waits for its head to stand still, and a job that
   failed for good: neither holds your own back.
+- **Nearly ready.** Your own also wait while a colleague's first review has 15 minutes or less left for its head to
+  stand still, or a colleague's follow-up ends its quiet period within that. The head-move pass stores when the soonest
+  such quiet period ends (`followUpReadyAt`). A job that waits for anything else holds nothing back. So that colleagues
+  who keep pushing cannot starve them, one of yours that has been held this way for 2 hours is claimed as soon as
+  nothing else can be (`ownHeldSince`, by pull request).
 - The last quarter of `max_reviews_per_day`, rounded up, is not started on your own pull requests (20 a day: they stop
   at 15 used; 4 a day: at 3). A limit of 1, or none, keeps nothing. While only such jobs wait, the scheduler answers
   that nothing is waiting.
