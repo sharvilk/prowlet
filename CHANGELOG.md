@@ -21,6 +21,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - It also waits while a colleague's review is at most 15 minutes from being ready, for 2 hours at most.
 - A reviewed pull request of your own is read again after new commits, by `[rereview]` and its quiet period, and the
   follow-up says which of the earlier findings are fixed. Switching `own_pull_requests` off drops the ones that wait.
+- At a terminal, `prowlet init` asks whether to review your own pull requests too, with no as the default. A yes writes
+  `own_pull_requests = "private"`. It does not ask with `--yes`, in a script, or when `config.toml` already has the key.
 
 ### Changed
 

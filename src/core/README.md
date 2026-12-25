@@ -50,6 +50,11 @@ small port, `Progress`, and never looks at the terminal itself.
   and draws again when it is. When the work ends before that, the final list and what follows it are still written.
 - `init` asks every question before the list starts, after checking the sign-ins, which its repository question needs.
   The one exception is a recorded repository id that needs the owner's answer: the list leaves the screen for it.
+- One question is about the owner's own pull requests, "Review your own pull requests too?", with No as the default. It
+  follows the webhook question for a new file, and "Apply these changes?" for an existing one. It is not asked with
+  `--yes`, outside a terminal, or when the file has `own_pull_requests` under `[watch]` or in any repository's entry.
+  Yes writes `own_pull_requests = "private"` under `[watch]` and nothing else; `init` then says that `"post"` posts the
+  reviews and that the pull requests already open wait in the backlog.
 - A question cancelled at a terminal ends `init`: exit 130 for Ctrl-C, 1 when the input ends (Ctrl-D), and the line
   `prowlet: stopped at a question.` followed by what was written. Where the list is drawn, nothing is on disk yet. At a
   terminal that prints plain lines, the background and owl questions come after `config.toml` is written, and the line

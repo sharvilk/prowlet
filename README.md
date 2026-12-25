@@ -95,7 +95,8 @@ prowlet init
 ```
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
-behind your recent review requests and asks which to review, then installs the background service, which starts at
+behind your recent review requests and asks which to review, asks whether to review your own pull requests too (no
+unless you type `y`; with `--yes` or in a script it does not ask), then installs the background service, which starts at
 login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it can also add the owl to
 your menu bar once the service runs (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
 account PRowlet acts as to the one `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can use

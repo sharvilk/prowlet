@@ -5,7 +5,8 @@
 //     │
 //     ▼
 //   questions (only at a terminal, never with --yes): repositories (offered from the repositories
-//     │   that recently asked for a review, read from GitHub; Enter takes them all), webhook
+//     │   that recently asked for a review, read from GitHub; Enter takes them all), webhook, and whether to review
+//     │   your own pull requests too (default no; not asked when the file already says; yes writes "private")
 //     │
 //     ▼
 //   what leaves this machine, stated once ─► config.toml (new, or the asked-for edits to the old),
@@ -78,6 +79,11 @@ function reposRefusal(text: string): string {
   return why === 'pull' ? REPOS_PULL_LINK : why === 'host' ? REPOS_OTHER_HOST : REPOS_MALFORMED
 }
 
+/** Whether the file says anything about the owner's own pull requests, for everything or for one entry. */
+const saysOwn = ({ watch }: UnpinnedConfig): boolean =>
+  watch.ownPullRequests !== undefined ||
+  watch.repos.some((r) => r.settings.ownPullRequests !== undefined)
+
 /** Exit code for a configured PRowlet whose background service is not running. */
 export const EXIT_BACKGROUND_FAILED = 3
 
@@ -95,6 +101,12 @@ const REPOS_MALFORMED =
   'prowlet: --repos must be a comma-separated list of owner/name or owner/* entries, or repository links or SSH remotes'
 const ROOT_REFUSED =
   "prowlet: run as yourself, not as root: a root service would review with root's files in reach"
+const OWN_QUESTION = 'Review your own pull requests too? Only you see what it finds. [y/N] '
+const OWN_SAID =
+  'Your own pull requests will be reviewed for your eyes only; `own_pull_requests = "post"` posts the reviews. ' +
+  'The ones already open wait in the backlog.'
+const OTHERS_LEFT =
+  'Left the other settings as they were. To apply those changes, run init again with --yes.'
 const WEBHOOK_SENDS =
   'A webhook gets a short message when a draft is ready, when a pull request needs you and when something fails: ' +
   "the repository, the pull request's number, title and address, and a line with finding counts. " +
@@ -438,18 +450,26 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
     }
   }
 
+  const askOwn = async (): Promise<boolean> =>
+    asking &&
+    (existing === null || !saysOwn(existing)) &&
+    yes(await question(context, OWN_QUESTION))
+
   // The configuration: written new, or changed only as far as the owner agreed. Decided before it is written, so
   // that on a terminal every question comes before the list.
   let webhookInEffect = existing?.notify.webhook ?? ''
   let pinnedTo = existing?.github.account ?? null
   let write: { text: string; said: string; changes?: string[] } | null = null
+  let ownYes: boolean
   if (existing === null) {
+    ownYes = await askOwn()
     webhookInEffect = wantWebhook ?? ''
     const text = newConfigText({
       repos: wantRepos ?? [],
       webhook: webhookInEffect,
       macos: setup.platform === 'darwin',
       account,
+      ownPrivate: ownYes,
     })
     write = { text, said: `Wrote ${app.paths.config}` }
     pinnedTo = account
@@ -460,33 +480,41 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
       account,
     })
     run.settings = 'kept'
-    if (changes.length === 0) view.chatter(`Kept ${app.paths.config}; nothing to change.`)
-    else {
-      // beside the list nothing is asked with --yes, so the changes are told once they are made
-      if (!(view.live && flags.yes)) {
-        say(`${app.paths.config} would change:`)
-        for (const line of changes) say(`  - ${line}`)
+    // beside the list nothing is asked with --yes, so the changes are told once they are made
+    if (changes.length > 0 && !(view.live && flags.yes)) {
+      say(`${app.paths.config} would change:`)
+      for (const line of changes) say(`  - ${line}`)
+    }
+    const apply =
+      changes.length > 0 &&
+      (flags.yes || (asking && yes(await question(context, 'Apply these changes? [y/N] '))))
+    ownYes = await askOwn()
+    if (changes.length === 0) {
+      if (!ownYes) view.chatter(`Kept ${app.paths.config}; nothing to change.`)
+    } else if (!apply) {
+      say(
+        ownYes
+          ? OTHERS_LEFT
+          : 'Left it as it was. To apply the changes, run init again with --yes.',
+      )
+    }
+    if (apply || ownYes) {
+      const wanted = {
+        ...(apply ? { repos: wantRepos, webhook: wantWebhook, account } : {}),
+        ownPrivate: ownYes,
       }
-      const apply =
-        flags.yes || (asking && yes(await question(context, 'Apply these changes? [y/N] ')))
       const edited =
-        apply && file.kind === 'text'
-          ? applyEdits(
-              file.text,
-              { repos: wantRepos, webhook: wantWebhook, account },
-              app.systemTimeZone(),
-            )
-          : undefined
-      if (!apply) say('Left it as it was. To apply the changes, run init again with --yes.')
-      else if (edited === null || edited === undefined) {
+        file.kind === 'text' ? applyEdits(file.text, wanted, app.systemTimeZone()) : null
+      if (edited === null) {
         view.failed('settings', 'could not be edited safely')
         view.error(
           `prowlet: ${app.paths.config} could not be edited safely; change it by hand`,
           `PRowlet could not change your settings file safely. Edit ${app.paths.config} by hand.`,
         )
         return EXIT_FAILED
-      } else {
-        write = { text: edited, said: 'Changed it.', changes }
+      }
+      write = { text: edited, said: 'Changed it.', ...(apply ? { changes } : {}) }
+      if (apply) {
         webhookInEffect = wantWebhook ?? webhookInEffect
         pinnedTo = account
       }
@@ -500,7 +528,9 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
   view.start('repos')
   view.done(
     'repos',
-    wantRepos !== undefined && write !== null ? wantRepos.join(', ') : 'as they were',
+    wantRepos !== undefined && write !== null && (existing === null || write.changes !== undefined)
+      ? wantRepos.join(', ')
+      : 'as they were',
   )
   view.start('settings')
   if (write !== null) {
@@ -522,6 +552,7 @@ async function setUp(run: Run, args: readonly string[]): Promise<number> {
       for (const line of write.changes) say(`  - ${line}`)
     }
   }
+  if (ownYes) say(OWN_SAID)
   const configTouched = write !== null
 
   if (pinnedTo === null) {

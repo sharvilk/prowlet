@@ -35,7 +35,11 @@ describe('init and the menu bar owl', () => {
   })
 
   it('asks at a terminal, defaulting to yes', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'y', ''], passOnSleep: 1 })
+    const r = await rig({
+      interactive: true,
+      answers: ['octo/app', '', 'n', 'y', ''],
+      passOnSleep: 1,
+    })
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0)
     assert.equal(r.terminal.asked.at(-1), OWL_QUESTION)
@@ -44,7 +48,11 @@ describe('init and the menu bar owl', () => {
   })
 
   it('takes an n at the terminal as no, and says how to add it later', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'y', 'n'], passOnSleep: 1 })
+    const r = await rig({
+      interactive: true,
+      answers: ['octo/app', '', 'n', 'y', 'n'],
+      passOnSleep: 1,
+    })
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0)
     assert.ok(!built(r.calls))
