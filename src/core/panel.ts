@@ -1405,6 +1405,8 @@ async function runPasses(
   const traceEffort = options.traceEffort ?? DEFAULT_REVIEW_SETTINGS.traceEffort
   const approvalEffort = options.approvalTraceEffort ?? DEFAULT_REVIEW_SETTINGS.approvalTraceEffort
   const traceIsDeep = !isLighterEffort(traceEffort, approvalEffort)
+  /** The effort of a reading an approval rests on: never below that of the first trace. */
+  const deepEffort = traceIsDeep ? traceEffort : approvalEffort
   const wholeTrace = (): string =>
     tracePrompt({ ...authorText, notes: noteFacts, repoMemory: memoryText })
   const traceRun = (
@@ -1516,7 +1518,7 @@ async function runPasses(
       efforts: {
         lens: options.effort ?? DEFAULT_REVIEW_SETTINGS.effort,
         trace: traceEffort,
-        across: traceIsDeep ? traceEffort : approvalEffort,
+        across: deepEffort,
       },
       traceIsDeep,
       timeouts: {
@@ -2497,7 +2499,7 @@ async function runPasses(
     // A big review keeps a share for the checks, so a last part that fails leaves them something.
     const checks: PassName[] = big === null ? [] : ['cross', 'verifier', ...tb]
     const ahead = [...deepReads.slice(at).map((): PassName => 'deep-trace'), ...checks]
-    const second = await traceRun('deep-trace', prompt, ahead, approvalEffort)
+    const second = await traceRun('deep-trace', prompt, ahead, deepEffort)
     if (!second.ok) {
       const ended = charged('deep-trace', second)
       if (ended !== null) return ended

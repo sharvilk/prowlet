@@ -565,7 +565,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = second === null ? null : parseDiagnosis(second.value.text)
     if (second !== null && answer !== null) {
       const asks = new Set(unlooked)
-      const closer = [...diagnosis.closer, ...answer.closer.filter((path) => asks.has(path))]
+      const had = new Set(diagnosis.closer)
+      const said = new Set(answer.closer)
+      // in this answer's order: when not every one has room, it says which matters most now
+      const closer = [
+        ...answer.closer.filter((path) => asks.has(path) || had.has(path)),
+        ...diagnosis.closer.filter((path) => !said.has(path)),
+      ]
       diagnosis = { ...diagnosis, closer }
       if (second.kept?.taken === false) {
         second.kept.save(

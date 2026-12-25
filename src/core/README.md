@@ -1325,7 +1325,8 @@ that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for
 as deep as an approval needs, the lighter batches included (skimmed files are never in it). It also holds one for a part
 whose trace was taken from a review of an earlier commit, however deep it was: a reading of another commit is not the
 second reading of this one ("A big review keeps the passes it finished"). The second reading of the panel ("The second
-trace before an approval") runs those one after another instead of one prompt with the whole diff, each with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
+trace before an approval") runs those one after another instead of one prompt with the whole diff, at the deeper of the two
+efforts, each with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
 review with a hold (`big_*`) never pays for it.
 
 ```text
@@ -1428,20 +1429,25 @@ refuted there.
   next time. The plan also holds the length of the diff of each of these files. A skimmed file of any other length
   counts as added (a recording that grew from 3 lines to 4,000 may now be worth reading), and so does a test or a
   document whose diff became more than twice as long, or less than half; not one a closer read was already asked for.
-  This does not depend on whether the repository approves, so a commit that changes a skimmed file pays for one
-  diagnosis everywhere.
-- Before an approval nothing asks the question of the **security, scrutiny, intent, lighter or skimmed** pass a second
-  time, and a finding of theirs can hold it. So where the repository approves (`approve = true`, and it posts), such a
+  This does not depend on whether the repository approves, so a commit that changes the length of a skimmed file's diff
+  pays for one diagnosis everywhere. When the recordings asked for do not all fit the one part they get, the order of
+  the newest answer decides which are read.
+- Before an approval nothing asks the question of the **security, scrutiny, intent or lighter** pass a second time, and
+  a finding of theirs can hold it. So where the repository approves (`approve = true`, and it posts), such a
   pass whose Grep or Glob had no place, so that it looked through the whole checkout, is run again when git lists any
   file changed since its commit, in the change or not: a merge of the base can remove a check too. The owner's switch
   (`prowlet approvals off`) does not matter here, since it can be turned on while the review runs. Elsewhere the pass is
   taken like any other. Nearly every security pass searches that way, so a new commit on an approving repository pays
   for the security pass of every part, and for the scrutiny pass of the parts with risky files.
 
-With these rules one case is still easier to approve than a review that keeps nothing, and it is accepted: a
-**correctness** pass that learned something by a search of the whole checkout is taken after a new commit, although the
-search might now answer differently. Before an approval the trace of that part is run again on the new commit, deeper,
-and asks the same question; it may not find what the correctness pass would have.
+With these rules two cases are still easier to approve than in a review that keeps nothing, and they are accepted:
+
+- A **correctness** pass that learned something by a search of the whole checkout is taken after a new commit, although
+  the search might now answer differently. Before an approval the trace of that part is run again on the new commit, at
+  `approval_trace_effort` or at `trace_effort` when that is deeper, and asks the same question; it may not find what the
+  correctness pass would have.
+- A **test or a document that grew** to at most twice its size is not offered for a closer read again. The lighter pass
+  reads its new content.
 
 ```text
  kept plan has seen:  a.ts  b.ts

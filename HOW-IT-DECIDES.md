@@ -135,9 +135,9 @@ between its parts instead, so the small ones do not wait for all of it (0.1.0-be
 ### A big review will keep the parts it has finished
 
 **Decided 2026-12-24.** After a new commit, a usage limit or a restart in the middle, a part nothing touched will not be
-paid for again. The pass across the parts and the checks will still run again. Where PRowlet may approve, more is read
-again than elsewhere, so that a kept part does not make an approval easier: every part it kept is traced once more on the
-newest commit.
+paid for again. The pass across the parts and the checks will still run again. A kept part must not make an approval
+easier: before one, every part kept from an earlier commit is traced once more on the newest, and where PRowlet may
+approve, most passes that searched the whole repository run again after any change.
 
 **Why.** 21% of what the maintainer's reviews had cost went into reviews of every size whose author heard nothing, many of
 them stopped before their end.

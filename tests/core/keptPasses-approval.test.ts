@@ -90,6 +90,33 @@ describe('a trace taken from an earlier commit', () => {
   })
 })
 
+describe('the reading of a kept part before an approval', () => {
+  const effortsOf = async (over: Partial<PanelOptions>): Promise<(string | undefined)[]> => {
+    const options = { ...approving, ...over }
+    await turn(kept, { options, reply: (pass) => (pass === 'across' ? LIMIT : {}) })
+    const run = await turn(kept, {
+      files: altered('c/f.ts'),
+      commit: sha(2),
+      messages: ['one', 'two'],
+      changed: ['c/f.ts'],
+      options,
+    })
+    return run.calls
+      .filter((call) => label(call.prompt) === 'trace a')
+      .map(({ args }) => args[args.indexOf('--effort') + 1])
+  }
+
+  it('is as deep as the first trace would have been, when that is deeper than an approval asks', async () => {
+    assert.deepEqual(await effortsOf({ traceEffort: 'max', approvalTraceEffort: 'xhigh' }), ['max'])
+  })
+
+  it('is as deep as an approval asks otherwise', async () => {
+    assert.deepEqual(await effortsOf({ traceEffort: 'medium', approvalTraceEffort: 'xhigh' }), [
+      'xhigh',
+    ])
+  })
+})
+
 describe('files the kept plan was made without', () => {
   const RECORDED = 'tests/fixtures/customers.json'
   const BEFORE: Sized[] = [
@@ -121,6 +148,49 @@ describe('files the kept plan was made without', () => {
     assert.ok(read.some((call) => call.prompt.includes(`+++ b/${RECORDED}`)))
     // the old file's level was said when the plan was made
     assert.ok(!read.some((call) => call.prompt.includes('+++ b/tests/fixtures/one.json')))
+  })
+
+  it('takes the order of the new answer when not every recording asked for has room', async () => {
+    const old: Sized = ['tests/fixtures/z_old.json', 1400, WIDE]
+    const added: Sized = ['tests/fixtures/a_new.json', 1400, WIDE]
+    const files = [...BEFORE.slice(0, 2), old]
+    const readOf = async (closer: string[], over: Partial<Turn>) => {
+      const run = await turn(kept, {
+        reply: (pass) =>
+          pass === 'diagnosis' ? { text: plan(closer) } : pass === 'across' ? LIMIT : {},
+        ...over,
+      })
+      return [old[0], added[0]].filter((path) =>
+        run.calls.some(
+          ({ prompt }) => passOf(prompt) === 'correctness' && prompt.includes(`+++ b/${path}`),
+        ),
+      )
+    }
+    assert.deepEqual(await readOf([old[0]], { files }), [old[0]])
+    const next = { files: [...files, added], commit: sha(2), changed: [added[0]] }
+    assert.deepEqual(await readOf([added[0], old[0]], next), [added[0]])
+  })
+
+  it('keeps the closer read of an old recording the new answer does not name', async () => {
+    const old: Sized = ['tests/fixtures/z_old.json', 40]
+    const files = [...BEFORE.slice(0, 2), old]
+    const reply =
+      (closer: string[]) =>
+      (pass: string): Answer =>
+        pass === 'diagnosis' ? { text: plan(closer) } : pass === 'across' ? LIMIT : {}
+    await turn(kept, { files, reply: reply([old[0]]) })
+    const run = await turn(kept, {
+      files: [...files, [RECORDED, 40]],
+      commit: sha(2),
+      changed: [RECORDED],
+      reply: reply([RECORDED]),
+    })
+    const read = run.calls.filter((call) => passOf(call.prompt) === 'correctness')
+    for (const path of [old[0], RECORDED])
+      assert.ok(
+        read.some((call) => call.prompt.includes(`+++ b/${path}`)),
+        path,
+      )
   })
 
   it('keeps the answer with the plan, at the plan’s age, and does not ask twice', async () => {
@@ -383,7 +453,8 @@ describe('the other passes after a search of the whole checkout', () => {
     await turn(kept, {
       files: all,
       options,
-      reply: (pass) => (pass === 'across' ? LIMIT : SEARCHED),
+      // the glance has no tools
+      reply: (pass) => (pass === 'across' ? LIMIT : pass === 'skimmed' ? {} : SEARCHED),
     })
     const run = await turn(kept, {
       files: all,
@@ -405,7 +476,6 @@ describe('the other passes after a search of the whole checkout', () => {
       'security a',
       'security b',
       'security c',
-      'skimmed',
     ])
   })
 
