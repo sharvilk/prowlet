@@ -57,6 +57,7 @@ import { firstReviewWaits } from './firstReviewWait.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchConfig } from './watch-scope.js'
 import { localDay } from './zonedTime.js'
+import { givesWay, keptForColleagues } from './ownQueue.js'
 
 /** Failures that can only come after the model ran and was billed. The others (a signed-out `claude`, an outage, a refused checkout) cost nothing unless their envelope reported a cost. */
 const SEAT_KINDS: ReadonlySet<string> = new Set([
@@ -229,17 +230,25 @@ export function createScheduling(deps: {
       deps.dry === true
         ? { until: new Map<number, number>(), ids: [], earliest: null }
         : firstReviewWaits(store, deps.watch, now)
+    const reviewsToday = store.reviewsOn(localDay(now, config.timeZone))
+    const { login } = store.getState()
+    // The owner's own do not count as waiting while the rest of the day is kept for colleagues: no claim would take one.
+    const kept = keptForColleagues(config.dailyCap, reviewsToday)
     return {
       now,
       config,
       queued: jobs.filter(
-        (j) => j.state === 'queued' && !waits.until.has(j.id) && !underReview.has(pullKey(j)),
+        (j) =>
+          j.state === 'queued' &&
+          !waits.until.has(j.id) &&
+          !underReview.has(pullKey(j)) &&
+          !(kept && givesWay(j, login)),
       ).length,
       firstReviewReadyAt: waits.earliest,
       running: jobs.some((j) => j.state === 'reviewing' && j.id !== besides),
       paused: store.getState().paused,
       pausedFor: store.getState().pausedFor,
-      reviewsToday: store.reviewsOn(localDay(now, config.timeZone)),
+      reviewsToday,
       usagePause: storedPause(),
       breakerUntil: heldUntil(now),
       throttleUntil: readThrottle(store.getState().throttle, now)?.until ?? null,

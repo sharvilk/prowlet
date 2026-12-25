@@ -45,6 +45,8 @@ import {
 } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 import { isOwnPull } from './publication-policy.js'
+import { givesWay, keptForColleagues } from './ownQueue.js'
+import { localDay } from './zonedTime.js'
 import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
 import type {
@@ -61,6 +63,7 @@ import type {
   WatchFailure,
 } from './watch-types.js'
 import { pastBar } from './bigFacts.js'
+import type { ScheduleConfig } from './scheduler.js'
 import type { BigBar } from './bigFacts.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 
@@ -73,6 +76,8 @@ export type WatchDeps = {
   retries: Pick<Retries, 'claimAttempts' | 'readAttempts'>
   /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit. */
   limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
+  /** The day's cap on reviews, which `claimReviewJob` needs for the owner's own pull requests (ownQueue.ts). */
+  schedule?: Pick<ScheduleConfig, 'dailyCap' | 'timeZone'>
   /** From this size a pull request waits while an ordinary review is waiting; absent means none does. */
   big?: BigBar
   /**
@@ -789,16 +794,25 @@ export async function claimReviewJob(
   const later: number[] = []
   // Once nothing else is left to claim, the first of them is taken after all.
   let takeAny = false
+  // The owner's own pull requests are passed over until no colleague's can be claimed (ownQueue.ts).
+  let takeOwn = false
+  const own = (): number[] => (takeOwn ? [] : givingWay(deps, login).map((j) => j.id))
   for (let tried = 0; tried < sweep; tried++) {
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
     const passed = beside === undefined ? [] : passedOver(deps.store, beside)
-    const skip = takeAny || later.length === 0 ? waits : [...waits, ...later]
-    const job = deps.store.claimNext(now, passed.length === 0 ? skip : [...skip, ...passed])
+    const skip = [...waits, ...(takeAny ? [] : later), ...passed, ...own()]
+    const job = deps.store.claimNext(now, skip)
     if (job === undefined) {
-      if (beside !== undefined || takeAny || later.length === 0) return undefined
-      takeAny = true
+      if (beside === undefined && !takeAny && later.length > 0) {
+        takeAny = true
+        continue
+      }
+      if (takeOwn || !ownMayStart(deps, login, now, beside)) return undefined
+      takeOwn = true
+      // a change of what may be taken is not one of the jobs the sweep limit counts
+      tried--
       continue
     }
     let large = false
@@ -825,13 +839,33 @@ export async function claimReviewJob(
   // Nothing was claimed while large ones wait (the sweep limit ran out): the first is claimed rather than nothing.
   if (beside === undefined && later.length > 0) {
     const now = deps.clock.now()
-    const job = deps.store.claimNext(
-      now,
-      dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids,
-    )
+    const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
+    const job = deps.store.claimNext(now, [...waits, ...own()])
     if (job !== undefined) return (await prepareClaimed(deps, job, dry, login)) ?? undefined
   }
   return undefined
+}
+
+/** The queued jobs of the owner's own pull requests that give way to every colleague's. */
+function givingWay(deps: WatchDeps, login: string): QueuedJob[] {
+  return deps.store.listJobs(['queued']).filter((job) => givesWay(job, login))
+}
+
+/**
+ * Whether one of the owner's own may be claimed, now that nothing else can: one waits, what is left of the day's limit
+ * is not kept for colleagues, and the claim is not beside a colleague's big review, which would wait for it.
+ */
+function ownMayStart(deps: WatchDeps, login: string, now: number, beside?: Beside): boolean {
+  if (givingWay(deps, login).length === 0) return false
+  if (beside !== undefined) {
+    if (deps.store.listJobs(['reviewing']).some((job) => !givesWay(job, login))) return false
+  }
+  const { schedule } = deps
+  if (schedule === undefined) return true
+  return !keptForColleagues(
+    schedule.dailyCap,
+    deps.store.reviewsOn(localDay(now, schedule.timeZone)),
+  )
 }
 
 /** What a claim beside a big review that stands aside passes over, kept between its claims. */

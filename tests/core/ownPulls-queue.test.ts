@@ -1,0 +1,286 @@
+// The place of the owner's own pull requests in the queue: after every colleague's, and out of the last part of a
+// day's limit.
+
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
+import { createScheduling } from '../../src/core/scheduling.js'
+import { claimReviewJob } from '../../src/core/watcher.js'
+import type { Beside, WatchDeps } from '../../src/core/watcher.js'
+import { parseWatchConfig } from '../../src/core/watch-scope.js'
+import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import { openWatchStore } from '../../src/ports/watch-store.js'
+import { fixedClock, scriptedRng } from '../fakes.js'
+import { FakeGithub, json } from '../fake-github.js'
+import { OWNER, pullJson, sha } from '../fixtures/github.js'
+
+const T0 = Date.parse('2026-11-25T12:00:00Z')
+const MIN = 60_000
+
+let store: WatchStore
+beforeEach(async () => {
+  store = await openWatchStore(':memory:')
+  store.patchState({ login: OWNER, teamIds: [] })
+})
+afterEach(() => store.close())
+
+const parsed = parseWatchConfig({
+  watch: { own_pull_requests: 'private' },
+  repos: { 'acme/api': { first_review_wait_minutes: 0 } },
+})
+assert.ok(parsed.ok)
+const CONFIG = parsed.config
+
+type Put = Partial<NewJob> & { number: number; age?: number; large?: boolean }
+const large = new Set<number>()
+
+function put({ number, age = 0, large: big = false, ...over }: Put): void {
+  if (big) large.add(number)
+  const at = T0 - age * MIN
+  store.saveCheck(
+    {
+      repo: 'acme/api',
+      number,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: at,
+      fingerprint: null,
+      detail: null,
+    },
+    {
+      repo: 'acme/api',
+      number,
+      headSha: sha(number),
+      baseSha: sha(0xb1),
+      baseRef: 'main',
+      title: 't',
+      author: 'sam-author',
+      via: 'user',
+      state: 'queued',
+      source: 'search',
+      ...over,
+    },
+  )
+}
+const mine = (p: Put): void => put({ author: OWNER, ...p })
+
+function rig(more: Partial<WatchDeps> = {}) {
+  const gh = new FakeGithub()
+  const clock = fixedClock(T0)
+  large.clear()
+  gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
+  gh.on('/repos/acme/api/contents', json(404, { message: 'Not Found' }))
+  gh.on('/repos/acme/api/pulls/', (p) => {
+    const n = Number(p.split('/').pop())
+    const author = store.listJobs().find((j) => j.number === n)?.author
+    return json(200, {
+      ...(pullJson({
+        number: n,
+        head: sha(n),
+        ...(author === OWNER ? { author, users: [] } : {}),
+      }) as object),
+      additions: large.has(n) ? 5000 : 1,
+      deletions: 0,
+      changed_files: 1,
+    })
+  })
+  const deps: WatchDeps = {
+    http: gh,
+    store,
+    clock,
+    config: CONFIG,
+    retries: DEFAULT_RETRIES,
+    limits: NO_LIMITS,
+    big: { minLines: 1000, minFiles: 100 },
+    account: OWNER,
+    forgetToken: () => {},
+    ...more,
+  }
+  return { gh, clock, deps }
+}
+
+/** Claims and finishes until nothing is claimed; the numbers in the order they were taken. */
+async function drain(deps: WatchDeps): Promise<number[]> {
+  const order: number[] = []
+  for (let i = 0; i < 30; i++) {
+    const job = await claimReviewJob(deps)
+    if (job === undefined) return order
+    order.push(job.number)
+    store.finish(job.jobId, 'done', T0, 0, false)
+  }
+  return order
+}
+
+describe('the queue with pull requests of the owner’s own in it', () => {
+  it('takes every colleague’s first, whatever their age, and then the own ones, oldest first', async () => {
+    const r = rig()
+    mine({ number: 1, age: 90 })
+    put({ number: 2, age: 5 })
+    mine({ number: 3, age: 80 })
+    put({ number: 4, age: 1 })
+    assert.deepEqual(await drain(r.deps), [2, 4, 1, 3])
+  })
+
+  it('takes a large one of a colleague’s before an own one, however new it is', async () => {
+    const r = rig()
+    mine({ number: 1, age: 90 })
+    put({ number: 2, large: true })
+    assert.deepEqual(await drain(r.deps), [2, 1])
+  })
+
+  it('treats one the owner asked for by hand as any asked-for job', async () => {
+    const r = rig()
+    put({ number: 2, age: 5 })
+    mine({ number: 1 })
+    mine({ number: 3, asked: 1 })
+    assert.deepEqual(await drain(r.deps), [3, 2, 1])
+  })
+
+  it('takes a colleague’s retry before an own one that has not been tried', async () => {
+    const r = rig()
+    mine({ number: 1, age: 90 })
+    put({ number: 2 })
+    const first = await claimReviewJob(r.deps)
+    assert.equal(first?.number, 2)
+    store.releaseClaim(first?.jobId ?? 0, T0, 'x', 3)
+    assert.equal((await claimReviewJob(r.deps))?.number, 2)
+  })
+
+  it('is not held up by a colleague’s job that failed for good', async () => {
+    const r = rig()
+    mine({ number: 1 })
+    put({ number: 2 })
+    const first = await claimReviewJob(r.deps)
+    store.releaseClaim(first?.jobId ?? 0, T0, 'x', 1)
+    assert.deepEqual(await drain(r.deps), [1])
+  })
+
+  it('takes an own one while a colleague’s first review still waits for its head to stand still', async () => {
+    const waiting = parseWatchConfig({
+      watch: { own_pull_requests: 'private' },
+      repos: { 'acme/api': {} },
+    })
+    assert.ok(waiting.ok)
+    const r = rig({ config: waiting.config })
+    mine({ number: 1, age: 90 })
+    put({ number: 2 })
+    assert.deepEqual(await drain(r.deps), [1])
+  })
+
+  it('takes an own one when the sweep is one job and nothing else waits', async () => {
+    const r = rig({ limits: { ...NO_LIMITS, claimSweepJobs: 1 } })
+    mine({ number: 1 })
+    assert.deepEqual(await drain(r.deps), [1])
+    mine({ number: 3, large: true })
+    assert.deepEqual(await drain(r.deps), [3])
+  })
+
+  it('takes no own one beside a colleague’s big review, and does beside an own one', async () => {
+    const r = rig()
+    const beside = (): Beside => ({ tried: new Set(), big: new Set() })
+    put({ number: 2, large: true })
+    assert.equal((await claimReviewJob(r.deps))?.number, 2)
+    mine({ number: 1 })
+    assert.equal(await claimReviewJob(r.deps, false, beside()), undefined)
+    assert.deepEqual(
+      store.listJobs(['queued']).map((j) => j.number),
+      [1],
+    )
+    for (const job of store.listJobs(['reviewing'])) store.finish(job.id, 'done', T0, 0, false)
+    assert.deepEqual(await drain(r.deps), [1])
+    mine({ number: 3, large: true })
+    assert.equal((await claimReviewJob(r.deps))?.number, 3)
+    mine({ number: 4 })
+    assert.equal((await claimReviewJob(r.deps, false, beside()))?.number, 4)
+  })
+})
+
+describe('the last part of the day’s limit', () => {
+  const day = '2026-11-25'
+  const schedule = (dailyCap: number | null) => ({
+    schedule: { dailyCap, timeZone: 'UTC' },
+  })
+
+  for (const [cap, done, taken] of [
+    [20, 14, true],
+    [20, 15, false],
+    [4, 2, true],
+    [4, 3, false],
+    [2, 0, true],
+    [2, 1, false],
+    [1, 0, true],
+    [null, 500, true],
+  ] as const) {
+    it(`${taken ? 'starts' : 'does not start'} an own one with ${done} of ${cap ?? 'no cap'} used`, async () => {
+      const r = rig(schedule(cap))
+      store.addReviews(day, done)
+      mine({ number: 1 })
+      assert.equal((await claimReviewJob(r.deps))?.number, taken ? 1 : undefined)
+    })
+  }
+
+  it('still starts a colleague’s, and one the owner asked for, in that part', async () => {
+    const r = rig(schedule(4))
+    store.addReviews(day, 3)
+    mine({ number: 1, age: 9 })
+    mine({ number: 2, asked: 1 })
+    put({ number: 3 })
+    assert.deepEqual(await drain(r.deps), [2, 3])
+  })
+
+  it('says there is nothing to review, not that a review may start, when only such own ones wait', async () => {
+    const clock = fixedClock(T0)
+    const scheduling = createScheduling({
+      clock,
+      store,
+      sessions: { detect: () => Promise.resolve('closed') },
+      config: { ...DEFAULT_SCHEDULE, dailyCap: 4, timeZone: 'UTC', waitForInteractive: false },
+      watch: CONFIG,
+      retries: DEFAULT_RETRIES,
+      limits: NO_LIMITS,
+      timeouts: DEFAULT_TIMEOUTS,
+      rng: scriptedRng(0.5),
+    })
+    mine({ number: 1 })
+    store.addReviews(day, 2)
+    assert.equal((await scheduling.nextAction()).action, 'run')
+    store.addReviews(day, 1)
+    assert.equal((await scheduling.nextAction()).action, 'idle')
+    put({ number: 2 })
+    assert.equal((await scheduling.nextAction()).action, 'run')
+  })
+})
+
+describe('without a pull request of the owner’s in the queue', () => {
+  const run = async (more: Partial<WatchDeps>) => {
+    const r = rig(more)
+    store.addReviews('2026-11-25', 19)
+    put({ number: 1, age: 50 })
+    put({ number: 2, age: 40, large: true })
+    put({ number: 3, age: 30 })
+    put({ number: 4, age: 20, large: true, asked: 1 })
+    put({ number: 5, age: 60 })
+    const first = await claimReviewJob(r.deps)
+    store.releaseClaim(first?.jobId ?? 0, T0, 'x', 3)
+    return { order: await drain(r.deps), requests: r.gh.calls }
+  }
+
+  it('keeps the order and the requests as they were, key or no key and near the limit', async () => {
+    const off = parseWatchConfig({
+      repos: { 'acme/api': { first_review_wait_minutes: 0 } },
+    })
+    assert.ok(off.ok)
+    const before = await run({ config: off.config })
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER, teamIds: [] })
+    const after = await run({ schedule: { dailyCap: 20, timeZone: 'UTC' } })
+    assert.deepEqual(before.order, [5, 1, 3, 4, 2])
+    assert.deepEqual(after, before)
+  })
+})

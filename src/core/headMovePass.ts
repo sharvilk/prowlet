@@ -50,6 +50,7 @@ import { getPullWithText } from './github-api.js'
 import type { PullWithText } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
+import type { WatchConfig } from './watch-scope.js'
 import type {
   HeadMoveDecision,
   HeadMoveFacts,
@@ -130,6 +131,8 @@ export type HeadMovePassDeps = {
     | 'addEvent'
   >
   clock: Clock
+  /** Says where `own_pull_requests` is on; absent, no pull request of the owner's own is followed up. */
+  watch?: WatchConfig
   /**
    * `reserve_requests`: while it holds, a pull request that does not stand (no unsettled approval of PRowlet's own, no
    * hold whose approval may be live: unconfirmed, or held with its record written) is not read (it waits for the next pass), and a standing one is read through `approvedHttp`, which

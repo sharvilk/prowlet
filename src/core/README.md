@@ -352,6 +352,28 @@ slow local clock: a pull request opened right after turning the key on waits for
 itself: the review-request rules do not apply to it, and it would skip `[rereview]` and its quiet period.
 `prowlet review` takes the new head.
 
+**Behind every colleague's (`ownQueue.ts`).** A job of an own pull request that nobody asked for by hand gives way:
+`claimReviewJob` passes it over until no colleague's job can be claimed. It is decided from the queue at every claim,
+so a restart, a follow-up or a job put back in the queue changes nothing.
+
+```text
+ claim ─► colleagues' jobs, and yours you asked for by hand, in the usual order
+            └─► nothing left? ─► colleagues' large ones that were waiting
+                  └─► nothing left? ─► your own, when both of these hold:
+                        the day's count is below the part kept for colleagues
+                        no colleague's big review is standing aside for this claim
+```
+
+- "Can be claimed" leaves out a colleague's first review that still waits for its head to stand still, and a job that
+  failed for good: neither holds your own back.
+- The last quarter of `max_reviews_per_day`, rounded up, is not started on your own pull requests (20 a day: they stop
+  at 15 used; 4 a day: at 3). A limit of 1, or none, keeps nothing. While only such jobs wait, the scheduler answers
+  that nothing is waiting.
+- Promoted in the window, or asked for with `prowlet review`, one is an asked-for job like any other: first in the
+  order, and not held back by the day's kept part.
+- Without the key nobody's own pull request is in the queue unless asked for by hand, so the order and the requests
+  are what they were.
+
 **When it goes wrong.** The author search runs last in a pass, after the pull requests you were asked for have been
 read. A failure of this search alone (a server error, a refused or malformed answer, the network) adds the
 `own_search_failed` event ("the search for your own pull requests failed: it is asked again in a few minutes"), sets no
@@ -1049,7 +1071,7 @@ for it (see [../ports/README.md](../ports/README.md)).
 
 ## Handing a job to the engine
 
-`claimReviewJob(deps, dry = false)` takes the next queued job (the owner's requests first, then jobs that never failed oldest first, then the one that failed longest ago), checks that it is still worth reviewing, reads the repository's
+`claimReviewJob(deps, dry = false)` takes the next queued job (the owner's requests first, then jobs that never failed oldest first, then the one that failed longest ago, and the owner's own pull requests after all of those: [Your own pull requests in the queue](#your-own-pull-requests-in-the-queue)), checks that it is still worth reviewing, reads the repository's
 default branch name (`GET /repos/o/r` for `default_branch`) and returns a `ReviewJob`:
 
 ```text

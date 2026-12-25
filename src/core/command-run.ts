@@ -81,6 +81,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     config: config.watch,
     retries: config.retries,
     limits: config.limits,
+    schedule: config.schedule,
     big: { minLines: config.review.bigMinLines, minFiles: config.review.bigMinFiles },
     account: config.github.account,
     forgetToken: () => app.forgetToken(),

@@ -147,6 +147,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     config: state.config.watch,
     retries: state.config.retries,
     limits: state.config.limits,
+    schedule: state.config.schedule,
     big: barOf(state.config),
     account: state.config.github.account,
     forgetToken: () => app.forgetToken(),
@@ -209,6 +210,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       config: config.watch,
       retries: config.retries,
       limits: config.limits,
+      schedule: config.schedule,
       big: barOf(config),
       account: config.github.account,
     }
