@@ -222,13 +222,21 @@ describe('the owner’s own quiet period', () => {
 })
 
 describe('a changed [github] account', () => {
-  it('takes nothing of the former account for its own, and runs none of its follow-ups', async () => {
+  for (const [mode, posted] of [
+    ['post', true],
+    ['private', false],
+  ] as const) {
+    it(`takes nothing of the former account’s ${mode} reviews for its own, and follows none`, () =>
+      changed(mode, posted))
+  }
+
+  async function changed(mode: string, posted: boolean): Promise<void> {
     const r = ownRig(() => store)
-    r.state.watch = config('post', { 'acme/api': { publish: 'post' } })
+    r.state.watch = config(mode, { 'acme/api': { publish: 'post' } })
     const first = await ownOpen(r, 1)
-    r.finish(await claimed(r), true)
+    r.finish(await claimed(r), posted)
     const second = r.open(2, true)
-    r.finish(await claimed(r), true)
+    r.finish(await claimed(r), posted)
     r.push(first)
     for (let i = 0; i < 4; i++) await r.pass()
     assert.deepEqual(queued(), [1])
@@ -247,5 +255,5 @@ describe('a changed [github] account', () => {
     assert.equal(await r.claim(), undefined)
     assert.deepEqual(listed(), [3])
     assert.deepEqual(store.listOwnReviews(OWNER, 10), [])
-  })
+  }
 })
