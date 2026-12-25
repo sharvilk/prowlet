@@ -53,7 +53,7 @@ const ANSWER_MAX = 400
 const QUEUE_REFUSED = /no review could be queued \((.*)\); ask for one with/
 /** The sentence a dismissal adds for findings of the same problem that still hold approval (`sameProblemSentence`). */
 const SAME_PROBLEM =
-  /\d+ more findings? (?:is|are) the same problem and still holds? the approval: [^;]*; dismiss (?:it|them) too if (?:it is|they are) not a problem/
+  /\d+ more findings? (?:is|are) the same problem and (?:still holds? the approval|(?:is|are) still listed): [^;]*; dismiss (?:it|them) too if (?:it is|they are) not a problem/
 
 /**
  * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.

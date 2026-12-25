@@ -70,6 +70,16 @@ function screen(view: InboxView): string {
     lines.push('', '  recent (last 24 h)')
     for (const item of recent) lines.push(...describe(item, 'recent'))
   }
+  if (view.own !== undefined) {
+    lines.push('', '  your own pull requests, reviewed and not posted')
+    for (const item of view.own) {
+      const found = item.why === null ? '' : `${item.why.toLowerCase()}  `
+      const title = item.title === '' ? '' : `  ${quoteTitle(item.title)}`
+      lines.push(`    ${item.repo}#${item.number}  ${found}${formatAge(item.ageMs)} ago${title}`)
+    }
+    if (view.ownTruncated === true) lines.push('    older ones are not shown')
+    lines.push('    `prowlet findings <owner/repo#N>` shows one')
+  }
   lines.push('', `  ${healthLine(health, view.generatedAt)}`)
   return `${lines.join('\n')}\n`
 }

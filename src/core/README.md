@@ -5446,6 +5446,21 @@ reads (`localApi.ts`, `lists`):
   the held count above.
 - **Left out.** Nothing is asked of GitHub when a list is drawn: a pull request the pass has not read has no word.
 
+### Your own reviews that were not posted
+
+A review of the owner's own pull request that sends nothing to GitHub raises a notice only when something must be fixed
+first, so the views do not find it through notices. `listOwnReviews` reads it from the `jobs` table instead: the newest
+recorded outcome of each pull request of the owner's, when it is `needs_you` without a review id. Closing a pull request
+forgets its outcomes, which takes it off; the list is at most `OWN_REVIEWS_MAX` (20), newest first. No request to GitHub.
+
+```text
+ jobs ─► listOwnReviews ─► InboxView.own ─► `prowlet inbox` and --json, the terminal UI, the window
+                       └─► `prowlet findings` with no pull request named (none: the usage line, as before)
+```
+
+The rows count for nothing: not "needs you", not the menu bar owl. A row's `id` is the job's, negated, so `dismiss`
+never takes it. `own` is absent from the document when there is none.
+
 ## `prowlet reset` (`command-reset.ts`)
 
 Starts fresh: the history moves aside, the settings stay, and what the owner switched or what keeps an approval watched is
@@ -5834,6 +5849,12 @@ endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed n
 against them, each failing a test: dropping the severity floor of `dismissalReach`; dropping its security rule; not
 carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
 same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
+
+### On your own pull request
+
+Nobody can approve it, so `FindingsView.own` is set (`isOwnPullOf`) and no view speaks of holding an approval: not
+`findings`, the two dismissal commands and their history rows, the terminal UI or the window's page. It says
+`2 findings in its newest review`, `can follow later`, and after a dismissal that nothing changes on GitHub.
 
 ## `prowlet remember` and `prowlet memory` (`command-memory.ts`, `memory.ts`, `memoryStore.ts`)
 

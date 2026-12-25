@@ -861,6 +861,15 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
 
+/** The statement behind `listOwnReviews`: the newest outcome of each pull request, kept when nothing was written for it. */
+export const LIST_OWN_REVIEWS_SQL = `SELECT id, repo, number, title, findings, outcome_at FROM jobs AS j
+         WHERE outcome = 'needs_you' AND review_id IS NULL AND outcome_forgotten_at IS NULL AND lower(author) = lower(?)
+           AND NOT EXISTS (SELECT 1 FROM jobs AS later
+                           WHERE later.repo = j.repo AND later.number = j.number AND later.outcome IS NOT NULL
+                             AND later.outcome_forgotten_at IS NULL
+                             AND (later.outcome_at > j.outcome_at OR (later.outcome_at = j.outcome_at AND later.id > j.id)))
+         ORDER BY outcome_at DESC, id DESC LIMIT ?`
+
 /** The statements behind `listArrivals`, `listFinishedReviews` and `countNotificationsSince`; exported so a test can read their query plans. */
 export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
@@ -3032,6 +3041,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         repo,
         number,
       ).map(toReviewRecord)
+    },
+
+    listOwnReviews(login, limit) {
+      return all(LIST_OWN_REVIEWS_SQL, login, Math.max(0, Math.floor(limit))).map((row) => ({
+        jobId: row['id'] as number,
+        repo: row['repo'] as string,
+        number: row['number'] as number,
+        title: row['title'] as string,
+        findings: typeof row['findings'] === 'number' ? row['findings'] : null,
+        at: row['outcome_at'] as number,
+      }))
     },
 
     listOutcomes(repo, number) {

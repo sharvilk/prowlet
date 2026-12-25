@@ -313,6 +313,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
   }
   let needsStarted = false
   let recentStarted = false
+  let ownStarted = false
   let afterNeeds = false
   const closeNeeds = (): void => {
     if (!needsStarted || afterNeeds) return
@@ -341,6 +342,18 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
       return
     }
     closeNeeds()
+    if (entry.row.section === 'own') {
+      if (!ownStarted) {
+        if (!needsStarted && !recentStarted) {
+          section('reviewing now')
+          lines.push(...reviewingLines(state).slice(1))
+        }
+        section('your own, reviewed and not posted')
+      }
+      ownStarted = true
+      addRow(entry.row, selected)
+      return
+    }
     if (!recentStarted) {
       if (!needsStarted) {
         section('reviewing now')
@@ -351,7 +364,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     recentStarted = true
     addRow(entry.row, selected)
   })
-  if (needsStarted && !recentStarted) closeNeeds()
+  if (needsStarted && !recentStarted && !ownStarted) closeNeeds()
   if (recentStarted && inbox.recentTruncated)
     lines.push([span(`${MARGIN}older entries are not shown`, 'dim')])
   let start = 0
@@ -642,14 +655,20 @@ function findingLines(
 ): Line[] {
   const all = (is: (f: HoldingFinding) => boolean): boolean =>
     findings.holding.length > 0 && findings.holding.every(is)
+  const mine = findings.own === true
   const heading = all((f) => f.canFollow === true)
     ? 'what can follow later'
-    : all((f) => f.canFollow === true || f.holdsNothing === true)
-      ? 'what does not hold the approval'
-      : 'what holds the approval'
+    : mine
+      ? 'findings'
+      : all((f) => f.canFollow === true || f.holdsNothing === true)
+        ? 'what does not hold the approval'
+        : 'what holds the approval'
   const lines: Line[] = [blank(), [span(`${MARGIN}${heading}`, 'normal')]]
   if (findings.holding.length === 0 && findings.gone.length === 0) {
-    return [...lines, [span(`${MARGIN}  no finding holds it in the newest review`, 'dim')]]
+    const none = mine
+      ? 'no finding above a nit in the newest review'
+      : 'no finding holds it in the newest review'
+    return [...lines, [span(`${MARGIN}  ${none}`, 'dim')]]
   }
   const entries = [
     ...findings.holding.map((f) => ({
@@ -688,7 +707,7 @@ function findingLines(
     if (entry.canFollow) {
       lines.push(
         ...paragraph(
-          'can follow later: it does not hold the approval',
+          mine ? 'can follow later' : 'can follow later: it does not hold the approval',
           'normal',
           width,
           `${MARGIN}      `,
@@ -698,10 +717,10 @@ function findingLines(
     if (entry.outside) {
       lines.push(...paragraph(OUTSIDE_CLEARS, 'normal', width, `${MARGIN}      `))
     }
-    if (entry.holdsNothing) {
+    if (entry.holdsNothing && !mine) {
       lines.push(...paragraph(HOLDS_NOTHING, 'normal', width, `${MARGIN}      `))
     }
-    if (entry.countsAsMinor && !entry.holdsNothing) {
+    if (entry.countsAsMinor && !entry.holdsNothing && !mine) {
       lines.push(
         ...paragraph(
           'a question rated minor: it holds the approval only when it must be fixed before merging (under strict, any minor holds it)',
@@ -714,7 +733,7 @@ function findingLines(
     if (entry.setAsideByNote !== null) {
       lines.push(
         ...paragraph(
-          `set aside by your note ${entry.setAsideByNote}; it holds again once the note is removed`,
+          `set aside by your note ${entry.setAsideByNote}; it ${mine ? 'counts' : 'holds'} again once the note is removed`,
           'normal',
           width,
           `${MARGIN}      `,
@@ -760,8 +779,9 @@ function detailLines(state: UiState, width: number): Line[] {
     ...(item.url === null ? [] : paragraph(item.url, 'normal', width)),
     blank(),
   ]
-  if (item.why !== null) lines.push(...labeled('why', item.why, width))
-  const counts = describeCounts(item.counts)
+  const own = row.section === 'own'
+  if (item.why !== null && !own) lines.push(...labeled('why', item.why, width))
+  const counts = own ? (item.why ?? '').toLowerCase() : describeCounts(item.counts)
   lines.push(...labeled('findings', counts === '' ? 'none recorded' : counts, width))
   lines.push(...labeled('waiting', row.section === 'needs' ? 'yes, on you' : 'no', width))
   const draft = draftOf(state.snapshot, item)
@@ -990,11 +1010,18 @@ function clipStart(text: string, width: number): string {
  * explanation goes first, then the name is cut from its start (so the pull request number stays), and only then
  * the beginning of the line.
  */
+/** Whether the item's pull request is the owner's own, as far as the screens read it. */
+const isOwn = (state: UiState, item: InboxItem): boolean =>
+  item.repo !== null &&
+  item.number !== null &&
+  state.snapshot.pulls[pullKey(item.repo, item.number)]?.findings?.own === true
+
 function confirmText(state: UiState, width: number): string | null {
   const { confirm } = state
   if (confirm === null) return null
   if (confirm.action === 'dismiss-finding' || confirm.action === 'undismiss-finding') {
-    return findingConfirmText(confirm, width)
+    const pull = state.snapshot.pulls[pullKey(confirm.repo, confirm.number)]
+    return findingConfirmText(confirm, width, pull?.findings?.own === true)
   }
   const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
   const [lead, full, mid, short] =
@@ -1012,12 +1039,19 @@ function confirmText(state: UiState, width: number): string | null {
             ' from your inbox on this Mac only? (y/n)',
             '? (y/n)',
           ]
-        : [
-            'Review again ',
-            '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
-            '? It costs one review of the latest commit. (y/n)',
-            '? (y/n)',
-          ]
+        : isOwn(state, confirm.item)
+          ? [
+              'Review again ',
+              '? It costs one review of the latest commit. (y/n)',
+              '? It costs one review of the latest commit. (y/n)',
+              '? (y/n)',
+            ]
+          : [
+              'Review again ',
+              '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
+              '? It costs one review of the latest commit. (y/n)',
+              '? (y/n)',
+            ]
   // One cell for the leading space and one left empty, so the last column is never written.
   const room = Math.max(0, width - 2)
   for (const rest of [full, mid, short]) {
@@ -1031,6 +1065,7 @@ function confirmText(state: UiState, width: number): string | null {
 function findingConfirmText(
   confirm: Extract<NonNullable<UiState['confirm']>, { id: string }>,
   width: number,
+  mine = false,
 ): string {
   const also =
     confirm.action === 'dismiss-finding' && confirm.siblings.length > 0
@@ -1043,7 +1078,9 @@ function findingConfirmText(
   const ending =
     confirm.action === 'dismiss-finding'
       ? ' on this Mac only? A review of it is queued. (y/n)'
-      : '? The next review holds the approval on it again. (y/n)'
+      : mine
+        ? '? The next review can list it again. (y/n)'
+        : '? The next review holds the approval on it again. (y/n)'
   const lead = confirm.action === 'dismiss-finding' ? 'Dismiss ' : 'Undo the dismissal of '
   const reason = confirm.action === 'dismiss-finding' ? ` because "${safe(confirm.reason)}"` : ''
   for (const tail of [ending, '? (y/n)']) {

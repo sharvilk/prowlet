@@ -63,6 +63,7 @@
 // repository, a number, a path or a setting. The one query read, `before`, is a turn id of digits, used only as a row
 // id. Every refusal by a guard is a fixed 403 body, each kind logged as one fixed line at most once a minute.
 
+import { isOwnPullOf } from './ownQueue.js'
 import { NOT_REVIEWED } from './askEnqueue.js'
 import { apiTurn } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
@@ -371,6 +372,7 @@ export type ApiStore = Pick<
   | 'listPullNotifications'
   | 'listPullEvents'
   | 'listOutcomes'
+  | 'listOwnReviews'
   | 'listPullJobs'
   | 'pullSince'
   | 'listArrivals'
@@ -1220,6 +1222,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         store.listDismissals(key, number),
         config.publishing.foldDuplicates,
         store.liveChangeRequest(key, number)?.findingKeys ?? [],
+        isOwnPullOf(store, key, number),
       ),
     })
     const record = store.getLatestReviewRecord(key, number)

@@ -101,6 +101,7 @@ export function reviewLine(
   moved: boolean,
   whyNothing: string | null,
   reasonShownAbove = false,
+  own = false,
 ): string {
   // the counts are those of the write-up (folded findings once, unsure ones as questions): the owner's notice and
   // the posted Comment say the same numbers
@@ -108,7 +109,7 @@ export function reviewLine(
   // only a blocker that stands holds the approval; a refuted one a draft lists does not
   const blockers = detail.blocking.blocker
   const notApproved =
-    blockers > 0 ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
+    blockers > 0 && !own ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
   const findings = count(keptAll, 'finding', 'findings')
   switch (detail.postedKind) {
     case 'approval':
@@ -319,22 +320,25 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
     stopSentence === SCAN_UNREAD_SUMMARY
   const scan = scanStop ? detail.scan : null
   const onScan = scanStop && (scan !== null || stopSentence !== null)
+  const own = view.findings?.own === true
   return {
     stopped: scan === null ? [] : stopLines(scan),
-    author: authorSentence(
-      detail.postedKind,
-      detail.counts,
-      detail.dismissed,
-      other === undefined
-        ? null
-        : {
-            commit: other.headSha,
-            kind: other.kind === 'approved' ? 'approved' : 'posted',
-            withdrawn: other.withdrawn,
-          },
-    ),
-    approval: approvalSentence(detail.blocking),
-    todo: scan === null ? null : todoOf(scan),
+    author: own
+      ? null
+      : authorSentence(
+          detail.postedKind,
+          detail.counts,
+          detail.dismissed,
+          other === undefined
+            ? null
+            : {
+                commit: other.headSha,
+                kind: other.kind === 'approved' ? 'approved' : 'posted',
+                withdrawn: other.withdrawn,
+              },
+        ),
+    approval: own ? null : approvalSentence(detail.blocking),
+    todo: own || scan === null ? null : todoOf(scan),
     again:
       sameCommit && onScan
         ? 'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
@@ -502,7 +506,13 @@ export function pullStory(
       detail === null
         ? null
         : {
-            line: reviewLine(detail, moved, whyNothing, stopNotice?.waiting === true),
+            line: reviewLine(
+              detail,
+              moved,
+              whyNothing,
+              stopNotice?.waiting === true,
+              view.findings?.own === true,
+            ),
             commit: detail.headSha,
             moved,
           },

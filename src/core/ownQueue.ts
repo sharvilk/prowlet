@@ -2,7 +2,17 @@
 // the queue and the day's count at every claim.
 
 import { isOwnPull } from './publication-policy.js'
+import type { WatchStore } from './watch-ports.js'
 import type { QueuedJob, WatchState } from './watch-types.js'
+
+/** Whether a pull request PRowlet has a job for is the owner's own. */
+export function isOwnPullOf(
+  store: Pick<WatchStore, 'listPullJobs' | 'getState'>,
+  repo: string,
+  number: number,
+): boolean {
+  return isOwnPull(store.listPullJobs(repo, number, 1)[0]?.author, store.getState().login)
+}
 
 /** Whether this job gives way: the owner's own pull request that nobody asked to have reviewed by hand. */
 export function givesWay(job: QueuedJob, login: string | null): boolean {

@@ -417,6 +417,18 @@ export type PullSince = {
   jobs: PullSinceJob[]
 }
 
+/** A review of one of the owner's own pull requests that sent nothing to GitHub. */
+export type OwnReview = {
+  jobId: number
+  repo: string
+  number: number
+  title: string
+  /** How many findings the review kept; null when the job does not say. */
+  findings: number | null
+  /** When the outcome was recorded. */
+  at: number
+}
+
 export type StoredOutcome = Omit<
   NewOutcome,
   'holdsApproval' | 'unconfirmedApproval' | 'heldUnread' | 'heldMinors'
@@ -762,6 +774,11 @@ export type WatchStore = NotificationStore & {
   listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
+  /**
+   * The pull requests of `login` whose newest recorded review was not posted, newest first, at most `limit`. A pull
+   * request whose outcomes were forgotten (it was closed) is not among them.
+   */
+  listOwnReviews(login: string, limit: number): OwnReview[]
   /** Pull requests with a not-forgotten approved or needs_you outcome (also draft and posted with `withFollowUps`), newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
   listOutcomePulls(
     limit: number | null,

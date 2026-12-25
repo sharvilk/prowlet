@@ -23,6 +23,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   follow-up says which of the earlier findings are fixed. Switching `own_pull_requests` off drops the ones that wait.
 - A queued review of your own pull request says it is "your own, after your colleagues' ones" in `queue`, `status`, the
   terminal UI and the window, and its place in line counts theirs first.
+- A review of your own pull request that was not posted is listed, with or without a notice: a "Your own" tab on the
+  window's Home and in its "Jump to" palette, a section in the terminal UI and `prowlet inbox`, and
+  `prowlet findings` with no pull request named. It counts for nothing under "needs you".
+- On your own pull request the findings, the dismissal commands, their history lines and the confirmation dialogs no
+  longer speak of holding an approval.
 
 ### Changed
 
