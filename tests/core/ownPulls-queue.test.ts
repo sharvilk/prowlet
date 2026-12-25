@@ -180,6 +180,13 @@ describe('the queue with pull requests of the owner’s own in it', () => {
     assert.deepEqual(await drain(r.deps), [3])
   })
 
+  it('takes a colleague’s large one, not an older own one, when the sweep runs out', async () => {
+    const r = rig({ limits: { ...NO_LIMITS, claimSweepJobs: 1 } })
+    mine({ number: 1, age: 90 })
+    put({ number: 2, large: true })
+    assert.equal((await claimReviewJob(r.deps))?.number, 2)
+  })
+
   it('takes no own one beside a colleague’s big review, and does beside an own one', async () => {
     const r = rig()
     const beside = (): Beside => ({ tried: new Set(), big: new Set() })
