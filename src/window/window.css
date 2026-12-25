@@ -1578,6 +1578,10 @@ main > .home {
   grid-column: 1 / -1;
   color: var(--text-sidebar);
 }
+.now-row .own-waits {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
 .grp-hint {
   margin: 0;
   padding: var(--space-6) var(--space-16) var(--space-8);
@@ -1936,13 +1940,14 @@ main > .home {
   .grp-row > :nth-child(5) {
     grid-area: menu;
   }
+  /* narrow: the title has a line of its own, so it never squeezes the repository's name */
   .home .recent-row {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: none;
+    grid-template-areas:
+      'ref menu'
+      'ttl ttl'
+      'kind when';
     gap: var(--space-2) var(--space-12);
-  }
-  .home .recent-row > :is(:first-child, .ttl, .kind-cell, .when, .row-menu) {
-    grid-area: auto;
   }
   .grp-meta {
     display: none;
