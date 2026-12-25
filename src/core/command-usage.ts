@@ -18,6 +18,10 @@
 // It is a line of its own, shown only when a question ran in the window, and is never added into the attempts' figures
 // above. `--json` always carries it, as `asks`: { count, costUsd, unreported } (costUsd null when none was reported).
 //
+// A pull request the owner opened is marked `(your own)` (`own` in `--json`). The author is read from the pull
+// request's job, which is removed with the rest of a closed pull request long before its usage rows are, so an old
+// one loses the mark.
+//
 // Flags: `--today`, `--days <n>` (1 to 3650; 7 when none is given), `--all`, and `--json` for programs. At most one
 // of the three windows. Every column is as wide as its widest cell and nothing is wrapped, so a narrow terminal
 // wraps or scrolls a row; the model name is last because it is the one field with no fixed width.
@@ -116,12 +120,15 @@ function numbers(t: UsageTotals): string[] {
   ]
 }
 
-function attemptRow(a: UsageAttempt, zone: string): string[] {
+/** Said beside a pull request the owner opened. */
+export const OWN_MARK = '(your own)'
+
+function attemptRow(a: UsageAttempt, zone: string, own: boolean): string[] {
   const t = a.totals
   const [input, output, read, write, usd] = numbers(t)
   return [
     formatLocal(a.at, zone),
-    `${a.repo}#${a.number}`,
+    `${a.repo}#${a.number}${own ? ` ${OWN_MARK}` : ''}`,
     String(a.attempt),
     a.outcome,
     String(t.passes),
@@ -165,6 +172,8 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     const zone = config.schedule.timeZone
     const { attempts: all, totals } = usageView(store.listUsage(null), zone, now)
     const today = localDay(now, zone)
+    const mine = new Set(store.listPullsBy(config.github.account))
+    const isOwn = (a: UsageAttempt): boolean => mine.has(`${a.repo}#${a.number}`)
     const shown =
       window.kind === 'all'
         ? all
@@ -179,7 +188,11 @@ export async function usageCommand(context: CommandContext): Promise<number> {
       context.io.out(
         `${JSON.stringify({
           window: windowTitle(window),
-          attempts: shown.map((a) => ({ ...a, at: new Date(a.at).toISOString() })),
+          attempts: shown.map((a) => ({
+            ...a,
+            at: new Date(a.at).toISOString(),
+            own: isOwn(a),
+          })),
           totals,
           asks,
         })}\n`,
@@ -193,7 +206,7 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     }
     const table = [
       COLUMNS.map(([title]) => title),
-      ...shown.map((a) => attemptRow(a, zone)),
+      ...shown.map((a) => attemptRow(a, zone, isOwn(a))),
       totalRow('today', totals.today),
       totalRow('last 7 days', totals.last7Days),
       totalRow('all time', totals.allTime),

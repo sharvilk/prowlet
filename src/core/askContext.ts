@@ -15,6 +15,7 @@
 
 import { holdingFindingsOf, labelsOf } from './findingDismissals.js'
 import { requestNowOf } from './requestNow.js'
+import { isOwnPull } from './publication-policy.js'
 import type { RequestNow } from './requestNow.js'
 import type { FindingLabel } from './findingDismissals.js'
 import type { HoldSettings } from './earlierFindings.js'
@@ -50,6 +51,7 @@ export type AskStore = Pick<
   | 'newestChangeRequest'
   | 'listPullNotifications'
   | 'listPullJobs'
+  | 'getState'
 >
 
 export type AskContextDeps = {
@@ -105,6 +107,8 @@ export type RequestRecord = {
   ownerRequested: boolean
   /** An earlier review took the owner off GitHub's list (a Comment or an approval), so the list no longer shows the request. */
   requestSpent: boolean
+  /** The owner opened the pull request: nobody had to ask for the review. */
+  own: boolean
 }
 
 export type AskContext = {
@@ -262,7 +266,12 @@ async function readAskContext(
   const request: RequestRecord | null =
     job === undefined
       ? null
-      : { via: job.via, ownerRequested: job.ownerRequested, requestSpent: job.requestSpent }
+      : {
+          via: job.via,
+          ownerRequested: job.ownerRequested,
+          requestSpent: job.requestSpent,
+          own: isOwnPull(job.author, deps.store.getState().login),
+        }
   const notices = deps.store
     .listPullNotifications(repo, prNumber, NOTICES_ASKED)
     .filter((n) => n.headSha === record.headSha)

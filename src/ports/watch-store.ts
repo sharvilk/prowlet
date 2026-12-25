@@ -1741,6 +1741,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
     },
 
+    listPullsBy(author: string): string[] {
+      return all(
+        'SELECT DISTINCT repo, number FROM jobs WHERE author = ? COLLATE NOCASE',
+        author,
+      ).map((r) => `${r['repo'] as string}#${r['number'] as number}`)
+    },
+
     listOwnSkips(since: number): string[] {
       return all(OWN_SKIPS, since).map((r) => r['repo'] as string)
     },

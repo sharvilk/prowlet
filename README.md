@@ -1169,8 +1169,8 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet reset` | starts fresh: moves the history (reviews, findings, dismissals, inbox, activity, usage) aside and keeps the settings, the GitHub sign-in, the clones, the pause and approvals switches and the approvals still standing; asks first at a terminal (`--yes` asks nothing). See [Start fresh](#start-fresh) |
 | `prowlet dismiss <owner/repo#N \| link \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet ask <owner/repo#N \| link> "<question>"` | asks the background service a question about a pull request PRowlet has reviewed, and waits for the answer (`--history` lists the questions asked, `--json` prints the record; see [Ask about a pull request](#ask-about-a-pull-request)) |
-| `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
-| `prowlet log` | what it did, in order |
+| `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`); your own pull requests are marked `(your own)` |
+| `prowlet log` | what it did, in order, with your own pull requests marked the same way |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
 | `prowlet resume` | start reviewing again; while PRowlet waits for the Claude usage limit, ask Claude now (see [When the Claude usage limit is reached](#when-the-claude-usage-limit-is-reached)) |
 | `prowlet approvals off\|on\|status` | turn approving off or on at any time, or show where it stands (a repository approves only with `approve = true` and `publish = "post"`) |

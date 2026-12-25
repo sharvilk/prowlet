@@ -25,6 +25,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `own_pull_requests = "private"`. It does not ask with `--yes`, in a script, or when `config.toml` already has the key.
 - `prowlet doctor` says in one line, never as a warning, when your own pull requests are not reviewed and it saw some in
   a listed repository in the last 14 days.
+- `prowlet usage` and `prowlet log` mark your own pull requests `(your own)`, and `prowlet ask` is told that one is
+  yours instead of that you were not asked.
 
 ### Changed
 

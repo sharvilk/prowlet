@@ -81,7 +81,11 @@ function facts(context: AskContext): string[] {
     )
   }
   const { request } = context
-  if (request !== null) {
+  if (request?.own === true) {
+    lines.push(
+      "PRowlet's record of how this review was asked for: this is the owner's own pull request",
+    )
+  } else if (request !== null) {
     const how =
       request.via === 'user'
         ? 'asked as a person'

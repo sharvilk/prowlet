@@ -546,6 +546,8 @@ export type WatchStore = NotificationStore & {
    * 1,000: every one that was read, however it was heard of.
    */
   listOwnSkips(since: number): string[]
+  /** The pull requests with a job whose author is `author`, whatever the letter case, as `owner/repo#N`. */
+  listPullsBy(author: string): string[]
   /**
    * Saves what was decided about one pull request and, when it is to be reviewed, its job, in one
    * transaction. A job for a head the pull request already has is a duplicate and changes nothing.
