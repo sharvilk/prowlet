@@ -37,6 +37,9 @@ export type StateWords = {
   review: boolean
 }
 
+/** What a queued review of the owner's own pull request says while it gives way, in every view. */
+export const OWN_WAITS_WORDS = "your own, after your colleagues' ones"
+
 /** The words for a first review that waits for its head to stand still, shared by the terminal, the window and `status`. */
 export const stillHeadWords = (minutesLeft: number): string =>
   `waiting for the head to stand still (${minutesLeft} min left)`
@@ -45,6 +48,8 @@ export type StateWordsInput = {
   state: QueueState
   /** Its place in line when queued. */
   place?: number
+  /** The owner's own pull request, which gives way to every colleague's. */
+  own?: boolean
   held?: 'paused' | 'usage_limit' | null
   /** Whole minutes left before a first review whose head has not stood still yet may start. */
   waitMinutes?: number
@@ -67,7 +72,8 @@ export function stateWords(i: StateWordsInput): StateWords | null {
         review: false,
       }
     case 'queued': {
-      const place = i.place !== undefined && i.place > 0 ? ` · place ${i.place}` : ''
+      const own = i.own === true ? ` · ${OWN_WAITS_WORDS}` : ''
+      const place = `${i.place !== undefined && i.place > 0 ? ` · place ${i.place}` : ''}${own}`
       if (i.held === 'paused')
         return {
           label: `Queued for review${place} (reviews are paused)`,

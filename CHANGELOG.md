@@ -10,8 +10,36 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- PRowlet can read **your own pull requests**. It is off until you turn it on: at a terminal `prowlet init` asks (no is
+  the default; it does not ask with `--yes`, in a script, or when `config.toml` has the key), or set
+  `own_pull_requests` in `[watch]` or for one repository. `"private"` puts nothing on GitHub: you find the findings in
+  the window, the terminal UI and `prowlet findings`, and get a notice only when something should be fixed before merging
+  or the review could not be trusted or finished. `"post"` adds one Comment review in your name. It is never an approval
+  or a request for changes, and no text about it speaks of either.
+  - What is already open when you turn it on goes to the backlog. One opened later is read once its head stands still,
+    and again after new commits by `[rereview]`; the review says which earlier findings are fixed.
+  - Pull requests that ask for you always go first: one of your own waits while one of theirs can start or is at most 15
+    minutes from it (two hours at most), and leaves them the last quarter of `max_reviews_per_day`. `queue`, `status`,
+    the terminal UI and the window say so.
+  - A review that was not posted is listed under "Your own" on the window's Home, in the terminal UI, in `prowlet inbox`
+    and by `prowlet findings` without a pull request. It does not count as "needs you" unless something
+    should be fixed before merging, or there is a warning to check.
+    Dismissing a finding of your own, or undoing that, queues no review.
+  - `prowlet review` takes one of your own whatever the setting says, and posts it only with `"post"`. `prowlet usage`
+    and `prowlet log` mark yours `(your own)`, and `prowlet doctor` says in one line, not a warning, when they are not
+    read and it saw some in the last 14 days.
+
 ### Changed
 
+- At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
+  what each found, how long a slow one has run and may take, and after a failure what to do, in plain sentences, with
+  the commands to type. `init` asks its questions before it starts. `prowlet ask` waits with the same owl eyes. In a
+  pipe or a script, and with `NO_COLOR`, `CI` set, `TERM=dumb` or `--json`, the output is what it was; `--plain` asks
+  for that output at a terminal.
+- At a terminal, Ctrl-C or Ctrl-D at one of `prowlet init`'s questions stops it (exit code 130 or 1) and it says what
+  was written; before, it was read as "no" and the setup went on.
 - A big review that a usage limit, a restart or a new commit stopped keeps the parts it finished, for up to two days:
   the next review of the pull request pays for the parts that changed, the pass that compares the commit messages with
   the code, the pass across and the checks, and keeps the earlier grouping of the files. Before an approval, a part whose
@@ -21,13 +49,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   file changed.
   A big review stops at a new commit however much it has spent, unless you asked for it or it is a dry run. The history
   line says how many passes were taken. The state database gains a table, so an older PRowlet does not open it.
-- At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with
-  what each found, how long a slow one has run and may take, and after a failure what to do, in plain sentences, with
-  the commands to type. `init` asks its questions before it starts. `prowlet ask` waits with the same owl eyes. In a
-  pipe or a script, and with `NO_COLOR`, `CI` set, `TERM=dumb` or `--json`, the output is what it was; `--plain` asks
-  for that output at a terminal.
-- At a terminal, Ctrl-C or Ctrl-D at one of `prowlet init`'s questions stops it (exit code 130 or 1) and it says what
-  was written; before, it was read as "no" and the setup went on.
 
 ### Fixed
 

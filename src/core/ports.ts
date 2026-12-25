@@ -257,6 +257,7 @@ export type AppPorts = {
       | 'getState'
       | 'listJobs'
       | 'listStandingChangeRequests'
+      | 'listOwnSkips'
       | 'listUsage'
       | 'listPins'
       | 'listNoteUse'

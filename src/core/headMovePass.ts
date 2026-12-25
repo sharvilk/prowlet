@@ -45,11 +45,14 @@ import {
 } from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { sameLogin } from './account.js'
-import { stillRequested } from './gate.js'
+import { gate, stillRequested } from './gate.js'
+import { isOwnPull } from './publication-policy.js'
 import { getPullWithText } from './github-api.js'
 import type { PullWithText } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
+import { ownCountsFrom, ownScopeOf } from './watch-scope.js'
+import type { WatchConfig } from './watch-scope.js'
 import type {
   HeadMoveDecision,
   HeadMoveFacts,
@@ -104,6 +107,7 @@ export type HeadMovePassDeps = {
     | 'leaveApprovalUnconfirmed'
     | 'markApprovalSettled'
     | 'recordApproval'
+    | 'patchState'
     | 'touchJobNotifications'
     | 'logApproval'
     | 'approvalLogged'
@@ -130,6 +134,8 @@ export type HeadMovePassDeps = {
     | 'addEvent'
   >
   clock: Clock
+  /** Says where `own_pull_requests` is on; absent, no pull request of the owner's own is followed up. */
+  watch?: WatchConfig
   /**
    * `reserve_requests`: while it holds, a pull request that does not stand (no unsettled approval of PRowlet's own, no
    * hold whose approval may be live: unconfirmed, or held with its record written) is not read (it waits for the next pass), and a standing one is read through `approvedHttp`, which
@@ -254,6 +260,8 @@ const NO_WRITER_LINE =
   'head moves: a withdrawal was asked for, and this run has no writer to carry it out'
 const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
 const FOLLOW_UP_LINE = 'queued a follow-up review: new commits since the last review'
+const LISTED_LINE =
+  'new commits on a pull request of yours reviewed before own_pull_requests was turned on: it is in the backlog'
 const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
 const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watching its outcome'
 const REMOVED_LINE =
@@ -326,6 +334,8 @@ type PullContext = {
   unread: string[]
   /** Re-reviews held back because PRowlet's earlier draft is still pending. */
   waiting: { count: number }
+  /** When the soonest quiet period of a colleague's pull request ends, among those this pass read. */
+  quiet: { readyAt: number }
   /** `[rereview] on_new_commits` is on: the queued job is a follow-up, and says so. */
   onNewCommits: boolean
   /** Every job, read once and only if a re-review needs it. */
@@ -434,6 +444,10 @@ async function queueReReview(
   record: HeadMoveRecord,
   own?: { jobId: number },
 ): Promise<void> {
+  if (own === undefined && isOwnPull(c.pull.author.login, c.login)) {
+    queueOwnFollowUp(c, head, record)
+    return
+  }
   const { store, clock } = c.deps
   const { repo, number, pull } = c
   const existing = c.allJobs()
@@ -523,6 +537,69 @@ async function queueReReview(
   })
 }
 
+/**
+ * The follow-up of a pull request of the owner's own. Nobody is asked to review it, so none of the rules about who was
+ * asked apply; `[rereview]`, `own_pull_requests`, the draft state and the skip labels do. After a review from before the
+ * key was last turned on, the new commits wait in the backlog.
+ */
+function queueOwnFollowUp(c: PullContext, head: string, record: HeadMoveRecord): void {
+  const { store, clock, watch } = c.deps
+  const { repo, number, pull } = c
+  if (!c.onNewCommits || watch === undefined) return
+  const scope = ownScopeOf(watch, pull.repo)
+  const { teamIds } = store.getState()
+  // nothing is queued that the claim would only drop
+  if (scope === null || !gate(pull, { login: c.login, teamIds }, watch).ok) return
+  // A job that was taken back before it ran does not count: nothing else would queue this head again.
+  const taken = c
+    .allJobs()
+    .some(
+      (j) =>
+        asciiLower(j.repo) === asciiLower(repo) &&
+        j.number === number &&
+        j.headSha === head &&
+        j.state !== 'superseded' &&
+        j.state !== 'dropped',
+    )
+  if (taken) return
+  if (c.deps.dry) {
+    c.report.wouldQueue++
+    return
+  }
+  const since = ownCountsFrom(store.getState(), watch, pull.repo)
+  const listed = since === undefined || Date.parse(record.postedAt) < since
+  const previous = store.getCheck(repo, number)
+  const saved = store.saveCheck(
+    {
+      repo,
+      number,
+      seenUpdatedAt: previous?.seenUpdatedAt ?? null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: listed || previous?.baseline === true,
+      checkedAt: clock.now(),
+      fingerprint: previous?.fingerprint ?? null,
+      detail: null,
+    },
+    {
+      repo,
+      number,
+      headSha: head,
+      baseSha: pull.baseSha,
+      baseRef: pull.baseRef,
+      title: pull.title,
+      author: pull.author.login,
+      via: 'user',
+      state: listed ? 'backlog' : 'queued',
+      source: 'search',
+      rereview: true,
+    },
+  )
+  if (saved.job !== 'inserted') return
+  if (!listed) c.report.queued++
+  c.log({ repo, number, headSha: head, detail: listed ? LISTED_LINE : FOLLOW_UP_LINE })
+}
+
 function raiseNeedsYou(
   c: PullContext,
   decision: Extract<HeadMoveDecision, { kind: 'needs_you' }>,
@@ -561,16 +638,26 @@ async function apply(c: PullContext, decision: HeadMoveDecision): Promise<void> 
       await queueReReview(c, decision.head, decision.record)
       return
     case 'needs_you':
-      raiseNeedsYou(c, decision)
+      // nobody's review of the owner's own pull request is waited for
+      if (!isOwnPull(c.pull.author.login, c.login)) raiseNeedsYou(c, decision)
       return
     case 'none':
       // an approval found already dismissed needs no more reads
       if (decision.reason === 'already_dismissed') settledApproval(c, decision.record)
+      if (decision.reason === 'new_head_in_quiet_period') noteQuiet(c)
       return
     case 'withdraw':
     case 'wait':
       return
   }
+}
+
+/** The claim holds the owner's own reviews back shortly before this one is ready (`ownQueue.ts`). */
+function noteQuiet(c: PullContext): void {
+  if (isOwnPull(c.pull.author.login, c.login)) return
+  const seen = c.deps.store.headSeenAt(c.repo, c.number, c.pull.headSha)
+  if (seen === null || seen === undefined) return
+  c.quiet.readyAt = Math.min(c.quiet.readyAt, seen + (c.deps.quietMinutes ?? 0) * 60_000)
 }
 
 /** Remembers, in the state database, that this record's approval is gone, so its reviews are not read again. */
@@ -762,7 +849,7 @@ function requestContext(
   login: string,
   allJobs: () => QueuedJob[],
   log: PullContext['log'],
-  shared: Pick<PullContext, 'reasons' | 'unread' | 'waiting' | 'onNewCommits'>,
+  shared: Pick<PullContext, 'reasons' | 'unread' | 'waiting' | 'quiet' | 'onNewCommits'>,
 ): PullContext {
   return {
     deps,
@@ -776,6 +863,19 @@ function requestContext(
     allJobs,
     log,
     ...shared,
+  }
+}
+
+/** Keeps the soonest end of a colleague's quiet period; one still ahead from an earlier pass stands if it is sooner. */
+function keepQuietEnd(deps: HeadMovePassDeps, found: number): void {
+  try {
+    const stored = deps.store.getState().followUpReadyAt
+    const ahead = stored !== null && stored > deps.clock.now() ? stored : Infinity
+    const soonest = Math.min(ahead, found)
+    const next = soonest === Infinity ? null : soonest
+    if (next !== stored) deps.store.patchState({ followUpReadyAt: next })
+  } catch {
+    // the claim then holds nothing back for it
   }
 }
 
@@ -860,6 +960,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   const unread: string[] = []
   const reasons = new Set<string>()
   const waiting = { count: 0 }
+  const quiet = { readyAt: Infinity }
 
   const holdEnv: HoldEnv | null =
     deps.approval === undefined
@@ -982,6 +1083,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
                     reasons,
                     unread,
                     waiting,
+                    quiet,
                     onNewCommits,
                   },
                 ),
@@ -1045,6 +1147,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         login,
         unread,
         waiting,
+        quiet,
         onNewCommits,
         allJobs,
         log,
@@ -1077,6 +1180,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     log({ repo: null, number: null, headSha: null, detail: UNREAD_LINE(unread.length) })
   }
   if (memory !== undefined) memory.unread = unreadKey
+  if (!deps.dry) keepQuietEnd(deps, quiet.readyAt)
   const waitLine = waiting.count === 0 ? '' : WAIT_LINE(waiting.count)
   if (waitLine !== '' && (memory === undefined || memory.wait !== waitLine)) {
     log({ repo: null, number: null, headSha: null, detail: waitLine })

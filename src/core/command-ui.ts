@@ -14,6 +14,8 @@
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
 // SIGTERM, SIGHUP and an exception. Without a terminal on both input and output it prints one fixed line and exits 2.
 
+import { isOwnPullOf } from './ownQueue.js'
+import { ownModeOf, ownPostsOf } from './ownMode.js'
 import type { CommandContext, Handler, Io } from './commands.js'
 import {
   EXIT_FAILED,
@@ -126,6 +128,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       firstReviewWaits(store, config.watch, now).until,
       null,
       config.notify.headline,
+      ownPostsOf(config.watch),
     )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
@@ -135,7 +138,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
     const pulls: Record<string, PullView> = {}
     const pullsTruncated: Record<string, boolean> = {}
     const drafts: Snapshot['drafts'] = {}
-    for (const item of [...inbox.needsYou, ...inbox.recent]) {
+    for (const item of [...inbox.needsYou, ...inbox.recent, ...(inbox.own ?? [])]) {
       if (item.repo === null || item.number === null || item.url === null) continue
       const key = pullKey(item.repo, item.number)
       if (pulls[key] !== undefined) continue
@@ -161,12 +164,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         state,
         now,
         headline: config.notify.headline,
+        own: ownModeOf(store, config.watch, item.repo, item.number),
         findings: findingsViewOf(
           store.getLatestReviewRecord(item.repo, item.number),
           holdSettingsOf(config, item.repo),
           store.listDismissals(item.repo, item.number),
           config.publishing.foldDuplicates,
           store.liveChangeRequest(item.repo, item.number)?.findingKeys ?? [],
+          isOwnPullOf(store, item.repo, item.number),
         ),
       })
       pullsTruncated[key] = notifications.cut || pullEvents.cut
@@ -180,6 +185,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       drafts,
       dashboard: dashboardData({
         jobs,
+        login: state.login,
         notifications: rows,
         rowLimit: INBOX_ROWS,
         dailyCap: config.schedule.dailyCap,

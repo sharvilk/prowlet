@@ -33,6 +33,7 @@ const FILES = [
   'command-turn',
   'headMovePass',
   'notifications',
+  'ownWords',
   'publication-policy',
   'publisher',
   'publishStep',

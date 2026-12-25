@@ -41,6 +41,7 @@ const ATTRIBUTES = new Set([
   'data-tab',
   'data-copy',
   'data-from',
+  'data-own',
   'data-list',
   'data-group',
   'data-fold',
@@ -95,6 +96,7 @@ export function toDom(doc, node) {
     if (name === 'data-copy' && !['link', 'findings', ...Object.keys(COMMANDS)].includes(text))
       continue
     if (name === 'data-from' && ![...BACKLOG_ORIGINS, LIMIT_ORIGIN].includes(text)) continue
+    if (name === 'data-own' && !OWN_MODES.includes(text)) continue
     if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
     if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
     if (name === 'data-fold' && !HOME_GROUPS.includes(text)) continue
@@ -370,6 +372,10 @@ export function runningWords(words, running = serviceRunning) {
 
 export const isConnectionLost = () => connectionLost
 
+/** What a queued review of the owner's own pull request says while it gives way (the words `stateWords.ts` has). */
+export const OWN_WAITS_WORDS = "your own, after your colleagues' ones"
+const ownWaits = (review) => (review.own === true ? ` · ${OWN_WAITS_WORDS}` : '')
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
@@ -385,7 +391,7 @@ export function reviewWords(review) {
       Number.isInteger(review.place) && review.place > 0
         ? `Queued for review · place ${review.place}`
         : 'Queued for review'
-    }${held}${stillHead(review)}`
+    }${ownWaits(review)}${held}${stillHead(review)}`
   }
   return null
 }
@@ -405,7 +411,7 @@ export function againWords(review) {
     Number.isInteger(review.place) && review.place > 0
       ? `Queued again · place ${review.place}`
       : 'Queued again'
-  }${held}${stillHead(review)}`
+  }${ownWaits(review)}${held}${stillHead(review)}`
 }
 
 /** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */
@@ -511,6 +517,15 @@ export const ACTION_KINDS = [
   'remove-note',
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
+/** What a review of the owner's own pull request does with what it finds (`OwnMode`). */
+const OWN_MODES = ['private', 'post']
+/** The dialog of "Review again" for the owner's own pull request. */
+const ownReviewAgain = (name, own) =>
+  `Review ${name} again? It costs one review of the latest commit${
+    own === 'post' ? ' and posts it as a Comment.' : '. Nothing goes to GitHub.'
+  }`
+const UNCHANGED_COMMIT =
+  'At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.'
 /** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
 export const BACKLOG_ORIGIN = 'backlog'
 /** The same, for a pull request a notification found after the first start that was already open before it. */
@@ -563,6 +578,7 @@ export function actionButton(kind, key, pull, fromBacklog = null) {
       'data-repo': pull === undefined ? null : pull.repo,
       'data-number': pull === undefined ? null : String(pull.number),
       'data-from': fromBacklog,
+      'data-own': pull?.own ?? null,
     },
     fromBacklog === null ? BUTTON_WORDS[kind] : 'Review now',
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
@@ -642,9 +658,10 @@ export function removeNoteButton(key, repo, id) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null }) {
+export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null, own }) {
   if (githubUrl(repo, num) === null) return []
-  const pull = { repo, number: num }
+  // a list row of the owner's own says so, for its dialog
+  const pull = { repo, number: num, own }
   return [
     review ? actionButton('review-again', keys.review, pull, backlog) : null,
     dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
@@ -681,6 +698,7 @@ export function parseAction(data) {
       ...(kind === 'review-again' && BACKLOG_ORIGINS.includes(data['from'])
         ? { from: data['from'] }
         : {}),
+      ...(kind === 'review-again' && OWN_MODES.includes(data['own']) ? { own: data['own'] } : {}),
     }
   const { finding, head, ref } = data
   if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
@@ -789,6 +807,26 @@ function removeNoteView(action, doc) {
   }
 }
 
+/** What a review costs and where it goes, for a row that does not say whose pull request it is. */
+const REVIEW_COST =
+  "It costs one review of the latest commit, and what it finds goes where that repository's settings say."
+
+/**
+ * What "Review again" asks. With no document of this pull request the page cannot know what a review of it will post,
+ * unless the row said it is the owner's own.
+ */
+function reviewAgainText(name, own, doc) {
+  // with a stop to expect, nothing is promised about what gets posted
+  if ((doc?.story?.sameStop ?? null) !== null) {
+    return `Review ${name} again? It costs one review. ${doc.story.sameStop}`
+  }
+  if (own !== undefined) {
+    return `${ownReviewAgain(name, own)}${doc === null ? '' : ` ${UNCHANGED_COMMIT}`}`
+  }
+  if (doc === null) return `Review ${name} again? ${REVIEW_COST}`
+  return `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. ${UNCHANGED_COMMIT}`
+}
+
 /**
  * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
  * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
@@ -812,6 +850,8 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
     return draft !== null && draft.jobId !== d.jobId ? `${n} (from the newest review)` : n
   }
   const facts = (list) => list.filter((row) => row[1] !== null)
+  // the pull request's own document says it where the screen has it, else the row the button was on
+  const own = (mine ? doc.own : undefined) ?? action.own
   switch (action.kind) {
     case 'dismiss':
       return {
@@ -831,7 +871,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
             action.from === BACKLOG_LATER_ORIGIN
               ? 'PRowlet found it after the first start, when it was already open before it, so it held it back and has not reviewed it.'
               : 'PRowlet held it back at the first start and has not reviewed it.'
-          } It costs one review and posts a review of the latest commit.`,
+          } ${REVIEW_COST}`,
           facts: facts([
             ['Starts', 'after the reviews ahead of it'],
             [
@@ -845,11 +885,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         }
       return {
         title: 'Review again?',
-        // with a stop to expect, nothing is promised about what gets posted
-        text:
-          mine && (doc.story?.sameStop ?? null) !== null
-            ? `Review ${name} again? It costs one review. ${doc.story.sameStop}`
-            : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`,
+        text: reviewAgainText(name, own, mine ? doc : null),
         facts: facts([
           [
             'Latest commit',
@@ -889,11 +925,18 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       const siblings = siblingsOf(finding, doc, mine)
       return {
         title: 'Dismiss this finding?',
-        text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
+        text:
+          own !== undefined
+            ? `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. The next review leaves it out. Nothing changes on GitHub.`
+            : `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
         facts: facts([
           ['Finding', finding === undefined ? action.id : `${finding.id} · ${finding.path}`],
           ['On this Mac', 'kept with your reason; you can undo it'],
-          ['Next', 'PRowlet tries to queue a review of the latest commit'],
+          // one's own holds no approval, so a dismissal queues nothing
+          [
+            'Next',
+            own === undefined ? 'PRowlet tries to queue a review of the latest commit' : null,
+          ],
         ]),
         reason: { max: REASON_MAX },
         siblings,
@@ -904,7 +947,10 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       const finding = findingOf(doc, mine, action)
       return {
         title: 'Undo the dismissal?',
-        text: `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
+        text:
+          own !== undefined
+            ? `Undo the dismissal of ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name}? The next review can list it again. Nothing changes on GitHub.`
+            : `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
         facts: facts([
           ['On this Mac', 'the dismissal and its reason stay on record, marked undone'],
         ]),
@@ -1250,7 +1296,7 @@ export function replacedLine(count) {
 }
 
 /** The lists of the lists panel, in order. */
-export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed']
+export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed', 'own']
 /** The groups of Needs you, in the order Home lists them. */
 export const HOME_GROUPS = [
   'blockers',

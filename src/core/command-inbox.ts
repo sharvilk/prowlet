@@ -16,6 +16,7 @@
 //
 //     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 
+import { ownPostsOf } from './ownMode.js'
 import { MAY_BE_SOONER } from './usageLimit.js'
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
@@ -46,6 +47,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       firstReviewWaits(store, config.watch, now).until,
       config.schedule.quietHours,
       config.notify.headline,
+      ownPostsOf(config.watch),
     )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
@@ -69,6 +71,16 @@ function screen(view: InboxView): string {
   if (recent.length > 0) {
     lines.push('', '  recent (last 24 h)')
     for (const item of recent) lines.push(...describe(item, 'recent'))
+  }
+  if (view.own !== undefined) {
+    lines.push('', '  your own pull requests, reviewed and not posted')
+    for (const item of view.own) {
+      const found = item.why === null ? '' : `${item.why.toLowerCase()}  `
+      const title = item.title === '' ? '' : `  ${quoteTitle(item.title)}`
+      lines.push(`    ${item.repo}#${item.number}  ${found}${formatAge(item.ageMs)} ago${title}`)
+    }
+    if (view.ownTruncated === true) lines.push('    older ones are not shown')
+    lines.push('    `prowlet findings <owner/repo#N>` shows one')
   }
   lines.push('', `  ${healthLine(health, view.generatedAt)}`)
   return `${lines.join('\n')}\n`

@@ -17,6 +17,7 @@ import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.
 import type { StopCard } from './stopCard.js'
 import { stateWords } from './stateWords.js'
 import type { StateWords } from './stateWords.js'
+import { OWN_CANNOT_PREFIX, saysFixFirst } from './ownWords.js'
 import type { PullView } from './views.js'
 import type { PullSince, StoredOutcome } from './watch-ports.js'
 
@@ -101,6 +102,7 @@ export function reviewLine(
   moved: boolean,
   whyNothing: string | null,
   reasonShownAbove = false,
+  own = false,
 ): string {
   // the counts are those of the write-up (folded findings once, unsure ones as questions): the owner's notice and
   // the posted Comment say the same numbers
@@ -108,7 +110,7 @@ export function reviewLine(
   // only a blocker that stands holds the approval; a refuted one a draft lists does not
   const blockers = detail.blocking.blocker
   const notApproved =
-    blockers > 0 ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
+    blockers > 0 && !own ? `Not approved: ${count(blockers, 'blocker', 'blockers')}` : null
   const findings = count(keptAll, 'finding', 'findings')
   switch (detail.postedKind) {
     case 'approval':
@@ -131,6 +133,8 @@ export function reviewLine(
     default: {
       // "the author pushed a new commit" is said only when the stored reason says the head moved; a pull request
       // that gained a newer commit later keeps its own reason, and the page says there is a newer commit apart.
+      // their own: nothing was stopped and nobody is left to review it
+      if (own) return 'Posted nothing'
       const why =
         whyNothing === NEEDS_YOU_SUMMARIES.head_moved
           ? 'the author pushed a new commit while PRowlet was reviewing'
@@ -184,11 +188,26 @@ const FIXED_FAILURES: ReadonlyMap<string, string> = new Map([
   [failureSentence(engineReason('outside-read')), UNLESS_INSIDE],
 ])
 
+/** The same failures in the words for the owner's own pull request. */
+const OWN_FIXED_FAILURES: ReadonlyMap<string, string> = new Map(
+  (
+    [
+      ['too-big', UNLESS_PROWLET],
+      ['scan-overflow', UNLESS_PROWLET],
+      ['prompt-too-large', UNLESS_PROWLET],
+      ['unreadable-tree', UNLESS_PROWLET],
+      ['review-md-hit', UNLESS_REVIEW_MD],
+      ['sanitize-failed', UNLESS_PROWLET],
+      ['outside-read', UNLESS_INSIDE],
+    ] as const
+  ).map(([kind, unless]): [string, string] => [failureSentence(engineReason(kind), true), unless]),
+)
+
 /** What would have to differ for a review that failed with this sentence; null when another try may get further. */
 function fixedFailure(sentence: string): string | null {
-  if (sentence.startsWith(BUDGET_STOP)) return UNLESS_BUDGET
-  if (sentence.startsWith(BIG_BUDGET_START)) return UNLESS_BIG_BUDGET
-  return FIXED_FAILURES.get(sentence) ?? null
+  if (sentence.replace(OWN_CANNOT_PREFIX, '').startsWith(BUDGET_STOP)) return UNLESS_BUDGET
+  if (sentence.includes(BIG_BUDGET_START)) return UNLESS_BIG_BUDGET
+  return FIXED_FAILURES.get(sentence) ?? OWN_FIXED_FAILURES.get(sentence) ?? null
 }
 
 /** The same for a review that ended with the pull request left to the owner before or after reading it. */
@@ -219,6 +238,9 @@ function sameStopWords(view: PullView, head: string | null): string | null {
   return stopped ? UNLESS_PROWLET : null
 }
 
+/** What a review of the owner's own pull request did when nothing went to GitHub. */
+const POSTED_NOTHING = 'posted nothing'
+
 /** What a review did, by what the record says it became. */
 const DID_OF_KIND: Record<string, string> = {
   approval: 'approved it',
@@ -248,6 +270,7 @@ function nextOf(
   ended: 'merged' | 'closed' | null,
   newHead: boolean,
   onNewCommits: boolean,
+  own: boolean,
 ): string {
   if (state !== null && (ended === null || !state.review)) return state.next
   if (ended !== null) return `The pull request is ${ended}, so nothing more happens.`
@@ -256,7 +279,8 @@ function nextOf(
       ? 'A new commit arrived after the last review. PRowlet reviews it as a follow-up once the quiet period passes.'
       : 'A new commit arrived after the last review. PRowlet does not review it on its own: ask for a review when you want one.'
   }
-  return 'Nothing more happens unless the author pushes a new commit or you ask for a review.'
+  const who = own ? 'you push' : 'the author pushes'
+  return `Nothing more happens unless ${who} a new commit or you ask for a review.`
 }
 
 /**
@@ -268,6 +292,7 @@ function keptNoMore(
   job: PullView['jobs'][number],
   notice: { kind: string; why?: string | null } | undefined,
   seen: PullSeen | null,
+  own: boolean,
 ): string {
   const n = job.findings
   const word = n === null || n === 0 ? 'no findings' : count(n, 'finding', 'findings')
@@ -275,6 +300,9 @@ function keptNoMore(
     return n === null || n === 0
       ? 'The review finished and kept no findings.'
       : `The review finished with ${word}; the review itself is no longer kept.`
+  }
+  if (own && notice.kind === 'needs_you') {
+    return `The review finished with ${word} and posted nothing; the review itself is no longer kept.`
   }
   const did =
     notice.kind === 'approved'
@@ -319,22 +347,25 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
     stopSentence === SCAN_UNREAD_SUMMARY
   const scan = scanStop ? detail.scan : null
   const onScan = scanStop && (scan !== null || stopSentence !== null)
+  const own = view.own !== undefined
   return {
     stopped: scan === null ? [] : stopLines(scan),
-    author: authorSentence(
-      detail.postedKind,
-      detail.counts,
-      detail.dismissed,
-      other === undefined
-        ? null
-        : {
-            commit: other.headSha,
-            kind: other.kind === 'approved' ? 'approved' : 'posted',
-            withdrawn: other.withdrawn,
-          },
-    ),
-    approval: approvalSentence(detail.blocking),
-    todo: scan === null ? null : todoOf(scan),
+    author: own
+      ? null
+      : authorSentence(
+          detail.postedKind,
+          detail.counts,
+          detail.dismissed,
+          other === undefined
+            ? null
+            : {
+                commit: other.headSha,
+                kind: other.kind === 'approved' ? 'approved' : 'posted',
+                withdrawn: other.withdrawn,
+              },
+        ),
+    approval: own ? null : approvalSentence(detail.blocking),
+    todo: own ? ownTodo(stopSentence) : scan === null ? null : todoOf(scan),
     again:
       sameCommit && onScan
         ? 'The new review reads the same commit, so expect the same stop, unless PRowlet was updated since.'
@@ -343,11 +374,19 @@ function stopCardOf(view: PullView, detail: PullDetail, stopSentence: string | n
   }
 }
 
+/** What the owner does about a waiting notice of their own pull request. */
+const ownTodo = (notice: string | null): string[] => [
+  notice !== null && saysFixFirst(notice)
+    ? 'Fix the findings below, or dismiss the ones that are not problems.'
+    : 'Check it before you merge.',
+]
+
 export function pullStory(
   view: PullView,
   detail: PullDetail | null,
   seen: PullSeen | null = null,
 ): PullStory {
+  const own = view.own !== undefined
   const newest = view.jobs[0]
   // the head the pass saw last wins over the newest job's: a push that brought no job still moved the head
   const head = seen?.head ?? newest?.headSha ?? null
@@ -358,6 +397,7 @@ export function pullStory(
     newest === undefined
       ? null
       : stateWords({
+          ...(view.review?.state === 'queued' && view.review.own === true ? { own: true } : {}),
           state: view.review?.state === 'reviewing' ? 'reviewing' : newest.state,
           ...(view.review?.state === 'queued'
             ? {
@@ -402,7 +442,9 @@ export function pullStory(
   const thenEnded = ended === null ? '' : ` The pull request was then ${ended}.`
   const happenedWithoutOutcome = (): string => {
     if (detail !== null) {
-      return `PRowlet reviewed commit ${shortSha(detail.headSha)} and ${DID_OF_KIND[detail.postedKind]}.${thenEnded}`
+      const did =
+        own && detail.postedKind === 'nothing' ? POSTED_NOTHING : DID_OF_KIND[detail.postedKind]
+      return `PRowlet reviewed commit ${shortSha(detail.headSha)} and ${did}.${thenEnded}`
     }
     if (newest !== undefined && newest.state === 'done' && !newest.dry) {
       const did =
@@ -410,7 +452,11 @@ export function pullStory(
           ? ''
           : finishedNotice.kind === 'posted' && isRequestSummary(finishedNotice.why)
             ? ' and requested changes'
-            : ` and ${DID_OF_NOTICE[finishedNotice.kind] ?? 'finished'}`
+            : ` and ${
+                own && finishedNotice.kind === 'needs_you'
+                  ? POSTED_NOTHING
+                  : (DID_OF_NOTICE[finishedNotice.kind] ?? 'finished')
+              }`
       return `PRowlet reviewed commit ${shortSha(newest.headSha)}${did}.${thenEnded}`
     }
     return newest === undefined
@@ -429,7 +475,9 @@ export function pullStory(
   const happened =
     last === undefined
       ? happenedWithoutOutcome()
-      : `${happenedOf(last)} commit ${shortSha(last.headSha)}.`
+      : own && last.kind === 'needs_you'
+        ? `PRowlet reviewed commit ${shortSha(last.headSha)} and ${POSTED_NOTHING}.`
+        : `${happenedOf(last)} commit ${shortSha(last.headSha)}.`
   const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
   // The reason is given once, here; the header and the timeline only refer to it. A command in backticks is plain text.
   const reasonOf = (text: string): string => cap(text.replace(/`/g, '').replace(/\.$/, ''))
@@ -462,7 +510,12 @@ export function pullStory(
         : newest.dry && newest.state === 'done'
           ? 'The last review was a dry run: nothing was kept or posted. Review again runs it for real.'
           : newest.state === 'failed'
-            ? `Why it failed: ${reasonOf(failedNotice?.why ?? newest.failure ?? 'it did not finish').replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())}.${
+            ? `Why it failed: ${reasonOf(
+                (failedNotice?.why ?? newest.failure ?? 'it did not finish').replace(
+                  OWN_CANNOT_PREFIX,
+                  '',
+                ),
+              ).replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())}.${
                 newest.attempts > 0
                   ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
                   : ''
@@ -476,10 +529,11 @@ export function pullStory(
                     : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
                       ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
                       : 'PRowlet kept no review of this commit. The reason is above.'
-                  : keptNoMore(newest, finishedNotice, seen)
+                  : keptNoMore(newest, finishedNotice, seen, own)
                 : 'No review has been kept for this commit yet.'
+  // an own pull request is never approved, and its posted notice repeats the review's own line
   const held =
-    detail === null
+    detail === null || own
       ? null
       : (view.notifications.find(
           (n) =>
@@ -501,7 +555,7 @@ export function pullStory(
       detail === null
         ? null
         : {
-            line: reviewLine(detail, moved, whyNothing, stopNotice?.waiting === true),
+            line: reviewLine(detail, moved, whyNothing, stopNotice?.waiting === true, own),
             commit: detail.headSha,
             moved,
           },
@@ -509,6 +563,6 @@ export function pullStory(
     ended,
     endedAt: ended === null ? null : (seen?.since?.asOf ?? null),
     canReview: ended === null && (state === null || state.review),
-    next: nextOf(state, ended, newHead, seen?.onNewCommits === true),
+    next: nextOf(state, ended, newHead, seen?.onNewCommits === true, own),
   }
 }

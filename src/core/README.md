@@ -50,6 +50,11 @@ small port, `Progress`, and never looks at the terminal itself.
   and draws again when it is. When the work ends before that, the final list and what follows it are still written.
 - `init` asks every question before the list starts, after checking the sign-ins, which its repository question needs.
   The one exception is a recorded repository id that needs the owner's answer: the list leaves the screen for it.
+- One question is about the owner's own pull requests, "Review your own pull requests too?", with No as the default. It
+  follows the webhook question for a new file, and "Apply these changes?" for an existing one. It is not asked with
+  `--yes`, outside a terminal, or when the file has `own_pull_requests` under `[watch]` or in any repository's entry.
+  Yes writes `own_pull_requests = "private"` under `[watch]` and nothing else; `init` then says that `"post"` posts the
+  reviews and that the pull requests already open wait in the backlog.
 - A question cancelled at a terminal ends `init`: exit 130 for Ctrl-C, 1 when the input ends (Ctrl-D), and the line
   `prowlet: stopped at a question.` followed by what was written. Where the list is drawn, nothing is on disk yet. At a
   terminal that prints plain lines, the background and owl questions come after `config.toml` is written, and the line
@@ -112,6 +117,11 @@ One pass: watchOnce(deps)                                                       
                                       it as skipped `unreadable` (GitHub's words in `detail`)
         refused (403, not a rate limit) ─► skipped as forbidden, no back-off
         accepted ─► one job: queued, or backlog when it was already requested at the first start
+        │
+        ▼
+ your own pull requests, only where `own_pull_requests` is on, at most every 5 minutes
+   GET /search/issues?q=is:pr is:open archived:false author:@me             (100 a page, 10 pages at most)
+   ─► pending rows, read by the NEXT pass (see "Your own pull requests in the queue")
 ```
 
 The login is kept for a day to spare calls, but each `start` and each `run --once` forgets it first, so a login switched with `gh auth switch` is read again at the next start or run (a `run --once` from cron reads `/user` and `/user/teams` on every tick, two calls), and a 401 forgets it for the next pass.
@@ -142,13 +152,13 @@ still fails the stage, as a `bad_response`.
 
 ## The gate
 
-One pure function, `gate(pull, viewer, config)`, with one reason per refusal. The first rule that applies wins:
+One pure function, `gate(pull, viewer, config, { ownAsked })`, with one reason per refusal. The first rule that applies wins:
 
 | Order | Reason | Refused when |
 | --- | --- | --- |
 | 1 | `repo_not_allowed` | the repository is not on the allow-list |
 | 2 | `not_open` | closed or merged |
-| 3 | `own_pull_request` | the author is the owner (compared without case) |
+| 3 | `own_pull_request` | the author is the owner (compared without case), `own_pull_requests` is `off` for the repository, and they did not ask for the review |
 | 4 | `bot_author` | the author's type is `Bot` or the login ends in `[bot]` |
 | 5 | `author_skipped` | the author is in `skip.authors` |
 | 6 | `draft` | the pull request is a draft |
@@ -168,6 +178,21 @@ The exception is a waiting job of either kind whose owner was taken off by hand,
 for the follow-up of a standing request only comments (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
 own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
+**Your own pull request.** Nobody is asked to review it. Where `own_pull_requests` is `private` or `post` it passes
+the gate and the watcher looks for it (see "Your own pull requests in the queue"); where it is `off` (the default) only
+your own ask brings it in. `prowlet review` on one
+that has no job reads it, and when it is yours, open, not a draft and without a skip label, makes the job itself
+(anybody else's still needs to have been seen asking). The gate then skips the rules on bot authors, `skip.authors` and
+requested reviewers for it; a draft and a skip label still hold it, asked or not. The ask stays through a push that lands before its
+turn: the newest job being one you asked for is what the watcher and the claim go by. Asking works whatever
+`own_pull_requests` says; what reaches GitHub is in "Your own pull request" under "Publishing a review".
+
+```
+prowlet review ─► no job, and the pull request is yours ─► job (queued, promoted) ─► claim ─► gate (ownAsked)
+                        │                                                             └─ head moved ─► read again
+                        └─ anybody else's, closed, a draft, a skip label, unreadable ─► "has not been seen asking"
+```
+
 A request to the owner personally is accepted even where `teams = false`; its `via` is `user`, or `both` when a team
 was requested too. Where the gate refuses, the reason is kept (`pr_checks.reason`) so a queue listing can say why.
 
@@ -181,6 +206,7 @@ reads (the parsed `config.toml`):
 allow = "list"                       # "list" (default): only [repos.*] entries.  "all": every repository
                                      # where the owner's review is requested.
 safety_net_search_minutes = 5        # 1 or more
+own_pull_requests = "off"            # "off" (default), "private" or "post"; also in a repository's entry, which wins. See "Your own pull requests in the queue"
 
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
@@ -289,6 +315,123 @@ Known limits (written down, not fixed):
   listing and runs `prowlet review` for it; nothing is reviewed on its own. Detecting a fresh re-request on one would need the
   pull request's timeline.
 
+## Your own pull requests in the queue
+
+Nothing tells the watcher about a pull request you opened, so where `own_pull_requests` is `private` or `post` it asks
+for them: a second search, `is:pr is:open archived:false author:@me`, on a timer of its own (`lastOwnSearchAt`), at
+most once every five minutes and never when no listed repository has the key on. Without the key, or with `off`, no
+request is added and the decision fingerprints are the same as before the key existed.
+
+GitHub limits its search endpoints on their own, to 30 requests a minute for a signed-in token, apart from the hourly
+limit of the other requests ([GitHub's REST search documentation](https://docs.github.com/en/rest/search/search#rate-limit)).
+This search costs one request per 100 open pull requests of yours, ten at most: at most 10 requests in five minutes on
+top of the review-request search.
+
+**What queues by itself.** Only a pull request opened after the key was turned on for its repository. Everything open
+then is kept as backlog, for `prowlet review` or the window's Review, one at a time:
+
+```text
+ every pass, before anything is read (ownTimes):
+   ownSince  = { place: the time the key was first seen on there }
+       a place is an entry of the allow-list, or '*' with allow = "all" (repositories that have no entry)
+   ownOff    = the entries where the key is off now
+   ownBackOn = { entry that was in ownOff and is not any more, changed or removed: now }
+
+ an own pull request is read (found by the author search, a notification or the review-request search)
+   counts from = the later of ownSince[its place] and ownBackOn of an entry that covered it
+   opened at or after that + 2 minutes ─► queued
+   opened before ───────────────────────► backlog   (unless you asked for it and it still waits)
+```
+
+The time is compared with GitHub's `created_at`, not with what a search listed, so a search that failed, was cut off
+or ran late puts nothing old into the queue, and neither does a restart (the times are stored). The two minutes cover a
+slow local clock: a pull request opened right after turning the key on waits for a click.
+
+- A draft that existed when the key was turned on goes to the backlog when it is made ready; one opened later is
+  queued when it is ready.
+- A place that turns the key off is forgotten, also when nothing is watched any more. Turned on again, it starts over:
+  what was opened in between is backlog too.
+- An entry that had the key off and is removed leaves its repositories to a wider place (`owner/*`, or `*`) that has
+  been on for longer. They count from when the entry went (`ownBackOn`), so nothing opened meanwhile queues, and the
+  other repositories under the wider place are not affected. Example: `acme/*` on since Monday, `acme/api` `"off"`,
+  that entry deleted on Friday: what `acme/api` had open is backlog, `acme/web` is as it was. `ownBackOn` holds at most
+  100 entries and drops one that no place is older than; past 100 the oldest time is given to every place instead.
+- A repository added to the allow-list, or given an entry of its own, starts when the watcher first sees it, so its
+  open pull requests are backlog.
+- A decision made before the key was last turned on for that place is made again when the author search lists the
+  pull request, so one skipped as `own_pull_request`, or dropped while the key was off, is listed.
+- A pull request both searches find is one pending row and one job.
+
+**After a review.** Once PRowlet has finished a live review of one, `private` or posted, the watcher queues nothing for
+its new commits: the [head-move pass](#the-head-move-pass-headmovepassts) does, by `[rereview]` and its quiet period, so
+several pushes in a row give one follow-up, on the newest commit. The follow-up is told what the earlier review found
+and checks whether each is fixed, as any follow-up does. That pass follows outcome rows only, so where the finished
+review has none (the pull request was closed, which hides them, and reopened; or the review recorded nothing) the
+watcher queues the new commit itself, as a first review. Nobody is asked to review an own pull request, so none of the
+rules about who was asked apply: no reviews or timeline read, no needs-you notice.
+
+```text
+ reviewed own pull request, newest commit not the reviewed one, and quiet long enough
+   on_new_commits off, or own_pull_requests off here ──────► nothing
+   a draft, or a skip label ───────────────────────────────► nothing yet: looked at again next pass
+   a job for this commit waits, runs, is done or failed ───► nothing (a superseded or dropped one does not count)
+   the review is from before the key was last turned on ───► backlog: one click each
+   otherwise ──────────────────────────────────────────────► queued, behind every colleague's
+```
+
+While a review of an own pull request is under way (a large one standing aside), the watcher leaves a new commit's row
+pending, so it is not listed in the backlog as if nobody had reviewed it.
+
+**Switching it off.** The next pass drops the own jobs that wait (queued or backlog) where the key is now off, as
+`own_pull_request`. One under review runs on, one you asked for by hand stays, and no colleague's job is touched. A
+repository's own entry counts for that repository only.
+
+**Another account.** When `[github] account` moves to another login, the pull requests of the former one are not the
+owner's any more (`ownLogin` remembers whose the database holds). The first pass that reads the new login drops their
+waiting jobs as `own_pull_request`, so none runs as a colleague's follow-up, hides their outcomes, and counts every
+place from that moment for the new account. One the new account is asked to review comes back through the
+review-request search.
+
+**Behind every colleague's (`ownQueue.ts`).** A job of an own pull request that nobody asked for by hand gives way:
+`claimReviewJob` passes it over until no colleague's job can be claimed. It is decided from the queue at every claim,
+so a restart, a follow-up or a job put back in the queue changes nothing. The time one has been held is kept only while
+it has a job queued: once that is claimed or dropped, its next review gives way afresh.
+
+```text
+ claim ─► colleagues' jobs, and yours you asked for by hand, in the usual order
+            └─► nothing left? ─► colleagues' large ones that were waiting
+                  └─► nothing left? ─► your own, when both of these hold:
+                        the day's count is below the part kept for colleagues
+                        no colleague's big review is standing aside for this claim
+                        no colleague's review is about to be ready (2 hours at most)
+```
+
+- "Can be claimed" leaves out a colleague's first review that still waits for its head to stand still, and a job that
+  failed for good: neither holds your own back.
+- **Nearly ready.** Your own also wait while a colleague's first review has 15 minutes or less left for its head to
+  stand still, or a colleague's follow-up ends its quiet period within that. The head-move pass stores when the soonest
+  such quiet period ends (`followUpReadyAt`). A job that waits for anything else holds nothing back. So that colleagues
+  who keep pushing cannot starve them, one of yours that has been held this way for 2 hours is claimed as soon as
+  nothing else can be (`ownHeldSince`, by pull request; the time goes with the queued job).
+- The last quarter of `max_reviews_per_day`, rounded up, is not started on your own pull requests (20 a day: they stop
+  at 15 used; 4 a day: at 3). A limit of 1, or none, keeps nothing.
+- **What the views say.** A queued one says "your own, after your colleagues' ones" in `queue`, `status` (a `waiting`
+  row each, at most 5, then a count), the terminal UI (a line under "reviewing now") and the window (the pull request's
+  header, the tag on a list row, "Next in line"). Its place in line counts every colleague's ready job first
+  (`turnOrder`). While none of them may start, `status` answers "waiting: your own, after your colleagues' ones" and not
+  that nothing is waiting.
+- Promoted in the window, or asked for with `prowlet review`, one is an asked-for job like any other: first in the
+  order, and not held back by the day's kept part.
+- Without the key nobody's own pull request is in the queue unless asked for by hand, so the order and the requests
+  are what they were.
+
+**When it goes wrong.** The author search runs last in a pass, after the pull requests you were asked for have been
+read. A failure of this search alone (a server error, a refused or malformed answer, the network) adds the
+`own_search_failed` event ("the search for your own pull requests failed: it is asked again in a few minutes"), sets no
+pass failure and so no back-off. A rejected token or a rate limit is the pass's failure, as anywhere. A cut-off listing
+adds `search_incomplete`. What it lists is read by the next pass, so a `run --once` queues it on the run after.
+Nothing alerts on either event.
+
 ## Dedupe
 
 A job is unique on repository, pull request number and head commit. Seen again (a notification and the search both
@@ -341,7 +484,8 @@ not ask for writes nothing.
 ## When a decided pull request is read again (`recheck.ts`)
 
 A skip is kept with its reason and a fingerprint of what the decision depended on: the allow-list verdict, the
-repository's settings, the skip labels and authors, the owner's login and team ids. A search hit is read again when
+repository's settings, the skip labels and authors, the owner's login and team ids, and whether `own_pull_requests` is on
+(left out where it is off). A search hit is read again when
 its `updated_at` changed, when the fingerprint changed (the teams became readable, `teams` was switched on, the
 repository was allowed), and, for a refusal that may be temporary (`forbidden`, `unreadable`), six hours after it was
 recorded. Re-opening a pull request starts its count of failed reads again. A notification re-opens a pull request when it is newer than the last one seen.
@@ -978,7 +1122,7 @@ for it (see [../ports/README.md](../ports/README.md)).
 
 ## Handing a job to the engine
 
-`claimReviewJob(deps, dry = false)` takes the next queued job (the owner's requests first, then jobs that never failed oldest first, then the one that failed longest ago), checks that it is still worth reviewing, reads the repository's
+`claimReviewJob(deps, dry = false)` takes the next queued job (the owner's requests first, then jobs that never failed oldest first, then the one that failed longest ago, and the owner's own pull requests after all of those: [Your own pull requests in the queue](#your-own-pull-requests-in-the-queue)), checks that it is still worth reviewing, reads the repository's
 default branch name (`GET /repos/o/r` for `default_branch`) and returns a `ReviewJob`:
 
 ```text
@@ -1189,7 +1333,8 @@ request back, and the review goes out as the Comment. A Comment and a draft are 
 | the same, and the last look says paused, not posting, skipped or unreadable | a private draft | no draft; a notice | nothing |
 | draft, or needs-you with a draft (any repository) | a private draft | no draft; a notice | nothing |
 | needs-you with no draft, or nothing to write | a needs-you or no-findings notice | the same; a needs-you one says it was merged first | the same notice: it is decided without a last look |
-| your own pull request | nothing | nothing | nothing |
+| your own pull request, `post` | a Comment | a Comment that says it was merged | nothing |
+| your own pull request, `private` or `off` | nothing | nothing | nothing |
 
 The notice starts `Merged while PRowlet was reading it`: `: a Comment review was posted.` for a posted one, else
 `, so no draft was made.` and the count of its findings (`prowlet findings` shows those above a nit). A later commit on
@@ -1283,7 +1428,7 @@ account cannot read stays listed, because the pull read itself fails and the ite
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as
 `teams_unreadable`), `notification_pages_cut` (a window was longer than a pass; it continues next pass),
-`search_incomplete`, `confirmation_cap_reached` (with how many wait). The report also counts `malformed` elements
+`search_incomplete`, `own_search_failed`, `confirmation_cap_reached` (with how many wait). The report also counts `malformed` elements
 skipped and `ignored` candidates outside the allow-list.
 
 No alerts watch the watcher yet; the report and the stored `lastFailure` are what a status command will read.
@@ -2013,7 +2158,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | # | Condition | Decision | Reason code | Draft |
 | --- | --- | --- | --- | --- |
 | 1 | The facts, opt-in, labels, changed files or scan are missing or of the wrong type (a boolean that is a string, a missing `fork`, a null label, a file with a missing or blank path, a pre-trust `hit` that is not a boolean) | needs-you | `malformed_facts` | no |
-| 2 | The author's login equals the signed-in login (compared without case) | silent, no notice | `own_pull_request` | - |
+| 2 | The author's login equals the signed-in login (compared without case). See "Your own pull request" for what `own_pull_requests` changes | `private`, `off`: silent. `post`: a Comment or nothing | `own_pull_request` under silent | never |
 | 3 | Author login missing or blank | needs-you | `unknown_author` | no |
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
 | 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, `earlierFixed`, `earlierStill`, `earlierUnsure`, ...) is missing or not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
@@ -3020,7 +3165,8 @@ Outcomes (each has one fixed sentence in `SENTENCES`; none holds model or pull-r
 | `silent` | the decision is silent | nothing |
 | `needs_you_no_write` | needs-you where a draft is not allowed | nothing |
 | `approval_unconfirmed` | the approval record of this head already exists (an earlier attempt), so a second approval is never made | nothing; the outcome is an unconfirmed approval the head-move pass looks for and can take back |
-| `own_pull_request` | the pull request's author is the viewer | nothing |
+| `own_pull_request` | the pull request's author is the viewer and the call is anything but the Comment marked `own`, or a call marked `own` for somebody else's pull request | nothing |
+| `own_not_posted` | the last look refused the Comment on the owner's own pull request (carries why) | nothing, not even a draft |
 | `re_review_needed` | the live head, the reviewed head and the job head are not all equal | nothing |
 | `closed` | closed or merged | nothing |
 | `now_a_draft` | the pull request became a draft | nothing |
@@ -3226,7 +3372,8 @@ and then at most once an hour, tells a failure once, tells once what the first s
         │                  accept_stale_approval, the owner's switch)
         │
         ├─ --dry ──► decide and record only: a dry notification row, no outcome row, a history sentence; the writer is never built
-        └─ live ──► silent                      no write; `no_findings` when the pass was clean, nothing for the owner's own pull request
+        └─ live ──► your own pull request       unless it is a Comment under `own_pull_requests = "post"`: no write, ends here
+                    silent                      no write; `no_findings` when the pass was clean
                     (every review that is written first reads the pull request's state: readPrState ─► renderPrStateLines for the body; a failed
                      read, or a state for another head, is the one line `The pull request's state could not be read.` and never stops the review)
                     draft / needs-you+draft     GET pull again, then one pending review (one retry with the comments moved into the body if GitHub refuses a line) (the publisher), counts: every finding in it
@@ -3237,12 +3384,74 @@ and then at most once an hour, tells a failure once, tells once what the first s
  finish(done, findings, dry, notification, outcome)      one transaction; claimAndReview is its only caller
 ```
 
+### Your own pull request
+
+A review of a pull request the signed-in account opened (the queued job's author, or the one GitHub gives now, compared
+without case) follows `own_pull_requests`, never `publish`. GitHub lets nobody approve their own pull request or ask for
+changes on it, and PRowlet does not try.
+
+```
+decision for your own pull request
+  private, off (or the setting is absent)  ─► silent ─────────────────────► nothing on GitHub
+  post ─► the review itself is sound? no ─► needs-you, no draft ──────────► nothing on GitHub, a notice
+          (the rules on who wrote and who asked, and the approval rules, do not apply)
+          would be a draft ─► silent ─────────────────────────────────────► nothing on GitHub, a notice
+          would be a Comment ─► last look (the setting read again) ─ no ──► nothing on GitHub, a notice
+                                                                 ─ yes ─► one Comment review
+```
+
+- **One write at most.** A Comment, with `post`. No approval, no request for changes, no dismissal, no pending draft,
+  and no draft as a fallback: where somebody else's pull request would keep a private draft, this one gets a notice.
+- **The last look** reads `own_pull_requests` again, so switching to `private` or `off` while the review runs posts
+  nothing. A pause, a skip label and settings that cannot be read do the same. `skip.authors` is not about you.
+- **Not applied:** "your own review stands", "asked again", being taken off the reviewers, the approval holds, the
+  second reading before an approval, outside-contributor and fork rules.
+- **The words.** Nobody can approve it, so nothing posted or notified speaks of approving or asking for changes. The
+  footer begins "PRowlet read this for its author". With nothing above a nit the first line is "PRowlet read the changes
+  and found nothing." (with nits: "found nothing above a nit."), and for a change read in part it says so. No "Not
+  approved because", no pull request state notes (each is about approving), and the headings over earlier findings and
+  the scan's section drop their words about approval. The notice of a posted one is "PRowlet posted its review of your
+  own pull request.", then what to fix first and what the safety rules met.
+- **Safety rules apply.** A scan match is said in the posted Comment as on any pull request. Text the scan could not read
+  whole, and a steered tool call, post nothing.
+- **What is kept.** The review record, so the window, `prowlet tui` and `prowlet findings` show the findings, and a
+  `needs_you` outcome with no review id, so that a later push has something to follow.
+- **The notice** for a review that is not posted goes out only when there is something to say: findings to fix before
+  merging, a scan match, invisible characters in the code, a redacted value, a steered tool call, or a review that did
+  not cover the change. Under `post` it goes out whenever nothing was posted on an open pull request, also when the
+  last look found it had become a draft or could not read it again; the review is then listed as not posted. One closed
+  or gone meanwhile is left silent.
+
+| Notice | When |
+| --- | --- |
+| `Fix before merging: 2 findings.` | the review has findings on its fix-first list |
+| `The safety scan found a match in this pull request.` | the scan matched |
+| `The change adds invisible characters to code.` | hidden characters in added lines |
+| `Redacted in the review: ...` | a value that looked like a secret or a local path was replaced |
+| `The review attempted a forbidden tool call ...` | a tool call was steered |
+| `PRowlet could not check this pull request in full.` | no usable verdict, a STOP, a change too big, gate reasons, or text the scan could not read |
+| `PRowlet posted nothing on your own pull request.` | `post`, and the decision was not a Comment (paused, nothing to show in one, a review that cannot be trusted) |
+| `PRowlet did not post its review of your own pull request: <why>.` | `post`, and the last look said no |
+
+A merged one says `Fix first: 2 findings.` instead, as the posted review does: there is nothing left to merge.
+
+Nobody else reviews the owner's own pull request, so no sentence about one sends them to. A failure that says no review
+can be made as things stand (too big, a budget, the safety checks) reads `PRowlet could not review it: <why>`, with what
+to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`). The history line
+of an unposted one reads `nothing on GitHub: your own pull request`.
+
+A notice that only says nothing was posted (no finding to fix and no warning) is sent once and then left to nobody: it
+does not show under Needs you, gets no reminder, and is not counted in "Left to you" (`OWN_IDLE_SUMMARIES`).
+
+Whether a review of one of the owner's own is posted, which the views and dialogs say, is asked of the settings in
+`ownMode.ts`, and so is which pull requests in the usage and history lists are theirs.
+
 What each decision does (live run). The notification and the outcome row are written in the same transaction as the job's state:
 
 | Decision | Writer call | Notification | Outcome row |
 | --- | --- | --- | --- |
 | silent, clean pass | none | `no_findings` | none |
-| silent, the owner's own pull request | none | none | none |
+| your own pull request, not posted | none, and no writer is built | `needs_you` only when there is something to say (below) | `needs_you`, no review id |
 | draft (`gate_revise`, `dropped_findings`, `nits`) | `createPendingReview` once | `draft_ready` with the review id and the counts | `draft`, the review id, the reviewed head, the repository id |
 | comment (`findings`, `no_blocking`), posted (or found already posted) | `createCommentReview` once | `posted` ("Review posted") with the review id and the counts (findings by severity, questions as `question`); a short Comment (`no_blocking`) also carries the summary `Not approved because: <exact sentence>.`, and a Comment found already posted carries no summary | `posted`, the review id: a later push waits for a re-request, like after a draft, and an older needs-you record of the pull request no longer drives a re-review |
 | comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |
@@ -3747,6 +3956,25 @@ What each screen does for a request, and what it never does:
 starts with the request words counts as `requested`, every other row keeps its kind, so the two counts always add up to what
 `posted` was before. `listNotificationsOfKindSince('requested', ...)` is the same rows; `'posted'` leaves them out.
 
+### `prowlet doctor`: your own pull requests (`doctor-own.ts`)
+
+One line, `watch.own`, for an owner who may not know the setting is there:
+
+> Your own pull requests are not reviewed, and PRowlet saw some in a listed repository in the last 14 days. To have
+> them reviewed for your eyes only, set `own_pull_requests = "private"` under [watch].
+
+```text
+  own_pull_requests on somewhere ──► nothing
+  off everywhere ─► pr_checks: left alone as "own_pull_request" in the last 14 days ─► listed now? ─► the line
+```
+
+It reads the state database only, so it costs no request. With the setting off nothing searches for the owner's pull
+requests, so one is known only when the watcher came to it some other way: a notification about it (somebody commented
+or reviewed), a team request, or `prowlet review`. One nobody has touched is not seen, and the line is not said. The
+date is when PRowlet last read the pull request, not when it was opened. The status is `ok`, so it changes neither the
+warnings nor the exit code; at a terminal it is printed although other `ok` lines are not. An unreadable config or
+database gives no line here, since their own checks report them.
+
 ### `prowlet doctor`: requesting changes (`doctor-request.ts`)
 
 For each repository whose own entry has `request_changes = true` the doctor says, read-only:
@@ -4047,6 +4275,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                   ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
                   └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
    forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved, or while it has an open hold whose approval may be live (due or not)
+   re_review of an own pull request ─► its own rules, under "Your own pull requests in the queue"
    re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; `owner_requested` carried from the earlier job (see below); a new `head_move` history line ("queued a follow-up review: new commits since the last review" when `on_new_commits` is on)
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
@@ -4432,7 +4661,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line; a file with no `[github] account` is one problem, the fixed sentence with no key (`resolveUnpinnedConfig` reads such a file with a null account, for `init` alone). An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
-| `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
+| `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`; a pull request the owner opened is marked `(your own)` there (`own` in `--json`) and in `prowlet log`, by the author its job stored, so a closed one whose job the retention sweep has removed loses the mark while its usage rows stay. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`), `fix_first` (`true` by default; the same message with `publishing.fix_first`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other five to `publish`. |
 | `lensLine.ts` | The footer's line about the passes. `whyLine` puts the passes that always run under one "(always)" and gives each other pass its reason from the review's own facts: the kinds of risk-listed files changed (scrutiny), and which passes and records it has (top-up, follow-up, reading, tie-break, second trace, the parts of a big pull request). Never a file name or a word of the pull request. `namesLine` is the names alone. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
@@ -4659,7 +4888,7 @@ What the prompt holds, and where each part comes from:
 | Part | From | How it appears |
 | --- | --- | --- |
 | Commits, gate, what the review did on GitHub, outcomes, the last read of the state, approval holds, the check runs on the current head | the store and GitHub, as fixed words and numbers | plain "facts" lines |
-| Why it needs the owner | PRowlet's own records: the approval holds (kind, since when, unread files), how the reviewed job was asked for (`via`, whether the owner was on GitHub's list or asked directly, and whether an earlier Comment or approval used the request up), and the notices raised for the reviewed head (kind and its own one-line summary; up to five of the newest 200 of the pull request) | holds and the request record as plain lines; notices in a fenced block |
+| Why it needs the owner | PRowlet's own records: the approval holds (kind, since when, unread files), how the reviewed job was asked for (`via`, whether the owner was on GitHub's list or asked directly, and whether an earlier Comment or approval used the request up; for a pull request the owner opened, only that it is their own), and the notices raised for the reviewed head (kind and its own one-line summary; up to five of the newest 200 of the pull request) | holds and the request record as plain lines; notices in a fenced block |
 | Who GitHub lists as asked to review now | GitHub, which the author and others can change | a plain line with counts, labelled GitHub's current list and not PRowlet's record; the logins in a fenced block |
 | Title and description | GitHub | fenced block, author's text |
 | Findings, reasons, the draft, files the review read, dismissals with the owner's reasons | the review record | one fenced block each (PRowlet's words, written from third-party text) |
@@ -5272,6 +5501,21 @@ reads (`localApi.ts`, `lists`):
   the held count above.
 - **Left out.** Nothing is asked of GitHub when a list is drawn: a pull request the pass has not read has no word.
 
+### Your own reviews that were not posted
+
+A review of the owner's own pull request that sends nothing to GitHub raises a notice only when something must be fixed
+first, so the views do not find it through notices. `listOwnReviews` reads it from the `jobs` table instead: the newest
+recorded outcome of each pull request of the owner's, when it is `needs_you` without a review id. Closing a pull request
+forgets its outcomes, which takes it off; the list is at most `OWN_REVIEWS_MAX` (20), newest first. No request to GitHub.
+
+```text
+ jobs ─► listOwnReviews ─► InboxView.own ─► `prowlet inbox` and --json, the terminal UI, the window
+                       └─► `prowlet findings` with no pull request named (none: the usage line, as before)
+```
+
+The rows count for nothing: not "needs you", not the menu bar owl. A row's `id` is the job's, negated, so `dismiss`
+never takes it. `own` is absent from the document when there is none.
+
 ## `prowlet reset` (`command-reset.ts`)
 
 Starts fresh: the history moves aside, the settings stay, and what the owner switched or what keeps an approval watched is
@@ -5558,6 +5802,8 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 | a `--head` or `--ref` that no longer matches the newest record | `prowlet: the findings of <repo>#<N> changed since you looked; run `prowlet findings <repo>#<N>` again` | 1 |
 | dismissing a `D` id | `prowlet: <D-ID> is a dismissal the newest review no longer shows; undo it with `prowlet undismiss-finding <repo>#<N> <D-ID>`` | 1 |
 | undoing a finding that has no live dismissal row | `prowlet: <ID> (<title>) of <repo>#<N> is not dismissed` | 1 |
+| a dismissal on the owner's own pull request | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only. The next review leaves it out. Nothing changes on GitHub.` (no review is queued) | 0 |
+| an undo on the owner's own pull request | `undid the dismissal of <ID> (<title>) of <repo>#<N>. The next review can list it again. Nothing changes on GitHub.` (no review is queued) | 0 |
 | dismissing a finding that others with its title would also be covered by, without `--include-same-title` | `prowlet: <ID> (<title>) of <repo>#<N>: this dismissal also covers <ids>, which has/have the same title in the same file; if that is what you mean, add --include-same-title` | 1 |
 | dismissing one that is already dismissed | `<ID> (<title>) of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
 | a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line; with `(it also covers <ids>, ...)` after the title when it reached findings with the same title, and, when a review of the pull request is running, a clause saying that review started before the change and does not use it) | 0 |
@@ -5646,8 +5892,13 @@ with times as ISO text and no fingerprint, or `null` when the pull request has n
 page draws it: a card for each holding finding with Dismiss finding or Undo dismissal, which send the id, the finding's
 `ref` and the record's `head` the card was drawn from.
 
-**What costs what.** A dismissal is one write to the state database and the same queued review as Review again (one
-review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
+**The owner's own pull request** holds no approval, so a dismissal or its undo queues no review: one would cost a whole
+review and, where reviews are posted, add a second Comment on the same commit. When no finding to fix stands any more, a
+waiting notice that asked for nothing else gets " Since dismissed." and waits on nobody (not under Needs you, not
+reminded, not in "Left to you"); an undo takes it off again. A notice that also carries a warning goes on waiting.
+
+**What costs what.** A dismissal is one write to the state database and, on anybody else's pull request, the same queued
+review as Review again (one review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
 record and the dismissals. Nothing here reaches GitHub or reads the token.
 
 Tests: `tests/core/findings-command.test.ts` (the three commands against a real in-memory store: ids, every refusal,
@@ -5660,6 +5911,12 @@ endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed n
 against them, each failing a test: dropping the severity floor of `dismissalReach`; dropping its security rule; not
 carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
 same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
+
+### On your own pull request
+
+Nobody can approve it, so `FindingsView.own` is set (`isOwnPullOf`) and no view speaks of holding an approval: not
+`findings`, the two dismissal commands and their history rows, the terminal UI or the window's page. It says
+`2 findings in its newest review`, `can follow later`, and after a dismissal that nothing changes on GitHub.
 
 ## `prowlet remember` and `prowlet memory` (`command-memory.ts`, `memory.ts`, `memoryStore.ts`)
 
@@ -8417,7 +8674,8 @@ the settings beside it.
 - *Reasons:* each of PRowlet's sentences has a phrase of at most 25 characters (`REASON_MAX`), found by how the sentence
   begins, so what is added after it does not matter (`SHORT_REASONS` for the policy's reasons; `knownReason` for all).
   `tests/core/menubar-reasons.test.ts` reads the sentences from the source and fails when one has no phrase. A sentence
-  with none is shown whole if it is that short, else as "Needs your own review". A notice about PRowlet itself is its
+  with none is shown whole if it is that short, else as "Needs your own review" (a failure on the owner's own pull
+  request has its own phrase, "Could not review it"). A notice about PRowlet itself is its
   phrase and the wait. Only a `draft_ready` item adds " · draft ready", with its finding count as the reason ("1
   finding · draft ready"). An item held for a reason is stored as needs-you, and the menu's data does not say whether it
   left a private draft, so its row gives the reason alone.

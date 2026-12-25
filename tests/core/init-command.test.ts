@@ -117,7 +117,7 @@ describe('init: repositories given as links', () => {
   it('takes a repository link typed at the question', async () => {
     const r = await rig({
       interactive: true,
-      answers: ['https://github.com/Octo/App, git@github.com:octo/lib.git', '', 'n'],
+      answers: ['https://github.com/Octo/App, git@github.com:octo/lib.git', '', 'n', 'n'],
     })
     const { code, err } = await r.prowlet('init')
     assert.equal(code, 0, err)
@@ -204,7 +204,7 @@ describe('init: configured, background skipped (exit 0)', () => {
   })
 
   it('an n answer at a terminal', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n'] })
+    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n', 'n'] })
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0)
     assert.ok(out.includes('Not running in the background: you chose not to.'))
@@ -496,7 +496,7 @@ describe('init: the questions', () => {
   it('asks for the repositories and the webhook (saying what it sends), and the service defaults to yes', async () => {
     const r = await rig({
       interactive: true,
-      answers: ['octo/app, octo/*', HOOK, '', ''],
+      answers: ['octo/app, octo/*', HOOK, '', '', ''],
       passOnSleep: 1,
     })
     const { code, out } = await r.prowlet('init')
@@ -504,6 +504,7 @@ describe('init: the questions', () => {
     assert.deepEqual(r.terminal.asked, [
       'Repositories to review (comma-separated owner/name, owner/* or links): ',
       'Webhook address (blank = none): ',
+      'Review your own pull requests too? Only you see what it finds. [y/N] ',
       'Run PRowlet in the background now? [Y/n] ',
       'Add the PRowlet owl to your menu bar? [Y/n] ',
     ])
@@ -515,7 +516,7 @@ describe('init: the questions', () => {
   })
 
   it('does not ask where links open, and writes no open_links_with', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'y'], passOnSleep: 1 })
+    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n', 'y'], passOnSleep: 1 })
     await r.prowlet('init')
     assert.equal(
       r.terminal.asked.some((q) => /open|browser|chrome/i.test(q)),
@@ -525,15 +526,16 @@ describe('init: the questions', () => {
   })
 
   it('a blank webhook answer means none', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'y'], passOnSleep: 1 })
+    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n', 'y'], passOnSleep: 1 })
     await r.prowlet('init')
     assert.ok((r.files.files.get(CONFIG)?.text ?? '').includes('webhook = ""'))
   })
 
   it('--webhook skips the webhook question; --repos skips the repository question', async () => {
-    const r = await rig({ interactive: true, answers: [''], passOnSleep: 1 })
+    const r = await rig({ interactive: true, answers: ['', ''], passOnSleep: 1 })
     await r.prowlet('init', '--repos', 'octo/app', '--webhook', HOOK)
     assert.deepEqual(r.terminal.asked, [
+      'Review your own pull requests too? Only you see what it finds. [y/N] ',
       'Run PRowlet in the background now? [Y/n] ',
       'Add the PRowlet owl to your menu bar? [Y/n] ',
     ])
@@ -622,7 +624,11 @@ describe('init: run again on an existing config', () => {
   })
 
   it('at a terminal it asks before replacing, and a plain Enter says no', async () => {
-    const no = await rig({ files: { [CONFIG]: EXISTING }, interactive: true, answers: ['', 'n'] })
+    const no = await rig({
+      files: { [CONFIG]: EXISTING },
+      interactive: true,
+      answers: ['', 'n', 'n'],
+    })
     await no.prowlet('init', '--repos', 'new/*')
     assert.deepEqual(no.terminal.asked[0], 'Apply these changes? [y/N] ')
     assert.equal(no.files.files.get(CONFIG)?.text, EXISTING)
@@ -630,7 +636,7 @@ describe('init: run again on an existing config', () => {
     const yesRig = await rig({
       files: { [CONFIG]: EXISTING },
       interactive: true,
-      answers: ['y', ''],
+      answers: ['y', 'n', ''],
       passOnSleep: 1,
     })
     await yesRig.prowlet('init', '--repos', 'new/*')
@@ -785,7 +791,7 @@ describe('init: the checks run as the service will', () => {
 
 describe('init: the background step, the rest', () => {
   it('end of input (Ctrl-D) at the background question stops init, saying what is saved', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', ''] })
+    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n'] })
     const { code, err } = await r.prowlet('init')
     assert.equal(code, 1)
     assert.equal(err, 'prowlet: stopped at a question. Your settings are saved.\n')

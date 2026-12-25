@@ -23,6 +23,7 @@ import {
   kindTag,
   LIST_HREF,
   marker,
+  OWN_WAITS_WORDS,
   severityParts,
   number,
   plural,
@@ -45,6 +46,7 @@ const LIST_WORDS = {
   approved: 'Approved',
   none: 'No findings',
   failed: 'Failed',
+  own: 'Your own',
 }
 const LIST_MARKER = {
   needs: 'amber',
@@ -53,6 +55,7 @@ const LIST_MARKER = {
   approved: 'green',
   none: 'grey',
   failed: 'coral',
+  own: 'grey',
 }
 /** Where each finished list's rows are in `home.finished`. */
 const LIST_ROWS = {
@@ -278,7 +281,7 @@ export function homeAlert(inbox) {
 }
 
 /** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
-export function rowMenu(repo, num, id, { dismiss, menu, backlog = null }) {
+export function rowMenu(repo, num, id, { dismiss, menu, backlog = null, own }) {
   const link = githubLink(repo, num, `gh-${id}`)
   if (link === null) return null
   return h(
@@ -298,7 +301,7 @@ export function rowMenu(repo, num, id, { dismiss, menu, backlog = null }) {
         repo,
         num,
         { review: `review-${id}`, dismiss: `dismiss-${id}` },
-        { dismiss, backlog },
+        { dismiss, backlog, own },
       ),
     ),
   )
@@ -467,7 +470,51 @@ function finishedBody(inbox, now, list, menu) {
   ]
 }
 
+/**
+ * The tag of an own row, short enough for a narrow window. Green says nothing was found; a row with findings, or one
+ * that does not say, is neutral.
+ */
+export function ownTag(item) {
+  const found = item.why === null ? null : item.why.toLowerCase()
+  const words = found === null ? 'Not posted' : `Not posted · ${found}`
+  return found === 'no findings'
+    ? kindTag(item.kind, null, null, words)
+    : h('span', { class: 'tag t-neu' }, words)
+}
+
+/** A row of the owner's own pull requests that were reviewed and not posted. */
+function ownRow(item, now, menu) {
+  const when = timeNode(item.at, now)
+  if (when !== null) when.attrs.title = absoluteTime(item.at)
+  const again = againTag(item.review)
+  return h(
+    'li',
+    { class: 'recent-row' },
+    pullTag(item.repo, item.number),
+    h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
+    h('span', { class: 'kind-cell' }, ownTag(item)),
+    h('span', { class: 'when' }, when),
+    rowMenu(item.repo, item.number, item.id, { dismiss: false, menu, own: item.own }),
+    again === null ? null : h('span', { class: 'again-line' }, again),
+  )
+}
+
+/** The reviews of the owner's own pull requests that sent nothing to GitHub, newest first. */
+function ownBody(inbox, now, menu) {
+  return [
+    h(
+      'ul',
+      { class: 'list recent' },
+      inbox.own.map((i) => ownRow(i, now, menu)),
+    ),
+    inbox.ownTruncated === true
+      ? h('p', { class: 'panel-text quiet' }, 'Older ones are not shown.')
+      : null,
+  ]
+}
+
 function listCount(inbox, name) {
+  if (name === 'own') return `${inbox.own?.length ?? 0}${inbox.ownTruncated === true ? '+' : ''}`
   const c = inbox.home.outcomes24h
   const n = {
     needs: inbox.home.kpis.needsYou.total,
@@ -481,7 +528,12 @@ function listCount(inbox, name) {
 }
 
 function listsPanel(inbox, now, ui) {
-  const list = HOME_LISTS.includes(ui.list) ? ui.list : 'needs'
+  const shown = HOME_LISTS.filter(
+    (name) =>
+      (name !== 'requested' || name === ui.list || inbox.home.outcomes24h.requested > 0) &&
+      (name !== 'own' || (inbox.own?.length ?? 0) > 0),
+  )
+  const list = shown.includes(ui.list) ? ui.list : 'needs'
   return h(
     'section',
     { class: 'panel lists', 'aria-labelledby': 'lists-h' },
@@ -497,9 +549,7 @@ function listsPanel(inbox, now, ui) {
           'aria-label':
             'Lists. Needs you counts what waits on you now; the others count reviews that finished in the last 24 hours',
         },
-        HOME_LISTS.filter(
-          (name) => name !== 'requested' || name === list || inbox.home.outcomes24h.requested > 0,
-        ).map((name) =>
+        shown.map((name) =>
           h(
             'button',
             {
@@ -509,9 +559,11 @@ function listsPanel(inbox, now, ui) {
               'data-key': `list-${name}`,
               'aria-pressed': name === list ? 'true' : 'false',
               title:
-                name === 'needs'
-                  ? `${listCount(inbox, name)} pull requests or notices waiting on you now`
-                  : `${listCount(inbox, name)} reviews finished in the last 24 hours (a pull request reviewed twice counts twice)`,
+                name === 'own'
+                  ? 'Your own pull requests PRowlet reviewed and did not post'
+                  : name === 'needs'
+                    ? `${listCount(inbox, name)} pull requests or notices waiting on you now`
+                    : `${listCount(inbox, name)} reviews finished in the last 24 hours (a pull request reviewed twice counts twice)`,
             },
             marker(LIST_MARKER[name]),
             h('span', { class: 'ltab-name' }, LIST_WORDS[name]),
@@ -519,16 +571,22 @@ function listsPanel(inbox, now, ui) {
           ),
         ),
       ),
-      h(
-        'a',
-        { class: 'view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
-        h('span', { class: 'view-all-view' }, 'View '),
-        h('span', { class: 'view-all-all' }, 'all'),
-        ` ${listCount(inbox, list)}`,
-        h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
-      ),
+      list === 'own'
+        ? null
+        : h(
+            'a',
+            { class: 'view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
+            h('span', { class: 'view-all-view' }, 'View '),
+            h('span', { class: 'view-all-all' }, 'all'),
+            ` ${listCount(inbox, list)}`,
+            h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
+          ),
     ),
-    list === 'needs' ? needsBody(inbox, now, ui) : finishedBody(inbox, now, list, ui.menu),
+    list === 'needs'
+      ? needsBody(inbox, now, ui)
+      : list === 'own'
+        ? ownBody(inbox, now, ui.menu)
+        : finishedBody(inbox, now, list, ui.menu),
   )
 }
 
@@ -601,6 +659,7 @@ function reviewingPanel(inbox, now) {
                 pullName(j.repo, j.number, `next-${i}`),
                 elapsed('found', j.at, now),
                 h('span', { class: 'cut ttl', title: j.title }, j.title),
+                j.own === true ? h('span', { class: 'quiet own-waits' }, OWN_WAITS_WORDS) : null,
               ),
             ),
           ),

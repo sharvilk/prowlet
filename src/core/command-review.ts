@@ -34,6 +34,7 @@
 // the new head is queued, not left in the backlog. An ask for a review again at a head that moves before the
 // claim is carried to the new head's job, which posts the "Reviewed again" Comment there.
 
+import { isOwnPull } from './publication-policy.js'
 import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
 import { settleIfGone } from './changeRequests.js'
@@ -41,6 +42,8 @@ import type { WatchStore } from './watch-ports.js'
 import { shortSha } from './history.js'
 import { findViewerReviews } from './publishFacts.js'
 import { resolveRepo } from './watch-scope.js'
+import { gate } from './gate.js'
+import { getPull } from './github-api.js'
 import {
   EXIT_FAILED,
   EXIT_OK,
@@ -107,6 +110,56 @@ async function noteDismissalBeforeAsk(
   }
 }
 
+/**
+ * Makes the job for one of the owner's own pull requests, read now: whether it was made. Anybody else's, a closed one, a
+ * draft, one with a skip label or one that cannot be read gets none.
+ */
+async function queueOwnPull(
+  context: CommandContext,
+  config: ProwletConfig,
+  store: WatchStore,
+  ref: { repo: string; number: number },
+  now: number,
+): Promise<boolean> {
+  const { login, teamIds } = store.getState()
+  if (login === null) return false
+  let pull
+  try {
+    pull = await getPull(context.ports.app.github(), ref.repo, ref.number)
+  } catch {
+    return false
+  }
+  if (pull === null || !isOwnPull(pull.author.login, login)) return false
+  const verdict = gate(pull, { login, teamIds }, config.watch, { ownAsked: true })
+  if (!verdict.ok) return false
+  const saved = store.saveCheck(
+    {
+      repo: ref.repo,
+      number: ref.number,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: now,
+      fingerprint: null,
+      detail: null,
+    },
+    {
+      repo: ref.repo,
+      number: ref.number,
+      headSha: pull.headSha,
+      baseSha: pull.baseSha,
+      baseRef: pull.baseRef,
+      title: pull.title,
+      author: pull.author.login,
+      via: verdict.via,
+      state: 'queued',
+      source: 'search',
+    },
+  )
+  return saved.job === 'inserted'
+}
+
 export async function reviewCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
   if (rest.length > 0) return usage(context, SYNOPSIS)
@@ -137,13 +190,21 @@ export async function askReview(
   const now = context.ports.clock.now()
   await noteDismissalBeforeAsk(context, store, ref.repo, ref.number)
   const asked = await askPendingDraft(context, store, ref.repo, ref.number)
-  const result = store.requestReview(
-    ref.repo,
-    ref.number,
-    now,
-    asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
-    ownAsk,
-  )
+  const request = (): ReturnType<WatchStore['requestReview']> =>
+    store.requestReview(
+      ref.repo,
+      ref.number,
+      now,
+      asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
+      ownAsk,
+    )
+  let result = request()
+  // The owner's own pull request asks nobody for a review, so nothing has queued it: the ask itself does.
+  if (result === 'none' && ownAsk && (await queueOwnPull(context, config, store, ref, now))) {
+    // recorded as the owner's ask too; its answer says only that the job above is queued already
+    request()
+    result = 'queued'
+  }
   const latest = store
     .listJobs()
     .filter((j) => j.repo === ref.repo && j.number === ref.number && j.state !== 'superseded')

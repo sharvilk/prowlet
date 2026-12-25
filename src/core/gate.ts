@@ -1,7 +1,7 @@
 // The gate: whether one pull request, read fresh from GitHub, is to be reviewed. A pure function
 // with one reason per refusal, so the queue can say why a pull request was left alone.
 
-import { resolveRepo } from './watch-scope.js'
+import { ownPullRequestsFor, resolveRepo } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 import type { GateVerdict, PullFacts, Viewer } from './watch-types.js'
 
@@ -24,19 +24,34 @@ export function stillRequested(
   return pull.requestedTeamIds.some((id) => teams.includes(id))
 }
 
-export function gate(pull: PullFacts, viewer: Viewer, config: WatchConfig): GateVerdict {
+/**
+ * The owner's own pull request passes where `own_pull_requests` is not `off`, or with `ownAsked` (the owner asked for
+ * this review by hand), past the rules that are about who wrote it and who was asked; a draft and a skip label still
+ * hold it.
+ */
+export function gate(
+  pull: PullFacts,
+  viewer: Viewer,
+  config: WatchConfig,
+  { ownAsked = false }: { ownAsked?: boolean } = {},
+): GateVerdict {
   const { allowed, settings } = resolveRepo(config, pull.repo)
   if (!allowed) return { ok: false, reason: 'repo_not_allowed' }
   if (pull.state !== 'open' || pull.merged) return { ok: false, reason: 'not_open' }
-  if (same(pull.author.login, viewer.login)) return { ok: false, reason: 'own_pull_request' }
-  if (pull.author.isBot) return { ok: false, reason: 'bot_author' }
-  if (config.skipAuthors.some((a) => same(a, pull.author.login))) {
+  const own = same(pull.author.login, viewer.login)
+  if (own && !ownAsked && ownPullRequestsFor(config, pull.repo) === 'off') {
+    return { ok: false, reason: 'own_pull_request' }
+  }
+  if (!own && pull.author.isBot) return { ok: false, reason: 'bot_author' }
+  if (!own && config.skipAuthors.some((a) => same(a, pull.author.login))) {
     return { ok: false, reason: 'author_skipped' }
   }
   if (pull.draft) return { ok: false, reason: 'draft' }
   if (pull.labels.some((l) => config.skipLabels.some((s) => same(s, l)))) {
     return { ok: false, reason: 'skip_label' }
   }
+
+  if (own) return { ok: true, via: 'user' }
 
   const direct = pull.requestedUsers.some((u) => same(u, viewer.login))
   const team =

@@ -23,7 +23,7 @@ import type { Limits } from './limits.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
 import { minutesLeft } from './firstReviewWait.js'
-import { stillHeadWords } from './stateWords.js'
+import { OWN_WAITS_WORDS, stillHeadWords } from './stateWords.js'
 import { REVIEW_MODEL } from './usage.js'
 import { MAY_BE_SOONER } from './usageLimit.js'
 import type { UsagePause } from './usageLimit.js'
@@ -277,7 +277,8 @@ export type WaitReason =
 
 export type NextAction =
   | { action: 'run' }
-  | { action: 'idle' }
+  /** `ownWaiting`: the owner's own pull requests are queued, and none of them may start yet. */
+  | { action: 'idle'; ownWaiting?: true }
   /** `until` is an instant (ms), or null when it is "when the running review ends". */
   | ({ action: 'wait'; until: number | null } & WaitReason)
 
@@ -288,6 +289,8 @@ export type DecideInput = {
   queued: number
   /** The earliest time a queued first review that is still waiting for its head to stand still may start; absent or null when none waits. */
   firstReviewReadyAt?: number | null
+  /** Queued reviews of the owner's own pull requests that `queued` leaves out: they wait for colleagues' ones. */
+  ownWaiting?: number
   /** A review is in progress. */
   running: boolean
   /** Reviews are paused: by the owner, or by PRowlet itself (see `pausedFor`). */
@@ -348,7 +351,9 @@ export function decide(input: DecideInput): NextAction {
   }
   const ready = input.firstReviewReadyAt
   const stillWaiting = ready !== undefined && ready !== null && ready > now
-  if (input.queued === 0 && !stillWaiting) return { action: 'idle' }
+  if (input.queued === 0 && !stillWaiting) {
+    return (input.ownWaiting ?? 0) > 0 ? { action: 'idle', ownWaiting: true } : { action: 'idle' }
+  }
 
   const blocks: ({ until: number } & WaitReason)[] = []
   const pause = input.usagePause
@@ -414,7 +419,11 @@ export function decide(input: DecideInput): NextAction {
 /** One line for `status` and the log: what is being waited for, and until when in the owner's time. */
 export function describeNextAction(action: NextAction, timeZone: string): string {
   if (action.action === 'run') return 'ready to review the next pull request'
-  if (action.action === 'idle') return 'nothing is waiting for a review'
+  if (action.action === 'idle') {
+    return action.ownWaiting === true
+      ? `waiting: ${OWN_WAITS_WORDS}`
+      : 'nothing is waiting for a review'
+  }
   const until = action.until === null ? '' : ` until ${formatLocal(action.until, timeZone)}`
   switch (action.reason) {
     case 'already-running':

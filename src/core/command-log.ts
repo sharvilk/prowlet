@@ -4,15 +4,18 @@
 //
 // `prowlet log [--last <n>]`: what PRowlet did, oldest first, from the history in the state
 // database (the newest `history_rows_kept` rows are kept, when that is set). Each row is a time in your zone, the pull request
-// when there is one, and a fixed sentence: nothing a pull request or the model wrote.
+// when there is one (marked `(your own)` for one the owner opened), and a fixed sentence: nothing a pull request or the
+// model wrote.
 //
 //   2026-11-25 14:03  acme/api#412  1a2b3c4  review done: 2 findings
 
+import { ownPullsOf } from './ownMode.js'
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
 import type { UnrecognisedFailure } from './watch-types.js'
 import { formatLocal } from './zonedTime.js'
+import { OWN_MARK } from './command-usage.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
 export const DEFAULT_LOG_ROWS = 50
@@ -34,11 +37,13 @@ export async function logCommand(context: CommandContext): Promise<number> {
       context.io.out('nothing has happened yet\n')
       return EXIT_OK
     }
+    const openedByOwner = ownPullsOf(store, config.github.account)
     const lines = events.map((e) => {
+      const own = openedByOwner(e.repo, e.number) ? `  ${OWN_MARK}` : ''
       const what =
         e.repo === null
           ? ''
-          : `${e.number === null ? e.repo : `${e.repo}#${e.number}`}${e.headSha === null ? '' : `  ${shortSha(e.headSha)}`}  `
+          : `${e.number === null ? e.repo : `${e.repo}#${e.number}`}${e.headSha === null ? '' : `  ${shortSha(e.headSha)}`}${own}  `
       return `${formatLocal(e.at, config.schedule.timeZone)}  ${what}${e.detail}`
     })
     context.io.out(`${lines.join('\n')}\n`)

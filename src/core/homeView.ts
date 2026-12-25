@@ -142,9 +142,9 @@ const SENTENCE_GROUP: ReadonlyMap<string, HomeGroupKey> = new Map([
     ([reason, group]): [string, HomeGroupKey] => [NEEDS_YOU_SUMMARIES[reason], group],
   ),
   [SCAN_UNREAD_SUMMARY, REASON_GROUP.pretrust_hit],
-  ...ENGINE_GROUP.map(([kind, group]): [string, HomeGroupKey] => [
-    failureSentence(engineReason(kind)),
-    group,
+  ...ENGINE_GROUP.flatMap(([kind, group]): [string, HomeGroupKey][] => [
+    [failureSentence(engineReason(kind)), group],
+    [failureSentence(engineReason(kind), true), group],
   ]),
 ])
 
@@ -245,6 +245,8 @@ export type HomeJob = {
   /** When the review was claimed (reviewing) or the request was found (next). */
   at: number
   url: string | null
+  /** A queued review of the owner's own pull request, which gives way to every colleague's. */
+  own?: true
 }
 
 export type HomeInput = {

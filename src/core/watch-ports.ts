@@ -97,7 +97,7 @@ export type NewJob = Omit<
   rereview?: boolean
   /** With `rereview`: it carries a review that had started to a new head (see `QueuedJob.began`). */
   began?: boolean
-  /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
+  /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`), and absent means false. A job that is not a re-review counts as requested unless this is false, as for the owner's own pull request. */
   ownerRequested?: boolean
   /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
   requestSpent?: boolean
@@ -417,6 +417,18 @@ export type PullSince = {
   jobs: PullSinceJob[]
 }
 
+/** A review of one of the owner's own pull requests that sent nothing to GitHub. */
+export type OwnReview = {
+  jobId: number
+  repo: string
+  number: number
+  title: string
+  /** How many findings the review kept; null when the job does not say. */
+  findings: number | null
+  /** When the outcome was recorded. */
+  at: number
+}
+
 export type StoredOutcome = Omit<
   NewOutcome,
   'holdsApproval' | 'unconfirmedApproval' | 'heldUnread' | 'heldMinors'
@@ -501,6 +513,8 @@ export type NotificationStore = {
   markTouched(id: number, now: number): void
   /** Marks the job's open `needs_you` rows as touched, so no reminder follows once the matter is settled. */
   touchJobNotifications(jobId: number, now: number): void
+  /** Replaces one row's sentence with another of PRowlet's own. */
+  rewordNotification(id: number, summary: string): void
   /** Marks the item reminded and writes its `reminder` row, in one transaction; false when it was already reminded. */
   raiseReminder(id: number, reminder: NewNotification): boolean
   /** A failed read of GitHub: look at the item again at `at`. */
@@ -541,6 +555,13 @@ export type WatchStore = NotificationStore & {
     since: number,
     limit: number,
   ): { total: number; rows: SkippedCheck[] }
+  /**
+   * The repositories where a pull request of the owner's own was left alone at `since` or later, once each and at most
+   * 1,000: every one that was read, however it was heard of.
+   */
+  listOwnSkips(since: number): string[]
+  /** The pull requests with a job whose author is `author`, whatever the letter case, as `owner/repo#N`. */
+  listPullsBy(author: string): string[]
   /**
    * Saves what was decided about one pull request and, when it is to be reviewed, its job, in one
    * transaction. A job for a head the pull request already has is a duplicate and changes nothing.
@@ -762,6 +783,11 @@ export type WatchStore = NotificationStore & {
   listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
+  /**
+   * The pull requests of `login` whose newest recorded review was not posted, newest first, at most `limit`. A pull
+   * request whose outcomes were forgotten (it was closed) is not among them.
+   */
+  listOwnReviews(login: string, limit: number): OwnReview[]
   /** Pull requests with a not-forgotten approved or needs_you outcome (also draft and posted with `withFollowUps`), newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
   listOutcomePulls(
     limit: number | null,

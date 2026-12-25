@@ -161,6 +161,17 @@ const CHECK_REQUEST = 'Check requested changes'
  */
 const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['Merged while PRowlet was reading it', 'Merged meanwhile'],
+  ['Fix before merging', 'Fix before merging'],
+  ['Fix first', 'Fix before merging'],
+  ['PRowlet could not review it', 'Could not review it'],
+  ['PRowlet did not post its review of your own', 'Your review not posted'],
+  ['PRowlet posted nothing on your own', 'Nothing posted on yours'],
+  ['PRowlet posted its review of your own', 'Posted on yours'],
+  ['The review tried a tool call', 'A refused tool call'],
+  ['PRowlet could not check this pull request in full', 'Not checked in full'],
+  ['The safety scan found a match', 'Safety scan matched'],
+  ['The change adds invisible characters', 'Invisible characters'],
+  ['Redacted in the review', 'Redacted in the review'],
   ['There was nothing PRowlet could read', 'No readable files'],
   ['PRowlet could not decide what to post', 'What to post is unclear'],
   ['The review could not be written', "Couldn't post the review"],

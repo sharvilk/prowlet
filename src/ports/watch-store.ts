@@ -2,6 +2,7 @@
 // queue, what was decided about each pull request and a few small values. Schema changes are
 // numbered migrations tracked in `PRAGMA user_version`; a file from a newer PRowlet is refused.
 
+import { OWN_DISMISSED_SINCE, OWN_IDLE_SUMMARIES } from '../core/ownWords.js'
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -861,11 +862,25 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
 
+/** The statement behind `listOwnReviews`: the newest outcome of each pull request, kept when nothing was written for it. */
+export const LIST_OWN_REVIEWS_SQL = `SELECT id, repo, number, title, findings, outcome_at FROM jobs AS j
+         WHERE outcome = 'needs_you' AND review_id IS NULL AND outcome_forgotten_at IS NULL AND lower(author) = lower(?)
+           AND NOT EXISTS (SELECT 1 FROM jobs AS later
+                           WHERE later.repo = j.repo AND later.number = j.number AND later.outcome IS NOT NULL
+                             AND later.outcome_forgotten_at IS NULL
+                             AND (later.outcome_at > j.outcome_at OR (later.outcome_at = j.outcome_at AND later.id > j.id)))
+         ORDER BY outcome_at DESC, id DESC LIMIT ?`
+
 /** The statements behind `listArrivals`, `listFinishedReviews` and `countNotificationsSince`; exported so a test can read their query plans. */
 export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
 export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revived_at, created_at) AS requested, asked, promoted
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
+/** Leaves out the notices that only say nothing was posted on the owner's own pull request: they are left to nobody. */
+const NOT_IDLE_OWN_SQL = `(kind <> 'needs_you' OR summary IS NULL OR (summary NOT IN (${OWN_IDLE_SUMMARIES.map(
+  (said) => `'${said.replaceAll("'", "''")}'`,
+).join(', ')}) AND summary NOT LIKE '%${OWN_DISMISSED_SINCE}'))`
+
 /**
  * A posted review whose summary starts with the words of a request for changes is told apart in SQL: a request is its
  * own kind in a count, never a Comment (`requested`).
@@ -873,10 +888,10 @@ export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revi
 const IS_REQUEST_SQL = `(kind = 'posted' AND summary IS NOT NULL AND substr(summary, 1, ${REQUEST_PREFIX.length}) = '${REQUEST_PREFIX}')`
 const COUNTED_KIND_SQL = `CASE WHEN ${IS_REQUEST_SQL} THEN 'requested' ELSE kind END`
 export const COUNT_NOTIFICATIONS_SQL = `SELECT ${COUNTED_KIND_SQL} AS kind, COUNT(*) AS n FROM notifications
-  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY 1`
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' AND ${NOT_IDLE_OWN_SQL} GROUP BY 1`
 /** The statement behind `countReviewsEndedSince`: the notices a review's own end raised (a notice raised later about the same review, such as a held approval or a push, carries an episode and is left out); exported so a test can read its query plan. */
 export const COUNT_REVIEWS_ENDED_SQL = `SELECT ${COUNTED_KIND_SQL} AS kind, COUNT(*) AS n FROM notifications
-  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND episode IS NULL AND kind <> 'reminder' GROUP BY 1`
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND episode IS NULL AND kind <> 'reminder' AND ${NOT_IDLE_OWN_SQL} GROUP BY 1`
 /** The statement behind `countFinishedByRepoSince`; exported so a test can read its query plan. The index is named because left alone the planner walks the whole repository index to avoid the GROUP BY's sort. */
 export const COUNT_FINISHED_BY_REPO_SQL = `SELECT repo, COUNT(*) AS n FROM notifications INDEXED BY notifications_by_time
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind IN ('approved', 'posted', 'no_findings', 'failed')
@@ -1293,6 +1308,9 @@ function toCheck(row: Row): StoredCheck {
  * file is made owner-only (0600) in a 0700 folder before SQLite touches it, so its journal files
  * inherit that mode.
  */
+const OWN_SKIPS = `SELECT DISTINCT repo FROM pr_checks
+  WHERE verdict = 'skipped' AND reason = 'own_pull_request' AND checked_at >= ? ORDER BY repo LIMIT 1000`
+
 export type StateReader = {
   getState(): WatchState
   listJobs(states: readonly QueueState[]): QueuedJob[]
@@ -1300,6 +1318,8 @@ export type StateReader = {
   listPins(): RepoPin[]
   /** The requests for changes that stand or are being written, oldest first; none when the file predates the request ledger. */
   listStandingChangeRequests(): StoredChangeRequest[]
+  /** The repositories with a pull request of the owner's own left alone at `since` or later. */
+  listOwnSkips(since: number): string[]
   /** Every stored pass since `since` (null for all time), oldest first; none when the file predates the table. */
   listUsage(since: number | null): StoredPassUsage[]
   /** The notes ever given to a review, with when and how often; none when the file predates the table. */
@@ -1385,6 +1405,13 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
       } catch (error) {
         // A file from before the request ledger has no such table: nothing stands.
         if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listOwnSkips(since) {
+      try {
+        return (db.prepare(OWN_SKIPS).all(since) as Row[]).map((r) => r['repo'] as string)
+      } catch {
         throw new StoreError('the state database could not be read')
       }
     },
@@ -1729,6 +1756,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
     },
 
+    listPullsBy(author: string): string[] {
+      return all(
+        'SELECT DISTINCT repo, number FROM jobs WHERE author = ? COLLATE NOCASE',
+        author,
+      ).map((r) => `${r['repo'] as string}#${r['number'] as number}`)
+    },
+
+    listOwnSkips(since: number): string[] {
+      return all(OWN_SKIPS, since).map((r) => r['repo'] as string)
+    },
+
     saveCheck(check: StoredCheck, job?: NewJob, alsoUnder?: string): SaveResult {
       return transaction(() => {
         run(
@@ -1790,9 +1828,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         }
         const now = check.checkedAt
         const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
-        // A job the watcher queued passed the requested-reviewer gate; a re-review only when the job it came from did.
+        // A job the watcher queued passed the requested-reviewer gate, but for the owner's own, which says so; a re-review
+        // only when the job it came from did.
         const ownerRequested =
-          job.rereview === true ? (job.ownerRequested === true || carried > 0 ? 1 : 0) : 1
+          job.rereview === true
+            ? job.ownerRequested === true || carried > 0
+              ? 1
+              : 0
+            : job.ownerRequested === false
+              ? 0
+              : 1
         const requestSpent = job.rereview === true && job.requestSpent === true ? 1 : 0
         const existing = get(
           'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',
@@ -3027,6 +3072,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       ).map(toReviewRecord)
     },
 
+    listOwnReviews(login, limit) {
+      return all(LIST_OWN_REVIEWS_SQL, login, Math.max(0, Math.floor(limit))).map((row) => ({
+        jobId: row['id'] as number,
+        repo: row['repo'] as string,
+        number: row['number'] as number,
+        title: row['title'] as string,
+        findings: typeof row['findings'] === 'number' ? row['findings'] : null,
+        at: row['outcome_at'] as number,
+      }))
+    },
+
     listOutcomes(repo, number) {
       checkRepo(repo)
       checkNumber(number)
@@ -3605,7 +3661,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          WHERE kind IN ('draft_ready', 'needs_you') AND notified_at IS NOT NULL AND dry = 0 AND reminded = 0
            AND (last_touched_at IS NULL OR last_touched_at < notified_at)
            AND (touch_retry_at IS NULL OR touch_retry_at <= ?)
-           AND (episode IS NULL OR episode NOT LIKE ?)
+           AND (episode IS NULL OR episode NOT LIKE ?) AND ${NOT_IDLE_OWN_SQL}
          ORDER BY notified_at, id LIMIT 200`,
         now,
         `${REQUEST_ADOPTED_EPISODE}%`,
@@ -3628,6 +3684,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     markTouched(id, now) {
       run('UPDATE notifications SET last_touched_at = ? WHERE id = ?', now, id)
+    },
+
+    rewordNotification(id, summary) {
+      run(`UPDATE notifications SET summary = ? WHERE id = ?`, summary, id)
     },
 
     touchJobNotifications(jobId, now) {

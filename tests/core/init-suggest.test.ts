@@ -56,7 +56,7 @@ describe('init picker: which account it reads as', () => {
   it('pins the account init is about to pin before the first GitHub read', async () => {
     const github = new FakeGithub()
     github.on('/search/issues', () => json(200, searchJson(hits('acme/api', 1))))
-    const r = await rig({ interactive: true, passOnSleep: 1, answers: ['octo/app', '', 'n'] })
+    const r = await rig({ interactive: true, passOnSleep: 1, answers: ['octo/app', '', 'n', 'n'] })
     const events: string[] = []
     r.ports.app.pinAccount = (login) => void events.push(`pin:${login}`)
     r.ports.app.github = () => {
@@ -85,7 +85,7 @@ describe('init picker: what it shows', () => {
         ...hits('BETA/B', 1, 60),
         ...hits('acme/cli', 1),
       ],
-      { answers: ['octo/app', '', 'n'] },
+      { answers: ['octo/app', '', 'n', 'n'] },
     )
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0, out)
@@ -101,7 +101,7 @@ describe('init picker: what it shows', () => {
   })
 
   it('counts a pull request once when both searches return it', async () => {
-    const r = await pickerRig(hits('A/B', 1), hits('a/b', 1), { answers: ['', '', 'n'] })
+    const r = await pickerRig(hits('A/B', 1), hits('a/b', 1), { answers: ['', '', 'n', 'n'] })
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0, out)
     assert.ok(out.includes('  1. a/b (1)\n'), out)
@@ -111,7 +111,7 @@ describe('init picker: what it shows', () => {
     const many = Array.from({ length: 12 }, (_, i) =>
       hits(`acme/r${String(i).padStart(2, '0')}`, 1, i + 1),
     ).flat()
-    const r = await pickerRig(many, [], { answers: ['acme/r00', '', 'n'] })
+    const r = await pickerRig(many, [], { answers: ['acme/r00', '', 'n', 'n'] })
     const { out } = await r.prowlet('init')
     assert.ok(out.includes('  10. acme/r09 (1)'))
     assert.ok(!out.includes('11. '))
@@ -119,7 +119,7 @@ describe('init picker: what it shows', () => {
   })
 
   it('reads both searches, first page only, the second dated 30 days before the injected clock', async () => {
-    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['acme/api', '', 'n'] })
+    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['acme/api', '', 'n', 'n'] })
     await r.prowlet('init')
     const paths = r.github.paths('/search/issues').map(decodeURIComponent)
     assert.equal(paths.length, 2)
@@ -136,7 +136,7 @@ describe('init picker: what it shows', () => {
 describe('init picker: the answer', () => {
   it('Enter takes every listed repository', async () => {
     const r = await pickerRig(hits('Acme/API', 2), hits('acme/web', 1, 9), {
-      answers: ['', '', 'n'],
+      answers: ['', '', 'n', 'n'],
     })
     const { code, err } = await r.prowlet('init')
     assert.equal(code, 0, err)
@@ -145,13 +145,13 @@ describe('init picker: the answer', () => {
   })
 
   it('only spaces also take every listed repository', async () => {
-    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['   ', '', 'n'] })
+    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['   ', '', 'n', 'n'] })
     await r.prowlet('init')
     assert.ok((r.files.files.get(CONFIG)?.text ?? '').includes('[repos."acme/api"]'))
   })
 
   it('a typed list replaces them', async () => {
-    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['other/*', '', 'n'] })
+    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['other/*', '', 'n', 'n'] })
     await r.prowlet('init')
     const text = r.files.files.get(CONFIG)?.text ?? ''
     assert.ok(text.includes('[repos."other/*"]'))
@@ -177,7 +177,7 @@ describe('init picker: when it cannot read', () => {
   for (const [name, reply] of failures) {
     it(`${name}: one line, the question as before, init goes on`, async () => {
       const github = new FakeGithub().on('/search/issues', reply as () => HttpResponse)
-      const r = await withGithub(github, { answers: ['octo/app', '', 'n'] })
+      const r = await withGithub(github, { answers: ['octo/app', '', 'n', 'n'] })
       const { code, out, err } = await r.prowlet('init')
       assert.equal(code, 0, err)
       assert.equal(out.split(UNREADABLE).length, 2)
@@ -203,7 +203,7 @@ describe('init picker: when it cannot read', () => {
             ? (reply as () => HttpResponse)()
             : json(200, searchJson(hits('acme/api', 2))),
         )
-        const r = await withGithub(github, { answers: ['', '', 'n'] })
+        const r = await withGithub(github, { answers: ['', '', 'n', 'n'] })
         const { code, out, err } = await r.prowlet('init')
         assert.equal(code, 0, err)
         assert.ok(out.includes('  1. acme/api (2)\n'), out)
@@ -219,7 +219,7 @@ describe('init picker: when it cannot read', () => {
         ? json(500, {})
         : json(200, searchJson([])),
     )
-    const r = await withGithub(github, { answers: ['octo/app', '', 'n'] })
+    const r = await withGithub(github, { answers: ['octo/app', '', 'n', 'n'] })
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0)
     assert.ok(!out.includes(ASKING) && !out.includes(UNREADABLE))
@@ -227,7 +227,7 @@ describe('init picker: when it cannot read', () => {
   })
 
   it('a read slower than the limit abandons the GitHub reads', async () => {
-    const r = await pickerRig([], [], { answers: ['octo/app', '', 'n'] }, true)
+    const r = await pickerRig([], [], { answers: ['octo/app', '', 'n', 'n'] }, true)
     await r.prowlet('init')
     const signals = r.github.calls.map((c) => c.options.signal)
     assert.equal(signals.length, 2)
@@ -235,7 +235,7 @@ describe('init picker: when it cannot read', () => {
   })
 
   it('a finished read stops the 5 second timer', async () => {
-    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['acme/api', '', 'n'] })
+    const r = await pickerRig(hits('acme/api', 1), [], { answers: ['acme/api', '', 'n', 'n'] })
     const timers: { ms: number; signal: AbortSignal | undefined }[] = []
     r.ports.deadlines = {
       sleep: (ms, signal) => {
@@ -250,7 +250,7 @@ describe('init picker: when it cannot read', () => {
   })
 
   it('app.github() throwing: one line, the question as before', async () => {
-    const r = await rig({ interactive: true, passOnSleep: 1, answers: ['octo/app', '', 'n'] })
+    const r = await rig({ interactive: true, passOnSleep: 1, answers: ['octo/app', '', 'n', 'n'] })
     r.ports.app.github = () => {
       throw new Error('no login')
     }
@@ -261,7 +261,7 @@ describe('init picker: when it cannot read', () => {
   })
 
   it('a read slower than the limit: one line, the question as before', async () => {
-    const r = await pickerRig([], [], { answers: ['octo/app', '', 'n'] }, true)
+    const r = await pickerRig([], [], { answers: ['octo/app', '', 'n', 'n'] }, true)
     const { code, out, err } = await r.prowlet('init')
     assert.equal(code, 0, err)
     assert.ok(out.includes(UNREADABLE))
@@ -269,7 +269,7 @@ describe('init picker: when it cannot read', () => {
   })
 
   it('no repositories found: no list and no line, the question as before', async () => {
-    const r = await pickerRig([], [], { answers: ['octo/app', '', 'n'] })
+    const r = await pickerRig([], [], { answers: ['octo/app', '', 'n', 'n'] })
     const { code, out } = await r.prowlet('init')
     assert.equal(code, 0)
     assert.ok(!out.includes(ASKING) && !out.includes(UNREADABLE))

@@ -328,7 +328,7 @@ const NAMED_MAX = 4
  * the claim and its count, so a line cut short still says it; then at most four findings, a security one first and
  * named as such, then how many more.
  */
-export function sameProblemSentence(others: readonly HoldingFinding[]): string {
+export function sameProblemSentence(others: readonly HoldingFinding[], own = false): string {
   if (others.length === 0) return ''
   const ordered = [...others.filter((o) => o.security), ...others.filter((o) => !o.security)]
   const names = ordered
@@ -341,6 +341,11 @@ export function sameProblemSentence(others: readonly HoldingFinding[]): string {
       : names.length === 1
         ? (names[0] as string)
         : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] as string}`
+  if (own) {
+    return others.length === 1
+      ? `1 more finding is the same problem and is still listed: ${named}; dismiss it too if it is not a problem.`
+      : `${others.length} more findings are the same problem and are still listed: ${named}; dismiss them too if they are not a problem.`
+  }
   return others.length === 1
     ? `1 more finding is the same problem and still holds the approval: ${named}; dismiss it too if it is not a problem.`
     : `${others.length} more findings are the same problem and still hold the approval: ${named}; dismiss them too if they are not a problem.`
@@ -407,6 +412,8 @@ export type GoneDismissal = {
 
 /** What the owner sees of one pull request's findings: the holding ones and the dismissals the newest record no longer shows. */
 export type FindingsView = {
+  /** The pull request is the owner's own: nobody approves it, so no view speaks of holding an approval. */
+  own?: true
   /** The head the newest review record was made at. */
   head: string
   /** Each holding finding, with whether PRowlet's standing request for changes on the pull request rests on it. */
@@ -426,24 +433,28 @@ export function findingsViewOf(
   dismissals: readonly StoredDismissal[],
   foldDuplicates?: boolean,
   requestKeys: readonly string[] = [],
+  own = false,
 ): FindingsView | null {
   if (record === null) return null
-  const holding = holdingFindingsOf(record, settings, dismissals, foldDuplicates).map(
-    (finding) => ({
-      ...finding,
-      restsRequest: requestKeys.includes(finding.key),
-      path: cleanLine(finding.path, SHOWN_MAX),
-      title: cleanLine(finding.title, SHOWN_MAX),
-      fixFirst:
-        finding.fixFirst === null
-          ? null
-          : { why: cleanLine(unescapeMarkdown(finding.fixFirst.why), MUST_FIX_LIMIT) },
-      dismissed:
-        finding.dismissed === null
-          ? null
-          : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
-    }),
-  )
+  // `lenient` lets a colleague's minors follow; what the notice asks the owner to fix in their own counts them
+  const rule: HoldSettings =
+    own && settings.approvalMode === 'lenient'
+      ? { ...settings, approvalMode: 'balanced' }
+      : settings
+  const holding = holdingFindingsOf(record, rule, dismissals, foldDuplicates).map((finding) => ({
+    ...finding,
+    restsRequest: requestKeys.includes(finding.key),
+    path: cleanLine(finding.path, SHOWN_MAX),
+    title: cleanLine(finding.title, SHOWN_MAX),
+    fixFirst:
+      finding.fixFirst === null
+        ? null
+        : { why: cleanLine(unescapeMarkdown(finding.fixFirst.why), MUST_FIX_LIMIT) },
+    dismissed:
+      finding.dismissed === null
+        ? null
+        : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
+  }))
   const shown = new Set(holding.map((finding) => finding.key))
   const gone = [...liveDismissals(dismissals).values()]
     .filter((entry) => !shown.has(entry.fingerprint))
@@ -460,6 +471,7 @@ export function findingsViewOf(
   const first = scan === null ? undefined : stopLines(scan)[0]
   return {
     head: record.headSha,
+    ...(own ? { own: true as const } : {}),
     holding,
     gone,
     ...(first === undefined ? {} : { stop: cleanLine(plainOf(first), SHOWN_MAX) }),

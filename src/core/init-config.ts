@@ -55,11 +55,14 @@ export function newConfigText(input: {
   macos: boolean
   /** The login to pin, written as `[github] account`. */
   account: string
+  /** The owner said yes to having their own pull requests reviewed. */
+  ownPrivate?: boolean
 }): string {
   return [
     '# PRowlet settings, written by `prowlet init`. A key that is not here has its default.',
     '[watch]',
     'allow = "list"',
+    ...(input.ownPrivate === true ? ['own_pull_requests = "private"'] : []),
     '',
     '[schedule]',
     'wait_for_interactive = false',
@@ -80,6 +83,8 @@ export type Wanted = {
   webhook?: string | undefined
   /** The login to pin. */
   account?: string | undefined
+  /** Set `[watch] own_pull_requests = "private"`; asked for by a question of its own, so `describeChanges` has no line. */
+  ownPrivate?: boolean
 }
 
 const sameAccount = (have: string | null, want: string): boolean =>
@@ -172,6 +177,7 @@ export function applyEdits(text: string, wanted: Wanted, timeZone: string): stri
   }
   if (wanted.webhook !== undefined) setKey(blocks, 'notify', 'webhook', quote(wanted.webhook))
   if (wanted.account !== undefined) setKey(blocks, 'github', 'account', quote(wanted.account))
+  if (wanted.ownPrivate === true) setKey(blocks, 'watch', 'own_pull_requests', quote('private'))
   const edited = blocks.flatMap((b) => b.lines).join('\n')
   return resolveUnpinnedConfig(edited, timeZone).ok ? edited : null
 }

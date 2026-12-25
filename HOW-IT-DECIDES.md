@@ -112,11 +112,20 @@ again or ask PRowlet yourself. It still comments.
 
 ### Your own pull requests will be reviewed too, if you want
 
-**Decided 2026-12-24.** Today PRowlet skips them. It will be able to watch and review them: privately, where you see the
-findings and GitHub shows nothing, or with a comment where you say so. GitHub lets nobody approve their own pull request
+**Decided 2026-12-24.** So far PRowlet skips them. It will be able to watch and review them: privately, where you see
+the findings and GitHub shows nothing, or with a comment where you say so. They are read again after new commits, like
+anybody's, and always wait behind the pull requests that ask for you. GitHub lets nobody approve their own pull request
 or ask for changes on it, so neither will PRowlet.
 
+It stays off after an upgrade: setup asks, and nobody's Claude seat is used for something new without a yes. What is
+already open when you turn it on for a repository waits until you start it.
+
 **Why.** The best moment to hear about a problem is before anyone else spends time on it.
+
+**Considered:** reading each one once, and again only when you ask. That would cost less, but what you change after
+the first look would then go unread.
+
+**Setting:** `own_pull_requests` in `[watch]`, or for one repository.
 
 ### Size does not stop a review
 

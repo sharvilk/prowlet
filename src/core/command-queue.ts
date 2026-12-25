@@ -9,9 +9,11 @@
 //     acme/api#9    9f8e7d6  changed 2 h ago  the review ran out of time
 //   done, dropped, superseded: only those from today (your time zone)
 
+import { isOwnPull } from './publication-policy.js'
 import type { CommandContext } from './commands.js'
 import { failureSentence, formatAge, shortSha } from './history.js'
-import { QUEUE_SECTIONS } from './stateWords.js'
+import { givesWay } from './ownQueue.js'
+import { OWN_WAITS_WORDS, QUEUE_SECTIONS } from './stateWords.js'
 import type { QueuedJob } from './watch-types.js'
 import { localDay } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
@@ -28,6 +30,7 @@ export async function queueCommand(context: CommandContext): Promise<number> {
     const zone = config.schedule.timeZone
     const today = localDay(now, zone)
     const jobs = store.listJobs()
+    const { login } = store.getState()
     const out: string[] = []
     for (const section of QUEUE_SECTIONS) {
       let rows = jobs.filter((j) => j.state === section.state)
@@ -40,7 +43,7 @@ export async function queueCommand(context: CommandContext): Promise<number> {
       const shown = rows.slice(0, ROWS_PER_STATE)
       // The sentence after `changed <age> ago` lines up whatever the longest age is.
       const width = Math.max(...shown.map((job) => changedText(job, now).length))
-      for (const job of shown) out.push(`  ${describe(job, now, width)}`)
+      for (const job of shown) out.push(`  ${describe(job, now, width, login)}`)
       if (rows.length > ROWS_PER_STATE) out.push(`  ... and ${rows.length - ROWS_PER_STATE} more`)
     }
     context.io.out(out.length === 0 ? 'nothing in the queue\n' : `${out.join('\n')}\n`)
@@ -52,14 +55,15 @@ function changedText(job: QueuedJob, now: number): string {
   return `changed ${formatAge(now - job.updatedAt)} ago`
 }
 
-function describe(job: QueuedJob, now: number, width: number): string {
+function describe(job: QueuedJob, now: number, width: number, login: string | null): string {
   const head = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}`
   const changed = changedText(job, now)
   if (job.state === 'failed' || job.state === 'dropped') {
-    return `${head}  ${changed.padEnd(width)}  ${failureSentence(job.failure)}`
+    return `${head}  ${changed.padEnd(width)}  ${failureSentence(job.failure, isOwnPull(job.author, login))}`
   }
   if (job.state === 'done' && job.findings !== null) {
     return `${head}  ${changed.padEnd(width)}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
   }
-  return `${head}  ${changed}`
+  const own = job.state === 'queued' && givesWay(job, login) ? `  ${OWN_WAITS_WORDS}` : ''
+  return `${head}  ${changed}${own}`
 }

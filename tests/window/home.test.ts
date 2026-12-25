@@ -457,6 +457,7 @@ describe('the lists panel', () => {
       'approved',
       'none',
       'failed',
+      'own',
     ])
   })
 

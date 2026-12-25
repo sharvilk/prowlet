@@ -25,6 +25,7 @@ const NOW = 1_000
 const CONFIG_TEXT = [
   '[watch]',
   'allow = "list"',
+  'own_pull_requests = "off"',
   '[schedule]',
   'wait_for_interactive = false',
   '[notify]',

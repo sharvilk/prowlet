@@ -15,6 +15,7 @@
 
 import { CHOICES, runDoctor } from './doctor-checks.js'
 import type { DoctorStage } from './doctor-checks.js'
+import { OWN_CHECK_ID } from './doctor-own.js'
 import { CHECK_TIMEOUT_MS } from './init-checks.js'
 import { progress, shortReason, takePlain } from './progress.js'
 import type { Progress, StepSpec } from './progress.js'
@@ -155,7 +156,9 @@ function report(
     )
   } else if (view.live) {
     for (const r of results) {
-      if (r.status === 'warn') for (const line of printed(r)) view.line(besideTheList(line))
+      // the owner's own pull requests: information, but the one place a person at a terminal would read it
+      if (r.status === 'warn' || r.id === OWN_CHECK_ID)
+        for (const line of printed(r)) view.line(besideTheList(line))
     }
     view.line('Every check, and the choices that are yours: `prowlet doctor --plain`')
     for (const r of failures) {

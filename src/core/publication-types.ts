@@ -4,7 +4,7 @@ import type { BigHold, NotApprovedWhy } from './approvalGates.js'
 import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
 import type { RedactionKinds } from './redact.js'
-import type { ApprovalMode, PublishMode } from './watch-scope.js'
+import type { OwnPullRequests, ApprovalMode, PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
   /** Why a big pull request was not reviewed as it should be; then it is never approved. */
@@ -210,6 +210,8 @@ export type PolicyInput = {
   approval: ApprovalInput
   /** What a request for changes needs; absent counts as off. */
   changes?: ChangesInput
+  /** `own_pull_requests` for this repository; read only for the owner's own pull request, where anything but `post` posts nothing. */
+  ownPullRequests?: OwnPullRequests
 }
 
 export type SilentReason = 'own_pull_request' | 'clean_pass_not_approved'

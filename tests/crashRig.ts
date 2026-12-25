@@ -99,6 +99,8 @@ export function world(folder: string) {
   const sent: NotifyEvent[] = []
   const state = {
     head: HEAD1,
+    /** Set to make the pull request this login's own: nobody is asked to review it then. */
+    author: undefined as string | undefined,
     nextId: 9000,
     armed: null as CrashPoint | 'next-get' | null,
     reviewerRuns: 0,
@@ -161,7 +163,12 @@ export function world(folder: string) {
       )
     }
     return json(200, {
-      ...(pullJson({ number: 1, head: state.head, users: ownerSpoke() ? [] : [OWNER] }) as object),
+      ...(pullJson({
+        number: 1,
+        head: state.head,
+        users: ownerSpoke() || state.author !== undefined ? [] : [OWNER],
+        ...(state.author === undefined ? {} : { author: state.author }),
+      }) as object),
       mergeable: !state.conflict,
       mergeable_state: state.conflict ? 'dirty' : 'clean',
     })
@@ -292,6 +299,8 @@ export type BootOptions = {
     /** The hook a big review is given to let ordinary ones pass. */
     standAside: (() => Promise<void>) | undefined
     signal: AbortSignal | undefined
+    /** Whether the reviewer was told the repository approves, so that a second reading may be worth paying for. */
+    approvingRepository: boolean | undefined
   }) => PanelReviewResult | Promise<PanelReviewResult>
   /** How far the clock moves when the process sleeps `ms`; default exactly `ms`. A jump is any other number. */
   advance?: (call: number, ms: number) => number
@@ -393,6 +402,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
           earlier: [...earlier],
           number: job.number,
           standAside: options.standAside,
+          approvingRepository: options.approvingRepository,
           keptPasses: options.keptPasses,
           signal,
         }),

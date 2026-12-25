@@ -393,6 +393,16 @@ chosen when nothing waits there). Every repository the settings name one by one 
 something waiting or finished in the last day. The finished lists have no repository filter yet. A list row whose pull
 request is queued again or being reviewed again carries a small tag ("Queued again · place 3", "Reviewing again").
 
+**Your own.** One more tab, last, only when `/api/inbox` carries `own`: your pull requests PRowlet reviewed and did not
+post, each tagged "Not posted" with its count of findings (green only where there are none). It has no "View all" screen.
+The "Jump to" palette finds them too. On the page of your own pull request nothing speaks of approving or of reviewing it
+yourself: the finding notes, headings and confirmation dialogs say what can follow later and what a review of it does on
+GitHub ("Nothing goes to GitHub" under `private`; a Comment under `post`). The reasons are labelled "Because" rather than
+"Stopped by", and "Why it needs you" is shown only where there is something to do. A row carries `own` (`private` or
+`post`), so "Review again" from the list asks the same; where the page cannot know, it says only that it costs one
+review of the latest commit. In "Next in line" the title comes first and "your own, after your colleagues' ones" has the
+line below. Under 900 px a row of Home's lists gives the title a line of its own.
+
 ## The list screens
 
 Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
@@ -829,7 +839,7 @@ No alert watches the tab: it runs in the owner's browser, and the service logs i
 | Keep this note               | the command refuses | "Could not do that: " and its sentence whole; the text stays in the field | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Remove note                  | a note in its row, after the dialog | "Removed note m-.... Reviews are no longer told it, and what it set aside holds again." | `tests/core/memoryWrite.test.ts`; the flow `remember a finding, keep a note and remove one` |
 | Dismiss finding              | another finding has the same title in the same file | the dialog names it and needs its box ticked; without it the command's own refusal is shown | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
-| Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued | the flow `dismiss a finding` |
+| Undo dismissal               | a dismissal exists (a holding finding, or `D1` for one the newest review no longer shows) | the command's sentence; the finding holds the approval again and a review is queued (none on your own pull request) | the flow `dismiss a finding` |
 | Pause / Resume               | running / paused / stale                        | "Paused. ..." / "Resumed. ..." / "Already paused. ..." / "Not paused."; during a usage-limit wait, when Claude is asked ("Claude is being asked now. ...")                                                                  | `tests/core/window-actions.test.ts` (`pause and resume answer with the sentences of...`); `says the window's own sentence for the known results of pause and resume, and drops backticks from any other` |
 | Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the change shows once it is done."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
 | Any action                   | the next action starts | the message of the action before goes at once, not when the next answer arrives | `takes the last message away when the next action starts, before anything is sent`; the flow `messages` |
@@ -865,7 +875,7 @@ cannot give is left out, not guessed.
 | Dismiss | On this Mac, On GitHub |
 | Remember this | Finding (id and file), Dismissal ("on this Mac, for this pull request only; you can undo it"), Note ("kept for <repository>; ..."); a reason field with its 300-character count; for a security finding the text says the dismissal works as usual, the note is told to later reviews and a note never sets a security finding aside |
 | Remove note | Note (its text), On this Mac ("Its text stays in PRowlet's notes log on this Mac") |
-| Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
+| Dismiss finding | Finding (id and file), On this Mac ("kept with your reason; you can undo it"), Next ("PRowlet tries to queue a review of the latest commit"; the text adds that other findings may still hold the approval and that the answer says whether a review was queued; on your own pull request no review is queued, there is no Next row, and the text says that the next review leaves it out); a required reason (a text area capped at the 300 characters the command keeps) and, when findings with the same title in the same file would also be reached, a box naming them that must be ticked. A blank reason or an unticked box keeps the dialog open with one sentence |
 | Undo dismissal | On this Mac ("the dismissal and its reason stay on record, marked undone") |
 | Pause, Resume | none |
 

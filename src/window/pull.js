@@ -40,10 +40,15 @@ const OUTCOME_WORDS = {
 }
 /** An outcome in words: a posted one is a request for changes when that commit's notice says so. */
 const outcomeWords = (o, doc) =>
-  o.kind === 'posted' &&
-  doc.notifications.some((n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested')
-    ? 'Requested changes on GitHub'
-    : (OUTCOME_WORDS[o.kind] ?? 'Did something')
+  // nobody is left to review the owner's own pull request
+  o.kind === 'needs_you' && doc.own !== undefined
+    ? 'Reviewed, not posted'
+    : o.kind === 'posted' &&
+        doc.notifications.some(
+          (n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested',
+        )
+      ? 'Requested changes on GitHub'
+      : (OUTCOME_WORDS[o.kind] ?? 'Did something')
 /** A notice in words: a held item's own headline where it has one. */
 const noticeWords = (n) => n.headline ?? kindWords(n.kind, n.why)
 /** The job's state in words; a finished job that stopped before reading the commit says so instead of "Finished". */
@@ -270,9 +275,17 @@ function holdNotes({ f, doc, head, now }, dismissed) {
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
     fixFirstNote(f.fixFirst),
-    f.canFollow === true ? h('p', { class: 'finding-note' }, FOLLOWS_WORDS) : null,
-    f.holdsNothing === true ? h('p', { class: 'finding-note' }, HOLDS_NOTHING_WORDS) : null,
-    f.countsAsMinor === true && f.holdsNothing !== true
+    f.canFollow === true
+      ? h(
+          'p',
+          { class: 'finding-note' },
+          doc.findings?.own === true ? OWN_FOLLOWS_WORDS : FOLLOWS_WORDS,
+        )
+      : null,
+    f.holdsNothing === true && doc.findings?.own !== true
+      ? h('p', { class: 'finding-note' }, HOLDS_NOTHING_WORDS)
+      : null,
+    f.countsAsMinor === true && f.holdsNothing !== true && doc.findings?.own !== true
       ? h('p', { class: 'finding-note' }, COUNTS_WORDS)
       : null,
     h(
@@ -294,6 +307,8 @@ function holdNotes({ f, doc, head, now }, dismissed) {
 }
 
 const FOLLOWS_WORDS = 'Can follow later: it does not hold the approval.'
+
+const OWN_FOLLOWS_WORDS = 'Can follow later.'
 
 const HOLDS_NOTHING_WORDS =
   'It does not hold the approval here: this repository approves with any number of minor findings.'
@@ -387,9 +402,10 @@ function goneCard(g, doc, head, now) {
  * The holding findings the review's own cards do not carry (`shown` has the ids that they do), and the dismissals the
  * newest review no longer shows. Null when there are none of either.
  */
-function holdingHeading(apart) {
+function holdingHeading(apart, own) {
   const all = (is) => apart.length > 0 && apart.every(is)
   if (all((f) => f.canFollow === true)) return 'Findings that can follow later'
+  if (own) return 'Findings'
   return all((f) => f.canFollow === true || f.holdsNothing === true)
     ? 'Findings that do not hold the approval'
     : 'Findings holding the approval'
@@ -406,7 +422,7 @@ function holdingBlock(doc, now, shown) {
     h(
       'div',
       { class: 'review-title' },
-      h('h2', { id: 'holding-h' }, holdingHeading(apart)),
+      h('h2', { id: 'holding-h' }, holdingHeading(apart, found.own === true)),
       h('span', { class: 'note' }, `commit ${short(found.head)}`),
     ),
     apart.map((f) => holdingCard(f, doc, found.head, now)),
@@ -1063,7 +1079,8 @@ function stopItem(doc, n, stop, now, many) {
       'dl',
       { class: 'stop-rows' },
       stopRow(
-        'Stopped by',
+        // nothing is stopped on the owner's own: these are reasons
+        doc.own === undefined ? 'Stopped by' : 'Because',
         lines.map((line) => h('span', { class: 'stop-line' }, pieceNodes(line))),
         stop.again === null ? null : h('span', { class: 'stop-line' }, stop.again),
       ),
@@ -1093,7 +1110,7 @@ function stopItem(doc, n, stop, now, many) {
               'data-key': 'copy-findings',
               'data-copy': 'findings',
             },
-            'Copy findings for the author',
+            doc.own === undefined ? 'Copy findings for the author' : 'Copy findings',
           ),
         )
       : null,
@@ -1106,8 +1123,11 @@ const NEXT_STEP = {
   draft_ready: 'Open the draft on GitHub to edit and send it, or Post it here.',
 }
 
-const nextStep = (n, zeroDraft) =>
-  zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
+const nextStep = (n, zeroDraft, own) => {
+  // a notice about the owner's own pull request says what there is to do itself
+  if (own && n.kind === 'needs_you') return undefined
+  return zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
+}
 
 /** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
 function quietWhy(doc) {
@@ -1185,8 +1205,12 @@ function detailPanels(doc, now, empty, waiting) {
                             }.`,
                           )
                         : null,
-                      nextStep(n, zeroDraft)
-                        ? h('span', { class: 'quiet' }, ` ${nextStep(n, zeroDraft)}`)
+                      nextStep(n, zeroDraft, doc.own !== undefined)
+                        ? h(
+                            'span',
+                            { class: 'quiet' },
+                            ` ${nextStep(n, zeroDraft, doc.own !== undefined)}`,
+                          )
                         : null,
                       ' ',
                       waitNode(n.at, now),

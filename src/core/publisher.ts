@@ -29,6 +29,7 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
+import { isOwnPull } from './publication-policy.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import {
   OUTSIDE_CLEARS,
@@ -359,6 +360,11 @@ export type CommentInput = Shared & {
   beforeSubmit: (live: LivePull) => Promise<NotPostedWhy | null>
   /** The id of a review the owner already submitted that carries this head's marker, or null (also when it is not there yet or the list cannot be read). */
   lookUpPosted: () => Promise<number | null>
+  /**
+   * The pull request is the owner's own: the Comment is the only thing that may be written. Without it nothing is
+   * written on an own pull request, and when the last look says no it leaves no draft either.
+   */
+  own?: true
 }
 
 /** Why the last look held an approval back, with the state notes it read when the pull request's state is the reason. */
@@ -519,6 +525,8 @@ export type PublishOutcome =
   | { kind: 'silent'; sentence: string }
   | { kind: 'needs_you_no_write'; sentence: string }
   | { kind: 'own_pull_request'; sentence: string }
+  /** The last look refused the Comment on the owner's own pull request: nothing was written, not even a draft. */
+  | { kind: 'own_not_posted'; why: NotPostedWhy; sentence: string }
   | { kind: 're_review_needed'; sentence: string }
   | { kind: 'closed'; sentence: string }
   | { kind: 'now_a_draft'; sentence: string }
@@ -592,6 +600,7 @@ export const SENTENCES = {
   request_unconfirmed:
     'nothing was written: an earlier attempt recorded a request for changes on this pull request and no review was found, so a second one is not made',
   own_pull_request: "nothing was written: the pull request is the owner's own",
+  own_not_posted: "nothing was written: the Comment on the owner's own pull request was not posted",
   re_review_needed:
     'nothing was written: the pull request moved since it was reviewed, so it needs a new review',
   closed: 'nothing was written: the pull request is closed or merged',
@@ -865,7 +874,8 @@ const MAX_FIX_FIRST = 20
 
 const STRICT_LINE = 'PRowlet approves nothing above a nit here.'
 /** The same, and nothing on a merged pull request, which nothing approves any more. */
-const strictLine = (input: ReadInput): string => (input.merged === null ? STRICT_LINE : '')
+const strictLine = (input: ReadInput): string =>
+  input.merged === null && input.own !== true ? STRICT_LINE : ''
 
 /**
  * Why a listed entry is there: the sentence its answer gave, else what holds it whatever was answered. A major or a
@@ -1035,7 +1045,13 @@ export function countLine(findings: PublishFindings): string {
 }
 
 /** The footer's first line: who the review was for and the commit it read. */
-export function footerFirstLine(ownerLogin: string, head: string, posted: boolean): string {
+export function footerFirstLine(
+  ownerLogin: string,
+  head: string,
+  posted: boolean,
+  own = false,
+): string {
+  if (own) return `PRowlet read this for its author · reviewed at ${head}`
   return posted
     ? `Posted by PRowlet for @${ownerLogin} · reviewed at ${head}`
     : `Drafted with PRowlet, checked and sent by @${ownerLogin} · reviewed at ${head}`
@@ -1053,7 +1069,7 @@ function footerFiles(input: ReadInput): string[] {
 
 /** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
 function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
-  const first = footerFirstLine(input.ownerLogin, input.reviewedHead, posted)
+  const first = footerFirstLine(input.ownerLogin, input.reviewedHead, posted, input.own === true)
   if (input.footerStyle === 'one_line') return [first]
   const lenses =
     input.footerStyle === 'names'
@@ -1129,6 +1145,16 @@ function secondReadingLine(why: NotApprovedWhy | 'unspecified'): string | null {
   return `Not approved: ${NOT_APPROVED_SENTENCES[why]}. Ask for the review again to ${next} it.`
 }
 
+/** The one sentence of a review of the owner's own pull request that has nothing above a nit. */
+function ownNothingFound(input: ReadInput, nits: boolean): string {
+  if (input.howRead?.nothingLooked) return NOTHING_LOOKED
+  const what = nits ? 'nothing above a nit' : 'nothing'
+  const partial = input.howRead?.partial ?? null
+  return partial === null
+    ? `PRowlet read the changes and found ${what}.`
+    : `PRowlet found ${what} in ${readSoFar(partial)}; the rest of this large pull request was not read.`
+}
+
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
@@ -1142,7 +1168,7 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   if (input.headline === 'approved_with_comments') {
     return [APPROVED_WITH_COMMENTS_HEADLINE, `${countLine(input.findings)}; ${where}`]
   }
-  if (input.headline !== 'findings') {
+  if (input.headline !== 'findings' && input.own !== true) {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
     const said = posted
       ? publicNotApprovedSentence(input.notApproved, input.stateNotes, input.howRead?.outOfMoney)
@@ -1183,6 +1209,17 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
     return lines
   }
   const { blocking, questions, nits } = input.findings
+  // Nobody can approve the owner's own pull request, so its review says only what was read and found.
+  if (input.own === true && blocking.length + questions.length === 0) {
+    const read = ownNothingFound(input, nits.length > 0)
+    if (nits.length === 0) return [read]
+    return [
+      read,
+      input.foldNits
+        ? `${plural(nits.length, 'nit', 'nits')}; listed in the closed section at the end.`
+        : `${plural(nits.length, 'nit', 'nits')}; ${where}`,
+    ]
+  }
   if (input.foldNits && blocking.length === 0 && questions.length === 0 && nits.length > 0) {
     return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
   }
@@ -1195,7 +1232,8 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
     ]
   }
-  const reading = input.merged === null ? secondReadingLine(input.notApproved) : null
+  const reading =
+    input.merged === null && input.own !== true ? secondReadingLine(input.notApproved) : null
   return [
     `PRowlet found ${countLine(input.findings)}; ${where}`,
     ...(reading === null ? [] : [reading]),
@@ -1438,7 +1476,8 @@ function render(
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
   if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
   if (input.scanHold !== null) {
-    lines.push('', ...scanLines(input.scanHold.places, input.merged !== null))
+    const plain = input.merged !== null || input.own === true
+    lines.push('', ...scanLines(input.scanHold.places, plain))
   }
   const hiddenSection = hiddenLines(input.hidden)
   if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
@@ -1446,7 +1485,7 @@ function render(
     const section = sinceLines(
       input.since,
       posted ? `Dismissed by @${input.ownerLogin}` : undefined,
-      input.merged !== null,
+      input.merged !== null || input.own === true,
     )
     if (section.length > 0) lines.push('', ...section)
   }
@@ -1454,18 +1493,22 @@ function render(
   if (input.team !== undefined) lines.push('', teamLine(input.team))
   if (input.howRead !== undefined) lines.push('', ...howReadLines(input.howRead))
   // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
-  const notes = posted
-    ? publicStateLines(
-        input.stateNotes,
-        input.headline === 'short'
-          ? publicNotApprovedSentence(
-              input.notApproved,
-              input.stateNotes,
-              input.howRead?.outOfMoney,
-            )
-          : '',
-      )
-    : input.stateNotes.map((note) => note.text)
+  // every state note is about approving, which nobody can do to the owner's own pull request
+  const notes =
+    input.own === true
+      ? []
+      : posted
+        ? publicStateLines(
+            input.stateNotes,
+            input.headline === 'short'
+              ? publicNotApprovedSentence(
+                  input.notApproved,
+                  input.stateNotes,
+                  input.howRead?.outOfMoney,
+                )
+              : '',
+          )
+        : input.stateNotes.map((note) => note.text)
   if (notes.length > 0) lines.push('', ...notes.map((text) => `- ${text}`))
   for (const { title, items, kind } of groups(sections, !input.foldNits)) {
     if (items.length === 0) continue
@@ -1624,6 +1667,8 @@ function plan(
 type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
   decision: { kind: Decision['kind']; reason: Decision['reason']; draftAllowed: boolean }
   readPull: PullReader
+  /** The caller says the pull request is the owner's own. */
+  own: boolean
   /** The writer's draft call, read once at the check and bound to its writer. */
   create: DraftWriter['createPendingReview']
   /** The Comment pieces, read once and bound; null unless the decision is a comment or an approval. */
@@ -1888,6 +1933,7 @@ function readInput(given: PublishInput): ReadInput | null {
       waitRetry,
       adoptOrphan,
       requestWriter,
+      own,
       ownerLogin,
       viewerLogin,
       readPull,
@@ -2102,6 +2148,7 @@ function readInput(given: PublishInput): ReadInput | null {
       viewerLogin,
       readPull: readPull as PullReader,
       create: (create as DraftWriter['createPendingReview']).bind(writer),
+      own: own === true,
       comment:
         post === null || !piecesGiven
           ? null
@@ -2334,7 +2381,10 @@ export async function publish(
   ) {
     return outcome('re_review_needed')
   }
-  if (live.author.login.toLowerCase() === input.viewerLogin.toLowerCase()) {
+  // The owner's own pull request takes one Comment, asked for as such, and nothing else; anybody else's never does.
+  const own = isOwnPull(live.author.login, input.viewerLogin)
+  const ownComment = input.own && input.decision.kind === 'comment'
+  if (own ? !ownComment || input.approval !== null || input.changes !== null : input.own) {
     return outcome('own_pull_request')
   }
   if (live.merged) input = onMerged(input, live)
@@ -2438,6 +2488,10 @@ export async function publish(
         : input.comment !== null && keptWhy === null
           ? { post: input.comment.post }
           : null
+  // on the owner's own pull request there is no draft to fall back to
+  if (input.own && post === null && input.merged === null) {
+    return { ...outcome('own_not_posted'), why: keptWhy ?? 'unreadable' }
+  }
   // on a merged pull request the Comment is the only thing written
   if (input.merged !== null && post === null) {
     return { ...outcome('merged_not_posted'), ...(keptWhy === null ? {} : { why: keptWhy }) }

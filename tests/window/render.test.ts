@@ -1699,7 +1699,7 @@ describe('what an action asks and says', () => {
     assert.equal(again.title, 'Review again?')
     assert.equal(
       again.text,
-      'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.',
+      "Review acme/api#412 again? It costs one review of the latest commit, and what it finds goes where that repository's settings say.",
     )
     assert.equal(again.confirm, 'Review again')
     // With no document for this pull request the facts that need one are left out, never guessed.

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import {
   DEFAULT_REPO_SETTINGS,
   DEFAULT_WATCH_CONFIG,
+  ownPullRequestsFor,
   parseWatchConfig,
   resolveRepo,
   scopeOf,
@@ -634,5 +635,56 @@ describe('request_changes and its levels', () => {
       /unknown setting/,
     )
     assert.match(error({ repos: { 'acme/api': { request_change: true } } }), /unknown setting/)
+  })
+})
+
+describe('own_pull_requests', () => {
+  const list = (watch: object, repos: object): WatchConfig => ok({ watch, repos })
+
+  it('is off when no file or table says otherwise', () => {
+    assert.equal(ownPullRequestsFor(DEFAULT_WATCH_CONFIG, 'acme/api'), 'off')
+    assert.equal(ownPullRequestsFor(list({}, { 'acme/api': {} }), 'acme/api'), 'off')
+  })
+
+  it('takes each of the three values from [watch]', () => {
+    for (const value of ['off', 'private', 'post'] as const) {
+      const config = list({ own_pull_requests: value }, { 'acme/api': {} })
+      assert.equal(ownPullRequestsFor(config, 'acme/api'), value)
+    }
+  })
+
+  it("lets a repository's own entry win, in both directions", () => {
+    const config = list(
+      { own_pull_requests: 'private' },
+      { 'acme/api': { own_pull_requests: 'post' }, 'acme/web': { own_pull_requests: 'off' } },
+    )
+    assert.equal(ownPullRequestsFor(config, 'acme/api'), 'post')
+    assert.equal(ownPullRequestsFor(config, 'acme/web'), 'off')
+  })
+
+  it('reads an owner/* entry, and an exact entry without the key falls back to [watch]', () => {
+    const config = list({}, { 'acme/*': { own_pull_requests: 'post' }, 'acme/api': {} })
+    assert.equal(ownPullRequestsFor(config, 'acme/web'), 'post')
+    assert.equal(ownPullRequestsFor(config, 'acme/api'), 'off')
+  })
+
+  it('is off for a repository the owner does not list', () => {
+    const config = list({ own_pull_requests: 'post' }, { 'acme/api': {} })
+    assert.equal(ownPullRequestsFor(config, 'other/repo'), 'off')
+  })
+
+  it('refuses any other value, naming the key', () => {
+    for (const raw of [
+      { watch: { own_pull_requests: 'draft' } },
+      { watch: { own_pull_requests: true } },
+      { repos: { 'acme/api': { own_pull_requests: 'yes' } } },
+    ]) {
+      const result = parseWatchConfig(raw)
+      assert.equal(result.ok, false)
+      assert.match(
+        result.ok ? '' : result.error,
+        /own_pull_requests' must be "off", "private" or "post"/,
+      )
+    }
   })
 })

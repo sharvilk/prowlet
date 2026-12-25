@@ -34,6 +34,7 @@ function stateOf(
     getState: () => ({ ...INITIAL_WATCH_STATE, requestChangesOff: over.off === true }),
     listJobs: () => [],
     listUsage: () => [],
+    listOwnSkips: () => [],
     listStandingChangeRequests: () => over.standing ?? [],
   }
   return new Proxy(base as StateView & Seen, {

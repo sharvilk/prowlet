@@ -48,7 +48,7 @@ export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
 const INTENT_LENS = 'intent'
 
 /** The gate reason that says the model attempted a tool call it was forbidden. */
-const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
+export const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
 
 /** One fixed sentence per reason a pull request goes to the owner. */
 export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
@@ -314,22 +314,12 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
   const author = text(facts.authorLogin) ? facts.authorLogin.toLowerCase() : null
   const viewer = text(facts.viewerLogin) ? facts.viewerLogin.toLowerCase() : null
 
-  // Own pull request: never reviewed, never approved, no notice.
-  if (author !== null && author === viewer) {
-    return { kind: 'silent', reason: 'own_pull_request', noFindingsDue: false }
-  }
+  if (isOwnPull(facts.authorLogin, facts.viewerLogin)) return decideOwn(input)
 
   if (author === null) return needsYou('unknown_author')
   if (viewer === null) return needsYou('unknown_viewer')
-  if (malformed(verdict, input.currentHead)) return needsYou('malformed_verdict')
-  if (verdict.gate !== 'PASS' && verdict.gate !== 'REVISE' && verdict.gate !== 'STOP') {
-    return needsYou('unknown_gate')
-  }
-  // A large pull request of recorded data alone, whose glance failed, is posted: it says nothing was looked at.
-  if (verdict.lensesRan.length === 0 && verdict.bigHold !== 'big_data_only') {
-    return needsYou('no_lenses')
-  }
-  if (input.files.length === 0) return needsYou('files_unknown')
+  const broken = unreadableReview(input)
+  if (broken !== null) return broken
 
   const untrusted = untrustedReason(input)
   if (untrusted !== null) {
@@ -347,6 +337,64 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
     return needsYou(untrusted, clean && hasFindings(verdict) && restDrafts)
   }
   return decideAfterWho(input, approvalEnabled)
+}
+
+/** Whether the pull request is the signed-in account's own; an unknown login is nobody's. */
+export function isOwnPull(author: unknown, viewer: unknown): boolean {
+  return text(author) && text(viewer) && author.toLowerCase() === viewer.toLowerCase()
+}
+
+const NOTHING_FOR_OWN: Decision = {
+  kind: 'silent',
+  reason: 'own_pull_request',
+  noFindingsDue: false,
+}
+
+/**
+ * The owner's own pull request: a Comment under `own_pull_requests = "post"`, whatever `publish` says, and otherwise
+ * nothing on GitHub. It is never approved, never asks for changes and is never a draft. The rules about who wrote it or
+ * asked do not apply; the ones about the review itself do, and what they would hand to the owner posts nothing.
+ */
+function decideOwn(input: PolicyInput): Decision {
+  if (input.ownPullRequests !== 'post') return NOTHING_FOR_OWN
+  const { verdict } = input
+  const broken = unreadableReview(input)
+  if (broken !== null) return broken
+  const approval = approvalOf(input)
+  const decided = decideAfterWho(
+    {
+      ...input,
+      publish: 'post',
+      optIn: { ...input.optIn, approve: false },
+      // a note that set a finding aside holds approvals only, and none is made here
+      approval: { ...(approval as PolicyInput['approval']), noteAsideHoldsApproval: false },
+      changes: { enabled: false, ownerSwitch: false, standing: 'unknown' },
+    },
+    false,
+  )
+  if (decided.kind === 'needs-you') return { ...decided, draftAllowed: false }
+  if (decided.kind !== 'comment') return NOTHING_FOR_OWN
+  // why it was not approved is not said: nobody could have approved it
+  return {
+    kind: 'comment',
+    reason: verdict.blocking > 0 || verdict.questions > 0 ? 'findings' : 'no_blocking',
+    ...(decided.notApproved === 'scan_signal' ? { notApproved: 'scan_signal' as const } : {}),
+  }
+}
+
+/** Why a finished review cannot be placed at all, or null. */
+function unreadableReview(input: PolicyInput): Decision | null {
+  const { verdict } = input
+  if (malformed(verdict, input.currentHead)) return needsYou('malformed_verdict')
+  if (verdict.gate !== 'PASS' && verdict.gate !== 'REVISE' && verdict.gate !== 'STOP') {
+    return needsYou('unknown_gate')
+  }
+  // A large pull request of recorded data alone, whose glance failed, is posted: it says nothing was looked at.
+  if (verdict.lensesRan.length === 0 && verdict.bigHold !== 'big_data_only') {
+    return needsYou('no_lenses')
+  }
+  if (input.files.length === 0) return needsYou('files_unknown')
+  return null
 }
 
 /** The verdict is well-formed here, so its counts are whole numbers. */

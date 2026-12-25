@@ -9,6 +9,7 @@ import type { AskContext, AskContextDeps, AskStore } from '../../src/core/askCon
 import { renderAskContext } from '../../src/core/askPrompt.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { createReserve } from '../../src/core/reserve.js'
+import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import type { RepoOutcome, RepoReader } from '../../src/core/repoPort.js'
 import type { QueuedJob } from '../../src/core/watch-types.js'
@@ -159,6 +160,7 @@ const store = (
       requestSpent: true,
     } as unknown as QueuedJob,
   ],
+  getState: () => ({ ...INITIAL_WATCH_STATE, login: 'riley-owner' }),
   ...over,
 })
 
@@ -335,7 +337,12 @@ describe('the context from a stored record and a fake GitHub', () => {
     assert.equal(context.live?.title, 'Add the retry helper')
     assert.equal(context.headMoved, false)
     assert.deepEqual(context.liveChecks, { checks: 'none_reported', complete: true })
-    assert.deepEqual(context.request, { via: 'user', ownerRequested: true, requestSpent: true })
+    assert.deepEqual(context.request, {
+      via: 'user',
+      ownerRequested: true,
+      requestSpent: true,
+      own: false,
+    })
     assert.equal(context.holds.length, 1)
     assert.deepEqual(
       context.notices.map((n) => n.summary),
@@ -1089,5 +1096,34 @@ describe('the clone is given back', () => {
     }
     await assert.rejects(buildAskContext(deps(r), REPO, NUMBER))
     assert.equal(r.released.count, 1)
+  })
+})
+
+describe("the context of the owner's own pull request", () => {
+  const job = (author: string) => ({
+    listPullJobs: () => [
+      {
+        id: 1,
+        via: 'user',
+        ownerRequested: true,
+        requestSpent: false,
+        author,
+      } as unknown as QueuedJob,
+    ],
+    getState: () => ({ ...INITIAL_WATCH_STATE, login: 'riley-owner' }),
+  })
+  const how = "PRowlet's record of how this review was asked for: "
+
+  it('says it is the owner’s own, and nothing about a list or an ask', async () => {
+    const context = await build(github(), {}, record(), job('Riley-Owner'))
+    const { outside } = split(renderAskContext(context))
+    assert.ok(outside.includes(`${how}this is the owner's own pull request\n`), outside)
+    assert.doesNotMatch(outside, /GitHub's list|did not ask|asked as a person/)
+  })
+
+  it("says what it said for somebody else's", async () => {
+    const context = await build(github(), {}, record(), job('someone'))
+    const { outside } = split(renderAskContext(context))
+    assert.ok(outside.includes(`${how}asked as a person; the owner was on`), outside)
   })
 })
