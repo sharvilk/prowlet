@@ -2012,6 +2012,25 @@ flow(
       },
     )
     await step(
+      'a refused reason comes along when the page reloads for a new version, which waits for a message on show',
+      async () => {
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        await page.eval("document.getElementById('notice').hidden = false; window.__same = true")
+        server.upgrade('9.9.9')
+        await sleep(2 * PULSE_MS)
+        assert.equal(await page.eval('window.__same'), true, 'reloaded over a message')
+        await page.eval("document.getElementById('notice').hidden = true")
+        await page.waitFor('window.__same === undefined', 'the reload', 4 * PULSE_MS)
+        await page.waitFor(title(`Own pull request ${N}`), 'the same address again')
+        await open(remember(ordinary))
+        assert.equal(
+          await page.eval<string>("document.getElementById('confirm-reason').value"),
+          'Bounded by the caller, which checks the size first',
+        )
+      },
+    )
+    await step(
       'with the page read again it dismisses and keeps the note, and says both',
       async () => {
         await page.click('#confirm-yes')
@@ -4218,7 +4237,8 @@ flow(
         await page.eval(sameMark)
         server.upgrade('9.9.10')
         await page.eval(shownAgain)
-        await page.waitFor('window.__same === undefined', 'the reload', PULSE_MS)
+        // well before the poll's own tick, which would reload it too
+        await page.waitFor('window.__same === undefined', 'the reload', PULSE_MS / 2)
         await page.waitFor(title('Home'), 'Home again')
         await page.click('a[href="#/pull/acme/api/101"]')
         await page.waitFor(title('Add retry to the uploader'), 'the pull request')

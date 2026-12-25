@@ -110,8 +110,9 @@ that comes next. Its threat model:
   copy renews it, as it does the original. It survives a restart, an upgrade and a reboot. **Run
   `prowlet window sign-out` if you think one was taken.**
   - _Who can take one._ A program that reads your browser's own files runs as you, and can read the token file too, which
-    never expires: whoever has that file can mint codes and sign cookies (backups of it count). The other way is another
-    web server on this machine: a browser sends a `127.0.0.1` cookie to every local port, so a server your browser visits
+    never expires: whoever has that file can mint codes and sign cookies (backups of it count). Two others may be unable to
+    read your files and still get a cookie. A browser extension that you allowed to read cookies on every site, or at
+    `127.0.0.1`. And another web server on this machine: a browser sends a `127.0.0.1` cookie to every local port, so a server your browser visits
     at `127.0.0.1`, also one in a container or of another account that cannot read your files, is handed the cookie. This
     is why the cookie is `HttpOnly` and `SameSite=Strict` and every API route also checks `Sec-Fetch-Site`, `Origin` and
     `Host`; those checks stop web pages, not such a program.

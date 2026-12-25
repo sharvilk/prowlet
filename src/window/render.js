@@ -2426,21 +2426,23 @@ export function claimReload(storageOf, version, now, left) {
   }
 }
 
-/** The pairs of texts in what a page left, `[key, typed]`; anything else in it is dropped. */
-const textPairs = (list) =>
-  Array.isArray(list)
-    ? list.filter(
-        (pair) =>
-          Array.isArray(pair) && pair.length === 2 && pair.every((t) => typeof t === 'string'),
-      )
-    : []
+/** The `[key, value]` pairs in what a page left whose value is of that type; anything else in it is dropped. */
+const pairsOf = (type, list) =>
+  (Array.isArray(list) ? list : []).filter(
+    (pair) =>
+      Array.isArray(pair) &&
+      pair.length === 2 &&
+      typeof pair[0] === 'string' &&
+      typeof pair[1] === type &&
+      pair[1] !== null,
+  )
 
 /**
- * What the page before the reload left, taken once: the open tabs, the pull request's inner tab, and the dismissal
- * reasons and questions typed and not sent, by their keys. Nothing after a reload by hand.
+ * What the page before the reload left, taken once: the open tabs, the pull request's inner tab, and by their keys the
+ * dismissal reasons typed and the conversations with a question not sent or not settled. Nothing after a reload by hand.
  */
 export function takeLeft(storageOf) {
-  const left = { tabs: [], tab: TABS[0], reasons: [], drafts: [] }
+  const left = { tabs: [], tab: TABS[0], reasons: [], asks: [] }
   try {
     const storage = storageOf()
     const { left: found, ...record } = JSON.parse(storage.getItem(RELOADS_KEY) ?? '{}')
@@ -2452,8 +2454,8 @@ export function takeLeft(storageOf) {
         .slice(-MAX_TABS)
         .map(({ repo, number }) => ({ repo, number })),
       tab: TABS.includes(found.tab) ? found.tab : left.tab,
-      reasons: textPairs(found.reasons),
-      drafts: textPairs(found.drafts),
+      reasons: pairsOf('string', found.reasons),
+      asks: pairsOf('object', found.asks),
     }
   } catch {
     return left

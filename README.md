@@ -1828,7 +1828,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   commit on GitHub, and a comment opens there. A pull request with no review has no input: it says a review must exist
   first, with **Review again**. The tab also says when the pull request is closed, or has commits newer than the review the
   answers are about. A question you typed and did not send stays for that pull request until you send it or close the
-  window (a reload of the page loses it).
+  window (a reload by hand loses it, the one after an upgrade keeps it).
 - **Activity**: everything PRowlet did, newest first, with filter chips by kind (reviews, posts, approvals, holds, failures,
   notices) and by repository; holds and failures are marked.
 - **Usage**: what reviews used of your Claude (dollars at API prices, not a bill): today, 7 days and 30 days, a bar chart

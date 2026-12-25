@@ -229,7 +229,7 @@ The page says nothing it cannot back up, and no click leads nowhere.
 | The session ended | the message gives `prowlet open` with a **Copy command** button, and the top bar says nothing about the service's state |
 | Back or Forward to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page; whichever element scrolls is found at the time, the screen or, in a narrow window, the page); a click on a link, tab, palette item or menu row opens it at the top, told apart by the mark the page leaves on each history entry it has shown |
 | Review again on a commit whose review ended for a cause a new one meets again (too big, a `REVIEW.md` hit, an unreadable tree, the safety scan, a path outside the checkout, the review budget) | the pull request page's header and confirmation say to expect the same stop, and what would have to differ (`story.sameStop`, made in `src/core/pullStory.ts`); it is not blocked. The row menus on Home and the lists do not carry the pull request's record, so their confirmation does not say it |
-| A reason typed in **Dismiss** or **Remember this**, then the address changes, or the command refuses it | the dialog for that finding opens with it again, until it has been sent and accepted; an emptied field forgets it. Kept for the life of the page only |
+| A reason typed in **Dismiss** or **Remember this**, then the address changes, or the command refuses it | the dialog for that finding opens with it again, until it has been sent and accepted; an emptied field forgets it. Kept for the life of the page, and handed over when it reloads after an upgrade |
 
 ## Staying live
 
@@ -322,9 +322,10 @@ the versions the pulses name and loads itself again, at the same address.
   only copy of what was typed) or the field of an address to copy, an action still running. Each of them ends with what
   the owner does on the screen in front of them, so nothing holds an old page for good.
 - **Handed over:** the open tabs, the pull request's inner tab (Detail or Ask), and what was typed and not sent on any
-  screen: questions, and dismissal reasons kept for their dialog. `takeLeft` drops whatever is not of that shape. The
+  screen: dismissal reasons kept for their dialog, and questions, with the word on one that got no answer (`leaveAsk` and
+  `takeAsk` in `ask.js`), so a later read still finds out whether it was taken. `takeLeft` drops whatever is not of that shape. The
   opened groups, the chips and the scroll position start afresh.
-- **When:** at a tick of the 2 s poll, and right after the first read when the window is shown again.
+- **When:** at a tick of the 2 s poll, and right after the first good read when a signed-in window is shown again.
 - **No reload loop.** The tab's session storage keeps, under `prowlet-reloads`, the versions it reloaded for (the last
   16, `RELOADS_KEPT`) and when. A version gets one reload; a service that answered with a new one every time would get
   at most one a minute (`RELOAD_GAP_MS`). Storage that cannot be read or written means no reload.

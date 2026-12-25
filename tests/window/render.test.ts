@@ -102,7 +102,7 @@ type Render = {
     tabs: Ref[]
     tab: string
     reasons: [string, string][]
-    drafts: [string, string][]
+    asks: [string, unknown][]
   }
   holdsReload(page: Record<string, unknown>): boolean
   TABS: string[]
@@ -3645,7 +3645,7 @@ describe('a page from before an upgrade', () => {
       ],
       tab: 'ask',
       reasons: [['acme/api#101:0a1b2c3d', 'checked by hand']],
-      drafts: [['acme/web#7', 'why does this']],
+      asks: [['acme/web#7', { draft: 'why does this' }]],
     }
     assert.equal(
       render.claimReload(() => storage, '2.0.0', T, left),
@@ -3655,7 +3655,7 @@ describe('a page from before an upgrade', () => {
       render.takeLeft(() => storage),
       left,
     )
-    const nothing = { tabs: [], tab: 'detail', reasons: [], drafts: [] }
+    const nothing = { tabs: [], tab: 'detail', reasons: [], asks: [] }
     assert.deepEqual(
       render.takeLeft(() => storage),
       nothing,
@@ -3666,10 +3666,15 @@ describe('a page from before an upgrade', () => {
       false,
       'the version is still remembered once its page took what was left',
     )
+    assert.equal(
+      render.claimReload(() => storage, '3.0.0', T + 10 * render.RELOAD_GAP_MS, left),
+      true,
+      'and the record is still one that a later version can use',
+    )
   })
 
   it('takes only what a page can have left, and never more tabs than fit', () => {
-    const nothing = { tabs: [], tab: 'detail', reasons: [], drafts: [] }
+    const nothing = { tabs: [], tab: 'detail', reasons: [], asks: [] }
     const taken = (text: string): unknown =>
       render.takeLeft(() => ({ getItem: () => text, setItem: () => undefined }))
     const good = { repo: 'acme/api', number: 5 }
@@ -3681,11 +3686,16 @@ describe('a page from before an upgrade', () => {
             tabs: [...odd, { ...good, more: 1 }],
             tab: 'elsewhere',
             reasons: [['k', 'kept'], ['k'], ['k', 4], 'kv', null],
-            drafts: { k: 'v' },
+            asks: [
+              ['k', 'text'],
+              ['k', null],
+              [4, {}],
+              ['k', { draft: 'why' }],
+            ],
           },
         }),
       ),
-      { ...nothing, tabs: [good], reasons: [['k', 'kept']] },
+      { ...nothing, tabs: [good], reasons: [['k', 'kept']], asks: [['k', { draft: 'why' }]] },
     )
     const many = Array.from({ length: 20 }, (_, n) => ({ repo: 'acme/api', number: n + 1 }))
     assert.deepEqual(taken(JSON.stringify({ left: { tabs: many } })), {

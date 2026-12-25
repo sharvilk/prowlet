@@ -145,11 +145,13 @@ import {
   cancelRequest,
   findingCardIndex,
   mergeTurns,
+  leaveAsk,
   newAskState,
   overWords,
   pendingTurn,
   readAskReply,
   settleSend,
+  takeAsk,
 } from './ask.js'
 
 const NEEDS_OPEN =
@@ -201,6 +203,8 @@ const handed = takeLeft(() => window.sessionStorage)
 // The pull requests opened as tabs; kept for the life of the page and handed over when it reloads for a new version.
 let tabs = handed.tabs
 let tab = 'detail'
+// The inner tab the page before a reload had on show, for the first load of that same address.
+let arriving = { hash: location.hash, tab: handed.tab }
 // Home's list on show and the groups opened; kept for the life of the page only.
 let homeUi = newHomeUi()
 // The list screens' chips, selected row and open menu; reset whenever the address changes, kept for the life of the page only.
@@ -258,9 +262,9 @@ function takeNewPage() {
     tabs,
     tab,
     reasons: [...keptReasons],
-    drafts: [...askStates]
-      .filter(([, ask]) => ask.draft.trim() !== '')
-      .map(([key, ask]) => [key, ask.draft]),
+    asks: [...askStates]
+      .map(([key, ask]) => [key, leaveAsk(ask)])
+      .filter(([, ask]) => ask !== null),
   }
   if (!claimReload(() => window.sessionStorage, serviceVersion, Date.now(), left)) return false
   location.reload()
@@ -762,6 +766,8 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     if (!requests.isCurrent(id)) return
     const now = Date.now()
     tab = tabAfterLoad(last, hash, tab)
+    if (arriving?.hash === hash) tab = arriving.tab
+    arriving = null
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     if (inbox !== null) lastInbox = inbox
     // a change of zone moves every time on the page and the status bar; a service that stopped or started, its words
@@ -1437,7 +1443,7 @@ function askFor(button) {
 // are never rebuilt while the tab stays on the same pull request.
 
 // One conversation for each pull request opened, with the question typed and not sent; kept for the life of the page.
-const askStates = new Map(handed.drafts.map(([key, draft]) => [key, { ...newAskState(), draft }]))
+const askStates = new Map(handed.asks.map(([key, ask]) => [key, takeAsk(ask)]))
 // Where the owner was in each transcript.
 const askPlaces = new Map()
 const askLoads = newRequestCounter()
@@ -1838,8 +1844,8 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     if (!signedIn) return retrySignIn()
     await render({ moveFocus: false, manual: false })
-    // an upgrade while the window was out of sight: before the owner starts reading
-    if (takeNewPage()) return
+    // an upgrade while the window was out of sight: before the owner starts reading, and only when the service answers
+    if (signedIn && state.failedSince === null && takeNewPage()) return
     schedule()
   } else {
     signInRetry.rearm()
@@ -1853,5 +1859,4 @@ if (first.kind === 'signIn') {
   signIn(first.code)
 } else {
   await navigate()
-  selectTab(handed.tab)
 }
