@@ -873,7 +873,8 @@ const MAX_FIX_FIRST = 20
 
 const STRICT_LINE = 'PRowlet approves nothing above a nit here.'
 /** The same, and nothing on a merged pull request, which nothing approves any more. */
-const strictLine = (input: ReadInput): string => (input.merged === null ? STRICT_LINE : '')
+const strictLine = (input: ReadInput): string =>
+  input.merged === null && input.own !== true ? STRICT_LINE : ''
 
 /**
  * Why a listed entry is there: the sentence its answer gave, else what holds it whatever was answered. A major or a
@@ -1043,7 +1044,13 @@ export function countLine(findings: PublishFindings): string {
 }
 
 /** The footer's first line: who the review was for and the commit it read. */
-export function footerFirstLine(ownerLogin: string, head: string, posted: boolean): string {
+export function footerFirstLine(
+  ownerLogin: string,
+  head: string,
+  posted: boolean,
+  own = false,
+): string {
+  if (own) return `PRowlet read this for its author · reviewed at ${head}`
   return posted
     ? `Posted by PRowlet for @${ownerLogin} · reviewed at ${head}`
     : `Drafted with PRowlet, checked and sent by @${ownerLogin} · reviewed at ${head}`
@@ -1061,7 +1068,7 @@ function footerFiles(input: ReadInput): string[] {
 
 /** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
 function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
-  const first = footerFirstLine(input.ownerLogin, input.reviewedHead, posted)
+  const first = footerFirstLine(input.ownerLogin, input.reviewedHead, posted, input.own === true)
   if (input.footerStyle === 'one_line') return [first]
   const lenses =
     input.footerStyle === 'names'
@@ -1137,6 +1144,16 @@ function secondReadingLine(why: NotApprovedWhy | 'unspecified'): string | null {
   return `Not approved: ${NOT_APPROVED_SENTENCES[why]}. Ask for the review again to ${next} it.`
 }
 
+/** The one sentence of a review of the owner's own pull request that has nothing above a nit. */
+function ownNothingFound(input: ReadInput, nits: boolean): string {
+  if (input.howRead?.nothingLooked) return NOTHING_LOOKED
+  const what = nits ? 'nothing above a nit' : 'nothing'
+  const partial = input.howRead?.partial ?? null
+  return partial === null
+    ? `PRowlet read the changes and found ${what}.`
+    : `PRowlet found ${what} in ${readSoFar(partial)}; the rest of this large pull request was not read.`
+}
+
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
@@ -1150,7 +1167,7 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   if (input.headline === 'approved_with_comments') {
     return [APPROVED_WITH_COMMENTS_HEADLINE, `${countLine(input.findings)}; ${where}`]
   }
-  if (input.headline !== 'findings') {
+  if (input.headline !== 'findings' && input.own !== true) {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
     const said = posted
       ? publicNotApprovedSentence(input.notApproved, input.stateNotes, input.howRead?.outOfMoney)
@@ -1191,6 +1208,17 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
     return lines
   }
   const { blocking, questions, nits } = input.findings
+  // Nobody can approve the owner's own pull request, so its review says only what was read and found.
+  if (input.own === true && blocking.length + questions.length === 0) {
+    const read = ownNothingFound(input, nits.length > 0)
+    if (nits.length === 0) return [read]
+    return [
+      read,
+      input.foldNits
+        ? `${plural(nits.length, 'nit', 'nits')}; listed in the closed section at the end.`
+        : `${plural(nits.length, 'nit', 'nits')}; ${where}`,
+    ]
+  }
   if (input.foldNits && blocking.length === 0 && questions.length === 0 && nits.length > 0) {
     return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
   }
@@ -1203,7 +1231,8 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
         : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
     ]
   }
-  const reading = input.merged === null ? secondReadingLine(input.notApproved) : null
+  const reading =
+    input.merged === null && input.own !== true ? secondReadingLine(input.notApproved) : null
   return [
     `PRowlet found ${countLine(input.findings)}; ${where}`,
     ...(reading === null ? [] : [reading]),
@@ -1446,7 +1475,8 @@ function render(
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
   if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
   if (input.scanHold !== null) {
-    lines.push('', ...scanLines(input.scanHold.places, input.merged !== null))
+    const plain = input.merged !== null || input.own === true
+    lines.push('', ...scanLines(input.scanHold.places, plain))
   }
   const hiddenSection = hiddenLines(input.hidden)
   if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
@@ -1454,7 +1484,7 @@ function render(
     const section = sinceLines(
       input.since,
       posted ? `Dismissed by @${input.ownerLogin}` : undefined,
-      input.merged !== null,
+      input.merged !== null || input.own === true,
     )
     if (section.length > 0) lines.push('', ...section)
   }
@@ -1462,18 +1492,22 @@ function render(
   if (input.team !== undefined) lines.push('', teamLine(input.team))
   if (input.howRead !== undefined) lines.push('', ...howReadLines(input.howRead))
   // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
-  const notes = posted
-    ? publicStateLines(
-        input.stateNotes,
-        input.headline === 'short'
-          ? publicNotApprovedSentence(
-              input.notApproved,
-              input.stateNotes,
-              input.howRead?.outOfMoney,
-            )
-          : '',
-      )
-    : input.stateNotes.map((note) => note.text)
+  // every state note is about approving, which nobody can do to the owner's own pull request
+  const notes =
+    input.own === true
+      ? []
+      : posted
+        ? publicStateLines(
+            input.stateNotes,
+            input.headline === 'short'
+              ? publicNotApprovedSentence(
+                  input.notApproved,
+                  input.stateNotes,
+                  input.howRead?.outOfMoney,
+                )
+              : '',
+          )
+        : input.stateNotes.map((note) => note.text)
   if (notes.length > 0) lines.push('', ...notes.map((text) => `- ${text}`))
   for (const { title, items, kind } of groups(sections, !input.foldNits)) {
     if (items.length === 0) continue

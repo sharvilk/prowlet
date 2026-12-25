@@ -3379,6 +3379,12 @@ decision for your own pull request
   nothing. A pause, a skip label and settings that cannot be read do the same. `skip.authors` is not about you.
 - **Not applied:** "your own review stands", "asked again", being taken off the reviewers, the approval holds, the
   second reading before an approval, outside-contributor and fork rules.
+- **The words.** Nobody can approve it, so nothing posted or notified speaks of approving or asking for changes. The
+  footer begins "PRowlet read this for its author". With nothing above a nit the first line is "PRowlet read the changes
+  and found nothing." (with nits: "found nothing above a nit."), and for a change read in part it says so. No "Not
+  approved because", no pull request state notes (each is about approving), and the headings over earlier findings and
+  the scan's section drop their words about approval. The notice of a posted one is "PRowlet posted its review of your
+  own pull request.", then what to fix first and what the safety rules met.
 - **Safety rules apply.** A scan match is said in the posted Comment as on any pull request. Text the scan could not read
   whole, and a steered tool call, post nothing.
 - **What is kept.** The review record, so the window, `prowlet tui` and `prowlet findings` show the findings, and a

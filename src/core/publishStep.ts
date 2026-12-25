@@ -1167,7 +1167,12 @@ function mergedClauses(p: Plan, posted: boolean): string[] {
 
 /** A Comment on a merged pull request: nothing is left to hold, so no approval hold and nothing to wait for. */
 function postedMerged(input: PublishStepInput, p: Plan, reviewId: number): PublishStepResult {
-  const said = [`${MERGED_SUMMARY}: a Comment review was posted.`, ...mergedClauses(p, true)]
+  const fix = p.own ? ownMatters(p).filter((part) => part.startsWith(OWN_FIX_FIRST_PREFIX)) : []
+  const said = [
+    `${MERGED_SUMMARY}: a Comment review was posted.`,
+    ...fix,
+    ...mergedClauses(p, true),
+  ]
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -1234,6 +1239,8 @@ const OWN_NOT_POSTED_WHY: Readonly<Record<NotPostedWhy, string>> = {
 export const OWN_SCAN_NOTICE = 'The safety scan found a match in this pull request.'
 export const OWN_UNREAD_NOTICE = 'PRowlet could not check this pull request in full.'
 export const OWN_HIDDEN_NOTICE = 'The change adds invisible characters to code.'
+export const OWN_STEERED_NOTICE =
+  'The review tried a tool call it was not allowed, which can mean the pull request steered it.'
 export const OWN_NOTHING_POSTED_NOTICE = 'PRowlet posted nothing on your own pull request.'
 // each sentence opens with its subject, so a short row can name it
 export const OWN_FIX_FIRST_PREFIX = 'Fix before merging: '
@@ -1257,7 +1264,7 @@ function ownMatters(p: Plan): string[] {
     fix === 0 ? '' : `${OWN_FIX_FIRST_PREFIX}${fix} ${fix === 1 ? 'finding' : 'findings'}.`,
     p.scanHold === undefined ? '' : OWN_SCAN_NOTICE,
     p.hidden === null ? '' : OWN_HIDDEN_NOTICE,
-    steered ? NEEDS_YOU_SUMMARIES.steered_tool_call : '',
+    steered ? OWN_STEERED_NOTICE : '',
     unfinished ? OWN_UNREAD_NOTICE : '',
     p.redactions > 0 ? OWN_REDACTED_PREFIX + redactionClause(p.redactions, p.redactionKinds) : '',
   ].filter((part) => part !== '')
@@ -1843,6 +1850,11 @@ function minorsHeldByChecks(
   return JSON.stringify(held).length > HELD_MINORS_MAX_CHARS ? null : held
 }
 
+export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
+
+/** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
+const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
+
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
 function posted(
   input: PublishStepInput,
@@ -1915,7 +1927,7 @@ function posted(
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings),
-      ...(told === undefined ? {} : { summary: told }),
+      ...(p.own ? { summary: ownPosted(p) } : told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(
       input,

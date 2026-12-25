@@ -14,7 +14,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - `prowlet review` takes one of your own pull requests. With `own_pull_requests = "post"` it is posted as one Comment
   review; with `private`, `off` or no key nothing goes to GitHub, and you are told when something must be fixed before
-  merging. Your own pull requests are never approved and never get a request for changes.
+  merging. Your own pull requests are never approved and never get a request for changes,
+  and neither the posted review nor its notice speaks of either.
 - A review of your own pull request that you did not ask for by hand never goes ahead of a colleague's: it starts only
   when none of theirs can, and not out of the last quarter of `max_reviews_per_day`.
 - It also waits while a colleague's review is at most 15 minutes from being ready, for 2 hours at most.

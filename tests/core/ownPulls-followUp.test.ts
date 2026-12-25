@@ -134,6 +134,24 @@ describe('new commits on a reviewed pull request of the owner’s own', () => {
   })
 })
 
+describe('a colleague’s follow-up in its quiet period', () => {
+  it('is noted, so that an own review is held back before it is queued', async () => {
+    const r = rig()
+    r.state.watch = config('private')
+    await r.pass(0)
+    const theirs = r.open(2, false, { createdAt: r.clock.now() + 3 * 60_000 })
+    await r.pass()
+    await r.pass(11)
+    const job = await r.claim()
+    assert.equal(job?.number, 2)
+    if (job !== undefined) r.finish(job, true)
+    assert.equal(store.getState().followUpReadyAt, null)
+    r.push(theirs)
+    await r.pass(1)
+    assert.equal(store.getState().followUpReadyAt, r.clock.now() + r.state.quietMinutes * 60_000)
+  })
+})
+
 describe('switching own_pull_requests off', () => {
   const two = (api: string, web: string) =>
     config(undefined, {

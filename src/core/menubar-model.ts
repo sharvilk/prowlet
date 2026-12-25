@@ -164,6 +164,8 @@ const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['Fix before merging', 'Fix before merging'],
   ['PRowlet did not post its review of your own', 'Your review not posted'],
   ['PRowlet posted nothing on your own', 'Nothing posted on yours'],
+  ['PRowlet posted its review of your own', 'Posted on yours'],
+  ['The review tried a tool call', 'A refused tool call'],
   ['PRowlet could not check this pull request in full', 'Not checked in full'],
   ['The safety scan found a match', 'Safety scan matched'],
   ['The change adds invisible characters', 'Invisible characters'],
