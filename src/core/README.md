@@ -3423,6 +3423,9 @@ of an unposted one reads `nothing on GitHub: your own pull request`.
 A notice that only says nothing was posted (no finding to fix and no warning) is sent once and then left to nobody: it
 does not show under Needs you, gets no reminder, and is not counted in "Left to you" (`OWN_IDLE_SUMMARIES`).
 
+Whether a review of one of the owner's own is posted, which the views and dialogs say, is asked of the settings in
+`ownMode.ts`, and so is which pull requests in the usage and history lists are theirs.
+
 What each decision does (live run). The notification and the outcome row are written in the same transaction as the job's state:
 
 | Decision | Writer call | Notification | Outcome row |
