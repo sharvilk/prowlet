@@ -436,22 +436,25 @@ export function findingsViewOf(
   own = false,
 ): FindingsView | null {
   if (record === null) return null
-  const holding = holdingFindingsOf(record, settings, dismissals, foldDuplicates).map(
-    (finding) => ({
-      ...finding,
-      restsRequest: requestKeys.includes(finding.key),
-      path: cleanLine(finding.path, SHOWN_MAX),
-      title: cleanLine(finding.title, SHOWN_MAX),
-      fixFirst:
-        finding.fixFirst === null
-          ? null
-          : { why: cleanLine(unescapeMarkdown(finding.fixFirst.why), MUST_FIX_LIMIT) },
-      dismissed:
-        finding.dismissed === null
-          ? null
-          : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
-    }),
-  )
+  // `lenient` lets a colleague's minors follow; what the notice asks the owner to fix in their own counts them
+  const rule: HoldSettings =
+    own && settings.approvalMode === 'lenient'
+      ? { ...settings, approvalMode: 'balanced' }
+      : settings
+  const holding = holdingFindingsOf(record, rule, dismissals, foldDuplicates).map((finding) => ({
+    ...finding,
+    restsRequest: requestKeys.includes(finding.key),
+    path: cleanLine(finding.path, SHOWN_MAX),
+    title: cleanLine(finding.title, SHOWN_MAX),
+    fixFirst:
+      finding.fixFirst === null
+        ? null
+        : { why: cleanLine(unescapeMarkdown(finding.fixFirst.why), MUST_FIX_LIMIT) },
+    dismissed:
+      finding.dismissed === null
+        ? null
+        : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
+  }))
   const shown = new Set(holding.map((finding) => finding.key))
   const gone = [...liveDismissals(dismissals).values()]
     .filter((entry) => !shown.has(entry.fingerprint))

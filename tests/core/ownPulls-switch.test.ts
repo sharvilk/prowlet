@@ -230,6 +230,38 @@ describe('a changed [github] account', () => {
       changed(mode, posted))
   }
 
+  it('is noticed in the day a login from before the upgrade is still trusted for', async () => {
+    const r = ownRig(() => store)
+    r.state.watch = config('post', { 'acme/api': { publish: 'post' } })
+    const first = await ownOpen(r, 1)
+    r.finish(await claimed(r), true)
+    // what a database of an older version holds: a login, and nothing said of whose the own ones are
+    store.patchState({ ownLogin: null })
+    r.push(first)
+    for (let i = 0; i < 4; i++) await r.pass()
+    assert.deepEqual(queued(), [1])
+    assert.equal(store.getState().ownLogin, OWNER)
+    r.state.account = 'new-login'
+    store.patchState({ login: null, teamIds: null, identityCheckedAt: null })
+    await r.pass()
+    assert.deepEqual(queued(), [])
+    assert.equal(await r.claim(), undefined)
+  })
+
+  it('puts the new account’s own, queued for the former one, in the backlog', async () => {
+    const r = ownRig(() => store)
+    r.state.watch = config('private')
+    await ownOpen(r, 1)
+    r.open(2, false, { by: 'new-login', asked: true })
+    await r.pass()
+    assert.ok(queued().includes(2))
+    r.state.account = 'new-login'
+    store.patchState({ login: null, teamIds: null, identityCheckedAt: null })
+    for (let i = 0; i < 3; i++) await r.pass()
+    assert.deepEqual(queued(), [])
+    assert.deepEqual(listed(), [2])
+  })
+
   async function changed(mode: string, posted: boolean): Promise<void> {
     const r = ownRig(() => store)
     r.state.watch = config(mode, { 'acme/api': { publish: 'post' } })

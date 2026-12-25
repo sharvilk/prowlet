@@ -36,6 +36,8 @@ export type Pull = {
   updatedAt: number
   draft: boolean
   labels: string[]
+  /** The owner is asked to review it, also when somebody named by `by` opened it. */
+  asked?: true
   /** Who opened it, when it is not the account `own` stands for. */
   by?: string
   closed?: boolean
@@ -103,7 +105,9 @@ export function ownRig(store: () => WatchStore) {
           draft: p.draft,
           labels: p.labels,
           createdAt: new Date(p.createdAt).toISOString(),
-          ...(author(p) === 'sam-author' ? {} : { author: author(p), users: [] }),
+          ...(author(p) === 'sam-author'
+            ? {}
+            : { author: author(p), ...(p.asked === true ? {} : { users: [] }) }),
         }) as object),
         ...(p.closed === true ? { state: 'closed' } : {}),
       })

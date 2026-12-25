@@ -518,7 +518,8 @@ for a new `[github] account`.
   while a colleague's is at most 15 minutes from being ready (for two hours at most), and when you set
   `max_reviews_per_day`, the last quarter of the day is kept for them. One you ask for by hand does not wait.
 - **After new commits** it is read again by the same rules as any follow-up (`[rereview]`), and the review says which
-  earlier findings are fixed.
+  earlier findings are fixed. When the last review left no result (the pull request was closed and opened again, for
+  example), the next commit is read once even with `on_new_commits = false`.
 - **Turning it off** drops the ones that wait, but not one you asked for by hand, and stops none that runs. Turning it
   on again starts afresh: what is open then goes to the backlog.
 - **A webhook**, if you set one, gets the notices of your own pull requests too, with the pull request's title, also

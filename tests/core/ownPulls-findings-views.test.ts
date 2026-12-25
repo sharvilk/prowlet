@@ -51,8 +51,9 @@ beforeEach(async () => {
 })
 afterEach(() => store.close())
 
+let approvalMode = 'balanced'
 const config = (mode: string): string =>
-  `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\nown_pull_requests = "${mode}"\n[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n`
+  `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\nown_pull_requests = "${mode}"\n[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\napproval_mode = "${approvalMode}"\n`
 
 function ports(mode: string): Ports {
   const base = fakePorts({ clock: fixedClock(T0) })
@@ -579,8 +580,8 @@ describe('the page of your own, not posted', () => {
     readInbox(store, { held: false }, 'UTC', T0).needsYou.map((i) => i.number)
 
   /** The notice of the review as the service wrote and sent it. */
-  function told(summary: string): void {
-    const jobId = store.getLatestReviewRecord('acme/api', 7)?.jobId
+  function told(summary: string, of = 7): void {
+    const jobId = store.getLatestReviewRecord('acme/api', of)?.jobId
     assert.ok(jobId !== undefined)
     const id = store.raiseNotification({
       ...notice(7),
@@ -603,6 +604,29 @@ describe('the page of your own, not posted', () => {
     await run('private', 'undismiss-finding', 'acme/api#7', 'F2')
     assert.deepEqual(waiting(), [7])
     assert.equal(readInbox(store, { held: false }, 'UTC', T0).home.endedToday.yourCall, 1)
+  })
+
+  it('counts a minor nobody answered for as the notice does, also under lenient', async () => {
+    approvalMode = 'lenient'
+    try {
+      review(7, [kept('a', {}), kept('b', { severity: 'minor', mustFix: null })])
+      told('Fix before merging: 2 findings.')
+      await run('private', 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
+      assert.deepEqual(waiting(), [7])
+      await run('private', 'dismiss-finding', 'acme/api#7', 'F2', '--reason', 'no')
+      assert.deepEqual(waiting(), [])
+    } finally {
+      approvalMode = 'balanced'
+    }
+  })
+
+  it('leaves the notice of another review alone', async () => {
+    review(8, [kept('a', {})])
+    review(7, [kept('b', {})])
+    told('Fix before merging: 1 finding.', 8)
+    await run('private', 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
+    const said = store.listPullNotifications('acme/api', 7, 10).map((n) => n.summary)
+    assert.deepEqual(said, ['Fix before merging: 1 finding.'])
   })
 
   it('goes on waiting where the notice carries a warning too', async () => {

@@ -8,6 +8,8 @@ export const OWN_NOT_POSTED_WHY = {
   setting_changed: 'own_pull_requests no longer says "post"',
   skipped: 'it has a skip label',
   unreadable: 'its settings could not be read',
+  now_a_draft: 'it is a draft now',
+  facts_failed: 'it could not be read again',
 } as const
 
 export const OWN_FIX_FIRST_PREFIX = 'Fix before merging: '

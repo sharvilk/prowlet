@@ -246,6 +246,8 @@ async function identity(deps: WatchDeps, report: PassReport, now: number): Promi
     now - s.identityCheckedAt < IDENTITY_MAX_AGE_MS &&
     sameLogin(s.login, pinned)
   ) {
+    // known from here on, so that a change of the account in the day a login is trusted for is noticed too
+    if (s.ownLogin === null) store.patchState({ ownLogin: s.login })
     return { login: s.login, teamIds: s.teamIds }
   }
   const login = await getViewerLogin(http)
@@ -544,7 +546,8 @@ function noteOwnScopes(store: WatchStore, config: WatchConfig, now: number): voi
 function forgetFormerOwn(deps: WatchDeps, former: string, now: number): void {
   const { store, config } = deps
   for (const job of store.listJobs(['queued', 'backlog'])) {
-    if (!isOwnPull(job.author, former)) continue
+    // the new account's own, queued because the former one was asked, wait in the backlog like any that were open
+    if (!isOwnPull(job.author, former) && !givesWay(job, deps.account)) continue
     const previous = store.getCheck(job.repo, job.number)
     store.saveCheck({
       repo: job.repo,

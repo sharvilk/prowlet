@@ -2580,8 +2580,7 @@ async function liveEffect(
     case 'facts_failed': {
       // on his own pull request the owner was promised a Comment, so its absence is told and the review is listed
       if (!p.own) return quiet(result.sentence)
-      const why = result.kind === 'now_a_draft' ? 'it is a draft now' : 'it could not be read again'
-      const said = [`${OWN_NOT_POSTED_PREFIX}${why}.`, ...ownMatters(p)]
+      const said = [`${OWN_NOT_POSTED_PREFIX}${OWN_NOT_POSTED_WHY[result.kind]}.`, ...ownMatters(p)]
       return ownNotice(input, p, said, result.sentence, input.dry)
     }
     case 'silent':

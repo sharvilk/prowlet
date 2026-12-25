@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { publish } from '../../src/core/publisher.js'
 import type { PublishInput } from '../../src/core/publisher.js'
+import { OWN_IDLE_SUMMARIES } from '../../src/core/ownWords.js'
 import { readLivePull } from '../../src/core/publishFacts.js'
 import { wouldApprove } from '../../src/core/publishStep.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
@@ -93,6 +94,13 @@ describe('the owner’s own pull request, posted', () => {
         postedHead: HEAD,
         repositoryId: '5001',
       })
+    })
+
+    it(`waits on nobody when ${name} and there is nothing to fix`, async () => {
+      const t = build(own({ ownPulls: 'post', after, outcome: outcomeOf() }))
+      const step = await t.step()
+      assert.match(step.notification?.summary ?? '', why)
+      assert.ok(OWN_IDLE_SUMMARIES.includes(step.notification?.summary ?? ''))
     })
   }
 })
