@@ -3420,6 +3420,9 @@ can be made as things stand (too big, a budget, the safety checks) reads `PRowle
 to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`). The history line
 of an unposted one reads `nothing on GitHub: your own pull request`.
 
+A notice that only says nothing was posted (no finding to fix and no warning) is sent once and then left to nobody: it
+does not show under Needs you, gets no reminder, and is not counted in "Left to you" (`OWN_IDLE_SUMMARIES`).
+
 What each decision does (live run). The notification and the outcome row are written in the same transaction as the job's state:
 
 | Decision | Writer call | Notification | Outcome row |

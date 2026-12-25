@@ -16,6 +16,7 @@
 //
 //     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 
+import { ownPostsOf } from './ownQueue.js'
 import { MAY_BE_SOONER } from './usageLimit.js'
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
@@ -46,6 +47,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       firstReviewWaits(store, config.watch, now).until,
       config.schedule.quietHours,
       config.notify.headline,
+      ownPostsOf(config.watch),
     )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK

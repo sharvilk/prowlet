@@ -1697,10 +1697,7 @@ describe('what an action asks and says', () => {
     assert.equal(dismiss.confirm, 'Dismiss')
     const again = render.confirmView({ kind: 'review-again', ...pull })
     assert.equal(again.title, 'Review again?')
-    assert.equal(
-      again.text,
-      'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.',
-    )
+    assert.equal(again.text, 'Review acme/api#412 again? It costs one review of the latest commit.')
     assert.equal(again.confirm, 'Review again')
     // With no document for this pull request the facts that need one are left out, never guessed.
     assert.deepEqual(again.facts, [['Starts', 'after the reviews ahead of it']])

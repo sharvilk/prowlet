@@ -281,7 +281,7 @@ export function homeAlert(inbox) {
 }
 
 /** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
-export function rowMenu(repo, num, id, { dismiss, menu, backlog = null }) {
+export function rowMenu(repo, num, id, { dismiss, menu, backlog = null, own }) {
   const link = githubLink(repo, num, `gh-${id}`)
   if (link === null) return null
   return h(
@@ -301,7 +301,7 @@ export function rowMenu(repo, num, id, { dismiss, menu, backlog = null }) {
         repo,
         num,
         { review: `review-${id}`, dismiss: `dismiss-${id}` },
-        { dismiss, backlog },
+        { dismiss, backlog, own },
       ),
     ),
   )
@@ -470,6 +470,18 @@ function finishedBody(inbox, now, list, menu) {
   ]
 }
 
+/**
+ * The tag of an own row, short enough for a narrow window. Green says nothing was found; a row with findings, or one
+ * that does not say, is neutral.
+ */
+export function ownTag(item) {
+  const found = item.why === null ? null : item.why.toLowerCase()
+  const words = found === null ? 'Not posted' : `Not posted · ${found}`
+  return found === 'no findings'
+    ? kindTag(item.kind, null, null, words)
+    : h('span', { class: 'tag t-neu' }, words)
+}
+
 /** A row of the owner's own pull requests that were reviewed and not posted. */
 function ownRow(item, now, menu) {
   const when = timeNode(item.at, now)
@@ -480,18 +492,9 @@ function ownRow(item, now, menu) {
     { class: 'recent-row' },
     pullTag(item.repo, item.number),
     h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
-    h(
-      'span',
-      { class: 'kind-cell' },
-      kindTag(
-        item.kind,
-        null,
-        null,
-        item.why === null ? item.headline : `${item.headline} · ${item.why}`,
-      ),
-    ),
+    h('span', { class: 'kind-cell' }, ownTag(item)),
     h('span', { class: 'when' }, when),
-    rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
+    rowMenu(item.repo, item.number, item.id, { dismiss: false, menu, own: item.own }),
     again === null ? null : h('span', { class: 'again-line' }, again),
   )
 }
@@ -655,11 +658,8 @@ function reviewingPanel(inbox, now) {
                 { class: 'now-row' },
                 pullName(j.repo, j.number, `next-${i}`),
                 elapsed('found', j.at, now),
-                h(
-                  'span',
-                  { class: 'cut ttl', title: j.title },
-                  j.own === true ? `${OWN_WAITS_WORDS} · ${j.title}` : j.title,
-                ),
+                h('span', { class: 'cut ttl', title: j.title }, j.title),
+                j.own === true ? h('span', { class: 'quiet own-waits' }, OWN_WAITS_WORDS) : null,
               ),
             ),
           ),

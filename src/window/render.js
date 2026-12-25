@@ -515,6 +515,20 @@ export const ACTION_KINDS = [
   'remove-note',
 ]
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
+/** What a review of the owner's own pull request does with what it finds (`OwnMode`). */
+const OWN_MODES = ['private', 'post']
+/** What a dismissal of a finding, or its undo, on the owner's own pull request does on GitHub. */
+const OWN_ON_GITHUB = {
+  private: 'Nothing goes to GitHub.',
+  post: 'Nothing changes on GitHub until that review is posted.',
+}
+/** The dialog of "Review again" for the owner's own pull request. */
+const ownReviewAgain = (name, own) =>
+  `Review ${name} again? It costs one review of the latest commit${
+    own === 'post' ? ' and posts it as a Comment.' : '. Nothing goes to GitHub.'
+  }`
+const UNCHANGED_COMMIT =
+  'At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.'
 /** What a Review now button from the Backlog list carries, so its confirmation can say the pull request was never reviewed. */
 export const BACKLOG_ORIGIN = 'backlog'
 /** The same, for a pull request a notification found after the first start that was already open before it. */
@@ -567,6 +581,7 @@ export function actionButton(kind, key, pull, fromBacklog = null) {
       'data-repo': pull === undefined ? null : pull.repo,
       'data-number': pull === undefined ? null : String(pull.number),
       'data-from': fromBacklog,
+      'data-own': pull?.own ?? null,
     },
     fromBacklog === null ? BUTTON_WORDS[kind] : 'Review now',
     pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
@@ -646,9 +661,10 @@ export function removeNoteButton(key, repo, id) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null }) {
+export function pullActions(repo, num, keys, { dismiss, review = true, backlog = null, own }) {
   if (githubUrl(repo, num) === null) return []
-  const pull = { repo, number: num }
+  // a list row of the owner's own says so, for its dialog
+  const pull = { repo, number: num, own }
   return [
     review ? actionButton('review-again', keys.review, pull, backlog) : null,
     dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
@@ -685,6 +701,7 @@ export function parseAction(data) {
       ...(kind === 'review-again' && BACKLOG_ORIGINS.includes(data['from'])
         ? { from: data['from'] }
         : {}),
+      ...(kind === 'review-again' && OWN_MODES.includes(data['own']) ? { own: data['own'] } : {}),
     }
   const { finding, head, ref } = data
   if (typeof finding !== 'string' || !FINDING_ID_TEXT.test(finding)) return null
@@ -794,6 +811,22 @@ function removeNoteView(action, doc) {
 }
 
 /**
+ * What "Review again" asks. With no document of this pull request the page cannot know what a review of it will post,
+ * unless the row said it is the owner's own.
+ */
+function reviewAgainText(name, own, doc) {
+  // with a stop to expect, nothing is promised about what gets posted
+  if ((doc?.story?.sameStop ?? null) !== null) {
+    return `Review ${name} again? It costs one review. ${doc.story.sameStop}`
+  }
+  if (own !== undefined) {
+    return `${ownReviewAgain(name, own)}${doc === null ? '' : ` ${UNCHANGED_COMMIT}`}`
+  }
+  if (doc === null) return `Review ${name} again? It costs one review of the latest commit.`
+  return `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. ${UNCHANGED_COMMIT}`
+}
+
+/**
  * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
  * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
  * very pull request, and `today` is Home's count of the day's reviews with the daily cap; a fact it cannot give is
@@ -816,6 +849,8 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
     return draft !== null && draft.jobId !== d.jobId ? `${n} (from the newest review)` : n
   }
   const facts = (list) => list.filter((row) => row[1] !== null)
+  // the pull request's own document says it where the screen has it, else the row the button was on
+  const own = (mine ? doc.own : undefined) ?? action.own
   switch (action.kind) {
     case 'dismiss':
       return {
@@ -835,7 +870,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
             action.from === BACKLOG_LATER_ORIGIN
               ? 'PRowlet found it after the first start, when it was already open before it, so it held it back and has not reviewed it.'
               : 'PRowlet held it back at the first start and has not reviewed it.'
-          } It costs one review and posts a review of the latest commit.`,
+          } It costs one review of the latest commit.`,
           facts: facts([
             ['Starts', 'after the reviews ahead of it'],
             [
@@ -849,13 +884,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         }
       return {
         title: 'Review again?',
-        // with a stop to expect, nothing is promised about what gets posted
-        text:
-          mine && (doc.story?.sameStop ?? null) !== null
-            ? `Review ${name} again? It costs one review. ${doc.story.sameStop}`
-            : mine && doc.findings?.own === true
-              ? `Review ${name} again? It costs one review of the latest commit. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`
-              : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`,
+        text: reviewAgainText(name, own, mine ? doc : null),
         facts: facts([
           [
             'Latest commit',
@@ -896,8 +925,8 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       return {
         title: 'Dismiss this finding?',
         text:
-          (mine ? doc : null)?.findings?.own === true
-            ? `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. PRowlet tries to queue a review of the pull request; the answer says whether it did. Nothing changes on GitHub.`
+          own !== undefined
+            ? `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. PRowlet tries to queue a review of the pull request; the answer says whether it did. ${OWN_ON_GITHUB[own]}`
             : `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
         facts: facts([
           ['Finding', finding === undefined ? action.id : `${finding.id} · ${finding.path}`],
@@ -914,8 +943,8 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       return {
         title: 'Undo the dismissal?',
         text:
-          (mine ? doc : null)?.findings?.own === true
-            ? `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} is listed again, and PRowlet tries to queue a review of the pull request.`
+          own !== undefined
+            ? `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} is listed again, and PRowlet tries to queue a review of the pull request. ${OWN_ON_GITHUB[own]}`
             : `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
         facts: facts([
           ['On this Mac', 'the dismissal and its reason stay on record, marked undone'],

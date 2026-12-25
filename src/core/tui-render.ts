@@ -13,6 +13,7 @@
 //   #17702F dim (rules and box borders) · #3E9A55 hint (key hints; 5.5:1 on the background, where dim is 3.1:1)
 //   #D8FFD8 text (what you read) · selection = text on #17702F
 
+import type { OwnMode } from './ownQueue.js'
 import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
@@ -611,6 +612,8 @@ function outcomeWords(
   ) {
     return 'requested changes'
   }
+  // nobody is left to review the owner's own pull request
+  if (outcome.kind === 'needs_you' && pull?.own !== undefined) return 'reviewed, not posted'
   return OUTCOMES[outcome.kind] ?? outcome.kind
 }
 
@@ -1011,10 +1014,25 @@ function clipStart(text: string, width: number): string {
  * the beginning of the line.
  */
 /** Whether the item's pull request is the owner's own, as far as the screens read it. */
-const isOwn = (state: UiState, item: InboxItem): boolean =>
-  item.repo !== null &&
-  item.number !== null &&
-  state.snapshot.pulls[pullKey(item.repo, item.number)]?.findings?.own === true
+const ownModeShown = (state: UiState, item: InboxItem): OwnMode | undefined =>
+  item.own ??
+  (item.repo === null || item.number === null
+    ? undefined
+    : state.snapshot.pulls[pullKey(item.repo, item.number)]?.own)
+
+/** "Review again" of the owner's own pull request, longest first. */
+const OWN_REVIEW_AGAIN: Readonly<Record<OwnMode, readonly [string, string, string]>> = {
+  private: [
+    '? It costs one review of the latest commit. Nothing goes to GitHub. (y/n)',
+    '? It costs one review of the latest commit. (y/n)',
+    '? (y/n)',
+  ],
+  post: [
+    '? It costs one review of the latest commit and posts it as a Comment. (y/n)',
+    '? One review, posted as a Comment. (y/n)',
+    '? (y/n)',
+  ],
+}
 
 function confirmText(state: UiState, width: number): string | null {
   const { confirm } = state
@@ -1024,6 +1042,7 @@ function confirmText(state: UiState, width: number): string | null {
     return findingConfirmText(confirm, width, pull?.findings?.own === true)
   }
   const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
+  const own = confirm.action === 'review' ? ownModeShown(state, confirm.item) : undefined
   const [lead, full, mid, short] =
     confirm.action === 'post-draft'
       ? [
@@ -1039,13 +1058,8 @@ function confirmText(state: UiState, width: number): string | null {
             ' from your inbox on this Mac only? (y/n)',
             '? (y/n)',
           ]
-        : isOwn(state, confirm.item)
-          ? [
-              'Review again ',
-              '? It costs one review of the latest commit. (y/n)',
-              '? It costs one review of the latest commit. (y/n)',
-              '? (y/n)',
-            ]
+        : own !== undefined
+          ? ['Review again ', ...OWN_REVIEW_AGAIN[own]]
           : [
               'Review again ',
               '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',

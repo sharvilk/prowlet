@@ -14,7 +14,7 @@
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
 // SIGTERM, SIGHUP and an exception. Without a terminal on both input and output it prints one fixed line and exits 2.
 
-import { isOwnPullOf } from './ownQueue.js'
+import { isOwnPullOf, ownModeOf, ownPostsOf } from './ownQueue.js'
 import type { CommandContext, Handler, Io } from './commands.js'
 import {
   EXIT_FAILED,
@@ -127,6 +127,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       firstReviewWaits(store, config.watch, now).until,
       null,
       config.notify.headline,
+      ownPostsOf(config.watch),
     )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
@@ -162,6 +163,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         state,
         now,
         headline: config.notify.headline,
+        own: ownModeOf(store, config.watch, item.repo, item.number),
         findings: findingsViewOf(
           store.getLatestReviewRecord(item.repo, item.number),
           holdSettingsOf(config, item.repo),

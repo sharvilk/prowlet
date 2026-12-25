@@ -13,6 +13,9 @@
 // is never used to build a link. Every other string is PRowlet's own fixed wording (a notification's
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
+import { isIdleOwnNotice } from './ownWords.js'
+import type { OwnMode } from './ownQueue.js'
+import { isOwnPull } from './publication-policy.js'
 import { breakerHold, readBreaker } from './breaker.js'
 import { minutesLeft } from './firstReviewWait.js'
 import { givesWay, turnOrder } from './ownQueue.js'
@@ -366,6 +369,8 @@ export function reviewNow(
 // inbox
 
 export type InboxItem = {
+  /** On a row of the owner's own unposted reviews: whether a review of it is posted. */
+  own?: OwnMode
   /** The notification row's id; stable for as long as the row is kept. */
   id: number
   /** The job whose review wrote the row; null for a notice with none. Not part of `/api/inbox`. */
@@ -408,6 +413,8 @@ export const ownFindingWords = (findings: number | null): string | null =>
 export type InboxInput = {
   /** The owner's own reviews that sent nothing to GitHub (`listOwnReviews`, one past the most listed). */
   own?: readonly OwnReview[]
+  /** Whether a review of the owner's own pull request in this repository is posted; absent when the caller has no settings. */
+  ownPosts?: (repo: string) => boolean
   /** The newest notification rows, in any order (`listRecent(INBOX_ROWS)`): `recent` reads them. */
   notifications: readonly StoredNotification[]
   /**
@@ -558,7 +565,7 @@ const samePull = (a: StoredNotification, b: StoredNotification): boolean =>
  * at its 4-hour reminder, then by its touch sweep (hourly for a day after it was sent, then every 6 hours).
  */
 function isWaiting(n: StoredNotification, state: WatchState): boolean {
-  if (n.dry || !WAITING_KINDS.includes(n.kind)) return false
+  if (n.dry || !WAITING_KINDS.includes(n.kind) || isIdleOwnNotice(n)) return false
   if (conditionKey(n) !== null) return conditionStands(n, state)
   return n.lastTouchedAt === null || n.lastTouchedAt < stamp(n)
 }
@@ -695,9 +702,12 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
   const source = input.home
-  const own = (input.own ?? [])
-    .slice(0, OWN_REVIEWS_MAX)
-    .map((r) => ownItem(r, now, jobs, hold, state, firstWaits))
+  const own = (input.own ?? []).slice(0, OWN_REVIEWS_MAX).map((r) => ({
+    ...ownItem(r, now, jobs, hold, state, firstWaits),
+    ...(input.ownPosts === undefined
+      ? {}
+      : { own: input.ownPosts(r.repo) ? ('post' as const) : ('private' as const) }),
+  }))
   const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, state))
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
@@ -798,6 +808,8 @@ export function readInbox(
   quietHours: QuietHours | null = null,
   /** `[notify] headline`; absent means the default. */
   headline?: HeadlineStyle,
+  /** `ownPostsOf` the settings; absent leaves the owner's own rows without it. */
+  ownPosts?: (repo: string) => boolean,
 ): InboxView {
   const health = readHealth(store, lock, zone, now, { quietHours, dailyCap })
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
@@ -816,6 +828,7 @@ export function readInbox(
       now,
       ...(firstWaits === undefined ? {} : { firstWaits }),
       ...(headline === undefined ? {} : { headline }),
+      ...(ownPosts === undefined ? {} : { ownPosts }),
       home: {
         zone,
         arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
@@ -937,6 +950,7 @@ const itemDocument = (i: InboxItem): ItemDocument => ({
   ageMs: i.ageMs,
   url: i.url,
   review: i.review,
+  ...(i.own === undefined ? {} : { own: i.own }),
 })
 
 export function inboxDocument(view: InboxView): InboxDocument {
@@ -972,12 +986,16 @@ export type PullInput = {
   findings?: FindingsView | null
   /** `[notify] headline`; absent means the default. */
   headline?: HeadlineStyle
+  /** Given for the owner's own pull request (`ownModeOf`). */
+  own?: OwnMode | undefined
 }
 
 export type PullView = {
   repo: string
   number: number
   url: string | null
+  /** The owner's own pull request, and whether its review is posted; absent for anybody else's. */
+  own?: OwnMode
   /** The newest title any record carries, cleaned. */
   title: string | null
   /** Its review right now: queued (with its place) or being reviewed; null when neither. */
@@ -1021,6 +1039,7 @@ export function pullView(input: PullInput): PullView {
   return {
     repo,
     number,
+    ...(input.own === undefined ? {} : { own: input.own }),
     url: pullRequestLink(repo, number),
     title:
       newestJob !== undefined
@@ -1041,7 +1060,10 @@ export function pullView(input: PullInput): PullView {
       state: j.state,
       headSha: j.headSha,
       at: j.updatedAt,
-      failure: j.state === 'failed' || j.state === 'dropped' ? failureSentence(j.failure) : null,
+      failure:
+        j.state === 'failed' || j.state === 'dropped'
+          ? failureSentence(j.failure, isOwnPull(j.author, input.state.login))
+          : null,
       attempts: j.attempts,
       dry: j.dry,
       findings: j.findings,

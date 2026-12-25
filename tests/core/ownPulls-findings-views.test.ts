@@ -37,7 +37,8 @@ import { OWNER, sha } from '../fixtures/github.js'
 
 const T0 = Date.parse('2026-12-09T10:05:00Z')
 const HEAD = sha(1)
-const FORBIDDEN = /approv|\bholds?\b|\bholding\b|request\w* (for )?changes|left to the reviewer/i
+const FORBIDDEN =
+  /approv|\bholds?\b|\bholding\b|request\w* (for )?changes|left to the reviewer|for you to review|review it yourself|your own review|the author|needs your/i
 const WINDOW = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 // the window's files are plain JavaScript with no types
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -222,7 +223,18 @@ async function everyView(mode: string, number: number): Promise<string> {
     state: store.getState(),
     now: T0,
     findings: view,
+    own: mode === 'post' ? 'post' : 'private',
   })
+  const quietInput = {
+    repo: 'acme/api',
+    number,
+    notifications: [],
+    jobs: store.listJobs(),
+    outcomes: store.listOutcomes('acme/api', number),
+    events: [],
+    state: store.getState(),
+    now: T0,
+  }
   const doc: Record<string, unknown> = { ...pullDocument(pull) }
   const pullJs = await load('pull.js')
   const render = await load('render.js')
@@ -237,6 +249,19 @@ async function everyView(mode: string, number: number): Promise<string> {
   const page = pullJs.pullView(doc, T0)
   for (const tab of ['review', 'files']) said.push(textOf(pullJs.pullView(doc, T0, tab)))
   said.push(textOf(page))
+  // and as the page stands before any notice: only what PRowlet last did, and what comes next
+  const quiet = pullView({
+    ...quietInput,
+    findings: view,
+    own: mode === 'post' ? 'post' : 'private',
+  })
+  const quietDoc = {
+    ...pullDocument(quiet),
+    detail,
+    story: pullStory(quiet, detail),
+  }
+  said.push(textOf(pullJs.pullView(quietDoc, T0)))
+  assert.match(textOf(pullJs.pullView(quietDoc, T0)), /and posted nothing/)
   assert.match(textOf(page), /Fix before merging: 1 finding/)
   // a page whose cards do not carry the findings draws each one apart, under its own heading
   said.push(textOf(pullJs.pullView({ ...doc, detail: null }, T0)))
@@ -342,7 +367,7 @@ describe('a review of your own that raised no notice is found', () => {
     const ui = home.chooseList(home.newHomeUi(), 'own')
     assert.match(
       textOf(home.homeView(doc, T0, ui)),
-      /Your own[\s\S]*change 7[\s\S]*Reviewed, not posted · No findings/,
+      /Your own[\s\S]*change 7[\s\S]*Not posted · no findings/,
     )
   })
 
@@ -401,5 +426,154 @@ describe('a review of your own that raised no notice is found', () => {
     assert.match(await run('private', 'findings'), /usage|prowlet findings </i)
     const home = await load('home.js')
     assert.doesNotMatch(JSON.stringify(home.homeView(inboxDocument(view), T0)), /Your own/)
+  })
+})
+
+describe('the page of your own, not posted', () => {
+  async function page(summary: string, findings = KINDS['major'] as KeptFinding[]) {
+    review(7, findings)
+    const input = {
+      repo: 'acme/api',
+      number: 7,
+      notifications: [{ ...notice(7), summary }],
+      jobs: store.listJobs(),
+      outcomes: store.listOutcomes('acme/api', 7),
+      events: [],
+      state: store.getState(),
+      now: T0,
+      own: 'private' as const,
+    }
+    const pull = pullView(input)
+    const record = store.getLatestReviewRecord('acme/api', 7)
+    assert.ok(record)
+    const detail = pullDetail({ record, usage: [], holding: [] })
+    const doc = { ...pullDocument(pull), detail, story: pullStory(pull, detail) }
+    const pullJs = await load('pull.js')
+    return { pull, detail, doc, said: textOf(pullJs.pullView(doc, T0)) }
+  }
+
+  it('asks to fix or dismiss, and offers the findings to copy', async () => {
+    const { said, doc } = await page('Fix before merging: 1 finding.')
+    assert.match(said, /Why it needs you/)
+    assert.match(said, /Because\s+Fix before merging: 1 finding\./)
+    assert.match(said, /What to do\s+Fix the findings below, or dismiss the ones that are not/)
+    assert.match(said, /Copy findings(?! for)/)
+    assert.doesNotMatch(said, /Stopped by|GitHub and review it/)
+    assert.equal(doc.story.review?.line, 'Posted nothing')
+    assert.match(said, /Reviewed, not posted/)
+  })
+
+  it('asks for a look where there is a warning and nothing to fix', async () => {
+    const { said } = await page('The safety scan found a match in this pull request.', [])
+    assert.match(said, /What to do\s+Check it before you merge\./)
+  })
+
+  it('has no "Why it needs you" where nothing was to do, and says who pushes next', async () => {
+    const { said } = await page('PRowlet posted nothing on your own pull request.', [])
+    assert.doesNotMatch(said, /Why it needs you/)
+    assert.match(said, /PRowlet reviewed commit \w{7} and posted nothing\./)
+    assert.match(said, /unless you push a new commit or you ask for a review/)
+  })
+
+  it('does not repeat the posted notice beside the review’s own line', async () => {
+    const posted = {
+      ...notice(7),
+      kind: 'posted' as const,
+      summary: 'PRowlet posted its review of your own pull request. Fix before merging: 1 finding.',
+    }
+    review(7, KINDS['major'] as KeptFinding[])
+    const record = store.getLatestReviewRecord('acme/api', 7)
+    assert.ok(record)
+    const pull = pullView({
+      repo: 'acme/api',
+      number: 7,
+      notifications: [posted],
+      jobs: store.listJobs(),
+      outcomes: store.listOutcomes('acme/api', 7),
+      events: [],
+      state: store.getState(),
+      now: T0,
+      own: 'post',
+    })
+    assert.equal(pullStory(pull, pullDetail({ record, usage: [], holding: [] })).held, null)
+  })
+
+  it('says "reviewed, not posted" in the terminal, and asks by the setting', async () => {
+    const { pull } = await page('Fix before merging: 1 finding.')
+    const inbox = readInbox(
+      store,
+      { held: false },
+      'UTC',
+      T0,
+      null,
+      undefined,
+      [],
+      undefined,
+      null,
+      undefined,
+      () => true,
+    )
+    assert.equal(inboxDocument(inbox).own?.[0]?.own, 'post')
+    const snapshot: Snapshot = {
+      inbox,
+      activity: [],
+      activityTruncated: false,
+      pulls: { 'acme/api#7': pull },
+      pullsTruncated: {},
+      drafts: {},
+      dashboard: dashboardData({
+        jobs: [],
+        login: OWNER,
+        notifications: [],
+        rowLimit: 500,
+        dailyCap: null,
+        zone: 'UTC',
+        now: T0,
+      }),
+    }
+    const at = { columns: 200, rows: 200, color: 'none' as const }
+    let state = reduce(initialState(snapshot), 'enter').state
+    const screen = render(state, at).join('\n')
+    assert.match(screen, /reviewed, not posted/)
+    assert.doesNotMatch(screen, /no draft written/)
+    state = reduce(state, 'R').state
+    assert.match(
+      render(state, at).join('\n'),
+      /review of the latest commit and posts it as a Comment\. \(y\/n\)/,
+    )
+  })
+
+  it('answers a dismissal by the setting', async () => {
+    review(7, KINDS['major'] as KeptFinding[])
+    const said = (mode: string) =>
+      run(mode, 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
+    assert.match(await said('post'), /nothing changes on GitHub until that review is posted/)
+    await run('post', 'undismiss-finding', 'acme/api#7', 'F1')
+    assert.match(await said('private'), /nothing goes to GitHub/)
+  })
+})
+
+type Node = { attrs?: Record<string, unknown>; children?: unknown }
+
+/** The first node, at or under `node`, that `is` picks. */
+function nodeOf(node: unknown, is: (n: Node) => boolean): Node | undefined {
+  if (Array.isArray(node)) {
+    return node.map((child) => nodeOf(child, is)).find((found) => found !== undefined)
+  }
+  if (node === null || typeof node !== 'object') return undefined
+  return is(node as Node) ? (node as Node) : nodeOf((node as Node).children, is)
+}
+
+describe('"Next in line" in the window', () => {
+  it('puts the title first and the wait after it', async () => {
+    const home = await load('home.js')
+    const inbox = readInbox(store, { held: false }, 'UTC', T0)
+    const doc = inboxDocument(inbox)
+    doc.home.next = [
+      { repo: 'acme/api', number: 9, title: 'Add a button', at: '', url: null, own: true },
+    ]
+    const row = nodeOf(home.homeView(doc, T0), (n) => n.attrs?.['title'] === 'Add a button')
+    assert.equal(textOf(row?.children), 'Add a button')
+    assert.match(textOf(home.homeView(doc, T0)), /Add a button\s+your own, after your colleagues/)
   })
 })

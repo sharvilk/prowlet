@@ -40,10 +40,15 @@ const OUTCOME_WORDS = {
 }
 /** An outcome in words: a posted one is a request for changes when that commit's notice says so. */
 const outcomeWords = (o, doc) =>
-  o.kind === 'posted' &&
-  doc.notifications.some((n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested')
-    ? 'Requested changes on GitHub'
-    : (OUTCOME_WORDS[o.kind] ?? 'Did something')
+  // nobody is left to review the owner's own pull request
+  o.kind === 'needs_you' && doc.own !== undefined
+    ? 'Reviewed, not posted'
+    : o.kind === 'posted' &&
+        doc.notifications.some(
+          (n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested',
+        )
+      ? 'Requested changes on GitHub'
+      : (OUTCOME_WORDS[o.kind] ?? 'Did something')
 /** A notice in words: a held item's own headline where it has one. */
 const noticeWords = (n) => n.headline ?? kindWords(n.kind, n.why)
 /** The job's state in words; a finished job that stopped before reading the commit says so instead of "Finished". */
@@ -1074,7 +1079,8 @@ function stopItem(doc, n, stop, now, many) {
       'dl',
       { class: 'stop-rows' },
       stopRow(
-        'Stopped by',
+        // nothing is stopped on the owner's own: these are reasons
+        doc.own === undefined ? 'Stopped by' : 'Because',
         lines.map((line) => h('span', { class: 'stop-line' }, pieceNodes(line))),
         stop.again === null ? null : h('span', { class: 'stop-line' }, stop.again),
       ),
@@ -1104,7 +1110,7 @@ function stopItem(doc, n, stop, now, many) {
               'data-key': 'copy-findings',
               'data-copy': 'findings',
             },
-            'Copy findings for the author',
+            doc.own === undefined ? 'Copy findings for the author' : 'Copy findings',
           ),
         )
       : null,
@@ -1117,8 +1123,11 @@ const NEXT_STEP = {
   draft_ready: 'Open the draft on GitHub to edit and send it, or Post it here.',
 }
 
-const nextStep = (n, zeroDraft) =>
-  zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
+const nextStep = (n, zeroDraft, own) => {
+  // a notice about the owner's own pull request says what there is to do itself
+  if (own && n.kind === 'needs_you') return undefined
+  return zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
+}
 
 /** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
 function quietWhy(doc) {
@@ -1196,8 +1205,12 @@ function detailPanels(doc, now, empty, waiting) {
                             }.`,
                           )
                         : null,
-                      nextStep(n, zeroDraft)
-                        ? h('span', { class: 'quiet' }, ` ${nextStep(n, zeroDraft)}`)
+                      nextStep(n, zeroDraft, doc.own !== undefined)
+                        ? h(
+                            'span',
+                            { class: 'quiet' },
+                            ` ${nextStep(n, zeroDraft, doc.own !== undefined)}`,
+                          )
                         : null,
                       ' ',
                       waitNode(n.at, now),

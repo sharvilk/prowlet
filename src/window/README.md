@@ -393,10 +393,15 @@ chosen when nothing waits there). Every repository the settings name one by one 
 something waiting or finished in the last day. The finished lists have no repository filter yet. A list row whose pull
 request is queued again or being reviewed again carries a small tag ("Queued again · place 3", "Reviewing again").
 
-**Your own.** A sixth tab, only when `/api/inbox` carries `own`: your pull requests PRowlet reviewed and did not post,
-each tagged "Reviewed, not posted" with its count of findings. It has no "View all" screen. The "Jump to" palette finds
-them too. On the page of your own pull request nothing speaks of approving: the finding notes, headings and confirmation
-dialogs say what can follow later and that nothing changes on GitHub.
+**Your own.** One more tab, last, only when `/api/inbox` carries `own`: your pull requests PRowlet reviewed and did not
+post, each tagged "Not posted" with its count of findings (green only where there are none). It has no "View all" screen.
+The "Jump to" palette finds them too. On the page of your own pull request nothing speaks of approving or of reviewing it
+yourself: the finding notes, headings and confirmation dialogs say what can follow later and what a review of it does on
+GitHub ("Nothing goes to GitHub" under `private`; a Comment under `post`). The reasons are labelled "Because" rather than
+"Stopped by", and "Why it needs you" is shown only where there is something to do. A row carries `own` (`private` or
+`post`), so "Review again" from the list asks the same; where the page cannot know, it says only that it costs one
+review of the latest commit. In "Next in line" the title comes first and "your own, after your colleagues' ones" has the
+line below. Under 900 px a row of Home's lists gives the title a line of its own.
 
 ## The list screens
 

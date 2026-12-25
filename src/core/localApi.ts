@@ -63,7 +63,7 @@
 // repository, a number, a path or a setting. The one query read, `before`, is a turn id of digits, used only as a row
 // id. Every refusal by a guard is a fixed 403 body, each kind logged as one fixed line at most once a minute.
 
-import { isOwnPullOf } from './ownQueue.js'
+import { isOwnPullOf, ownModeOf, ownPostsOf } from './ownQueue.js'
 import { NOT_REVIEWED } from './askEnqueue.js'
 import { apiTurn } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
@@ -887,6 +887,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       firstReviewWaits(store, config.watch, now).until,
       config.schedule.quietHours,
       config.notify.headline,
+      ownPostsOf(config.watch),
     )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
@@ -1216,6 +1217,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       state: store.getState(),
       now,
       headline: config.notify.headline,
+      own: ownModeOf(store, config.watch, key, number),
       findings: findingsViewOf(
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),

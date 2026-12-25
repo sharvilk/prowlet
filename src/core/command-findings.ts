@@ -49,7 +49,7 @@ import { keepNote } from './command-memory.js'
 import { formatAge, shortSha } from './history.js'
 import { FROM_MAX_CHARS, SENTENCES, checkFact, isoSeconds } from './memory.js'
 import { cleanLine, quoteTitle } from './notifyEvent.js'
-import { isOwnPullOf } from './ownQueue.js'
+import { isOwnPullOf, ownModeOf } from './ownQueue.js'
 import {
   cleanText,
   OWN_REVIEWS_MAX,
@@ -77,6 +77,10 @@ export const FINDING_UNDISMISSED_LOG = (id: string, own = false): string =>
     : `you undid the dismissal of finding ${id} of this pull request: it holds the approval again`
 
 const NOT_ON_GITHUB = 'nothing changes on GitHub until the next review posts'
+
+/** The same for the owner's own pull request, by whether a review of it is posted. */
+const ownOnGitHub = (posts: boolean): string =>
+  posts ? 'nothing changes on GitHub until that review is posted' : 'nothing goes to GitHub'
 
 type Pull = { repo: string; number: number }
 
@@ -296,7 +300,14 @@ function parseFindingArgs(
   return { ref, id, flags: given }
 }
 
-type Found = { config: ProwletConfig; store: WatchStore; view: FindingsView; entry: Entry }
+type Found = {
+  config: ProwletConfig
+  store: WatchStore
+  view: FindingsView
+  entry: Entry
+  /** A review of this pull request, the owner's own, is posted. */
+  posts: boolean
+}
 
 /**
  * Reads the findings view, then finds the entry an id names and checks it is the one the owner was shown: the same
@@ -333,7 +344,8 @@ async function withEntry(
         `${entry.entry.id} is a dismissal the newest review no longer shows; undo it with \`prowlet undismiss-finding ${label(ref)} ${entry.entry.id}\``,
       )
     }
-    return work({ config, store, view, entry })
+    const posts = ownModeOf(store, config.watch, ref.repo, ref.number) === 'post'
+    return work({ config, store, view, entry, posts })
   })
 }
 
@@ -437,7 +449,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     id,
     seenOf(given.flags),
     false,
-    async ({ config, store, view, entry }) => {
+    async ({ config, store, view, entry, posts }) => {
       if (entry.kind !== 'holding') return EXIT_FAILED
       const { finding } = entry
       if (remember && !resolveRepo(config.watch, ref.repo).allowed) {
@@ -487,14 +499,14 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
       const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
       const same = sameProblemSentence(linkedStillHolding(view.holding, finding), view.own)
       const said = same === '' ? '' : ` ${same.replace(/\.$/, '')};`
-      if (view.own === true) {
-        context.io.out(
-          `dismissed ${shown}${covers} on this Mac only: the next review of it will leave it out;${said} nothing changes on GitHub; ${queued}\n`,
-        )
-      } else
-        context.io.out(
-          `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
-        )
+      const own = view.own === true
+      const effect = own
+        ? 'the next review of it will leave it out'
+        : `the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it`
+      const onGitHub = own ? ownOnGitHub(posts) : NOT_ON_GITHUB
+      context.io.out(
+        `dismissed ${shown}${covers} on this Mac only: ${effect};${said} ${onGitHub}; ${queued}\n`,
+      )
       if (!remember) return EXIT_OK
       const note = await noteFor(store, finding, now)
       context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
@@ -535,7 +547,7 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
     id,
     seenOf(given.flags),
     true,
-    async ({ config, store, view, entry }) => {
+    async ({ config, store, view, entry, posts }) => {
       const key = entry.kind === 'holding' ? entry.finding.key : entry.entry.key
       const shownId = entry.kind === 'holding' ? entry.finding.id : entry.entry.id
       const title = plainTitle(entry.kind === 'holding' ? entry.finding.title : entry.entry.title)
@@ -557,14 +569,14 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
       )
       settleHeldApprovals(config, store, ref, key, now)
       const queued = await queueReview(context, config, store, ref)
-      if (view.own === true) {
-        context.io.out(
-          `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it can list it again; nothing changes on GitHub; ${queued}\n`,
-        )
-      } else
-        context.io.out(
-          `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}; ${queued}\n`,
-        )
+      const own = view.own === true
+      const effect = own
+        ? 'the next review of it can list it again'
+        : 'the next review of it holds the approval on it again'
+      const onGitHub = own ? ownOnGitHub(posts) : NOT_ON_GITHUB
+      context.io.out(
+        `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: ${effect}; ${onGitHub}; ${queued}\n`,
+      )
       return EXIT_OK
     },
   )
