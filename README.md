@@ -1931,8 +1931,9 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
   itself, also when you paste it into a tab that already shows "Open PRowlet again".
 - **A window stays open across a restart.** Its sign-in is a cookie signed with a token that stays in `~/.prowlet`
   (mode 0600), so `prowlet restart` or an upgrade does not end it: the window shows "Could not reach PRowlet" while the
-  service is down and carries on by itself when it is back. The cookie slides forward while the window is open and ends
-  after 12 hours of disuse; it stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
+  service is down and carries on by itself when it is back. It has no idle end to speak of: the cookie is renewed while
+  the window is in use and lasts 400 days (the longest a browser keeps one) after the last use, so a window left covered
+  or unused is still signed in when you come back; it stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
   ends every window's sign-in at once; each then shows "needs a new link" until you run `prowlet open`.
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
@@ -1990,7 +1991,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
         │  1. a one-time code (made by `prowlet open`; 60 seconds, single use)
-        │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (12 hours)
+        │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (400 days, renewed in use)
         │  3. GET  /api/inbox | /api/lists/... | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
         ▼
  PRowlet service ──reads──► its state database      (a read never calls GitHub or sends your GitHub token anywhere; only the post action does, below)
@@ -1998,7 +1999,7 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
 
 - **The token** is made once and kept across restarts in `~/.prowlet/window-token` (readable by you only, mode 0600).
   Only a program that can read that file can ask for a one-time code, and a code is traded once for a session cookie that
-  holds a time and a MAC made with the token, never the token, and that ends after 12 hours without use or when `prowlet window sign-out` replaces the token. Without a valid
+  holds a time and a MAC made with the token, never the token, and that ends when `prowlet window sign-out` replaces the token, when the browser drops the cookie, or after 400 days without use. Without a valid
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
 - **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>`, `/api/lists/backlog` and

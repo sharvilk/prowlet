@@ -6724,7 +6724,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
-| 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
+| 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy), and lapses 400 days after its last renewal |
 | 8 | An action path (`/api/ask/...`, a `POST` to it or its `/cancel`, `/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`, `/api/post-draft/...`, `/api/memory/remember`, `/api/memory/remove`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
@@ -6734,7 +6734,7 @@ nothing. Guards 8 and 9 run after the session check, so a request without a sess
 **The session.** A session is a signed cookie; the service keeps no list of them. On a good code the handler sets
 
 ```text
- prowlet_session=v1.<times>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+ prowlet_session=v1.<times>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000
                     times = <issuedAtMs>                   at sign-in
                             <issuedAtMs>.<signedInAtMs>    in a renewed cookie: when its window signed in
                     mac   = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + times))     (32 bytes, 43 characters)
@@ -6742,9 +6742,10 @@ nothing. Guards 8 and 9 run after the session check, so a request without a sess
  a request is signed in when      the value has exactly that shape (version v1, one or two times of 1 to 15 digits with no leading zero, a 43-character MAC)
                               and the MAC equals the one the token gives for those times (constant time)
                               and issuedAtMs is at most 60 s ahead of the clock (clock skew)
-                              and now - issuedAtMs < 12 hours (SESSION_TTL_MS)
+                              and now - issuedAtMs < 400 days (SESSION_TTL_MS)
  the answer to a signed-in request older than 10 minutes (SESSION_SLIDE_MS) carries a fresh cookie, so a window in use
- never expires and an idle one ends 12 hours after its last refresh; the browser stores it without any script (HttpOnly)
+ never expires, and an idle one lasts 400 days (the longest a browser keeps a cookie) after its last renewal, so a window
+ left covered or closed for days is still signed in; the browser stores it without any script (HttpOnly)
 ```
 
 Every renewal keeps the sign-in time, so it tells one window from another however often a cookie was renewed, and with
@@ -6758,7 +6759,7 @@ What survives and what ends a session:
 | the token file deleted, made readable to others, replaced by a link or by something that is not a token while the service runs | ends for every window within a second: the service writes a new private token (one log line a minute) and refuses every earlier cookie, code and proof. The folder `~/.prowlet` not belonging to the owner with no access for others (`chmod 700 ~/.prowlet`) keeps no session at all (and a file found there once it is fixed is not adopted; a new token replaces it) |
 | a read of the token file that fails in passing (EIO, EMFILE) | nothing changes: the current token stays, one log line a minute, the next look is a second later |
 | the window is closed and opened again with the same browser profile | kept while the cookie lives |
-| 12 hours with no refresh (a closed laptop, a hidden window) | ends: the page shows "This window needs a new link" |
+| days with no refresh (a closed laptop, a hidden window) | kept; only after 400 days, or when the browser drops its cookies, does the page show "This window needs a new link" |
 | `prowlet window sign-out` | ends for every window at once (below) |
 | `[window] enabled = false` at a start | ends: the token file is removed, so the next start makes a new token |
 | a cookie that was changed in any part, has another version, extra dots or a long MAC, or is dated more than 60 s ahead | refused as a missing cookie |
@@ -6777,11 +6778,11 @@ says "prowlet: the window token could not be replaced; no window was signed out"
 The cookie is `HttpOnly; SameSite=Strict; Path=/`: there is no `Secure` (the page is `http://127.0.0.1`) and no `Domain`.
 Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port, so any other program serving on this
 machine that the browser visits would see it. That is why the cookie holds only a time and a MAC, never the token, and
-why it is worthless once the token is replaced. A session cookie someone copies out of the browser works until 12 hours
-pass without use, `prowlet window sign-out` runs, or the token file goes missing or loses its privacy (any of which issues a
-new token); it survives a restart, an upgrade and a reboot. The token in the state folder is a long-lived credential at rest
+why it is worthless once the token is replaced. A session cookie someone copies out of the browser works until
+`prowlet window sign-out` runs or the token file goes missing or loses its privacy (any of which issues a
+new token), or 400 days after it was issued; it survives a restart, an upgrade and a reboot. The token in the state folder is a long-lived credential at rest
 (in backups too) that can mint codes and sign cookies. Because a browser sends a `127.0.0.1` cookie to every local port,
-another local web page server the browser visits could see the cookie for that long; that is why it is HttpOnly and
+another local web page server the browser visits could see the cookie, and use it until then; that is why it is HttpOnly and
 SameSite=Strict and every API route also checks Sec-Fetch-Site, Origin and Host. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both texts
 (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows.
 
@@ -6983,7 +6984,7 @@ $ curl -si -X POST http://127.0.0.1:47615/open -H 'Origin: null' -H 'Sec-Fetch-S
     -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document' -d 'code=Hd7…'     # what the launcher file's form sends
 HTTP/1.1 303 See Other
 Location: /
-Set-Cookie: prowlet_session=Zr9…; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+Set-Cookie: prowlet_session=Zr9…; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000
 
 $ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Zr9…'
 {"service":{"running":true,"pid":4123},"lastCheckAt":"2025-11-25T20:59:10.000Z","paused":null,…,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":3,…}}

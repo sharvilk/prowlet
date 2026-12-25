@@ -21,8 +21,9 @@
 //   GET  /api/*        the cookie must be a signed session that is not expired ─► the view as JSON  else 403 (cookie)
 //                      (`v1.<issued ms>[.<signed in ms>].<HMAC-SHA256 of the times keyed by the token>`: nothing is
 //                      kept in memory, so a restart of the service does not end a session, and the answer to a
-//                      request older than 10 minutes carries a fresh cookie, so a window in use does not expire; a
-//                      fresh cookie keeps the time its window signed in, which tells one window from another)
+//                      request older than 10 minutes carries a fresh cookie. A session lasts 400 days (the longest a
+//                      browser keeps a cookie) after it was issued, so a window left unused stays signed in. A fresh
+//                      cookie keeps the time its window signed in, which tells one window from another)
 //   POST /api/pause, /api/resume, /api/review-again/:o/:r/:n, /api/dismiss/:o/:r/:n, /api/post-draft/:o/:r/:n
 //                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
@@ -162,8 +163,11 @@ export const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/
 /** The longest a request may take, from its arrival to its answer. */
 export const REQUEST_TIMEOUT_MS = 5000
-/** How long a session lasts without a request that renews it. */
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+/**
+ * How long a session lasts without a request that renews it: 400 days, the longest a browser keeps a cookie, so a
+ * window left unused does not sign itself out. `window sign-out` or a new token ends it.
+ */
+export const SESSION_TTL_MS = 400 * 24 * 60 * 60 * 1000
 /** A signed-in answer carries a fresh cookie once the one it came with is older than this. */
 export const SESSION_SLIDE_MS = 10 * 60 * 1000
 /** How far ahead of the clock a cookie's issue time may be (clock skew) before it is refused. */

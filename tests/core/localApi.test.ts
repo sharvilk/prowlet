@@ -416,7 +416,7 @@ describe('the guards', () => {
     assert.deepEqual(r.refusals, ['code'])
   })
 
-  it('answers a redeem with 303 to / and a signed session in an HttpOnly, SameSite=Strict, Path=/ cookie with a 12 hour life', async () => {
+  it('answers a redeem with 303 to / and a signed session in an HttpOnly, SameSite=Strict, Path=/ cookie with a 400 day life', async () => {
     const r = rig({ login: false })
     const answer = await r.handle(session(await r.mint()))
     assert.equal(answer.status, 303)
@@ -424,10 +424,10 @@ describe('the guards', () => {
     assert.deepEqual(answer.headers, { Location: '/' })
     assert.equal(
       answer.setCookie,
-      `${SESSION_COOKIE}=${signed(TOKEN, T0)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+      `${SESSION_COOKIE}=${signed(TOKEN, T0)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000`,
     )
     assert.match(signed(TOKEN, T0), /^v1\.\d{13}\.[A-Za-z0-9_-]{43}$/)
-    assert.equal(SESSION_TTL_MS, 12 * HOUR)
+    assert.equal(SESSION_TTL_MS, 400 * 24 * HOUR)
     assert.equal(answer.setCookie?.includes(TOKEN), false, 'the cookie never carries the token')
     assert.equal((await r.handle(request())).status, 200)
   })
@@ -439,7 +439,7 @@ describe('the guards', () => {
     assert.deepEqual(r.refusals, ['cookie'])
   })
 
-  it('ends a session after 12 hours, and not before', async () => {
+  it('ends a session after 400 days, and not before', async () => {
     const r = rig()
     assert.equal((await r.handle(request())).status, 200)
     r.clock.set(T0 + SESSION_TTL_MS - 1)
@@ -542,7 +542,7 @@ describe('the guards', () => {
     assert.deepEqual(new Set(r.refusals), new Set(['cookie']))
   })
 
-  it('refuses a session 12 hours after its last use, and not before', async () => {
+  it('refuses a session 400 days after its last use, and not before', async () => {
     const r = bare()
     const cookie = `${SESSION_COOKIE}=${signed(TOKEN, T0)}`
     r.clock.set(T0 + SESSION_TTL_MS - 1)
@@ -551,6 +551,17 @@ describe('the guards', () => {
     assert.equal((await r.handle(request({ cookie }))).status, 403)
     r.clock.set(T0 + SESSION_TTL_MS + 5 * HOUR)
     assert.equal((await r.handle(request({ cookie }))).status, 403)
+  })
+
+  it('does not end a session that was left unused: a cookie signed days ago is still in force and is renewed', async () => {
+    const r = bare()
+    const cookie = `${SESSION_COOKIE}=${signed(TOKEN, T0)}`
+    for (const unused of [13 * HOUR, 3 * 24 * HOUR, 90 * 24 * HOUR]) {
+      r.clock.set(T0 + unused)
+      const answer = await r.handle(request({ cookie }))
+      assert.equal(answer.status, 200, `${unused}`)
+      assert.ok(answer.setCookie?.startsWith(`${SESSION_COOKIE}=v1.${T0 + unused}.${T0}.`))
+    }
   })
 
   it('slides forward: an answer to a cookie older than 10 minutes carries a fresh one, a younger one does not', async () => {
@@ -564,7 +575,7 @@ describe('the guards', () => {
     assert.equal(slid.status, 200)
     assert.equal(
       slid.setCookie,
-      `${SESSION_COOKIE}=${signedOver(TOKEN, `${T0 + SESSION_SLIDE_MS + 1}.${T0}`)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+      `${SESSION_COOKIE}=${signedOver(TOKEN, `${T0 + SESSION_SLIDE_MS + 1}.${T0}`)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=34560000`,
     )
     // the fresh cookie outlives the old one by the time between them
     const fresh = (slid.setCookie ?? '').split(';')[0] as string
@@ -737,7 +748,7 @@ describe('the guards', () => {
       assert.match(header, /; HttpOnly/)
       assert.match(header, /; SameSite=Strict/)
       assert.match(header, /; Path=\//)
-      assert.match(header, /; Max-Age=43200$/)
+      assert.match(header, /; Max-Age=34560000$/)
       assert.doesNotMatch(header, /Secure/i)
       assert.doesNotMatch(header, /Domain/i)
     })
