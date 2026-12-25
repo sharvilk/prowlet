@@ -9,6 +9,7 @@
 //     acme/api#9    9f8e7d6  changed 2 h ago  the review ran out of time
 //   done, dropped, superseded: only those from today (your time zone)
 
+import { isOwnPull } from './publication-policy.js'
 import type { CommandContext } from './commands.js'
 import { failureSentence, formatAge, shortSha } from './history.js'
 import { givesWay } from './ownQueue.js'
@@ -58,7 +59,7 @@ function describe(job: QueuedJob, now: number, width: number, login: string | nu
   const head = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}`
   const changed = changedText(job, now)
   if (job.state === 'failed' || job.state === 'dropped') {
-    return `${head}  ${changed.padEnd(width)}  ${failureSentence(job.failure)}`
+    return `${head}  ${changed.padEnd(width)}  ${failureSentence(job.failure, isOwnPull(job.author, login))}`
   }
   if (job.state === 'done' && job.findings !== null) {
     return `${head}  ${changed.padEnd(width)}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`

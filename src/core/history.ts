@@ -6,6 +6,7 @@
 import type { FailureKind as EngineFailureKind, BigBudget } from './engineTypes.js'
 import type { PassReport, WatchEvent } from './watcher.js'
 import type { FailureKind, HistoryEvent, SkipReason } from './watch-types.js'
+import { OWN_CANNOT_PREFIX, ownWording } from './ownWords.js'
 
 const SKIP_SENTENCES: Readonly<Record<SkipReason, string>> = {
   repo_not_allowed: 'the repository is no longer on the allow-list',
@@ -109,8 +110,23 @@ const BIG_BUDGET_REASON =
 /** How the sentence of such a failure starts. */
 export const BIG_BUDGET_START = 'every part of this large pull request ran out of money'
 
-/** What `prowlet queue` says for a job's stored reason (a skip reason or an engine failure). */
-export function failureSentence(stored: string | null): string {
+/** The failures that say no review can be made as things stand, so their words differ on the owner's own pull request. */
+const CANNOT_REVIEW =
+  /^engine:(?:big-budget|budget|too-big|prompt-too-large|scan-overflow|sanitize-failed|unreadable-tree|review-md-hit|outside-read)(?::|$)/
+const SPLIT_IT = /^engine:(?:too-big|prompt-too-large|scan-overflow)$/
+
+/**
+ * What `prowlet queue` says for a job's stored reason (a skip reason or an engine failure). `own` is for the owner's
+ * own pull request.
+ */
+export function failureSentence(stored: string | null, own = false): string {
+  const sentence = storedSentence(stored)
+  if (!own || stored === null || !CANNOT_REVIEW.test(stored)) return sentence
+  const split = SPLIT_IT.test(stored) ? '; split it into smaller pull requests' : ''
+  return `${OWN_CANNOT_PREFIX}${ownWording(sentence)}${split}`
+}
+
+function storedSentence(stored: string | null): string {
   if (stored === null) return GENERIC
   if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
   if (stored === APPROVAL_UNRECORDED_REASON || stored === APPROVAL_UNTOLD_REASON) {

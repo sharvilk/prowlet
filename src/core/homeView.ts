@@ -142,9 +142,9 @@ const SENTENCE_GROUP: ReadonlyMap<string, HomeGroupKey> = new Map([
     ([reason, group]): [string, HomeGroupKey] => [NEEDS_YOU_SUMMARIES[reason], group],
   ),
   [SCAN_UNREAD_SUMMARY, REASON_GROUP.pretrust_hit],
-  ...ENGINE_GROUP.map(([kind, group]): [string, HomeGroupKey] => [
-    failureSentence(engineReason(kind)),
-    group,
+  ...ENGINE_GROUP.flatMap(([kind, group]): [string, HomeGroupKey][] => [
+    [failureSentence(engineReason(kind)), group],
+    [failureSentence(engineReason(kind), true), group],
   ]),
 ])
 

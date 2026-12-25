@@ -26,6 +26,7 @@
 // of the three windows. Every column is as wide as its widest cell and nothing is wrapped, so a narrow terminal
 // wraps or scrolls a row; the model name is last because it is the one field with no fixed width.
 
+import { ownPullsOf } from './ownQueue.js'
 import { asksIn, describeAsks } from './askUsage.js'
 import type { CommandContext } from './commands.js'
 import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usage.js'
@@ -172,8 +173,8 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     const zone = config.schedule.timeZone
     const { attempts: all, totals } = usageView(store.listUsage(null), zone, now)
     const today = localDay(now, zone)
-    const mine = new Set(store.listPullsBy(config.github.account))
-    const isOwn = (a: UsageAttempt): boolean => mine.has(`${a.repo}#${a.number}`)
+    const openedByOwner = ownPullsOf(store, config.github.account)
+    const isOwn = (a: UsageAttempt): boolean => openedByOwner(a.repo, a.number)
     const shown =
       window.kind === 'all'
         ? all

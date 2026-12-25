@@ -42,7 +42,9 @@ export const UNSUPPORTED_GROUPS: readonly string[] = [
 const BIG_SENTENCES: readonly string[] = [
   NEEDS_YOU_SUMMARIES.too_big,
   failureSentence(engineReason('too-big')),
+  failureSentence(engineReason('too-big'), true),
   failureSentence(engineReason('prompt-too-large')),
+  failureSentence(engineReason('prompt-too-large'), true),
 ]
 
 const UNTRUSTED_SENTENCES: readonly string[] = [
@@ -50,7 +52,9 @@ const UNTRUSTED_SENTENCES: readonly string[] = [
   NEEDS_YOU_SUMMARIES.pretrust_hit,
   SCAN_UNREAD_SUMMARY,
   failureSentence(engineReason('review-md-hit')),
+  failureSentence(engineReason('review-md-hit'), true),
   failureSentence(engineReason('scan-overflow')),
+  failureSentence(engineReason('scan-overflow'), true),
 ]
 
 function draftGroup(item: InboxItem): GroupId {

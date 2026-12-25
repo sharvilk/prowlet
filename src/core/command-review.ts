@@ -34,6 +34,7 @@
 // the new head is queued, not left in the backlog. An ask for a review again at a head that moves before the
 // claim is carried to the new head's job, which posts the "Reviewed again" Comment there.
 
+import { isOwnPull } from './publication-policy.js'
 import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
 import { settleIfGone } from './changeRequests.js'
@@ -128,7 +129,7 @@ async function queueOwnPull(
   } catch {
     return false
   }
-  if (pull === null || pull.author.login.toLowerCase() !== login.toLowerCase()) return false
+  if (pull === null || !isOwnPull(pull.author.login, login)) return false
   const verdict = gate(pull, { login, teamIds }, config.watch, { ownAsked: true })
   if (!verdict.ok) return false
   const saved = store.saveCheck(
@@ -200,6 +201,7 @@ export async function askReview(
   let result = request()
   // The owner's own pull request asks nobody for a review, so nothing has queued it: the ask itself does.
   if (result === 'none' && ownAsk && (await queueOwnPull(context, config, store, ref, now))) {
+    // recorded as the owner's ask too; its answer says only that the job above is queued already
     request()
     result = 'queued'
   }

@@ -92,6 +92,16 @@ import {
   approvesWithMinors,
   approvalModeOf,
 } from './publication-policy.js'
+import {
+  MERGED_SUMMARY,
+  OWN_FIX_FIRST_MERGED_PREFIX,
+  OWN_FIX_FIRST_PREFIX,
+  OWN_NOTHING_POSTED_NOTICE,
+  OWN_NOT_POSTED_PREFIX,
+  OWN_NOT_POSTED_WHY,
+  ownWording,
+  saysFixFirst,
+} from './ownWords.js'
 import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
 import type {
   Decision,
@@ -1121,7 +1131,7 @@ function outcomeFor(
 }
 
 /** What the owner is told first of a review whose pull request was merged while it was read. */
-export const MERGED_SUMMARY = 'Merged while PRowlet was reading it'
+export { MERGED_SUMMARY, OWN_FIX_FIRST_PREFIX, OWN_NOTHING_POSTED_NOTICE, OWN_NOT_POSTED_PREFIX }
 
 /** The warnings of an open pull request's review in words for a merged one: nothing approves it, so none speaks of that. */
 export const MERGED_NOTICES = {
@@ -1167,7 +1177,7 @@ function mergedClauses(p: Plan, posted: boolean): string[] {
 
 /** A Comment on a merged pull request: nothing is left to hold, so no approval hold and nothing to wait for. */
 function postedMerged(input: PublishStepInput, p: Plan, reviewId: number): PublishStepResult {
-  const fix = p.own ? ownMatters(p).filter((part) => part.startsWith(OWN_FIX_FIRST_PREFIX)) : []
+  const fix = p.own ? ownMatters(p).filter(saysFixFirst) : []
   const said = [
     `${MERGED_SUMMARY}: a Comment review was posted.`,
     ...fix,
@@ -1229,21 +1239,11 @@ function mergedNotPosted(input: PublishStepInput, p: Plan): PublishStepResult {
 const postsOwn = (input: PublishStepInput, p: Plan): boolean =>
   input.ownPulls === 'post' && p.decision.kind === 'comment' && p.viewer !== null
 
-export const OWN_NOT_POSTED_PREFIX = 'PRowlet did not post its review of your own pull request: '
-const OWN_NOT_POSTED_WHY: Readonly<Record<NotPostedWhy, string>> = {
-  paused: 'it is paused',
-  setting_changed: 'own_pull_requests no longer says "post"',
-  skipped: 'it has a skip label',
-  unreadable: 'its settings could not be read',
-}
 export const OWN_SCAN_NOTICE = 'The safety scan found a match in this pull request.'
 export const OWN_UNREAD_NOTICE = 'PRowlet could not check this pull request in full.'
 export const OWN_HIDDEN_NOTICE = 'The change adds invisible characters to code.'
 export const OWN_STEERED_NOTICE =
   'The review tried a tool call it was not allowed, which can mean the pull request steered it.'
-export const OWN_NOTHING_POSTED_NOTICE = 'PRowlet posted nothing on your own pull request.'
-// each sentence opens with its subject, so a short row can name it
-export const OWN_FIX_FIRST_PREFIX = 'Fix before merging: '
 export const OWN_REDACTED_PREFIX = 'Redacted in the review: '
 
 /**
@@ -1261,7 +1261,9 @@ function ownMatters(p: Plan): string[] {
     verdict.tooBig ||
     (!steered && verdict.reasons.length > 0)
   return [
-    fix === 0 ? '' : `${OWN_FIX_FIRST_PREFIX}${fix} ${fix === 1 ? 'finding' : 'findings'}.`,
+    fix === 0
+      ? ''
+      : `${p.merged === true ? OWN_FIX_FIRST_MERGED_PREFIX : OWN_FIX_FIRST_PREFIX}${fix} ${fix === 1 ? 'finding' : 'findings'}.`,
     p.scanHold === undefined ? '' : OWN_SCAN_NOTICE,
     p.hidden === null ? '' : OWN_HIDDEN_NOTICE,
     steered ? OWN_STEERED_NOTICE : '',
@@ -1300,7 +1302,7 @@ function ownUnposted(input: PublishStepInput, p: Plan, dry: boolean): PublishSte
   const matters = ownMatters(p)
   // under "post" the owner expects a Comment, so its absence is always told
   const said = input.ownPulls === 'post' ? [OWN_NOTHING_POSTED_NOTICE, ...matters] : matters
-  const note = `${dry ? 'would stay' : 'stayed'} silent (own_pull_request)`
+  const note = `${dry ? 'would put ' : ''}nothing on GitHub: your own pull request`
   return ownNotice(input, p, said, note, dry)
 }
 
@@ -2582,11 +2584,25 @@ async function liveEffect(
   }
 }
 
+/** A notice about the owner's own pull request never sends them to review it: they wrote it. */
+function inOwnWords(input: PublishStepInput, result: PublishStepResult): PublishStepResult {
+  const notification = result.notification
+  const summary = notification?.summary ?? null
+  if (!isOwnPull(input.job.author, input.state.login) || notification === undefined) return result
+  return summary === null
+    ? result
+    : { ...result, notification: { ...notification, summary: ownWording(summary) } }
+}
+
 /**
  * Decides, and in a live run writes, what a finished review is worth on GitHub. It never throws: a
  * fault inside it ends as a needs-you notice (naming the pending review, if one was already made).
  */
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
+  return inOwnWords(input, await decideAndWrite(input))
+}
+
+async function decideAndWrite(input: PublishStepInput): Promise<PublishStepResult> {
   const trace: Trace = { reviewId: null }
   try {
     // a request the owner dismissed on GitHub is settled before anything is decided or said of it

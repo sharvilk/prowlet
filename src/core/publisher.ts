@@ -29,6 +29,7 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
+import { isOwnPull } from './publication-policy.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import {
   OUTSIDE_CLEARS,
@@ -2381,7 +2382,7 @@ export async function publish(
     return outcome('re_review_needed')
   }
   // The owner's own pull request takes one Comment, asked for as such, and nothing else; anybody else's never does.
-  const own = live.author.login.toLowerCase() === input.viewerLogin.toLowerCase()
+  const own = isOwnPull(live.author.login, input.viewerLogin)
   const ownComment = input.own && input.decision.kind === 'comment'
   if (own ? !ownComment || input.approval !== null || input.changes !== null : input.own) {
     return outcome('own_pull_request')

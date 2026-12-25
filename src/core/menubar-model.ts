@@ -162,6 +162,8 @@ const CHECK_REQUEST = 'Check requested changes'
 const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['Merged while PRowlet was reading it', 'Merged meanwhile'],
   ['Fix before merging', 'Fix before merging'],
+  ['Fix first', 'Fix before merging'],
+  ['PRowlet could not review it', 'Could not review it'],
   ['PRowlet did not post its review of your own', 'Your review not posted'],
   ['PRowlet posted nothing on your own', 'Nothing posted on yours'],
   ['PRowlet posted its review of your own', 'Posted on yours'],

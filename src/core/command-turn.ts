@@ -56,6 +56,7 @@ import {
   scanOverflowNotification,
   tooBigNotification,
   unreadableTreeNotification,
+  type NewNotification,
 } from './notifications.js'
 import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
@@ -1472,25 +1473,30 @@ export async function claimAndReview(
     // text or the names in the tree (or make a pass that opened a path outside its checkout safe to
     // run again), so the job ends here and never reaches the breaker; the owner is told in the
     // same transaction. A new push, or `prowlet review` once REVIEW.md is fixed, asks again.
+    const sentence = failureSentence(engineReason(failure.kind), own)
+    const told = (raised: NewNotification): NewNotification =>
+      own ? { ...raised, summary: sentence } : raised
     store.releaseClaim(
       job.jobId,
       now,
       engineReason(failure.kind),
       1,
-      failure.kind === 'too-big'
-        ? tooBigNotification(notified, now, dry)
-        : failure.kind === 'prompt-too-large'
-          ? promptTooLargeNotification(notified, now, dry)
-          : failure.kind === 'review-md-hit'
-            ? reviewMdHitNotification(notified, now, dry)
-            : failure.kind === 'scan-overflow'
-              ? scanOverflowNotification(notified, now, dry)
-              : failure.kind === 'outside-read'
-                ? outsideReadNotification(notified, now, dry)
-                : unreadableTreeNotification(notified, failure.kind, now, dry),
+      told(
+        failure.kind === 'too-big'
+          ? tooBigNotification(notified, now, dry)
+          : failure.kind === 'prompt-too-large'
+            ? promptTooLargeNotification(notified, now, dry)
+            : failure.kind === 'review-md-hit'
+              ? reviewMdHitNotification(notified, now, dry)
+              : failure.kind === 'scan-overflow'
+                ? scanOverflowNotification(notified, now, dry)
+                : failure.kind === 'outside-read'
+                  ? outsideReadNotification(notified, now, dry)
+                  : unreadableTreeNotification(notified, failure.kind, now, dry),
+      ),
     )
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
-    say(`${prefix}; review: ${label} failed: ${failureSentence(engineReason(failure.kind))}`)
+    say(`${prefix}; review: ${label} failed: ${sentence}`)
     return { code: EXIT_FAILED, ran: true }
   }
   if (failure.kind === 'budget') {
@@ -1502,10 +1508,14 @@ export async function claimAndReview(
     const reason = failure.big ? bigBudgetReason(failure.big) : budgetReason(budgetUsd)
     store.releaseClaim(job.jobId, now, reason, 1, {
       ...budgetNotification(notified, budgetUsd, now, dry),
-      summary: failureSentence(reason),
+      summary: failureSentence(reason, own),
     })
-    log({ kind: 'review_failed', ...target, detail: `review failed: ${failureSentence(reason)}` })
-    say(`${prefix}; review: ${label} failed: ${failureSentence(reason)}`)
+    log({
+      kind: 'review_failed',
+      ...target,
+      detail: `review failed: ${failureSentence(reason, own)}`,
+    })
+    say(`${prefix}; review: ${label} failed: ${failureSentence(reason, own)}`)
     return { code: EXIT_FAILED, ran: true }
   }
   const zone = config.schedule.timeZone

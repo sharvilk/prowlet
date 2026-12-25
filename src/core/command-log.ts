@@ -9,6 +9,7 @@
 //
 //   2026-11-25 14:03  acme/api#412  1a2b3c4  review done: 2 findings
 
+import { ownPullsOf } from './ownQueue.js'
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
@@ -36,9 +37,9 @@ export async function logCommand(context: CommandContext): Promise<number> {
       context.io.out('nothing has happened yet\n')
       return EXIT_OK
     }
-    const mine = new Set(store.listPullsBy(config.github.account))
+    const openedByOwner = ownPullsOf(store, config.github.account)
     const lines = events.map((e) => {
-      const own = mine.has(`${e.repo}#${e.number}`) ? `  ${OWN_MARK}` : ''
+      const own = openedByOwner(e.repo, e.number) ? `  ${OWN_MARK}` : ''
       const what =
         e.repo === null
           ? ''

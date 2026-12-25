@@ -3413,7 +3413,12 @@ decision for your own pull request
 | `PRowlet posted nothing on your own pull request.` | `post`, and the decision was not a Comment (paused, nothing to show in one, a review that cannot be trusted) |
 | `PRowlet did not post its review of your own pull request: <why>.` | `post`, and the last look said no |
 
-The history line of an unposted one reads `stayed silent (own_pull_request)`.
+A merged one says `Fix first: 2 findings.` instead, as the posted review does: there is nothing left to merge.
+
+Nobody else reviews the owner's own pull request, so no sentence about one sends them to. A failure that says no review
+can be made as things stand (too big, a budget, the safety checks) reads `PRowlet could not review it: <why>`, with what
+to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`). The history line
+of an unposted one reads `nothing on GitHub: your own pull request`.
 
 What each decision does (live run). The notification and the outcome row are written in the same transaction as the job's state:
 
@@ -8636,7 +8641,8 @@ the settings beside it.
 - *Reasons:* each of PRowlet's sentences has a phrase of at most 25 characters (`REASON_MAX`), found by how the sentence
   begins, so what is added after it does not matter (`SHORT_REASONS` for the policy's reasons; `knownReason` for all).
   `tests/core/menubar-reasons.test.ts` reads the sentences from the source and fails when one has no phrase. A sentence
-  with none is shown whole if it is that short, else as "Needs your own review". A notice about PRowlet itself is its
+  with none is shown whole if it is that short, else as "Needs your own review" (a failure on the owner's own pull
+  request has its own phrase, "Could not review it"). A notice about PRowlet itself is its
   phrase and the wait. Only a `draft_ready` item adds " · draft ready", with its finding count as the reason ("1
   finding · draft ready"). An item held for a reason is stored as needs-you, and the menu's data does not say whether it
   left a private draft, so its row gives the reason alone.
