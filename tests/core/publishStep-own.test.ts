@@ -84,7 +84,7 @@ describe('the owner’s own pull request, kept private', () => {
       const t = build(own({ ownPulls, publish: 'post' }))
       const step = await t.step()
       assert.equal(t.built.writers, 0)
-      assert.equal(step.notification?.summary, '1 finding to fix before merging.')
+      assert.equal(step.notification?.summary, 'Fix before merging: 1 finding.')
       assert.deepEqual([step.outcome?.kind, step.outcome?.reviewId], ['needs_you', null])
     })
   }
@@ -105,7 +105,7 @@ describe('the owner’s own pull request, kept private', () => {
       }),
     )
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /safety scan matched/)
+    assert.match(step.notification?.summary ?? '', /safety scan found a match/)
   })
 
   it('says that a tool call was steered', async () => {

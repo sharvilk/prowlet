@@ -569,7 +569,7 @@ describe('publishing a review: each decision row', () => {
     })
     const step = await t.step()
     assert.equal(t.built.writers, 0)
-    assert.equal(step.notification?.summary, '1 finding to fix before merging.')
+    assert.equal(step.notification?.summary, 'Fix before merging: 1 finding.')
     assert.deepEqual([step.outcome?.kind, step.outcome?.reviewId], ['needs_you', null])
   })
 })

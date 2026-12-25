@@ -1231,8 +1231,13 @@ const OWN_NOT_POSTED_WHY: Readonly<Record<NotPostedWhy, string>> = {
   skipped: 'it has a skip label',
   unreadable: 'its settings could not be read',
 }
-export const OWN_SCAN_NOTICE = 'The safety scan matched text in this pull request.'
+export const OWN_SCAN_NOTICE = 'The safety scan found a match in this pull request.'
 export const OWN_UNREAD_NOTICE = 'PRowlet could not check this pull request in full.'
+export const OWN_HIDDEN_NOTICE = 'The change adds invisible characters to code.'
+export const OWN_NOTHING_POSTED_NOTICE = 'PRowlet posted nothing on your own pull request.'
+// each sentence opens with its subject, so a short row can name it
+export const OWN_FIX_FIRST_PREFIX = 'Fix before merging: '
+export const OWN_REDACTED_PREFIX = 'Redacted in the review: '
 
 /**
  * What the owner has to hear about their own pull request: findings to fix before merging, and what the safety rules
@@ -1249,12 +1254,12 @@ function ownMatters(p: Plan): string[] {
     verdict.tooBig ||
     (!steered && verdict.reasons.length > 0)
   return [
-    fix === 0 ? '' : `${fix} ${fix === 1 ? 'finding' : 'findings'} to fix before merging.`,
+    fix === 0 ? '' : `${OWN_FIX_FIRST_PREFIX}${fix} ${fix === 1 ? 'finding' : 'findings'}.`,
     p.scanHold === undefined ? '' : OWN_SCAN_NOTICE,
-    p.hidden === null ? '' : 'The change adds invisible characters to code.',
+    p.hidden === null ? '' : OWN_HIDDEN_NOTICE,
     steered ? NEEDS_YOU_SUMMARIES.steered_tool_call : '',
     unfinished ? OWN_UNREAD_NOTICE : '',
-    redactionClause(p.redactions, p.redactionKinds),
+    p.redactions > 0 ? OWN_REDACTED_PREFIX + redactionClause(p.redactions, p.redactionKinds) : '',
   ].filter((part) => part !== '')
 }
 
@@ -1287,10 +1292,7 @@ function ownNotice(
 function ownUnposted(input: PublishStepInput, p: Plan, dry: boolean): PublishStepResult {
   const matters = ownMatters(p)
   // under "post" the owner expects a Comment, so its absence is always told
-  const said =
-    input.ownPulls === 'post'
-      ? ['PRowlet posted nothing on your own pull request.', ...matters]
-      : matters
+  const said = input.ownPulls === 'post' ? [OWN_NOTHING_POSTED_NOTICE, ...matters] : matters
   const note = `${dry ? 'would stay' : 'stayed'} silent (own_pull_request)`
   return ownNotice(input, p, said, note, dry)
 }

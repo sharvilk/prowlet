@@ -3286,9 +3286,10 @@ decision for your own pull request
 
 | Notice | When |
 | --- | --- |
-| `2 findings to fix before merging.` | the review has findings on its fix-first list |
-| `The safety scan matched text in this pull request.` | the scan matched |
+| `Fix before merging: 2 findings.` | the review has findings on its fix-first list |
+| `The safety scan found a match in this pull request.` | the scan matched |
 | `The change adds invisible characters to code.` | hidden characters in added lines |
+| `Redacted in the review: ...` | a value that looked like a secret or a local path was replaced |
 | `The review attempted a forbidden tool call ...` | a tool call was steered |
 | `PRowlet could not check this pull request in full.` | no usable verdict, a STOP, a change too big, gate reasons, or text the scan could not read |
 | `PRowlet posted nothing on your own pull request.` | `post`, and the decision was not a Comment (paused, nothing to show in one, a review that cannot be trusted) |
