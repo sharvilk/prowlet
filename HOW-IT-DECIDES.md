@@ -110,15 +110,15 @@ again or ask PRowlet yourself. It still comments.
 
 ## What is reviewed
 
-### Your own pull requests will be reviewed too, if you want
+### Your own pull requests are reviewed too, if you want
 
-**Decided 2026-12-24.** So far PRowlet skips them. It will be able to watch and review them: privately, where you see
-the findings and GitHub shows nothing, or with a comment where you say so. They are read again after new commits, like
-anybody's, and always wait behind the pull requests that ask for you. GitHub lets nobody approve their own pull request
-or ask for changes on it, so neither will PRowlet.
+**Released in 0.1.0-beta.23.** PRowlet can watch and review them: privately, where you see the findings and GitHub shows
+nothing, or with a comment where you say so. They are read again after new commits, like anybody's, and always wait behind
+the pull requests that ask for you. GitHub lets nobody approve their own pull request or ask for changes on it, so neither
+does PRowlet.
 
-It stays off after an upgrade: setup asks, and nobody's Claude seat is used for something new without a yes. What is
-already open when you turn it on for a repository waits until you start it.
+It is off until you turn it on, also after an upgrade: setup asks, and nobody's Claude seat is used for something new
+without a yes. What is already open when you turn it on for a repository waits until you start it.
 
 **Why.** The best moment to hear about a problem is before anyone else spends time on it.
 
@@ -141,12 +141,12 @@ between its parts instead, so the small ones do not wait for all of it (0.1.0-be
 **Settings:** `big_min_lines`, `big_min_files` and `big_review_budget_usd` in `[review]`, `max_reviews_per_day` in
 `[schedule]`.
 
-### A big review will keep the parts it has finished
+### A big review keeps the parts it has finished
 
-**Decided 2026-12-24.** After a new commit, a usage limit or a restart in the middle, a part nothing touched will not be
-paid for again. The pass across the parts and the checks will still run again. A kept part must not make an approval
-easier: before one, every part kept from an earlier commit is traced once more on the newest, and where PRowlet may
-approve, most passes that searched the whole repository run again after any change.
+**Released in 0.1.0-beta.23.** After a new commit, a usage limit or a restart in the middle, a part nothing touched is not
+paid for again. The pass across the parts and the checks always run again. A kept part must not make an approval easier:
+before one, every part kept from an earlier commit is traced once more on the newest, and where PRowlet may approve, most
+passes that searched the whole repository run again after any change.
 
 **Why.** 21% of what the maintainer's reviews had cost went into reviews of every size whose author heard nothing, many of
 them stopped before their end.
@@ -270,10 +270,10 @@ the money goes.
 
 ## What you see
 
-### The terminal will show every step from the start
+### The terminal shows every step from the start
 
-**Decided 2026-12-24.** Setup, restart and the health check will show the whole list of steps at once, what each one found,
-how long a slow one may take, and what to type when one fails. In a script nothing changes.
+**Released in 0.1.0-beta.23.** Setup, restart and the health check show the whole list of steps at once, what each one
+found, how long a slow one may take, and what to type when one fails. In a script nothing changes.
 
 **Why.** The first setup looked stuck: it waited up to 90 seconds without a word.
 
