@@ -27,13 +27,13 @@ const blocking = () => panelReview({ kept: [finding('f1', { severity: 'blocker' 
 const config = (key: string): string =>
   key === '' ? APPROVE : `${APPROVE}own_pull_requests = "${key}"\n`
 
-async function reviewed(key: string) {
+async function reviewed(key: string, reviewer: BootOptions['reviewer'] = blocking) {
   w.state.author = OWNER
-  const first = await boot(w, { reviewer: blocking })
+  const first = await boot(w, { reviewer })
   // one pass so the signed-in login is known
   await first.start(config(key), 1)
   const asked = await first.ask(config(key))
-  const second = await boot(w, { reviewer: blocking })
+  const second = await boot(w, { reviewer })
   await second.start(config(key), 2)
   return { asked, second }
 }
@@ -53,6 +53,15 @@ describe('a review the owner asked for on their own pull request', () => {
       )
     })
   }
+
+  it('tells the reviewer that no approval can come of it, on a repository that approves', async () => {
+    const told: (boolean | undefined)[] = []
+    await reviewed('post', (given) => {
+      told.push(given.approvingRepository)
+      return blocking()
+    })
+    assert.deepEqual(told, [false])
+  })
 
   it('is one Comment with "post", on a repository that approves', async () => {
     const { asked } = await reviewed('post')
