@@ -115,21 +115,21 @@ describe('a question cancelled after something was written', () => {
 
   it('says what is there when the service was set up before the owl question', async () => {
     assert.equal(
-      await owlCancelled({ files: { [CONFIG]: KEPT } }, ['y']),
+      await owlCancelled({ files: { [CONFIG]: KEPT } }, ['n', 'y']),
       'prowlet: stopped at a question. Your settings are kept as they were. The startup file is in place and the service is running.\n',
     )
   })
 
   it('says the same on a fresh setup', async () => {
     assert.equal(
-      await owlCancelled({}, ['octo/app', '', 'y']),
+      await owlCancelled({}, ['octo/app', '', 'n', 'y']),
       'prowlet: stopped at a question. Your settings are saved. The startup file is in place and the service is running.\n',
     )
   })
 })
 
 describe('a cancelled question ends init', () => {
-  const answers = ['octo/app', '', '', '']
+  const answers = ['octo/app', '', '', '', '']
   const run = async (
     options: Options,
     interrupted: boolean,
@@ -141,7 +141,13 @@ describe('a cancelled question ends init', () => {
     return { done, files: r.files.files, asked: r.terminal.asked }
   }
 
-  for (const [at_, name] of ['repositories', 'webhook', 'background', 'owl'].entries()) {
+  for (const [at_, name] of [
+    'repositories',
+    'webhook',
+    'own pull requests',
+    'background',
+    'owl',
+  ].entries()) {
     it(`at the ${name} question: nothing on disk, 130 for Ctrl-C and 1 for Ctrl-D`, async () => {
       for (const [interrupted, code] of [
         [true, 130],
@@ -466,7 +472,7 @@ describe('the rest of what is shown', () => {
     has(done.screen, `${CONFIG} changed:`)
     lacks(done.screen, 'would change')
     const asked = await at(
-      { files: { [CONFIG]: KEPT }, interactive: true, answers: ['y', 'n'], passOnSleep: 1 },
+      { files: { [CONFIG]: KEPT }, interactive: true, answers: ['y', 'n', 'n'], passOnSleep: 1 },
       'init',
       '--repos',
       'octo/other',
@@ -494,7 +500,7 @@ describe('the rest of what is shown', () => {
   })
 
   it('counts the seconds of the sign-in check before the questions', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n'] })
+    const r = await rig({ interactive: true, answers: ['octo/app', '', 'n', 'n'] })
     const terminal = fakeLive(100)
     let during = ''
     const { run } = r.ports.processes

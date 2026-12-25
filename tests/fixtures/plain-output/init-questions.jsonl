@@ -4,6 +4,7 @@
 ["ask","Repositories to review (comma-separated owner/name, owner/* or links): "]
 ["out","A webhook gets a short message when a draft is ready, when a pull request needs you and when something fails: the repository, the pull request's number, title and address, and a line with finding counts. Never code, a token or the review itself.\n"]
 ["ask","Webhook address (blank = none): "]
+["ask","Review your own pull requests too? Only you see what it finds. [y/N] "]
 ["out","Wrote /home/test/.prowlet/config.toml\n"]
 ["out","GitHub account: PRowlet acts as @octo-cat, even if you switch accounts in gh.\n"]
 ["out","What leaves this machine, the same for every repository:\n"]

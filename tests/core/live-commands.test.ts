@@ -89,7 +89,11 @@ describe('init at a terminal', () => {
   })
 
   it('asks everything before the list starts, after checking the sign-ins', async () => {
-    const r = await rig({ interactive: true, answers: ['octo/app', '', 'y', 'y'], passOnSleep: 1 })
+    const r = await rig({
+      interactive: true,
+      answers: ['octo/app', '', 'n', 'y', 'y'],
+      passOnSleep: 1,
+    })
     const terminal = fakeLive(100)
     const drawn: boolean[] = []
     const ask = r.ports.setup.terminal.ask.bind(r.ports.setup.terminal)
@@ -99,7 +103,7 @@ describe('init at a terminal', () => {
     }
     const done = await liveRun(r.ports, ['init'], terminal)
     assert.equal(done.code, 0)
-    assert.deepEqual(drawn, [false, false, false, false])
+    assert.deepEqual(drawn, [false, false, false, false, false])
     has(done.screen, 'Setting up PRowlet · 8 steps', '(^ ^) All set')
     given(done)
   })

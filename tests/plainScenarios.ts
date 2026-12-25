@@ -191,13 +191,14 @@ export const SCENARIOS: readonly Scenario[] = [
   { name: 'init-not-a-terminal', run: onMachine({}, ['init', '--repos', 'octo/app']) },
   {
     name: 'init-questions',
-    run: onMachine({ interactive: true, answers: ['octo/app', '', 'y', 'y'], passOnSleep: 1 }, [
-      'init',
-    ]),
+    run: onMachine(
+      { interactive: true, answers: ['octo/app', '', 'n', 'y', 'y'], passOnSleep: 1 },
+      ['init'],
+    ),
   },
   {
     name: 'init-questions-declined',
-    run: onMachine({ interactive: true, answers: ['octo/app', '', 'n'] }, ['init']),
+    run: onMachine({ interactive: true, answers: ['octo/app', '', 'n', 'n'] }, ['init']),
   },
   {
     name: 'init-claude-signed-out',
