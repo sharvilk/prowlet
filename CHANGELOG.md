@@ -24,7 +24,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
     minutes from it (two hours at most), and leaves them the last quarter of `max_reviews_per_day`. `queue`, `status`,
     the terminal UI and the window say so.
   - A review that was not posted is listed under "Your own" on the window's Home, in the terminal UI, in `prowlet inbox`
-    and by `prowlet findings` without a pull request. It does not count as "needs you".
+    and by `prowlet findings` without a pull request. It does not count as "needs you" unless something
+    should be fixed before merging, or there is a warning to check.
   - `prowlet review` takes one of your own whatever the setting says, and posts it only with `"post"`. `prowlet usage`
     and `prowlet log` mark yours `(your own)`, and `prowlet doctor` says in one line, not a warning, when they are not
     read and it saw some in the last 14 days.

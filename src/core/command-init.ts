@@ -104,7 +104,8 @@ const ROOT_REFUSED =
 const OWN_QUESTION = 'Review your own pull requests too? Only you see what it finds. [y/N] '
 const OWN_SAID =
   'Your own pull requests will be reviewed for your eyes only; `own_pull_requests = "post"` posts the reviews. ' +
-  'The ones already open wait in the backlog.'
+  'The ones already open wait in the backlog. A webhook, if you set one, gets their notices too, with the pull ' +
+  'request’s title.'
 const OTHERS_LEFT =
   'Left the other settings as they were. To apply those changes, run init again with --yes.'
 const WEBHOOK_SENDS =

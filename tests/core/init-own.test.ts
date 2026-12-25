@@ -9,7 +9,7 @@ import { CONFIG, rig } from '../setup-rig.js'
 
 const QUESTION = 'Review your own pull requests too? Only you see what it finds. [y/N] '
 const AFTER =
-  'Your own pull requests will be reviewed for your eyes only; `own_pull_requests = "post"` posts the reviews. The ones already open wait in the backlog.'
+  'Your own pull requests will be reviewed for your eyes only; `own_pull_requests = "post"` posts the reviews. The ones already open wait in the backlog. A webhook, if you set one, gets their notices too, with the pull request’s title.'
 const EXISTING =
   '# mine\n[watch]\nallow = "list" # keep\n\n[repos."octo/app"]\n\n[notify]\nmacos = false\n\n[github]\naccount = "octo-cat"\n'
 const WITH_OWN = EXISTING.replace('[watch]\n', '[watch]\nown_pull_requests = "private"\n')

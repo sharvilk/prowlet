@@ -515,8 +515,10 @@ neither on your own pull request. A review PRowlet could not finish or trust is 
   `max_reviews_per_day`, the last quarter of the day is kept for them. One you ask for by hand does not wait.
 - **After new commits** it is read again by the same rules as any follow-up (`[rereview]`), and the review says which
   earlier findings are fixed.
-- **Turning it off** drops the ones that wait and stops none that runs. Turning it on again starts afresh: what is open
-  then goes to the backlog.
+- **Turning it off** drops the ones that wait, but not one you asked for by hand, and stops none that runs. Turning it
+  on again starts afresh: what is open then goes to the backlog.
+- **A webhook**, if you set one, gets the notices of your own pull requests too, with the pull request's title, also
+  under `"private"`.
 - **What it costs.** Each one is a review like any other ([what it costs](#what-it-costs)), so if you open many pull
   requests a day, this can use more of your Claude seat than your colleagues' requests do.
 
