@@ -562,14 +562,15 @@ describe('publishing a review: each decision row', () => {
     assert.equal(step.outcome?.reviewId, null)
   })
 
-  it("the pull request is the owner's own: nothing is written and nobody is told", async () => {
+  it("the pull request is the owner's own: nothing is written, and only the owner is told what to fix", async () => {
     const t = build({
       pull: { head: HEAD, author: OWNER },
       outcome: outcomeOf({ kept: [blocker()] }),
     })
     const step = await t.step()
-    assert.equal(t.w.calls.length, 0)
-    assert.deepEqual([step.notification, step.outcome], [undefined, undefined])
+    assert.equal(t.built.writers, 0)
+    assert.equal(step.notification?.summary, '1 finding to fix before merging.')
+    assert.deepEqual([step.outcome?.kind, step.outcome?.reviewId], ['needs_you', null])
   })
 })
 

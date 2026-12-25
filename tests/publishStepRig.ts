@@ -9,7 +9,7 @@ import type { PrState } from '../src/core/prState.js'
 import { publishStep } from '../src/core/publishStep.js'
 import type { PublishStepInput, PublishStepResult } from '../src/core/publishStep.js'
 import type { StoredChangeRequest, StoredDismissal } from '../src/core/watch-ports.js'
-import type { ApprovalMode, PublishMode } from '../src/core/watch-scope.js'
+import type { ApprovalMode, OwnPullRequests, PublishMode } from '../src/core/watch-scope.js'
 import type { ReviewJob } from '../src/core/watch-types.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
@@ -207,6 +207,11 @@ export type Setup = {
   requestAnswer?: WriteResult<{ reviewId: number }>
   /** Builds the step without the request writer. */
   noRequestWriter?: boolean
+  /** The queued job's author; the pull request's own is `pull.author`. */
+  author?: string
+  /** What `own_pull_requests` says for the repository at the start of the turn, and as read again right before writing. */
+  ownPulls?: OwnPullRequests
+  ownPullsLater?: OwnPullRequests
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
   teamSlug?: unknown
   /** Replaces the pull request's `requested_teams` outright. */
@@ -325,12 +330,14 @@ export function build(over: Setup = {}) {
       ...JOB,
       via: over.via ?? 'user',
       asked: over.asked ?? 0,
+      ...(over.author === undefined ? {} : { author: over.author }),
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),
     ...(over.panelText === undefined ? {} : { pullText: over.panelText }),
     dry: over.dry ?? false,
     publish: over.publish ?? 'draft',
+    ...(over.ownPulls === undefined ? {} : { ownPulls: over.ownPulls }),
     readState: () => {
       const wanted = stateReads++ === 0 ? over.prState : (over.prStateLater ?? over.prState)
       return wanted === 'throws'
@@ -490,6 +497,7 @@ export function build(over: Setup = {}) {
                 over.requestLevelsLater ?? over.requestLevels ?? DEFAULT_REQUEST_LEVELS,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
+              ownPullRequests: over.ownPullsLater ?? over.ownPulls ?? 'off',
             },
       ),
     state: {

@@ -359,6 +359,11 @@ export type CommentInput = Shared & {
   beforeSubmit: (live: LivePull) => Promise<NotPostedWhy | null>
   /** The id of a review the owner already submitted that carries this head's marker, or null (also when it is not there yet or the list cannot be read). */
   lookUpPosted: () => Promise<number | null>
+  /**
+   * The pull request is the owner's own: the Comment is the only thing that may be written. Without it nothing is
+   * written on an own pull request, and when the last look says no it leaves no draft either.
+   */
+  own?: true
 }
 
 /** Why the last look held an approval back, with the state notes it read when the pull request's state is the reason. */
@@ -519,6 +524,8 @@ export type PublishOutcome =
   | { kind: 'silent'; sentence: string }
   | { kind: 'needs_you_no_write'; sentence: string }
   | { kind: 'own_pull_request'; sentence: string }
+  /** The last look refused the Comment on the owner's own pull request: nothing was written, not even a draft. */
+  | { kind: 'own_not_posted'; why: NotPostedWhy; sentence: string }
   | { kind: 're_review_needed'; sentence: string }
   | { kind: 'closed'; sentence: string }
   | { kind: 'now_a_draft'; sentence: string }
@@ -592,6 +599,7 @@ export const SENTENCES = {
   request_unconfirmed:
     'nothing was written: an earlier attempt recorded a request for changes on this pull request and no review was found, so a second one is not made',
   own_pull_request: "nothing was written: the pull request is the owner's own",
+  own_not_posted: "nothing was written: the Comment on the owner's own pull request was not posted",
   re_review_needed:
     'nothing was written: the pull request moved since it was reviewed, so it needs a new review',
   closed: 'nothing was written: the pull request is closed or merged',
@@ -1624,6 +1632,8 @@ function plan(
 type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
   decision: { kind: Decision['kind']; reason: Decision['reason']; draftAllowed: boolean }
   readPull: PullReader
+  /** The caller says the pull request is the owner's own. */
+  own: boolean
   /** The writer's draft call, read once at the check and bound to its writer. */
   create: DraftWriter['createPendingReview']
   /** The Comment pieces, read once and bound; null unless the decision is a comment or an approval. */
@@ -1888,6 +1898,7 @@ function readInput(given: PublishInput): ReadInput | null {
       waitRetry,
       adoptOrphan,
       requestWriter,
+      own,
       ownerLogin,
       viewerLogin,
       readPull,
@@ -2102,6 +2113,7 @@ function readInput(given: PublishInput): ReadInput | null {
       viewerLogin,
       readPull: readPull as PullReader,
       create: (create as DraftWriter['createPendingReview']).bind(writer),
+      own: own === true,
       comment:
         post === null || !piecesGiven
           ? null
@@ -2334,7 +2346,10 @@ export async function publish(
   ) {
     return outcome('re_review_needed')
   }
-  if (live.author.login.toLowerCase() === input.viewerLogin.toLowerCase()) {
+  // The owner's own pull request takes one Comment, asked for as such, and nothing else; anybody else's never does.
+  const own = live.author.login.toLowerCase() === input.viewerLogin.toLowerCase()
+  const ownComment = input.own && input.decision.kind === 'comment'
+  if (own ? !ownComment || input.approval !== null || input.changes !== null : input.own) {
     return outcome('own_pull_request')
   }
   if (live.merged) input = onMerged(input, live)
@@ -2438,6 +2453,10 @@ export async function publish(
         : input.comment !== null && keptWhy === null
           ? { post: input.comment.post }
           : null
+  // on the owner's own pull request there is no draft to fall back to
+  if (input.own && post === null && input.merged === null) {
+    return { ...outcome('own_not_posted'), why: keptWhy ?? 'unreadable' }
+  }
   // on a merged pull request the Comment is the only thing written
   if (input.merged !== null && post === null) {
     return { ...outcome('merged_not_posted'), ...(keptWhy === null ? {} : { why: keptWhy }) }

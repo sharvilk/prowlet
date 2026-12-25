@@ -82,8 +82,10 @@ import {
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import {
+  FORBIDDEN_TOOL_REASON,
   NEEDS_YOU_SUMMARIES,
   decideWithSwitch,
+  isOwnPull,
   heldByScan,
   noteAsideHolds,
   scanVerdict,
@@ -141,6 +143,7 @@ import type {
   PostSettings,
   PublishMode,
   RefutedHolds,
+  OwnPullRequests,
 } from './watch-scope.js'
 import { secondTraceBudgetClause } from './usage.js'
 
@@ -266,6 +269,8 @@ export type PublishStepInput = {
   http: GithubHttp
   /** The repository's `publish` setting as of this turn. */
   publish: PublishMode
+  /** `own_pull_requests` as of this turn, read only for the owner's own pull request; absent counts as not `post`. */
+  ownPulls?: OwnPullRequests
   /** Reads the pull request's state at its current head (`readPrState`); it may throw, which the body says in one line. */
   readState: (repo: string, number: number) => Promise<PrState>
   /** Whether PRowlet is paused right now; asked again right before a Comment is posted. */
@@ -572,6 +577,7 @@ export type DecisionInput = Pick<
   | 'foldDuplicates'
   | 'earlierScan'
   | 'publish'
+  | 'ownPulls'
   | 'approval'
   | 'state'
   | 'clock'
@@ -589,6 +595,8 @@ export type DecisionInput = Pick<
  */
 export async function wouldApprove(input: DecisionInput): Promise<boolean> {
   const { approval, publish: mode } = input
+  // the owner's own pull request is never approved, so no second reading is paid for
+  if (isOwnPull(input.job.author, input.state.login)) return false
   // nothing is read for a review that no setting lets approve
   if (mode !== 'post' || !approval.approve || !approval.ownerSwitch) return false
   if (!codeSwitch(approval.switchOverride)) return false
@@ -642,6 +650,10 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
 
 type Plan = {
   decision: Decision
+  /** The pull request is the owner's own, by the queued job's author or by the one GitHub gives now. */
+  own: boolean
+  /** The safety scan could not read all of the text, or met what it cannot place; only kept for the owner's own. */
+  scanUnread?: true
   /** The head was not the commit reviewed, on a pull request still open. */
   headMoved?: true
   findings: PublishFindings
@@ -723,15 +735,17 @@ const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [],
 async function plan(input: DecisionInput): Promise<Plan> {
   const { job, panel, state, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  const ownJob = isOwnPull(job.author, state.login)
   // A finding counts for a request only where the repository's own entry asks for them and posts (the policy reads both
   // again); everywhere else the verdict carries no request at all.
-  const asking = input.requests?.enabled === true && input.publish === 'post'
+  const asking = !ownJob && input.requests?.enabled === true && input.publish === 'post'
   const verdict = panelVerdict(panel, {
     foldDuplicates: input.foldDuplicates,
     ...(asking && input.requests !== undefined ? { requestLevels: input.requests.levels } : {}),
   })
   if (!verdict.ok) {
     return {
+      own: ownJob,
       decision: needsYou('malformed_verdict'),
       findings: NO_FINDINGS,
       lensesRan: [],
@@ -750,6 +764,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
   const read = await readPullDetails(http, repo, job.number, input.sleep)
   if (!read.ok) {
     return {
+      own: ownJob,
       decision: needsYou(
         'malformed_facts',
         read.reason === 'access' ? ACCESS_SUMMARY : NEEDS_YOU_SUMMARIES.malformed_facts,
@@ -771,6 +786,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
     }
   }
   const details = read.details
+  const own = ownJob || isOwnPull(details.pull.author.login, state.login)
   const listed = await readCommitMessages(http, repo, job.number, details.commitCount, input.sleep)
   // GitHub lists at most 250 commits. For a longer pull request the review read every message from its
   // clone at the commit it reviewed (the head is checked below), so that list stands in for the endpoint's.
@@ -828,9 +844,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
     repositoryId: details.approval.baseRepositoryId,
   }
   // The state is read for the decision only where an approval is possible; the same read serves the body's notes.
-  const wantsApproval = input.publish === 'post' && input.approval.approve
+  const wantsApproval = !own && input.publish === 'post' && input.approval.approve
   // A ledger that cannot be read counts as a request standing: an approval waits rather than go over it.
-  const own = ownRequestOf(input)
+  const ownRequest = ownRequestOf(input)
   const prState = wantsApproval ? await readStateOf(input, repo) : undefined
   const policyInput: PolicyInput = {
     verdict: verdict.verdict,
@@ -843,20 +859,25 @@ async function plan(input: DecisionInput): Promise<Plan> {
     files: changedFilesOf(input.diff),
     preTrust,
     publish: input.publish,
+    ...(input.ownPulls === undefined ? {} : { ownPullRequests: input.ownPulls }),
     changes: {
       enabled: asking,
       ownerSwitch: input.requests?.ownerSwitch === true,
       // a row that is still being written may be live: nothing is requested and nothing is claimed
       standing:
-        own === null || own.state === 'writing' ? 'unknown' : own.stands ? 'stands' : 'none',
+        ownRequest === null || ownRequest.state === 'writing'
+          ? 'unknown'
+          : ownRequest.stands
+            ? 'stands'
+            : 'none',
     },
     approval: {
       state: prState ?? null,
       acceptStaleApproval: input.approval.acceptStaleApproval,
       holdForOthers: input.approval.holdForOthers,
       ownerSwitch: input.approval.ownerSwitch,
-      ownRequestStands: own === null || own.stands,
-      ownRequestIds: own?.ids ?? [],
+      ownRequestStands: ownRequest === null || ownRequest.stands,
+      ownRequestIds: ownRequest?.ids ?? [],
       reviewedBaseRef: job.baseRef,
       ...(input.approval.requireFullRead === undefined
         ? {}
@@ -909,6 +930,8 @@ async function plan(input: DecisionInput): Promise<Plan> {
       : before
   const settled = before === null ? decision : heldByScan(decision, verdict.verdict)
   return {
+    own,
+    ...(own && scanVerdict(preTrust) === 'unread' ? { scanUnread: true as const } : {}),
     // no second reading is paid for a review that may only comment, and that is then what is said of it
     ...(details.pull.merged ? { merged: true } : {}),
     ...(details.pull.merged || details.pull.headSha === job.headSha
@@ -940,7 +963,8 @@ async function plan(input: DecisionInput): Promise<Plan> {
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
     hidden: preTrust.hidden ?? null,
-    ...(job.commentOnly === undefined ? {} : { commentOnly: job.commentOnly }),
+    // being taken off the reviewers says nothing about the owner's own pull request
+    ...(own || job.commentOnly === undefined ? {} : { commentOnly: job.commentOnly }),
     ...(places === null ? {} : { scan: places }),
     ...(matched || before !== null ? { scanHold: { places } } : {}),
     ...(verdict.splitSeverity === null
@@ -1017,6 +1041,7 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
   const { decision, findings } = p
   const { notified, now } = input
   const done = { events: [], reviewId: null }
+  if (p.own && !postsOwn(input, p)) return ownUnposted(input, p, true)
   if (p.merged === true && decision.kind !== 'silent') return dryMerged(input, p)
   switch (decision.kind) {
     case 'silent':
@@ -1193,6 +1218,81 @@ function mergedNotPosted(input: PublishStepInput, p: Plan): PublishStepResult {
     p.decision.kind === 'needs-you' ? p.decision.summary : '',
   ]
   return notice(input, p, wholeWords(said.filter((part) => part !== '').join(' ')), note)
+}
+
+/** Whether this review of the owner's own pull request goes to GitHub. */
+const postsOwn = (input: PublishStepInput, p: Plan): boolean =>
+  input.ownPulls === 'post' && p.decision.kind === 'comment' && p.viewer !== null
+
+export const OWN_NOT_POSTED_PREFIX = 'PRowlet did not post its review of your own pull request: '
+const OWN_NOT_POSTED_WHY: Readonly<Record<NotPostedWhy, string>> = {
+  paused: 'it is paused',
+  setting_changed: 'own_pull_requests no longer says "post"',
+  skipped: 'it has a skip label',
+  unreadable: 'its settings could not be read',
+}
+export const OWN_SCAN_NOTICE = 'The safety scan matched text in this pull request.'
+export const OWN_UNREAD_NOTICE = 'PRowlet could not check this pull request in full.'
+
+/**
+ * What the owner has to hear about their own pull request: findings to fix before merging, and what the safety rules
+ * met. A review that could not cover the change counts too, so that silence never reads as clean.
+ */
+function ownMatters(p: Plan): string[] {
+  const fix = p.findings.fixFirst?.length ?? 0
+  const { verdict } = p
+  const steered = verdict?.reasons.includes(FORBIDDEN_TOOL_REASON) === true
+  const unfinished =
+    verdict === undefined ||
+    p.scanUnread === true ||
+    verdict.gate === 'STOP' ||
+    verdict.tooBig ||
+    (!steered && verdict.reasons.length > 0)
+  return [
+    fix === 0 ? '' : `${fix} ${fix === 1 ? 'finding' : 'findings'} to fix before merging.`,
+    p.scanHold === undefined ? '' : OWN_SCAN_NOTICE,
+    p.hidden === null ? '' : 'The change adds invisible characters to code.',
+    steered ? NEEDS_YOU_SUMMARIES.steered_tool_call : '',
+    unfinished ? OWN_UNREAD_NOTICE : '',
+    redactionClause(p.redactions, p.redactionKinds),
+  ].filter((part) => part !== '')
+}
+
+/**
+ * Nothing was written on the owner's own pull request. The review is kept as the record; the row lets a later push be
+ * followed up. A notice goes out only when there is something to say.
+ */
+function ownNotice(
+  input: PublishStepInput,
+  p: Plan,
+  said: readonly string[],
+  note: string,
+  dry: boolean,
+): PublishStepResult {
+  const summary = mergedFirst(said.join(' '), p)
+  return {
+    ...(said.length === 0
+      ? {}
+      : {
+          notification: needsYouNotification(input.notified, wholeWords(summary), input.now, dry),
+        }),
+    ...(dry ? {} : outcomeFor(input, p, 'needs_you', null)),
+    note,
+    events: [],
+    reviewId: null,
+  }
+}
+
+/** A review of the owner's own pull request that is not to be posted: kept private, or nothing GitHub would be sent. */
+function ownUnposted(input: PublishStepInput, p: Plan, dry: boolean): PublishStepResult {
+  const matters = ownMatters(p)
+  // under "post" the owner expects a Comment, so its absence is always told
+  const said =
+    input.ownPulls === 'post'
+      ? ['PRowlet posted nothing on your own pull request.', ...matters]
+      : matters
+  const note = `${dry ? 'would stay' : 'stayed'} silent (own_pull_request)`
+  return ownNotice(input, p, said, note, dry)
 }
 
 /** A needs-you notice with no review to point at, and its outcome row when the repository id is known. */
@@ -1480,13 +1580,14 @@ async function readLook(input: PublishStepInput): Promise<Look> {
 }
 
 /** The Comment's last look over what was read: still posting, not paused, no skip label or author now. */
-function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
+function commentLook(look: Look, live: LivePull, own = false): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
   if (look.paused) return 'paused'
-  if (look.settings.publish !== 'post') return 'setting_changed'
-  if (onSkipList(look.settings, { labels: live.labels, authorLogin: live.author.login })) {
-    return 'skipped'
-  }
+  // the owner's own pull request has its own setting, and the skip-author rule is not about the owner
+  const posts = own ? look.settings.ownPullRequests : look.settings.publish
+  if (posts !== 'post') return 'setting_changed'
+  const authorLogin = own ? '' : live.author.login
+  if (onSkipList(look.settings, { labels: live.labels, authorLogin })) return 'skipped'
   return null
 }
 
@@ -2074,9 +2175,11 @@ async function liveEffect(
     (planned.decision.kind === 'comment' ||
       planned.decision.kind === 'approve' ||
       planned.decision.kind === 'request-changes')
+  // Only a Comment is ever written on the owner's own pull request; everything else ends here, before any writer.
+  if (planned.own && !postsOwn(input, planned)) return ownUnposted(input, planned, false)
   const before = writes ? await owned() : null
   const scanned = before?.scanHeld === true ? heldByEarlierScan(planned) : planned
-  const p = writes ? await heldByOwnReview(input, repo, scanned) : scanned
+  const p = writes && !planned.own ? await heldByOwnReview(input, repo, scanned) : scanned
   trace.scanHeld = p.scanHold !== undefined
   const { decision, findings } = p
   switch (decision.kind) {
@@ -2187,7 +2290,7 @@ async function liveEffect(
     let looked: Promise<Look> | undefined
     const look = (): Promise<Look> => (looked ??= readLook(input))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(), live)
+      commentLook(await look(), live, p.own)
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
     // A list that was cut, or a page that could not be read, never says "none": the request may be in the part not seen.
     const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
@@ -2281,6 +2384,7 @@ async function liveEffect(
         writer: input.writer(),
         beforeSubmit: beforeSubmitLook,
         lookUpPosted: () => lookUpPosted(false),
+        ...(p.own ? { own: true as const } : {}),
       })
     }
   } else {
@@ -2358,6 +2462,14 @@ async function liveEffect(
       return notice(input, p, APPROVAL_UNCONFIRMED_SUMMARY, result.sentence, [], true, {
         unconfirmedApproval: true,
       })
+    case 'own_not_posted':
+      return ownNotice(
+        input,
+        p,
+        [`${OWN_NOT_POSTED_PREFIX}${OWN_NOT_POSTED_WHY[result.why]}.`, ...ownMatters(p)],
+        `the Comment was not posted (${result.why}); nothing was written`,
+        false,
+      )
     case 'kept_as_draft':
       trace.reviewId = result.reviewId
       return keptAsDraft(input, p, result.reviewId, result.why)
@@ -2476,7 +2588,7 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     // the request back, and then it is decided again so it can approve in the same breath.
     let tookBack = false
     const fixed: Parameters<typeof takeBackRequest>[1] = {}
-    if (!input.dry && goesOutOnItsFindings(p) && (await takeBackRequest(input, fixed))) {
+    if (!input.dry && !p.own && goesOutOnItsFindings(p) && (await takeBackRequest(input, fixed))) {
       tookBack = true
       p = await plan(input)
     }

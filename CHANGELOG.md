@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet review` takes one of your own pull requests. With `own_pull_requests = "post"` it is posted as one Comment
+  review; with `private`, `off` or no key nothing goes to GitHub, and you are told when something must be fixed before
+  merging. Your own pull requests are never approved and never get a request for changes.
+
 ### Changed
 
 - At a terminal, `prowlet init`, `restart`, `doctor`, `menubar install` and `reset` show every step from the start, with

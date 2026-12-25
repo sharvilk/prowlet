@@ -99,6 +99,8 @@ export function world(folder: string) {
   const sent: NotifyEvent[] = []
   const state = {
     head: HEAD1,
+    /** Set to make the pull request this login's own: nobody is asked to review it then. */
+    author: undefined as string | undefined,
     nextId: 9000,
     armed: null as CrashPoint | 'next-get' | null,
     reviewerRuns: 0,
@@ -161,7 +163,12 @@ export function world(folder: string) {
       )
     }
     return json(200, {
-      ...(pullJson({ number: 1, head: state.head, users: ownerSpoke() ? [] : [OWNER] }) as object),
+      ...(pullJson({
+        number: 1,
+        head: state.head,
+        users: ownerSpoke() || state.author !== undefined ? [] : [OWNER],
+        ...(state.author === undefined ? {} : { author: state.author }),
+      }) as object),
       mergeable: !state.conflict,
       mergeable_state: state.conflict ? 'dirty' : 'clean',
     })

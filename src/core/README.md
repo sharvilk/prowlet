@@ -142,13 +142,13 @@ still fails the stage, as a `bad_response`.
 
 ## The gate
 
-One pure function, `gate(pull, viewer, config)`, with one reason per refusal. The first rule that applies wins:
+One pure function, `gate(pull, viewer, config, { ownAsked })`, with one reason per refusal. The first rule that applies wins:
 
 | Order | Reason | Refused when |
 | --- | --- | --- |
 | 1 | `repo_not_allowed` | the repository is not on the allow-list |
 | 2 | `not_open` | closed or merged |
-| 3 | `own_pull_request` | the author is the owner (compared without case) |
+| 3 | `own_pull_request` | the author is the owner (compared without case) and they did not ask for the review |
 | 4 | `bot_author` | the author's type is `Bot` or the login ends in `[bot]` |
 | 5 | `author_skipped` | the author is in `skip.authors` |
 | 6 | `draft` | the pull request is a draft |
@@ -168,6 +168,19 @@ The exception is a waiting job of either kind whose owner was taken off by hand,
 for the follow-up of a standing request only comments (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
 own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
+**Your own pull request.** Nobody is asked to review it, so only your own ask brings it in. `prowlet review` on one
+that has no job reads it, and when it is yours, open, not a draft and without a skip label, makes the job itself
+(anybody else's still needs to have been seen asking). The gate then skips the rules on bot authors, `skip.authors` and
+requested reviewers for it; a draft and a skip label still hold it. The ask stays through a push that lands before its
+turn: the newest job being one you asked for is what the watcher and the claim go by. This works whatever
+`own_pull_requests` says; what reaches GitHub is in "Your own pull request" under "Publishing a review".
+
+```
+prowlet review ─► no job, and the pull request is yours ─► job (queued, promoted) ─► claim ─► gate (ownAsked)
+                        │                                                             └─ head moved ─► read again
+                        └─ anybody else's, closed, a draft, a skip label, unreadable ─► "has not been seen asking"
+```
+
 A request to the owner personally is accepted even where `teams = false`; its `via` is `user`, or `both` when a team
 was requested too. Where the gate refuses, the reason is kept (`pr_checks.reason`) so a queue listing can say why.
 
@@ -181,7 +194,7 @@ reads (the parsed `config.toml`):
 allow = "list"                       # "list" (default): only [repos.*] entries.  "all": every repository
                                      # where the owner's review is requested.
 safety_net_search_minutes = 5        # 1 or more
-own_pull_requests = "off"            # "off" (default), "private" or "post"; also in a repository's entry, which wins. Read and checked, not acted on yet: your own pull requests are still skipped
+own_pull_requests = "off"            # "off" (default), "private" or "post"; also in a repository's entry, which wins. Your own pull requests are not found by themselves yet; `prowlet review` takes one
 
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
@@ -1190,7 +1203,8 @@ request back, and the review goes out as the Comment. A Comment and a draft are 
 | the same, and the last look says paused, not posting, skipped or unreadable | a private draft | no draft; a notice | nothing |
 | draft, or needs-you with a draft (any repository) | a private draft | no draft; a notice | nothing |
 | needs-you with no draft, or nothing to write | a needs-you or no-findings notice | the same; a needs-you one says it was merged first | the same notice: it is decided without a last look |
-| your own pull request | nothing | nothing | nothing |
+| your own pull request, `post` | a Comment | a Comment that says it was merged | nothing |
+| your own pull request, `private` or `off` | nothing | nothing | nothing |
 
 The notice starts `Merged while PRowlet was reading it`: `: a Comment review was posted.` for a posted one, else
 `, so no draft was made.` and the count of its findings (`prowlet findings` shows those above a nit). A later commit on
@@ -2014,7 +2028,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | # | Condition | Decision | Reason code | Draft |
 | --- | --- | --- | --- | --- |
 | 1 | The facts, opt-in, labels, changed files or scan are missing or of the wrong type (a boolean that is a string, a missing `fork`, a null label, a file with a missing or blank path, a pre-trust `hit` that is not a boolean) | needs-you | `malformed_facts` | no |
-| 2 | The author's login equals the signed-in login (compared without case) | silent, no notice | `own_pull_request` | - |
+| 2 | The author's login equals the signed-in login (compared without case). See "Your own pull request" for what `own_pull_requests` changes | `private`, `off`: silent. `post`: a Comment or nothing | `own_pull_request` under silent | never |
 | 3 | Author login missing or blank | needs-you | `unknown_author` | no |
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
 | 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, `earlierFixed`, `earlierStill`, `earlierUnsure`, ...) is missing or not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
@@ -3021,7 +3035,8 @@ Outcomes (each has one fixed sentence in `SENTENCES`; none holds model or pull-r
 | `silent` | the decision is silent | nothing |
 | `needs_you_no_write` | needs-you where a draft is not allowed | nothing |
 | `approval_unconfirmed` | the approval record of this head already exists (an earlier attempt), so a second approval is never made | nothing; the outcome is an unconfirmed approval the head-move pass looks for and can take back |
-| `own_pull_request` | the pull request's author is the viewer | nothing |
+| `own_pull_request` | the pull request's author is the viewer and the call is anything but the Comment marked `own`, or a call marked `own` for somebody else's pull request | nothing |
+| `own_not_posted` | the last look refused the Comment on the owner's own pull request (carries why) | nothing, not even a draft |
 | `re_review_needed` | the live head, the reviewed head and the job head are not all equal | nothing |
 | `closed` | closed or merged | nothing |
 | `now_a_draft` | the pull request became a draft | nothing |
@@ -3227,7 +3242,8 @@ and then at most once an hour, tells a failure once, tells once what the first s
         │                  accept_stale_approval, the owner's switch)
         │
         ├─ --dry ──► decide and record only: a dry notification row, no outcome row, a history sentence; the writer is never built
-        └─ live ──► silent                      no write; `no_findings` when the pass was clean, nothing for the owner's own pull request
+        └─ live ──► your own pull request       unless it is a Comment under `own_pull_requests = "post"`: no write, ends here
+                    silent                      no write; `no_findings` when the pass was clean
                     (every review that is written first reads the pull request's state: readPrState ─► renderPrStateLines for the body; a failed
                      read, or a state for another head, is the one line `The pull request's state could not be read.` and never stops the review)
                     draft / needs-you+draft     GET pull again, then one pending review (one retry with the comments moved into the body if GitHub refuses a line) (the publisher), counts: every finding in it
@@ -3238,12 +3254,54 @@ and then at most once an hour, tells a failure once, tells once what the first s
  finish(done, findings, dry, notification, outcome)      one transaction; claimAndReview is its only caller
 ```
 
+### Your own pull request
+
+A review of a pull request the signed-in account opened (the queued job's author, or the one GitHub gives now, compared
+without case) follows `own_pull_requests`, never `publish`. GitHub lets nobody approve their own pull request or ask for
+changes on it, and PRowlet does not try.
+
+```
+decision for your own pull request
+  private, off (or the setting is absent)  ─► silent ─────────────────────► nothing on GitHub
+  post ─► the review itself is sound? no ─► needs-you, no draft ──────────► nothing on GitHub, a notice
+          (the rules on who wrote and who asked, and the approval rules, do not apply)
+          would be a draft ─► silent ─────────────────────────────────────► nothing on GitHub, a notice
+          would be a Comment ─► last look (the setting read again) ─ no ──► nothing on GitHub, a notice
+                                                                 ─ yes ─► one Comment review
+```
+
+- **One write at most.** A Comment, with `post`. No approval, no request for changes, no dismissal, no pending draft,
+  and no draft as a fallback: where somebody else's pull request would keep a private draft, this one gets a notice.
+- **The last look** reads `own_pull_requests` again, so switching to `private` or `off` while the review runs posts
+  nothing. A pause, a skip label and settings that cannot be read do the same. `skip.authors` is not about you.
+- **Not applied:** "your own review stands", "asked again", being taken off the reviewers, the approval holds, the
+  second reading before an approval, outside-contributor and fork rules.
+- **Safety rules apply.** A scan match is said in the posted Comment as on any pull request. Text the scan could not read
+  whole, and a steered tool call, post nothing.
+- **What is kept.** The review record, so the window, `prowlet tui` and `prowlet findings` show the findings, and a
+  `needs_you` outcome with no review id, so that a later push has something to follow.
+- **The notice** for a review that is not posted goes out only when there is something to say: findings to fix before
+  merging, a scan match, invisible characters in the code, a redacted value, a steered tool call, or a review that did
+  not cover the change. Under `post` it goes out whenever nothing was posted.
+
+| Notice | When |
+| --- | --- |
+| `2 findings to fix before merging.` | the review has findings on its fix-first list |
+| `The safety scan matched text in this pull request.` | the scan matched |
+| `The change adds invisible characters to code.` | hidden characters in added lines |
+| `The review attempted a forbidden tool call ...` | a tool call was steered |
+| `PRowlet could not check this pull request in full.` | no usable verdict, a STOP, a change too big, gate reasons, or text the scan could not read |
+| `PRowlet posted nothing on your own pull request.` | `post`, and the decision was not a Comment (paused, nothing to show in one, a review that cannot be trusted) |
+| `PRowlet did not post its review of your own pull request: <why>.` | `post`, and the last look said no |
+
+The history line of an unposted one reads `stayed silent (own_pull_request)`.
+
 What each decision does (live run). The notification and the outcome row are written in the same transaction as the job's state:
 
 | Decision | Writer call | Notification | Outcome row |
 | --- | --- | --- | --- |
 | silent, clean pass | none | `no_findings` | none |
-| silent, the owner's own pull request | none | none | none |
+| your own pull request, not posted | none, and no writer is built | `needs_you` only when there is something to say (below) | `needs_you`, no review id |
 | draft (`gate_revise`, `dropped_findings`, `nits`) | `createPendingReview` once | `draft_ready` with the review id and the counts | `draft`, the review id, the reviewed head, the repository id |
 | comment (`findings`, `no_blocking`), posted (or found already posted) | `createCommentReview` once | `posted` ("Review posted") with the review id and the counts (findings by severity, questions as `question`); a short Comment (`no_blocking`) also carries the summary `Not approved because: <exact sentence>.`, and a Comment found already posted carries no summary | `posted`, the review id: a later push waits for a re-request, like after a draft, and an older needs-you record of the pull request no longer drives a re-review |
 | comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |

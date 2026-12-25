@@ -138,6 +138,8 @@ export type PostSettings = {
   requestLevels: RequestLevels
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
+  /** `own_pull_requests` for the repository (`ownPullRequestsFor`); absent counts as not `post`. */
+  ownPullRequests?: OwnPullRequests
 }
 
 export const DEFAULT_REPO_SETTINGS: RepoSettings = {

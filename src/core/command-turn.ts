@@ -22,6 +22,7 @@
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
+import { isOwnPull } from './publication-policy.js'
 import { shapeSentence } from './bigPlan.js'
 import { sameLogin } from './account.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
@@ -83,7 +84,7 @@ import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { Beside, WatchDeps } from './watcher.js'
 import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
-import { resolveRepo } from './watch-scope.js'
+import { resolveRepo, ownPullRequestsFor } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
 import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
 import { MAY_BE_SOONER } from './usageLimit.js'
@@ -766,6 +767,7 @@ export async function postSettingsNow(
     return {
       publish: settings.publish,
       approve: settings.approve,
+      ownPullRequests: ownPullRequestsFor(watch, repo),
       acceptStaleApproval: settings.acceptStaleApproval,
       holdForOthers: settings.holdForOthers,
       approveRequiresFullRead: settings.approveRequiresFullRead,
@@ -1035,11 +1037,14 @@ export async function claimAndReview(
   const { standAside } = aside
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
+  // never approved, so nothing of the approval path is prepared or paid for
+  const own = isOwnPull(job.author, watcherState(store, deps.account).login)
   /** What the publish step decides from, read as they are when asked: before a second reading, and again at the end. */
   const decisionFacts = () => ({
     foldDuplicates: config.publishing.foldDuplicates,
     earlierScan: () => scanHeldAt(store.listReviewRecords(target.repo, job.number), job.headSha),
     publish: resolveRepo(deps.config, target.repo).settings.publish,
+    ownPulls: ownPullRequestsFor(deps.config, target.repo),
     state: watcherState(store, deps.account),
     http: publishHttp,
     sleep: (ms: number) => context.ports.sleeper.sleep(ms, stop),
@@ -1131,13 +1136,17 @@ export async function claimAndReview(
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
       approvalPossible:
+        !own &&
         repoSettings.approve &&
         repoSettings.approveRequiresFullRead &&
         repoSettings.publish === 'post' &&
         approvalsOnAtStart(store),
       // not the owner's switch: it can be turned on while the review runs
       approvingRepository:
-        repoSettings.approve && repoSettings.publish === 'post' && job.commentOnly === undefined,
+        !own &&
+        repoSettings.approve &&
+        repoSettings.publish === 'post' &&
+        job.commentOnly === undefined,
       // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
       wouldApprove: (look) =>
         wouldApprove({

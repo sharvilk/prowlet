@@ -538,7 +538,9 @@ async function confirmOne(
 
   // The repository GitHub says the pull request is in now decides the allow-list and keys the job.
   const fingerprint = decisionFingerprint(config, viewer, pull.repo)
-  const verdict = gate(pull, viewer, config)
+  const verdict = gate(pull, viewer, config, {
+    ownAsked: ownerAskedFor(store, [p.repo, pull.repo], p.number),
+  })
   if (!verdict.ok) {
     skip(verdict.reason, { fingerprint, nowIn: pull.repo })
     return false
@@ -589,6 +591,18 @@ async function confirmOne(
     result: saved.job === 'duplicate' ? 'duplicate' : baseline ? 'backlog' : 'queued',
   })
   return false
+}
+
+/**
+ * Whether the pull request's newest job is one the owner asked for and that still waits, or was moved on by a new head:
+ * what keeps a review of their own pull request, asked by hand, alive through a push.
+ */
+function ownerAskedFor(store: WatchStore, repos: readonly string[], number: number): boolean {
+  const newest = store
+    .listJobs()
+    .filter((job) => job.number === number && repos.includes(job.repo))
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)[0]
+  return newest?.promoted === true && ['backlog', 'queued', 'superseded'].includes(newest.state)
 }
 
 /**
@@ -830,7 +844,7 @@ async function prepareClaimed(
       if (state.lastServerAttempt !== null && !state.lastServerAttempt.answered)
         store.patchState({ lastServerAttempt: { ...state.lastServerAttempt, answered: true } })
     }
-    const verdict = pull === null ? null : gate(pull, viewer, config)
+    const verdict = pull === null ? null : gate(pull, viewer, config, { ownAsked: job.promoted })
     // A re-review is queued after GitHub dropped the owner from the requested reviewers, so those
     // two refusals (and only those) do not apply to it.
     let refusal: SkipReason | null =
