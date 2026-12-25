@@ -46,7 +46,8 @@ import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
 import { describeNextAction } from './scheduler.js'
-import { stillHeadWords } from './stateWords.js'
+import { givesWay } from './ownQueue.js'
+import { OWN_WAITS_WORDS, stillHeadWords } from './stateWords.js'
 import { resolveRepo, watchesNothing } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
@@ -82,6 +83,9 @@ function describeVersions(
   }
   return `${own}; the background service is still on ${theirs}: run \`prowlet restart\``
 }
+
+/** The most of the owner's own queued pull requests `status` names; the rest are counted. */
+const OWN_ROWS_MAX = 5
 
 export async function statusCommand(context: CommandContext): Promise<number> {
   if (context.args.length > 0) return usage(context, 'status')
@@ -292,16 +296,24 @@ async function report({ config, store, context }: State): Promise<number> {
   }
 
   const stillWaiting = firstReviewWaits(store, config.watch, now).until
-  for (const waiting of stillWaiting.size === 0 ? [] : store.listJobs(['queued'])) {
+  let ownRows = 0
+  let ownMore = 0
+  for (const waiting of store.listJobs(['queued'])) {
     const readyAt = stillWaiting.get(waiting.id)
-    if (readyAt === undefined) continue
-    lines.push(
-      row(
-        'waiting',
-        `${waiting.repo}#${waiting.number}  ${stillHeadWords(minutesLeft(readyAt, now))}`,
-      ),
-    )
+    const own = givesWay(waiting, state.login)
+    if (readyAt === undefined && !own) continue
+    if (own && ownRows >= OWN_ROWS_MAX) {
+      ownMore++
+      continue
+    }
+    if (own) ownRows++
+    const words = [
+      own ? OWN_WAITS_WORDS : null,
+      readyAt === undefined ? null : stillHeadWords(minutesLeft(readyAt, now)),
+    ].filter((w) => w !== null)
+    lines.push(row('waiting', `${waiting.repo}#${waiting.number}  ${words.join(' · ')}`))
   }
+  if (ownMore > 0) lines.push(row('waiting', `and ${ownMore} more of your own`))
 
   const scheduling = createScheduling({
     clock,

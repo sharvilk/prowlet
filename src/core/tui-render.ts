@@ -30,6 +30,7 @@ import type { Entry, Row, UiState } from './tui-state.js'
 import { draftOf, entriesOf, pullKey, selectedRow } from './tui-state.js'
 import { formatCount, formatUsd } from './usage.js'
 import { HOLDS_NOTHING } from './findingDismissals.js'
+import { OWN_WAITS_WORDS } from './stateWords.js'
 import type { HoldingFinding } from './findingDismissals.js'
 import { INBOX_CANDIDATE_LIMIT, plainTitle } from './views.js'
 import type { InboxItem, PullView, ReviewNow } from './views.js'
@@ -240,7 +241,9 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     return [
       blank(),
       [span(`${MARGIN}nothing needs you, and nothing finished in the last day`, 'bright')],
-      ...(reviewing.length === 0 ? [] : [blank(), ...reviewingLines(state)]),
+      ...(reviewing.length === 0 && dashboard.ownWaiting === undefined
+        ? []
+        : [blank(), ...reviewingLines(state)]),
     ]
   }
   const rows = entries.flatMap((e): Row[] => (e.kind === 'row' ? [e.row] : []))
@@ -359,7 +362,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
 
 /** The reviews under way, one line each, under a title line: one, or a big one beside the one it stands aside for. */
 function reviewingLines(state: UiState): Line[] {
-  const { reviewing } = state.snapshot.dashboard
+  const { reviewing, ownWaiting = 0 } = state.snapshot.dashboard
   const now = state.snapshot.inbox.generatedAt
   return [
     [span(`${MARGIN}reviewing now`, 'normal')],
@@ -369,6 +372,9 @@ function reviewingLines(state: UiState): Line[] {
           span(`${MARGIN}  ${safe(pullKey(job.repo, job.number))}`, 'text'),
           span(`  for ${formatAge(Math.max(0, now - job.since))}`, 'normal'),
         ])),
+    ...(ownWaiting === 0
+      ? []
+      : [[span(`${MARGIN}  ${ownWaiting} queued: ${OWN_WAITS_WORDS}`, 'normal')] as Line]),
   ]
 }
 
@@ -615,7 +621,8 @@ export const reviewNowWords = (review: ReviewNow): string => {
         ? ' (waiting for the usage limit to reset)'
         : ''
   const still = review.waitMinutes === undefined ? '' : ` · ${stillHeadWords(review.waitMinutes)}`
-  return `Queued for review · place ${review.place}${held}${still}`
+  const own = review.own === true ? ` · ${OWN_WAITS_WORDS}` : ''
+  return `Queued for review · place ${review.place}${own}${held}${still}`
 }
 
 const labeled = (label: string, value: string, width: number): Line[] => {

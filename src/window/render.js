@@ -370,6 +370,10 @@ export function runningWords(words, running = serviceRunning) {
 
 export const isConnectionLost = () => connectionLost
 
+/** What a queued review of the owner's own pull request says while it gives way (the words `stateWords.ts` has). */
+export const OWN_WAITS_WORDS = "your own, after your colleagues' ones"
+const ownWaits = (review) => (review.own === true ? ` · ${OWN_WAITS_WORDS}` : '')
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
@@ -385,7 +389,7 @@ export function reviewWords(review) {
       Number.isInteger(review.place) && review.place > 0
         ? `Queued for review · place ${review.place}`
         : 'Queued for review'
-    }${held}${stillHead(review)}`
+    }${ownWaits(review)}${held}${stillHead(review)}`
   }
   return null
 }
@@ -405,7 +409,7 @@ export function againWords(review) {
     Number.isInteger(review.place) && review.place > 0
       ? `Queued again · place ${review.place}`
       : 'Queued again'
-  }${held}${stillHead(review)}`
+  }${ownWaits(review)}${held}${stillHead(review)}`
 }
 
 /** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */

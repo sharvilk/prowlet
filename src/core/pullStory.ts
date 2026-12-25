@@ -358,6 +358,7 @@ export function pullStory(
     newest === undefined
       ? null
       : stateWords({
+          ...(view.review?.state === 'queued' && view.review.own === true ? { own: true } : {}),
           state: view.review?.state === 'reviewing' ? 'reviewing' : newest.state,
           ...(view.review?.state === 'queued'
             ? {

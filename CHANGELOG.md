@@ -21,6 +21,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - It also waits while a colleague's review is at most 15 minutes from being ready, for 2 hours at most.
 - A reviewed pull request of your own is read again after new commits, by `[rereview]` and its quiet period, and the
   follow-up says which of the earlier findings are fixed. Switching `own_pull_requests` off drops the ones that wait.
+- A queued review of your own pull request says it is "your own, after your colleagues' ones" in `queue`, `status`, the
+  terminal UI and the window, and its place in line counts theirs first.
 
 ### Changed
 

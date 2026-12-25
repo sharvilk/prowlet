@@ -180,6 +180,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       drafts,
       dashboard: dashboardData({
         jobs,
+        login: state.login,
         notifications: rows,
         rowLimit: INBOX_ROWS,
         dailyCap: config.schedule.dailyCap,

@@ -391,7 +391,11 @@ so a restart, a follow-up or a job put back in the queue changes nothing.
   who keep pushing cannot starve them, one of yours that has been held this way for 2 hours is claimed as soon as
   nothing else can be (`ownHeldSince`, by pull request).
 - The last quarter of `max_reviews_per_day`, rounded up, is not started on your own pull requests (20 a day: they stop
-  at 15 used; 4 a day: at 3). A limit of 1, or none, keeps nothing. While only such jobs wait, the scheduler answers
+  at 15 used; 4 a day: at 3). A limit of 1, or none, keeps nothing.
+- **What the views say.** A queued one says "your own, after your colleagues' ones" in `queue`, `status` (a `waiting`
+  row each, at most 5, then a count), the terminal UI (a line under "reviewing now") and the window (the pull request's
+  header, the tag on a list row, "Next in line"). Its place in line counts every colleague's ready job first
+  (`turnOrder`). While none of them may start, `status` answers "waiting: your own, after your colleagues' ones" and not
   that nothing is waiting.
 - Promoted in the window, or asked for with `prowlet review`, one is an asked-for job like any other: first in the
   order, and not held back by the day's kept part.

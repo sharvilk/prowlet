@@ -8,6 +8,7 @@
 
 import { engineReason, failureSentence } from './history.js'
 import { isRequestSummary } from './notifyEvent.js'
+import { givesWay } from './ownQueue.js'
 import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from './publication-policy.js'
 import type { StoredNotification } from './notifications.js'
 import type { InboxItem } from './views.js'
@@ -97,6 +98,8 @@ const HOUR_MS = 3_600_000
 export type DashboardData = {
   /** The jobs being reviewed now, oldest first. */
   reviewing: { repo: string; number: number; since: number }[]
+  /** Queued reviews of the owner's own pull requests, which give way to every colleague's; absent when none. */
+  ownWaiting?: number
   /** `max_reviews_per_day`; null when there is none. */
   dailyCap: number | null
   /** Today's results (the owner's local day) from the notifications that are not dry runs. */
@@ -115,6 +118,8 @@ export type DashboardData = {
 
 export type DashboardInput = {
   jobs: readonly QueuedJob[]
+  /** The login PRowlet acts as, which says whose pull requests are the owner's own. */
+  login?: string | null
   /** The newest notification rows, as many as `rowLimit`. */
   notifications: readonly StoredNotification[]
   rowLimit: number
@@ -128,6 +133,7 @@ const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 export function dashboardData(input: DashboardInput): DashboardData {
   const { jobs, notifications, now } = input
   const today = localDay(now, input.zone)
+  const own = jobs.filter((j) => j.state === 'queued' && givesWay(j, input.login ?? null)).length
   const outcomes = { approved: 0, comment: 0, requested: 0, noFindings: 0, failed: 0 }
   for (const n of notifications) {
     if (n.dry || localDay(stamp(n), input.zone) !== today) continue
@@ -157,6 +163,7 @@ export function dashboardData(input: DashboardInput): DashboardData {
     }
   }
   return {
+    ...(own === 0 ? {} : { ownWaiting: own }),
     reviewing: jobs
       .filter((j) => j.state === 'reviewing')
       .map((j) => ({ repo: j.repo, number: j.number, since: j.updatedAt }))

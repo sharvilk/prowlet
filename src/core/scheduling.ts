@@ -258,6 +258,13 @@ export function createScheduling(deps: {
           !(kept && givesWay(j, login)) &&
           !heldBack(j),
       ).length,
+      ownWaiting: jobs.filter(
+        (j) =>
+          j.state === 'queued' &&
+          !waits.until.has(j.id) &&
+          givesWay(j, login) &&
+          (kept || heldBack(j)),
+      ).length,
       firstReviewReadyAt: waits.earliest,
       running: jobs.some((j) => j.state === 'reviewing' && j.id !== besides),
       paused: store.getState().paused,

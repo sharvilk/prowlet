@@ -974,7 +974,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const hold = reviewHold(store.getState(), now)
     const firstWaits = firstReviewWaits(store, config.watch, now).until
     const reviewOf = (repo: string, number: number): ReviewNow | null =>
-      reviewNow(jobs, repo, number, hold, { until: firstWaits, now })
+      reviewNow(jobs, repo, number, hold, { until: firstWaits, now }, store.getState())
     return json(
       finishedDocument(
         name,
