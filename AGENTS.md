@@ -64,7 +64,8 @@ what makes that safe, each has tests that fail when it is loosened, and a change
   `publish = "post"`; only `withdraw.ts` dismisses, and only PRowlet's own approval or its own request for changes.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
   its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
-  only its owner sees. It requests changes only by the next rule. The GitHub writer makes its review calls and nothing else.
+  only its owner sees. The one other case is a Comment on the owner's own pull request, where
+  `own_pull_requests = "post"`. It requests changes only by the next rule. The GitHub writer makes its review calls and nothing else.
 - **It requests changes only where its owner turns it on for that repository by name**, only for a finding its verifier
   confirmed at the level set for its kind, and only after a last look. One request stands per pull request. It takes
   back only its own request, never one the owner made by hand, and never while PRowlet is paused. Code decides from the
