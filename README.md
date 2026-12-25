@@ -1935,7 +1935,9 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
   itself, once, and waits while you have something typed, a dialog open or an action running. It has no idle end to speak of: the cookie is renewed while
   the window is in use and lasts 400 days (the longest a browser keeps one) after the last use, so a window left covered
   or unused is still signed in when you come back; it stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
-  ends every window's sign-in at once; each then shows "needs a new link" until you run `prowlet open`.
+  ends every window's sign-in at once; each then shows "needs a new link" until you choose **Open PRowlet** in the owl's
+  menu or run `prowlet open`. A window left showing that message carries on by itself when you come back to it, once the
+  same browser is signed in again.
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,

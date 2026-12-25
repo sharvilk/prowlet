@@ -400,6 +400,7 @@ describe('the guards', () => {
       const answer = await r.handle(session(bad))
       assert.equal(answer.status, 403, bad)
       assert.match(answer.body, /Open PRowlet again/)
+      assert.match(answer.body, /Choose "Open PRowlet" in the owl's menu, or run "prowlet open"/)
       assert.equal(answer.contentType, 'text/html; charset=utf-8')
       assert.equal(answer.headers, PAGE_HEADERS)
       assert.equal(answer.setCookie, undefined)

@@ -540,7 +540,7 @@ const PULL_NUMBER = /^[1-9][0-9]{0,8}$/
 
 const SIGNED_OUT_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>PRowlet</title><link rel="stylesheet" href="/window.css"></head>
-<body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Run "prowlet open" in a terminal to open it again.</p></main></body></html>
+<body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Choose "Open PRowlet" in the owl's menu, or run "prowlet open" in a terminal.</p></main></body></html>
 `
 
 /** What a person who typed `localhost` reads: the refusal stands, with no stylesheet, script or link (all would be refused too). */

@@ -283,6 +283,21 @@ The page says nothing it cannot back up, and no click leads nowhere.
   10 is 70 more store reads a minute while nothing changes (61% more on Home, 38% on a pull request page). When
   something does change, the heavy read happens at once instead of up to 10 seconds later.
 
+### When the session is refused
+
+A `403` turns the whole window into "Open PRowlet again", which says the two ways back: **Open PRowlet** in the owl's
+menu, or `prowlet open` (with a button that copies it). The poll stops. Either way opens a window that signs in, and a
+window of the same browser shares its cookie, so the old one can recover:
+
+```
+ the signed-out window is shown or gets focus ──► one GET /api/pulse
+        ├─ 200  ──► carries on at the same address, with what was typed
+        └─ 403, or no answer ──► stays; the next try is after it was left (hidden or unfocused) and shown again
+```
+
+Nothing is asked while it stays out of sight or in front, because each refused request is a line in the service's log.
+The page the service sends for a used or expired code has the same words and no script, so it does not recover.
+
 ### Taking the new page after an upgrade
 
 A window stays open for weeks, and an upgraded service serves a newer page than the one in it. So the page compares
@@ -797,7 +812,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 | No answer to a cancel | "PRowlet could not cancel the question. Try again." |
 | `404` on Cancel | "There is nothing to cancel: that question has already ended." |
 | A read fails | "Could not read the conversation from PRowlet." and Retry; the 500 ms poll stops until a read works |
-| `403` | the window's "needs a new link" message |
+| `403` | the window's "needs a new link" message (below) |
 
 No alert watches the tab: it runs in the owner's browser, and the service logs its own refusals.
 

@@ -55,6 +55,7 @@ import {
   newRefreshState,
   newRequestCounter,
   newScrollMemory,
+  newSignInRetry,
   nextTab,
   nothingShown,
   COMMANDS,
@@ -151,7 +152,7 @@ import {
 } from './ask.js'
 
 const NEEDS_OPEN =
-  'This window needs a new link. Run "prowlet open" in a terminal to open it again.'
+  'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run "prowlet open" in a terminal.'
 const COPIED_LIFETIME_MS = 5000
 const ANOTHER_RUNNING = 'Another action is still running.'
 const VIEWS = {
@@ -642,6 +643,7 @@ function closeOverlays() {
 /** Signed out: only the message stays; the navigation and Refresh have nothing to do any more. */
 function stop(message) {
   signedIn = false
+  signInRetry.rearm()
   last = null
   clearTimeout(timer)
   clearTimeout(askTimer)
@@ -656,6 +658,47 @@ function stop(message) {
   document.title = 'Open PRowlet again - PRowlet'
   show(signedOutView(), { moveFocus: true })
   live.textContent = message
+}
+
+const signInRetry = newSignInRetry()
+
+/**
+ * A signed-out window that is shown again asks once whether the browser holds a session now (another window opened in it
+ * shares the cookie), and carries on at its address when it does. It never polls while signed out.
+ */
+async function retrySignIn() {
+  if (signedIn || document.visibilityState !== 'visible' || !signInRetry.take()) return
+  let reply
+  try {
+    reply = await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS })
+  } catch {
+    return
+  }
+  if (signedIn || readPulse(reply) === null) return
+  await carryOn()
+}
+
+/** Undoes `stop`: what was typed is still there; what the refused requests left marked as under way is not. */
+async function carryOn() {
+  signedIn = true
+  delete document.body.dataset.signedOut
+  shown = null
+  frameShown = null
+  statusShown = null
+  drawnHash = null
+  state = newRefreshState()
+  poll = newPoll()
+  for (const [key, ask] of askStates)
+    askStates.set(key, {
+      ...ask,
+      sending: false,
+      earlierBusy: false,
+      cancelling: null,
+      pollError: null,
+    })
+  live.textContent = ''
+  await render({ moveFocus: true, manual: false })
+  schedule()
 }
 
 /** Puts the address's own screen up, saying it could not be read, when the page is still showing another address's. */
@@ -1769,11 +1812,15 @@ document.querySelector('.skip')?.addEventListener('click', (event) => {
   event.preventDefault()
   screen.focus()
 })
+window.addEventListener('focus', retrySignIn)
+window.addEventListener('blur', () => signInRetry.rearm())
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
+    if (!signedIn) return retrySignIn()
     await render({ moveFocus: false, manual: false })
     schedule()
   } else {
+    signInRetry.rearm()
     clearTimeout(timer)
     clearTimeout(askTimer)
   }

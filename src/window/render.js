@@ -2026,10 +2026,31 @@ export const commandButton = (kind) =>
 /** The screen of a window whose session ended: what to do, with the command to copy. */
 export function signedOutView() {
   return [
-    ...messageView('Open PRowlet again', 'This window needs a new link. Run this in a terminal:'),
+    ...messageView(
+      'Open PRowlet again',
+      'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run this in a terminal:',
+    ),
     h('p', { class: 'big' }, h('code', {}, OPEN_COMMAND)),
     h('p', {}, commandButton('command')),
   ]
+}
+
+/**
+ * One try at the session for each time a signed-out window is shown: focus and visibility both tell of one showing, and
+ * every refused request is a line in the service's log. `rearm` when the window is left.
+ */
+export function newSignInRetry() {
+  let tried = false
+  return {
+    take() {
+      if (tried) return false
+      tried = true
+      return true
+    },
+    rearm() {
+      tried = false
+    },
+  }
 }
 
 /** Whether a failed read has nothing of the address to show: the screen on the page belongs to another address. */

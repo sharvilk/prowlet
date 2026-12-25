@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 import { windowActions } from '../../../src/core/command-window.js'
 import { resolveConfig } from '../../../src/core/config.js'
-import { createLocalApi } from '../../../src/core/localApi.js'
+import { SESSION_LABEL, createLocalApi } from '../../../src/core/localApi.js'
 import type {
   LocalApiHandle,
   LocalApiRequest,
@@ -57,6 +57,8 @@ export type Server = {
   failWith(status: number | null): void
   /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
   stopService(stopped: boolean): void
+  /** A session cookie as this service would have signed it `age` ms ago. */
+  agedSession(age: number): string
   /** Makes every pulse name this version, as an upgraded service would. */
   upgrade(version: string): void
   /** Stops listening and starts again on the same port (the connection was lost, then came back). */
@@ -239,6 +241,10 @@ async function startIn(folder: string): Promise<Server> {
       listening = null
     },
     startListening: start,
+    agedSession: (age) => {
+      const issued = `${Date.now() - age}`
+      return `v1.${issued}.${window.sessionMac(tokenNow, `${SESSION_LABEL}${issued}`)}`
+    },
     signOut: async () => {
       tokenNow = await window.issueToken()
       await new Promise((done) => setTimeout(done, 1300))
