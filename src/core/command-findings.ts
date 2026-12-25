@@ -5,7 +5,7 @@
 //   findings <owner/repo#N | link>                          the newest review record's holding findings, F1, F2, ... and the dismissed ones
 //   dismiss-finding <owner/repo#N | link> F2 --reason "..." F2 stops holding the approval of that pull request; a review of it is queued
 //   undismiss-finding <owner/repo#N | link> F2              F2 holds again (an id D1 names a dismissal the newest record no longer shows);
-//                                                    a review of it is queued and any approval held back for it is settled
+//                                                    a review of it is queued and any approval held back for it is settled (neither on the owner's own)
 //
 // Ids are positions in the newest review record, so the terminal and the window also send `--head <sha>` (the head of
 // that record) and `--ref <code>` (the finding's `ref`, a short code of its fingerprint, severity and security flag)
@@ -20,6 +20,7 @@
 // A dismissal is for that pull request only. Each dismissal and each undo writes one line to `prowlet log` (fixed
 // words and the id, never the finding's text).
 
+import { OWN_DISMISSED_SINCE, onlySaysFixFirst } from './ownWords.js'
 import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import type { CommandContext, Io } from './commands.js'
 import type { ProwletConfig } from './config.js'
@@ -49,7 +50,7 @@ import { keepNote } from './command-memory.js'
 import { formatAge, shortSha } from './history.js'
 import { FROM_MAX_CHARS, SENTENCES, checkFact, isoSeconds } from './memory.js'
 import { cleanLine, quoteTitle } from './notifyEvent.js'
-import { isOwnPullOf, ownModeOf } from './ownQueue.js'
+import { isOwnPullOf } from './ownQueue.js'
 import {
   cleanText,
   OWN_REVIEWS_MAX,
@@ -78,9 +79,38 @@ export const FINDING_UNDISMISSED_LOG = (id: string, own = false): string =>
 
 const NOT_ON_GITHUB = 'nothing changes on GitHub until the next review posts'
 
-/** The same for the owner's own pull request, by whether a review of it is posted. */
-const ownOnGitHub = (posts: boolean): string =>
-  posts ? 'nothing changes on GitHub until that review is posted' : 'nothing goes to GitHub'
+/**
+ * On the owner's own pull request there is no approval to release, so a dismissal or its undo queues no review: one
+ * would cost a whole review and, where reviews are posted, add a second Comment on the same commit.
+ */
+const OWN_UNCHANGED = 'Nothing changes on GitHub.'
+
+/**
+ * The notice that waits on the owner for findings to fix stops waiting once none of them stands, and waits again when a
+ * dismissal is undone. A notice that also carries a warning stays.
+ */
+function settleOwnNotice(
+  config: ProwletConfig,
+  store: WatchStore,
+  ref: Pull,
+  view: FindingsView,
+): void {
+  const jobId = store.getLatestReviewRecord(ref.repo, ref.number)?.jobId
+  const standing = view.holding.some(
+    (f) => f.fixFirst !== null && f.dismissed === null && f.setAsideByNote === null,
+  )
+  for (const n of store.listPullNotifications(ref.repo, ref.number, OWN_NOTICES_READ)) {
+    if (n.jobId !== jobId || n.kind !== 'needs_you' || n.dry || n.summary === null) continue
+    if (!standing && onlySaysFixFirst(n.summary)) {
+      store.rewordNotification(n.id, `${n.summary}${OWN_DISMISSED_SINCE}`)
+    } else if (standing && n.summary.endsWith(OWN_DISMISSED_SINCE)) {
+      store.rewordNotification(n.id, n.summary.slice(0, -OWN_DISMISSED_SINCE.length))
+    }
+  }
+}
+
+/** The newest notices of a pull request looked through for that. */
+const OWN_NOTICES_READ = 50
 
 type Pull = { repo: string; number: number }
 
@@ -305,8 +335,6 @@ type Found = {
   store: WatchStore
   view: FindingsView
   entry: Entry
-  /** A review of this pull request, the owner's own, is posted. */
-  posts: boolean
 }
 
 /**
@@ -344,8 +372,7 @@ async function withEntry(
         `${entry.entry.id} is a dismissal the newest review no longer shows; undo it with \`prowlet undismiss-finding ${label(ref)} ${entry.entry.id}\``,
       )
     }
-    const posts = ownModeOf(store, config.watch, ref.repo, ref.number) === 'post'
-    return work({ config, store, view, entry, posts })
+    return work({ config, store, view, entry })
   })
 }
 
@@ -449,7 +476,7 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
     id,
     seenOf(given.flags),
     false,
-    async ({ config, store, view, entry, posts }) => {
+    async ({ config, store, view, entry }) => {
       if (entry.kind !== 'holding') return EXIT_FAILED
       const { finding } = entry
       if (remember && !resolveRepo(config.watch, ref.repo).allowed) {
@@ -495,18 +522,21 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         },
         now,
       )
-      const queued = await queueReview(context, config, store, ref)
       const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
       const same = sameProblemSentence(linkedStillHolding(view.holding, finding), view.own)
-      const said = same === '' ? '' : ` ${same.replace(/\.$/, '')};`
-      const own = view.own === true
-      const effect = own
-        ? 'the next review of it will leave it out'
-        : `the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it`
-      const onGitHub = own ? ownOnGitHub(posts) : NOT_ON_GITHUB
-      context.io.out(
-        `dismissed ${shown}${covers} on this Mac only: ${effect};${said} ${onGitHub}; ${queued}\n`,
-      )
+      if (view.own === true) {
+        const after = read(store, config, ref)
+        if (after.ok) settleOwnNotice(config, store, ref, after.view)
+        const also = same === '' ? '' : ` ${same.replace(/\.?$/, '.')}`
+        context.io.out(
+          `dismissed ${shown}${covers} on this Mac only.${also} The next review leaves it out. ${OWN_UNCHANGED}\n`,
+        )
+      } else {
+        const queued = await queueReview(context, config, store, ref)
+        context.io.out(
+          `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
+        )
+      }
       if (!remember) return EXIT_OK
       const note = await noteFor(store, finding, now)
       context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
@@ -547,7 +577,7 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
     id,
     seenOf(given.flags),
     true,
-    async ({ config, store, view, entry, posts }) => {
+    async ({ config, store, view, entry }) => {
       const key = entry.kind === 'holding' ? entry.finding.key : entry.entry.key
       const shownId = entry.kind === 'holding' ? entry.finding.id : entry.entry.id
       const title = plainTitle(entry.kind === 'holding' ? entry.finding.title : entry.entry.title)
@@ -568,15 +598,18 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
         now,
       )
       settleHeldApprovals(config, store, ref, key, now)
-      const queued = await queueReview(context, config, store, ref)
-      const own = view.own === true
-      const effect = own
-        ? 'the next review of it can list it again'
-        : 'the next review of it holds the approval on it again'
-      const onGitHub = own ? ownOnGitHub(posts) : NOT_ON_GITHUB
-      context.io.out(
-        `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: ${effect}; ${onGitHub}; ${queued}\n`,
-      )
+      if (view.own === true) {
+        const after = read(store, config, ref)
+        if (after.ok) settleOwnNotice(config, store, ref, after.view)
+        context.io.out(
+          `undid the dismissal of ${shownId} (${title}) of ${label(ref)}. The next review can list it again. ${OWN_UNCHANGED}\n`,
+        )
+      } else {
+        const queued = await queueReview(context, config, store, ref)
+        context.io.out(
+          `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}; ${queued}\n`,
+        )
+      }
       return EXIT_OK
     },
   )

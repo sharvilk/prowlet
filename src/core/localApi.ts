@@ -63,7 +63,8 @@
 // repository, a number, a path or a setting. The one query read, `before`, is a turn id of digits, used only as a row
 // id. Every refusal by a guard is a fixed 403 body, each kind logged as one fixed line at most once a minute.
 
-import { isOwnPullOf, ownModeOf, ownPostsOf } from './ownQueue.js'
+import { isOwnPullOf } from './ownQueue.js'
+import { ownModeOf, ownPostsOf } from './ownMode.js'
 import { NOT_REVIEWED } from './askEnqueue.js'
 import { apiTurn } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
@@ -421,7 +422,7 @@ export type WindowActions = {
   resume(): Promise<ActionResult>
   reviewAgain(repo: string, number: number): Promise<ActionResult>
   dismiss(repo: string, number: number): Promise<ActionResult>
-  /** `prowlet dismiss-finding`: one finding of the pull request stops holding its approval, and a review of it is queued. `seen` is what the owner was looking at; the command refuses when it no longer matches. */
+  /** `prowlet dismiss-finding`: one finding of the pull request stops holding its approval, and a review of it is queued (none for the owner's own). `seen` is what the owner was looking at; the command refuses when it no longer matches. */
   dismissFinding(
     repo: string,
     number: number,

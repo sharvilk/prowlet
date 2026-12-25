@@ -35,8 +35,25 @@ export const OWN_IDLE_SUMMARIES: readonly string[] = [
   ...NOTHING_TO_DO.map((said) => `${MERGED_SUMMARY}. ${said}`),
 ]
 
+/** Added to a notice once every finding it asked to be fixed has been dismissed; it then waits on nobody. */
+export const OWN_DISMISSED_SINCE = ' Since dismissed.'
+
 export const isIdleOwnNotice = (n: { kind: string; summary: string | null }): boolean =>
-  n.kind === 'needs_you' && n.summary !== null && OWN_IDLE_SUMMARIES.includes(n.summary)
+  n.kind === 'needs_you' &&
+  n.summary !== null &&
+  (OWN_IDLE_SUMMARIES.includes(n.summary) || n.summary.endsWith(OWN_DISMISSED_SINCE))
+
+const FIX_FIRST_SENTENCE = /(?:Fix before merging|Fix first): \d+ findings?\./
+
+/** Whether findings to fix are all a notice asks of the owner: a warning beside them keeps it waiting. */
+export function onlySaysFixFirst(summary: string): boolean {
+  if (!saysFixFirst(summary)) return false
+  const rest = [`${MERGED_SUMMARY}. `, ...NOTHING_TO_DO].reduce(
+    (left, said) => left.replace(said, ''),
+    summary.replace(FIX_FIRST_SENTENCE, ''),
+  )
+  return rest.trim() === ''
+}
 
 /** Nobody else will review the owner's own pull request, so no sentence about one sends them to review it. */
 const REVIEW_IT_YOURSELF =

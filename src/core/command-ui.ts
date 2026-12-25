@@ -14,7 +14,8 @@
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
 // SIGTERM, SIGHUP and an exception. Without a terminal on both input and output it prints one fixed line and exits 2.
 
-import { isOwnPullOf, ownModeOf, ownPostsOf } from './ownQueue.js'
+import { isOwnPullOf } from './ownQueue.js'
+import { ownModeOf, ownPostsOf } from './ownMode.js'
 import type { CommandContext, Handler, Io } from './commands.js'
 import {
   EXIT_FAILED,

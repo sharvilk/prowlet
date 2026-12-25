@@ -514,11 +514,20 @@ describe('the page of your own, not posted', () => {
       () => true,
     )
     assert.equal(inboxDocument(inbox).own?.[0]?.own, 'post')
+    const record = store.getLatestReviewRecord('acme/api', 7)
+    const findings = findingsViewOf(
+      record,
+      { approve: true, mode: 'balanced' } as never,
+      [],
+      true,
+      [],
+      true,
+    )
     const snapshot: Snapshot = {
       inbox,
       activity: [],
       activityTruncated: false,
-      pulls: { 'acme/api#7': pull },
+      pulls: { 'acme/api#7': { ...pull, findings } },
       pullsTruncated: {},
       drafts: {},
       dashboard: dashboardData({
@@ -541,15 +550,66 @@ describe('the page of your own, not posted', () => {
       render(state, at).join('\n'),
       /review of the latest commit and posts it as a Comment\. \(y\/n\)/,
     )
+    state = reduce(reduce(state, 'n').state, 'x').state
+    for (const key of 'no') state = reduce(state, key).state
+    const asked = render(reduce(state, 'enter').state, at).join('\n')
+    assert.match(asked, /on this Mac only\? \(y\/n\)/)
+    assert.doesNotMatch(asked, /A review of it is queued/)
   })
 
-  it('answers a dismissal by the setting', async () => {
+  for (const mode of ['post', 'private']) {
+    it(`dismissing and undoing under "${mode}" queue no review`, async () => {
+      review(7, KINDS['major'] as KeptFinding[])
+      const before = store.listJobs().map((j) => [j.id, j.state])
+      const dismissed = await run(mode, 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
+      assert.match(
+        dismissed,
+        /on this Mac only\. The next review leaves it out\. Nothing changes on GitHub\.\n$/,
+      )
+      const undone = await run(mode, 'undismiss-finding', 'acme/api#7', 'F1')
+      assert.match(undone, /\. The next review can list it again\. Nothing changes on GitHub\.\n$/)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.id, j.state]),
+        before,
+      )
+    })
+  }
+
+  const waiting = (): (number | null)[] =>
+    readInbox(store, { held: false }, 'UTC', T0).needsYou.map((i) => i.number)
+
+  /** The notice of the review as the service wrote and sent it. */
+  function told(summary: string): void {
+    const jobId = store.getLatestReviewRecord('acme/api', 7)?.jobId
+    assert.ok(jobId !== undefined)
+    const id = store.raiseNotification({
+      ...notice(7),
+      jobId,
+      summary,
+    })
+    assert.ok(id !== null)
+    store.markSent(id, T0)
+  }
+
+  it('stops waiting once every finding to fix is dismissed, and waits again after an undo', async () => {
+    review(7, [kept('a', {}), kept('b', {})])
+    told('Fix before merging: 2 findings.')
+    await run('private', 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
+    assert.deepEqual(waiting(), [7])
+    await run('private', 'dismiss-finding', 'acme/api#7', 'F2', '--reason', 'no')
+    assert.deepEqual(waiting(), [])
+    assert.equal(readInbox(store, { held: false }, 'UTC', T0).home.endedToday.yourCall, 0)
+    assert.deepEqual(store.listWaiting(T0 + 1), [])
+    await run('private', 'undismiss-finding', 'acme/api#7', 'F2')
+    assert.deepEqual(waiting(), [7])
+    assert.equal(readInbox(store, { held: false }, 'UTC', T0).home.endedToday.yourCall, 1)
+  })
+
+  it('goes on waiting where the notice carries a warning too', async () => {
     review(7, KINDS['major'] as KeptFinding[])
-    const said = (mode: string) =>
-      run(mode, 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
-    assert.match(await said('post'), /nothing changes on GitHub until that review is posted/)
-    await run('post', 'undismiss-finding', 'acme/api#7', 'F1')
-    assert.match(await said('private'), /nothing goes to GitHub/)
+    told('Fix before merging: 1 finding. The safety scan found a match in this pull request.')
+    await run('private', 'dismiss-finding', 'acme/api#7', 'F1', '--reason', 'no')
+    assert.deepEqual(waiting(), [7])
   })
 })
 

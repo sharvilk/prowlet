@@ -14,7 +14,7 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { isIdleOwnNotice } from './ownWords.js'
-import type { OwnMode } from './ownQueue.js'
+import type { OwnMode } from './ownMode.js'
 import { isOwnPull } from './publication-policy.js'
 import { breakerHold, readBreaker } from './breaker.js'
 import { minutesLeft } from './firstReviewWait.js'

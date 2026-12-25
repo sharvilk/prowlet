@@ -13,7 +13,7 @@
 //   #17702F dim (rules and box borders) · #3E9A55 hint (key hints; 5.5:1 on the background, where dim is 3.1:1)
 //   #D8FFD8 text (what you read) · selection = text on #17702F
 
-import type { OwnMode } from './ownQueue.js'
+import type { OwnMode } from './ownMode.js'
 import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
@@ -1091,7 +1091,9 @@ function findingConfirmText(
   const room = Math.max(0, width - 2)
   const ending =
     confirm.action === 'dismiss-finding'
-      ? ' on this Mac only? A review of it is queued. (y/n)'
+      ? mine
+        ? ' on this Mac only? (y/n)'
+        : ' on this Mac only? A review of it is queued. (y/n)'
       : mine
         ? '? The next review can list it again. (y/n)'
         : '? The next review holds the approval on it again. (y/n)'

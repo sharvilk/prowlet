@@ -9,7 +9,7 @@
 //
 //   2026-11-25 14:03  acme/api#412  1a2b3c4  review done: 2 findings
 
-import { ownPullsOf } from './ownQueue.js'
+import { ownPullsOf } from './ownMode.js'
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
 import { readUnrecognised } from './limitSignals.js'

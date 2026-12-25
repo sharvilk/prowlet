@@ -2,8 +2,6 @@
 // the queue and the day's count at every claim.
 
 import { isOwnPull } from './publication-policy.js'
-import { ownPullRequestsFor } from './watch-scope.js'
-import type { WatchConfig } from './watch-scope.js'
 import type { WatchStore } from './watch-ports.js'
 import type { QueuedJob, WatchState } from './watch-types.js'
 
@@ -14,35 +12,6 @@ export function isOwnPullOf(
   number: number,
 ): boolean {
   return isOwnPull(store.listPullJobs(repo, number, 1)[0]?.author, store.getState().login)
-}
-
-/** What a review of one of the owner's own pull requests does with what it finds, as the settings stand. */
-export type OwnMode = 'private' | 'post'
-
-/** Whether a review of the owner's own pull request in a repository is posted. */
-export const ownPostsOf =
-  (config: WatchConfig) =>
-  (repo: string): boolean =>
-    ownPullRequestsFor(config, repo) === 'post'
-
-/** Which pull requests the owner opened, as the usage and history lists mark them. */
-export function ownPullsOf(
-  store: Pick<WatchStore, 'listPullsBy'>,
-  account: string,
-): (repo: string | null, number: number | null) => boolean {
-  const mine = new Set(store.listPullsBy(account))
-  return (repo, number) => mine.has(`${repo}#${number}`)
-}
-
-/** For the owner's own pull request, whether a review of it is posted; undefined for anybody else's. */
-export function ownModeOf(
-  store: Pick<WatchStore, 'listPullJobs' | 'getState'>,
-  config: WatchConfig,
-  repo: string,
-  number: number,
-): OwnMode | undefined {
-  if (!isOwnPullOf(store, repo, number)) return undefined
-  return ownPostsOf(config)(repo) ? 'post' : 'private'
 }
 
 /** Whether this job gives way: the owner's own pull request that nobody asked to have reviewed by hand. */

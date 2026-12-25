@@ -517,11 +517,6 @@ export const ACTION_KINDS = [
 const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
 /** What a review of the owner's own pull request does with what it finds (`OwnMode`). */
 const OWN_MODES = ['private', 'post']
-/** What a dismissal of a finding, or its undo, on the owner's own pull request does on GitHub. */
-const OWN_ON_GITHUB = {
-  private: 'Nothing goes to GitHub.',
-  post: 'Nothing changes on GitHub until that review is posted.',
-}
 /** The dialog of "Review again" for the owner's own pull request. */
 const ownReviewAgain = (name, own) =>
   `Review ${name} again? It costs one review of the latest commit${
@@ -926,12 +921,16 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         title: 'Dismiss this finding?',
         text:
           own !== undefined
-            ? `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. PRowlet tries to queue a review of the pull request; the answer says whether it did. ${OWN_ON_GITHUB[own]}`
+            ? `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. The next review leaves it out. Nothing changes on GitHub.`
             : `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
         facts: facts([
           ['Finding', finding === undefined ? action.id : `${finding.id} · ${finding.path}`],
           ['On this Mac', 'kept with your reason; you can undo it'],
-          ['Next', 'PRowlet tries to queue a review of the latest commit'],
+          // one's own holds no approval, so a dismissal queues nothing
+          [
+            'Next',
+            own === undefined ? 'PRowlet tries to queue a review of the latest commit' : null,
+          ],
         ]),
         reason: { max: REASON_MAX },
         siblings,
@@ -944,7 +943,7 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         title: 'Undo the dismissal?',
         text:
           own !== undefined
-            ? `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} is listed again, and PRowlet tries to queue a review of the pull request. ${OWN_ON_GITHUB[own]}`
+            ? `Undo the dismissal of ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name}? The next review can list it again. Nothing changes on GitHub.`
             : `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
         facts: facts([
           ['On this Mac', 'the dismissal and its reason stay on record, marked undone'],

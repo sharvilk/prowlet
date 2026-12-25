@@ -1490,6 +1490,9 @@ What a dismissal does, for that pull request only:
   replaced and cut to 300 characters. Nothing is written on GitHub until the next review posts. Each dismissal and each
   undo is a line in `prowlet log`.
 
+On a pull request of your own a dismissal or its undo queues no review and nothing changes on GitHub: the next review
+leaves the finding out, or can list it again.
+
 `prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. Like a
 dismissal it queues a review, and it settles any approval held back for the review that had set the finding aside, so a
 pull request whose checks later pass is not approved on a dismissal that is gone (the same is checked again when the
@@ -1747,7 +1750,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
 | `P` | post PRowlet's private draft on the pull request as a Comment review, from your GitHub account (asks `y`/`n`, naming the pull request and the draft's commit). Comments you added to that draft on GitHub go out with it. The same checks and the same sentences as **Post as a Comment review** in the window, and one more: if PRowlet has left another draft since the question, nothing is posted. When you leave the screen while it posts, the answer is printed in the terminal. `p` is pause |
 | `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
-| `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
+| `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review (none on your own) |
 | `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | open the pull request link where `open_links_with` says (your default browser unless set); when it cannot, it shows the link instead |

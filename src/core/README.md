@@ -5779,6 +5779,8 @@ sends the flag on `y`; the local API takes `includeSameTitle`), and its line say
 | a `--head` or `--ref` that no longer matches the newest record | `prowlet: the findings of <repo>#<N> changed since you looked; run `prowlet findings <repo>#<N>` again` | 1 |
 | dismissing a `D` id | `prowlet: <D-ID> is a dismissal the newest review no longer shows; undo it with `prowlet undismiss-finding <repo>#<N> <D-ID>`` | 1 |
 | undoing a finding that has no live dismissal row | `prowlet: <ID> (<title>) of <repo>#<N> is not dismissed` | 1 |
+| a dismissal on the owner's own pull request | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only. The next review leaves it out. Nothing changes on GitHub.` (no review is queued) | 0 |
+| an undo on the owner's own pull request | `undid the dismissal of <ID> (<title>) of <repo>#<N>. The next review can list it again. Nothing changes on GitHub.` (no review is queued) | 0 |
 | dismissing a finding that others with its title would also be covered by, without `--include-same-title` | `prowlet: <ID> (<title>) of <repo>#<N>: this dismissal also covers <ids>, which has/have the same title in the same file; if that is what you mean, add --include-same-title` | 1 |
 | dismissing one that is already dismissed | `<ID> (<title>) of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
 | a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line; with `(it also covers <ids>, ...)` after the title when it reached findings with the same title, and, when a review of the pull request is running, a clause saying that review started before the change and does not use it) | 0 |
@@ -5867,8 +5869,13 @@ with times as ISO text and no fingerprint, or `null` when the pull request has n
 page draws it: a card for each holding finding with Dismiss finding or Undo dismissal, which send the id, the finding's
 `ref` and the record's `head` the card was drawn from.
 
-**What costs what.** A dismissal is one write to the state database and the same queued review as Review again (one
-review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
+**The owner's own pull request** holds no approval, so a dismissal or its undo queues no review: one would cost a whole
+review and, where reviews are posted, add a second Comment on the same commit. When no finding to fix stands any more, a
+waiting notice that asked for nothing else gets " Since dismissed." and waits on nobody (not under Needs you, not
+reminded, not in "Left to you"); an undo takes it off again. A notice that also carries a warning goes on waiting.
+
+**What costs what.** A dismissal is one write to the state database and, on anybody else's pull request, the same queued
+review as Review again (one review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
 record and the dismissals. Nothing here reaches GitHub or reads the token.
 
 Tests: `tests/core/findings-command.test.ts` (the three commands against a real in-memory store: ids, every refusal,

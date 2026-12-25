@@ -26,7 +26,7 @@
 // of the three windows. Every column is as wide as its widest cell and nothing is wrapped, so a narrow terminal
 // wraps or scrolls a row; the model name is last because it is the one field with no fixed width.
 
-import { ownPullsOf } from './ownQueue.js'
+import { ownPullsOf } from './ownMode.js'
 import { asksIn, describeAsks } from './askUsage.js'
 import type { CommandContext } from './commands.js'
 import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usage.js'

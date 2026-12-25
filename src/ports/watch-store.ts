@@ -2,7 +2,7 @@
 // queue, what was decided about each pull request and a few small values. Schema changes are
 // numbered migrations tracked in `PRAGMA user_version`; a file from a newer PRowlet is refused.
 
-import { OWN_IDLE_SUMMARIES } from '../core/ownWords.js'
+import { OWN_DISMISSED_SINCE, OWN_IDLE_SUMMARIES } from '../core/ownWords.js'
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -877,9 +877,9 @@ export const LIST_ARRIVALS_SQL =
 export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revived_at, created_at) AS requested, asked, promoted
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
 /** Leaves out the notices that only say nothing was posted on the owner's own pull request: they are left to nobody. */
-const NOT_IDLE_OWN_SQL = `(kind <> 'needs_you' OR summary IS NULL OR summary NOT IN (${OWN_IDLE_SUMMARIES.map(
+const NOT_IDLE_OWN_SQL = `(kind <> 'needs_you' OR summary IS NULL OR (summary NOT IN (${OWN_IDLE_SUMMARIES.map(
   (said) => `'${said.replaceAll("'", "''")}'`,
-).join(', ')}))`
+).join(', ')}) AND summary NOT LIKE '%${OWN_DISMISSED_SINCE}'))`
 
 /**
  * A posted review whose summary starts with the words of a request for changes is told apart in SQL: a request is its
@@ -3684,6 +3684,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     markTouched(id, now) {
       run('UPDATE notifications SET last_touched_at = ? WHERE id = ?', now, id)
+    },
+
+    rewordNotification(id, summary) {
+      run(`UPDATE notifications SET summary = ? WHERE id = ?`, summary, id)
     },
 
     touchJobNotifications(jobId, now) {

@@ -97,13 +97,15 @@ describe('the dialogs say what a review of your own does on GitHub', () => {
     )
   })
 
-  for (const kind of ['dismiss-finding', 'undismiss-finding']) {
-    it(kind, async () => {
-      assert.match(
-        await text(kind, doc('post')),
-        /Nothing changes on GitHub until that review is posted\.$/,
-      )
-      assert.match(await text(kind, doc('private')), /Nothing goes to GitHub\.$/)
+  for (const mode of ['post', 'private']) {
+    it(`dismissing and undoing under "${mode}" speak of no queued review`, async () => {
+      const render = await load('render.js')
+      const dialog = (kind: string) => render.confirmView({ ...action, kind }, doc(mode), 0)
+      const dismiss = dialog('dismiss-finding')
+      assert.match(dismiss.text, /The next review leaves it out\. Nothing changes on GitHub\.$/)
+      const undo = dialog('undismiss-finding')
+      assert.match(undo.text, /The next review can list it again\. Nothing changes on GitHub\.$/)
+      assert.doesNotMatch(JSON.stringify([dismiss, undo]), /queue|costs/i)
     })
   }
 
