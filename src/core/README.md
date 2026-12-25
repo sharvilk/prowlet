@@ -331,12 +331,16 @@ top of the review-request search.
 then is kept as backlog, for `prowlet review` or the window's Review, one at a time:
 
 ```text
- every pass, before anything is read: ownSince = { place: the time the key was first seen on there }
-     a place is an entry of the allow-list, or '*' with allow = "all" (repositories that have no entry)
+ every pass, before anything is read (ownTimes):
+   ownSince  = { place: the time the key was first seen on there }
+       a place is an entry of the allow-list, or '*' with allow = "all" (repositories that have no entry)
+   ownOff    = the entries where the key is off now
+   ownBackOn = { entry that was in ownOff and is not any more, changed or removed: now }
 
  an own pull request is read (found by the author search, a notification or the review-request search)
-   opened at or after ownSince + 2 minutes ─► queued
-   opened before ───────────────────────────► backlog   (unless you asked for it and it still waits)
+   counts from = the later of ownSince[its place] and ownBackOn of an entry that covered it
+   opened at or after that + 2 minutes ─► queued
+   opened before ───────────────────────► backlog   (unless you asked for it and it still waits)
 ```
 
 The time is compared with GitHub's `created_at`, not with what a search listed, so a search that failed, was cut off
@@ -347,6 +351,11 @@ slow local clock: a pull request opened right after turning the key on waits for
   queued when it is ready.
 - A place that turns the key off is forgotten, also when nothing is watched any more. Turned on again, it starts over:
   what was opened in between is backlog too.
+- An entry that had the key off and is removed leaves its repositories to a wider place (`owner/*`, or `*`) that has
+  been on for longer. They count from when the entry went (`ownBackOn`), so nothing opened meanwhile queues, and the
+  other repositories under the wider place are not affected. Example: `acme/*` on since Monday, `acme/api` `"off"`,
+  that entry deleted on Friday: what `acme/api` had open is backlog, `acme/web` is as it was. `ownBackOn` holds at most
+  100 entries and drops one that no place is older than; past 100 the oldest time is given to every place instead.
 - A repository added to the allow-list, or given an entry of its own, starts when the watcher first sees it, so its
   open pull requests are backlog.
 - A decision made before the key was last turned on for that place is made again when the author search lists the
@@ -356,7 +365,9 @@ slow local clock: a pull request opened right after turning the key on waits for
 **After a review.** Once PRowlet has finished a live review of one, `private` or posted, the watcher queues nothing for
 its new commits: the [head-move pass](#the-head-move-pass-headmovepassts) does, by `[rereview]` and its quiet period, so
 several pushes in a row give one follow-up, on the newest commit. The follow-up is told what the earlier review found
-and checks whether each is fixed, as any follow-up does. Nobody is asked to review an own pull request, so none of the
+and checks whether each is fixed, as any follow-up does. That pass follows outcome rows only, so where the finished
+review has none (the pull request was closed, which hides them, and reopened; or the review recorded nothing) the
+watcher queues the new commit itself, as a first review. Nobody is asked to review an own pull request, so none of the
 rules about who was asked apply: no reviews or timeline read, no needs-you notice.
 
 ```text
@@ -375,9 +386,16 @@ pending, so it is not listed in the backlog as if nobody had reviewed it.
 `own_pull_request`. One under review runs on, one you asked for by hand stays, and no colleague's job is touched. A
 repository's own entry counts for that repository only.
 
+**Another account.** When `[github] account` moves to another login, the pull requests of the former one are not the
+owner's any more (`ownLogin` remembers whose the database holds). The first pass that reads the new login drops their
+waiting jobs as `own_pull_request`, so none runs as a colleague's follow-up, hides their outcomes, and counts every
+place from that moment for the new account. One the new account is asked to review comes back through the
+review-request search.
+
 **Behind every colleague's (`ownQueue.ts`).** A job of an own pull request that nobody asked for by hand gives way:
 `claimReviewJob` passes it over until no colleague's job can be claimed. It is decided from the queue at every claim,
-so a restart, a follow-up or a job put back in the queue changes nothing.
+so a restart, a follow-up or a job put back in the queue changes nothing. The time one has been held is kept only while
+it has a job queued: once that is claimed or dropped, its next review gives way afresh.
 
 ```text
  claim ─► colleagues' jobs, and yours you asked for by hand, in the usual order
@@ -394,7 +412,7 @@ so a restart, a follow-up or a job put back in the queue changes nothing.
   stand still, or a colleague's follow-up ends its quiet period within that. The head-move pass stores when the soonest
   such quiet period ends (`followUpReadyAt`). A job that waits for anything else holds nothing back. So that colleagues
   who keep pushing cannot starve them, one of yours that has been held this way for 2 hours is claimed as soon as
-  nothing else can be (`ownHeldSince`, by pull request).
+  nothing else can be (`ownHeldSince`, by pull request; the time goes with the queued job).
 - The last quarter of `max_reviews_per_day`, rounded up, is not started on your own pull requests (20 a day: they stop
   at 15 used; 4 a day: at 3). A limit of 1, or none, keeps nothing.
 - **What the views say.** A queued one says "your own, after your colleagues' ones" in `queue`, `status` (a `waiting`
@@ -3400,7 +3418,9 @@ decision for your own pull request
   `needs_you` outcome with no review id, so that a later push has something to follow.
 - **The notice** for a review that is not posted goes out only when there is something to say: findings to fix before
   merging, a scan match, invisible characters in the code, a redacted value, a steered tool call, or a review that did
-  not cover the change. Under `post` it goes out whenever nothing was posted.
+  not cover the change. Under `post` it goes out whenever nothing was posted on an open pull request, also when the
+  last look found it had become a draft or could not read it again; the review is then listed as not posted. One closed
+  or gone meanwhile is left silent.
 
 | Notice | When |
 | --- | --- |

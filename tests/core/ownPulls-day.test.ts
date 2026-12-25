@@ -72,8 +72,10 @@ async function day(seed: number, folder: string, seen: Seen): Promise<void> {
       store.getState().followUpReadyAt,
       r.clock.now(),
     )
+    // read before the claim: handing a job out ends its time
+    const held = store.getState().ownHeldSince
     const since = (j: { repo: string; number: number }): number =>
-      r.clock.now() - (store.getState().ownHeldSince[pullName(j)] ?? r.clock.now())
+      r.clock.now() - (held[pullName(j)] ?? r.clock.now())
     const before = store.listJobs(['queued']).filter((j) => !waits.has(j.id))
     const job = await r.claim()
     const after = store.listJobs(['queued'])

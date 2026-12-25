@@ -36,6 +36,9 @@ export type Pull = {
   updatedAt: number
   draft: boolean
   labels: string[]
+  /** Who opened it, when it is not the account `own` stands for. */
+  by?: string
+  closed?: boolean
 }
 
 export function config(
@@ -61,9 +64,12 @@ export function ownRig(store: () => WatchStore) {
     cap: null as number | null,
     onNewCommits: true,
     quietMinutes: 10,
+    /** The login `gh` answers with and `[github] account` names. */
+    account: OWNER,
   }
+  const author = (p: Pull): string => p.by ?? (p.own ? OWNER : 'sam-author')
 
-  gh.on('/user', json(200, viewerJson()))
+  gh.on('/user', () => json(200, viewerJson(state.account)))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/notifications?all=true&per_page=1', () =>
     json(200, [], { etag: `W/"${clock.now()}"`, 'x-poll-interval': '60' }),
@@ -72,7 +78,7 @@ export function ownRig(store: () => WatchStore) {
   gh.on('/search/issues', (path) => {
     const own = decodeURIComponent(path).includes('author:@me')
     const hits = [...pulls.values()]
-      .filter((p) => p.own === own)
+      .filter((p) => p.closed !== true && (own ? author(p) === state.account : !p.own))
       .map((p) => ({
         repo: p.repo,
         number: p.number,
@@ -89,18 +95,18 @@ export function ownRig(store: () => WatchStore) {
       if (path.includes('/commits')) return json(200, [{ commit: { message: 'a change' } }])
       const p = pulls.get(key(repo, Number(path.split('/').pop())))
       if (p === undefined) return json(404, { message: 'Not Found' })
-      return json(
-        200,
-        pullJson({
+      return json(200, {
+        ...(pullJson({
           repo,
           number: p.number,
           head: p.head,
           draft: p.draft,
           labels: p.labels,
           createdAt: new Date(p.createdAt).toISOString(),
-          ...(p.own ? { author: OWNER, users: [] } : {}),
-        }),
-      )
+          ...(author(p) === 'sam-author' ? {} : { author: author(p), users: [] }),
+        }) as object),
+        ...(p.closed === true ? { state: 'closed' } : {}),
+      })
     })
   }
 
@@ -112,7 +118,7 @@ export function ownRig(store: () => WatchStore) {
     retries: DEFAULT_RETRIES,
     limits: NO_LIMITS,
     schedule: { dailyCap: state.cap, timeZone: 'UTC' },
-    account: OWNER,
+    account: state.account,
     forgetToken: () => {},
   })
 
@@ -150,7 +156,7 @@ export function ownRig(store: () => WatchStore) {
         store: store(),
         clock,
         dry: false,
-        account: OWNER,
+        account: state.account,
         limits: NO_LIMITS,
         watch: state.watch,
         onNewCommits: state.onNewCommits,

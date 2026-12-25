@@ -76,6 +76,25 @@ describe('the owner’s own pull request, posted', () => {
     assert.deepEqual(methods(t), [])
     assert.match(step.notification?.summary ?? '', /posted nothing on your own pull request/)
   })
+
+  for (const [name, after, why] of [
+    ['it became a draft', { author: OWNER, draft: true }, /it is a draft now/],
+    ['it could not be read again', 'throws', /it could not be read again/],
+  ] as const) {
+    it(`is listed as not posted and says why when ${name} before the write`, async () => {
+      const t = build(own({ ownPulls: 'post', after }))
+      const step = await t.step()
+      assert.deepEqual(methods(t), [])
+      assert.match(step.notification?.summary ?? '', why)
+      assert.match(step.notification?.summary ?? '', /did not post its review of your own/)
+      assert.deepEqual(step.outcome, {
+        kind: 'needs_you',
+        reviewId: null,
+        postedHead: HEAD,
+        repositoryId: '5001',
+      })
+    })
+  }
 })
 
 describe('the owner’s own pull request, kept private', () => {

@@ -51,7 +51,7 @@ import { getPullWithText } from './github-api.js'
 import type { PullWithText } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
-import { ownScopeOf } from './watch-scope.js'
+import { ownCountsFrom, ownScopeOf } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 import type {
   HeadMoveDecision,
@@ -547,7 +547,7 @@ function queueOwnFollowUp(c: PullContext, head: string, record: HeadMoveRecord):
   const { repo, number, pull } = c
   if (!c.onNewCommits || watch === undefined) return
   const scope = ownScopeOf(watch, pull.repo)
-  const { teamIds, ownSince } = store.getState()
+  const { teamIds } = store.getState()
   // nothing is queued that the claim would only drop
   if (scope === null || !gate(pull, { login: c.login, teamIds }, watch).ok) return
   // A job that was taken back before it ran does not count: nothing else would queue this head again.
@@ -566,7 +566,7 @@ function queueOwnFollowUp(c: PullContext, head: string, record: HeadMoveRecord):
     c.report.wouldQueue++
     return
   }
-  const since = ownSince[scope]
+  const since = ownCountsFrom(store.getState(), watch, pull.repo)
   const listed = since === undefined || Date.parse(record.postedAt) < since
   const previous = store.getCheck(repo, number)
   const saved = store.saveCheck(

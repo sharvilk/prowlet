@@ -222,6 +222,15 @@ export type WatchState = {
    * owner's pull requests opened before that wait in the backlog. A place that turns it off is forgotten.
    */
   ownSince: Readonly<Record<string, number>>
+  /** The entries of the allow-list where `own_pull_requests` was off at the last look. */
+  ownOff: readonly string[]
+  /**
+   * By entry that had `own_pull_requests` off and no longer does: when that was seen. Its repositories count from then,
+   * also when an older place covers them now. At most 100.
+   */
+  ownBackOn: Readonly<Record<string, number>>
+  /** The login whose own pull requests the database holds; kept when the signed-in login is forgotten. */
+  ownLogin: string | null
   /** When the search for the owner's own pull requests was last asked, whether or not it answered. */
   lastOwnSearchAt: number | null
   /** When the soonest follow-up of a colleague's pull request that was in its quiet period ends, as the head-move pass last saw it. */
@@ -433,6 +442,9 @@ export const INITIAL_WATCH_STATE: WatchState = {
   notificationsResume: null,
   lastSearchAt: null,
   ownSince: {},
+  ownOff: [],
+  ownBackOn: {},
+  ownLogin: null,
   lastOwnSearchAt: null,
   followUpReadyAt: null,
   ownHeldSince: {},
