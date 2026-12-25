@@ -181,6 +181,7 @@ reads (the parsed `config.toml`):
 allow = "list"                       # "list" (default): only [repos.*] entries.  "all": every repository
                                      # where the owner's review is requested.
 safety_net_search_minutes = 5        # 1 or more
+own_pull_requests = "off"            # "off" (default), "private" or "post"; also in a repository's entry, which wins. Read and checked, not acted on yet: your own pull requests are still skipped
 
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)

@@ -5,7 +5,7 @@
 //                                            │
 //                                            └─ every problem is an issue: the key, its line, a fixed sentence
 //
-//   [watch]      allow, safety_net_search_minutes     (watch-scope.ts)
+//   [watch]      allow, safety_net_search_minutes, own_pull_requests (also per repository)   (watch-scope.ts)
 //   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup, read_docs_and_tests, lowered_holds_approval, note_aside_holds_approval, refuted_holds_approval, approval_mode, sensitive_files, unusual_files,
 //                request_changes, request_changes_security, request_changes_intent, request_changes_other   (watch-scope.ts; request_changes = true needs publish = "post" in the same exact entry)
 //   [skip]       labels, authors                      (watch-scope.ts)
@@ -159,6 +159,7 @@ const KNOWN_KEYS = new Set([
   ...TOP_LEVEL,
   'watch.allow',
   'watch.safety_net_search_minutes',
+  'watch.own_pull_requests',
   'schedule.max_reviews_per_day',
   'schedule.quiet_hours',
   'schedule.time_zone',

@@ -15,6 +15,11 @@ export const MAX_FIRST_REVIEW_WAIT_MINUTES = 30
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
+/** What PRowlet does with the owner's own pull requests: nothing, a review only the owner sees, or a posted Comment. */
+export type OwnPullRequests = 'off' | 'private' | 'post'
+
+const OWN_PULL_REQUESTS: readonly OwnPullRequests[] = ['off', 'private', 'post']
+
 /** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */
 export type RefutedHolds = 'lens' | 'all'
 
@@ -104,6 +109,8 @@ export type RepoSettings = {
   requestChanges: boolean
   /** The lowest severity of each kind of finding that may ask for changes, or `never`. Read only when `requestChanges` is true. */
   requestLevels: RequestLevels
+  /** This entry's `own_pull_requests`; absent means what `[watch]` says. Read it through `ownPullRequestsFor`. */
+  ownPullRequests?: OwnPullRequests
 }
 
 /** What `config.toml` says now about one repository, for the last look before a write and for the head-move pass. */
@@ -163,6 +170,8 @@ export type WatchConfig = {
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
   safetyNetMinutes: number
+  /** `[watch] own_pull_requests`; absent means `off`. */
+  ownPullRequests?: OwnPullRequests
 }
 
 export const DEFAULT_WATCH_CONFIG: WatchConfig = {
@@ -176,7 +185,7 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
 export const PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?:\*|[A-Za-z0-9._-]{1,100})$/
 const KNOWN = {
   top: ['watch', 'repos', 'skip'],
-  watch: ['allow', 'safety_net_search_minutes'],
+  watch: ['allow', 'safety_net_search_minutes', 'own_pull_requests'],
   repo: [
     'teams',
     'approve',
@@ -197,6 +206,7 @@ const KNOWN = {
     'request_changes_security',
     'request_changes_intent',
     'request_changes_other',
+    'own_pull_requests',
   ],
   skip: ['labels', 'authors'],
 }
@@ -216,6 +226,11 @@ function stringList(v: unknown): string[] | null {
     ? (v as string[])
     : null
 }
+
+const asOwnPullRequests = (value: unknown): OwnPullRequests | undefined =>
+  OWN_PULL_REQUESTS.find((known) => known === value)
+
+const ownPullRequestsError = (key: string): string => `'${key}' must be "off", "private" or "post"`
 
 const REQUEST_LEVEL_KEYS = [
   ['request_changes_security', 'security'],
@@ -285,6 +300,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
 
   let allow: WatchConfig['allow'] = 'list'
   let safetyNetMinutes = DEFAULT_WATCH_CONFIG.safetyNetMinutes
+  let ownPullRequests: OwnPullRequests | undefined
   const watch = raw['watch']
   if (watch !== undefined) {
     if (!isObject(watch)) return fail("'watch' must be a table")
@@ -303,6 +319,13 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         )
       }
       safetyNetMinutes = m
+    }
+    const own = watch['own_pull_requests']
+    if (own !== undefined) {
+      ownPullRequests = asOwnPullRequests(own)
+      if (ownPullRequests === undefined) {
+        return fail(ownPullRequestsError('watch.own_pull_requests'))
+      }
     }
   }
 
@@ -420,6 +443,14 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         }
         settings.topup = topup
       }
+      const own = value['own_pull_requests']
+      if (own !== undefined) {
+        const known = asOwnPullRequests(own)
+        if (known === undefined) {
+          return fail(ownPullRequestsError(`repos.${pattern}.own_pull_requests`))
+        }
+        settings.ownPullRequests = known
+      }
       repos.push({ pattern: pattern.toLowerCase(), settings })
     }
   }
@@ -443,7 +474,17 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
     }
   }
 
-  return { ok: true, config: { allow, repos, skipLabels, skipAuthors, safetyNetMinutes } }
+  return {
+    ok: true,
+    config: {
+      allow,
+      repos,
+      skipLabels,
+      skipAuthors,
+      safetyNetMinutes,
+      ...(ownPullRequests === undefined ? {} : { ownPullRequests }),
+    },
+  }
 }
 
 /** True when nothing can ever be watched: no repository is listed and "all" was not chosen. */
@@ -465,6 +506,13 @@ export function resolveRepo(
   const entry = exact ?? config.repos.find((r) => matches(r.pattern, repo))
   const allowed = config.allow === 'all' || entry !== undefined
   return { allowed, settings: { ...DEFAULT_REPO_SETTINGS, ...(entry?.settings ?? {}) } }
+}
+
+/** What applies to the owner's own pull requests in a repository: its entry, then `[watch]`, else `off`; `off` where it is not watched. */
+export function ownPullRequestsFor(config: WatchConfig, repo: RepoKey): OwnPullRequests {
+  const { allowed, settings } = resolveRepo(config, repo)
+  if (!allowed) return 'off'
+  return settings.ownPullRequests ?? config.ownPullRequests ?? 'off'
 }
 
 /** The allow-list entry that covers a repository: '*' when everything is watched, null when none does. */
