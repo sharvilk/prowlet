@@ -59,8 +59,8 @@ export type Server = {
   stopService(stopped: boolean): void
   /** A session cookie as this service would have signed it `age` ms ago. */
   agedSession(age: number): string
-  /** Makes every pulse name this version, as an upgraded service would. */
-  upgrade(version: string): void
+  /** Makes every pulse name a version it never named before, as an upgraded service would. */
+  upgrade(): void
   /** Stops listening and starts again on the same port (the connection was lost, then came back). */
   stopListening(): Promise<void>
   startListening(): Promise<void>
@@ -174,15 +174,15 @@ async function startIn(folder: string): Promise<Server> {
     clock: { now: () => Date.now() },
     refused: () => undefined,
   })
-  let upgraded: string | null = null
+  let upgrades = 0
   const handle: LocalApiHandle = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
     if (failing !== null && request.target.startsWith('/api/') && request.method === 'GET')
       return { status: failing, body: '{"error":"synthetic failure"}' }
     const response = await raw(request)
-    if (upgraded === null || request.target !== '/api/pulse' || response.status !== 200)
+    if (upgrades === 0 || request.target !== '/api/pulse' || response.status !== 200)
       return response
     const pulse = JSON.parse(response.body as string) as Record<string, unknown>
-    return { ...response, body: JSON.stringify({ ...pulse, app: upgraded }) }
+    return { ...response, body: JSON.stringify({ ...pulse, app: `99.0.${upgrades}` }) }
   }
 
   let listening: { port: number; close(): Promise<void> } | null = null
@@ -233,8 +233,8 @@ async function startIn(folder: string): Promise<Server> {
     stopService: (value) => {
       stopped = value
     },
-    upgrade: (version) => {
-      upgraded = version
+    upgrade: () => {
+      upgrades++
     },
     stopListening: async () => {
       await listening?.close()

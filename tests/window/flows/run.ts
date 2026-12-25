@@ -2016,8 +2016,10 @@ flow(
       async () => {
         await page.press('Escape')
         await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        // the flows share one tab, and a tab reloads at most once a minute
+        await page.eval('window.sessionStorage.clear()')
         await page.eval("document.getElementById('notice').hidden = false; window.__same = true")
-        server.upgrade('9.9.9')
+        server.upgrade()
         await sleep(2 * PULSE_MS)
         assert.equal(await page.eval('window.__same'), true, 'reloaded over a message')
         await page.eval("document.getElementById('notice').hidden = true")
@@ -4215,8 +4217,9 @@ flow(
         await page.type('why does this')
         const before = (await openTabs()) as string[]
         assert.ok(before.length > 1, 'no pull request is open in a tab')
+        await page.eval('window.sessionStorage.clear()')
         await page.eval(sameMark)
-        server.upgrade('9.9.9')
+        server.upgrade()
         await sleep(3 * PULSE_MS)
         assert.equal(await page.eval('window.__same'), true, 'reloaded while typing')
         await page.eval(`${question}.blur()`)
@@ -4235,7 +4238,7 @@ flow(
         await page.eval('window.sessionStorage.clear()')
         await go(page, '#/', title('Home'))
         await page.eval(sameMark)
-        server.upgrade('9.9.10')
+        server.upgrade()
         await page.eval(shownAgain)
         // well before the poll's own tick, which would reload it too
         await page.waitFor('window.__same === undefined', 'the reload', PULSE_MS / 2)
