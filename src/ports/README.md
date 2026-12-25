@@ -279,7 +279,7 @@ jobs       id, repo, number, head_sha,  one review to do: base_sha, base_ref, ti
                                         `prowlet review`), rereview (1 for a job the head-move pass queued: the
                                         claim-time gate lets it past `not_requested` and `teams_unreadable` only;
                                         an older file reads 0), asked (times the owner asked for this head to be
-                                        reviewed again by `prowlet review`; 0 for none), owner_requested (1 when the owner's request stands behind the job), request_spent (1 when the review this job follows took the owner off the requested reviewers, or the owner asked for the head directly; both below, version 18), created_at, updated_at; and the outcome columns
+                                        reviewed again by `prowlet review`; 0 for none), owner_requested (1 when the owner's request stands behind the job; 0 for one the watcher or the head-move pass queues for the owner's own pull request, which nobody can ask them to review), request_spent (1 when the review this job follows took the owner off the requested reviewers, or the owner asked for the head directly; both below, version 18), created_at, updated_at; and the outcome columns
                                         below (all null until a finished review records one)
 events     id, at, kind, repo,          the history `prowlet log` shows: a kind, the pull request when there is one, and a
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the

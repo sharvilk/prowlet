@@ -45,11 +45,13 @@ import {
 } from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { sameLogin } from './account.js'
-import { stillRequested } from './gate.js'
+import { gate, stillRequested } from './gate.js'
+import { isOwnPull } from './publication-policy.js'
 import { getPullWithText } from './github-api.js'
 import type { PullWithText } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
+import { ownScopeOf } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 import type {
   HeadMoveDecision,
@@ -257,6 +259,8 @@ const NO_WRITER_LINE =
   'head moves: a withdrawal was asked for, and this run has no writer to carry it out'
 const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
 const FOLLOW_UP_LINE = 'queued a follow-up review: new commits since the last review'
+const LISTED_LINE =
+  'new commits on a pull request of yours reviewed before own_pull_requests was turned on: it is in the backlog'
 const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
 const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watching its outcome'
 const REMOVED_LINE =
@@ -437,6 +441,10 @@ async function queueReReview(
   record: HeadMoveRecord,
   own?: { jobId: number },
 ): Promise<void> {
+  if (own === undefined && isOwnPull(c.pull.author.login, c.login)) {
+    queueOwnFollowUp(c, head, record)
+    return
+  }
   const { store, clock } = c.deps
   const { repo, number, pull } = c
   const existing = c.allJobs()
@@ -526,6 +534,69 @@ async function queueReReview(
   })
 }
 
+/**
+ * The follow-up of a pull request of the owner's own. Nobody is asked to review it, so none of the rules about who was
+ * asked apply; `[rereview]`, `own_pull_requests`, the draft state and the skip labels do. After a review from before the
+ * key was last turned on, the new commits wait in the backlog.
+ */
+function queueOwnFollowUp(c: PullContext, head: string, record: HeadMoveRecord): void {
+  const { store, clock, watch } = c.deps
+  const { repo, number, pull } = c
+  if (!c.onNewCommits || watch === undefined) return
+  const scope = ownScopeOf(watch, pull.repo)
+  const { teamIds, ownSince } = store.getState()
+  // nothing is queued that the claim would only drop
+  if (scope === null || !gate(pull, { login: c.login, teamIds }, watch).ok) return
+  // A job that was taken back before it ran does not count: nothing else would queue this head again.
+  const taken = c
+    .allJobs()
+    .some(
+      (j) =>
+        asciiLower(j.repo) === asciiLower(repo) &&
+        j.number === number &&
+        j.headSha === head &&
+        j.state !== 'superseded' &&
+        j.state !== 'dropped',
+    )
+  if (taken) return
+  if (c.deps.dry) {
+    c.report.wouldQueue++
+    return
+  }
+  const since = ownSince[scope]
+  const listed = since === undefined || Date.parse(record.postedAt) < since
+  const previous = store.getCheck(repo, number)
+  const saved = store.saveCheck(
+    {
+      repo,
+      number,
+      seenUpdatedAt: previous?.seenUpdatedAt ?? null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: listed || previous?.baseline === true,
+      checkedAt: clock.now(),
+      fingerprint: previous?.fingerprint ?? null,
+      detail: null,
+    },
+    {
+      repo,
+      number,
+      headSha: head,
+      baseSha: pull.baseSha,
+      baseRef: pull.baseRef,
+      title: pull.title,
+      author: pull.author.login,
+      via: 'user',
+      state: listed ? 'backlog' : 'queued',
+      source: 'search',
+      rereview: true,
+    },
+  )
+  if (saved.job !== 'inserted') return
+  if (!listed) c.report.queued++
+  c.log({ repo, number, headSha: head, detail: listed ? LISTED_LINE : FOLLOW_UP_LINE })
+}
+
 function raiseNeedsYou(
   c: PullContext,
   decision: Extract<HeadMoveDecision, { kind: 'needs_you' }>,
@@ -564,7 +635,8 @@ async function apply(c: PullContext, decision: HeadMoveDecision): Promise<void> 
       await queueReReview(c, decision.head, decision.record)
       return
     case 'needs_you':
-      raiseNeedsYou(c, decision)
+      // nobody's review of the owner's own pull request is waited for
+      if (!isOwnPull(c.pull.author.login, c.login)) raiseNeedsYou(c, decision)
       return
     case 'none':
       // an approval found already dismissed needs no more reads

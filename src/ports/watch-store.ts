@@ -1790,9 +1790,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         }
         const now = check.checkedAt
         const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
-        // A job the watcher queued passed the requested-reviewer gate; a re-review only when the job it came from did.
+        // A job the watcher queued passed the requested-reviewer gate, but for the owner's own, which says so; a re-review
+        // only when the job it came from did.
         const ownerRequested =
-          job.rereview === true ? (job.ownerRequested === true || carried > 0 ? 1 : 0) : 1
+          job.rereview === true
+            ? job.ownerRequested === true || carried > 0
+              ? 1
+              : 0
+            : job.ownerRequested === false
+              ? 0
+              : 1
         const requestSpent = job.rereview === true && job.requestSpent === true ? 1 : 0
         const existing = get(
           'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',

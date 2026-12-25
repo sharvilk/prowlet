@@ -97,7 +97,7 @@ export type NewJob = Omit<
   rereview?: boolean
   /** With `rereview`: it carries a review that had started to a new head (see `QueuedJob.began`). */
   began?: boolean
-  /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
+  /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`), and absent means false. A job that is not a re-review counts as requested unless this is false, as for the owner's own pull request. */
   ownerRequested?: boolean
   /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
   requestSpent?: boolean

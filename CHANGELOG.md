@@ -17,6 +17,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   merging. Your own pull requests are never approved and never get a request for changes.
 - A review of your own pull request that you did not ask for by hand never goes ahead of a colleague's: it starts only
   when none of theirs can, and not out of the last quarter of `max_reviews_per_day`.
+- A reviewed pull request of your own is read again after new commits, by `[rereview]` and its quiet period, and the
+  follow-up says which of the earlier findings are fixed. Switching `own_pull_requests` off drops the ones that wait.
 
 ### Changed
 

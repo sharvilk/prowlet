@@ -6,7 +6,7 @@ import { rmSync } from 'node:fs'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { APPROVE, HEAD2, boot, newFolder, world } from '../crashRig.js'
-import type { World } from '../crashRig.js'
+import type { BootOptions, World } from '../crashRig.js'
 import { OWNER } from '../fixtures/github.js'
 import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
@@ -75,6 +75,34 @@ describe('a review the owner asked for on their own pull request', () => {
     assert.equal(w.state.reviewerRuns, 1)
     assert.equal(second.store.getLatestReviewRecord('acme/api', 1)?.headSha, HEAD2)
   })
+
+  for (const key of ['private', 'post']) {
+    it(`is followed by one review of new commits, told what the first one found (${key})`, async () => {
+      w.state.author = OWNER
+      const asked: string[][] = []
+      const reviewer: BootOptions['reviewer'] = ({ earlier }) => {
+        asked.push(earlier.map((e) => e.title))
+        return blocking()
+      }
+      const first = await boot(w, { reviewer })
+      await first.start(config(key), 1)
+      await first.ask(config(key))
+      const second = await boot(w, { reviewer })
+      await second.start(config(key), 2)
+      w.state.head = HEAD2
+      const third = await boot(w, { reviewer })
+      await third.start(config(key), 30)
+      assert.equal(w.state.reviewerRuns, 2)
+      assert.equal(third.store.getLatestReviewRecord('acme/api', 1)?.headSha, HEAD2)
+      assert.deepEqual(asked[0], [])
+      assert.equal(asked[1]?.length, 1, 'the earlier finding is checked')
+      assert.equal(w.writes.createCommentReview, key === 'post' ? 2 : 0)
+      assert.equal(
+        Object.values(w.writes).reduce((a, b) => a + b, 0),
+        key === 'post' ? 2 : 0,
+      )
+    })
+  }
 
   it('is still nothing for a pull request nobody asked about', async () => {
     w.state.author = 'sam-author'

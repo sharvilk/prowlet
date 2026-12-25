@@ -36,6 +36,7 @@ import { claimFailedNotification } from './notifications.js'
 import { decisionFingerprint, needsCheck } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
 import {
+  ownPullRequestsFor,
   ownScopeOf,
   ownScopesOf,
   resolveRepo,
@@ -161,6 +162,7 @@ export async function watchOnce(deps: WatchDeps): Promise<PassReport> {
   // Before anything can bring a pull request in, and also when nothing is watched: the time a place turned the key on
   // is what keeps everything open there then out of the queue.
   noteOwnScopes(store, config, now)
+  dropOwnJobs(store, config, now)
   if (watchesNothing(config)) {
     report.idle = true
     store.patchState({ lastPassAt: now, lastFailure: null })
@@ -484,6 +486,37 @@ async function ownSearchStage(
   store.recordPending(items, now, {})
 }
 
+/**
+ * The own jobs that wait in a repository where `own_pull_requests` is off are dropped. One asked for by hand stays, one
+ * under review runs on, and a repository that left the allow-list is the claim's to refuse.
+ */
+function dropOwnJobs(store: WatchStore, config: WatchConfig, now: number): void {
+  const { login, teamIds } = store.getState()
+  if (login === null) return
+  const waiting = store.listJobs(['queued', 'backlog'])
+  for (const job of waiting) {
+    if (!isOwnPull(job.author, login)) continue
+    if (!resolveRepo(config, job.repo).allowed) continue
+    if (ownPullRequestsFor(config, job.repo) !== 'off') continue
+    const askedFor = waiting.some(
+      (j) => j.repo === job.repo && j.number === job.number && (j.promoted || j.asked > 0),
+    )
+    if (askedFor) continue
+    const previous = store.getCheck(job.repo, job.number)
+    store.saveCheck({
+      repo: job.repo,
+      number: job.number,
+      seenUpdatedAt: previous?.seenUpdatedAt ?? null,
+      verdict: 'skipped',
+      reason: 'own_pull_request',
+      baseline: previous?.baseline === true,
+      checkedAt: now,
+      fingerprint: decisionFingerprint(config, { login, teamIds }, job.repo),
+      detail: null,
+    })
+  }
+}
+
 function noteOwnScopes(store: WatchStore, config: WatchConfig, now: number): void {
   const before = store.getState().ownSince
   const after = Object.fromEntries(
@@ -532,6 +565,10 @@ function askedOrReviewed(store: WatchStore, repos: readonly string[], number: nu
       .some((j) => !j.dry && (j.promoted || j.state === 'reviewing' || j.state === 'done')),
   )
 }
+
+/** Whether this job is of the pull request, under any name of its repository. */
+const isSame = (job: QueuedJob, repos: readonly string[], number: number): boolean =>
+  job.number === number && repos.includes(job.repo)
 
 /** Whether PRowlet finished a live review of this pull request at a head other than this one. */
 function reviewedElsewhere(
@@ -666,6 +703,11 @@ async function confirmOne(
     fingerprint,
     detail: null,
   }
+  // A review of one of the owner's own is under way: what to make of this head is decided once it has ended, so the row
+  // stays pending.
+  if (ownScope !== null && store.listJobs(['reviewing']).some((j) => isSame(j, names, p.number))) {
+    return false
+  }
   // New commits on a pull request of the owner's that was already reviewed: whether and when they are read again is
   // the follow-up's to say, with its switch and its quiet period, so nothing is queued here.
   if (ownScope !== null && !asked && reviewedElsewhere(store, names, p.number, pull.headSha)) {
@@ -709,6 +751,8 @@ async function confirmOne(
       via: verdict.via,
       state: baseline ? 'backlog' : 'queued',
       source: p.source,
+      // nobody can ask the owner to review their own
+      ...(ownScope !== null && !asked ? { ownerRequested: false } : {}),
     },
   )
   report.outcomes.push({
@@ -726,7 +770,7 @@ async function confirmOne(
 function ownerAskedFor(store: WatchStore, repos: readonly string[], number: number): boolean {
   const newest = store
     .listJobs()
-    .filter((job) => job.number === number && repos.includes(job.repo))
+    .filter((job) => isSame(job, repos, number))
     .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)[0]
   return newest?.promoted === true && ['backlog', 'queued', 'superseded'].includes(newest.state)
 }

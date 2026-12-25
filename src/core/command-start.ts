@@ -386,6 +386,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       account: state.config.github.account,
       limits: state.config.limits,
       onNewCommits: rereview.onNewCommits,
+      watch: state.config.watch,
       quietMinutes: rereview.quietMinutes,
       memory: headMoveMemory,
       leave,

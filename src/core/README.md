@@ -348,9 +348,27 @@ slow local clock: a pull request opened right after turning the key on waits for
   pull request, so one skipped as `own_pull_request`, or dropped while the key was off, is listed.
 - A pull request both searches find is one pending row and one job.
 
-**After a review.** Once PRowlet has finished a live review of one, the watcher queues nothing for its new commits by
-itself: the review-request rules do not apply to it, and it would skip `[rereview]` and its quiet period.
-`prowlet review` takes the new head.
+**After a review.** Once PRowlet has finished a live review of one, `private` or posted, the watcher queues nothing for
+its new commits: the [head-move pass](#the-head-move-pass-headmovepassts) does, by `[rereview]` and its quiet period, so
+several pushes in a row give one follow-up, on the newest commit. The follow-up is told what the earlier review found
+and checks whether each is fixed, as any follow-up does. Nobody is asked to review an own pull request, so none of the
+rules about who was asked apply: no reviews or timeline read, no needs-you notice.
+
+```text
+ reviewed own pull request, newest commit not the reviewed one, and quiet long enough
+   on_new_commits off, or own_pull_requests off here ──────► nothing
+   a draft, or a skip label ───────────────────────────────► nothing yet: looked at again next pass
+   a job for this commit waits, runs, is done or failed ───► nothing (a superseded or dropped one does not count)
+   the review is from before the key was last turned on ───► backlog: one click each
+   otherwise ──────────────────────────────────────────────► queued, behind every colleague's
+```
+
+While a review of an own pull request is under way (a large one standing aside), the watcher leaves a new commit's row
+pending, so it is not listed in the backlog as if nobody had reviewed it.
+
+**Switching it off.** The next pass drops the own jobs that wait (queued or backlog) where the key is now off, as
+`own_pull_request`. One under review runs on, one you asked for by hand stays, and no colleague's job is touched. A
+repository's own entry counts for that repository only.
 
 **Behind every colleague's (`ownQueue.ts`).** A job of an own pull request that nobody asked for by hand gives way:
 `claimReviewJob` passes it over until no colleague's job can be claimed. It is decided from the queue at every claim,
@@ -4186,6 +4204,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                   ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
                   └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
    forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved, or while it has an open hold whose approval may be live (due or not)
+   re_review of an own pull request ─► its own rules, under "Your own pull requests in the queue"
    re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; `owner_requested` carried from the earlier job (see below); a new `head_move` history line ("queued a follow-up review: new commits since the last review" when `on_new_commits` is on)
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
