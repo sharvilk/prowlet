@@ -1,0 +1,5 @@
+["out","Stopping the background service; it first finishes any GitHub write it is in the middle of, which can take a few minutes...\n"]
+["out","Moving the history aside...\n"]
+["out","Starting the background service again...\n"]
+["err","prowlet: the backup folder could not be made (EACCES); nothing was moved. The background service is running again.\n"]
+["exit",1]

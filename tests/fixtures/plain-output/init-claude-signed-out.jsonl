@@ -1,0 +1,4 @@
+["out","✔ GitHub: signed in as @octo-cat\n"]
+["err","prowlet: Claude: not signed in; run `claude auth login`\n"]
+["err","prowlet: nothing was written\n"]
+["exit",1]

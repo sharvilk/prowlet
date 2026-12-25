@@ -16,7 +16,7 @@ import { USER_LOGIN } from './github-parse.js'
 import type { Ports } from './ports.js'
 import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
 
-const CHECK_TIMEOUT_MS = 20_000
+export const CHECK_TIMEOUT_MS = 20_000
 const GITHUB_HOST = 'github.com'
 const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,255}$/
 
@@ -25,7 +25,12 @@ export type Checks = {
   failed: string[]
   /** The GitHub login PRowlet would be pinned to (the account `gh` has active); null when it could not be told, or the sign-in is only a token in the environment. */
   account: string | null
+  /** What each check found, in the order they ran. */
+  results: readonly (readonly [CheckId, Checked])[]
 }
+
+export type CheckId = 'tools' | 'github' | 'claude'
+export type Checked = { ok: boolean; line: string }
 
 export type Ran = { ok: boolean; text: string; timedOut: boolean }
 
@@ -234,13 +239,32 @@ export async function checkClaude(
       }
 }
 
-export async function runChecks(ports: Pick<Ports, 'processes' | 'setup'>): Promise<Checks> {
-  const context = await checkContext(ports)
+const gitFound = ({ git }: CheckContext): Checked =>
+  git === undefined
+    ? { ok: false, line: 'git: `git` was not found; install it' }
+    : { ok: true, line: 'found' }
+
+/** Runs the checks; `watch` hears each one start, and again with what it found. */
+export async function runChecks(
+  ports: Pick<Ports, 'processes' | 'setup'>,
+  watch: (id: CheckId, found?: Checked) => void = () => undefined,
+): Promise<Checks> {
   const passed: string[] = []
   const failed: string[] = []
-  if (context.git === undefined) failed.push('git: `git` was not found; install it')
-  const github = await checkGitHub(ports, context)
-  const claude = await checkClaude(ports, context)
+  const results: [CheckId, Checked][] = []
+  const run = async <T extends Checked>(id: CheckId, check: () => Promise<T> | T): Promise<T> => {
+    watch(id)
+    const found = await check()
+    watch(id, found)
+    results.push([id, found])
+    return found
+  }
+  watch('tools')
+  const context = await checkContext(ports)
+  const tools = await run('tools', () => gitFound(context))
+  if (!tools.ok) failed.push(tools.line)
+  const github = await run('github', () => checkGitHub(ports, context))
+  const claude = await run('claude', () => checkClaude(ports, context))
   for (const check of [github, claude]) (check.ok ? passed : failed).push(check.line)
   const account =
     github.ok &&
@@ -250,5 +274,5 @@ export async function runChecks(ports: Pick<Ports, 'processes' | 'setup'>): Prom
     USER_LOGIN.test(github.login)
       ? github.login
       : null
-  return { passed, failed, account }
+  return { passed, failed, account, results }
 }

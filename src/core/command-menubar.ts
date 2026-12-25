@@ -16,8 +16,15 @@ import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, loadConfig, usage, withState } from './command-common.js'
 import { LEGACY_MODEL_VERSION, MENU_MODEL_VERSION, buildMenuModel } from './menubar-model.js'
 import type { StatesVersion } from './menubar-model.js'
-import { describeStatus, installMenubar, menubarStatus, removeMenubar } from './menubar-install.js'
-import type { MenubarOutcome } from './menubar-install.js'
+import {
+  COMPILE_TIMEOUT_MS,
+  describeStatus,
+  installMenubar,
+  menubarStatus,
+  removeMenubar,
+} from './menubar-install.js'
+import type { InstallPhase, MenubarOutcome } from './menubar-install.js'
+import { progress, shortReason, takePlain } from './progress.js'
 import { isPullPageUrl } from './openLinks.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import { nextQuietStart } from './scheduler.js'
@@ -30,7 +37,10 @@ const NOT_A_PULL_PAGE = 'only a pull request page on github.com can be opened; n
 export async function menubarCommand(context: CommandContext): Promise<number> {
   const [word, ...rest] = context.args
   switch (word) {
-    case 'install':
+    case 'install': {
+      const { args } = takePlain(rest)
+      return args.length === 0 ? visible(context, word) : usage(context, SYNOPSIS)
+    }
     case 'remove':
     case 'status':
       return rest.length === 0 ? visible(context, word) : usage(context, SYNOPSIS)
@@ -69,12 +79,65 @@ async function visible(
   word: 'install' | 'remove' | 'status',
 ): Promise<number> {
   const { ports } = context
-  if (word === 'install') return report(context, await installMenubar(ports))
+  if (word === 'install') return install(context)
   if (word === 'remove') return report(context, await removeMenubar(ports))
   const described = describeStatus(await menubarStatus(ports))
   context.io.out(`${described.line}\n`)
   if (described.fix !== null) context.io.out(`${described.fix}\n`)
   return EXIT_OK
+}
+
+const PHASE_DONE: Record<InstallPhase, string> = {
+  build: 'built',
+  sign: 'signed',
+  start: 'installed',
+}
+
+async function install(context: CommandContext): Promise<number> {
+  const { io, ports } = context
+  const { plain } = takePlain(context.args)
+  const view = progress({
+    io,
+    clock: ports.clock,
+    env: ports.setup.env,
+    terminal: ports.live,
+    plain,
+    home: ports.setup.home,
+  })
+  try {
+    if (ports.setup.platform === 'darwin') {
+      view.begin('Adding the owl to your menu bar', [
+        {
+          id: 'build',
+          name: 'Build the owl',
+          why: 'macOS builds the owl on your Mac. This happens once.',
+          maxMs: COMPILE_TIMEOUT_MS,
+        },
+        { id: 'sign', name: 'Sign it' },
+        { id: 'start', name: 'Start it' },
+      ])
+    }
+    view.start('build')
+    let phase: InstallPhase = 'build'
+    const outcome = await installMenubar(ports, (next) => {
+      if (next !== phase) view.done(phase, PHASE_DONE[phase])
+      phase = next
+      view.start(next)
+    })
+    let code = EXIT_OK
+    if (outcome.ok === false) {
+      view.failed(phase, shortReason(outcome.reason))
+      view.error(`prowlet: ${outcome.reason}`, outcome.advice)
+      code = EXIT_FAILED
+    } else {
+      view.done(phase, PHASE_DONE[phase])
+      view.line(outcome.message)
+    }
+    view.end(code, code === EXIT_OK ? { title: 'The owl is watching' } : {})
+    return code
+  } finally {
+    view.dispose()
+  }
 }
 
 async function model(context: CommandContext, states: StatesVersion): Promise<number> {

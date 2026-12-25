@@ -7,6 +7,65 @@ file covers the files that find the pull requests asking for the owner's review 
 GitHub, the database and the clock as parameters (types in `watch-ports.ts`, `ports.ts`), so every rule can be tested
 at any instant against scripted responses. The impure sides are in [../ports/README.md](../ports/README.md).
 
+## Showing that a command is working (`progress.ts`, `progressView.ts`)
+
+`init`, `restart`, `doctor`, `menubar install`, `reset` and `ask` can wait for minutes. Each reports its steps to one
+small port, `Progress`, and never looks at the terminal itself.
+
+```text
+ command ── line / chatter / error ──► Progress ──► plain (a pipe, --plain, --json, NO_COLOR, TERM=dumb, CI, no terminal)
+    │                                     │            line, chatter ─► io.out     error ─► io.err     steps: nothing
+    └── begin / start / done / failed ────┤
+        pause / waiting / end             └─────────► live: progressView.ts turns the state into lines,
+                                                       LiveTerminal (ports/liveTerminal.ts) puts them on screen
+```
+
+- `progressView.ts` is pure: the steps, the time and the width go in, lines come out, each narrower than the terminal.
+  A running step has the owl's eyes (about two looks a second), the seconds from the second one, after four seconds the
+  longest it may take when that is 30 s or more (the limit is the constant the code itself enforces), and after two
+  seconds one line saying what it is doing.
+- `line` is what a script reads; on a terminal it is held and follows the list. `chatter` only tells what is being done
+  or was found, which the list already shows, so a terminal drops it. `error` goes to standard error; after a failed
+  command the errors are shown once, after the list, with the `prowlet`, `gh` and `claude` commands they name between
+  backticks. A command can give the sentence to show in place of the script's words. When standard error is not a
+  terminal, it gets the script's plain lines, byte for byte, and the coloured help goes to standard output. A sentence
+  that only the terminal has (`doctor`'s failed checks, which a script reads on standard output) is never written there.
+- A failure shown at a terminal is plain, short sentences that say what to do, with no error code. The service, the
+  menu bar and `reset` give each failure two texts: `reason`, which scripts and the failed step's own line get, and
+  `advice`, which the person reads.
+- `end(code, ending)` with a code other than 0 marks the running step failed. Everything drawn passes through
+  `cleanText`, after the person's own home folder has been turned into `~`, so no other home folder, token or control
+  character is drawn.
+- A step is ticked only once what it names has happened. When another PRowlet holds the lock, the first look stays
+  open and the sentence about it follows the list whole.
+- The list is rewritten in place only when it changed. Under 60 columns, or with fewer rows than the list needs, each
+  finished step is printed once instead. When the window is made narrower the rewrite counts the rows the old lines now
+  take; a list that has scrolled out of reach is left as it is.
+- The terminal is given back (cursor shown, timer and listeners removed) by `end`, `dispose`, on process exit, and
+  on Ctrl-C, Ctrl-\, `kill` or a closed terminal, after which the process ends by that signal. While a command listens
+  for the signal itself (`ask`, `reset`), the drawing leaves it to the command. Ctrl-Z takes the drawing off before the
+  process stops, and it is drawn anew when the process goes on in the foreground.
+- A command continued in the background (`bg`) draws nothing and leaves the cursor shown, so what is typed at the
+  shell stays as it is. It asks whether it is in the foreground when it is continued and then at most once a second,
+  and draws again when it is. When the work ends before that, the final list and what follows it are still written.
+- `init` asks every question before the list starts, after checking the sign-ins, which its repository question needs.
+  The one exception is a recorded repository id that needs the owner's answer: the list leaves the screen for it.
+- A question cancelled at a terminal ends `init`: exit 130 for Ctrl-C, 1 when the input ends (Ctrl-D), and the line
+  `prowlet: stopped at a question.` followed by what was written. Where the list is drawn, nothing is on disk yet. At a
+  terminal that prints plain lines, the background and owl questions come after `config.toml` is written, and the line
+  says so ("Your settings are saved.").
+  A cancel after the background service was set up says so in every mode, and a repository id recorded before the
+  cancel is named.
+- After a failure `init` says what became of the settings (saved, kept as they were), the recorded repository ids, the
+  startup file (in place or not) and the service (running, loaded or not), and says "Nothing was written." and offers
+  `prowlet init` again only when that is so.
+
+Known limits: a key pressed while the list is up (Enter, for one) is echoed by the terminal and can leave a stray line;
+a warning printed by another module while the list is up is not held; a command started with `&` is not asked about
+and draws until it is stopped and continued.
+
+Nothing is stored. There are no errors of its own: a write to a closed terminal is dropped.
+
 ## What it does
 
 Every pass (about once a minute) it finds pull requests that ask the owner, or one of the owner's teams, for a

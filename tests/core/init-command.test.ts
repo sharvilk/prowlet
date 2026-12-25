@@ -496,7 +496,7 @@ describe('init: the questions', () => {
   it('asks for the repositories and the webhook (saying what it sends), and the service defaults to yes', async () => {
     const r = await rig({
       interactive: true,
-      answers: ['octo/app, octo/*', HOOK, ''],
+      answers: ['octo/app, octo/*', HOOK, '', ''],
       passOnSleep: 1,
     })
     const { code, out } = await r.prowlet('init')
@@ -784,11 +784,11 @@ describe('init: the checks run as the service will', () => {
 })
 
 describe('init: the background step, the rest', () => {
-  it('end of input (Ctrl-D) at the background question means no', async () => {
+  it('end of input (Ctrl-D) at the background question stops init, saying what is saved', async () => {
     const r = await rig({ interactive: true, answers: ['octo/app', ''] })
-    const { code, out } = await r.prowlet('init')
-    assert.equal(code, 0)
-    assert.ok(out.includes('Not running in the background: you chose not to.'))
+    const { code, err } = await r.prowlet('init')
+    assert.equal(code, 1)
+    assert.equal(err, 'prowlet: stopped at a question. Your settings are saved.\n')
     assert.ok(!r.files.files.has(PLIST))
   })
 

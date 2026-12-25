@@ -38,7 +38,9 @@ Layers (derived from the code)
  │               (see core/README.md, "The scheduler")                    │
  │  pretrust.ts: the pre-trust scan for steering text and hidden          │
  │               characters (see core/README.md, "The pre-trust scan")    │
- │  localApi.ts: the local API's guards and endpoints (core/README.md)            │
+ │  localApi.ts: the local API's guards and endpoints (core/README.md)    │
+ │  progress.ts, progressView.ts: what a waiting command shows            │
+ │               (see core/README.md)                                     │
  │  command-*.ts, toml.ts, config.ts, history.ts, lockfile.ts,            │
  │  reviewRecord.ts: the stateful commands and what they read             │
  │               (see core/README.md, "The configuration file ...")       │
@@ -65,6 +67,8 @@ Layers (derived from the code)
  │                 engine call behind the commands (see ports/README.md)  │
  │  notifier.ts, notifyMacos.ts, notifyWebhook.ts: notifier channels      │
  │  window.ts    the local API's server on 127.0.0.1 and its token file   │
+ │  liveTerminal.ts  standard output drawn on while a command waits       │
+ │                 (see ports/README.md)                                  │
  └─────────────────────────────────────────────────────────────────────────┘
 
  tests/  mirrors src/; tests hand the core fakes (tests/fakes.ts): a clock that moves when told,
@@ -851,7 +855,7 @@ restart.
                        macOS in a screen session: `launchctl bootout`, write the file, `launchctl bootstrap`
                              ─► `Updated the startup file and restarted ...`
                              after bootout it waits (every 500 ms, up to 30 s) until `launchctl print` says the job is not found (exit 113; a print that fails any other way counts as still loaded), because launchd can still be tearing it down and refuses a bootstrap beside it with exit 5
-                             ─ bootout did not stop it, or the job is still listed after 30 s ─► stderr: the running service did not stop (<why>); ... Run `prowlet restart` again in a minute   exit 1 (nothing is bootstrapped)
+                             ─ bootout did not stop it, or the job is still listed after 30 s ─► stderr: the running service did not stop (<why>); ... Run `prowlet service install` in a minute   exit 1 (nothing is bootstrapped)
                              ─ bootstrap refused with exit 5 ─► pauses 500 ms, waits the same way until the job is gone and bootstraps once more
                              ─ bootstrap refused (after that retry) ─► the previous file is written back and bootstrapped (with the same one retry after exit 5):
                                    ok     ─► stderr: <refusal>. The new startup file was not loaded; the previous one is back in place and the service is running as before. ...   exit 1

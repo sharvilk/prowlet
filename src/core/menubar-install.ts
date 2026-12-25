@@ -34,7 +34,7 @@ import {
   serviceEnvironment,
   stableNodePath,
 } from './service.js'
-import type { ServicePorts } from './service.js'
+import type { Failure, ServicePorts } from './service.js'
 import {
   AGENT_LABEL,
   BUILD_FOLDER,
@@ -56,7 +56,7 @@ export type MenubarPorts = ServicePorts & Pick<Ports, 'appletFiles'>
 const OSACOMPILE = '/usr/bin/osacompile'
 const PLUTIL = '/usr/bin/plutil'
 const CODESIGN = '/usr/bin/codesign'
-const COMPILE_TIMEOUT_MS = 120_000
+export const COMPILE_TIMEOUT_MS = 120_000
 /** What a refused bootstrap beside a job that is still stopping reports. */
 const BOOTSTRAP_BUSY = 'exit 5'
 
@@ -64,9 +64,7 @@ const BOOTSTRAP_BUSY = 'exit 5'
 export const NOT_BUILT_HERE = 'the menu bar is not built yet on this system'
 
 export type MenubarOutcome =
-  | { ok: true; message: string }
-  | { ok: 'unsupported'; message: string }
-  | { ok: false; reason: string }
+  { ok: true; message: string } | { ok: 'unsupported'; message: string } | Failure
 
 export type Paths = {
   folder: string
@@ -187,6 +185,7 @@ async function agentFile(setup: SetupPorts, paths: Paths): Promise<'ours' | 'for
 const foreignFile = (file: string): MenubarOutcome => ({
   ok: false,
   reason: `${file} exists and PRowlet did not write it; move it aside, then run again`,
+  advice: `PRowlet did not write the file at ${file}, so it left it alone. Move it aside, then try again.`,
 })
 
 async function agentLoaded(ports: ServicePorts): Promise<{ loaded: boolean; pid: number | null }> {
@@ -219,7 +218,12 @@ async function locked(
   try {
     release = await appletFiles.lock(app.paths.folder)
   } catch {
-    return { ok: false, reason: `the menu bar's folder could not be written` }
+    return {
+      ok: false,
+      reason: `the menu bar's folder could not be written`,
+      advice:
+        'PRowlet could not write its menu bar folder. Check that you can write to it, then try again.',
+    }
   }
   if (release === null) {
     return {
@@ -240,25 +244,40 @@ const NO_SESSION = 'exit 125'
 
 /**
  * Starts the menu bar's agent again after a failure left it stopped, and says where that ended: the clause that
- * follows the reason of the failure.
+ * follows the reason of the failure, and the sentence a person reads after the advice.
  */
-async function startAgain(ports: ServicePorts, paths: Paths): Promise<string> {
+async function startAgain(
+  ports: ServicePorts,
+  paths: Paths,
+): Promise<{ clause: string; sentence: string }> {
   const started = await bootstrapAgent(ports, paths.agent, AGENT_LABEL)
   return started.ok
-    ? 'the menu bar is running again'
-    : `launchctl could not start it again (${started.why}), so the owl stays stopped until your next login; \`prowlet menubar install\` starts it now`
+    ? { clause: 'the menu bar is running again', sentence: 'The owl is running again.' }
+    : {
+        clause: `launchctl could not start it again (${started.why}), so the owl stays stopped until your next login; \`prowlet menubar install\` starts it now`,
+        sentence: 'The owl stays stopped. Run `prowlet menubar install` to start it.',
+      }
 }
 
-export async function installMenubar(ports: MenubarPorts): Promise<MenubarOutcome> {
+/** The parts of an install, in order, as `reached` hears each one begin. */
+export type InstallPhase = 'build' | 'sign' | 'start'
+
+export async function installMenubar(
+  ports: MenubarPorts,
+  reached: (phase: InstallPhase) => void = () => undefined,
+): Promise<MenubarOutcome> {
   const { setup } = ports
   if (setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
-  return locked(ports, () => install(ports))
+  return locked(ports, () => install(ports, reached))
 }
 
-async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
+async function install(
+  ports: MenubarPorts,
+  reached: (phase: InstallPhase) => void,
+): Promise<MenubarOutcome> {
   const { setup, app, appletFiles } = ports
   const made = await inputs(ports)
-  if ('reason' in made) return { ok: false, reason: made.reason }
+  if ('reason' in made) return unusablePaths(made.reason)
   const { nodePath, paths } = made
 
   if ((await agentFile(setup, paths)) === 'foreign') return foreignFile(paths.agent)
@@ -266,10 +285,12 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
   const failed = (step: string, why: string): MenubarOutcome => ({
     ok: false,
     reason: `${step} failed: ${why}`,
+    advice: BUILD_ADVICE,
   })
-  const folderFailed: MenubarOutcome = {
-    ok: false,
+  const folderFailed = {
+    ok: false as const,
     reason: `the menu bar's folder ${paths.folder} could not be written`,
+    advice: `PRowlet could not write its menu bar folder at ${paths.folder}. Check that you can write to it, then run \`prowlet menubar install\`.`,
   }
   const clearBuild = (): Promise<void> =>
     appletFiles.clearBuild(app.paths.folder).catch(() => undefined)
@@ -290,6 +311,7 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
   } catch {
     return folderFailed
   }
+  reached('build')
   const compiled = await runTool(
     ports,
     OSACOMPILE,
@@ -304,7 +326,11 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
     await appletFiles.addResources(paths.builtBundle)
   } catch {
     await clearBuild()
-    return { ok: false, reason: 'the owl pictures could not be added to the menu bar app' }
+    return {
+      ok: false,
+      reason: 'the owl pictures could not be added to the menu bar app',
+      advice: BUILD_ADVICE,
+    }
   }
   for (const edit of plistEdits()) {
     const edited = await runTool(ports, PLUTIL, [...edit, paths.builtInfoPlist])
@@ -313,16 +339,23 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
       return failed('plutil', edited.why)
     }
   }
+  reached('sign')
   const signed = await runTool(ports, CODESIGN, ['--force', '--deep', '-s', '-', paths.builtBundle])
   if (!signed.ok) {
     await clearBuild()
     return failed('codesign', signed.why)
   }
 
+  reached('start')
   const { loaded: wasLoaded, error: stopFailed } = await unload(ports)
   if (stopFailed !== null) {
     await clearBuild()
-    return { ok: false, reason: stopFailed }
+    return {
+      ok: false,
+      reason: stopFailed,
+      advice:
+        'macOS could not stop the old owl, so it was not replaced. Run `prowlet menubar install` again.',
+    }
   }
   try {
     await appletFiles.swapIn(app.paths.folder)
@@ -332,29 +365,33 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
       return {
         ok: false,
         reason: `the new menu bar app could not be moved into ${paths.folder} and the old one could not be put back; it is kept at ${error.path}. Move it to ${paths.bundle}, then run \`prowlet menubar install\``,
+        advice: `The new owl could not be put in place, and the old one could not be put back. It is kept at ${error.path}. Move it to ${paths.bundle}, then run \`prowlet menubar install\`.`,
       }
     }
     await clearBuild()
     // The old app is where it was; the agent that ran it goes back to running it.
-    const after = wasLoaded ? `; ${await startAgain(ports, paths)}` : ''
+    const again = wasLoaded ? await startAgain(ports, paths) : null
     return {
       ok: false,
-      reason: `the new menu bar app could not be moved into ${paths.folder}; the old one is as it was${after}`,
+      reason: `the new menu bar app could not be moved into ${paths.folder}; the old one is as it was${again === null ? '' : `; ${again.clause}`}`,
+      advice: `The new owl could not be put in place, so the old one is as it was.${again === null ? '' : ` ${again.sentence}`}`,
     }
   }
   // The new app is in place. A failure from here on leaves the old agent file (when there is one) pointing at it, so
   // an agent that was running is started again.
-  const lateFailure = async (reason: string): Promise<MenubarOutcome> => {
+  const lateFailure = async (reason: string, advice: string): Promise<MenubarOutcome> => {
     const again =
       wasLoaded && (await agentFile(setup, paths)) === 'ours'
-        ? `; ${await startAgain(ports, paths)}`
-        : ''
-    return { ok: false, reason: `${reason}${again}` }
+        ? await startAgain(ports, paths)
+        : null
+    return again === null
+      ? { ok: false, reason, advice }
+      : { ok: false, reason: `${reason}; ${again.clause}`, advice: `${advice} ${again.sentence}` }
   }
   try {
     await setup.files.writeAtomic(paths.source, source, 0o600, true)
   } catch {
-    return lateFailure(folderFailed.reason)
+    return lateFailure(folderFailed.reason, folderFailed.advice)
   }
 
   try {
@@ -369,7 +406,10 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
       0o644,
     )
   } catch {
-    return lateFailure(`${paths.agent} could not be written`)
+    return lateFailure(
+      `${paths.agent} could not be written`,
+      `PRowlet could not write the owl's startup file at ${paths.agent}. Check that you can write to that folder, then run \`prowlet menubar install\`.`,
+    )
   }
   const loaded = await bootstrapAgent(ports, paths.agent, AGENT_LABEL)
   if (!loaded.ok) {
@@ -386,6 +426,10 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
         loaded.short === BOOTSTRAP_BUSY
           ? `launchd was still stopping the old menu bar (${loaded.why}); the new one is installed and starts at your next login, or run \`prowlet menubar install\` again in a minute`
           : `launchctl could not start the menu bar (${loaded.why}); it is installed and starts at your next login`,
+      advice:
+        loaded.short === BOOTSTRAP_BUSY
+          ? 'macOS was still stopping the old owl. Run `prowlet menubar install` again in a minute.'
+          : 'macOS did not start the owl. It is installed and starts at your next login.',
     }
   }
   return {
@@ -394,6 +438,16 @@ async function install(ports: MenubarPorts): Promise<MenubarOutcome> {
       'Menu bar installed: the owl is in your menu bar and starts at login. If it does not show, allow PRowlet under System Settings > Menu Bar.',
   }
 }
+
+const BUILD_ADVICE =
+  'macOS could not build the owl. Reviews are not affected. Run `prowlet menubar install` to try again.'
+
+const unusablePaths = (reason: string): MenubarOutcome => ({
+  ok: false,
+  reason,
+  advice:
+    'A folder name on this machine holds a character the owl cannot use. Rename it, then run `prowlet menubar install`.',
+})
 
 export async function removeMenubar(ports: MenubarPorts): Promise<MenubarOutcome> {
   if (ports.setup.platform !== 'darwin') return { ok: 'unsupported', message: NOT_BUILT_HERE }
@@ -425,7 +479,7 @@ async function remove(ports: MenubarPorts): Promise<MenubarOutcome> {
       wasLoaded &&
       (await agentFile(setup, paths)) === 'ours' &&
       (await bundleThere(setup, paths)) === 'ours'
-    const again = intact ? `; ${await startAgain(ports, paths)}` : ''
+    const again = intact ? `; ${(await startAgain(ports, paths)).clause}` : ''
     return { ok: false, reason: `the menu bar app could not be removed${again}` }
   }
   // The owner's choice is kept in the state folder, so `init` does not offer the owl again.

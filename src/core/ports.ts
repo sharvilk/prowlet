@@ -396,6 +396,30 @@ export type Terminal = {
   interactive: boolean
   /** Prints `question` and reads one line; `null` when the input ended. */
   ask(question: string): Promise<string | null>
+  /** Whether the last question that got no answer was cancelled with Ctrl-C (rather than the input ending). */
+  interrupted?(): boolean
+}
+
+/** Standard output as a terminal that a waiting command draws on in place. */
+export type LiveTerminal = {
+  /** True when standard output is a terminal. */
+  tty: boolean
+  /** True when standard error is a terminal too; nothing is drawn or coloured on it otherwise. */
+  errorTty: boolean
+  /** The terminal's size in character cells. */
+  size(): { columns: number; rows: number }
+  /** Writes text to the terminal; it is dropped once the terminal is gone. */
+  write(text: string): void
+  /** Calls `tick` every `ms` and on a resize, until the returned function is called; it never keeps the process running. */
+  every(ms: number, tick: () => void): () => void
+  /**
+   * Calls `restore` if the process ends before the returned function is called: on exit, and on Ctrl-C, Ctrl-\,
+   * `kill` and a closed terminal when nothing else listens for them, after which the process ends by that signal.
+   * `job.suspend` is called before Ctrl-Z stops the process, `job.resume` when it goes on.
+   */
+  guard(restore: () => void, job?: { suspend(): void; resume(): void }): () => void
+  /** Whether this process is in the terminal's foreground group now. It starts a program: ask rarely. */
+  foreground(): boolean
 }
 
 /** The full-screen terminal the `tui` command draws on. */
@@ -576,6 +600,8 @@ export type Ports = {
   processes: ProcessPort
   /** The full-screen terminal for `prowlet tui`. */
   screen: Screen
+  /** Where waiting commands draw their steps; without it they print plain lines. */
+  live?: LiveTerminal
   signals: SignalSource
   app: AppPorts
   /** The local API's server; used only by `start`. */

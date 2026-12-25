@@ -33,10 +33,13 @@ import {
   usage,
 } from './command-common.js'
 import { releaseInterruptedReviews } from './command-turn.js'
+import { progress, shortReason, takePlain } from './progress.js'
+import type { Progress, StepSpec } from './progress.js'
 import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
 import type { CarriedSwitches, OldHistory, StartOptions, UnrecordedApproval } from './ports.js'
 import {
+  BOOTOUT_TIMEOUT_MS,
   describeLiveness,
   recoverService,
   startService,
@@ -64,8 +67,17 @@ const heldSentence = (pid: number): string =>
 const stillExitingSentence = (pid: number): string =>
   `the background service was stopped but its process (${pid}) still holds the lock and has not exited yet, so nothing was moved; wait a minute for it to finish, then run \`prowlet reset\` again`
 
+const heldAdvice = (pid: number): string =>
+  `Another PRowlet is running in this state folder, as process ${pid}, so nothing was changed. Stop it with Ctrl-C in its terminal, then run \`prowlet reset\` again.`
+
+const STILL_EXITING_ADVICE =
+  'The background service was stopped but has not exited yet, so nothing was moved. Wait a minute, then run `prowlet reset` again.'
+
 const linkSentence = (path: string): string =>
   `${path} is a symbolic link, and reset does not move links, so nothing was moved; replace it with the real file or folder, then run \`prowlet reset\` again`
+
+const stoppedAdvice = (advice: string | undefined): string =>
+  advice ?? 'Run `prowlet service install` to start the background service.'
 
 const RECOVERY_LINE: Record<Exclude<Recovery['state'], 'start_failed'>, string> = {
   running: 'The background service is still running.',
@@ -94,11 +106,12 @@ type Renewed =
       unwatched: UnrecordedApproval[]
       unreadable: 'empty' | 'corrupt' | 'newer' | null
     }
-  | { ok: false; sentence: string; stuck: boolean; cancelled?: true }
+  | { ok: false; sentence: string; advice: string; stuck: boolean; cancelled?: true }
 
 export async function resetCommand(context: CommandContext): Promise<number> {
-  const { args, io, ports } = context
+  const { io, ports } = context
   const { app, setup } = ports
+  const { plain, args } = takePlain(context.args)
   let confirmed = false
   for (const arg of args) {
     if (arg !== '--yes') return usage(context, SYNOPSIS)
@@ -161,10 +174,31 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       unsubscribe()
     },
   }
+  const view = progress({
+    io,
+    clock: ports.clock,
+    env: setup.env,
+    terminal: ports.live,
+    plain,
+    home: setup.home,
+  })
+  // on a terminal, whatever is printed while the list is up follows it
+  const beside: CommandContext = view.live
+    ? {
+        ...context,
+        io: {
+          out: (text) => view.line(text.replace(/\n$/, '')),
+          err: (text) => view.error(text.replace(/\n$/, '')),
+        },
+      }
+    : context
   let code: number
   try {
-    code = await carryOut(context, held)
+    view.begin('Resetting PRowlet', resetSteps(setup.heartbeat.waitMs))
+    code = await carryOut(beside, held, view)
+    view.end(code, { title: 'PRowlet starts fresh' })
   } finally {
+    view.dispose()
     held.release()
   }
   const signal = signals[0]
@@ -175,6 +209,25 @@ export async function resetCommand(context: CommandContext): Promise<number> {
       : `prowlet: ${signal} was received while the reset ran; it was held until the end, and the lines above say what state the files and the service are in\n`,
   )
   return code === EXIT_OK ? (SIGNAL_CODES[signal] ?? EXIT_FAILED) : code
+}
+
+function resetSteps(firstCheckMs: number): StepSpec[] {
+  return [
+    {
+      id: 'stop',
+      name: 'Stop the service',
+      why: 'It finishes what it is writing to GitHub first.',
+      maxMs: BOOTOUT_TIMEOUT_MS,
+    },
+    { id: 'move', name: 'Move the history aside' },
+    { id: 'start', name: 'Start it again' },
+    {
+      id: 'look',
+      name: 'First look at GitHub',
+      why: 'Reading which pull requests ask for you.',
+      maxMs: firstCheckMs,
+    },
+  ]
 }
 
 /** The stop signals caught from the stop on, and when to stop catching them. */
@@ -192,7 +245,7 @@ const SIGNAL_CODES: Record<string, number> = {
 }
 
 /** Everything from the stop to the start: no stop signal ends it part-way (the caller holds them). */
-async function carryOut(context: CommandContext, held: Held): Promise<number> {
+async function carryOut(context: CommandContext, held: Held, view: Progress): Promise<number> {
   const { io } = context
   const { app } = context.ports
   const ports = context.ports
@@ -205,62 +258,102 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
     },
   }
   const say = (line: string): void => io.out(`${line}\n`)
-  const stop = (reason: string): number => {
-    io.err(`prowlet: ${reason}\n`)
+  const stop = (reason: string, advice: string): number => {
+    view.error(`prowlet: ${reason}`, advice)
     return EXIT_FAILED
   }
 
+  view.start('stop')
   const stopped = await stopService(tools, {
     onStop: () =>
-      say(
+      view.chatter(
         'Stopping the background service; it first finishes any GitHub write it is in the middle of, which can take a few minutes...',
       ),
   })
   if (stopped.ok === false) {
-    if (stopped.issued === undefined) return stop(`${stopped.reason}; nothing was moved`)
+    view.failed('stop', shortReason(stopped.reason))
+    const advice = stopped.advice ?? `${stopped.reason}.`
+    if (stopped.issued === undefined) {
+      return stop(`${stopped.reason}; nothing was moved`, `${advice} Nothing was moved.`)
+    }
     const back = await recoverService(tools, stopped.issued)
-    const line =
+    const [line, said] =
       back.state === 'start_failed'
-        ? `The background service is stopped (${back.reason}); \`prowlet service install\` starts it.`
-        : RECOVERY_LINE[back.state]
-    return stop(`${stopped.reason}; nothing was moved. ${line}`)
+        ? [
+            `The background service is stopped (${back.reason}); \`prowlet service install\` starts it.`,
+            stoppedAdvice(back.advice),
+          ]
+        : [RECOVERY_LINE[back.state], RECOVERY_LINE[back.state]]
+    return stop(
+      `${stopped.reason}; nothing was moved. ${line}`,
+      `${advice} Nothing was moved. ${said}`,
+    )
   }
-  if (stopped.ok === 'foreground') return stop(heldSentence(stopped.pid))
+  if (stopped.ok === 'foreground') {
+    view.failed('stop', 'another PRowlet is running')
+    return stop(heldSentence(stopped.pid), heldAdvice(stopped.pid))
+  }
   const serviceWas: Stopped = stopped.state === 'stopped' ? stopped : null
+  view.done(
+    'stop',
+    stopped.state === 'stopped'
+      ? 'stopped'
+      : stopped.state === 'idle'
+        ? 'was not running'
+        : 'none set up here',
+  )
 
   /** Starts a service this command stopped; with `wait`, waits for its first check. */
-  const bringBack = async (wait: boolean): Promise<{ line: string; ok: boolean }> => {
+  const bringBack = async (
+    wait: boolean,
+  ): Promise<{ line: string; advice?: string; ok: boolean }> => {
     if (serviceWas === null) {
+      view.done('start', 'not needed')
+      view.done('look', 'not needed')
       return {
         ok: true,
         line:
           stopped.state === 'idle'
             ? 'The background service is installed but was not running, and still is not (`prowlet service install` loads it).'
             : 'No background service is set up here, so none was stopped or started.',
+        ...(stopped.state === 'idle'
+          ? {
+              advice:
+                'The background service was not running, and still is not. Run `prowlet service install` to load it.',
+            }
+          : {}),
       }
     }
-    say('Starting the background service again...')
+    view.chatter('Starting the background service again...')
+    view.start('start')
     const since = ports.clock.now()
     const started = await startService(tools, serviceWas)
     held.release()
     if (!started.ok) {
+      view.failed('start', shortReason(started.reason))
       return {
         ok: false,
         line: `The background service is stopped (${started.reason}); \`prowlet service install\` starts it.`,
+        advice: stoppedAdvice(started.advice),
       }
     }
+    view.done('start', 'running')
     if (!wait) return { ok: true, line: 'The background service is running again.' }
-    say(
+    view.start('look')
+    view.chatter(
       `Waiting up to ${Math.round(ports.setup.heartbeat.waitMs / 1000)} seconds for its first check...`,
     )
     const heartbeat = await waitForHeartbeat(ports, since)
     if (heartbeat.kind === 'none') {
+      view.failed('look', 'no check finished yet')
       return {
         ok: false,
         line: `The background service was started but has not finished a check yet; check \`prowlet status\` and ${app.paths.log}.`,
       }
     }
     const alive = describeLiveness(heartbeat, app.paths.log)
+    if (alive.ok) view.done('look', alive.line.replace(/^PRowlet (is |was )?/, ''))
+    else view.failed('look', shortReason(alive.line))
     return {
       ok: alive.ok,
       line: `The background service was stopped and started again. ${alive.line}.`,
@@ -269,53 +362,75 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
 
   const cancel = async (): Promise<number> => {
     const signal = held.signals[0] ?? ''
+    view.failed('move', 'cancelled; nothing was moved')
     const back = await bringBack(false)
     held.reported = true
-    io.err(
-      `prowlet: ${signal} was received before anything was moved, so nothing was moved. ${back.line}\n`,
-    )
+    const said = `${signal} was received before anything was moved, so nothing was moved.`
+    view.error(`prowlet: ${said} ${back.line}`, `${said} ${back.advice ?? back.line}`)
     return SIGNAL_CODES[signal] ?? EXIT_FAILED
   }
   if (held.signals.length > 0) return cancel()
+
+  /** A failure at the move: the old service is started again, and both are told. */
+  const unmoved = async (reason: string, advice: string, joint: string): Promise<number> => {
+    const back = await bringBack(false)
+    return stop(`${reason}${joint}${back.line}`, `${advice} ${back.advice ?? back.line}`)
+  }
 
   let lock
   try {
     lock = await app.lock.acquire()
   } catch (error) {
-    const back = await bringBack(false)
-    return stop(`${lockFailureSentence(error)}; nothing was moved. ${back.line}`)
-  }
-  if (!lock.ok) {
-    const back = await bringBack(false)
-    return stop(
-      `${serviceWas === null ? heldSentence(lock.heldBy) : stillExitingSentence(lock.heldBy)}. ${back.line}`,
+    view.failed('move', shortReason(lockFailureSentence(error)))
+    return unmoved(
+      `${lockFailureSentence(error)}; nothing was moved`,
+      `PRowlet could not take its lock in ${app.paths.folder}, so nothing was moved. Check that you can write to that folder, then run \`prowlet reset\` again.`,
+      '. ',
     )
   }
+  if (!lock.ok) {
+    view.failed('move', 'another PRowlet holds the lock')
+    return serviceWas === null
+      ? unmoved(heldSentence(lock.heldBy), heldAdvice(lock.heldBy), '. ')
+      : unmoved(stillExitingSentence(lock.heldBy), STILL_EXITING_ADVICE, '. ')
+  }
 
+  view.start('move')
   let result: Renewed
   try {
-    result = await moveAndRenew(context, serviceWas !== null, () => held.signals[0])
+    result = await moveAndRenew(context, view, serviceWas !== null, () => held.signals[0])
   } catch (error) {
-    result = { ok: false, sentence: `failed unexpectedly (${errorCodeOf(error)})`, stuck: false }
+    result = {
+      ok: false,
+      sentence: `failed unexpectedly (${errorCodeOf(error)})`,
+      advice: 'The reset failed unexpectedly. Run `prowlet doctor` to see where things stand.',
+      stuck: false,
+    }
   }
   let released = true
   try {
     await lock.release()
   } catch (error) {
     released = false
-    io.err(`prowlet: the lock file could not be removed (${errorCodeOf(error)})\n`)
+    view.error(
+      `prowlet: the lock file could not be removed (${errorCodeOf(error)})`,
+      'PRowlet could not remove its lock file. Run `prowlet doctor` to check that all is well.',
+    )
   }
 
   if (!result.ok) {
     if (result.cancelled) return cancel()
+    view.failed('move', shortReason(result.sentence))
     if (result.stuck) {
+      const note = serviceWas === null ? '' : 'The background service was not started'
       return stop(
-        `${result.sentence}${serviceWas === null ? '' : '. The background service was not started'}`,
+        `${result.sentence}${note === '' ? '' : `. ${note}`}`,
+        `${result.advice}${note === '' ? '' : ` ${note}.`}`,
       )
     }
-    const back = await bringBack(false)
-    return stop(`${result.sentence}. ${back.line}`)
+    return unmoved(result.sentence, result.advice, '. ')
   }
+  view.done('move', 'kept in backups/')
   const back = await bringBack(true)
   say('Reset done. PRowlet starts from a clean history.')
   say(`  moved to   ${result.folder}/  (${result.moved.join(', ')})`)
@@ -376,6 +491,7 @@ async function carryOut(context: CommandContext, held: Held): Promise<number> {
   if (!back.ok) {
     return stop(
       `the reset is DONE and must not be run again; the background service is not running as it should (see above): check \`prowlet status\` and ${app.paths.log}. Exit status 1 only tells a script that the service is not up`,
+      'The reset is done, so do not run it again. The background service is not running as it should. Run `prowlet status` to see where it stands, or `prowlet doctor` to see why.',
     )
   }
   return released ? EXIT_OK : EXIT_FAILED
@@ -402,6 +518,7 @@ const UNREADABLE_CARRY = (now: number): Partial<CarriedSwitches> => ({
 /** Reads the old database, moves the history aside, opens a fresh database with the switches and copies the standing approvals. */
 async function moveAndRenew(
   context: CommandContext,
+  view: Progress,
   hadService: boolean,
   signalled: () => string | undefined,
 ): Promise<Renewed> {
@@ -425,19 +542,41 @@ async function moveAndRenew(
       checkpoint: `the old state database could not be checkpointed (${old.code}), so nothing was moved; close whatever has it open and run \`prowlet reset\` again`,
       approvals: `the old state database's approvals could not be listed (${old.code}), so nothing was moved`,
     }
-    return { ok: false, stuck: false, sentence: why[old.step] }
+    const said: Record<typeof old.step, string> = {
+      open: 'PRowlet could not open its old history, so nothing was moved. Close any program that has it open, then run `prowlet reset` again.',
+      recovery:
+        'PRowlet could not settle the reviews that were interrupted, so nothing was moved. Run `prowlet doctor` to see why.',
+      checkpoint:
+        'PRowlet could not save its old history to disk, so nothing was moved. Close any program that has it open, then run `prowlet reset` again.',
+      approvals:
+        'PRowlet could not read its own approvals, so nothing was moved. Run `prowlet doctor` to see why.',
+    }
+    return { ok: false, stuck: false, sentence: why[old.step], advice: said[old.step] }
   }
 
   if (signalled() !== undefined) {
-    return { ok: false, stuck: false, cancelled: true, sentence: 'a stop signal arrived' }
+    return {
+      ok: false,
+      stuck: false,
+      cancelled: true,
+      sentence: 'a stop signal arrived',
+      advice: 'A stop signal arrived.',
+    }
   }
-  context.io.out('Moving the history aside...\n')
+  view.chatter('Moving the history aside...')
   let moved
   try {
     moved = await app.history.moveAside(stampOf(clock.now(), app.systemTimeZone()))
   } catch (error) {
     const path = (error as { path?: unknown }).path
-    if (typeof path === 'string') return { ok: false, stuck: false, sentence: linkSentence(path) }
+    if (typeof path === 'string') {
+      return {
+        ok: false,
+        stuck: false,
+        sentence: linkSentence(path),
+        advice: `${path} is a link, and reset does not move links, so nothing was moved. Replace it with the real file or folder, then run \`prowlet reset\` again.`,
+      }
+    }
     const left = (error as { left?: unknown }).left
     const folder = (error as { folder?: unknown }).folder
     const movedCount = (error as { movedCount?: unknown }).movedCount
@@ -447,6 +586,7 @@ async function moveAndRenew(
         ok: false,
         stuck: true,
         sentence: stuckSentence(app.paths.folder, folder, left, hadService),
+        advice: stuckAdvice(app.paths.folder, folder, left, hadService),
       }
     }
     if (Array.isArray(left) && movedCount !== 0) {
@@ -454,27 +594,32 @@ async function moveAndRenew(
         ok: false,
         stuck: false,
         sentence: `the history could not be moved (${code}); what was moved was put back and nothing changed`,
+        advice:
+          'PRowlet could not move its history, so it put everything back and nothing changed. Run `prowlet doctor` to see why.',
       }
     }
     return {
       ok: false,
       stuck: false,
       sentence: `the backup folder could not be made (${code}); nothing was moved`,
+      advice: `PRowlet could not make the backup folder, so nothing was moved. Check that you can write to ${app.paths.folder}.`,
     }
   }
 
-  const undo = async (reason: string): Promise<Renewed> => {
+  const undo = async (reason: string, advice: string): Promise<Renewed> => {
     const left = await moved.undo().catch(() => [...moved.moved])
     return left.length === 0
       ? {
           ok: false,
           stuck: false,
           sentence: `${reason}; the old history was put back and nothing changed`,
+          advice: `${advice} The old history was put back and nothing changed.`,
         }
       : {
           ok: false,
           stuck: true,
           sentence: `${reason}; ${stuckSentence(app.paths.folder, moved.folder, left, hadService)}`,
+          advice: `${advice} ${stuckAdvice(app.paths.folder, moved.folder, left, hadService)}`,
         }
   }
 
@@ -492,7 +637,10 @@ async function moveAndRenew(
       fresh.close()
     }
   } catch (error) {
-    return undo(`a fresh state database could not be made (${errorCodeOf(error)})`)
+    return undo(
+      `a fresh state database could not be made (${errorCodeOf(error)})`,
+      'PRowlet could not start a new history.',
+    )
   }
   let kept = 0
   let requests = 0
@@ -507,6 +655,7 @@ async function moveAndRenew(
       const pull = (error as { pull?: unknown }).pull
       return undo(
         `the records that keep ${typeof pull === 'string' ? `the approval on ${pull}` : 'the approvals'} watched could not be copied (${errorCodeOf(error)})`,
+        'PRowlet could not carry its approvals over to the new history.',
       )
     }
   }
@@ -534,6 +683,14 @@ const stuckSentence = (
   hadService: boolean,
 ): string =>
   `the history could not be put back whole: ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} in ${backup}, and the rest is in ${folder}. Move ${left.length === 1 ? 'it' : 'each'} back into ${folder} by hand (for example \`mv ${backup}/${left[0]} ${folder}/\`; remove any new ${left.includes('state.db') ? 'state.db, state.db-wal and state.db-shm' : 'file of that name'} there first)${hadService ? ', then run `prowlet service install` to start the service' : ''}`
+
+const stuckAdvice = (
+  folder: string,
+  backup: string,
+  left: readonly string[],
+  hadService: boolean,
+): string =>
+  `The history could not be put back whole. Move ${left.join(', ')} from ${backup} back into ${folder} by hand, after removing any new file of the same name there.${hadService ? ' Then run `prowlet service install` to start the service.' : ''}`
 
 /** The time zone the start-up recovery counts days in: the settings', or the machine's when the settings cannot be read (a damaged config.toml must not block a reset). */
 async function recoveryZone(context: CommandContext): Promise<string> {

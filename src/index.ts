@@ -23,6 +23,7 @@ import { nodeTerminal } from './ports/terminal.js'
 import { quietWriter } from './ports/terminalOutput.js'
 import { nodeBrowser } from './ports/browser.js'
 import { nodeLinks } from './ports/links.js'
+import { nodeLiveTerminal } from './ports/liveTerminal.js'
 import { nodeAppletFiles } from './ports/menubar.js'
 import { nodeWindow } from './ports/window.js'
 import { nodeWindowClient } from './ports/windowClient.js'
@@ -90,6 +91,7 @@ export function run(
       notifier: (settings) => createNotifier(settings, { processes: nodeProcesses }),
       processes: nodeProcesses,
       screen: nodeScreen(),
+      ...(shell.io === undefined ? { live: nodeLiveTerminal() } : {}),
       signals: processSignals,
       app,
       window: nodeWindow({ folder: app.paths.folder, files: nodeFiles }),

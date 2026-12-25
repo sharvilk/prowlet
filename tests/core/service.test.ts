@@ -1251,7 +1251,7 @@ describe('prowlet restart', () => {
       assert.equal(code, 1)
       assert.ok(r.clock.now() - began >= 30_000, 'it waited out the bound')
       assert.ok(err.includes('the running service did not stop'), err)
-      assert.ok(err.includes('again in a minute'), err)
+      assert.ok(err.includes('Run `prowlet service install` in a minute'), err)
       assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
       assert.equal(r.files.writes.length, 0)
       assert.equal(r.files.files.get(PLIST)?.text, old)
