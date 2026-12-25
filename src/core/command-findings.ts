@@ -46,10 +46,17 @@ import {
 } from './findingDismissals.js'
 import type { FindingsView, GoneDismissal, HoldingFinding } from './findingDismissals.js'
 import { keepNote } from './command-memory.js'
-import { shortSha } from './history.js'
+import { formatAge, shortSha } from './history.js'
 import { FROM_MAX_CHARS, SENTENCES, checkFact, isoSeconds } from './memory.js'
-import { cleanLine } from './notifyEvent.js'
-import { plainTitle } from './views.js'
+import { cleanLine, quoteTitle } from './notifyEvent.js'
+import { isOwnPullOf } from './ownQueue.js'
+import {
+  cleanText,
+  OWN_REVIEWS_MAX,
+  ownFindingWords,
+  plainTitle,
+  SHOWN_TITLE_MAX,
+} from './views.js'
 import type { KeptBig, WatchStore } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
@@ -60,10 +67,14 @@ const DISMISS_SYNOPSIS =
 const UNDISMISS_SYNOPSIS =
   'undismiss-finding <owner/repo#N | link> <id> [--head <sha> --ref <code>]'
 
-export const FINDING_DISMISSED_LOG = (id: string, requested = false): string =>
-  `you dismissed finding ${id} of this pull request on this Mac: it no longer holds the approval${requested ? ' and no longer requests changes' : ''}`
-export const FINDING_UNDISMISSED_LOG = (id: string): string =>
-  `you undid the dismissal of finding ${id} of this pull request: it holds the approval again`
+export const FINDING_DISMISSED_LOG = (id: string, requested = false, own = false): string =>
+  own
+    ? `you dismissed finding ${id} of this pull request on this Mac: later reviews of it leave it out`
+    : `you dismissed finding ${id} of this pull request on this Mac: it no longer holds the approval${requested ? ' and no longer requests changes' : ''}`
+export const FINDING_UNDISMISSED_LOG = (id: string, own = false): string =>
+  own
+    ? `you undid the dismissal of finding ${id} of this pull request: later reviews of it can list it again`
+    : `you undid the dismissal of finding ${id} of this pull request: it holds the approval again`
 
 const NOT_ON_GITHUB = 'nothing changes on GitHub until the next review posts'
 
@@ -83,6 +94,7 @@ function read(
     store.listDismissals(ref.repo, ref.number),
     config.publishing.foldDuplicates,
     store.liveChangeRequest(ref.repo, ref.number)?.findingKeys ?? [],
+    isOwnPullOf(store, ref.repo, ref.number),
   )
   if (view === null) {
     return {
@@ -97,9 +109,32 @@ function say(io: Io, lines: readonly string[]): void {
   io.out(`${lines.join('\n')}\n`)
 }
 
+/** `findings` alone: the owner's own pull requests whose review was not posted; the usage line when there is none. */
+async function ownList(context: CommandContext): Promise<number> {
+  return withState(context, async ({ store }) => {
+    const { login } = store.getState()
+    const rows = login === null ? [] : store.listOwnReviews(login, OWN_REVIEWS_MAX + 1)
+    if (rows.length === 0) return usage(context, FINDINGS_SYNOPSIS)
+    const now = context.ports.clock.now()
+    const lines = ['your own pull requests, reviewed and not posted']
+    for (const r of rows.slice(0, OWN_REVIEWS_MAX)) {
+      const found = ownFindingWords(r.findings)?.toLowerCase()
+      const title = cleanText(r.title, SHOWN_TITLE_MAX)
+      lines.push(
+        `  ${r.repo}#${r.number}  ${found === undefined ? '' : `${found}  `}${formatAge(now - r.at)} ago${title === '' ? '' : `  ${quoteTitle(title)}`}`,
+      )
+    }
+    if (rows.length > OWN_REVIEWS_MAX) lines.push('older ones are not shown')
+    lines.push('`prowlet findings <owner/repo#N>` shows one')
+    say(context.io, lines)
+    return EXIT_OK
+  })
+}
+
 export async function findingsCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
   if (rest.length > 0) return usage(context, FINDINGS_SYNOPSIS)
+  if (text === undefined) return ownList(context)
   const ref = readPullRef(context, text, FINDINGS_SYNOPSIS)
   if (ref === null) return EXIT_USAGE
   return withState(context, async ({ config, store }) => {
@@ -120,10 +155,16 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     const open = holding.length
     const following = holds.filter((finding) => finding.canFollow === true).length
     const problems = new Set(holding.map((finding) => finding.sameProblemAs ?? finding.id)).size
+    const mine = view.own === true
+    const counted = `: ${problems} problem${problems === 1 ? '' : 's'}`
     const lines = [
-      view.holding.length === 0
-        ? `${label(ref)}: no finding holds the approval in its newest review (head ${shortSha(view.head)})`
-        : `${label(ref)}: ${open} of ${view.holding.length} findings hold the approval in its newest review (head ${shortSha(view.head)})${problems === open ? '' : `: ${problems} problem${problems === 1 ? '' : 's'}`}${following === 0 ? '' : `, ${following} can follow`}`,
+      mine
+        ? view.holding.length === 0
+          ? `${label(ref)}: no finding above a nit in its newest review (head ${shortSha(view.head)})`
+          : `${label(ref)}: ${view.holding.length} ${view.holding.length === 1 ? 'finding' : 'findings'} in its newest review (head ${shortSha(view.head)})${problems === open ? '' : counted}${following === 0 ? '' : `, ${following} can follow`}`
+        : view.holding.length === 0
+          ? `${label(ref)}: no finding holds the approval in its newest review (head ${shortSha(view.head)})`
+          : `${label(ref)}: ${open} of ${view.holding.length} findings hold the approval in its newest review (head ${shortSha(view.head)})${problems === open ? '' : `: ${problems} problem${problems === 1 ? '' : 's'}`}${following === 0 ? '' : `, ${following} can follow`}`,
     ]
     for (const finding of view.holding) {
       lines.push(
@@ -133,7 +174,7 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
         const why = finding.fixFirst.why === '' ? '' : `: ${finding.fixFirst.why}`
         lines.push(`      fix before merging${why}`)
       }
-      if (finding.holdsNothing === true) lines.push(`      ${HOLDS_NOTHING}`)
+      if (finding.holdsNothing === true && !mine) lines.push(`      ${HOLDS_NOTHING}`)
       if (finding.outside !== undefined) lines.push(`      ${OUTSIDE_CLEARS}`)
       if (finding.restsRequest) {
         lines.push(
@@ -142,7 +183,7 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
       }
       if (finding.setAsideByNote !== null) {
         lines.push(
-          `      set aside by note ${finding.setAsideByNote}; it holds again once the note is removed`,
+          `      set aside by note ${finding.setAsideByNote}; it ${mine ? 'counts' : 'holds'} again once the note is removed`,
         )
       }
       if (finding.dismissed !== null) {
@@ -438,16 +479,22 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
           repo: ref.repo,
           number: ref.number,
           headSha: view.head,
-          detail: FINDING_DISMISSED_LOG(finding.id, finding.restsRequest),
+          detail: FINDING_DISMISSED_LOG(finding.id, finding.restsRequest, view.own),
         },
         now,
       )
       const queued = await queueReview(context, config, store, ref)
       const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
-      const same = sameProblemSentence(linkedStillHolding(view.holding, finding))
-      context.io.out(
-        `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
-      )
+      const same = sameProblemSentence(linkedStillHolding(view.holding, finding), view.own)
+      const said = same === '' ? '' : ` ${same.replace(/\.$/, '')};`
+      if (view.own === true) {
+        context.io.out(
+          `dismissed ${shown}${covers} on this Mac only: the next review of it will leave it out;${said} nothing changes on GitHub; ${queued}\n`,
+        )
+      } else
+        context.io.out(
+          `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval${finding.restsRequest ? ' or request changes' : ''} on it;${same === '' ? '' : ` ${same.replace(/\.$/, '')};`} ${NOT_ON_GITHUB}; ${queued}\n`,
+        )
       if (!remember) return EXIT_OK
       const note = await noteFor(store, finding, now)
       context.io[note.ok ? 'out' : 'err'](`${note.ok ? '' : 'prowlet: '}${note.line}\n`)
@@ -504,15 +551,20 @@ export async function undismissFindingCommand(context: CommandContext): Promise<
           repo: ref.repo,
           number: ref.number,
           headSha: view.head,
-          detail: FINDING_UNDISMISSED_LOG(shownId),
+          detail: FINDING_UNDISMISSED_LOG(shownId, view.own),
         },
         now,
       )
       settleHeldApprovals(config, store, ref, key, now)
       const queued = await queueReview(context, config, store, ref)
-      context.io.out(
-        `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}; ${queued}\n`,
-      )
+      if (view.own === true) {
+        context.io.out(
+          `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it can list it again; nothing changes on GitHub; ${queued}\n`,
+        )
+      } else
+        context.io.out(
+          `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}; ${queued}\n`,
+        )
       return EXIT_OK
     },
   )

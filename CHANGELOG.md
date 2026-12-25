@@ -12,21 +12,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- `prowlet review` takes one of your own pull requests. With `own_pull_requests = "post"` it is posted as one Comment
-  review; with `private`, `off` or no key nothing goes to GitHub, and you are told when something must be fixed before
-  merging. Your own pull requests are never approved and never get a request for changes,
-  and neither the posted review nor its notice speaks of either.
-- A review of your own pull request that you did not ask for by hand never goes ahead of a colleague's: it starts only
-  when none of theirs can, and not out of the last quarter of `max_reviews_per_day`.
-- It also waits while a colleague's review is at most 15 minutes from being ready, for 2 hours at most.
-- A reviewed pull request of your own is read again after new commits, by `[rereview]` and its quiet period, and the
-  follow-up says which of the earlier findings are fixed. Switching `own_pull_requests` off drops the ones that wait.
-- At a terminal, `prowlet init` asks whether to review your own pull requests too, with no as the default. A yes writes
-  `own_pull_requests = "private"`. It does not ask with `--yes`, in a script, or when `config.toml` already has the key.
-- `prowlet doctor` says in one line, never as a warning, when your own pull requests are not reviewed and it saw some in
-  a listed repository in the last 14 days.
-- `prowlet usage` and `prowlet log` mark your own pull requests `(your own)`, and `prowlet ask` is told that one is
-  yours instead of that you were not asked.
+- PRowlet can read **your own pull requests**. It is off until you turn it on: at a terminal `prowlet init` asks (no is
+  the default; it does not ask with `--yes`, in a script, or when `config.toml` has the key), or set
+  `own_pull_requests` in `[watch]` or for one repository. `"private"` puts nothing on GitHub: you find the findings in
+  the window, the terminal UI and `prowlet findings`, and get a notice only when something should be fixed before merging
+  or the review could not be trusted or finished. `"post"` adds one Comment review in your name. It is never an approval
+  or a request for changes, and no text about it speaks of either.
+  - What is already open when you turn it on goes to the backlog. One opened later is read once its head stands still,
+    and again after new commits by `[rereview]`; the review says which earlier findings are fixed.
+  - Pull requests that ask for you always go first: one of your own waits while one of theirs can start or is at most 15
+    minutes from it (two hours at most), and leaves them the last quarter of `max_reviews_per_day`. `queue`, `status`,
+    the terminal UI and the window say so.
+  - A review that was not posted is listed under "Your own" on the window's Home, in the terminal UI, in `prowlet inbox`
+    and by `prowlet findings` without a pull request. It does not count as "needs you".
+  - `prowlet review` takes one of your own whatever the setting says, and posts it only with `"post"`. `prowlet usage`
+    and `prowlet log` mark yours `(your own)`, and `prowlet doctor` says in one line, not a warning, when they are not
+    read and it saw some in the last 14 days.
 
 ### Changed
 

@@ -34,7 +34,7 @@ export type Snapshot = {
 
 export type ScreenName = 'inbox' | 'dashboard' | 'detail' | 'activity' | 'help'
 
-export type Row = { section: 'needs' | 'recent'; item: InboxItem }
+export type Row = { section: 'needs' | 'recent' | 'own'; item: InboxItem }
 
 /** A line the inbox cursor can stand on: a group's header, or one item. */
 export type Entry = { kind: 'group'; group: Group; open: boolean } | { kind: 'row'; row: Row }
@@ -127,6 +127,7 @@ export function rowsOf(snapshot: Snapshot): Row[] {
       g.items.map((item): Row => ({ section: 'needs', item })),
     ),
     ...snapshot.inbox.recent.map((item): Row => ({ section: 'recent', item })),
+    ...(snapshot.inbox.own ?? []).map((item): Row => ({ section: 'own', item })),
   ]
 }
 
@@ -145,6 +146,10 @@ export function entriesOf(snapshot: Snapshot, open: readonly string[]): Entry[] 
     ...snapshot.inbox.recent.map((item): Entry => ({
       kind: 'row',
       row: { section: 'recent', item },
+    })),
+    ...(snapshot.inbox.own ?? []).map((item): Entry => ({
+      kind: 'row',
+      row: { section: 'own', item },
     })),
   ]
 }

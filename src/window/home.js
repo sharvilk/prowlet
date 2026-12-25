@@ -23,6 +23,7 @@ import {
   kindTag,
   LIST_HREF,
   marker,
+  OWN_WAITS_WORDS,
   severityParts,
   number,
   plural,
@@ -45,6 +46,7 @@ const LIST_WORDS = {
   approved: 'Approved',
   none: 'No findings',
   failed: 'Failed',
+  own: 'Your own',
 }
 const LIST_MARKER = {
   needs: 'amber',
@@ -53,6 +55,7 @@ const LIST_MARKER = {
   approved: 'green',
   none: 'grey',
   failed: 'coral',
+  own: 'grey',
 }
 /** Where each finished list's rows are in `home.finished`. */
 const LIST_ROWS = {
@@ -467,7 +470,48 @@ function finishedBody(inbox, now, list, menu) {
   ]
 }
 
+/** A row of the owner's own pull requests that were reviewed and not posted. */
+function ownRow(item, now, menu) {
+  const when = timeNode(item.at, now)
+  if (when !== null) when.attrs.title = absoluteTime(item.at)
+  const again = againTag(item.review)
+  return h(
+    'li',
+    { class: 'recent-row' },
+    pullTag(item.repo, item.number),
+    h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
+    h(
+      'span',
+      { class: 'kind-cell' },
+      kindTag(
+        item.kind,
+        null,
+        null,
+        item.why === null ? item.headline : `${item.headline} · ${item.why}`,
+      ),
+    ),
+    h('span', { class: 'when' }, when),
+    rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
+    again === null ? null : h('span', { class: 'again-line' }, again),
+  )
+}
+
+/** The reviews of the owner's own pull requests that sent nothing to GitHub, newest first. */
+function ownBody(inbox, now, menu) {
+  return [
+    h(
+      'ul',
+      { class: 'list recent' },
+      inbox.own.map((i) => ownRow(i, now, menu)),
+    ),
+    inbox.ownTruncated === true
+      ? h('p', { class: 'panel-text quiet' }, 'Older ones are not shown.')
+      : null,
+  ]
+}
+
 function listCount(inbox, name) {
+  if (name === 'own') return `${inbox.own?.length ?? 0}${inbox.ownTruncated === true ? '+' : ''}`
   const c = inbox.home.outcomes24h
   const n = {
     needs: inbox.home.kpis.needsYou.total,
@@ -481,7 +525,12 @@ function listCount(inbox, name) {
 }
 
 function listsPanel(inbox, now, ui) {
-  const list = HOME_LISTS.includes(ui.list) ? ui.list : 'needs'
+  const shown = HOME_LISTS.filter(
+    (name) =>
+      (name !== 'requested' || name === ui.list || inbox.home.outcomes24h.requested > 0) &&
+      (name !== 'own' || (inbox.own?.length ?? 0) > 0),
+  )
+  const list = shown.includes(ui.list) ? ui.list : 'needs'
   return h(
     'section',
     { class: 'panel lists', 'aria-labelledby': 'lists-h' },
@@ -497,9 +546,7 @@ function listsPanel(inbox, now, ui) {
           'aria-label':
             'Lists. Needs you counts what waits on you now; the others count reviews that finished in the last 24 hours',
         },
-        HOME_LISTS.filter(
-          (name) => name !== 'requested' || name === list || inbox.home.outcomes24h.requested > 0,
-        ).map((name) =>
+        shown.map((name) =>
           h(
             'button',
             {
@@ -509,9 +556,11 @@ function listsPanel(inbox, now, ui) {
               'data-key': `list-${name}`,
               'aria-pressed': name === list ? 'true' : 'false',
               title:
-                name === 'needs'
-                  ? `${listCount(inbox, name)} pull requests or notices waiting on you now`
-                  : `${listCount(inbox, name)} reviews finished in the last 24 hours (a pull request reviewed twice counts twice)`,
+                name === 'own'
+                  ? 'Your own pull requests PRowlet reviewed and did not post'
+                  : name === 'needs'
+                    ? `${listCount(inbox, name)} pull requests or notices waiting on you now`
+                    : `${listCount(inbox, name)} reviews finished in the last 24 hours (a pull request reviewed twice counts twice)`,
             },
             marker(LIST_MARKER[name]),
             h('span', { class: 'ltab-name' }, LIST_WORDS[name]),
@@ -519,16 +568,22 @@ function listsPanel(inbox, now, ui) {
           ),
         ),
       ),
-      h(
-        'a',
-        { class: 'view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
-        h('span', { class: 'view-all-view' }, 'View '),
-        h('span', { class: 'view-all-all' }, 'all'),
-        ` ${listCount(inbox, list)}`,
-        h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
-      ),
+      list === 'own'
+        ? null
+        : h(
+            'a',
+            { class: 'view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
+            h('span', { class: 'view-all-view' }, 'View '),
+            h('span', { class: 'view-all-all' }, 'all'),
+            ` ${listCount(inbox, list)}`,
+            h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
+          ),
     ),
-    list === 'needs' ? needsBody(inbox, now, ui) : finishedBody(inbox, now, list, ui.menu),
+    list === 'needs'
+      ? needsBody(inbox, now, ui)
+      : list === 'own'
+        ? ownBody(inbox, now, ui.menu)
+        : finishedBody(inbox, now, list, ui.menu),
   )
 }
 
@@ -600,7 +655,11 @@ function reviewingPanel(inbox, now) {
                 { class: 'now-row' },
                 pullName(j.repo, j.number, `next-${i}`),
                 elapsed('found', j.at, now),
-                h('span', { class: 'cut ttl', title: j.title }, j.title),
+                h(
+                  'span',
+                  { class: 'cut ttl', title: j.title },
+                  j.own === true ? `${OWN_WAITS_WORDS} · ${j.title}` : j.title,
+                ),
               ),
             ),
           ),

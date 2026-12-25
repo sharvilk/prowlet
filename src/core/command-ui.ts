@@ -14,6 +14,7 @@
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
 // SIGTERM, SIGHUP and an exception. Without a terminal on both input and output it prints one fixed line and exits 2.
 
+import { isOwnPullOf } from './ownQueue.js'
 import type { CommandContext, Handler, Io } from './commands.js'
 import {
   EXIT_FAILED,
@@ -135,7 +136,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
     const pulls: Record<string, PullView> = {}
     const pullsTruncated: Record<string, boolean> = {}
     const drafts: Snapshot['drafts'] = {}
-    for (const item of [...inbox.needsYou, ...inbox.recent]) {
+    for (const item of [...inbox.needsYou, ...inbox.recent, ...(inbox.own ?? [])]) {
       if (item.repo === null || item.number === null || item.url === null) continue
       const key = pullKey(item.repo, item.number)
       if (pulls[key] !== undefined) continue
@@ -167,6 +168,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
           store.listDismissals(item.repo, item.number),
           config.publishing.foldDuplicates,
           store.liveChangeRequest(item.repo, item.number)?.findingKeys ?? [],
+          isOwnPullOf(store, item.repo, item.number),
         ),
       })
       pullsTruncated[key] = notifications.cut || pullEvents.cut
@@ -180,6 +182,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       drafts,
       dashboard: dashboardData({
         jobs,
+        login: state.login,
         notifications: rows,
         rowLimit: INBOX_ROWS,
         dailyCap: config.schedule.dailyCap,

@@ -15,6 +15,7 @@
 
 import { breakerHold, readBreaker } from './breaker.js'
 import { minutesLeft } from './firstReviewWait.js'
+import { givesWay, turnOrder } from './ownQueue.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
@@ -34,7 +35,7 @@ import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
 import type { UsageTotals } from './usage.js'
 import type { FindingsView } from './findingDismissals.js'
-import type { NotificationCounts, StoredOutcome, WatchStore } from './watch-ports.js'
+import type { NotificationCounts, OwnReview, StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
   EventKind,
   QueuedJob,
@@ -295,6 +296,8 @@ export type ReviewNow =
       held?: 'paused' | 'usage_limit'
       /** Whole minutes left before a first review whose head has not stood still yet may start; absent when it is not waiting. */
       waitMinutes?: number
+      /** The owner's own pull request, which gives way to every colleague's. */
+      own?: true
     }
   | { state: 'reviewing' }
 
@@ -332,25 +335,26 @@ export function reviewNow(
   held: 'paused' | 'usage_limit' | null = null,
   /** The queued first reviews still waiting for their head to stand still, with the time each may start, and the time now. */
   wait?: { until: ReadonlyMap<number, number>; now: number },
+  /** What says which jobs are the owner's own and give way; without it none does. */
+  state?: Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'>,
 ): ReviewNow | null {
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
   }
   // jobs still waiting for their head to stand still come after the ready ones: they are not claimed in their turn
-  const ordered = claimOrder(jobs)
-  const queued =
-    wait === undefined
-      ? ordered
-      : [
-          ...ordered.filter((j) => !wait.until.has(j.id)),
-          ...ordered.filter((j) => wait.until.has(j.id)),
-        ]
+  const queued = turnOrder(
+    claimOrder(jobs),
+    state ?? { login: null, followUpReadyAt: null, ownHeldSince: {} },
+    wait?.until ?? new Map(),
+    wait?.now ?? 0,
+  )
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
   if (at < 0) return null
   const readyAt = wait?.until.get(queued[at]?.id ?? -1)
   return {
     state: 'queued',
     place: at + 1,
+    ...(givesWay(queued[at] as QueuedJob, state?.login ?? null) ? { own: true as const } : {}),
     ...(held === null ? {} : { held }),
     ...(readyAt === undefined || wait === undefined
       ? {}
@@ -388,7 +392,22 @@ export type InboxItem = {
   review: ReviewNow | null
 }
 
+/** The most of the owner's own unposted reviews a view lists. */
+export const OWN_REVIEWS_MAX = 20
+/** What a row of one says where a notice says what happened. */
+export const OWN_UNPOSTED_HEADLINE = 'Reviewed, not posted'
+
+/** "2 findings", "No findings"; null when the job does not say. */
+export const ownFindingWords = (findings: number | null): string | null =>
+  findings === null
+    ? null
+    : findings === 0
+      ? 'No findings'
+      : `${findings} ${findings === 1 ? 'finding' : 'findings'}`
+
 export type InboxInput = {
+  /** The owner's own reviews that sent nothing to GitHub (`listOwnReviews`, one past the most listed). */
+  own?: readonly OwnReview[]
   /** The newest notification rows, in any order (`listRecent(INBOX_ROWS)`): `recent` reads them. */
   notifications: readonly StoredNotification[]
   /**
@@ -465,6 +484,13 @@ export type InboxView = {
   recentTruncated: boolean
   needsYou: InboxItem[]
   recent: InboxItem[]
+  /**
+   * The owner's own pull requests whose newest review was not posted, newest first, whether or not a notice was raised;
+   * they count for nothing. Absent when there is none. Its items have a negative id: no command dismisses one.
+   */
+  own?: InboxItem[]
+  /** More than `OWN_REVIEWS_MAX` exist; absent otherwise. */
+  ownTruncated?: true
   health: HealthView
   /** What Home shows beyond the lists: the five numbers, growth, the chart, true counts and the groups. */
   home: HomeView
@@ -480,6 +506,7 @@ export function itemOf(
   held: 'paused' | 'usage_limit' | null = null,
   firstWaits?: ReadonlyMap<number, number>,
   style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
+  state?: Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'>,
 ): InboxItem {
   const at = stamp(n)
   const why =
@@ -513,6 +540,7 @@ export function itemOf(
             n.number,
             held,
             firstWaits === undefined ? undefined : { until: firstWaits, now },
+            state,
           ),
   }
 }
@@ -590,11 +618,12 @@ function finishedOf(
   now: number,
   jobs: readonly QueuedJob[],
   hold: 'paused' | 'usage_limit' | null,
+  state: WatchState,
   firstWaits?: ReadonlyMap<number, number>,
 ): FinishedLists {
   const rows = (kind: keyof NonNullable<HomeSource>['finished']): HomeFinished[] =>
     (source?.finished[kind] ?? []).slice(0, HOME_FINISHED_ROWS).map((n) => {
-      const item = itemOf(n, now, jobs, hold, firstWaits)
+      const item = itemOf(n, now, jobs, hold, firstWaits, undefined, state)
       return {
         id: item.id,
         kind: item.kind,
@@ -617,6 +646,40 @@ function finishedOf(
   }
 }
 
+function ownItem(
+  r: OwnReview,
+  now: number,
+  jobs: readonly QueuedJob[],
+  hold: 'paused' | 'usage_limit' | null,
+  state: WatchState,
+  firstWaits?: ReadonlyMap<number, number>,
+): InboxItem {
+  const repo = cleanRepo(r.repo) ?? r.repo
+  return {
+    id: -r.jobId,
+    jobId: r.jobId,
+    kind: 'no_findings',
+    repo,
+    number: r.number,
+    title: cleanText(r.title, LIMITS.prTitle),
+    why: ownFindingWords(r.findings),
+    counts: null,
+    headline: OWN_UNPOSTED_HEADLINE,
+    at: r.at,
+    raisedAt: r.at,
+    ageMs: Math.max(0, now - r.at),
+    url: pullRequestLink(r.repo, r.number),
+    review: reviewNow(
+      jobs,
+      r.repo,
+      r.number,
+      hold,
+      firstWaits === undefined ? undefined : { until: firstWaits, now },
+      state,
+    ),
+  }
+}
+
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
   const hold = reviewHold(state, now)
@@ -632,15 +695,19 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
   const source = input.home
-  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline))
+  const own = (input.own ?? [])
+    .slice(0, OWN_REVIEWS_MAX)
+    .map((r) => ownItem(r, now, jobs, hold, state, firstWaits))
+  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, state))
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
     title: cleanText(j.title, LIMITS.prTitle),
     at: j.state === 'reviewing' ? j.updatedAt : waitingSince(j),
     url: pullRequestLink(j.repo, j.number),
+    ...(j.state === 'queued' && givesWay(j, state.login) ? { own: true as const } : {}),
   })
-  const queued = claimOrder(jobs)
+  const queued = turnOrder(claimOrder(jobs), state, firstWaits ?? new Map(), now)
   // A promoted job, and a dry-run job queued again for a live run (still marked dry), wait from when they were last put in the queue.
   const waitingSince = (j: QueuedJob): number => (j.promoted || j.dry ? j.updatedAt : j.createdAt)
   const home = homeView({
@@ -655,7 +722,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
     outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
-    finished: finishedOf(source, now, jobs, hold, input.firstWaits),
+    finished: finishedOf(source, now, jobs, hold, state, input.firstWaits),
     finishedByRepo: (source?.finishedByRepo ?? []).map((r) => ({
       repo: cleanRepo(r.repo) ?? r.repo,
       n: r.n,
@@ -684,8 +751,10 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
+    ...(own.length === 0 ? {} : { own }),
+    ...((input.own?.length ?? 0) > OWN_REVIEWS_MAX ? { ownTruncated: true as const } : {}),
     needsYou,
-    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline)),
+    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, state)),
     health,
     home,
   }
@@ -697,6 +766,7 @@ export type InboxStore = HealthStore &
     WatchStore,
     | 'listRecent'
     | 'listInboxCandidates'
+    | 'listOwnReviews'
     | 'listSupersedingNotifications'
     | 'listArrivals'
     | 'listFinishedReviews'
@@ -739,6 +809,9 @@ export function readInbox(
       waiting,
       superseding: store.listSupersedingNotifications(waiting),
       jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
+      ...(state.login === null
+        ? {}
+        : { own: store.listOwnReviews(state.login, OWN_REVIEWS_MAX + 1) }),
       state,
       now,
       ...(firstWaits === undefined ? {} : { firstWaits }),
@@ -841,12 +914,13 @@ type ItemDocument = Omit<InboxItem, 'at' | 'raisedAt' | 'jobId'> & { at: string 
 
 export type InboxDocument = Omit<
   InboxView,
-  'generatedAt' | 'needsYou' | 'recent' | 'health' | 'home'
+  'generatedAt' | 'needsYou' | 'recent' | 'own' | 'health' | 'home'
 > & {
   generatedAt: string
   home: HomeDocument
   needsYou: ItemDocument[]
   recent: ItemDocument[]
+  own?: ItemDocument[]
   health: HealthDocument
 }
 
@@ -866,11 +940,13 @@ const itemDocument = (i: InboxItem): ItemDocument => ({
 })
 
 export function inboxDocument(view: InboxView): InboxDocument {
+  const { own, ...rest } = view
   return {
-    ...view,
+    ...rest,
     generatedAt: iso(view.generatedAt),
     needsYou: view.needsYou.map(itemDocument),
     recent: view.recent.map(itemDocument),
+    ...(own === undefined ? {} : { own: own.map(itemDocument) }),
     health: healthDocument(view.health),
     home: homeDocument(view.home),
   }
@@ -958,6 +1034,7 @@ export function pullView(input: PullInput): PullView {
       number,
       reviewHold(input.state, now),
       input.firstWaits === undefined ? undefined : { until: input.firstWaits, now },
+      input.state,
     ),
     jobs: jobs.map((j) => ({
       id: j.id,
@@ -1029,6 +1106,7 @@ export function pullDocument(view: PullView): PullDocument {
         ? null
         : {
             head: view.findings.head,
+            ...(view.findings.own === true ? { own: true as const } : {}),
             holding: view.findings.holding.map(({ key: _key, dismissed, ...finding }) => ({
               ...finding,
               dismissed: dismissed === null ? null : { ...dismissed, at: iso(dismissed.at) },

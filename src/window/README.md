@@ -393,6 +393,11 @@ chosen when nothing waits there). Every repository the settings name one by one 
 something waiting or finished in the last day. The finished lists have no repository filter yet. A list row whose pull
 request is queued again or being reviewed again carries a small tag ("Queued again · place 3", "Reviewing again").
 
+**Your own.** A sixth tab, only when `/api/inbox` carries `own`: your pull requests PRowlet reviewed and did not post,
+each tagged "Reviewed, not posted" with its count of findings. It has no "View all" screen. The "Jump to" palette finds
+them too. On the page of your own pull request nothing speaks of approving: the finding notes, headings and confirmation
+dialogs say what can follow later and that nothing changes on GitHub.
+
 ## The list screens
 
 Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list

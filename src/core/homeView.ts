@@ -245,6 +245,8 @@ export type HomeJob = {
   /** When the review was claimed (reviewing) or the request was found (next). */
   at: number
   url: string | null
+  /** A queued review of the owner's own pull request, which gives way to every colleague's. */
+  own?: true
 }
 
 export type HomeInput = {

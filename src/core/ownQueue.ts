@@ -2,7 +2,17 @@
 // the queue and the day's count at every claim.
 
 import { isOwnPull } from './publication-policy.js'
-import type { QueuedJob } from './watch-types.js'
+import type { WatchStore } from './watch-ports.js'
+import type { QueuedJob, WatchState } from './watch-types.js'
+
+/** Whether a pull request PRowlet has a job for is the owner's own. */
+export function isOwnPullOf(
+  store: Pick<WatchStore, 'listPullJobs' | 'getState'>,
+  repo: string,
+  number: number,
+): boolean {
+  return isOwnPull(store.listPullJobs(repo, number, 1)[0]?.author, store.getState().login)
+}
 
 /** Whether this job gives way: the owner's own pull request that nobody asked to have reviewed by hand. */
 export function givesWay(job: QueuedJob, login: string | null): boolean {
@@ -37,6 +47,32 @@ export function colleagueDueSoon(
       !isOwnPull(job.author, login) &&
       (waits.get(job.id) ?? Infinity) - now <= COLLEAGUE_SOON_MS,
   )
+}
+
+/**
+ * The queued jobs in the order they get their turn, for a place in line and "next in line": `ordered` is the store's
+ * claim order. Colleagues' ready ones, then the owner's own; an own one that is held back for a colleague whose head is
+ * about to stand still comes after that one; heads still waiting come last, colleagues' first.
+ */
+export function turnOrder(
+  ordered: readonly QueuedJob[],
+  state: Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'>,
+  waits: ReadonlyMap<number, number>,
+  now: number,
+): QueuedJob[] {
+  const { login, followUpReadyAt, ownHeldSince } = state
+  const soon = colleagueDueSoon(ordered, login, waits, followUpReadyAt, now)
+  const turn = (job: QueuedJob): number => {
+    const own = givesWay(job, login)
+    const readyAt = waits.get(job.id)
+    if (readyAt === undefined) {
+      if (!own) return 0
+      return soon && now - (ownHeldSince[pullName(job)] ?? now) < OWN_HELD_MOST_MS ? 3 : 1
+    }
+    if (own) return 5
+    return readyAt - now <= COLLEAGUE_SOON_MS ? 2 : 4
+  }
+  return [...ordered].sort((a, b) => turn(a) - turn(b))
 }
 
 /**

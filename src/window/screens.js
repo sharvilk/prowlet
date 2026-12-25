@@ -914,6 +914,7 @@ export function palettePulls(inbox, tabs, tabsFirst = false) {
     if (i.repo !== null) waitingKeys.add(refOf(i.repo, i.number))
   }
   for (const i of inbox?.recent ?? []) add(i.repo, i.number, i.title, i)
+  for (const i of inbox?.own ?? []) add(i.repo, i.number, i.title, i)
   for (const t of tabs) add(t.repo, t.number, null, null)
   const all = [...seen.values()].map((p) => ({
     ...p,

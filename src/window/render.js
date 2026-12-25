@@ -370,6 +370,10 @@ export function runningWords(words, running = serviceRunning) {
 
 export const isConnectionLost = () => connectionLost
 
+/** What a queued review of the owner's own pull request says while it gives way (the words `stateWords.ts` has). */
+export const OWN_WAITS_WORDS = "your own, after your colleagues' ones"
+const ownWaits = (review) => (review.own === true ? ` · ${OWN_WAITS_WORDS}` : '')
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
@@ -385,7 +389,7 @@ export function reviewWords(review) {
       Number.isInteger(review.place) && review.place > 0
         ? `Queued for review · place ${review.place}`
         : 'Queued for review'
-    }${held}${stillHead(review)}`
+    }${ownWaits(review)}${held}${stillHead(review)}`
   }
   return null
 }
@@ -405,7 +409,7 @@ export function againWords(review) {
     Number.isInteger(review.place) && review.place > 0
       ? `Queued again · place ${review.place}`
       : 'Queued again'
-  }${held}${stillHead(review)}`
+  }${ownWaits(review)}${held}${stillHead(review)}`
 }
 
 /** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */
@@ -849,7 +853,9 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
         text:
           mine && (doc.story?.sameStop ?? null) !== null
             ? `Review ${name} again? It costs one review. ${doc.story.sameStop}`
-            : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`,
+            : mine && doc.findings?.own === true
+              ? `Review ${name} again? It costs one review of the latest commit. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`
+              : `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. At an unchanged commit, asking again cannot clear a serious finding; dismiss it if you disagree.`,
         facts: facts([
           [
             'Latest commit',
@@ -889,7 +895,10 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       const siblings = siblingsOf(finding, doc, mine)
       return {
         title: 'Dismiss this finding?',
-        text: `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
+        text:
+          (mine ? doc : null)?.findings?.own === true
+            ? `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. PRowlet tries to queue a review of the pull request; the answer says whether it did. Nothing changes on GitHub.`
+            : `Mark ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} as not a problem. It stops holding the approval, and PRowlet tries to queue a review of the pull request; the answer says whether it did. Other findings may still hold the approval. Nothing changes on GitHub until a review posts.`,
         facts: facts([
           ['Finding', finding === undefined ? action.id : `${finding.id} · ${finding.path}`],
           ['On this Mac', 'kept with your reason; you can undo it'],
@@ -904,7 +913,10 @@ export function confirmView(action, doc, now = Date.now(), today = null) {
       const finding = findingOf(doc, mine, action)
       return {
         title: 'Undo the dismissal?',
-        text: `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
+        text:
+          (mine ? doc : null)?.findings?.own === true
+            ? `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} is listed again, and PRowlet tries to queue a review of the pull request.`
+            : `The finding ${action.id}${finding === undefined ? '' : ` (${finding.title})`} of ${name} holds the approval again, and PRowlet tries to queue a review of the pull request.`,
         facts: facts([
           ['On this Mac', 'the dismissal and its reason stay on record, marked undone'],
         ]),
@@ -1250,7 +1262,7 @@ export function replacedLine(count) {
 }
 
 /** The lists of the lists panel, in order. */
-export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed']
+export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed', 'own']
 /** The groups of Needs you, in the order Home lists them. */
 export const HOME_GROUPS = [
   'blockers',
