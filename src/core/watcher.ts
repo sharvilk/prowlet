@@ -23,6 +23,7 @@ import {
   getViewerLogin,
   listNotificationsSince,
   probeNotifications,
+  searchOwnPulls,
   searchReviewRequests,
 } from './github-api.js'
 import { firstReviewWaits } from './firstReviewWait.js'
@@ -34,14 +35,23 @@ import type { Clock } from './ports.js'
 import { claimFailedNotification } from './notifications.js'
 import { decisionFingerprint, needsCheck } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
-import { resolveRepo, scopeOf, scopesOf, watchesNothing } from './watch-scope.js'
+import {
+  ownScopeOf,
+  ownScopesOf,
+  resolveRepo,
+  scopeOf,
+  scopesOf,
+  watchesNothing,
+} from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
+import { isOwnPull } from './publication-policy.js'
 import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
 import type {
   PendingCheck,
   PendingInput,
   PullFacts,
+  StoredCheck,
   CommentOnlyWhy,
   QueuedJob,
   RepoKey,
@@ -85,6 +95,7 @@ export type WatchEvent =
   | { type: 'teams_unreadable' }
   | { type: 'notification_pages_cut' }
   | { type: 'search_incomplete' }
+  | { type: 'own_search_failed' }
   | { type: 'confirmation_cap_reached'; left: number }
 
 export type Outcome = {
@@ -112,6 +123,13 @@ export type PassReport = {
 /** How far back a notification fetch reaches past the newest thread seen, so one updated mid-pass is not missed. */
 const SINCE_OVERLAP_MS = 2 * 60_000
 const IDENTITY_MAX_AGE_MS = 24 * 60 * 60_000
+/** The search for the owner's own pull requests is asked at most this often, however often a pass runs. */
+export const OWN_SEARCH_EVERY_MS = 5 * 60_000
+/**
+ * A pull request of the owner's opened this soon after the key was first seen on still waits for a click: GitHub's
+ * clock and this machine's are compared, and a slow one must not queue what was already open.
+ */
+const OWN_CLOCK_MARGIN_MS = 2 * 60_000
 /** In search-only mode, how often the notifications API is tried again. */
 const NOTIFICATIONS_REPROBE_MS = 60 * 60_000
 /** A failure that makes every other request pointless this pass. */
@@ -135,6 +153,9 @@ export async function watchOnce(deps: WatchDeps): Promise<PassReport> {
     malformed: 0,
     idle: false,
   }
+  // Before anything can bring a pull request in, and also when nothing is watched: the time a place turned the key on
+  // is what keeps everything open there then out of the queue.
+  noteOwnScopes(store, config, now)
   if (watchesNothing(config)) {
     report.idle = true
     store.patchState({ lastPassAt: now, lastFailure: null })
@@ -162,7 +183,14 @@ export async function watchOnce(deps: WatchDeps): Promise<PassReport> {
     if (await runStage(() => notificationsStage(deps, report, now), fail)) return finish()
     if (await runStage(() => searchStage(deps, report, viewer, now), fail)) return finish()
 
-    await confirmAll(deps, viewer, report, fail)
+    if (await confirmAll(deps, viewer, report, fail)) return finish()
+    // Last, so that nothing about it delays or ends the reading of the pull requests the owner was asked for. What it
+    // lists is read by the next pass.
+    await ownSearchStage(deps, report, viewer, now).catch((error: unknown) => {
+      if (error instanceof GithubError && !GLOBAL_FAILURES.has(error.kind)) {
+        report.events.push({ type: 'own_search_failed' })
+      } else fail(error)
+    })
   } catch (error) {
     fail(error)
   }
@@ -407,12 +435,65 @@ async function searchStage(
   if (!s.baselineDone) report.events.push({ type: 'baseline_listed', count: watched.length })
 }
 
+/**
+ * The owner's own open pull requests, in the repositories where the key is on: nothing else brings them in by
+ * itself. Which of them may queue is decided when each is read, from the time it was opened (`confirmOne`), so a
+ * search that failed or was cut off costs nothing but time.
+ */
+async function ownSearchStage(
+  deps: WatchDeps,
+  report: PassReport,
+  viewer: Viewer,
+  now: number,
+): Promise<void> {
+  const { http, store, config } = deps
+  const { ownSince, lastOwnSearchAt: last } = store.getState()
+  if (Object.keys(ownSince).length === 0) return
+  if (last !== null && now >= last && now - last < OWN_SEARCH_EVERY_MS) return
+  // Before asking, so that a search that fails waits as long as one that answers.
+  store.patchState({ lastOwnSearchAt: now })
+  const { hits, complete } = await listSearch(report, (page) => searchOwnPulls(http, page))
+  if (!complete) report.events.push({ type: 'search_incomplete' })
+
+  const items: PendingInput[] = []
+  for (const h of hits) {
+    const scope = ownScopeOf(config, h.repo)
+    if (scope === null) continue
+    const known = store.getCheck(h.repo, h.number)
+    // A decision made before the key was turned on here is made again, so that the pull request is listed.
+    const settled =
+      known !== undefined &&
+      known.checkedAt >= (ownSince[scope] ?? now) &&
+      !needsCheck(known, h.updatedAt, decisionFingerprint(config, viewer, h.repo), now)
+    if (settled) continue
+    items.push({
+      repo: h.repo,
+      number: h.number,
+      source: 'search',
+      listed: false,
+      requestAt: null,
+      eventAt: null,
+      seenUpdatedAt: h.updatedAt,
+    })
+  }
+  store.recordPending(items, now, {})
+}
+
+function noteOwnScopes(store: WatchStore, config: WatchConfig, now: number): void {
+  const before = store.getState().ownSince
+  const after = Object.fromEntries(
+    ownScopesOf(config).map((scope) => [scope, before[scope] ?? now]),
+  )
+  if (JSON.stringify(after) !== JSON.stringify(before)) store.patchState({ ownSince: after })
+}
+
+/** True means stop the pass (a global failure). */
 async function confirmAll(
   deps: WatchDeps,
   viewer: Viewer,
   report: PassReport,
   fail: (e: unknown) => boolean,
-): Promise<void> {
+): Promise<boolean> {
   const { store } = deps
   const batch = store.listPending(deps.limits.confirmationsPerPass)
   // What the limit held back, counted before the pass changes anything: a pull request still pending
@@ -420,9 +501,10 @@ async function confirmAll(
   const heldBack = store.countPending() - batch.length
   for (const p of batch) {
     if (deps.leave?.some((l) => l.repo === p.repo && l.number === p.number) === true) continue
-    if (await confirmOne(deps, viewer, p, report, fail)) return
+    if (await confirmOne(deps, viewer, p, report, fail)) return true
   }
   if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
+  return false
 }
 
 /**
@@ -443,6 +525,20 @@ function askedOrReviewed(store: WatchStore, repos: readonly string[], number: nu
     store
       .listPullJobs(repo, number, JOBS_LOOKED_AT)
       .some((j) => !j.dry && (j.promoted || j.state === 'reviewing' || j.state === 'done')),
+  )
+}
+
+/** Whether PRowlet finished a live review of this pull request at a head other than this one. */
+function reviewedElsewhere(
+  store: WatchStore,
+  repos: readonly string[],
+  number: number,
+  headSha: string,
+): boolean {
+  return repos.some((repo) =>
+    store
+      .listPullJobs(repo, number, JOBS_LOOKED_AT)
+      .some((j) => !j.dry && j.state === 'done' && j.headSha !== headSha),
   )
 }
 
@@ -546,17 +642,35 @@ async function confirmOne(
 
   // The repository GitHub says the pull request is in now decides the allow-list and keys the job.
   const fingerprint = decisionFingerprint(config, viewer, pull.repo)
-  const verdict = gate(pull, viewer, config, {
-    ownAsked: ownerAskedFor(store, [p.repo, pull.repo], p.number),
-  })
+  const names = [...new Set([p.repo, pull.repo])]
+  const asked = ownerAskedFor(store, names, p.number)
+  const verdict = gate(pull, viewer, config, { ownAsked: asked })
   if (!verdict.ok) {
     skip(verdict.reason, { fingerprint, nowIn: pull.repo })
     return false
   }
+  const ownScope = isOwnPull(pull.author.login, viewer.login) ? ownScopeOf(config, pull.repo) : null
+  const check: StoredCheck = {
+    repo: p.repo,
+    number: p.number,
+    seenUpdatedAt: p.seenUpdatedAt,
+    verdict: 'accepted',
+    reason: null,
+    baseline: previous?.baseline === true,
+    checkedAt: clock.now(),
+    fingerprint,
+    detail: null,
+  }
+  // New commits on a pull request of the owner's that was already reviewed: whether and when they are read again is
+  // the follow-up's to say, with its switch and its quiet period, so nothing is queued here.
+  if (ownScope !== null && !asked && reviewedElsewhere(store, names, p.number, pull.headSha)) {
+    store.saveCheck(check)
+    return false
+  }
   const scope = scopeOf(config, pull.repo)
   // The first start's backlog is for what the owner has not said anything about yet.
-  const baseline =
-    !askedOrReviewed(store, [...new Set([p.repo, pull.repo])], p.number) &&
+  const listedAtFirstStart = (): boolean =>
+    !askedOrReviewed(store, names, p.number) &&
     isBaseline({
       previouslyBaseline: previous?.baseline === true,
       listed: p.listed,
@@ -568,18 +682,17 @@ async function confirmOne(
       listingCoversRepo:
         state.baselineComplete && scope !== null && state.baselineScopes.includes(scope),
     })
+  // One of the owner's own queues itself only when it was opened after the key was turned on where it is.
+  const baseline =
+    ownScope === null
+      ? listedAtFirstStart()
+      : !asked &&
+        (check.baseline ||
+          p.listed ||
+          Date.parse(pull.createdAt) <
+            (state.ownSince[ownScope] ?? clock.now()) + OWN_CLOCK_MARGIN_MS)
   const saved = store.saveCheck(
-    {
-      repo: p.repo,
-      number: p.number,
-      seenUpdatedAt: p.seenUpdatedAt,
-      verdict: 'accepted',
-      reason: null,
-      baseline,
-      checkedAt: clock.now(),
-      fingerprint,
-      detail: null,
-    },
+    { ...check, baseline },
     {
       repo: pull.repo,
       number: pull.number,

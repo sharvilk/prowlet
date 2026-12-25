@@ -3,7 +3,7 @@
 // temporary) not too long has passed.
 
 import type { WatchConfig } from './watch-scope.js'
-import { resolveRepo } from './watch-scope.js'
+import { ownPullRequestsFor, resolveRepo } from './watch-scope.js'
 import type { RepoKey, SkipReason, StoredCheck, Viewer } from './watch-types.js'
 
 /** Refusals that may clear by themselves, tried again this long after they were recorded. */
@@ -20,6 +20,8 @@ export function decisionFingerprint(config: WatchConfig, viewer: Viewer, repo: R
     [...config.skipAuthors].sort(),
     viewer.login.toLowerCase(),
     viewer.teamIds === null ? null : [...viewer.teamIds].sort((a, b) => a - b),
+    // only where it is on, so that a configuration without the key keeps the decisions it has
+    ...(ownPullRequestsFor(config, repo) === 'off' ? [] : ['own']),
   ])
 }
 

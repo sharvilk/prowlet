@@ -1,7 +1,7 @@
 // The gate: whether one pull request, read fresh from GitHub, is to be reviewed. A pure function
 // with one reason per refusal, so the queue can say why a pull request was left alone.
 
-import { resolveRepo } from './watch-scope.js'
+import { ownPullRequestsFor, resolveRepo } from './watch-scope.js'
 import type { WatchConfig } from './watch-scope.js'
 import type { GateVerdict, PullFacts, Viewer } from './watch-types.js'
 
@@ -25,8 +25,9 @@ export function stillRequested(
 }
 
 /**
- * `ownAsked`: the owner asked for this review by hand. It lets their own pull request through, past the rules that are
- * about who wrote it and who was asked; a draft and a skip label still hold it.
+ * The owner's own pull request passes where `own_pull_requests` is not `off`, or with `ownAsked` (the owner asked for
+ * this review by hand), past the rules that are about who wrote it and who was asked; a draft and a skip label still
+ * hold it.
  */
 export function gate(
   pull: PullFacts,
@@ -38,7 +39,9 @@ export function gate(
   if (!allowed) return { ok: false, reason: 'repo_not_allowed' }
   if (pull.state !== 'open' || pull.merged) return { ok: false, reason: 'not_open' }
   const own = same(pull.author.login, viewer.login)
-  if (own && !ownAsked) return { ok: false, reason: 'own_pull_request' }
+  if (own && !ownAsked && ownPullRequestsFor(config, pull.repo) === 'off') {
+    return { ok: false, reason: 'own_pull_request' }
+  }
   if (!own && pull.author.isBot) return { ok: false, reason: 'bot_author' }
   if (!own && config.skipAuthors.some((a) => same(a, pull.author.login))) {
     return { ok: false, reason: 'author_skipped' }

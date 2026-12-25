@@ -112,6 +112,11 @@ One pass: watchOnce(deps)                                                       
                                       it as skipped `unreadable` (GitHub's words in `detail`)
         refused (403, not a rate limit) ─► skipped as forbidden, no back-off
         accepted ─► one job: queued, or backlog when it was already requested at the first start
+        │
+        ▼
+ your own pull requests, only where `own_pull_requests` is on, at most every 5 minutes
+   GET /search/issues?q=is:pr is:open archived:false author:@me             (100 a page, 10 pages at most)
+   ─► pending rows, read by the NEXT pass (see "Your own pull requests in the queue")
 ```
 
 The login is kept for a day to spare calls, but each `start` and each `run --once` forgets it first, so a login switched with `gh auth switch` is read again at the next start or run (a `run --once` from cron reads `/user` and `/user/teams` on every tick, two calls), and a 401 forgets it for the next pass.
@@ -148,7 +153,7 @@ One pure function, `gate(pull, viewer, config, { ownAsked })`, with one reason p
 | --- | --- | --- |
 | 1 | `repo_not_allowed` | the repository is not on the allow-list |
 | 2 | `not_open` | closed or merged |
-| 3 | `own_pull_request` | the author is the owner (compared without case) and they did not ask for the review |
+| 3 | `own_pull_request` | the author is the owner (compared without case), `own_pull_requests` is `off` for the repository, and they did not ask for the review |
 | 4 | `bot_author` | the author's type is `Bot` or the login ends in `[bot]` |
 | 5 | `author_skipped` | the author is in `skip.authors` |
 | 6 | `draft` | the pull request is a draft |
@@ -168,11 +173,13 @@ The exception is a waiting job of either kind whose owner was taken off by hand,
 for the follow-up of a standing request only comments (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
 own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
-**Your own pull request.** Nobody is asked to review it, so only your own ask brings it in. `prowlet review` on one
+**Your own pull request.** Nobody is asked to review it. Where `own_pull_requests` is `private` or `post` it passes
+the gate and the watcher looks for it (see "Your own pull requests in the queue"); where it is `off` (the default) only
+your own ask brings it in. `prowlet review` on one
 that has no job reads it, and when it is yours, open, not a draft and without a skip label, makes the job itself
 (anybody else's still needs to have been seen asking). The gate then skips the rules on bot authors, `skip.authors` and
-requested reviewers for it; a draft and a skip label still hold it. The ask stays through a push that lands before its
-turn: the newest job being one you asked for is what the watcher and the claim go by. This works whatever
+requested reviewers for it; a draft and a skip label still hold it, asked or not. The ask stays through a push that lands before its
+turn: the newest job being one you asked for is what the watcher and the claim go by. Asking works whatever
 `own_pull_requests` says; what reaches GitHub is in "Your own pull request" under "Publishing a review".
 
 ```
@@ -194,7 +201,7 @@ reads (the parsed `config.toml`):
 allow = "list"                       # "list" (default): only [repos.*] entries.  "all": every repository
                                      # where the owner's review is requested.
 safety_net_search_minutes = 5        # 1 or more
-own_pull_requests = "off"            # "off" (default), "private" or "post"; also in a repository's entry, which wins. Your own pull requests are not found by themselves yet; `prowlet review` takes one
+own_pull_requests = "off"            # "off" (default), "private" or "post"; also in a repository's entry, which wins. See "Your own pull requests in the queue"
 
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
@@ -303,6 +310,55 @@ Known limits (written down, not fixed):
   listing and runs `prowlet review` for it; nothing is reviewed on its own. Detecting a fresh re-request on one would need the
   pull request's timeline.
 
+## Your own pull requests in the queue
+
+Nothing tells the watcher about a pull request you opened, so where `own_pull_requests` is `private` or `post` it asks
+for them: a second search, `is:pr is:open archived:false author:@me`, on a timer of its own (`lastOwnSearchAt`), at
+most once every five minutes and never when no listed repository has the key on. Without the key, or with `off`, no
+request is added and the decision fingerprints are the same as before the key existed.
+
+GitHub limits its search endpoints on their own, to 30 requests a minute for a signed-in token, apart from the hourly
+limit of the other requests ([GitHub's REST search documentation](https://docs.github.com/en/rest/search/search#rate-limit)).
+This search costs one request per 100 open pull requests of yours, ten at most: at most 10 requests in five minutes on
+top of the review-request search.
+
+**What queues by itself.** Only a pull request opened after the key was turned on for its repository. Everything open
+then is kept as backlog, for `prowlet review` or the window's Review, one at a time:
+
+```text
+ every pass, before anything is read: ownSince = { place: the time the key was first seen on there }
+     a place is an entry of the allow-list, or '*' with allow = "all" (repositories that have no entry)
+
+ an own pull request is read (found by the author search, a notification or the review-request search)
+   opened at or after ownSince + 2 minutes ─► queued
+   opened before ───────────────────────────► backlog   (unless you asked for it and it still waits)
+```
+
+The time is compared with GitHub's `created_at`, not with what a search listed, so a search that failed, was cut off
+or ran late puts nothing old into the queue, and neither does a restart (the times are stored). The two minutes cover a
+slow local clock: a pull request opened right after turning the key on waits for a click.
+
+- A draft that existed when the key was turned on goes to the backlog when it is made ready; one opened later is
+  queued when it is ready.
+- A place that turns the key off is forgotten, also when nothing is watched any more. Turned on again, it starts over:
+  what was opened in between is backlog too.
+- A repository added to the allow-list, or given an entry of its own, starts when the watcher first sees it, so its
+  open pull requests are backlog.
+- A decision made before the key was last turned on for that place is made again when the author search lists the
+  pull request, so one skipped as `own_pull_request`, or dropped while the key was off, is listed.
+- A pull request both searches find is one pending row and one job.
+
+**After a review.** Once PRowlet has finished a live review of one, the watcher queues nothing for its new commits by
+itself: the review-request rules do not apply to it, and it would skip `[rereview]` and its quiet period.
+`prowlet review` takes the new head.
+
+**When it goes wrong.** The author search runs last in a pass, after the pull requests you were asked for have been
+read. A failure of this search alone (a server error, a refused or malformed answer, the network) adds the
+`own_search_failed` event ("the search for your own pull requests failed: it is asked again in a few minutes"), sets no
+pass failure and so no back-off. A rejected token or a rate limit is the pass's failure, as anywhere. A cut-off listing
+adds `search_incomplete`. What it lists is read by the next pass, so a `run --once` queues it on the run after.
+Nothing alerts on either event.
+
 ## Dedupe
 
 A job is unique on repository, pull request number and head commit. Seen again (a notification and the search both
@@ -355,7 +411,8 @@ not ask for writes nothing.
 ## When a decided pull request is read again (`recheck.ts`)
 
 A skip is kept with its reason and a fingerprint of what the decision depended on: the allow-list verdict, the
-repository's settings, the skip labels and authors, the owner's login and team ids. A search hit is read again when
+repository's settings, the skip labels and authors, the owner's login and team ids, and whether `own_pull_requests` is on
+(left out where it is off). A search hit is read again when
 its `updated_at` changed, when the fingerprint changed (the teams became readable, `teams` was switched on, the
 repository was allowed), and, for a refusal that may be temporary (`forbidden`, `unreadable`), six hours after it was
 recorded. Re-opening a pull request starts its count of failed reads again. A notification re-opens a pull request when it is newer than the last one seen.
@@ -1298,7 +1355,7 @@ account cannot read stays listed, because the pull read itself fails and the ite
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as
 `teams_unreadable`), `notification_pages_cut` (a window was longer than a pass; it continues next pass),
-`search_incomplete`, `confirmation_cap_reached` (with how many wait). The report also counts `malformed` elements
+`search_incomplete`, `own_search_failed`, `confirmation_cap_reached` (with how many wait). The report also counts `malformed` elements
 skipped and `ignored` candidates outside the allow-list.
 
 No alerts watch the watcher yet; the report and the stored `lastFailure` are what a status command will read.

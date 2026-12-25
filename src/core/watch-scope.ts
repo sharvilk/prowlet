@@ -517,6 +517,26 @@ export function ownPullRequestsFor(config: WatchConfig, repo: RepoKey): OwnPullR
   return settings.ownPullRequests ?? config.ownPullRequests ?? 'off'
 }
 
+/**
+ * The place a repository's `own_pull_requests` is counted from: the entry whose settings apply to it, or '*' when it
+ * has none; null where the setting is off.
+ */
+export function ownScopeOf(config: WatchConfig, repo: RepoKey): string | null {
+  if (ownPullRequestsFor(config, repo) === 'off') return null
+  const entry =
+    config.repos.find((r) => r.pattern === repo) ??
+    config.repos.find((r) => matches(r.pattern, repo))
+  return entry?.pattern ?? '*'
+}
+
+/** Every place `own_pull_requests` is on now (see `ownScopeOf`): none means nobody's own pull requests are looked for. */
+export function ownScopesOf(config: WatchConfig): string[] {
+  const on = (own: OwnPullRequests | undefined): boolean =>
+    (own ?? config.ownPullRequests ?? 'off') !== 'off'
+  const listed = config.repos.filter((r) => on(r.settings.ownPullRequests)).map((r) => r.pattern)
+  return config.allow === 'all' && on(undefined) ? [...listed, '*'] : listed
+}
+
 /** The allow-list entry that covers a repository: '*' when everything is watched, null when none does. */
 export function scopeOf(config: WatchConfig, repo: RepoKey): string | null {
   if (config.allow === 'all') return '*'

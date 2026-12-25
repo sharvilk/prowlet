@@ -217,6 +217,13 @@ export type WatchState = {
   /** Set while a long notification window is being read page by page across passes. */
   notificationsResume: { before: string; nextSince: string; etag: string | null } | null
   lastSearchAt: number | null
+  /**
+   * Where `own_pull_requests` is on (an allow-list entry, or '*'), and when the watcher first saw it on there: the
+   * owner's pull requests opened before that wait in the backlog. A place that turns it off is forgotten.
+   */
+  ownSince: Readonly<Record<string, number>>
+  /** When the search for the owner's own pull requests was last asked, whether or not it answered. */
+  lastOwnSearchAt: number | null
   mode: DiscoveryMode
   modeReason: string | null
   /** When search-only mode last tried the notifications API again. */
@@ -421,6 +428,8 @@ export const INITIAL_WATCH_STATE: WatchState = {
   notificationsSince: null,
   notificationsResume: null,
   lastSearchAt: null,
+  ownSince: {},
+  lastOwnSearchAt: null,
   mode: 'notifications',
   modeReason: null,
   notificationsProbeAt: null,

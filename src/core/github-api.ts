@@ -25,6 +25,8 @@ import type { PullFacts, RepoKey } from './watch-types.js'
 
 /** Open pull requests that ask the owner, or one of their teams, for a review. */
 export const REVIEW_REQUESTED_QUERY = 'is:pr is:open archived:false review-requested:@me'
+/** The owner's own open pull requests. */
+export const OWN_PULLS_QUERY = 'is:pr is:open archived:false author:@me'
 /** Days back that `recentlyReviewedQuery` looks for updates to pull requests the owner has reviewed. */
 export const RECENTLY_REVIEWED_DAYS = 30
 export const SEARCH_PAGE_SIZE = 100
@@ -259,6 +261,10 @@ export async function listNotificationsSince(
 
 export async function searchReviewRequests(http: GithubHttp, page: number): Promise<SearchPage> {
   return searchPage(http, REVIEW_REQUESTED_QUERY, page)
+}
+
+export async function searchOwnPulls(http: GithubHttp, page: number): Promise<SearchPage> {
+  return searchPage(http, OWN_PULLS_QUERY, page)
 }
 
 async function searchPage(http: GithubHttp, query: string, page: number): Promise<SearchPage> {

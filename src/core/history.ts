@@ -194,6 +194,8 @@ export function watchEventSentence(event: WatchEvent): string {
       return 'more notifications than one pass reads: the rest wait for the next pass'
     case 'search_incomplete':
       return 'GitHub cut the search short: some requests may be missed until the next one'
+    case 'own_search_failed':
+      return 'the search for your own pull requests failed: it is asked again in a few minutes'
     case 'confirmation_cap_reached':
       return `left for the next pass to read: ${plural(event.left, 'request')}`
   }
