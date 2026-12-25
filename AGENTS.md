@@ -104,7 +104,8 @@ Build by these:
 - **Tests** under `tests/` mirroring `src/`, with `node:test`; no untested code; deterministic.
 - **Comments** describe behaviour and why, briefly. No ticket, issue or pull request numbers in source.
 - **A README beside each module** explains how it works: what it does, how its pieces connect (ASCII diagrams), what it
-  stores and where, worked examples, and every error a user can see. Update it in the same change as the code.
+  stores and where, worked examples, and every error a user can see. Update it in the same change as the code. A change
+  to how PRowlet decides to behave also changes `HOW-IT-DECIDES.md`, in the same pull request.
 - **Docs** state their purpose in the first screen and have a table of contents; diagrams are ASCII, placed before the
   prose they explain.
 - **Nothing private in a public place.** No token, no personal data, no path of a private machine, in code, comments,
@@ -134,7 +135,8 @@ inside the repository (gitignored). Commits follow Conventional Commits. Pull re
 shape of `.github/PULL_REQUEST_TEMPLATE.md`: what and why, how it was tested, the checklist. Every pull request waits for
 the owner's explicit approval of that pull request before it merges. Once one merges or closes, remove its worktree and
 delete its branch. Push after every commit on a feature branch. Never `Co-Authored-By` or any AI-attribution footer in
-commits or pull request text.
+commits or pull request text. The maintainer pushes with `pnpm push`, which runs CI on a trial branch first and
+pushes the branch only once its checks have passed; it refuses a branch that belongs to another remote.
 
 ## Releases
 
