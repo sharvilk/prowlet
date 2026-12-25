@@ -136,6 +136,13 @@ describe('when only your own wait', () => {
     assert.equal(describeNextAction(idle, 'UTC'), `waiting: ${WORDS}`)
   })
 
+  it('`status` says what is waited for when none of them may start yet', async () => {
+    put(1, OWNER, 60)
+    // as a claim leaves it once it has held this one back
+    store.patchState({ followUpReadyAt: T0 + 5 * MIN, ownHeldSince: { 'acme/api#1': T0 } })
+    assert.match(await run('status'), new RegExp(`next +waiting: ${WORDS}`))
+  })
+
   it('`queue` and `status` say it on their rows', async () => {
     put(1, OWNER, 60)
     put(2, 'sam-author', 1)

@@ -22,6 +22,7 @@ import { render } from '../../src/core/tui-render.js'
 import { initialState, reduce } from '../../src/core/tui-state.js'
 import type { Snapshot } from '../../src/core/tui-state.js'
 import type { FindingsView } from '../../src/core/findingDismissals.js'
+import type { StoredNotification } from '../../src/core/notifications.js'
 import type { PullView } from '../../src/core/views.js'
 import type { Ports } from '../../src/core/ports.js'
 import type {
@@ -94,8 +95,10 @@ const KINDS: Record<string, KeptFinding[]> = {
   minor: [kept('a', { severity: 'minor' })],
   nit: [kept('a', { severity: 'nit' })],
   security: [kept('a', { category: 'security', lens: 'security' })],
-  question: [kept('a', { severity: 'minor', verdict: 'question', lens: 'intent' })],
-  follows: [kept('a', { severity: 'minor', fixFirst: false } as Partial<KeptFinding>)],
+  question: [kept('a', { severity: 'minor', verdict: 'question' })],
+  follows: [
+    kept('a', { severity: 'minor', mustFix: { must: false, why: '' } } as Partial<KeptFinding>),
+  ],
   noted: [kept('a', { noteAside: 'N1' })],
   twins: [kept('a', {}), kept('b', {})],
   none: [],
@@ -175,6 +178,27 @@ function textOf(node: unknown): string {
     .join(' ')
 }
 
+const notice = (number: number): StoredNotification =>
+  ({
+    id: 1,
+    jobId: 1,
+    kind: 'needs_you',
+    repo: 'acme/api',
+    number,
+    headSha: HEAD,
+    title: `change ${number}`,
+    summary: 'Fix before merging: 1 finding.',
+    counts: null,
+    reviewId: null,
+    condition: null,
+    episode: null,
+    dry: false,
+    createdAt: T0,
+    notifiedAt: T0,
+    lastTouchedAt: null,
+    handledAt: null,
+  }) as unknown as StoredNotification
+
 async function everyView(mode: string, number: number): Promise<string> {
   const said: string[] = [await run(mode, 'findings', `acme/api#${number}`)]
   const record = store.getLatestReviewRecord('acme/api', number)
@@ -190,7 +214,8 @@ async function everyView(mode: string, number: number): Promise<string> {
   const pull = pullView({
     repo: 'acme/api',
     number,
-    notifications: [],
+    // the needs-you notice of a private review, which the page shows as its stop card
+    notifications: [notice(number)],
     jobs: store.listJobs(),
     outcomes: store.listOutcomes('acme/api', number),
     events: [],
@@ -212,10 +237,13 @@ async function everyView(mode: string, number: number): Promise<string> {
   const page = pullJs.pullView(doc, T0)
   for (const tab of ['review', 'files']) said.push(textOf(pullJs.pullView(doc, T0, tab)))
   said.push(textOf(page))
+  assert.match(textOf(page), /Fix before merging: 1 finding/)
+  // a page whose cards do not carry the findings draws each one apart, under its own heading
+  said.push(textOf(pullJs.pullView({ ...doc, detail: null }, T0)))
   for (const f of view.holding) {
     const action = { repo: 'acme/api', number, id: f.id, head: HEAD, ref: f.ref }
     for (const kind of ['dismiss-finding', 'undismiss-finding'])
-      said.push(render.confirmView({ ...action, action: kind }, doc, T0).text)
+      said.push(render.confirmView({ ...action, kind }, doc, T0).text)
     said.push(
       await run(
         mode,
@@ -230,7 +258,7 @@ async function everyView(mode: string, number: number): Promise<string> {
     said.push(await run(mode, 'findings', `acme/api#${number}`))
     said.push(await run(mode, 'undismiss-finding', `acme/api#${number}`, f.id))
   }
-  said.push(render.confirmView({ action: 'review-pull', repo: 'acme/api', number }, doc, T0).text)
+  said.push(render.confirmView({ kind: 'review-again', repo: 'acme/api', number }, doc, T0).text)
   said.push(...store.listPullEvents('acme/api', number, 100).map((e) => e.detail))
   said.push(...(await terminal(mode, number, pull, view)))
   return said.join('\n')
@@ -325,6 +353,45 @@ describe('a review of your own that raised no notice is found', () => {
     assert.equal(view.own?.length, OWN_REVIEWS_MAX)
     assert.equal(view.ownTruncated, true)
     assert.equal(view.own?.[0]?.number, OWN_REVIEWS_MAX + 3)
+  })
+
+  it('drops one whose newer review was posted', () => {
+    review(7, [])
+    const at = T0 - 1000
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 7,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: at,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: 7,
+        headSha: sha(2),
+        baseSha: sha(0xb1),
+        baseRef: 'main',
+        title: 'change 7',
+        author: OWNER,
+        via: 'user',
+        state: 'queued',
+        source: 'search',
+      },
+    )
+    const claimed = store.claimNext(at)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', at, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 12,
+      postedHead: sha(2),
+      repositoryId: '1',
+    })
+    assert.equal(readInbox(store, { held: false }, 'UTC', T0).own, undefined)
   })
 
   it('changes nothing where there is none', async () => {
