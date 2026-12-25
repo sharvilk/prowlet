@@ -9,8 +9,9 @@
 //                     repository; otherwise the folder is walked, skipping .git, node_modules, dist, .test-dist,
 //                     .stage, .worktrees, .scratch and the .leak-needles file itself
 //   --require-needles fail when no needles are configured; REQUIRE_NEEDLES=true in the environment does the same.
-//                     CI sets it for a push and for a pull request from this repository; a fork's pull request
-//                     and dependabot's get no secret, and the scan then passes with a notice
+//                     CI sets it for a push, for a run started on a branch and for a pull request from this
+//                     repository; a fork's pull request and dependabot's get no secret, and the scan then passes with
+//                     a notice
 //
 // The needles are LEAK_SCAN_EXTRA (a repository secret in CI), else the gitignored `.leak-needles` in the folder.
 // A symlink is scanned as its target text and its path, and one whose target is absolute or outside the folder is a

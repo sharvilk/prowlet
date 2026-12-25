@@ -1,0 +1,46 @@
+[
+  {
+    "attempt": 1,
+    "conclusion": "success",
+    "createdAt": "2026-12-24T21:44:56Z",
+    "databaseId": 51672417209,
+    "event": "push",
+    "headBranch": "main",
+    "headSha": "33de7eb37fcf6145ae9dfcccf4ad7c6f310614f2",
+    "status": "completed",
+    "url": "https://github.com/sharvilk/prowlet/actions/runs/51672417209"
+  },
+  {
+    "attempt": 1,
+    "conclusion": "success",
+    "createdAt": "2026-12-24T21:13:41Z",
+    "databaseId": 51668052811,
+    "event": "pull_request",
+    "headBranch": "chore/release-0.1.0-beta.22",
+    "headSha": "8bb5aedeed519699dc8d26277529d44514149181",
+    "status": "completed",
+    "url": "https://github.com/sharvilk/prowlet/actions/runs/51668052811"
+  },
+  {
+    "attempt": 1,
+    "conclusion": "success",
+    "createdAt": "2026-12-24T21:11:38Z",
+    "databaseId": 51667761138,
+    "event": "push",
+    "headBranch": "main",
+    "headSha": "6862336187cc96cbe22c8228621e0af8ebecb3c6",
+    "status": "completed",
+    "url": "https://github.com/sharvilk/prowlet/actions/runs/51667761138"
+  },
+  {
+    "attempt": 1,
+    "conclusion": "success",
+    "createdAt": "2026-12-24T21:05:46Z",
+    "databaseId": 51666921827,
+    "event": "pull_request",
+    "headBranch": "feature/must-fix-first",
+    "headSha": "e29780bd5a274dc107cda0b6ae90a36b35170bf1",
+    "status": "completed",
+    "url": "https://github.com/sharvilk/prowlet/actions/runs/51666921827"
+  }
+]

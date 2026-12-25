@@ -1,0 +1,110 @@
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6520961Z     not ok 8 - after a Comment was posted, before it was recorded: the Comment is found and recorded as posted # TODO documented gap: no record is written before a Comment, so nothing marks the job
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6521738Z       ---
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6522038Z       duration_ms: 30.972353
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6522363Z       type: 'test'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6522918Z       location: '/home/runner/work/prowlet/prowlet/.test-dist/tests/core/crash-recovery.test.js:203:5'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6523717Z       failureType: 'testCodeFailure'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6524090Z       error: |-
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6524430Z         the posted Comment is recorded
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6524786Z         + actual - expected
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6525105Z         
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6525394Z         + []
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6525676Z         - [
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6525959Z         -   [
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6526259Z         -     'posted',
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6526574Z         -     9000
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6526922Z         -   ]
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6527213Z         - ]
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6527493Z         
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6527779Z       code: 'ERR_ASSERTION'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6528114Z       name: 'AssertionError'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6528456Z       expected:
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6528748Z         0:
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6529043Z           0: 'posted'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6529396Z           1: 9000
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6529691Z       actual:
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6530017Z       operator: 'deepStrictEqual'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6530369Z       stack: |-
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6531009Z         TestContext.<anonymous> (file:///home/runner/work/prowlet/prowlet/.test-dist/tests/core/crash-recovery.test.js:210:16)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6531725Z         async Test.run (node:internal/test_runner/test:1054:7)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6532354Z         async Suite.processPendingSubtests (node:internal/test_runner/test:744:7)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:14.6532831Z       ...
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8275870Z     not ok 2 - has a phrase of its own, short enough to show whole
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8275948Z       ---
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8276036Z       duration_ms: 97.433747
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8276121Z       type: 'test'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8276460Z       location: '/home/runner/work/prowlet/prowlet/.test-dist/tests/core/menubar-reasons.test.js:114:5'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8276583Z       failureType: 'testCodeFailure'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277016Z       error: 'no menu phrase for: PRowlet approves nothing above a nit here.'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277114Z       code: 'ERR_ASSERTION'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277211Z       name: 'AssertionError'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277294Z       expected: true
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277385Z       actual: false
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277472Z       operator: '=='
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277556Z       stack: |-
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8277970Z         TestContext.<anonymous> (file:///home/runner/work/prowlet/prowlet/.test-dist/tests/core/menubar-reasons.test.js:117:20)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8278129Z         Test.runInAsyncScope (node:async_hooks:214:14)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8278288Z         Test.run (node:internal/test_runner/test:1047:25)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8278521Z         Suite.processPendingSubtests (node:internal/test_runner/test:744:18)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8278700Z         Test.postRun (node:internal/test_runner/test:1173:19)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8278857Z         Test.run (node:internal/test_runner/test:1101:12)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8278976Z         async Promise.all (index 0)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8279151Z         async Suite.run (node:internal/test_runner/test:1442:7)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8279407Z         async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8279484Z       ...
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8281468Z not ok 623 - every reason an item can wait
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8281539Z   ---
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8281630Z   duration_ms: 844.045776
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8281713Z   type: 'suite'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8282022Z   location: '/home/runner/work/prowlet/prowlet/.test-dist/tests/core/menubar-reasons.test.js:99:1'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8282131Z   failureType: 'subtestsFailed'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8282220Z   error: '1 subtest failed'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8282312Z   code: 'ERR_TEST_FAILURE'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.8282379Z   ...
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002205Z     not ok 2 - leaves every prompt byte for byte as it was when there are no notes
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002286Z       ---
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002378Z       duration_ms: 1.600959
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002462Z       type: 'test'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002786Z       location: '/home/runner/work/prowlet/prowlet/.test-dist/tests/core/ownerNotes.test.js:109:5'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002912Z       failureType: 'testCodeFailure'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9002990Z       error: |-
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9003129Z         followup
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9003408Z         + actual - expected
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9003486Z         
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9003718Z         + '189909181e7b8e2b14b9f2e4876e770ae6bdbe759978fa7b8b30d750ab9ea763'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9003954Z         - 'adb533d8cdb9e310ed5424345d9edaf10b1469f13de2545be615a57e2dab8982'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004035Z         
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004177Z       code: 'ERR_ASSERTION'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004273Z       name: 'AssertionError'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004536Z       expected: 'adb533d8cdb9e310ed5424345d9edaf10b1469f13de2545be615a57e2dab8982'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004776Z       actual: '189909181e7b8e2b14b9f2e4876e770ae6bdbe759978fa7b8b30d750ab9ea763'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004877Z       operator: 'strictEqual'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9004960Z       stack: |-
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9005368Z         TestContext.<anonymous> (file:///home/runner/work/prowlet/prowlet/.test-dist/tests/core/ownerNotes.test.js:113:24)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9005527Z         Test.runInAsyncScope (node:async_hooks:214:14)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9005691Z         Test.run (node:internal/test_runner/test:1047:25)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9005929Z         Suite.processPendingSubtests (node:internal/test_runner/test:744:18)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9006108Z         Test.postRun (node:internal/test_runner/test:1173:19)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9006265Z         Test.run (node:internal/test_runner/test:1101:12)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9006384Z         async Promise.all (index 0)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9006567Z         async Suite.run (node:internal/test_runner/test:1442:7)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9006821Z         async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9006901Z       ...
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9011328Z not ok 721 - the owner’s notes in the prompts
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9011405Z   ---
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9011496Z   duration_ms: 4.903166
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9011585Z   type: 'suite'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9011890Z   location: '/home/runner/work/prowlet/prowlet/.test-dist/tests/core/ownerNotes.test.js:92:1'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9012004Z   failureType: 'subtestsFailed'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9012097Z   error: '1 subtest failed'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9012189Z   code: 'ERR_TEST_FAILURE'
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:47:37.9012322Z   ...
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7467863Z     # Subtest: keeps the zone it has when told one the browser does not know
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468620Z # tests 11712
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468666Z # suites 1843
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468716Z # pass 11708
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468763Z # fail 2
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468809Z # cancelled 0
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468888Z # skipped 1
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468934Z # todo 1
+build & test (node 22)	UNKNOWN STEP	2026-12-24T20:49:01.7468992Z # duration_ms 119214.208568
