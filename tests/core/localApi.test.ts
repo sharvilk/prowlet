@@ -85,6 +85,8 @@ const LOCK = { held: true as const, pid: 4123 }
 const signedOver = (token: string, times: string): string =>
   `v1.${times}.${hmacBase64Url(token, `${SESSION_LABEL}${times}`)}`
 const signed = (token: string, at: number): string => signedOver(token, `${at}`)
+/** The version every handler of this file says it is. */
+const APP_VERSION = '9.8.7'
 /** The session the default request carries: signed with the rig's token at the start of the test clock. */
 const SID = signed(TOKEN, T0)
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
@@ -183,6 +185,7 @@ function rig(
     })
   let counted = count(store)
   const raw = createLocalApi({
+    version: APP_VERSION,
     notes: NO_NOTES,
     token: TOKEN,
     safeEqual,
@@ -2403,6 +2406,12 @@ describe('the pulse and the pull request cache', () => {
     assert.equal(times(r, 'listRecent'), 0)
   })
 
+  it('names the version of PRowlet that is running, so an open window can tell an upgrade', async () => {
+    const r = rig()
+    const body = parse(await get(r, '/api/pulse')) as { app: string }
+    assert.equal(body.app, APP_VERSION)
+  })
+
   it('has a mark that changes with any write to the store', async () => {
     const r = rig()
     const before = (parse(await get(r, '/api/pulse')) as Pulse).mark
@@ -2958,6 +2967,7 @@ describe('the actions', () => {
     const r = rig()
     // a rig whose first action waits: build a second handler over the same store
     const raw = createLocalApi({
+      version: APP_VERSION,
       notes: NO_NOTES,
       token: TOKEN,
       safeEqual,
@@ -3125,6 +3135,7 @@ function bare(over: Partial<LocalApiDeps> = {}): {
   const clock = fixedClock(T0)
   const refusals: RefusalKind[] = []
   const handle = createLocalApi({
+    version: APP_VERSION,
     notes: NO_NOTES,
     token: TOKEN,
     safeEqual,

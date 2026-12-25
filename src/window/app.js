@@ -35,6 +35,7 @@ import {
   cannotReadView,
   charCount,
   checkAnswers,
+  claimReload,
   closeTab,
   FULL_READ_MS,
   FETCH_TIMEOUT_MS,
@@ -44,6 +45,7 @@ import {
   frameErrorView,
   hashAction,
   holdWords,
+  holdsUnsaved,
   loadedScreen,
   isPaletteKey,
   isPaletteShortcut,
@@ -70,6 +72,7 @@ import {
   reasonKey,
   PULSE_MS,
   PULSE_TIMEOUT_MS,
+  pulseApp,
   pulseFailed,
   pulseSucceeded,
   readFailed,
@@ -215,6 +218,33 @@ history.scrollRestoration = 'manual'
 let poll = newPoll()
 let health = null
 let statusShown = null
+
+// The version of PRowlet this page was read from (the first one a pulse names) and the latest one a pulse named.
+let pageVersion = null
+let serviceVersion = null
+
+function noteVersion(body) {
+  const version = pulseApp(body)
+  if (version === null) return
+  pageVersion ??= version
+  serviceVersion = version
+}
+
+/** Reloads the page at its address when the service runs another version, unless something would be lost: then a later tick. */
+function takeNewPage() {
+  if (serviceVersion === pageVersion) return false
+  const held = holdsUnsaved({
+    note: noteDraft,
+    reasons: keptReasons.size,
+    asks: [...askStates.values()],
+    dialog: document.querySelector('dialog[open]') !== null,
+    menu: listsOpen() || screen.querySelector('details.row-menu[open]') !== null,
+    busy: gate.busy(),
+  })
+  if (held || !claimReload(() => window.sessionStorage, serviceVersion, Date.now())) return false
+  location.reload()
+  return true
+}
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
@@ -645,7 +675,9 @@ function showCannotRead(route, hash, error, moveFocus) {
 /** The store's change mark from one cheap poll; null when it cannot be had (the read goes on without it). */
 async function markBefore() {
   try {
-    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    const reply = await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS })
+    noteVersion(reply)
+    const body = readPulse(reply)
     return body === null ? null : body.mark
   } catch (error) {
     if (error instanceof NeedsOpen) throw error
@@ -727,7 +759,10 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
 async function tick() {
   let reread
   try {
-    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    const reply = await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS })
+    noteVersion(reply)
+    if (takeNewPage()) return
+    const body = readPulse(reply)
     if (body === null) throw new Error('not a pulse')
     const step = pulseSucceeded(poll, body.mark, Date.now())
     poll = step.poll

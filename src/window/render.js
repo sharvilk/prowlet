@@ -2373,6 +2373,48 @@ export function readPulse(body) {
   return { mark: body.mark, health: body.health }
 }
 
+/** The running PRowlet's version as a pulse carries it; null when it carries none (an older service) or nonsense. */
+export function pulseApp(body) {
+  const app = typeof body === 'object' && body !== null ? body.app : null
+  return typeof app === 'string' && app !== '' && app.length <= 64 ? app : null
+}
+
+/** The shortest time between two reloads of one tab for a new version. */
+export const RELOAD_GAP_MS = 60_000
+/** How many versions one tab remembers having reloaded for. */
+export const RELOADS_KEPT = 16
+const RELOADS_KEY = 'prowlet-reloads'
+
+/**
+ * Whether the tab may reload itself for this version, and if so records that it did. The record is in the tab's session
+ * store, which a reload keeps, so a version gets one reload, and a service that keeps naming new ones gets one a
+ * `RELOAD_GAP_MS`. A store that cannot be read or written means no reload.
+ */
+export function claimReload(storageOf, version, now) {
+  try {
+    const storage = storageOf()
+    const done = JSON.parse(storage.getItem(RELOADS_KEY) ?? '{"versions":[]}')
+    if (done.versions.includes(version)) return false
+    if (typeof done.at === 'number' && Math.abs(now - done.at) < RELOAD_GAP_MS) return false
+    const versions = [...done.versions, version].slice(-RELOADS_KEPT)
+    storage.setItem(RELOADS_KEY, JSON.stringify({ versions, at: now }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether reloading the page now would lose something: words typed and not sent (the new note, a dismissal reason kept
+ * for its dialog, a question on any pull request), a dialog, the palette or a menu that is open, or a request under way.
+ */
+export function holdsUnsaved({ note, reasons, asks, dialog, menu, busy }) {
+  if (dialog || menu || busy || reasons > 0 || note.trim() !== '') return true
+  return asks.some(
+    (ask) => ask.draft.trim() !== '' || ask.sending || (ask.cancelling ?? null) !== null,
+  )
+}
+
 /** How long ago, in the words the status bar uses: "just now", "12 s ago", "3 min ago", "2 h ago". */
 export function ageWords(ms) {
   const seconds = Math.floor(Math.max(0, ms) / 1000)

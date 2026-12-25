@@ -57,6 +57,8 @@ export type Server = {
   failWith(status: number | null): void
   /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
   stopService(stopped: boolean): void
+  /** Makes every pulse name this version, as an upgraded service would. */
+  upgrade(version: string): void
   /** Stops listening and starts again on the same port (the connection was lost, then came back). */
   stopListening(): Promise<void>
   startListening(): Promise<void>
@@ -154,6 +156,7 @@ async function startIn(folder: string): Promise<Server> {
 
   let failing: number | null = null
   const raw: LocalApiHandle = createLocalApi({
+    version: '1.0.0',
     notes: readOnlyNotes(profile),
     token,
     safeEqual: window.safeEqual,
@@ -169,10 +172,15 @@ async function startIn(folder: string): Promise<Server> {
     clock: { now: () => Date.now() },
     refused: () => undefined,
   })
-  const handle: LocalApiHandle = (request: LocalApiRequest): Promise<LocalApiResponse> => {
+  let upgraded: string | null = null
+  const handle: LocalApiHandle = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
     if (failing !== null && request.target.startsWith('/api/') && request.method === 'GET')
-      return Promise.resolve({ status: failing, body: '{"error":"synthetic failure"}' })
-    return raw(request)
+      return { status: failing, body: '{"error":"synthetic failure"}' }
+    const response = await raw(request)
+    if (upgraded === null || request.target !== '/api/pulse' || response.status !== 200)
+      return response
+    const pulse = JSON.parse(response.body as string) as Record<string, unknown>
+    return { ...response, body: JSON.stringify({ ...pulse, app: upgraded }) }
   }
 
   let listening: { port: number; close(): Promise<void> } | null = null
@@ -222,6 +230,9 @@ async function startIn(folder: string): Promise<Server> {
     },
     stopService: (value) => {
       stopped = value
+    },
+    upgrade: (version) => {
+      upgraded = version
     },
     stopListening: async () => {
       await listening?.close()

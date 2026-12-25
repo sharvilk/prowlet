@@ -235,7 +235,7 @@ The page says nothing it cannot back up, and no click leads nowhere.
 
 ```
  every 2 s while the window is visible
-   GET /api/pulse ──► { mark, health }                    cheap: the store's change mark and the health block
+   GET /api/pulse ──► { mark, app, health }               cheap: the store's change mark, the running version, the health block
         │                    │
         │                    └─► status bar (figures and "updated N s ago") drawn at once
         └─ mark differs from the last one, or the last poll failed, or 10 s since the last read
@@ -282,6 +282,30 @@ The page says nothing it cannot back up, and no click leads nowhere.
   heavy documents are read as often as before (every 10 seconds). The price of seeing a change in 2 seconds instead of
   10 is 70 more store reads a minute while nothing changes (61% more on Home, 38% on a pull request page). When
   something does change, the heavy read happens at once instead of up to 10 seconds later.
+
+### Taking the new page after an upgrade
+
+A window stays open for weeks, and an upgraded service serves a newer page than the one in it. So the page compares
+the versions the pulses name and loads itself again, at the same address.
+
+```
+ first pulse that names a version ──► pageVersion (the PRowlet this page was read from)
+ every pulse of the 2 s poll      ──► serviceVersion
+        │
+        ├─ the same, or a pulse without `app` (an older service)          ──► nothing
+        └─ another ──► would something be lost? (`holdsUnsaved`) ── yes ──► wait for a later tick
+                              │ no
+                              └─► `claimReload` ── already reloaded for it, or less than 60 s ago ──► nothing
+                                        └─ recorded ──► location.reload()
+```
+
+- **Held back** while any of these is true: words in the new note field, a dismissal reason kept for its dialog, a
+  question typed on any pull request, a question being sent or cancelled, an open dialog, palette, row menu or the
+  narrow window's lists, an action still running.
+- **No reload loop.** The tab's session storage keeps, under `prowlet-reloads`, the versions it reloaded for (the last
+  16, `RELOADS_KEPT`) and when. A version gets one reload; a service that answered with a new one every time would get
+  at most one a minute (`RELOAD_GAP_MS`). Storage that cannot be read or written means no reload.
+- What the page keeps only in memory and nobody typed (the open tabs, the opened groups, the chips) starts afresh.
 
 ## Home
 

@@ -5900,6 +5900,7 @@ describe('the local API beside the loop', () => {
     const r = rig()
     let seen: unknown
     let statusWhileRunning: unknown
+    let running: string | undefined
     r.state.onSleep = async (n) => {
       if (n !== 1) return
       statusWhileRunning = store.getState().windowStatus
@@ -5939,10 +5940,15 @@ describe('the local API beside the loop', () => {
       )
       const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT, { cookie }))
       seen = JSON.parse(answer?.body ?? 'null')
+      const pulse = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, { cookie, target: '/api/pulse' }),
+      )
+      running = (JSON.parse(pulse?.body ?? '{}') as { app?: string }).app
       r.send('SIGTERM')
     }
     const { code, out } = await r.run('start')
     assert.equal(code, 143)
+    assert.equal(running, r.setup.version)
     assert.deepEqual(
       r.window.listened.map((l) => l.port),
       [DEFAULT_WINDOW_PORT],

@@ -94,6 +94,11 @@ type Render = {
     kind?: string,
   ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
   newActionGate(): { busy(): boolean; start(): boolean; release(): void }
+  pulseApp(body: unknown): string | null
+  RELOAD_GAP_MS: number
+  RELOADS_KEPT: number
+  claimReload(storageOf: () => unknown, version: string, now: number): boolean
+  holdsUnsaved(page: Record<string, unknown>): boolean
   TABS: string[]
   COPIED: string
   COPY_FAILED: string
@@ -3553,5 +3558,100 @@ describe('the frame as built', () => {
       assert.match(app, /if \(result\.go !== null\) location\.hash = result\.go/)
       assert.match(app, /redraw\(tabbar, tabBarView\(location\.hash, tabs\)/)
     })
+  })
+})
+
+describe('a page from before an upgrade', () => {
+  const T = Date.parse('2026-12-07T15:05:00.000Z')
+  /** A session store as the browser's: what one tab keeps across its own reloads. */
+  const session = (): {
+    getItem(key: string): string | null
+    setItem(key: string, value: string): void
+  } => {
+    const kept = new Map<string, string>()
+    return {
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }
+  }
+
+  it('reads the running version from a pulse; a pulse without one says nothing', () => {
+    assert.equal(render.pulseApp({ mark: 'm', health: {}, app: '1.2.3' }), '1.2.3')
+    for (const body of [null, 'x', {}, { app: 4 }, { app: '' }, { app: 'v'.repeat(65) }])
+      assert.equal(render.pulseApp(body), null, JSON.stringify(body))
+  })
+
+  it('reloads once for a new version, however often it is heard again', () => {
+    const storage = session()
+    const claim = (version: string, at: number): boolean =>
+      render.claimReload(() => storage, version, at)
+    assert.equal(claim('2.0.0', T), true)
+    for (let n = 1; n <= 5; n++)
+      assert.equal(claim('2.0.0', T + n * 10 * render.RELOAD_GAP_MS), false)
+    assert.equal(claim('3.0.0', T + 100 * render.RELOAD_GAP_MS), true)
+  })
+
+  it('cannot loop: versions that alternate reload once each, and new ones are a gap apart', () => {
+    const storage = session()
+    const claim = (version: string, at: number): boolean =>
+      render.claimReload(() => storage, version, at)
+    // two services answering in turn, every 2 seconds for an hour
+    let reloads = 0
+    for (let n = 0; n < 1800; n++) if (claim(n % 2 === 0 ? 'a' : 'b', T + n * 2000)) reloads++
+    assert.equal(reloads, 2)
+    // a service that makes up a new version for every answer
+    let madeUp = 0
+    for (let n = 0; n < 300; n++) if (claim(`odd-${n}`, T + 10_000_000 + n * 2000)) madeUp++
+    assert.equal(madeUp, Math.ceil((300 * 2000) / render.RELOAD_GAP_MS))
+  })
+
+  it('keeps a bounded record of what it reloaded for', () => {
+    const storage = session()
+    for (let n = 0; n < 3 * render.RELOADS_KEPT; n++)
+      render.claimReload(() => storage, `${n}`, T + n * 2 * render.RELOAD_GAP_MS)
+    const kept = JSON.parse(storage.getItem('prowlet-reloads') ?? '{}') as { versions: string[] }
+    assert.equal(kept.versions.length, render.RELOADS_KEPT)
+  })
+
+  it('does not reload when the reload cannot be remembered', () => {
+    const refused = (): never => {
+      throw new Error('storage is refused')
+    }
+    assert.equal(render.claimReload(refused, '2.0.0', T), false)
+    const full = { getItem: () => null, setItem: refused }
+    assert.equal(
+      render.claimReload(() => full, '2.0.0', T),
+      false,
+    )
+    const broken = { getItem: () => '{', setItem: () => undefined }
+    assert.equal(
+      render.claimReload(() => broken, '2.0.0', T),
+      false,
+    )
+  })
+
+  it('waits while anything typed or under way would be lost', () => {
+    const idle = {
+      note: '',
+      reasons: 0,
+      asks: [{ draft: '', sending: false, cancelling: null }],
+      dialog: false,
+      menu: false,
+      busy: false,
+    }
+    assert.equal(render.holdsUnsaved(idle), false)
+    assert.equal(render.holdsUnsaved({ ...idle, note: '  \n ' }), false)
+    const held: [string, Record<string, unknown>][] = [
+      ['a note half typed', { note: 'Keep the' }],
+      ['a dismissal reason kept for its dialog', { reasons: 1 }],
+      ['a question half typed, on any pull request', { asks: [...idle.asks, { draft: 'why' }] }],
+      ['a question being sent', { asks: [{ draft: '', sending: true }] }],
+      ['a question being cancelled', { asks: [{ draft: '', cancelling: 4 }] }],
+      ['an open dialog or the palette', { dialog: true }],
+      ['an open menu', { menu: true }],
+      ['an action under way', { busy: true }],
+    ]
+    for (const [what, over] of held)
+      assert.equal(render.holdsUnsaved({ ...idle, ...over }), true, what)
   })
 })

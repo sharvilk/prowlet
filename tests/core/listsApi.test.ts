@@ -49,6 +49,7 @@ const resolved = resolveConfig('[github]\naccount = "octocat"\n', 'UTC')
 assert.ok(resolved.ok)
 
 const handle = createLocalApi({
+  version: '1.0.0',
   notes: NO_NOTES,
   token: TOKEN,
   safeEqual,

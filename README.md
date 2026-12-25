@@ -1931,7 +1931,8 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
   itself, also when you paste it into a tab that already shows "Open PRowlet again".
 - **A window stays open across a restart.** Its sign-in is a cookie signed with a token that stays in `~/.prowlet`
   (mode 0600), so `prowlet restart` or an upgrade does not end it: the window shows "Could not reach PRowlet" while the
-  service is down and carries on by itself when it is back. It has no idle end to speak of: the cookie is renewed while
+  service is down and carries on by itself when it is back. After an upgrade the window loads the new page by
+  itself, once, and waits while you have something typed, a dialog open or an action running. It has no idle end to speak of: the cookie is renewed while
   the window is in use and lasts 400 days (the longest a browser keeps one) after the last use, so a window left covered
   or unused is still signed in when you come back; it stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
   ends every window's sign-in at once; each then shows "needs a new link" until you run `prowlet open`.

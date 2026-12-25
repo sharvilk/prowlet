@@ -459,6 +459,8 @@ export type WindowActions = {
 export type LocalApiDeps = {
   /** The install's token. */
   token: string
+  /** The version of the PRowlet that is running; `/api/pulse` carries it so an open window can tell an upgrade. */
+  version: string
   /** Constant-time equality of two texts. */
   safeEqual(a: string, b: string): boolean
   /** HMAC-SHA256 of `text` keyed by `key`, as base64url (the session cookie's MAC). */
@@ -922,7 +924,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       return cached.body
     }
     const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now, schedule))
-    const body = json({ mark, generatedAt: new Date(now).toISOString(), health })
+    const body = json({ mark, generatedAt: new Date(now).toISOString(), app: deps.version, health })
     pulseCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
     return body
   }
