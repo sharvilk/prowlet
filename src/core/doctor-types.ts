@@ -40,6 +40,8 @@ export type StateView = {
   listJobs(states: readonly QueueState[]): QueuedJob[]
   /** The requests for changes PRowlet has standing, from the request ledger. */
   listStandingChangeRequests(): { repo: string; number: number }[]
+  /** The repositories where a pull request of the owner's own was left alone at `since` or later. */
+  listOwnSkips(since: number): string[]
 }
 
 /**

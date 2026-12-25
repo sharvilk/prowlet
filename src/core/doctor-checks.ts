@@ -15,6 +15,7 @@ import { resolveConfigFile } from './doctor-config.js'
 import { lookupChecks } from './doctor-lookups.js'
 import { approvalChecks } from './doctor-approval.js'
 import { requestChecks } from './doctor-request.js'
+import { ownPullChecks } from './doctor-own.js'
 import { menubarChecks } from './doctor-menubar.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
@@ -816,6 +817,7 @@ export async function runDoctor(
     () => fileChecks(ports, store),
     () => approvalChecks(ports),
     () => requestChecks(ports, store),
+    () => ownPullChecks(ports, store),
     () => lookupChecks(ports),
     async () => [await shimCheck(ports, context)],
     () => settingsChecks(ports.setup),

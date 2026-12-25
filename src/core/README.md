@@ -3921,6 +3921,25 @@ What each screen does for a request, and what it never does:
 starts with the request words counts as `requested`, every other row keeps its kind, so the two counts always add up to what
 `posted` was before. `listNotificationsOfKindSince('requested', ...)` is the same rows; `'posted'` leaves them out.
 
+### `prowlet doctor`: your own pull requests (`doctor-own.ts`)
+
+One line, `watch.own`, for an owner who may not know the setting is there:
+
+> Your own pull requests are not reviewed, and PRowlet saw some in a listed repository in the last 14 days. To have
+> them reviewed for your eyes only, set `own_pull_requests = "private"` under [watch].
+
+```text
+  own_pull_requests on somewhere ──► nothing
+  off everywhere ─► pr_checks: left alone as "own_pull_request" in the last 14 days ─► listed now? ─► the line
+```
+
+It reads the state database only, so it costs no request. With the setting off nothing searches for the owner's pull
+requests, so one is known only when the watcher came to it some other way: a notification about it (somebody commented
+or reviewed), a team request, or `prowlet review`. One nobody has touched is not seen, and the line is not said. The
+date is when PRowlet last read the pull request, not when it was opened. The status is `ok`, so it changes neither the
+warnings nor the exit code; at a terminal it is printed although other `ok` lines are not. An unreadable config or
+database gives no line here, since their own checks report them.
+
 ### `prowlet doctor`: requesting changes (`doctor-request.ts`)
 
 For each repository whose own entry has `request_changes = true` the doctor says, read-only:

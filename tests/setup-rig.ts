@@ -283,6 +283,7 @@ export async function rig(options: Options = {}) {
           listJobs: (states) => store.listJobs(states),
           listPins: () => store.listPins(),
           listStandingChangeRequests: () => store.listStandingChangeRequests(),
+          listOwnSkips: (since) => store.listOwnSkips(since),
           listUsage: (since) => store.listUsage(since),
           listNoteUse: () => store.listNoteUse(),
           listRecordedRepositoryIds: (repo) => store.listRecordedRepositoryIds(repo),

@@ -1293,6 +1293,9 @@ function toCheck(row: Row): StoredCheck {
  * file is made owner-only (0600) in a 0700 folder before SQLite touches it, so its journal files
  * inherit that mode.
  */
+const OWN_SKIPS = `SELECT DISTINCT repo FROM pr_checks
+  WHERE verdict = 'skipped' AND reason = 'own_pull_request' AND checked_at >= ? ORDER BY repo LIMIT 1000`
+
 export type StateReader = {
   getState(): WatchState
   listJobs(states: readonly QueueState[]): QueuedJob[]
@@ -1300,6 +1303,8 @@ export type StateReader = {
   listPins(): RepoPin[]
   /** The requests for changes that stand or are being written, oldest first; none when the file predates the request ledger. */
   listStandingChangeRequests(): StoredChangeRequest[]
+  /** The repositories with a pull request of the owner's own left alone at `since` or later. */
+  listOwnSkips(since: number): string[]
   /** Every stored pass since `since` (null for all time), oldest first; none when the file predates the table. */
   listUsage(since: number | null): StoredPassUsage[]
   /** The notes ever given to a review, with when and how often; none when the file predates the table. */
@@ -1385,6 +1390,13 @@ export async function openWatchStateReadOnly(path: string): Promise<StateReader>
       } catch (error) {
         // A file from before the request ledger has no such table: nothing stands.
         if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listOwnSkips(since) {
+      try {
+        return (db.prepare(OWN_SKIPS).all(since) as Row[]).map((r) => r['repo'] as string)
+      } catch {
         throw new StoreError('the state database could not be read')
       }
     },
@@ -1727,6 +1739,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           checkedAt: r['checked_at'] as number,
         })),
       }
+    },
+
+    listOwnSkips(since: number): string[] {
+      return all(OWN_SKIPS, since).map((r) => r['repo'] as string)
     },
 
     saveCheck(check: StoredCheck, job?: NewJob, alsoUnder?: string): SaveResult {

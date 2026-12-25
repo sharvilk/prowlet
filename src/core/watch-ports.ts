@@ -542,6 +542,11 @@ export type WatchStore = NotificationStore & {
     limit: number,
   ): { total: number; rows: SkippedCheck[] }
   /**
+   * The repositories where a pull request of the owner's own was left alone at `since` or later, once each and at most
+   * 1,000: every one that was read, however it was heard of.
+   */
+  listOwnSkips(since: number): string[]
+  /**
    * Saves what was decided about one pull request and, when it is to be reviewed, its job, in one
    * transaction. A job for a head the pull request already has is a duplicate and changes nothing.
    * The job's times are the check's `checkedAt`. A new head supersedes the pull request's earlier job that is still waiting (queued or backlog).
