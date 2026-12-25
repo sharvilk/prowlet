@@ -601,6 +601,10 @@ function filesPanel(detail) {
           { class: 'quiet' },
           `A large pull request, reviewed in parts: ${plural(big.groups, 'group', 'groups')} of code ran.${
             big.planned === undefined ? '' : ` It was ${big.planned}.`
+          }${
+            big.reused
+              ? ` ${plural(big.reused, 'pass was', 'passes were')} taken from an earlier review of it.`
+              : ''
           }`,
         ),
     cut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,

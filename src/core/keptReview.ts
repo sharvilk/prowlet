@@ -175,9 +175,10 @@ function bigOf(panel: PanelResult): { big?: KeptBig } {
   if (panel.big === undefined) return {}
   const kept = (paths: readonly string[]): string[] =>
     paths.slice(0, BIG_PATHS_KEPT).map(cleanForRecord)
-  const { groups, notReached, skimmed, inPart, shape, byFolder } = panel.big
+  const { groups, notReached, skimmed, inPart, shape, byFolder, reused } = panel.big
   return {
     big: {
+      ...(reused === undefined ? {} : { reused }),
       shape,
       byFolder,
       groups,

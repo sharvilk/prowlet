@@ -25,7 +25,7 @@
 
 import { bigFacts, isBig } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
-import { parseDiagnosis, planBig } from './bigPlan.js'
+import { keptPlanOf, lookedAt, parseDiagnosis, planBig, planFrom } from './bigPlan.js'
 import type { BigPlan } from './bigPlan.js'
 import {
   acrossPrompt,
@@ -42,7 +42,8 @@ import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
 import type { BigBudget, EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
-import type { Finding, TextSignals } from './findings.js'
+import type { Finding, TextSignals, ValidatedFindings } from './findings.js'
+import type { TakenPass } from './keptPasses.js'
 import type { BigHold } from './approvalGates.js'
 import type { BigRead, FolderCount, LensName, LensRecord, PassRecord } from './panelResult.js'
 import { parseFindings } from './passOutput.js'
@@ -140,8 +141,34 @@ export function judgeDiff(run: BigRun, named: readonly string[]): string {
     : `${all.slice(0, JUDGE_CHARS)}\n[PRowlet cut the diff here: read the files.]`
 }
 
+/**
+ * A finder pass of a big review and the store of finished ones: a fresh pass is kept once its answer is read; a
+ * taken one gets back what the cleaner removed the first time.
+ */
+export type KeptHandle =
+  | {
+      taken: true
+      restore: (answer: ValidatedFindings) => ValidatedFindings
+      /** It ran on an earlier commit. */
+      earlier: boolean
+      createdAt: number
+    }
+  | {
+      taken: false
+      save: (content: ValidatedFindings | { diagnosis: string }, since?: number) => void
+    }
+
+/** What tells a finished pass from an earlier review apart (keptPasses.ts). */
+export type Again = {
+  /** The prompt without what every commit changes; the prompt itself when absent. */
+  same?: string
+  usable?: (plan: string) => boolean
+  /** What `find` answered: it is not looked up again, and null means the pass is paid for. */
+  taken?: TakenPass | null
+}
+
 export type PassOutcome =
-  | { ok: true; value: StreamRun; chargedUsd: number }
+  | { ok: true; value: StreamRun; chargedUsd: number; kept?: KeptHandle }
   | {
       ok: false
       failure: EngineFailure
@@ -160,7 +187,17 @@ export type BigContext = {
     model?: string | null,
     effort?: Effort,
     noTools?: boolean,
+    again?: Again,
   ): Promise<PassOutcome>
+  /** The finished pass an earlier review kept for exactly this, or null. Asking costs nothing and counts nothing. */
+  find(
+    pass: PassName,
+    prompt: string,
+    model: string | null,
+    effort: Effort,
+    noTools: boolean | undefined,
+    again: Again,
+  ): Promise<TakenPass | null>
   /** Adds what a failed pass cost and records it. */
   charge(failed: Extract<PassOutcome, { ok: false }>): void
   spentUsd(): number
@@ -224,6 +261,18 @@ export type BigDone = {
 export type BigStop = { stop: { failure: EngineFailure; stage: PassName } }
 
 type Tally = { findings: number; costUsd: number; readCalls: number; ran: number }
+
+/** How one pass is to be run, apart from its prompt. */
+type How = {
+  model?: string | null
+  effort?: Effort
+  timeoutMs?: number
+  noTools?: boolean
+  same?: string
+  taken?: TakenPass | null
+}
+
+type Ask = { pass: PassName; prompt: string; how: How }
 
 type Part = {
   kind: 'group' | 'lighter' | 'skimmed'
@@ -320,21 +369,29 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     return known
   }
 
+  const modelOf = (how: How): string | null =>
+    how.model === undefined ? ctx.models.lens : how.model
+  const againOf = (how: How): Again => ({
+    ...(how.same === undefined ? {} : { same: how.same }),
+    ...(how.taken === undefined ? {} : { taken: how.taken }),
+  })
+
   /** One finder pass. `stop` ends the review; `false` says it did not finish. */
   async function finder(
     pass: PassName,
     prompt: string,
     ahead: PassName[],
-    how: { model?: string | null; effort?: Effort; timeoutMs?: number; noTools?: boolean } = {},
+    how: How = {},
   ): Promise<boolean | BigStop> {
     const ran = await ctx.run(
       pass,
       prompt,
       how.timeoutMs ?? ctx.timeouts.lensMs,
       ahead,
-      how.model === undefined ? ctx.models.lens : how.model,
+      modelOf(how),
       how.effort ?? ctx.efforts.lens,
       how.noTools,
+      againOf(how),
     )
     const lens = lensOf(pass)
     // The pass across and the glance are told apart from a part: each has its own reason.
@@ -357,7 +414,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       }
       return false
     }
-    inARow = 0
+    // a taken pass says nothing of whether Claude answers now
+    if (ran.kept?.taken !== true) inARow = 0
     entry.costUsd += ran.chargedUsd
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens }, ctx.inCommit)
     if (!answer.ok) {
@@ -365,9 +423,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       missed()
       return false
     }
-    ctx.addSignals(answer.value.signals)
+    const read = ran.kept?.taken === true ? ran.kept.restore(answer.value) : answer.value
+    if (ran.kept?.taken === false) ran.kept.save(read)
+    ctx.addSignals(read.signals)
     ctx.reads(ran.value.toolCalls)
-    const findings = ctx.keep(answer.value.findings)
+    const findings = ctx.keep(read.findings)
     ctx.found.push({ lens, findings })
     entry.ran++
     entry.findings += findings.length
@@ -462,24 +522,77 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     big.totalUsd === null
       ? big.groupUsd
       : Math.min(DIAGNOSIS_MOST_USD, big.totalUsd * DIAGNOSIS_SHARE)
-  big.scope = cap === null ? null : { totalUsd: Math.max(0.01, cap), startSpent: ctx.spentUsd() }
-  const asked = await ctx.run(
-    'diagnosis',
-    diagnosisPrompt(big.files, author.title, author.body),
-    ctx.timeouts.lensMs,
-    ['diagnosis'],
-    ctx.models.lens,
-    ctx.efforts.lens,
-    true,
-  )
-  if (!asked.ok) {
-    if (ctx.hard.has(asked.failure.kind)) {
-      return { stop: { failure: asked.failure, stage: 'diagnosis' } }
-    }
-    ctx.charge(asked)
-    broke ||= asked.failure.kind === 'budget'
+  const diagnose = (again: Again) => {
+    big.scope = cap === null ? null : { totalUsd: Math.max(0.01, cap), startSpent: ctx.spentUsd() }
+    return ctx.run(
+      'diagnosis',
+      diagnosisPrompt(big.files, author.title, author.body),
+      ctx.timeouts.lensMs,
+      ['diagnosis'],
+      ctx.models.lens,
+      ctx.efforts.lens,
+      true,
+      again,
+    )
   }
-  const plan = planBig(big.files, asked.ok ? parseDiagnosis(asked.value.text) : null)
+  /** The diagnosis's answer, or what ends the review; a failure that does not is charged and gives no answer. */
+  const answered = (ran: PassOutcome): BigStop | Extract<PassOutcome, { ok: true }> | null => {
+    if (ran.ok) return ran
+    if (ctx.hard.has(ran.failure.kind)) {
+      return { stop: { failure: ran.failure, stage: 'diagnosis' } }
+    }
+    ctx.charge(ran)
+    broke ||= ran.failure.kind === 'budget'
+    return null
+  }
+  // on a new commit the kept plan is taken while it still serves the files
+  const asked = answered(
+    await diagnose({ same: '', usable: (kept) => planFrom(kept, big.files) !== null }),
+  )
+  if (asked !== null && 'stop' in asked) return asked
+  const taken = asked?.kept?.taken === true ? asked.kept : null
+  let diagnosis =
+    asked === null
+      ? null
+      : taken === null
+        ? parseDiagnosis(asked.value.text)
+        : planFrom(asked.value.text, big.files)
+  // Files it may ask to have read closer and was never shown: it is asked about them, and only that is used.
+  const unlooked = diagnosis?.settled?.unlooked ?? []
+  if (asked !== null && taken !== null && diagnosis !== null && unlooked.length > 0) {
+    const second = answered(await diagnose({ same: '', taken: null }))
+    if (second !== null && 'stop' in second) return second
+    const answer = second === null ? null : parseDiagnosis(second.value.text)
+    if (second !== null && answer !== null) {
+      const asks = new Set(unlooked)
+      const had = new Set(diagnosis.closer)
+      const said = new Set(answer.closer)
+      // in this answer's order: when not every one has room, it says which matters most now
+      const closer = [
+        ...answer.closer.filter((path) => asks.has(path) || had.has(path)),
+        ...diagnosis.closer.filter((path) => !said.has(path)),
+      ]
+      diagnosis = { ...diagnosis, closer }
+      if (second.kept?.taken === false) {
+        second.kept.save(
+          {
+            diagnosis: lookedAt(
+              asked.value.text,
+              closer,
+              big.files.filter((file) => asks.has(file.path)),
+            ),
+          },
+          taken.createdAt,
+        )
+      }
+    }
+  }
+  const plan = planBig(big.files, diagnosis)
+  if (asked?.kept?.taken === false && diagnosis !== null) {
+    asked.kept.save({
+      diagnosis: JSON.stringify(keptPlanOf(plan, diagnosis.closer, big.files)),
+    })
+  }
   readOnly(big, new Set(plan.skimmed.map((f) => f.path)))
 
   const parts = partsOf(plan, ctx.trace)
@@ -488,7 +601,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   const unshown = new Set<string>()
   const shown = new Set<string>()
   let outOfMoney = false
-  let started = 0
+  let paid = 0
   let groupsRan = 0
   let partsRan = 0
   let skimmedSeen = false
@@ -496,6 +609,84 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let partCap = 0
   const inPart = new Set<string>()
   const deepReads: string[] = []
+
+  /** The passes of a part, with the prompt each is given. */
+  function asksOf(part: Part): Ask[] {
+    const diff = diffOf(part.files)
+    const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
+    const input = { title: author.title, diff }
+    const about = { ...author, diff, paths }
+    const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
+    const asks = { ...about, notes: ctx.notes, repoMemory: ctx.memory }
+    return part.passes.map((pass): Ask => {
+      const alone =
+        pass === 'trace'
+          ? tracePrompt(asks)
+          : pass === 'correctness'
+            ? reviewerPrompt({
+                ...input,
+                paths,
+                reviewMd: ctx.reviewMd,
+                notes: ctx.notes,
+                repoMemory: ctx.memory,
+              })
+            : pass === 'intent'
+              ? intentPrompt(asks)
+              : pass === 'security'
+                ? securityPrompt({ ...input, paths, notes: ctx.notes })
+                : pass === 'scrutiny'
+                  ? scrutinyPrompt(input, riskFiles(paths), ctx.notes)
+                  : pass === 'lighter'
+                    ? lighterPrompt(part.files, author.title, told)
+                    : skimmedPrompt(part.files, author.title, told)
+      // The map of the other parts changes with any commit, and so do the commit messages, which are context to
+      // the trace; comparing them with the code is the intent pass's job, so a new message runs that one again.
+      const same =
+        pass === 'trace' ? tracePrompt({ ...asks, commitMessages: [], commitsCut: false }) : alone
+      return {
+        pass,
+        prompt: pass === 'skimmed' ? alone : alone + map,
+        how: {
+          same,
+          ...(pass === 'trace'
+            ? {
+                model: ctx.models.trace,
+                effort: ctx.efforts.trace,
+                timeoutMs: ctx.timeouts.traceMs,
+              }
+            : pass === 'skimmed'
+              ? { noTools: true }
+              : {}),
+        },
+      }
+    })
+  }
+
+  // What an earlier review finished is looked for before any money is counted: it costs nothing.
+  const found: (TakenPass | null)[][] = []
+  for (const part of parts) {
+    const own: (TakenPass | null)[] = []
+    for (const { pass, prompt, how } of asksOf(part)) {
+      own.push(
+        await ctx.find(
+          pass,
+          prompt,
+          modelOf(how),
+          how.effort ?? ctx.efforts.lens,
+          how.noTools,
+          againOf(how),
+        ),
+      )
+    }
+    found.push(own)
+  }
+  const pays = found.map((own) => own.includes(null))
+  /** How many parts from `index` on still have something to pay. */
+  const toPay = (index: number): number => pays.slice(index).filter(Boolean).length
+  /** Leaves the part that is running no money: what is not kept of it is not run. */
+  const noMoney = (): void => {
+    big.scope = { totalUsd: 0, startSpent: ctx.spentUsd() }
+  }
 
   for (const [index, part] of parts.entries()) {
     const hide = (): void => {
@@ -505,71 +696,50 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       hide()
       continue
     }
+    const kept = found[index] ?? []
+    const owes = pays[index] === true
     const ready =
-      part.kind === 'skimmed'
-        ? startGlance(started === 0)
-        : startPart(parts.length - index, started === 0)
+      !owes ||
+      (part.kind === 'skimmed' ? startGlance(paid === 0) : startPart(toPay(index), paid === 0))
     if (!ready) {
       outOfMoney = true
-      hide()
-      continue
+      noMoney()
+      if (kept.every((one) => one === null)) {
+        hide()
+        continue
+      }
     }
-    // only before a part that is going to run: parts there is no money for give no gap
-    if (started > 0) await ctx.standAside()
-    started++
+    if (!owes) big.scope = null
+    else if (ready) {
+      // only before a part that is going to run: parts there is no money for give no gap
+      if (paid > 0) await ctx.standAside()
+      paid++
+      if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)
+    }
     partBroke = false
-    if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)
     const diff = diffOf(part.files)
     const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
-    const input = { title: author.title, diff }
-    const about = { ...author, diff, paths }
-    const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
-    const asks = { ...about, notes: ctx.notes, repoMemory: ctx.memory }
     let read = 0
     const main: PassName = part.kind === 'group' ? 'correctness' : 'lighter'
     let mainRan = false
-    for (const [at, pass] of part.passes.entries()) {
-      if (stopped || (at > 0 && partSpent())) {
+    /** The part's trace is a reading of an earlier commit: it is not the second reading of this one. */
+    let oldTrace = false
+    const asks = asksOf(part)
+    for (const [at, { pass, prompt, how }] of asks.entries()) {
+      const taken = kept[at] ?? null
+      if (taken === null && (stopped || !ready || (at > 0 && partSpent()))) {
         unfinished = true
-        break
+        continue
       }
-      const prompt =
-        pass === 'trace'
-          ? tracePrompt(asks) + map
-          : pass === 'correctness'
-            ? reviewerPrompt({
-                ...input,
-                paths,
-                reviewMd: ctx.reviewMd,
-                notes: ctx.notes,
-                repoMemory: ctx.memory,
-              }) + map
-            : pass === 'intent'
-              ? intentPrompt(asks) + map
-              : pass === 'security'
-                ? securityPrompt({ ...input, paths, notes: ctx.notes }) + map
-                : pass === 'scrutiny'
-                  ? scrutinyPrompt(input, riskFiles(paths), ctx.notes) + map
-                  : pass === 'lighter'
-                    ? lighterPrompt(part.files, author.title, told) + map
-                    : skimmedPrompt(part.files, author.title, told)
-      const ran = await finder(
-        pass,
-        prompt,
-        part.passes.slice(at),
-        pass === 'trace'
-          ? {
-              model: ctx.models.trace,
-              effort: ctx.efforts.trace,
-              timeoutMs: ctx.timeouts.traceMs,
-            }
-          : pass === 'skimmed'
-            ? { noTools: true }
-            : {},
-      )
+      // this pass and those still to be paid for: a taken one shares in no money
+      const ahead = part.passes
+        .slice(at)
+        .filter((_, i) => i === 0 || (kept[at + i] ?? null) === null)
+      const ran = await finder(pass, prompt, ahead, { ...how, taken })
       if (typeof ran === 'object') return ran
       if (ran) read++
       if (ran && pass === main) mainRan = true
+      if (ran && pass === 'trace') oldTrace = taken?.earlier === true
     }
     if (part.kind !== 'skimmed' && !mainRan) for (const file of part.files) inPart.add(file.path)
     if (part.kind === 'skimmed') skimmedSeen = read > 0
@@ -581,8 +751,14 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       partsRan++
       if (part.kind === 'group') groupsRan++
       for (const file of part.files) shown.add(file.path)
-      const readDeeply = ctx.traceIsDeep && part.passes.includes('trace')
-      if (!readDeeply) deepReads.push(tracePrompt(asks) + map)
+      const readDeeply = ctx.traceIsDeep && part.passes.includes('trace') && !oldTrace
+      if (!readDeeply) {
+        const map = `\n\n${mapBlock(plan, part.kind === 'group' ? part.at : null)}`
+        const about = { ...author, diff, paths, notes: ctx.notes, repoMemory: ctx.memory }
+        deepReads.push(tracePrompt(about) + map)
+      }
+      // a part that was taken whole has no share yet; a top-up of it is paid like any other
+      if (!owes && !startPart(toPay(index) + 1, paid === 0)) noMoney()
       const stop = await topUp(part.files, diff)
       if (stop !== null) return stop
     }

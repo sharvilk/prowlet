@@ -309,6 +309,8 @@ export type PublishStepResult = {
   stopped?: true
   /** Set when the head moved during a review the owner asked for again: nothing was posted, and the caller puts the job back so the ask follows the head. */
   moved?: true
+  /** The pull request's head was no longer the commit reviewed when the step read it. */
+  headMoved?: true
   /** The body of the review this step had written (a draft, a Comment, an approval or a request), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
   draftText?: string
   /** The review that was written is a request for changes (a recorded one, or one found and adopted): the review record says so. */
@@ -640,6 +642,8 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
 
 type Plan = {
   decision: Decision
+  /** The head was not the commit reviewed, on a pull request still open. */
+  headMoved?: true
   findings: PublishFindings
   /** The lenses that ran and the files the review did not open: the footer says both. */
   lensesRan: readonly string[]
@@ -907,6 +911,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
   return {
     // no second reading is paid for a review that may only comment, and that is then what is said of it
     ...(details.pull.merged ? { merged: true } : {}),
+    ...(details.pull.merged || details.pull.headSha === job.headSha
+      ? {}
+      : { headMoved: true as const }),
     decision:
       job.commentOnly !== undefined &&
       settled.kind === 'comment' &&
@@ -2476,6 +2483,7 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
     const found = {
       ...(p.scan === undefined ? {} : { scan: p.scan }),
       ...(p.scanHold === undefined ? {} : { scanHeld: true as const }),
+      ...(p.headMoved === undefined ? {} : { headMoved: p.headMoved }),
     }
     if (input.dry) return { ...dryEffect(input, p), ...found }
     const step = { ...(await liveEffect(input, p, trace, tookBack)), ...found }

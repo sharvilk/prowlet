@@ -1074,11 +1074,13 @@ before the write keeps the day's review count (it ran); one the owner asked for 
 
 A review that nobody asked for by hand checks, before each pass after the first, whether its pull request's head is
 still the commit under review. When the head moved and the review has spent less than half of its budget, the review
-stops there and its pull request goes to the new head; the passes that would have followed are never paid for. Before
+stops there and its pull request goes to the new head; the passes that would have followed are never paid for. A big
+review that keeps its finished passes stops however much it has spent, for it loses nothing by
+stopping ("A big review keeps the passes it finished"). Before
 this a review whose head moved ran every pass and was thrown away at the publish step.
 
 ```text
- pass 1 ─► [spent less than half?] ─ no ─► pass 2 ─► ... (as always; the publish step still looks at the head)
+ pass 1 ─► [spent less than half, or keeping passes?] ─ no ─► pass 2 ─► ... (the publish step still looks)
                  │ yes
                  ▼
           GET the pull request (conditional) ─ same head, 304, any failure ─► pass 2 ─► ...
@@ -1097,7 +1099,7 @@ this a review whose head moved ran every pass and was thrown away at the publish
   question sends the ETag of its last answer, so a pull request nobody touched is answered with a free 304. One request goes
   out per pass boundary and answers both questions, the head and the end. It goes out at every boundary, also once half
   of the budget is spent, because a close is looked for however much was spent (see "Closed or merged while it is
-  read"); only the head's answer is ignored from there on. Before a big or a second reading the head is asked about once
+  read"); only the head's answer is ignored from there on, unless the review keeps its passes. Before a big or a second reading the head is asked about once
   more, as below.
 - **A failed read never stops a review.** A thrown error, a read past its timeout, a status other than 200 or 304,
   the request reserve refusing (it refuses without sending anything and throws `rate_limited`), or a body whose
@@ -1379,9 +1381,11 @@ out of money before it finished: each had at most $6. Raise `big_review_budget_u
 
 **Read again before an approval, part by part.** A part is traced at `trace_effort`; the pass across runs at the deeper of
 that and `approval_trace_effort`. `BigDone.deepReads` holds one trace prompt for each part that was read and had no trace
-as deep as an approval needs, the lighter batches included (skimmed files are never in it). The second reading of the
-panel ("The second trace before an approval") runs those one after another instead of one prompt with the whole diff, each
-with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
+as deep as an approval needs, the lighter batches included (skimmed files are never in it). It also holds one for a part
+whose trace was taken from a review of an earlier commit, however deep it was: a reading of another commit is not the
+second reading of this one ("A big review keeps the passes it finished"). The second reading of the panel ("The second
+trace before an approval") runs those one after another instead of one prompt with the whole diff, at the deeper of the two
+efforts, each with its share of what is left of `big_review_budget_usd`; the checks keep theirs. It is asked for only when `wouldApprove` says yes, so a big
 review with a hold (`big_*`) never pays for it.
 
 ```text
@@ -1438,11 +1442,160 @@ with their counts) for `prowlet findings` and the window; a file is in one of th
 | No part finished, and no pass ran out of money | a failed review, tried again |
 | No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |
 | Cross-examination or verifier fails | findings stay unverified; not approved |
-| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; it starts again from the beginning |
+| A stop, a moved head, a usage limit, a throttle, a read outside the checkout, a forbidden tool | the review ends as any review does; the next one of the pull request takes the passes that finished and may be taken (below) |
 
 The queue: `claimReviewJob` (`watcher.ts`) reads GitHub's `additions`, `deletions` and `changed_files`, and takes a big
 one back (`store.unclaim`, nothing counted) while another job can be claimed, unless it has waited 6 hours or the owner
 asked for it. A first review still waiting for its head to stand still stays in the queue.
+
+### A big review keeps the passes it finished (`keptPasses.ts`, `bigPlan.ts`, `panel.ts`, `ports/watch-store.ts`)
+
+A big review takes a long time and real money. When a usage limit, a restart or a new commit stops it, the next review
+of the same pull request pays for the parts that changed, the pass across and the checks, not for the rest.
+
+```text
+ first review:  plan ✓  part 1 ✓ ✓ ✓ ✓   part 2 ✓ ✓ ✓ ✓   part 3 ✗ (usage limit, kill, new commit)
+                  │         └──── each kept the moment its answer was read ────┘
+                  ▼   table kept_passes: hash, pass, commit, parsed answer, paths opened and searched
+ next review:   the plan: a kept one younger than two days, under the same model, effort, tools and version,
+                  that still serves the files?                                        no ─► ask the diagnosis
+                each pass of a part:
+                  hash of (pass, text without what every commit changes, model, effort,
+                           tools, PRowlet's version) equal?                           no ─► run it
+                  younger than two days?                                              no ─► run it
+                  no file it opened or searched changed since its commit (git)?       no ─► run it
+                  where the repository approves, a pass that searched everything
+                  (not a trace or a correctness pass): no file at all changed?        no ─► run it
+                  yes ─► its answer goes through the same parser, note cleaning, placing and checks; free
+                always run again: across the parts, follow-up, cross-examination, verifier, tie-break, top-up,
+                                  second reading
+```
+
+**What may be taken:** the plan and each part's trace, correctness, intent, security, scrutiny, lighter and skimmed
+pass. Everything else runs again, so the checks that drop or keep a finding always read the newest commit. A kept
+finding is placed on the new diff and sent to the verifier like a fresh one, so one that a commit fixed elsewhere can be
+refuted there.
+
+**What an approval does not rest on.** Three rules see to what a kept pass or a kept plan did not look at:
+
+- A trace taken from a review of an **earlier commit** does not count as the reading an approval rests on, also where
+  `trace_effort` is as deep as `approval_trace_effort`. Its part is traced again before an approval, on the commit under
+  review. One taken from a review of the same commit counts.
+- The kept plan was made without the **files added since**. When some of them would be read only in part or skimmed
+  (tests, documents, recorded data and the like), the diagnosis is asked again (and paid for), and only its request for
+  a closer read of those files is used; the groups stay. Its answer is kept with the plan, at the plan's age, so the
+  same files are not asked about twice. An answer that cannot be read is not kept, and the question is asked again the
+  next time. The plan also holds the length of the diff of each of these files. A skimmed file of any other length
+  counts as added (a recording that grew from 3 lines to 4,000 may now be worth reading), and so does a test or a
+  document whose diff became more than twice as long, or less than half; not one a closer read was already asked for.
+  This does not depend on whether the repository approves, so a commit that changes the length of a skimmed file's diff
+  pays for one diagnosis everywhere. When the recordings asked for do not all fit the one part they get, the order of
+  the newest answer decides which are read.
+- Before an approval nothing asks the question of the **security, scrutiny, intent or lighter** pass a second time, and
+  a finding of theirs can hold it. So where the repository approves (`approve = true`, and it posts), such a
+  pass whose Grep or Glob had no place, so that it looked through the whole checkout, is run again when git lists any
+  file changed since its commit, in the change or not: a merge of the base can remove a check too. The owner's switch
+  (`prowlet approvals off`) does not matter here, since it can be turned on while the review runs. Elsewhere the pass is
+  taken like any other. Nearly every security pass searches that way, so a new commit on an approving repository pays
+  for the security pass of every part, and for the scrutiny pass of the parts with risky files.
+
+With these rules two cases are still easier to approve than in a review that keeps nothing, and they are accepted:
+
+- A **correctness** pass that learned something by a search of the whole checkout is taken after a new commit, although
+  the search might now answer differently. Before an approval the trace of that part is run again on the new commit, at
+  `approval_trace_effort` or at `trace_effort` when that is deeper, and asks the same question; it may not find what the
+  correctness pass would have.
+- A **test or a document that grew** to at most twice its size is not offered for a closer read again. The lighter pass
+  reads its new content.
+
+```text
+ kept plan has seen:  a.ts  b.ts
+ new commit adds:     tests/fixtures/customers.json     (skimmed unless someone asks)
+ next review:         diagnosis asked again ─► "closer": [customers.json] ─► read in full
+                      the groups of a.ts and b.ts are untouched
+```
+
+**What makes a pass the same.** The hash is over the prompt built without the map of the other parts, and, for the
+trace only, without the commit messages. The pass itself is still sent both.
+
+| Left out of the hash | Why it may be |
+| --- | --- |
+| the map of the other parts (group names, file names) | it tells a pass that the rest exists. What the pass really looked at outside its part are the files it opened and searched, and those are compared |
+| the commit messages, for the trace | they are context there |
+
+| Pass | A new commit runs it again when |
+| --- | --- |
+| trace, correctness, security, scrutiny, lighter | its part's diff or files changed, or it opened or searched a file that changed |
+| intent | always, when the commit messages differ: comparing the words with the code is its job |
+| skimmed | the names, sizes or samples of the skimmed files changed |
+
+The title is part of every pass of a part, and the description of the trace and intent passes, so editing one runs the
+passes that are sent it; the kept plan stands. A changed note, `REVIEW.md` or instruction file likewise runs the passes
+that are sent it.
+
+**The plan is kept too** (`planFrom`, `bigPlan.ts`). The diagnosis names the groups, and asked again about a slightly
+different list it may cut them differently, which would change every part. So on a new commit the earlier grouping
+stands: a file still in the diff stays in its group, a file that left is dropped, and new files are grouped by folder
+among themselves. Kept groups are not joined with their neighbours again, and are not replaced by grouping by folder
+when a commit makes the folders fewer than the groups, so one changed group leaves the others as they were. The
+diagnosis is asked again when more than a quarter of the files to group are new since it was asked, when none of the
+files it grouped is left, or when its row is two days old.
+
+```text
+ kept:      group "api" = a.ts b.ts        group "store" = c.ts
+ new commit removes b.ts, adds web/d.ts
+ next plan: group "api" = a.ts             group "store" = c.ts       group "web" = web/d.ts
+            (read again: diff changed)     (taken)                    (new)
+```
+
+Known limit: the tests and documents are batched afresh each time, so when they need more than one batch a change to
+one can move files between batches.
+
+**Searches.** A Grep or Glob limited to a file or a folder counts as opening every file under it that changed; for a
+Glob that is its `path` and the folders its pattern names before the first wildcard. A search of the whole checkout is
+not compared: nearly every pass makes one, so comparing it would run everything after any commit. What such a search
+showed a taken pass may be out of date. The pass across and the checks run on the newest commit, and before an approval
+a part with a taken trace is traced again. Where the repository approves, the other passes that searched this way are
+run again (above); a correctness pass is not. What a lookup tool showed a pass is not compared either.
+
+**What is stored** is the answer as parsed and cleaned (no more code than its findings quote), or the plan's groups,
+paths and the lengths of the diffs of its tests, documents and skimmed files; the paths and line ranges opened, the
+places searched, the commit and the hash. Never the text a pass was sent, so never a prompt or a diff. A pass is not
+kept when its answer still holds something redaction would take out, when it
+was refused a tool or worked on a place outside the checkout, when a path or a Glob pattern it used was too long to
+record, or when its text is over 500,000 characters.
+
+**Money.** A taken pass is charged nothing: not to this review, not to today, not to the big review's budget. The kept
+passes are looked up before any money is counted, so a part with nothing left to pay is taken whole whether or not money
+is left, and what is left is shared among the parts that still have a pass to pay for. The history line of the review,
+the record and the window say how many passes were taken.
+
+**A moved head.** A review that keeps its passes stops at a moved head before the next pass it would pay for, however
+much it has spent: what it finished is not lost. A head that moved only by the time of publishing leaves the rows too.
+
+**When rows go:** the review of the pull request finishes on the commit that is still its head, posted or recorded, a
+dry run too (so "Review again" on the same commit after it starts from nothing); the pull request is read as closed
+without merging; its job is dropped for another reason; its repository is no longer on the watch list, at the next
+check of it; `prowlet reset`; the retention sweep after two days. A merged pull request keeps its rows until its review
+ends or the two days are over.
+
+**Limits.** One pull request holds at most 126 rows (the plan and five passes for each of 25 parts), all pull requests
+together 400 rows and 50,000,000 characters of text. Past a limit the row longest unused goes first, taking a row being
+a use of it, and a plan goes only after every other row. The sizes this gives on disk, and what a save costs there, are
+in [`ports/README.md`](../ports/README.md), "Kept finder passes".
+
+| What goes wrong | What happens |
+| --- | --- |
+| The row cannot be read, is not what this version writes, or the parser no longer takes it | it is no row: the pass runs |
+| The kept plan cannot be read or no longer serves the files | the diagnosis is asked |
+| The store cannot be read or written | the pass runs, or is not kept; the review goes on |
+| git cannot say what changed since the row's commit (a force-push dropped it) | a pass that opened or searched a place runs |
+| A file was renamed out of the way in the checkout (an instruction file) and any such name changed | a pass that opened it runs |
+| A pass opened or searched a place outside the checkout | it is not kept |
+| A limit on rows or characters is reached | the rows longest unused go; their passes run again |
+
+The review shows no error for any of these; it costs what a review that keeps nothing costs. No alert watches this:
+nothing here can stop a review or change what it decides.
 
 ### A big review lets ordinary ones pass (`loop.ts`, `bigReview.ts`, `panel.ts`)
 
@@ -7789,6 +7942,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | File | What it holds |
 | --- | --- |
 | `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
+| `keptPasses.ts` | Which finder passes of a big review are kept and when one may be taken again (see "A big review keeps the passes it finished"): the hash that tells a pass apart, the row's content, the check of the opened and searched places against what git says changed, and the fixed limits. Pure: the hash function, the clock and the store are passed in. |
 | `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason, asking once more about those lost only because the file was not opened (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
