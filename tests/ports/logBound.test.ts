@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import {
   mkdtemp,
   mkdir,
@@ -243,6 +243,8 @@ describe('bounding the service log', () => {
       await sleep(5)
     }
     assert.ok(cuts >= 1, 'the log went over the limit and was cut')
+    // the last cut left the log empty: a slow writer told to stop now would never write its newest line there
+    await until('a line after the last cut', () => statSync(log).size > 0)
     await writeFile(join(dir, 'stop'), '')
     const last = Number((await writing).stdout)
     const now = await readFile(log, 'utf8')
