@@ -366,6 +366,26 @@ describe('a change of Claude account during a usage-limit wait', () => {
     assert.deepEqual(stored(), before)
   })
 
+  it('drops what a look found when a stop came first', async () => {
+    store.patchState({ usageLimit: { ...WAIT, seat: sha('someone') } })
+    const before = stored()
+    const stop = new AbortController()
+    let found: (seat: string) => void = () => undefined
+    const look = createSeatLook({
+      clock: fixedClock(T0),
+      store,
+      stop: stop.signal,
+      dry: false,
+      hours: () => ({ quietHours: null, timeZone: 'America/Los_Angeles' }),
+      read: () => new Promise((resolve) => (found = resolve)),
+    })
+    look.kick()
+    stop.abort()
+    found(sha('somebody else'))
+    await look.settled()
+    assert.deepEqual(stored(), before)
+  })
+
   it('runs `claude auth status` as the sign-in check does, for 10 seconds at most', async () => {
     const r = rig()
     await r.until(1)
