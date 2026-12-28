@@ -24,6 +24,10 @@
 //                  ├─ the pull request moved ─► sleep until the next poll ───────────────────────┤
 //                  └─ nothing to review ─► sleep a few seconds (or to the poll)                  ┘
 //
+// `rest`, when given, caps a sleep and can end it early: during a usage-limit wait the loop turns about once a minute
+// for `seatLook.ts`, which `beside` starts. A turn woken early polls only when the poll is due, and reviews nothing while
+// the last pass failed.
+//
 // Every sleep is at least `MIN_SLEEP_MS`, and every turn either does work or sleeps, so it cannot
 // spin. A computed time that is not a number counts as the default poll interval. A deadline is
 // never kept more than its own delay ahead of the clock, so a clock set back by a day costs at most

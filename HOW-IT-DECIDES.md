@@ -300,6 +300,17 @@ little: it ended a copied sign-in only when nobody used the copy, and a program 
 read the key file the sign-in comes from. What remains is mainly another web server on your Mac, which your browser hands
 the sign-in when you visit it, and a browser extension that may read cookies; [SECURITY.md](SECURITY.md) says what that means and how to end it.
 
+### No number beside the owl
+
+**Decided.** The menu bar shows the owl alone. A tilted head says that pull requests need you; how many is in the menu
+(`Needs you (2)`) and in the icon's spoken name. While the owl shows a problem, a pause or a wait, only the menu and the
+spoken name say that something needs you too.
+
+**Why.** A bare number beside the owl was read as the number of reviews running, and "1" added nothing the owl had not
+said.
+
+**Settings:** none.
+
 ### An owl in the menu bar, with ten states
 
 **Released in 0.1.0-beta.20.** Green when all is well, grey when it waits or is paused, rose for a problem. It asks for the

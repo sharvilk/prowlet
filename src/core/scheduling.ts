@@ -1,6 +1,6 @@
 // The scheduler's working parts behind one small API, for the command that runs reviews:
 //
-//   nextAction() ─► [a usage-limit wait in force, 15 minutes since the last look: one small check]
+//   nextAction() ─► [a usage-limit wait in force, a check due: 15 minutes, or another account signed in: one small check]
 //                 ─► run? ──► [a usage-limit wait just ended: one small check first] ──► claim a job
 //                      │                                                                      │
 //                      └─ wait / idle                                        recordStart() ──► the panel (.., panelOptions())

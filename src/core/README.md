@@ -1146,7 +1146,7 @@ above. A mid-run edit of `reserve_requests` applies on the next check: removing 
 
 Through `WatchStore`; the SQLite file and its tables are described in [../ports/README.md](../ports/README.md). The
 scheduler adds the day-by-day count of started reviews (`review_days`), the usage-limit pause (the `usageLimit` key, with
-`relimits`, `cleared` and `failedChecks`; whether a reset was known is its `source`), the throttle streak (`throttle`), the
+`relimits`, `cleared` and `failedChecks`; whether a reset was known is its `source`; `seat`, `switched` and `checking` belong to "The checks during a wait"), the throttle streak (`throttle`), the
 administrator episode (`adminPause`) and the circuit breaker (the `breaker` key). The command line adds the owner's pause switch (the `paused`, `pausedAt` and `pausedFor` keys), the newest unrecognised failure (`lastUnrecognisedFailure`) and the newest recognised limit's raw text (`lastLimitTail`), the last finished review and whether it was a dry run (`lastReview`), the last claim-time 5xx that counted (`lastServerAttempt`), the history
 `prowlet log` shows (the `events` table) and, per job, the findings a finished review kept and whether the owner asked
 for it (see [../ports/README.md](../ports/README.md)).

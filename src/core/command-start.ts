@@ -28,6 +28,9 @@
 // stores, one at a time, and a review never makes a question wait. Each question reads config.toml again; the worker
 // never touches the review queue, the usage-limit pause or the circuit breaker.
 //
+// During a usage-limit wait, a look at which Claude account is signed in runs beside the loop (seatLook.ts); a dry run
+// has none.
+//
 // A sender runs beside the loop (notifySender.ts): each turn kicks it and goes on, so a slow
 // notification never delays a pass or a review. `--dry` reviews and records but posts and sends
 // nothing, exactly as in `run --once`.

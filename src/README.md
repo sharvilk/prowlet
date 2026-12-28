@@ -120,6 +120,10 @@ Worked example: `prowlet service` exits 2 with `prowlet: usage: prowlet service 
  prowlet start  ─────┘   (the same lock, pass and review step as run --once, in a loop)
 ```
 
+While reviews wait for the Claude usage limit, `start` also looks about once a minute, beside the loop, at which Claude
+account is signed in, and asks Claude at once when it is another one ([core/README.md](core/README.md), "The checks
+during a wait"). The loop sleeps no longer than that meanwhile, and polls GitHub no more often.
+
 Every one of them first reads `config.toml` and opens the state database; a problem there is the same for all:
 
 | What went wrong | What the person sees | Exit |
