@@ -277,9 +277,9 @@ found, how long a slow one may take, and what to type when one fails. In a scrip
 
 **Why.** The first setup looked stuck: it waited up to 90 seconds without a word.
 
-### The window will stay signed in until you close it
+### The window stays signed in until you close it
 
-**Decided 2026-12-25.** It will no longer end after 12 hours in which nobody looked at it, and after an upgrade it will take
+**Released in 0.1.0-beta.24.** It no longer ends after 12 hours in which nobody looked at it, and after an upgrade it takes
 the new page by itself, once nothing typed or running would be lost. `prowlet window sign-out` still ends every window at
 once.
 
