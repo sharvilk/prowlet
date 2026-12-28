@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 
+import { sha256 } from '../src/ports/fingerprint.js'
 import { NOTHING_RECLAIMED } from '../src/core/passRecovery.js'
 import type { ApiNotes } from '../src/core/memoryStore.js'
 import { FONT_FILES, FONT_LICENCES } from '../src/core/localApi.js'
@@ -511,6 +512,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
     }),
+    fingerprint: sha256,
     processes: {
       run: () => Promise.reject(new Error('no program may be started in this test')),
     },

@@ -503,7 +503,7 @@ that works it says `notifications_restored` and goes back.
 When the next review may start, and what a usage limit does to the queue. `prowlet run --once` and `prowlet start` run reviews through the
 small API in `scheduling.ts` and `prowlet status` reads its next action. The files: `scheduler.ts` (the settings and the decision),
 `usageLimit.ts` (reading a limit, making a pause), `interactive.ts` (reading the process table), `zonedTime.ts` (time
-zones), `scheduling.ts` (the API over the database, the clock and the session detector), `breaker.ts` (the circuit breaker
+zones), `seatLook.ts` (noticing another Claude account during a wait), `scheduling.ts` (the API over the database, the clock and the session detector), `breaker.ts` (the circuit breaker
 over ordinary review failures, below).
 
 ```text
@@ -750,6 +750,29 @@ turn, so a check is at most one poll late, and a failing watch pass (GitHub unre
    failed ─────────────────────────► nothing; a history line only if the owner asked
    ended by a stop ────────────────► nothing
 ```
+
+**Another account** (`seatLook.ts`). The service also looks at who is signed in, so a switch does not wait out the 15
+minutes. The loop kicks the look at the top of every turn and never waits for it.
+
+```text
+ loop turn ─► kick(): wait in force, not paused, not quiet hours, not a dry run, 60 s since the last look?
+                 └─► `claude auth status` (10 s at most, its own process group, one at a time)
+                       fingerprint = SHA-256 of [email, orgId]
+                         unknown ───► nothing; look again in a minute
+                         no `seat` ─► store it (the first look of this wait)
+                         same ──────► nothing
+                         another ───► store it, set `switched`, drop `early`, wake the loop
+ next turn ─► earlyCheck: `switched` makes the check due (60 s after the last one at the soonest); it is
+              cleared as the check starts, with one history line that names neither account
+```
+
+It is run as the sign-in check of `init` and `doctor` runs it (`checkContext`, the home folder) and read by the same
+parser (`parseClaudeStatus`). Unknown is: signed out, a failed or stopped run, a timeout, not a JSON object, an
+`authMethod` naming an API key, neither `email` nor `orgId` (Claude Code does not document either), or no `claude`.
+None of these is an error anyone sees. While a wait is in force `rest()` caps the loop's sleep at the time of the next
+look, whatever the poll interval; GitHub is polled no more often, and a review held back by a failed pass stays held.
+The first limit of a wait is looked at straight away; after a restart the stored `seat` is compared with at once. A new
+wait starts with no `seat`; a second review that meets the same wait keeps it.
 
 None of these touches `hits`, `relimits` or `failedChecks`' retry rule, so PRowlet never pauses itself because of them.
 

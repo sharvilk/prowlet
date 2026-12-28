@@ -1249,6 +1249,13 @@ was seen, and every 15 minutes after that, whether or not a review is queued:
   takes that one. These checks never count towards PRowlet pausing itself.
 - Anything else (no network, for one): nothing changes, and it asks again 15 minutes later.
 
+**You switch accounts.** While it waits, PRowlet also looks about once a minute at which Claude account is signed in
+(`claude auth status`, which asks no model). When it is another one, PRowlet asks that account at once, a minute after
+the last check at the soonest, and the 15 minutes start again from there. It never switches accounts itself. To tell
+two accounts apart it keeps a one-way fingerprint of the address and organisation, only beside the wait: neither is
+logged, shown or sent. It does not look while you have paused it, in quiet hours or in a dry run, and it cannot tell
+with an API key or when `claude` says neither address nor organisation: the 15 minutes still apply.
+
 A limit can cover one model only, so PRowlet asks each model your reviews use (the trace's, the tie-break's and the
 review model), one after another, and goes on waiting if any of them is limited. One check is at most three tiny calls,
 two with the default settings.

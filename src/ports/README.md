@@ -1143,6 +1143,12 @@ Everything else in the state folder is not named here, so it cannot move.
 removes them; `run --once` and `start` subscribe for the length of the run and turn a signal into an abort (see src/README.md).
 Both exit 130 for SIGINT, 143 for SIGTERM and 129 for SIGHUP. A process with no subscriber keeps Node's default, so a signal ends it at once.
 
+## fingerprint.ts: telling two texts apart without keeping them
+
+`sha256(text)` returns the SHA-256 of a text in hexadecimal. It is `Ports.fingerprint`; the core uses it to notice that
+another Claude account is signed in without keeping the address or organisation ([../core/README.md](../core/README.md),
+"The checks during a wait"). It reads and stores nothing, and has no error.
+
 ## sleep.ts: waiting that a stop can end
 
 `systemSleeper.sleep(ms, signal)` resolves after `ms` milliseconds or, at once, when `signal` aborts or is already aborted;

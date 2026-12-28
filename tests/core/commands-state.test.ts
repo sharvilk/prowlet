@@ -30,6 +30,7 @@ import { NO_USAGE } from '../../src/core/usage.js'
 import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
+import { sha256 } from '../../src/ports/fingerprint.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
@@ -221,6 +222,7 @@ function harness(
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
     }),
+    fingerprint: sha256,
     processes: { run: () => Promise.reject(new Error('no program may be started')) },
     signals: {
       subscribe: (handler) => {

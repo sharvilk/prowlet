@@ -85,6 +85,11 @@ export type LoopDeps = {
   stop: AbortSignal
   /** Called at the top of every turn, before anything else; it must return at once (it starts work in the background, such as the notification sender). */
   beside?(): void
+  /**
+   * Asked before each sleep: the sleep lasts `most` ms at the longest and ends when `woken` aborts. Undefined when
+   * nothing needs the loop before its own next time.
+   */
+  rest?(): { most: number; woken: AbortSignal } | undefined
   /** One watcher pass, already logged by the caller: the poll interval to follow, and why it failed if it did. */
   watch(): Promise<Pass>
   next(): Promise<NextAction>
@@ -102,14 +107,25 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let claimFailures = 0
   let claimHeldUntil = 0
   let claimDelayMs = 0
+  let passFailed = false
 
   const delayOf = (ms: number): number => (Number.isFinite(ms) ? ms : DEFAULT_POLL_SECONDS * 1000)
   const sleepUntil = async (deadline: number): Promise<void> => {
-    const wait = delayOf(deadline - clock.now())
-    await deps.sleep(
-      Math.min(Math.max(MIN_SLEEP_MS, wait), Math.max(MIN_SLEEP_MS, pollDelayMs)),
-      stop,
-    )
+    const rest = deps.rest?.()
+    const wait = Math.min(delayOf(deadline - clock.now()), rest?.most ?? Infinity)
+    const ms = Math.min(Math.max(MIN_SLEEP_MS, wait), Math.max(MIN_SLEEP_MS, pollDelayMs))
+    if (rest === undefined) return deps.sleep(ms, stop)
+    // by hand, not `AbortSignal.any`: the listeners come off after each sleep, so none piles up on `stop`
+    const cut = new AbortController()
+    const end = (): void => cut.abort()
+    const signals = [stop, rest.woken]
+    for (const signal of signals) signal.addEventListener('abort', end, { once: true })
+    if (signals.some((signal) => signal.aborted)) end()
+    try {
+      await deps.sleep(ms, cut.signal)
+    } finally {
+      for (const signal of signals) signal.removeEventListener('abort', end)
+    }
   }
 
   /** A watcher pass and the next one's time, whoever asked for it; false when it failed. */
@@ -202,6 +218,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (clock.now() >= nextPollAt) {
       const ok = await poll(() => deps.watch())
       if (stop.aborted) return
+      passFailed = !ok
       if (!ok) {
         await sleepUntil(nextPollAt)
         continue
@@ -214,6 +231,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     if (action.action !== 'run') {
       const until = action.action === 'wait' && action.until !== null ? action.until : Infinity
       await sleepUntil(Math.min(until, nextPollAt))
+      continue
+    }
+    // `rest` can end the back-off sleep of a failed pass early: its review still waits for a pass that works
+    if (passFailed) {
+      await sleepUntil(nextPollAt)
       continue
     }
     if (clock.now() < claimHeldUntil) {

@@ -257,6 +257,18 @@ A review waits when your Claude seat is at its limit and goes on by itself when 
 ordinary review and no daily limit on reviews unless you set one; a big pull request is capped at $30 by default.
 `prowlet usage` shows what each review used.
 
+### A switch of Claude account is noticed during a wait, never made
+
+**Decided.** While reviews wait for the usage limit, PRowlet looks about once a minute at which account is signed in, and
+asks Claude at once when it is another one. The same account is asked every 15 minutes, as before. It never switches
+accounts itself. The next check is shown beside the end of the wait.
+
+**Why.** Signing in to another account is how a wait ends early, and up to 15 silent minutes looked like PRowlet did not
+check at all. Looking at the signed-in account takes a fraction of a second and asks no model; asking Claude every minute
+would spend the seat.
+
+**Settings:** none.
+
 ### A light first reading, a deep one before an approval
 
 **Released in 0.1.0-beta.19.** The most expensive pass reads at `medium` effort, and again at `xhigh` before anything is

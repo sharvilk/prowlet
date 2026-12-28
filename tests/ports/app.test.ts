@@ -36,6 +36,7 @@ import { main } from '../../src/core/cli.js'
 import { run as runCli } from '../../src/index.js'
 import { systemClock } from '../../src/ports/clock.js'
 import { MAX_CONFIG_BYTES, nodeApp, stateFolder } from '../../src/ports/app.js'
+import { sha256 } from '../../src/ports/fingerprint.js'
 import { attemptGate } from '../../src/core/stopGate.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { systemSleeper } from '../../src/ports/sleep.js'
@@ -375,6 +376,7 @@ describe('the commands over the real files', () => {
         deadlines: systemSleeper,
         screen: noScreen,
         notifier: () => ({ send: () => Promise.resolve([]) }),
+        fingerprint: sha256,
         processes: nodeProcesses,
         signals: { subscribe: () => () => undefined },
         app: app(env),

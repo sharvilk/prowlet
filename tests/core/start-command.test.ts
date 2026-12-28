@@ -44,6 +44,7 @@ import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
 import { gateWriter } from '../../src/core/stopGate.js'
 import { nodeApp } from '../../src/ports/app.js'
+import { sha256 } from '../../src/ports/fingerprint.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
@@ -324,6 +325,7 @@ function rig() {
         return state.send(event, settings)
       },
     }),
+    fingerprint: sha256,
     processes: { run: () => Promise.reject(new Error('no program may be started')) },
     signals: {
       subscribe: (handler) => {

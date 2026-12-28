@@ -10,6 +10,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- While PRowlet waits for the Claude usage limit, it notices within about a minute that you signed in to another Claude
+  account, and asks that account at once. It never switches accounts itself.
+
 ## [0.1.0-beta.24] - 2026-12-28
 
 ### Changed

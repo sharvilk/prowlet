@@ -1,6 +1,7 @@
 // The loop turn by turn, with a clock that only the fake sleep moves.
 
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { describe, it } from 'node:test'
 
 import { MIN_SLEEP_MS, NOTHING_CLAIMED_MS, runLoop } from '../../src/core/loop.js'
@@ -368,5 +369,45 @@ describe('the gaps of a big review', () => {
   it('claims nothing more once a stop was asked for', async () => {
     const run = await gapRun({ due: false, stopInGap: true })
     assert.deepEqual(run.gapLog, ['gap review'])
+  })
+})
+
+describe('a rest during a wait', () => {
+  it('sleeps no longer than it says, and wakes when it says', async () => {
+    const woken = new AbortController()
+    const r = rig({ watch: () => ({ pollSeconds: 600 }), turns: 3 })
+    const sleep = r.deps.sleep
+    let cut = false
+    r.deps.sleep = async (ms, signal) => {
+      if (r.sleeps.length === 1) {
+        woken.abort()
+        cut = signal.aborted
+      }
+      await sleep(ms, signal)
+    }
+    r.deps.rest = () => ({ most: 40 * SEC, woken: woken.signal })
+    await runLoop(r.deps)
+    assert.deepEqual(r.sleeps, [40 * SEC, 40 * SEC, 40 * SEC])
+    assert.equal(cut, true)
+  })
+
+  it('leaves no listener behind on the stop request or the wake', async () => {
+    const woken = new AbortController()
+    const r = rig({ turns: 20 })
+    r.deps.rest = () => ({ most: SEC, woken: woken.signal })
+    await runLoop(r.deps)
+    assert.equal(getEventListeners(r.stop.signal, 'abort').length, 0)
+    assert.equal(getEventListeners(woken.signal, 'abort').length, 0)
+  })
+
+  it('does not let an early wake start a review that a failed pass holds back', async () => {
+    const r = rig({
+      watch: () => ({ pollSeconds: 60, failure: { kind: 'network', message: 'no' } }),
+      next: () => ({ action: 'run' }),
+      turns: 4,
+    })
+    r.deps.rest = () => ({ most: SEC, woken: new AbortController().signal })
+    await runLoop(r.deps)
+    assert.equal(r.log.filter((line) => line === 'review').length, 0)
   })
 })

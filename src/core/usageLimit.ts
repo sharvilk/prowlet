@@ -17,8 +17,9 @@
 // When a pause ends, `scheduling.ts` runs one tiny check before the next review (see `afterCheckFailed`
 // for the retry schedule). While the pause is still in force it runs the same check every
 // `EARLY_CHECK_MS` (see `earlyCheckDue`), since the limit can lift early: the owner switches to another
-// account or buys more. The pause's counters and the time of its last early check live in the stored
-// `UsagePause`.
+// account or buys more. A switch of account is noticed sooner (`seatLook.ts`) and makes the check due at
+// once. The pause's counters, the time of its last early check and the account's fingerprint live in the
+// stored `UsagePause`.
 
 import type { Rng } from './ports.js'
 import { isValidTimeZone, localParts, nextLocalTime, wallInstants } from './zonedTime.js'
@@ -95,6 +96,10 @@ export type UsagePause = {
   checkedAt?: number
   /** The owner asked for a check that has not started yet. */
   asked?: boolean
+  /** The fingerprint of the Claude account signed in during the wait (`seatLook.ts`): a SHA-256, never the account. */
+  seat?: string
+  /** Another account was seen, and the check that follows has not started yet. */
+  switched?: boolean
   /** Early checks answered since a review last worked or a reset passed; the gap between checks doubles with each. */
   early?: number
   /** When the wait an early check ended was to end (ms): a refused review goes back to it. */
@@ -323,10 +328,12 @@ export function pauseAfterLimit(input: {
     const fresh = pauseAfterLimit({ ...input, previous: null })
     const later = fresh.until > previous.until ? fresh : previous
     const { until, source, resetText, scope } = later
-    const { hits, relimits, early } = previous
+    const { hits, relimits, early, seat, switched } = previous
     return {
       ...fresh,
       ...(early === undefined ? {} : { early }),
+      ...(seat === undefined ? {} : { seat }),
+      ...(switched === undefined ? {} : { switched }),
       until,
       source,
       resetText,
@@ -393,7 +400,8 @@ export function earlyCheckDue(pause: UsagePause | null, now: number): boolean {
   if (!waitInForce(pause, now)) return false
   const past = (t: number | undefined): t is number => t !== undefined && t <= now
   const checked = past(pause.checkedAt) ? pause.checkedAt : undefined
-  if (pause.asked === true) return checked === undefined || now - checked >= ASKED_CHECK_GAP_MS
+  if (pause.asked === true || pause.switched === true)
+    return checked === undefined || now - checked >= ASKED_CHECK_GAP_MS
   if (pause.failedChecks > 0) return false
   const last = checked ?? (past(pause.at) ? pause.at : undefined)
   const gap = Math.min(EARLY_CHECK_MAX_MS, EARLY_CHECK_MS * 2 ** Math.min(pause.early ?? 0, 10))
@@ -412,6 +420,8 @@ export function afterCheckFailed(
   const wait = CHECK_RETRY_MS[Math.min(failedChecks - 1, CHECK_RETRY_MS.length - 1)] as number
   return { resume: false, until: now + wait, failedChecks }
 }
+
+const SEAT = /^[0-9a-f]{64}$/
 
 /**
  * The stored pause, checked for shape: a value that is not a whole pause (an edited database, an
@@ -454,6 +464,8 @@ export function readUsagePause(
       // Never a reason to drop the pause: a value that does not read is as good as none.
       ...(finite(v['checkedAt']) ? { checkedAt: v['checkedAt'] } : {}),
       ...(v['asked'] === true ? { asked: true } : {}),
+      ...(typeof v['seat'] === 'string' && SEAT.test(v['seat']) ? { seat: v['seat'] } : {}),
+      ...(v['switched'] === true ? { switched: true } : {}),
       ...(finite(v['early']) && v['early'] >= 1 ? { early: Math.floor(v['early']) } : {}),
       ...(finite(v['wasUntil'])
         ? { wasUntil: Math.min(v['wasUntil'], (now ?? Infinity) + MAX_PAUSE_MS) }

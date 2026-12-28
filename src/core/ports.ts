@@ -599,6 +599,8 @@ export type Ports = {
   /** The notifier for the `[notify]` settings. */
   notifier(settings: NotifySettings): NotifierPort
   processes: ProcessPort
+  /** A one-way SHA-256 of a text, in hexadecimal. */
+  fingerprint(text: string): string
   /** The full-screen terminal for `prowlet tui`. */
   screen: Screen
   /** Where waiting commands draw their steps; without it they print plain lines. */
