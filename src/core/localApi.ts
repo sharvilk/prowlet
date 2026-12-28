@@ -21,8 +21,9 @@
 //   GET  /api/*        the cookie must be a signed session that is not expired ─► the view as JSON  else 403 (cookie)
 //                      (`v1.<issued ms>[.<signed in ms>].<HMAC-SHA256 of the times keyed by the token>`: nothing is
 //                      kept in memory, so a restart of the service does not end a session, and the answer to a
-//                      request older than 10 minutes carries a fresh cookie, so a window in use does not expire; a
-//                      fresh cookie keeps the time its window signed in, which tells one window from another)
+//                      request older than 10 minutes carries a fresh cookie. A session lasts 400 days (the longest a
+//                      browser keeps a cookie) after it was issued, so a window left unused stays signed in. A fresh
+//                      cookie keeps the time its window signed in, which tells one window from another)
 //   POST /api/pause, /api/resume, /api/review-again/:o/:r/:n, /api/dismiss/:o/:r/:n, /api/post-draft/:o/:r/:n
 //                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
@@ -162,8 +163,11 @@ export const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/
 /** The longest a request may take, from its arrival to its answer. */
 export const REQUEST_TIMEOUT_MS = 5000
-/** How long a session lasts without a request that renews it. */
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+/**
+ * How long a session lasts without a request that renews it: 400 days, the longest a browser keeps a cookie, so a
+ * window left unused does not sign itself out. `window sign-out` or a new token ends it.
+ */
+export const SESSION_TTL_MS = 400 * 24 * 60 * 60 * 1000
 /** A signed-in answer carries a fresh cookie once the one it came with is older than this. */
 export const SESSION_SLIDE_MS = 10 * 60 * 1000
 /** How far ahead of the clock a cookie's issue time may be (clock skew) before it is refused. */
@@ -455,6 +459,8 @@ export type WindowActions = {
 export type LocalApiDeps = {
   /** The install's token. */
   token: string
+  /** The version of the PRowlet that is running; `/api/pulse` carries it so an open window can tell an upgrade. */
+  version: string
   /** Constant-time equality of two texts. */
   safeEqual(a: string, b: string): boolean
   /** HMAC-SHA256 of `text` keyed by `key`, as base64url (the session cookie's MAC). */
@@ -534,7 +540,7 @@ const PULL_NUMBER = /^[1-9][0-9]{0,8}$/
 
 const SIGNED_OUT_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>PRowlet</title><link rel="stylesheet" href="/window.css"></head>
-<body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Run "prowlet open" in a terminal to open it again.</p></main></body></html>
+<body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Choose "Open PRowlet" in the owl's menu, or run "prowlet open" in a terminal.</p></main></body></html>
 `
 
 /** What a person who typed `localhost` reads: the refusal stands, with no stylesheet, script or link (all would be refused too). */
@@ -918,7 +924,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       return cached.body
     }
     const health = healthDocument(readHealth(store, await deps.lock.inspect(), zone, now, schedule))
-    const body = json({ mark, generatedAt: new Date(now).toISOString(), health })
+    const body = json({ mark, generatedAt: new Date(now).toISOString(), app: deps.version, health })
     pulseCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
     return body
   }

@@ -47,6 +47,8 @@ type Ask = {
   askSent(state: State, sent: string, turn: number): State
   askRefused(state: State, say: string | null, ends?: string | null): State
   settleSend(state: State, reply: Reply): State
+  leaveAsk(state: State): unknown
+  takeAsk(left: unknown): State
   overWords(draft: string): string | null
   askAgainDraft(draft: string, question: string): string
   askRefusal(status: number, body: unknown): Said
@@ -208,6 +210,38 @@ describe('a send that got no answer', () => {
   it('leaves a state with nothing to settle alone', () => {
     const state = loaded([turn(3)], { draft: 'next' })
     assert.equal(ask.settleSend(state, reply([turn(3)])), state)
+  })
+})
+
+describe('a conversation handed to the page that replaces this one', () => {
+  it('keeps a send that got no answer unsettled, so a later read still clears the box', () => {
+    const before = loaded([turn(3)], {
+      draft: 'Why?',
+      refusal: 'It may have been taken.',
+      refusalEnds: 'idle',
+      unsure: { question: 'Why?', after: 3, at: NOW },
+    })
+    const after = ask.takeAsk(JSON.parse(JSON.stringify(ask.leaveAsk(before))))
+    assert.deepEqual(
+      [after.draft, after.refusal, after.refusalEnds, after.unsure],
+      [before.draft, before.refusal, before.refusalEnds, before.unsure],
+    )
+    assert.deepEqual([after.sending, after.turns, after.loaded], [false, [], false])
+    const settled = ask.settleSend(after, reply([turn(4, { question: 'Why?' })]))
+    assert.deepEqual([settled.draft, settled.unsure], ['', null])
+  })
+
+  it('leaves nothing of a conversation with nothing typed and nothing open', () => {
+    assert.equal(ask.leaveAsk(loaded([turn(3)], { draft: ' \n' })), null)
+    assert.notEqual(ask.leaveAsk(loaded([], { draft: 'Why?' })), null)
+  })
+
+  it('takes a part of another shape as in a new conversation', () => {
+    for (const odd of [{}, [], { draft: 4, refusal: {}, refusalEnds: 1, unsure: 'x' }])
+      assert.deepEqual(ask.takeAsk(odd), ask.newAskState())
+    for (const unsure of [{}, { question: 'Why?' }, { question: 'Why?', after: 'x', at: 1 }])
+      assert.equal(ask.takeAsk({ draft: 'Why?', unsure }).unsure, null)
+    assert.equal(ask.takeAsk({ draft: 'Why?', refusalEnds: 'idle' }).refusalEnds, null)
   })
 })
 

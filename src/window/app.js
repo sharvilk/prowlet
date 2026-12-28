@@ -35,6 +35,7 @@ import {
   cannotReadView,
   charCount,
   checkAnswers,
+  claimReload,
   closeTab,
   FULL_READ_MS,
   FETCH_TIMEOUT_MS,
@@ -44,6 +45,7 @@ import {
   frameErrorView,
   hashAction,
   holdWords,
+  holdsReload,
   loadedScreen,
   isPaletteKey,
   isPaletteShortcut,
@@ -53,6 +55,7 @@ import {
   newRefreshState,
   newRequestCounter,
   newScrollMemory,
+  newSignInRetry,
   nextTab,
   nothingShown,
   COMMANDS,
@@ -70,6 +73,7 @@ import {
   reasonKey,
   PULSE_MS,
   PULSE_TIMEOUT_MS,
+  pulseApp,
   pulseFailed,
   pulseSucceeded,
   readFailed,
@@ -83,6 +87,7 @@ import {
   signatureOf,
   statusBarView,
   tabAfterLoad,
+  takeLeft,
   tabBarView,
   tabRef,
   toDom,
@@ -140,15 +145,17 @@ import {
   cancelRequest,
   findingCardIndex,
   mergeTurns,
+  leaveAsk,
   newAskState,
   overWords,
   pendingTurn,
   readAskReply,
   settleSend,
+  takeAsk,
 } from './ask.js'
 
 const NEEDS_OPEN =
-  'This window needs a new link. Run "prowlet open" in a terminal to open it again.'
+  'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run "prowlet open" in a terminal.'
 const COPIED_LIFETIME_MS = 5000
 const ANOTHER_RUNNING = 'Another action is still running.'
 const VIEWS = {
@@ -191,9 +198,13 @@ let signedIn = true
 let shown = null
 let frameShown = null
 let lastInbox = null
-// The pull requests opened as tabs; kept for the life of the page only, never stored.
-let tabs = []
+// What the page before a reload for a new version handed over; empty on every other load.
+const handed = takeLeft(() => window.sessionStorage)
+// The pull requests opened as tabs; kept for the life of the page and handed over when it reloads for a new version.
+let tabs = handed.tabs
 let tab = 'detail'
+// The inner tab the page before a reload had on show, for the first load of that same address.
+let arriving = { hash: location.hash, tab: handed.tab }
 // Home's list on show and the groups opened; kept for the life of the page only.
 let homeUi = newHomeUi()
 // The list screens' chips, selected row and open menu; reset whenever the address changes, kept for the life of the page only.
@@ -215,6 +226,50 @@ history.scrollRestoration = 'manual'
 let poll = newPoll()
 let health = null
 let statusShown = null
+
+// The version of PRowlet this page was read from (the first one a pulse names) and the latest one a pulse named.
+let pageVersion = null
+let serviceVersion = null
+
+function noteVersion(body) {
+  const version = pulseApp(body)
+  if (version === null) return
+  pageVersion ??= version
+  serviceVersion = version
+}
+
+/**
+ * Reloads the page at its address when the service runs another version, with the open tabs and what was typed and not
+ * sent. Not while that would interrupt something: then a later tick does it.
+ */
+function takeNewPage() {
+  if (serviceVersion === pageVersion) return false
+  const field = document.activeElement
+  const held = holdsReload({
+    note: noteDraft,
+    typing:
+      field instanceof window.HTMLTextAreaElement || field instanceof window.HTMLInputElement
+        ? field.value
+        : '',
+    asks: [...askStates.values()],
+    dialog: document.querySelector('dialog[open]') !== null,
+    menu: listsOpen() || screen.querySelector('details.row-menu[open]') !== null,
+    message: !notice.hidden || !copyField.hidden,
+    busy: gate.busy(),
+  })
+  if (held) return false
+  const left = {
+    tabs,
+    tab,
+    reasons: [...keptReasons],
+    asks: [...askStates]
+      .map(([key, ask]) => [key, leaveAsk(ask)])
+      .filter(([, ask]) => ask !== null),
+  }
+  if (!claimReload(() => window.sessionStorage, serviceVersion, Date.now(), left)) return false
+  location.reload()
+  return true
+}
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
@@ -612,6 +667,7 @@ function closeOverlays() {
 /** Signed out: only the message stays; the navigation and Refresh have nothing to do any more. */
 function stop(message) {
   signedIn = false
+  signInRetry.rearm()
   last = null
   clearTimeout(timer)
   clearTimeout(askTimer)
@@ -626,6 +682,47 @@ function stop(message) {
   document.title = 'Open PRowlet again - PRowlet'
   show(signedOutView(), { moveFocus: true })
   live.textContent = message
+}
+
+const signInRetry = newSignInRetry()
+
+/**
+ * A signed-out window that is shown again asks once whether the browser holds a session now (another window opened in it
+ * shares the cookie), and carries on at its address when it does. It never polls while signed out.
+ */
+async function retrySignIn() {
+  if (signedIn || document.visibilityState !== 'visible' || !signInRetry.take()) return
+  let reply
+  try {
+    reply = await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS })
+  } catch {
+    return
+  }
+  if (signedIn || readPulse(reply) === null) return
+  await carryOn()
+}
+
+/** Undoes `stop`: what was typed is still there; what the refused requests left marked as under way is not. */
+async function carryOn() {
+  signedIn = true
+  delete document.body.dataset.signedOut
+  shown = null
+  frameShown = null
+  statusShown = null
+  drawnHash = null
+  state = newRefreshState()
+  poll = newPoll()
+  for (const [key, ask] of askStates)
+    askStates.set(key, {
+      ...ask,
+      sending: false,
+      earlierBusy: false,
+      cancelling: null,
+      pollError: null,
+    })
+  live.textContent = ''
+  await render({ moveFocus: true, manual: false })
+  schedule()
 }
 
 /** Puts the address's own screen up, saying it could not be read, when the page is still showing another address's. */
@@ -645,7 +742,9 @@ function showCannotRead(route, hash, error, moveFocus) {
 /** The store's change mark from one cheap poll; null when it cannot be had (the read goes on without it). */
 async function markBefore() {
   try {
-    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    const reply = await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS })
+    noteVersion(reply)
+    const body = readPulse(reply)
     return body === null ? null : body.mark
   } catch (error) {
     if (error instanceof NeedsOpen) throw error
@@ -667,6 +766,8 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
     if (!requests.isCurrent(id)) return
     const now = Date.now()
     tab = tabAfterLoad(last, hash, tab)
+    if (arriving?.hash === hash) tab = arriving.tab
+    arriving = null
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
     if (inbox !== null) lastInbox = inbox
     // a change of zone moves every time on the page and the status bar; a service that stopped or started, its words
@@ -727,7 +828,10 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
 async function tick() {
   let reread
   try {
-    const body = readPulse(await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS }))
+    const reply = await api('/api/pulse', { timeoutMs: PULSE_TIMEOUT_MS })
+    noteVersion(reply)
+    if (takeNewPage()) return
+    const body = readPulse(reply)
     if (body === null) throw new Error('not a pulse')
     const step = pulseSucceeded(poll, body.mark, Date.now())
     poll = step.poll
@@ -858,7 +962,7 @@ const includeField = document.getElementById('confirm-include')
 const reasonCount = document.getElementById('confirm-reason-count')
 const confirmError = document.getElementById('confirm-error')
 // Reasons typed and not yet accepted, by finding: a refusal or a change of address does not lose them.
-const keptReasons = new Map()
+const keptReasons = new Map(handed.reasons)
 
 /** Keeps what is typed in the open reason dialog before it is closed from outside; an emptied field forgets the reason. */
 function keepReason() {
@@ -1339,7 +1443,7 @@ function askFor(button) {
 // are never rebuilt while the tab stays on the same pull request.
 
 // One conversation for each pull request opened, with the question typed and not sent; kept for the life of the page.
-const askStates = new Map()
+const askStates = new Map(handed.asks.map(([key, ask]) => [key, takeAsk(ask)]))
 // Where the owner was in each transcript.
 const askPlaces = new Map()
 const askLoads = newRequestCounter()
@@ -1734,11 +1838,17 @@ document.querySelector('.skip')?.addEventListener('click', (event) => {
   event.preventDefault()
   screen.focus()
 })
+window.addEventListener('focus', retrySignIn)
+window.addEventListener('blur', () => signInRetry.rearm())
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
+    if (!signedIn) return retrySignIn()
     await render({ moveFocus: false, manual: false })
+    // an upgrade while the window was out of sight: before the owner starts reading, and only when the service answers
+    if (signedIn && state.failedSince === null && takeNewPage()) return
     schedule()
   } else {
+    signInRetry.rearm()
     clearTimeout(timer)
     clearTimeout(askTimer)
   }

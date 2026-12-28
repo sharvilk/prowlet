@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 import { ASK_PROBLEMS, askFlows } from './askFlows.js'
 import { storedTurn } from './asks.js'
+import { SESSION_COOKIE } from '../../../src/core/localApi.js'
 import { engineReason } from '../../../src/core/history.js'
 import { tooBigNotification } from '../../../src/core/notifications.js'
 import type { WatchStore } from '../../../src/core/watch-ports.js'
@@ -31,6 +32,8 @@ const ONLY = process.env['PROWLET_FLOWS_ONLY'] ?? ''
 // Each run writes into a fresh folder made under this one, so nothing already in it is touched.
 const SHOTS_ROOT = process.env['PROWLET_FLOWS_SHOTS'] ?? join(tmpdir(), 'prowlet-window-flows')
 const FAVICON = fileURLToPath(new URL('../../../../src/window/favicon.svg', import.meta.url))
+/** The page's own poll interval (`PULSE_MS` in render.js). */
+const PULSE_MS = 2000
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 
 type Ctx = { page: Page; server: Server }
@@ -2001,6 +2004,27 @@ flow(
           `document.querySelector('${card(ordinary)}')?.dataset.head === '${headOf(998)}'`,
           'the card to be drawn again',
         )
+        await open(remember(ordinary))
+        assert.equal(
+          await page.eval<string>("document.getElementById('confirm-reason').value"),
+          'Bounded by the caller, which checks the size first',
+        )
+      },
+    )
+    await step(
+      'a refused reason comes along when the page reloads for a new version, which waits for a message on show',
+      async () => {
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        // the flows share one tab, and a tab reloads at most once a minute
+        await page.eval('window.sessionStorage.clear()')
+        await page.eval("document.getElementById('notice').hidden = false; window.__same = true")
+        server.upgrade()
+        await sleep(2 * PULSE_MS)
+        assert.equal(await page.eval('window.__same'), true, 'reloaded over a message')
+        await page.eval("document.getElementById('notice').hidden = true")
+        await page.waitFor('window.__same === undefined', 'the reload', 4 * PULSE_MS)
+        await page.waitFor(title(`Own pull request ${N}`), 'the same address again')
         await open(remember(ordinary))
         assert.equal(
           await page.eval<string>("document.getElementById('confirm-reason').value"),
@@ -4154,6 +4178,77 @@ flow(
       await page.click('#refresh')
       await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
     })
+    const signedOut = "document.body.dataset.signedOut === 'true'"
+    const shownAgain = 'document.dispatchEvent(new Event("visibilitychange"))'
+    await step('a session unused for 3 days still works when the window is shown', async () => {
+      await go(page, '#/', title('Home'))
+      const aged = server.agedSession(3 * 24 * 60 * MIN)
+      await page.send('Network.setCookie', {
+        name: SESSION_COOKIE,
+        value: aged,
+        url: server.url,
+        httpOnly: true,
+        sameSite: 'Strict',
+      })
+      await page.eval(shownAgain)
+      const session = async (): Promise<string> => {
+        const { cookies } = (await page.send('Network.getCookies', { urls: [server.url] })) as {
+          cookies: { name: string; value: string }[]
+        }
+        return cookies.find((c) => c.name === SESSION_COOKIE)?.value ?? ''
+      }
+      for (let n = 0; n < 50 && (await session()) === aged; n++) await sleep(100)
+      assert.notEqual(await session(), aged, 'the cookie was not renewed')
+      assert.equal(await page.eval(signedOut), false)
+    })
+    const openTabs = async (): Promise<unknown> =>
+      page.eval(
+        "[...document.querySelectorAll('#tabbar a[href]')].map((a) => a.getAttribute('href'))",
+      )
+    const sameMark = 'window.__same = true'
+    const question = "document.getElementById('ask-input')"
+    await step(
+      'a new version reloads the page once, not while a question is typed, and brings it along',
+      async () => {
+        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+        await page.click('button[data-tab="ask"]')
+        await page.waitFor(`!!${question}`, 'the question box')
+        await page.click('#ask-input')
+        await page.type('why does this')
+        const before = (await openTabs()) as string[]
+        assert.ok(before.length > 1, 'no pull request is open in a tab')
+        await page.eval('window.sessionStorage.clear()')
+        await page.eval(sameMark)
+        server.upgrade()
+        await sleep(3 * PULSE_MS)
+        assert.equal(await page.eval('window.__same'), true, 'reloaded while typing')
+        await page.eval(`${question}.blur()`)
+        await page.waitFor('window.__same === undefined', 'the reload', 4 * PULSE_MS)
+        await page.waitFor(`${question}?.value === 'why does this'`, 'the question in its box')
+        assert.equal(await hash(page), '#/pull/acme/api/101')
+        assert.deepEqual(await openTabs(), before, 'the open tabs did not come along')
+        await page.eval(sameMark)
+        await sleep(3 * PULSE_MS)
+        assert.equal(await page.eval('window.__same'), true, 'reloaded a second time')
+      },
+    )
+    await step(
+      'a window shown after an upgrade takes the new page at once, and a question left elsewhere stays',
+      async () => {
+        await page.eval('window.sessionStorage.clear()')
+        await go(page, '#/', title('Home'))
+        await page.eval(sameMark)
+        server.upgrade()
+        await page.eval(shownAgain)
+        // well before the poll's own tick, which would reload it too
+        await page.waitFor('window.__same === undefined', 'the reload', PULSE_MS / 2)
+        await page.waitFor(title('Home'), 'Home again')
+        await page.click('a[href="#/pull/acme/api/101"]')
+        await page.waitFor(title('Add retry to the uploader'), 'the pull request')
+        await page.click('button[data-tab="ask"]')
+        await page.waitFor(`${question}?.value === 'why does this'`, 'the question left there')
+      },
+    )
     await step(
       'the session ending shows "Open PRowlet again" with the problem mascot',
       async () => {
@@ -4177,6 +4272,34 @@ flow(
         )
       },
     )
+    await step('the signed-out screen comes back once the browser is signed in again', async () => {
+      await has(page, "owl's menu")
+      await page.eval('window.__same = true')
+      const focused =
+        'window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus"))'
+      await page.eval(focused)
+      await sleep(500)
+      assert.equal(await page.eval(signedOut), true, 'came back without a session')
+      const other = await page.newTab()
+      try {
+        await other.goto(`${server.url}/#c=${await server.mintCode()}`)
+        await other.waitFor(
+          "document.getElementById('statusbar')?.innerText.length > 5",
+          'its draw',
+        )
+      } finally {
+        await other.close()
+      }
+      await page.eval(focused)
+      await page.waitFor(`!(${signedOut})`, 'the window to carry on')
+      await page.waitFor(title('Add retry to the uploader'), 'the same address again')
+      assert.equal(await hash(page), '#/pull/acme/api/101')
+      assert.equal(await page.eval('window.__same'), true, 'it took a reload')
+      await page.waitFor(
+        "document.getElementById('statusbar').innerText.includes('Running')",
+        'the poll',
+      )
+    })
   },
   true,
 )

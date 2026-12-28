@@ -98,6 +98,7 @@ describe('prowlet window sign-out', () => {
       assert.ok(resolved.ok)
       const clock = fixedClock(T0)
       const handle = createLocalApi({
+        version: '1.0.0',
         notes: NO_NOTES,
         token,
         safeEqual: window.safeEqual,

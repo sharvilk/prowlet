@@ -16,6 +16,7 @@ type Render = {
   absoluteTime(iso: string, options?: { zone?: string }): string
   cannotReadView(title: string, answered: boolean): Node[]
   signedOutView(): Node[]
+  newSignInRetry(): { take(): boolean; rearm(): void }
   toDom(doc: unknown, node: Node): unknown
   nothingShown(last: { hash: string } | null, hash: string): boolean
   newScrollMemory(): {
@@ -252,6 +253,24 @@ describe('the signed-out screen', () => {
     const view = render.signedOutView()
     assert.equal(textOf(find(view, (n) => n.tag === 'code')[0] as Node), 'prowlet open')
     assert.equal(find(view, (n) => n.attrs['data-copy'] === 'command').length, 1)
+  })
+
+  it('says the easy way back first: the owl menu, or the command', () => {
+    assert.match(
+      words(render.signedOutView()),
+      /Choose "Open PRowlet" in the owl's menu, or run this in a terminal:/,
+    )
+  })
+
+  it('tries the session once for each time the window is shown', () => {
+    const retry = render.newSignInRetry()
+    assert.equal(retry.take(), true)
+    // focus and visibility both tell of one showing
+    assert.equal(retry.take(), false)
+    assert.equal(retry.take(), false)
+    retry.rearm()
+    assert.equal(retry.take(), true)
+    assert.equal(retry.take(), false)
   })
 })
 

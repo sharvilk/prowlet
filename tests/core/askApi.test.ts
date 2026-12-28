@@ -109,6 +109,7 @@ function rig(options: { toml?: string; actions?: Partial<WindowActions> } = {}) 
   const refusals: RefusalKind[] = []
   const context = { args: [], io: { out: () => undefined, err: () => undefined }, ports }
   const handle = createLocalApi({
+    version: '1.0.0',
     notes: NO_NOTES,
     token: TOKEN,
     safeEqual,

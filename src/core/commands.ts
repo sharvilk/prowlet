@@ -211,7 +211,7 @@ export const COMMANDS: readonly Command[] = [
     name: 'window',
     synopsis: 'window sign-out',
     summary:
-      'sign every open PRowlet window out at once (a window stays signed in across a restart for 12 hours of disuse)',
+      'sign every open PRowlet window out at once (without it, a window stays signed in, across restarts too)',
     choices: ['sign-out'],
     handler: windowCommand,
   },

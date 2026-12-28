@@ -267,6 +267,7 @@ export async function openWindow(args: {
   })
   const handle = createLocalApi({
     token,
+    version: setup.version,
     safeEqual: window.safeEqual,
     sessionMac: window.sessionMac,
     readToken: window.readToken,

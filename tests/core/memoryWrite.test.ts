@@ -181,6 +181,7 @@ function apiRig(): Rig {
     ]),
   ) as unknown as typeof real
   const handle = createLocalApi({
+    version: '1.0.0',
     notes: readOnlyNotes(rig.profile),
     token: TOKEN,
     safeEqual,

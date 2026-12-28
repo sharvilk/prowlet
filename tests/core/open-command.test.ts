@@ -754,6 +754,7 @@ describe('prowlet open against the real server and client', () => {
     const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
     assert.ok(resolved.ok)
     const handle = createLocalApi({
+      version: '1.0.0',
       notes: NO_NOTES,
       token,
       safeEqual: window.safeEqual,

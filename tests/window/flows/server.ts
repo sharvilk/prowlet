@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 import { windowActions } from '../../../src/core/command-window.js'
 import { resolveConfig } from '../../../src/core/config.js'
-import { createLocalApi } from '../../../src/core/localApi.js'
+import { SESSION_LABEL, createLocalApi } from '../../../src/core/localApi.js'
 import type {
   LocalApiHandle,
   LocalApiRequest,
@@ -57,6 +57,10 @@ export type Server = {
   failWith(status: number | null): void
   /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
   stopService(stopped: boolean): void
+  /** A session cookie as this service would have signed it `age` ms ago. */
+  agedSession(age: number): string
+  /** Makes every pulse name a version it never named before, as an upgraded service would. */
+  upgrade(): void
   /** Stops listening and starts again on the same port (the connection was lost, then came back). */
   stopListening(): Promise<void>
   startListening(): Promise<void>
@@ -154,6 +158,7 @@ async function startIn(folder: string): Promise<Server> {
 
   let failing: number | null = null
   const raw: LocalApiHandle = createLocalApi({
+    version: '1.0.0',
     notes: readOnlyNotes(profile),
     token,
     safeEqual: window.safeEqual,
@@ -169,10 +174,15 @@ async function startIn(folder: string): Promise<Server> {
     clock: { now: () => Date.now() },
     refused: () => undefined,
   })
-  const handle: LocalApiHandle = (request: LocalApiRequest): Promise<LocalApiResponse> => {
+  let upgrades = 0
+  const handle: LocalApiHandle = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
     if (failing !== null && request.target.startsWith('/api/') && request.method === 'GET')
-      return Promise.resolve({ status: failing, body: '{"error":"synthetic failure"}' })
-    return raw(request)
+      return { status: failing, body: '{"error":"synthetic failure"}' }
+    const response = await raw(request)
+    if (upgrades === 0 || request.target !== '/api/pulse' || response.status !== 200)
+      return response
+    const pulse = JSON.parse(response.body as string) as Record<string, unknown>
+    return { ...response, body: JSON.stringify({ ...pulse, app: `99.0.${upgrades}` }) }
   }
 
   let listening: { port: number; close(): Promise<void> } | null = null
@@ -223,11 +233,18 @@ async function startIn(folder: string): Promise<Server> {
     stopService: (value) => {
       stopped = value
     },
+    upgrade: () => {
+      upgrades++
+    },
     stopListening: async () => {
       await listening?.close()
       listening = null
     },
     startListening: start,
+    agedSession: (age) => {
+      const issued = `${Date.now() - age}`
+      return `v1.${issued}.${window.sessionMac(tokenNow, `${SESSION_LABEL}${issued}`)}`
+    },
     signOut: async () => {
       tokenNow = await window.issueToken()
       await new Promise((done) => setTimeout(done, 1300))
