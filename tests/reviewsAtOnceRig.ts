@@ -7,6 +7,7 @@ import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../src/core/giveUp.js'
 import { NO_LIMITS } from '../src/core/limits.js'
 import { DEFAULT_SCHEDULE } from '../src/core/scheduler.js'
 import type { ScheduleConfig } from '../src/core/scheduler.js'
+import type { ClearCheck } from '../src/core/runner.js'
 import { createScheduling } from '../src/core/scheduling.js'
 import type { WatchDeps } from '../src/core/watcher.js'
 import { parseWatchConfig } from '../src/core/watch-scope.js'
@@ -53,7 +54,11 @@ export function put(store: WatchStore, number: number, over: Partial<NewJob> = {
   )
 }
 
-export function rig(store: WatchStore, schedule: Partial<ScheduleConfig> = {}) {
+export function rig(
+  store: WatchStore,
+  schedule: Partial<ScheduleConfig> = {},
+  check: () => Promise<ClearCheck> = () => Promise.resolve({ kind: 'answered' }),
+) {
   const gh = new FakeGithub()
   const clock = fixedClock(T0)
   const config: ScheduleConfig = { ...DEFAULT_SCHEDULE, timeZone: 'UTC', ...schedule }
@@ -95,7 +100,7 @@ export function rig(store: WatchStore, schedule: Partial<ScheduleConfig> = {}) {
     timeouts: DEFAULT_TIMEOUTS,
     retries: DEFAULT_RETRIES,
     rng: scriptedRng(0.5),
-    clearCheck: () => () => Promise.resolve({ kind: 'answered' }),
+    clearCheck: () => check,
   })
   return { gh, clock, deps, scheduling, config }
 }

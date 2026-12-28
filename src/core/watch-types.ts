@@ -3,6 +3,8 @@
 
 import type { BreakerState } from './breaker.js'
 import { INITIAL_BREAKER } from './breaker.js'
+import type { ReviewOrder } from './reviewOrder.js'
+import { INITIAL_REVIEW_ORDER } from './reviewOrder.js'
 import type { FailureTail } from './limitSignals.js'
 import type { ModelUsage } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
@@ -289,6 +291,8 @@ export type WatchState = {
   pausedFor: 'usage-limit' | null
   /** The circuit breaker over reviews that fail for ordinary engine reasons (see breaker.ts). */
   breaker: BreakerState
+  /** How many reviews have begun, and when each thing that holds reviews back was last recorded (see reviewOrder.ts). */
+  reviewOrder: ReviewOrder
   /** The last review that finished, and whether it was a dry run (nothing posted); null before any. */
   lastReview: { at: number; dry: boolean } | null
   /**
@@ -469,6 +473,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   pausedAt: null,
   pausedFor: null,
   breaker: INITIAL_BREAKER,
+  reviewOrder: INITIAL_REVIEW_ORDER,
   lastReview: null,
   lastServerAttempt: null,
   startedWith: null,

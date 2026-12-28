@@ -512,7 +512,7 @@ over ordinary review failures, below).
     │ wait until <time> (typed reason)                          counts today's review ◄──────────────────┘
     │ idle (nothing queued)                                            │
                                                                        └─► the panel (.., panelOptions())
-                                                                              ├─ ok ──► recordSuccess()  (clears the limit count, the throttle streak and the administrator episode)
+                                                                              ├─ ok ──► recordSuccess(ticket)  (clears the limit count, the throttle streak, the administrator episode and the breaker)
                                                                               └─ failed ─► onFailure(job, ticket, failure)
                                                                                      │ a `usage-limit` failure: pause the whole queue, job back to
                                                                                      │ `queued`, no attempt counted, today's count taken back; the
@@ -553,6 +553,25 @@ a session is open, in this order, and returns the first that applies:
 A usage-limit wait that has ended but whose check has not been answered is not a row of `decide`: the scheduler runs the
 check after `decide` says `run` (see "The check at the end of a wait" below), and `prowlet status`, which runs no check, shows
 `wait, usage-limit-check` ("the Claude session limit's wait is over; one small check runs before the next review").
+
+**With two or more places (`reviewOrder.ts`).** Reviews then overlap, so two rules use the order they began in, which
+is counted and never read from the clock (`recordStart` gives each review its number; the state key `reviewOrder` keeps
+the count and, for the usage-limit pause, the throttle, the administrator episode and the breaker, the count as it was
+when each was last recorded).
+
+```text
+ A begins (1)   B begins (2)        B meets a limit: recorded at 2      A works: 2 >= 1, the pause stays
+                                                                        C begins (3), works: 2 < 3, cleared
+ A, B, C, D running   all four throttled: the first counts (2 minutes), the other three go back and count nothing
+```
+
+- A review that works clears only what was recorded before it began.
+- One outage counts once. A throttle or an ordinary failure of a review that was already running when the last one was
+  counted takes no further step of the throttle or the breaker and does not trip it again. A throttled job goes back with
+  no attempt. Another failure goes the way the counted one went: its claim is released by the caller as `ordinary`, or,
+  when that one tripped the breaker, it is given back by the breaker's rules.
+- With one place neither rule applies: every review that works clears everything and every failure counts. Only a big
+  review that stands aside overlaps others then, and one that works also clears a limit met in its gaps.
 
 **Places, and a pull request under review (`underReview.ts`).** The scheduler counts the jobs in `reviewing` against
 `reviews_at_once`; a job left there by a crash holds its place until the next start deals with it. A pull request is
@@ -4503,6 +4522,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
+ reviewOrder.ts      the order reviews began in: what a success may clear, and which failures are one outage
  underReview.ts      the queued jobs whose pull request is under review: the claim and the scheduler leave them out
  history.ts          every sentence shown about the queue and the history (fixed text, a table per kind)
  reviewRecord.ts     the one place a review result is read: findings kept, or the failure

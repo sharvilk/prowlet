@@ -4,13 +4,15 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { resolveUnpinnedConfig } from '../../src/core/config.js'
+import { INITIAL_BREAKER, readBreaker } from '../../src/core/breaker.js'
+import { INITIAL_REVIEW_ORDER, readReviewOrder } from '../../src/core/reviewOrder.js'
 import { reviewPlaces } from '../../src/core/scheduler.js'
 import { settingsDocument } from '../../src/core/views.js'
 import { claimReviewJob } from '../../src/core/watcher.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { OWNER, sha } from '../fixtures/github.js'
-import { T0, put, rig } from '../reviewsAtOnceRig.js'
+import { T0, adminPause, limited, ordinary, put, rig, throttle } from '../reviewsAtOnceRig.js'
 
 function read(text: string) {
   const result = resolveUnpinnedConfig(text, 'UTC')
@@ -128,5 +130,166 @@ describe('a pull request under review', () => {
     deps.big = { minLines: 1, minFiles: 1 }
     deps.limits = { ...deps.limits, claimSweepJobs: 1 }
     assert.equal((await claimReviewJob(deps))?.number, 2)
+  })
+})
+
+describe('the order reviews began in, as stored', () => {
+  it('reads a value that is not a whole one as nothing recorded', () => {
+    for (const bad of [null, 5, {}, { ...INITIAL_REVIEW_ORDER, begun: 1.5 }, { begun: 3 }]) {
+      assert.deepEqual(readReviewOrder(bad), INITIAL_REVIEW_ORDER, JSON.stringify(bad))
+    }
+  })
+
+  it('never reads something as recorded later than the newest review that began', () => {
+    assert.deepEqual(
+      readReviewOrder({ begun: 2, usageLimit: 9, throttle: 1, adminPause: 0, breaker: 3 }),
+      { begun: 2, usageLimit: 2, throttle: 1, adminPause: 0, breaker: 2 },
+    )
+  })
+})
+
+/** Claims the next job and starts its review, as a turn does. */
+function begin(scheduling: ReturnType<typeof rig>['scheduling']) {
+  const job = store.claimNext(T0)
+  assert.ok(job)
+  return { id: job.id, ticket: scheduling.recordStart() }
+}
+
+const held = () => {
+  const { usageLimit, throttle, adminPause, breaker } = store.getState()
+  return { usageLimit, throttle, adminPause, breaker: readBreaker(breaker) }
+}
+
+describe('a review that works clears only what was there when it began', () => {
+  for (const [name, failure, key] of [
+    ['a usage limit', limited, 'usageLimit'],
+    ['a throttle', throttle, 'throttle'],
+    ['an administrator’s switch-off', adminPause, 'adminPause'],
+    ['a breaker failure', ordinary, 'breaker'],
+  ] as const) {
+    it(`keeps ${name} met after it began, and a later one clears it`, () => {
+      for (let n = 1; n <= 3; n++) put(store, n)
+      const { scheduling, clock } = rig(store, { reviewsAtOnce: 2 })
+      const long = begin(scheduling)
+      const short = begin(scheduling)
+      scheduling.onFailure(short.id, short.ticket, failure)
+      const after = held()[key]
+      assert.notDeepEqual(after, key === 'breaker' ? INITIAL_BREAKER : null)
+      // the clock set back a day says nothing about the order
+      clock.set(clock.now() - 86_400_000)
+      scheduling.recordSuccess(long.ticket)
+      assert.deepEqual(held()[key], after)
+      scheduling.recordSuccess(begin(scheduling).ticket)
+      assert.deepEqual(held()[key], key === 'breaker' ? INITIAL_BREAKER : null)
+    })
+  }
+
+  it('keeps a switch-off seen again after it began', () => {
+    for (let n = 1; n <= 4; n++) put(store, n)
+    const { scheduling } = rig(store, { reviewsAtOnce: 3 })
+    const first = begin(scheduling)
+    scheduling.onFailure(first.id, first.ticket, adminPause)
+    const long = begin(scheduling)
+    const short = begin(scheduling)
+    const seen = held().adminPause
+    scheduling.onFailure(short.id, short.ticket, adminPause)
+    scheduling.recordSuccess(long.ticket)
+    // still the one episode, so no second notification
+    assert.deepEqual(held().adminPause, seen)
+  })
+
+  it('keeps a usage limit that the check at the end of a wait met', async () => {
+    for (let n = 1; n <= 3; n++) put(store, n)
+    const answers = ['limited']
+    const { scheduling, clock } = rig(store, { reviewsAtOnce: 2 }, () =>
+      Promise.resolve(
+        answers.shift() === 'limited'
+          ? { kind: 'limited', hit: { scope: 'session', reset: null } }
+          : { kind: 'answered' },
+      ),
+    )
+    const long = begin(scheduling)
+    const short = begin(scheduling)
+    scheduling.onFailure(short.id, short.ticket, limited)
+    clock.set(scheduling.activePause()?.until ?? 0)
+    // the wait is over: the check runs, and meets the limit again
+    assert.equal((await scheduling.nextAction(long.id)).action, 'wait')
+    const after = held().usageLimit
+    assert.equal(after?.relimits, 1)
+    scheduling.recordSuccess(long.ticket)
+    assert.deepEqual(held().usageLimit, after)
+  })
+
+  // With one place the only reviews that overlap are a big one and those run in its gaps.
+  it('lifts everything with one place, as before, for a big review that stood aside', () => {
+    for (let n = 1; n <= 2; n++) put(store, n)
+    const { scheduling } = rig(store)
+    const big = begin(scheduling)
+    const inGap = begin(scheduling)
+    scheduling.onFailure(inGap.id, inGap.ticket, limited)
+    scheduling.recordSuccess(big.ticket)
+    assert.equal(held().usageLimit, null)
+  })
+})
+
+describe('one outage counts once', () => {
+  function four(places = 4) {
+    for (let n = 1; n <= 8; n++) put(store, n)
+    const r = rig(store, { reviewsAtOnce: places })
+    return { ...r, running: [0, 1, 2, 3].map(() => begin(r.scheduling)) }
+  }
+  const states = () =>
+    store.listJobs(['reviewing', 'queued']).map((j) => [j.number, j.state, j.attempts])
+
+  it('takes one step of the throttle for reviews that ran together, and puts each job back', () => {
+    const { scheduling, running } = four()
+    const outcomes = running.map((r) => scheduling.onFailure(r.id, r.ticket, throttle))
+    assert.deepEqual(outcomes, ['throttled', 'throttled', 'throttled', 'throttled'])
+    assert.equal(held().throttle?.streak, 1)
+    assert.equal(store.listJobs(['reviewing']).length, 0)
+    const later = begin(scheduling)
+    scheduling.onFailure(later.id, later.ticket, throttle)
+    assert.equal(held().throttle?.streak, 2)
+  })
+
+  it('takes one step of the breaker for reviews that ran together, and leaves their claims to the caller', () => {
+    const { scheduling, running } = four()
+    const outcomes = running.map((r) => scheduling.onFailure(r.id, r.ticket, ordinary))
+    assert.deepEqual(outcomes, ['ordinary', 'ordinary', 'ordinary', 'ordinary'])
+    assert.equal(held().breaker.failures, 1)
+    assert.equal(scheduling.breakerHold(), null)
+  })
+
+  it('trips the breaker once, and gives back the job of a review that ran beside the trip', () => {
+    for (let n = 1; n <= 6; n++) put(store, n)
+    const { scheduling } = rig(store, { reviewsAtOnce: 3 })
+    for (let n = 0; n < 2; n++) {
+      const one = begin(scheduling)
+      scheduling.onFailure(one.id, one.ticket, ordinary)
+      store.releaseClaim(one.id, T0, 'timeout', 3)
+    }
+    const third = begin(scheduling)
+    const beside = begin(scheduling)
+    assert.equal(scheduling.onFailure(third.id, third.ticket, ordinary), 'tripped')
+    const tripped = held().breaker
+    assert.equal(tripped.trips, 1)
+    assert.equal(scheduling.onFailure(beside.id, beside.ticket, ordinary), 'tripped')
+    assert.deepEqual(held().breaker, tripped)
+    assert.ok(states().some(([, state]) => state === 'queued'))
+    assert.equal(store.listJobs(['reviewing']).length, 0)
+    assert.equal(scheduling.takeBreakerAlert(), true)
+    assert.equal(scheduling.takeBreakerAlert(), false)
+  })
+
+  it('counts the next failure after a success cleared the count, whenever it began', () => {
+    for (let n = 1; n <= 4; n++) put(store, n)
+    const { scheduling } = rig(store, { reviewsAtOnce: 3 })
+    const slow = begin(scheduling)
+    const failed = begin(scheduling)
+    scheduling.onFailure(failed.id, failed.ticket, ordinary)
+    const works = begin(scheduling)
+    scheduling.recordSuccess(works.ticket)
+    scheduling.onFailure(slow.id, slow.ticket, ordinary)
+    assert.equal(held().breaker.failures, 1)
   })
 })

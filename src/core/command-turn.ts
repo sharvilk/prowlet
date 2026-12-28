@@ -1397,7 +1397,7 @@ export async function claimAndReview(
       (asideSentence === '' ? '' : `; ${asideSentence}`) +
       (memorySentence === '' ? '' : `; ${memorySentence}`)
     settle(() => {
-      scheduling.recordSuccess()
+      scheduling.recordSuccess(ticket)
       store.patchState({ lastReview: { at: doneAt, dry } })
       log({ kind: 'review_done', ...target, detail: `review done: ${words}${dryNote}${note}` })
     })

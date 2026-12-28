@@ -5,7 +5,7 @@
 //                      │                                                                      │
 //                      └─ wait / idle                                        recordStart() ──► the panel (.., panelOptions())
 //                                                                                              │
-//                                                                      ok ──► recordSuccess()
+//                                                                      ok ──► recordSuccess(ticket)
 //                                                          failed ──► onFailure(job, ticket, failure)
 //                                                                       │ a `usage-limit` failure: pause the queue,
 //                                                                       │ job back to queued, no attempt counted,
@@ -26,6 +26,9 @@
 //                                                                       └ anything else: 'ordinary', the
 //                                                                         caller releases the claim as usual
 //
+// With two or more places reviews overlap: a success clears only what was recorded before it began, and failures of
+// reviews that ran together count once (reviewOrder.ts).
+//
 // It reads what it needs from the state database and the clock and asks the session detector
 // (the one effect) only when everything else would let a review start.
 
@@ -39,7 +42,7 @@ import type { ReviewSettings } from './reviewSettings.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
 import { engineReason } from './history.js'
-import { decide, inQuietHours, panelOptionsFor } from './scheduler.js'
+import { decide, inQuietHours, panelOptionsFor, reviewPlaces } from './scheduler.js'
 import type { NextAction, ScheduleConfig } from './scheduler.js'
 import type { Retries, Timeouts } from './giveUp.js'
 import type { NewNotification } from './notifications.js'
@@ -50,8 +53,11 @@ import {
   readThrottle,
   readUsagePause,
   throttleFailure,
+  THROTTLE_HOLD_MS,
 } from './usageLimit.js'
 import type { UsagePause } from './usageLimit.js'
+import { HELD, readReviewOrder } from './reviewOrder.js'
+import type { Held } from './reviewOrder.js'
 import { readStoredReserve } from './reserve.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { WatchStore } from './watch-ports.js'
@@ -129,8 +135,11 @@ export type SchedulingCondition =
       givesUp?: boolean
     }
 
-/** Which local day a started review was counted on, so a limit can take exactly that count back. */
-export type StartTicket = { day: string }
+/**
+ * What one started review is known by: the local day it was counted on, so a limit can take exactly that count back,
+ * and its number in the order reviews began, which says what was recorded after it.
+ */
+export type StartTicket = { day: string; order: number }
 
 export type Scheduling = {
   /**
@@ -140,8 +149,11 @@ export type Scheduling = {
   nextAction(besides?: number): Promise<NextAction>
   /** Counts a review against today's cap; call it when a job has been claimed and is about to run. */
   recordStart(): StartTicket
-  /** A review worked: the seat is evidently available, so the back-off count and the circuit breaker start again. */
-  recordSuccess(): void
+  /**
+   * A review worked: the seat is evidently available, so the back-off count and the circuit breaker start again. With
+   * two or more places only what was recorded before the review began is cleared; with one, everything.
+   */
+  recordSuccess(ticket: StartTicket): void
   /**
    * A review failed. A `usage-limit` failure pauses the whole queue until its reset (or a back-off),
    * puts the job back as queued with its attempts unchanged, and takes the review back off today's
@@ -152,6 +164,9 @@ export type Scheduling = {
    * `tripped` (or `given-up` when its attempts ran out) is returned; otherwise nothing changes and it returns `ordinary`. Stops, a pull
    * request that moved, a diff too big for one review and a REVIEW.md scan hit are not failures: the caller never
    * passes them here.
+   *
+   * A throttle or an ordinary failure of a review that was already running when the last one was counted is the same
+   * outage: it takes no further step, and its job is released or given back as that one was (with two or more places).
    */
   onFailure(
     jobId: number,
@@ -217,6 +232,19 @@ export function createScheduling(deps: {
     const pause = storedPause()
     return pause !== null && pause.until > clock.now() ? pause : null
   }
+
+  const order = () => readReviewOrder(store.getState().reviewOrder)
+  /** Notes that `held` was recorded now, after every review that has begun. */
+  const stamp = (held: Held): void => {
+    const now = order()
+    store.patchState({ reviewOrder: { ...now, [held]: now.begun } })
+  }
+  // With one place reviews follow one another, except beside a big one that stands aside: there every review that
+  // works still clears everything, and every failure counts.
+  const several = reviewPlaces(config) > 1
+  /** Whether the review was already running when `held` was last recorded. */
+  const ranBeside = (held: Held, ticket: StartTicket): boolean =>
+    several && ticket.order <= order()[held]
 
   const heldUntil = (now: number): number | null => {
     const stored = readBreaker(store.getState().breaker)
@@ -403,6 +431,7 @@ export function createScheduling(deps: {
         rng,
       })
       store.patchState({ usageLimit: again })
+      stamp('usageLimit')
       const givesUp = again.relimits >= deps.retries.usageLimitRepeats
       deps.onCondition?.({
         kind: 'usage-limit-check',
@@ -467,48 +496,79 @@ export function createScheduling(deps: {
     recordStart() {
       const day = localDay(clock.now(), config.timeZone)
       store.addReviews(day, 1)
-      return { day }
+      const before = order()
+      const begun = before.begun + 1
+      store.patchState({ reviewOrder: { ...before, begun } })
+      return { day, order: begun }
     },
 
-    recordSuccess() {
+    recordSuccess(ticket) {
       const state = store.getState()
-      if (state.usageLimit !== null) store.patchState({ usageLimit: null })
-      if (state.throttle !== null) store.patchState({ throttle: null })
-      if (state.adminPause !== null) store.patchState({ adminPause: null })
-      if (JSON.stringify(state.breaker) !== JSON.stringify(INITIAL_BREAKER)) {
+      const stamps = order()
+      const clears = (held: Held): boolean => !ranBeside(held, ticket)
+      if (clears('usageLimit') && state.usageLimit !== null) store.patchState({ usageLimit: null })
+      if (clears('throttle') && state.throttle !== null) store.patchState({ throttle: null })
+      if (clears('adminPause') && state.adminPause !== null) store.patchState({ adminPause: null })
+      if (clears('breaker') && JSON.stringify(state.breaker) !== JSON.stringify(INITIAL_BREAKER)) {
         store.patchState({ breaker: INITIAL_BREAKER })
       }
+      // what is cleared has no stamp any more, so the next failure counts whenever its review began
+      const next = { ...stamps }
+      for (const held of HELD) if (clears(held)) next[held] = 0
+      if (JSON.stringify(next) !== JSON.stringify(stamps)) store.patchState({ reviewOrder: next })
     },
 
     onFailure(jobId, ticket, failure, giveUp) {
       const now = clock.now()
       const hit = failure.limit
       if (failure.kind === 'throttle') {
-        const next = throttleFailure(readThrottle(store.getState().throttle, now), now)
-        if (next.hold) {
-          store.abandonClaim(jobId, now, ticket.day)
-          store.patchState({ throttle: next.throttle })
-          deps.onCondition?.({ kind: 'throttle', ...next.throttle })
-          return 'throttled'
+        const previous = readThrottle(store.getState().throttle, now)
+        if (previous !== null && ranBeside('throttle', ticket)) {
+          // a streak past the holds went to the breaker, so this one goes there too
+          if (previous.streak <= THROTTLE_HOLD_MS.length) {
+            store.abandonClaim(jobId, now, ticket.day)
+            return 'throttled'
+          }
+        } else {
+          const next = throttleFailure(previous, now)
+          stamp('throttle')
+          if (next.hold) {
+            store.abandonClaim(jobId, now, ticket.day)
+            store.patchState({ throttle: next.throttle })
+            deps.onCondition?.({ kind: 'throttle', ...next.throttle })
+            return 'throttled'
+          }
+          store.patchState({ throttle: { streak: next.streak, until: now } })
         }
-        store.patchState({ throttle: { streak: next.streak, until: now } })
       }
-      if (failure.kind === 'admin-pause' && store.getState().adminPause === null) {
-        store.patchState({ adminPause: { at: now } })
-        deps.onCondition?.({ kind: 'admin-pause' })
+      if (failure.kind === 'admin-pause') {
+        stamp('adminPause')
+        if (store.getState().adminPause === null) {
+          store.patchState({ adminPause: { at: now } })
+          deps.onCondition?.({ kind: 'admin-pause' })
+        }
       }
       if (failure.kind === 'usage-limit' && hit === undefined) return 'ordinary'
       if (failure.kind !== 'usage-limit' || hit === undefined) {
-        const result = breakerFailure(readBreaker(store.getState().breaker), jobId, now)
-        store.patchState({ breaker: result.state })
-        if (!result.tripped) return 'ordinary'
+        const breaker = readBreaker(store.getState().breaker)
+        let tripped: boolean
+        if (ranBeside('breaker', ticket)) {
+          // after a trip every counted failure trips again, so a set end says the last one tripped
+          tripped = breaker.until !== null
+        } else {
+          const result = breakerFailure(breaker, jobId, now)
+          store.patchState({ breaker: result.state })
+          stamp('breaker')
+          alert ||= result.newEpisode
+          tripped = result.tripped
+        }
+        if (!tripped) return 'ordinary'
         const ended = store.abandonClaim(jobId, now, ticket.day, true, {
           maxAttempts: deps.retries.claimAttempts,
           reason: engineReason(failure.kind),
           seatSpent: SEAT_KINDS.has(failure.kind) || (failure.spentUsd ?? 0) > 0,
           ...(giveUp === undefined ? {} : { notification: giveUp }),
         })
-        alert ||= result.newEpisode
         return ended === 'failed' ? 'given-up' : 'tripped'
       }
       const previous = storedPause()
@@ -520,6 +580,7 @@ export function createScheduling(deps: {
         rng,
       })
       store.holdForUsageLimit(jobId, pause, now, ticket.day)
+      stamp('usageLimit')
       if (pause.relimits >= deps.retries.usageLimitRepeats) {
         giveUpNow(pause, now)
         return 'gave-up'

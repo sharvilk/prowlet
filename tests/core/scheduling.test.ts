@@ -350,8 +350,7 @@ describe('a usage limit', () => {
 
     const claimed = store.claimNext(clock.now())
     assert.ok(claimed)
-    scheduling.recordStart()
-    scheduling.recordSuccess()
+    scheduling.recordSuccess(scheduling.recordStart())
     store.finish(claimed.id, 'done', clock.now())
     assert.equal(store.getState().usageLimit, null)
   })
@@ -458,7 +457,7 @@ describe('a usage limit', () => {
     store.patchState({ paused: false, pausedAt: null, pausedFor: null })
     clock.set((scheduling.activePause()?.until ?? 0) + 1000)
     assert.deepEqual(await scheduling.nextAction(), { action: 'run' })
-    scheduling.recordSuccess()
+    scheduling.recordSuccess(scheduling.recordStart())
     assert.equal(store.getState().usageLimit, null)
   })
 
@@ -607,7 +606,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
       clock.set(clock.now() + 10 * 60_000)
     }
     assert.equal(store.getState().throttle?.streak, 2)
-    scheduling.recordSuccess()
+    scheduling.recordSuccess(scheduling.recordStart())
     assert.equal(store.getState().throttle, null)
     const result = scheduling.onFailure(claim(clock).id, scheduling.recordStart(), throttle)
     assert.equal(result, 'throttled')
@@ -624,7 +623,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
     }
     assert.deepEqual(conditions, [{ kind: 'admin-pause' }])
     assert.equal(store.getState().usageLimit, null)
-    scheduling.recordSuccess()
+    scheduling.recordSuccess(scheduling.recordStart())
     assert.equal(store.getState().adminPause, null)
     scheduling.onFailure(claim(clock).id, scheduling.recordStart(), admin)
     assert.equal(conditions.length, 2, 'a new episode after a review worked')
@@ -1309,7 +1308,7 @@ describe('early checks that answer while reviews are still refused', () => {
     }
     assert.equal(store.getState().paused, false)
 
-    r.scheduling.recordSuccess()
+    r.scheduling.recordSuccess(r.scheduling.recordStart())
     assert.equal(store.getState().usageLimit, null)
   })
 
