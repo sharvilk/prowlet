@@ -1086,7 +1086,8 @@ With one place nothing of this is used. With more:
   what a review ends with is seen by the next pass. The retention sweep waits until none runs.
 - A changed `config.toml` is not applied under a running review: polling goes on, nothing new starts, and it is applied
   once all have ended. So an account is never swapped under a review. While it names another account, no head-move pass
-  writes anything. A file that does not read is treated as with one place.
+  writes anything. A file that does not read is treated as with one place; a change read before it stopped reading still
+  takes effect once the reviews have ended.
 - One big review at a time (`OneBig` in `watcher.ts`): another large pull request met by a claim goes back to the queue
   and is not tried again until that one has ended. A big review is offered no gap.
 - A usage limit, a throttle, the circuit breaker, a pause and quiet hours start nothing new; the running reviews go on.

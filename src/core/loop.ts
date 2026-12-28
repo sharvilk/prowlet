@@ -52,7 +52,6 @@
 // does not reach the big review: it ends the gaps and is thrown once the big review is over.
 
 import { nextDelayMs, DEFAULT_POLL_SECONDS } from './pacing.js'
-import type { Release } from './desk.js'
 import { createReviewPool } from './reviewPool.js'
 import type { Place } from './reviewPool.js'
 import type { Clock, Rng } from './ports.js'
@@ -231,7 +230,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   }
 
   /** One turn, taken at the desk: until when to sleep, or null to go straight on. */
-  const takeTurn = async (release: Release): Promise<number | null> => {
+  const takeTurn = async (): Promise<number | null> => {
     deps.beside?.()
     const at = clock.now()
     if (nextPollAt > at + pollDelayMs) nextPollAt = at + pollDelayMs
@@ -260,7 +259,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
 
     const turn =
       (deps.places?.() ?? 1) > 1
-        ? await pool.start(release, (place) => deps.review(undefined, place))
+        ? await pool.start((place) => deps.review(undefined, place))
         : await reviewTurn()
     if (halt.aborted) return null
     if (turn === 'under-way') {
@@ -284,7 +283,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
       let until: number | null = null
       try {
         pool.renew()
-        if (!halt.aborted) until = await takeTurn(release)
+        if (!halt.aborted) until = await takeTurn()
       } finally {
         release()
       }

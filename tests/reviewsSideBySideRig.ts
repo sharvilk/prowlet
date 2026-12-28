@@ -100,7 +100,7 @@ export function sideBySide(w: World) {
           reject(error as Error)
         },
       }
-      const aborted = (): void => one.end(failing('aborted'))
+      const aborted = (): void => void setImmediate(() => one.end(failing('aborted')))
       assert.ok(!running.some((r) => r.number === given.number), `#${given.number} twice`)
       running.push(one)
       started.push(given.number)
@@ -147,9 +147,11 @@ export function sideBySide(w: World) {
     })
     setup()
     const result = await booted.start(config, over.stopAt ?? steps.length + 1)
+    // as they are when the service has returned, before anything still pending runs
+    const atEnd = { states: states(), running: running.length }
     for (let i = 0; i < 5; i++) await nextTurn()
     if (broke !== undefined) throw broke
-    return { ...result, ...booted }
+    return { ...result, ...booted, atEnd }
   }
 
   return {

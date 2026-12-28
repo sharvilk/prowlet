@@ -94,7 +94,7 @@ export type WatchDeps = {
   /** From this size a pull request waits while an ordinary review is waiting; absent means none does. */
   big?: BigBar
   /**
-   * Pull requests under review while a big review stands aside: a pass leaves them pending, so nothing is decided
+   * Pull requests under review while reviews run beside the loop, or while a big review stands aside: a pass leaves them pending, so nothing is decided
    * or queued for them until a later pass, as when the watcher could not run during a review.
    */
   leave?: readonly { repo: string; number: number }[]

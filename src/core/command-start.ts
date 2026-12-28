@@ -208,10 +208,10 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
               : 'config.toml no longer reads: the settings read last stay in force until it is fixed',
         })
       }
-      return
-    }
-    unreadable = false
-    const config = read.config
+      // a change already read and waiting for the reviews to end still takes effect
+      if (deferred === null) return
+    } else unreadable = false
+    const config = read.kind === 'text' ? read.config : (deferred as ProwletConfig)
     deferred = null
     if (sameSettings(config, state.config)) return
     // Never under a running review: an account is not swapped, and no limit moves, until all have ended.

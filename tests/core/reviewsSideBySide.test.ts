@@ -7,9 +7,11 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { parseEnvelope } from '../../src/core/envelope.js'
+import { runLoop } from '../../src/core/loop.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
-import { MIN, newFolder, world } from '../crashRig.js'
+import { APPROVE, MIN, enqueue, newFolder, world } from '../crashRig.js'
 import type { World } from '../crashRig.js'
+import { fixedClock, scriptedRng } from '../fakes.js'
 import { SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
 import { failing, headOf, placesConfig, sideBySide } from '../reviewsSideBySideRig.js'
 
@@ -162,13 +164,32 @@ describe('reviews side by side', () => {
     )
   })
 
+  it('takes a change that was waiting even if config.toml stops reading meanwhile', async () => {
+    await s.start(
+      placesConfig(2),
+      queue(1, 2, 3, 4, 5),
+      [
+        (booted) => booted.configure(placesConfig(3)),
+        (booted) => booted.configure('[github'),
+        () => {
+          for (const one of [...s.running]) one.end()
+        },
+        nothing,
+        () => assert.deepEqual(s.numbers(), [3, 4, 5]),
+      ],
+      { every: 5 * MIN },
+    )
+  })
+
   it('puts every review back on a stop', async () => {
     const run = await s.start(placesConfig(4), queue(1, 2, 3, 4), [
       () => assert.equal(s.running.length, 4),
     ])
     assert.equal(run.code, 143)
-    assert.equal(s.states(), '#1 queued, #2 queued, #3 queued, #4 queued')
-    assert.equal(s.running.length, 0)
+    assert.deepEqual(run.atEnd, {
+      states: '#1 queued, #2 queued, #3 queued, #4 queued',
+      running: 0,
+    })
   })
 
   it('stops the others, awaits them and throws when one review throws', async () => {
@@ -179,8 +200,8 @@ describe('reviews side by side', () => {
       { stopAt: 20 },
     )
     assert.notEqual(run.code, 0)
-    assert.equal(s.running.length, 0)
-    assert.equal(s.states(), '#1 queued, #2 reviewing, #3 queued')
+    assert.equal(run.sleeps.length, 1, 'ended by the error, not by the stop')
+    assert.deepEqual(run.atEnd, { states: '#1 queued, #2 reviewing, #3 queued', running: 0 })
   })
 
   it('throws every error when several reviews throw, once all have ended', async () => {
@@ -217,25 +238,124 @@ describe('reviews side by side', () => {
   })
 
   it('posts the review that was being published when a stop arrived, and puts the other three back', async () => {
-    const service = s.start(
+    let booted: { signal(name: 'SIGTERM'): void } | undefined
+    const write = w.writer.createCommentReview.bind(w.writer)
+    // set before the service is built: it keeps its own copy of the writer
+    w.writer.createCommentReview = (input) => {
+      booted?.signal('SIGTERM')
+      return write(input)
+    }
+    const run = await s.start(
       placesConfig(4),
       queue(1, 2, 3, 4),
       [
-        (booted) => {
-          const write = w.writer.createCommentReview.bind(w.writer)
-          w.writer.createCommentReview = (input) => {
-            booted.signal('SIGTERM')
-            return write(input)
-          }
+        (service) => {
+          booted = service
           s.at(3).end()
         },
       ],
       { stopAt: 20 },
     )
-    const run = await service
     assert.equal(run.code, 143)
+    assert.equal(run.sleeps.length, 1)
     assert.equal(w.count('COMMENTED'), 1)
-    assert.equal(s.states(), '#1 queued, #2 queued, #3 done, #4 queued')
+    assert.equal(run.atEnd.states, '#1 queued, #2 queued, #3 done, #4 queued')
+  })
+
+  it('passes and claims nothing while a finished review is being posted', async () => {
+    let post = (): void => undefined
+    const gate = new Promise<void>((resolve) => void (post = resolve))
+    const write = w.writer.createCommentReview.bind(w.writer)
+    let posting = false
+    w.writer.createCommentReview = async (input) => {
+      posting = true
+      await gate
+      return write(input)
+    }
+    const service = s.start(placesConfig(2), queue(1, 2, 3), [() => s.at(1).end()], {
+      stopAt: 4,
+      every: 5 * MIN,
+    })
+    while (!posting) await nextTurn()
+    const asked = w.gh.paths().length
+    const at = w.clock.now()
+    for (let n = 0; n < 50; n++) await nextTurn()
+    assert.equal(w.gh.paths().length, asked, 'GitHub was read beside the post')
+    assert.equal(w.clock.now(), at)
+    assert.deepEqual(s.started, [1, 2])
+    post()
+    await service
+    assert.deepEqual(s.started.slice(0, 3), [1, 2, 3])
+  })
+
+  it('claims nothing after a pull request moved until the next poll', async () => {
+    await s.start(
+      placesConfig(2),
+      queue(1, 2, 3),
+      [
+        () => s.at(1).end(failing('pull-request-moved')),
+        () => assert.deepEqual(s.numbers(), [2], 'claimed before the poll'),
+        nothing,
+        () => assert.equal(s.running.length, 2),
+      ],
+      { every: 20_000 },
+    )
+  })
+
+  it('runs the head-move pass past a pull request that is under review again', async () => {
+    let atStart = 0
+    let during = -1
+    const reads = (): number => w.gh.paths('/repos/acme/api/pulls/1').length
+    const wait = Array.from({ length: 6 }, () => nothing)
+    await s.start(placesConfig(2, APPROVE), queue(1), [
+      () => s.at(1).end(),
+      () => {
+        assert.equal(w.count('APPROVED'), 1)
+        // a push, its job queued and claimed before the next head-move pass is due
+        s.heads.set(1, headOf(9))
+        enqueue(w.opened.at(-1)!, 1, headOf(9))
+      },
+      () => {
+        assert.deepEqual(s.numbers(), [1])
+        atStart = reads()
+      },
+      ...wait,
+      () => {
+        during = reads() - atStart
+        s.at(1).end()
+      },
+    ])
+    assert.equal(during, 0)
+  })
+
+  it('wakes the loop the moment a review finishes', async () => {
+    const stop = new AbortController()
+    const sleeps: AbortSignal[] = []
+    let finish = (): void => undefined
+    let actions = 0
+    await runLoop({
+      clock: fixedClock(1_000_000),
+      rng: scriptedRng(0.5),
+      stop: stop.signal,
+      places: () => 2,
+      sleep: async (_ms, signal) => {
+        sleeps.push(signal)
+        if (sleeps.length > 1) return stop.abort()
+        assert.equal(signal.aborted, false)
+        finish()
+        for (let n = 0; n < 5; n++) await nextTurn()
+        assert.equal(signal.aborted, true, 'the sleep did not end with the review')
+      },
+      watch: () => Promise.resolve({ pollSeconds: 60 }),
+      next: () => Promise.resolve(actions++ === 0 ? { action: 'run' } : { action: 'idle' }),
+      review: async (_standAside, place) => {
+        assert.ok(place)
+        await place.away(() => new Promise<void>((resolve) => void (finish = resolve)))
+        return { ran: true }
+      },
+    })
+    assert.equal(sleeps.length, 2)
+    assert.equal(getEventListeners(stop.signal, 'abort').length, 0)
   })
 
   it('keeps no listener or entry of a finished review', async () => {

@@ -29,10 +29,10 @@ export type ReviewPool<Turn> = {
   /** True once after a review that was under way ended because its pull request moved. */
   takeMoved(): boolean
   /**
-   * Starts a review; call it holding the desk, with that hold's release. Resolves 'under-way' once the review has
-   * given the desk up, or with its result when it ended without ever doing so (nothing was claimed).
+   * Starts a review; call it holding the desk. Resolves 'under-way' once the review has given its turn at the desk up,
+   * so the caller releases its hold, or with its result when it ended without doing so (nothing was claimed).
    */
-  start(release: Release, review: (place: Place) => Promise<Turn>): Promise<Turn | 'under-way'>
+  start(review: (place: Place) => Promise<Turn>): Promise<Turn | 'under-way'>
   fail(error: unknown): void
   /** Waits for every review to end, lets the stop signal go and throws what went wrong. */
   close(): Promise<void>
@@ -68,16 +68,18 @@ export function createReviewPool<Turn extends { moved?: boolean }>(
       moved = false
       return was
     },
-    start(release, review) {
-      let hold = release
+    start(review) {
+      // the desk as this review took it again; none while the caller's hold covers it
+      let hold: Release | undefined
       let left = false
       let began = (): void => undefined
       const underWay = new Promise<'under-way'>((resolve) => {
         began = () => resolve('under-way')
       })
       const away: Away = async (work) => {
+        hold?.()
+        hold = undefined
         left = true
-        hold()
         began()
         try {
           return await work()
@@ -99,7 +101,7 @@ export function createReviewPool<Turn extends { moved?: boolean }>(
         .then(() => {
           running.delete(tracked)
           if (!left) return
-          hold()
+          hold?.()
           wake.abort()
         })
       running.add(tracked)
