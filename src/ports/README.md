@@ -843,7 +843,7 @@ covered), `baselineAt` (when the first search finished), `notificationsEtag`, `n
 `notificationsResume` (a long window being read across passes), `lastSearchAt`, `followUpReadyAt` (when the soonest quiet period of a colleague's follow-up ends, or null), `ownHeldSince` (by `owner/repo#N`, since when an own review has been held back for a colleague's; only for pulls with such a review queued), `ownSince` (for each allow-list entry, or '*', where `own_pull_requests` is on: when the watcher first saw it on; one number per entry of the configuration at most, an entry that leaves it or turns the key off is removed at the next pass), `ownOff` (the entries where the key was off at that look), `ownBackOn` (by entry that had it off and no longer does, when that was seen; at most 100, and one that no time of a place is older than is removed), `ownLogin` (the login whose own pull requests the database holds), `lastOwnSearchAt` (when the search for the owner's own pull requests was last asked), `mode` (notifications or
 search-only), `modeReason`, `notificationsProbeAt`, `login`, `teamIds`, `identityCheckedAt`, `lastFailure`,
 `lastPassAt`, `usageLimit` (the queue-wide pause a usage limit started: when it ends, how many limits in a row, which
-limit, whether the time came from the message or from a back-off, how many re-limits in a row, whether the check at the end of the wait was answered and how many checks failed; empty before any limit and after a review worked),
+limit, whether the time came from the message or from a back-off, how many re-limits in a row, whether the check at the end of the wait was answered and how many checks failed; the checks during the wait and a fingerprint of the Claude account signed in meanwhile, see below; empty before any limit and after a review worked),
 `throttle` (rate-limit signals without a usage limit in a row, and when reviews are held until; empty after a review worked), `requestReserve` (while `reserve_requests` holds the background passes: until when, the requests GitHub showed as left, the reserve and GitHub's hourly budget when it said; and whether a dry run saved it; empty otherwise, cleared when the service stops and by whichever command finds one left), `adminPause` (when an administrator's switch-off was first seen in the episode; empty after a review worked),
 `lastUnrecognisedFailure` (the newest failed run whose output was not recognised: when, the job, the failure kind and a bounded cleaned tail of what Claude printed; overwritten each time, shown by `prowlet log --failure`), `lastLimitTail` (the same, for the newest recognised usage limit; overwritten each time, shown by `prowlet log --failure` after the first),
 `approvalsOff` (the owner's approval switch, set by `prowlet approvals off`: false until turned off, and a stored value that is not exactly false counts as off), `requestChangesOff` (the owner's switch for requesting changes, set by `prowlet request-changes off`: false until turned off, and a stored value that is not exactly false counts as off; it stops new requests only), `paused` (the owner's pause switch, or PRowlet's own after the usage limit came back five times in a row), `pausedAt` (when it was turned on; null while off), `pausedFor` (`usage-limit` when PRowlet paused itself; null for the owner's pause), `breaker` (the circuit breaker
@@ -855,6 +855,9 @@ review on this Mac, by job id; see "The owner's own words" in the core README),
 `notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on),
 `windowStatus` (the local API of a running service: the port it asked for and why it is not listening, in_use, failed or no_page (listening, but the window's page files could not be read), or null while it serves the window, and the id of the serving process; null before any start and after a clean stop; status and doctor show it only while that process holds the lock)
 <!-- kv-keys:end -->
+
+Inside `usageLimit`, the checks during the wait are `checkedAt`, `checking`, `asked`, `switched` and `early`, and `seat` is
+the SHA-256 fingerprint of the Claude account that was signed in, never the account itself.
 
 `recordPending(items, now, statePatch)` is the one write that finds work: it adds the pending rows and applies the
 cursor or search time they advance in a single transaction, so a cursor never moves past a request that was not written
@@ -1142,6 +1145,12 @@ Everything else in the state folder is not named here, so it cannot move.
 `processSignals.subscribe(handler)` adds a SIGINT, a SIGTERM and a SIGHUP listener to the process and returns the function that
 removes them; `run --once` and `start` subscribe for the length of the run and turn a signal into an abort (see src/README.md).
 Both exit 130 for SIGINT, 143 for SIGTERM and 129 for SIGHUP. A process with no subscriber keeps Node's default, so a signal ends it at once.
+
+## fingerprint.ts: telling two texts apart without keeping them
+
+`sha256(text)` returns the SHA-256 of a text in hexadecimal. It is `Ports.fingerprint`; the core uses it to notice that
+another Claude account is signed in without keeping the address or organisation ([../core/README.md](../core/README.md),
+"The checks during a wait"). It reads and stores nothing, and has no error.
 
 ## sleep.ts: waiting that a stop can end
 

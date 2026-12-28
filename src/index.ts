@@ -11,6 +11,7 @@ import type { Io } from './core/commands.js'
 import { nodeApp, StateHomeError } from './ports/app.js'
 import { systemClock } from './ports/clock.js'
 import { nodeFiles } from './ports/files.js'
+import { sha256 } from './ports/fingerprint.js'
 import { serveLookups } from './ports/lookupServer.js'
 import { nodeProcesses } from './ports/process.js'
 import { createNotifier } from './ports/notifier.js'
@@ -90,6 +91,7 @@ export function run(
       deadlines: systemSleeper,
       notifier: (settings) => createNotifier(settings, { processes: nodeProcesses }),
       processes: nodeProcesses,
+      fingerprint: sha256,
       screen: nodeScreen(),
       ...(shell.io === undefined ? { live: nodeLiveTerminal() } : {}),
       signals: processSignals,

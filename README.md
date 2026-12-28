@@ -1249,6 +1249,18 @@ was seen, and every 15 minutes after that, whether or not a review is queued:
   takes that one. These checks never count towards PRowlet pausing itself.
 - Anything else (no network, for one): nothing changes, and it asks again 15 minutes later.
 
+**You switch accounts.** While it waits, PRowlet also looks about once a minute at which Claude account is signed in
+(`claude auth status`, which asks no model). When it is another one, PRowlet asks that account at once, a minute after
+the last check at the soonest, and the 15 minutes start again from there. It never switches accounts itself. To tell
+two accounts apart it keeps a one-way fingerprint of the address and organisation, only beside the wait: neither is
+logged, shown or sent. It does not look while you have paused it, in quiet hours or in a dry run, and it cannot tell
+with an API key or when `claude` says neither address nor organisation: the 15 minutes still apply.
+
+**When it next asks** is shown wherever the wait is: `Waiting for Claude until 12:52 · next check 10:37` in the owl's
+menu, and the same words in `prowlet status`, `prowlet inbox` and the terminal UI. The window says it with the full date
+and time: `until Dec 7, 12:52 PM PST · next check 10:37 AM PST`. It is `checking now` while a check runs or is due. The times are in your zone, with the date when it is another day. No next check is shown when none
+comes before the wait ends, or while you have paused PRowlet.
+
 A limit can cover one model only, so PRowlet asks each model your reviews use (the trace's, the tie-break's and the
 review model), one after another, and goes on waiting if any of them is limited. One check is at most three tiny calls,
 two with the default settings.
@@ -1362,7 +1374,7 @@ An item of `needsYou` or `recent`:
 | `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |
 | `breaker` | `{ until }` or null | reviews failed in a row; `until` is ISO 8601 text, or null while the next review is the test |
-| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks PRowlet keeps making |
+| `usageLimit` | `{ until, nextCheckAt?, checking? }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks PRowlet keeps making: `nextCheckAt` (ISO 8601 text) is the next, `checking` is true while one runs or is due; neither is there when no check is coming |
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `quietHours` | object or null | the quiet hours hold reviews until `until` (ISO 8601 text) |
@@ -2056,7 +2068,7 @@ reach any pull request that does. It is a bonus: `prowlet status`, the window an
 and quitting it never stops a review.
 
 ```text
- menu bar:  [PRowlet owl] 2                              ← the icon and its count: is anything waiting?
+ menu bar:  [PRowlet owl, head tilted]                   ← the owl alone: is anything waiting?
  ┌──────────────────────────────────────────────────────┐
  │ Running · 7 of 10 reviews today                      │ ← click: opens the window
  │ Needs you (2)                                        │
@@ -2077,7 +2089,7 @@ you can fix it.
 | The owl | State | What it means |
 | --- | --- | --- |
 | green, eyes open | Watching | nothing waits, nothing runs |
-| head tilted | Needs you | pull requests wait for you; their number is beside the owl |
+| head tilted | Needs you | pull requests wait for you; how many is in the menu |
 | eyes on its work | Reviewing | a review runs |
 | head tilted, eyes on its work | Needs you, and reviewing | both at once |
 | grey, one eye open | Waiting for Claude | the Claude usage limit; it goes on by itself |
@@ -2090,6 +2102,10 @@ you can fix it.
 When two are true at once, the owl shows the more pressing one: a problem, then a pause or the wait for Claude, then what
 needs you, then an approval, a review, trying again and quiet hours. Its spoken name, for VoiceOver, says the state in
 words ("PRowlet, 2 pull requests need you").
+
+No number stands beside the owl. How many pull requests need you is in the menu (`Needs you (2)`). While the owl shows a
+problem, a pause or a wait, its picture does not say that something needs you too: the open menu does, and so does the
+spoken name.
 
 **It updates within seconds.** Every 2 seconds the owl reads the size and change time of PRowlet's state database, which
 starts no program, and asks for the menu when they changed, when a time it was told of comes (quiet hours, the usage
@@ -2121,7 +2137,7 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   a launchd user agent at login. The app lives in `~/.prowlet/menubar/PRowlet.app` and the agent file is
   `~/Library/LaunchAgents/dev.prowlet.menubar.plist`. If macOS asks, allow PRowlet under System Settings > Menu Bar.
 - **It stores nothing and decides nothing about your reviews.** It asks `prowlet` for the menu, which reads the same
-  state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
+  state `prowlet inbox` reads, and draws what comes back: the icon and its spoken name at once, the rows
   each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
   answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something moves into
   needs-you, or a problem starts, it also announces it once. That VoiceOver speaks an announcement posted from a menu-bar
@@ -2140,8 +2156,8 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
 - **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing
   is changed. Planned for later versions.
 - **Where links open:** every link PRowlet opens goes where `open_links_with` says (see [How links open](#how-links-open)).
-- **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
-  signal.
+- **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the tilted owl is the
+  signal; how many pull requests wait is in the menu.
 - **Coming with the window redesign:** posting the private draft from the window, and the draft's findings (pause and
   resume, review again and dismiss are already there). Settings stay in the terminal.
 

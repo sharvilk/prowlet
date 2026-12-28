@@ -1,6 +1,6 @@
 // The scheduler's working parts behind one small API, for the command that runs reviews:
 //
-//   nextAction() ─► [a usage-limit wait in force, 15 minutes since the last look: one small check]
+//   nextAction() ─► [a usage-limit wait in force, a check due: 15 minutes, or another account signed in: one small check]
 //                 ─► run? ──► [a usage-limit wait just ended: one small check first] ──► claim a job
 //                      │                                                                      │
 //                      └─ wait / idle                                        recordStart() ──► the panel (.., panelOptions())
@@ -88,10 +88,11 @@ const SEAT_KINDS: ReadonlySet<string> = new Set([
   'bad-cross',
 ])
 
-/** The pause with no check asked for: the one that is running is it. */
+/** The pause with no check asked for or due to a switch: the one that is running is it. */
 function withoutAsk(pause: UsagePause): UsagePause {
   const rest = { ...pause }
   delete rest.asked
+  delete rest.switched
   return rest
 }
 
@@ -125,6 +126,8 @@ export type SchedulingCondition =
   | { kind: 'usage-limit-answered-early'; stated: boolean }
   /** An early check hit a limit with another reset than the stored one, and the wait took it. */
   | { kind: 'usage-limit-reset-moved'; until: number }
+  /** Another Claude account is signed in during a wait, and is being asked now. It names neither account. */
+  | { kind: 'usage-limit-account-changed' }
   /** A check the owner asked for did not end the wait, which still ends at `until`. */
   | { kind: 'usage-limit-asked'; result: 'limited' | 'failed'; until: number }
   /** What the check at the end of a usage-limit wait found; `until` is the next try or the new pause's end. */
@@ -362,12 +365,16 @@ export function createScheduling(deps: {
     if (store.getState().paused || store.listJobs(['reviewing']).length > 0) return
     if (config.quietHours !== null && inQuietHours(started, config.quietHours, config.timeZone))
       return
-    store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started } })
+    store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started, checking: true } })
+    if (pause.switched === true) deps.onCondition?.({ kind: 'usage-limit-account-changed' })
     const result = await ask()
-    if (deps.stop?.aborted === true) return
     // Read again: `resume` may have written while Claude was asked.
     const current = storedPause()
-    if (current === null) return
+    if (current !== null) {
+      delete current.checking
+      store.patchState({ usageLimit: current })
+    }
+    if (current === null || deps.stop?.aborted === true) return
     const now = clock.now()
     const askedAndStill = (found: 'limited' | 'failed'): void => {
       if (pause.asked !== true) return

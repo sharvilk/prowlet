@@ -742,3 +742,40 @@ describe('a reset given as a date', () => {
     assert.equal(hitOf(WEEKLY_LIMIT).reset?.month, undefined)
   })
 })
+
+describe('the account seen during a wait', () => {
+  const now = at('2026-11-26T02:00:00Z')
+  const seat = 'a'.repeat(64)
+  const pause: UsagePause = {
+    until: now + 3_600_000,
+    hits: 1,
+    relimits: 0,
+    cleared: false,
+    failedChecks: 0,
+    at: now,
+    scope: '',
+    source: 'backoff',
+    resetText: null,
+  }
+
+  it('is read back, and dropped when it is not a SHA-256', () => {
+    const good = { ...pause, seat, switched: true }
+    assert.deepEqual(readUsagePause(good).pause, good)
+    for (const bad of ['someone@example.test', 'a'.repeat(63), 7, null])
+      assert.equal(readUsagePause({ ...pause, seat: bad }).pause?.seat, undefined)
+    assert.equal(readUsagePause({ ...pause, switched: 'yes' }).pause?.switched, undefined)
+  })
+
+  it('stays when a second review of the same wait meets the limit, and goes with a new wait', () => {
+    const next = (previous: UsagePause, when: number): UsagePause =>
+      pauseAfterLimit({
+        hit: { scope: '', reset: null },
+        now: when,
+        ownerTimeZone: LA,
+        previous,
+        rng: { next: () => 0 },
+      })
+    assert.equal(next({ ...pause, seat }, now + 1000).seat, seat)
+    assert.equal(next({ ...pause, seat }, pause.until + 1000).seat, undefined)
+  })
+})

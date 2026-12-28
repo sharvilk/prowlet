@@ -13,7 +13,7 @@
 
 import { GH_TOO_OLD_SENTENCE, sameLogin } from './account.js'
 import { USER_LOGIN } from './github-parse.js'
-import type { Ports } from './ports.js'
+import type { Ports, StartOptions } from './ports.js'
 import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
 
 export const CHECK_TIMEOUT_MS = 20_000
@@ -32,7 +32,8 @@ export type Checks = {
 export type CheckId = 'tools' | 'github' | 'claude'
 export type Checked = { ok: boolean; line: string }
 
-export type Ran = { ok: boolean; text: string; timedOut: boolean }
+/** `text` is both streams, `stdout` the first alone. */
+export type Ran = { ok: boolean; text: string; stdout: string; timedOut: boolean }
 
 const timedOutLine = (who: string): string =>
   `${who}: the sign-in check did not answer within ${CHECK_TIMEOUT_MS / 1000} s; run it again`
@@ -42,20 +43,36 @@ export async function ask(
   file: string,
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
+  /** A shorter limit than the check's own, a stop, or a process group, for a check run by the service. */
+  options: Partial<Pick<StartOptions, 'timeoutMs' | 'graceMs' | 'signal' | 'group'>> = {},
 ): Promise<Ran> {
   try {
     const ran = await ports.processes.run(file, args, {
       cwd: ports.setup.home,
       env,
       timeoutMs: CHECK_TIMEOUT_MS,
+      ...options,
     })
     return {
-      ok: !ran.timedOut && ran.exit.code === 0,
+      ok: !ran.timedOut && !ran.aborted && ran.exit.code === 0,
       text: `${ran.stdout}\n${ran.stderr}`,
+      stdout: ran.stdout,
       timedOut: ran.timedOut,
     }
   } catch {
-    return { ok: false, text: '', timedOut: false }
+    return { ok: false, text: '', stdout: '', timedOut: false }
+  }
+}
+
+/** The fields of what `claude auth status` printed, or null when it is not a JSON object. */
+export function parseClaudeStatus(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
   }
 }
 
@@ -210,16 +227,11 @@ export async function checkClaude(
   const status = await ask(ports, claude, ['auth', 'status'], serviceEnv)
   let loggedIn = status.ok
   let email: string | undefined
-  try {
-    const parsed: unknown = JSON.parse(status.text)
-    if (typeof parsed === 'object' && parsed !== null) {
-      const fields = parsed as Record<string, unknown>
-      if (fields['loggedIn'] === false) loggedIn = false
-      if (typeof fields['email'] === 'string' && EMAIL.test(fields['email']))
-        email = fields['email']
-    }
-  } catch {
-    // the status is not JSON: the exit code alone decides
+  // when the status is not JSON, the exit code alone decides
+  const fields = parseClaudeStatus(status.text)
+  if (fields !== null) {
+    if (fields['loggedIn'] === false) loggedIn = false
+    if (typeof fields['email'] === 'string' && EMAIL.test(fields['email'])) email = fields['email']
   }
   if (status.timedOut) {
     return { ok: false, text: status.text, tokenOnly: false, line: timedOutLine('Claude') }

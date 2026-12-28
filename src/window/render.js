@@ -215,9 +215,25 @@ export function limitEnd(iso, { zone = shownZone } = {}) {
   })
 }
 
-/** The same, "or sooner" while PRowlet keeps asking whether Claude answers again: not while it is paused or stopped. */
-export const limitEndWords = (health) =>
-  `${limitEnd(health.usageLimit.until)}${(health.paused ?? null) === null && health.service?.running !== false ? ' or sooner' : ''}`
+/** `checking now` or `next check 10:37 AM PST`, with the day when it is not the end's; null when no check is known. */
+function limitCheck({ until, nextCheckAt, checking }) {
+  if (checking === true) return 'checking now'
+  if (typeof nextCheckAt !== 'string' || !ISO.test(nextCheckAt)) return null
+  const sameDay = absoluteDate(nextCheckAt) === absoluteDate(until)
+  return `next check ${sameDay ? clockWithZone(Date.parse(nextCheckAt)) : limitEnd(nextCheckAt)}`
+}
+
+/**
+ * The same with the next check, else "or sooner" while PRowlet keeps asking whether Claude answers again: not while it
+ * is paused or stopped.
+ */
+export function limitEndWords(health) {
+  const end = limitEnd(health.usageLimit.until)
+  const check = limitCheck(health.usageLimit)
+  if (check !== null) return `${end} · ${check}`
+  const asks = (health.paused ?? null) === null && health.service?.running !== false
+  return asks ? `${end} or sooner` : end
+}
 
 /** A date alone, for people, in the page's zone: `Dec 16, 2026`. */
 export function absoluteDate(iso, { zone = shownZone } = {}) {

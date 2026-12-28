@@ -1,10 +1,11 @@
-// The menu bar's menu as data: `prowlet inbox --json`'s document in, the icon state, the count beside the icon, the
+// The menu bar's menu as data: `prowlet inbox --json`'s document in, the icon state, the
 // spoken name and the menu rows out. Pure and fixed-wording; the applet only draws what this returns and runs the
 // action a row names, so every word and every decision about a click is here and tested.
 //
 //   InboxDocument + { window on?, daily cap } ─► buildMenuModel ─► { icon, countText, spoken, rows[], refreshAt }
 //
-//   icon      one of ten states; the count is never drawn in, macOS writes it as text beside the icon. The first that
+//   icon      one of ten states; no number is drawn in it or written beside it: how many need the owner is in the
+//             spoken name and the menu. The first that
 //             is true: problem, paused by the owner, waiting for Claude, needs (with or without a review), approved a
 //             moment ago, reviewing, retrying, quiet hours, idle. An applet of an older version is answered with the
 //             states it knows (`states: 1`)
@@ -22,6 +23,7 @@ import type { NeedsYouReason } from './publication-types.js'
 import { cleanLine, isRequestSummary } from './notifyEvent.js'
 import type { NotifyKind } from './notifyEvent.js'
 import { isPullPageUrl } from './openLinks.js'
+import { checkWords, shortWhen } from './usageLimit.js'
 import type { FailureKind } from './watch-types.js'
 
 /** The model the applet of this build asks for (`menubar model --json --states 2`). */
@@ -77,7 +79,7 @@ export type MenuModel = {
   icon: IconState
   /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause changes the owl, not the need). */
   attention: Attention
-  /** The count shown beside the icon; empty when nothing needs the owner. */
+  /** Always empty: the owl stands alone. The key stays because an applet installed by an older version reads it. */
   countText: string
   /** The icon's spoken name, which also says the count. */
   spoken: string
@@ -118,7 +120,6 @@ export const REASON_MAX = 25
 const DRAFT_MARKERS = [' · draft ready', ' · draft', ''] as const
 /** How much of a repository's name (with its number) a row keeps before the draft marker gives way. */
 const NAME_FLOOR = 14
-const COUNT_TEXT_MAX = 99
 
 export const OPEN_LABEL = 'Open PRowlet'
 export const PAUSE_LABEL = 'Pause reviewing'
@@ -534,6 +535,34 @@ function pausedCondition(
   }
 }
 
+/** The wait for the usage limit: when it ends and when Claude is next asked, in the longest words that fit a row. */
+function waitingCondition(
+  inbox: InboxDocument,
+  wait: NonNullable<InboxDocument['health']['usageLimit']>,
+): Condition {
+  const now = Date.parse(inbox.generatedAt)
+  const { zone } = inbox.health
+  const until = shortWhen(Date.parse(wait.until), now, zone)
+  const check = checkWords(
+    {
+      ...(wait.nextCheckAt === undefined ? {} : { nextCheck: Date.parse(wait.nextCheckAt) }),
+      ...(wait.checking === undefined ? {} : { checking: wait.checking }),
+    },
+    now,
+    zone,
+  )
+  const lines = ['Waiting for Claude until', 'Usage limit until', 'Until'].map(
+    (lead) => `${lead} ${until}${check === null ? '' : ` · ${check}`}`,
+  )
+  return {
+    kind: 'waiting',
+    line: lines.find((line) => line.length <= ROW_HARD_MAX) ?? (lines.at(-1) as string),
+    spoken: 'paused, usage limit reached',
+    open: OPEN_LABEL,
+    said: `Waiting for Claude, usage limit, until ${until}${check === null ? '' : `, ${check}`}`,
+  }
+}
+
 function conditionOf(
   inbox: InboxDocument,
   failure: FailureKind | null | undefined,
@@ -566,21 +595,7 @@ function conditionOf(
   const github = githubCondition(failure)
   if (github !== null && github.kind === 'problem') return github
   if (health.paused !== null) return pausedCondition(inbox, health.paused)
-  if (health.usageLimit !== null) {
-    const left = Date.parse(health.usageLimit.until) - Date.parse(inbox.generatedAt)
-    return {
-      kind: 'waiting',
-      line:
-        left >= 60_000
-          ? `Paused · usage limit · resumes in ${ageShort(left)} or sooner`
-          : 'Paused · Claude usage limit',
-      spoken: 'paused, usage limit reached',
-      open: OPEN_LABEL,
-      ...(left >= 60_000
-        ? { said: `Paused, Claude usage limit, resumes in ${ageSpoken(left)} or sooner` }
-        : {}),
-    }
-  }
+  if (health.usageLimit !== null) return waitingCondition(inbox, health.usageLimit)
   if (github !== null) return github
   if (health.throttle !== null) {
     return {
@@ -630,11 +645,6 @@ export function legacyIconFor(facts: IconFacts): IconState {
   if (condition === 'paused' || condition === 'waiting') return 'paused'
   if (needs > 0) return 'needs'
   return reviewing ? 'reviewing' : 'idle'
-}
-
-export function countText(needs: number): string {
-  if (needs <= 0) return ''
-  return needs > COUNT_TEXT_MAX ? `${COUNT_TEXT_MAX}+` : String(needs)
 }
 
 const WAITING_SPOKEN = 'waiting for Claude, usage limit reached'
@@ -696,6 +706,7 @@ function refreshAtOf(input: MenuInput, approval: number | null): number | null {
     ...[health.quietHours, health.usageLimit, health.throttle, health.reserve].map((held) =>
       held === null ? null : Date.parse(held.until),
     ),
+    health.usageLimit?.nextCheckAt === undefined ? null : Date.parse(health.usageLimit.nextCheckAt),
   ].filter((at): at is number => at !== null && at > now)
   return moments.length === 0 ? null : Math.ceil(Math.min(...moments) / 1000)
 }
@@ -886,7 +897,7 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     version: states,
     icon,
     attention: attentionOf(condition, total),
-    countText: countText(total),
+    countText: '',
     spoken: spokenName(icon, condition, total, reviewing),
     rows,
     ...(states === LEGACY_MODEL_VERSION ? {} : { refreshAt: refreshAtOf(input, approval) }),

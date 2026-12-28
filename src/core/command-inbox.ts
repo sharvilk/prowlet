@@ -17,7 +17,7 @@
 //     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 
 import { ownPostsOf } from './ownMode.js'
-import { MAY_BE_SOONER } from './usageLimit.js'
+import { MAY_BE_SOONER, checkWords, shortWhen } from './usageLimit.js'
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, inlineHeadline, quoteTitle } from './notifyEvent.js'
@@ -99,6 +99,25 @@ function describe(item: InboxItem, section: 'needs you' | 'recent'): string[] {
   return lines
 }
 
+/** `waiting for Claude until 12:52 · next check 10:37`, as `status` and the health line say a usage-limit wait. */
+export function waitingWords(
+  wait: NonNullable<HealthView['usageLimit']>,
+  {
+    zone,
+    paused,
+    quietHours,
+    service,
+  }: Pick<HealthView, 'zone' | 'paused' | 'quietHours' | 'service'>,
+  now: number,
+): string {
+  const words = `waiting for Claude until ${shortWhen(wait.until, now, zone)}`
+  const check = checkWords(wait, now, zone)
+  if (check !== null) return `${words} · ${check}`
+  // no check comes with no service, while reviews are paused, or when quiet hours outlast the wait
+  const checks = service.running && paused === null && quietHours === null
+  return checks ? `${words} (${MAY_BE_SOONER})` : words
+}
+
 /** The one-line health summary the inbox ends with. */
 export function healthLine(health: HealthView, now: number): string {
   const parts = [
@@ -111,11 +130,7 @@ export function healthLine(health: HealthView, now: number): string {
   if (health.paused !== null) parts.push(`paused by ${health.paused.by}`)
   if (health.adminSwitchedOff) parts.push('Claude is switched off for this account')
   if (health.breaker !== null) parts.push('reviews are failing in a row')
-  if (health.usageLimit !== null) {
-    // no checks run while reviews are paused
-    const checked = health.paused === null ? ` (${MAY_BE_SOONER})` : ''
-    parts.push(`waiting for the Claude usage limit${checked}`)
-  }
+  if (health.usageLimit !== null) parts.push(waitingWords(health.usageLimit, health, now))
   if (health.throttle !== null) parts.push('waiting out a rate limit')
   if (health.reserve !== null) parts.push('background checks are waiting for GitHub requests')
   if (health.interrupted) parts.push('the service stopped while a review was running')

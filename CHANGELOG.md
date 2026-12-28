@@ -10,6 +10,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The menu bar shows the owl alone, with no number beside it. A tilted head says that pull requests need you; how many
+  is in the menu (`Needs you (2)`) and in the icon's spoken name. An owl already installed follows after the upgrade.
+
+### Added
+
+- While PRowlet waits for the Claude usage limit, it notices within about a minute that you signed in to another Claude
+  account, and asks that account at once. It never switches accounts itself.
+- A usage-limit wait shows when Claude is next asked: `Waiting for Claude until 12:52 · next check 10:37` in the menu, and
+  the same in the terminal UI, `prowlet inbox` and `prowlet status`, where a `claude` row says it instead of `next`
+  when the limit is what holds the next review. The window says it with the full date and time. `GET /api/health` and `inbox --json` carry it as `nextCheckAt` and
+  `checking`.
+
 ## [0.1.0-beta.24] - 2026-12-28
 
 ### Changed

@@ -647,6 +647,9 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
         `Claude answers again before the ${condition.stated ? 'stated reset' : 'wait ended'}: reviews start again`,
       )
       return
+    case 'usage-limit-account-changed':
+      note('another Claude account is signed in: asking it whether the usage limit is over')
+      return
     case 'usage-limit-reset-moved':
       note(
         `a check found another reset for the usage limit: paused until ${formatLocal(condition.until, zone)}; ${MAY_BE_SOONER}`,

@@ -257,6 +257,18 @@ A review waits when your Claude seat is at its limit and goes on by itself when 
 ordinary review and no daily limit on reviews unless you set one; a big pull request is capped at $30 by default.
 `prowlet usage` shows what each review used.
 
+### A switch of Claude account is noticed during a wait, never made
+
+**Decided.** While reviews wait for the usage limit, PRowlet looks about once a minute at which account is signed in, and
+asks Claude at once when it is another one. The same account is asked every 15 minutes, as before. It never switches
+accounts itself. The next check is shown beside the end of the wait.
+
+**Why.** Signing in to another account is how a wait ends early, and up to 15 silent minutes looked like PRowlet did not
+check at all. Looking at the signed-in account takes a fraction of a second and asks no model; asking Claude every minute
+would spend the seat.
+
+**Settings:** none.
+
 ### A light first reading, a deep one before an approval
 
 **Released in 0.1.0-beta.19.** The most expensive pass reads at `medium` effort, and again at `xhigh` before anything is
@@ -287,6 +299,17 @@ once.
 little: it ended a copied sign-in only when nobody used the copy, and a program that reads your browser's files can also
 read the key file the sign-in comes from. What remains is mainly another web server on your Mac, which your browser hands
 the sign-in when you visit it, and a browser extension that may read cookies; [SECURITY.md](SECURITY.md) says what that means and how to end it.
+
+### No number beside the owl
+
+**Decided.** The menu bar shows the owl alone. A tilted head says that pull requests need you; how many is in the menu
+(`Needs you (2)`) and in the icon's spoken name. While the owl shows a problem, a pause or a wait, only the menu and the
+spoken name say that something needs you too.
+
+**Why.** A bare number beside the owl was read as the number of reviews running, and "1" added nothing the owl had not
+said.
+
+**Settings:** none.
 
 ### An owl in the menu bar, with ten states
 
