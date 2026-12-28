@@ -22,6 +22,7 @@ import type { PanelReviewResult } from '../src/core/panel.js'
 import type { GetOptions, GithubHttp, HttpResponse, WatchStore } from '../src/core/watch-ports.js'
 import type { CreatePendingReview, ReviewWriter } from '../src/core/review-writer-types.js'
 import { openWatchStore } from '../src/ports/watch-store.js'
+import { sha256 } from '../src/ports/fingerprint.js'
 import {
   fakeBrowser,
   fakeLinks,
@@ -432,6 +433,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
         return [{ channel: 'webhook', status: 'sent' }]
       },
     }),
+    fingerprint: sha256,
     processes: { run: () => Promise.reject(new Error('no program may be started')) },
     screen: noScreen,
     window: fakeWindow(),

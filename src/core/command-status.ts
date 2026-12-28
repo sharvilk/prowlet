@@ -22,7 +22,7 @@
 //   repository   acme/api: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved
 //                (only for a repository on the allow-list with approve on whose recorded id cannot be read)
 //   re-reviews   acme/api#412  3     (one line per pull request PRowlet queued a fresh review for after its head moved: how many, no cap)
-//   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while reviewing is paused, unless a review is running; the paused line says it)
+//   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while reviewing is paused, unless a review is running, and when the usage limit is what it would name; the paused or the claude line says it)
 //   last error   2026-11-27 12:35  acme/api#12  first line of what Claude printed   (only after an unrecognised failure; `prowlet log --failure` shows it all)
 //   version      (always the last row) 0.3.1 (the background service is on the same version) | 0.3.1; the background service is still on 0.3.0: run `prowlet restart` | 0.3.1; the background service is on 0.3.2, newer than this command: this command is the older one | 0.3.1 (no PRowlet is running) | 0.3.1 (a PRowlet started in a terminal is running; its version is not compared)
 //   (more lines only when they apply: nothing watched, paused (by you, or by PRowlet because the
@@ -46,6 +46,7 @@ import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
 import { describeNextAction } from './scheduler.js'
+import { waitingWords } from './command-inbox.js'
 import { givesWay } from './ownQueue.js'
 import { OWN_WAITS_WORDS, stillHeadWords } from './stateWords.js'
 import { resolveRepo, watchesNothing } from './watch-scope.js'
@@ -98,7 +99,7 @@ async function report({ config, store, context }: State): Promise<number> {
   const zone = config.schedule.timeZone
   const held = await app.lock.inspect()
   const state = store.getState()
-  const health = readHealth(store, held, zone, now)
+  const health = readHealth(store, held, zone, now, config.schedule)
   const { queue, today: usedToday } = health
 
   const lines: string[] = []
@@ -332,7 +333,15 @@ async function report({ config, store, context }: State): Promise<number> {
   const saysPaused =
     nextAction.action === 'wait' &&
     (nextAction.reason === 'paused' || nextAction.reason === 'paused-usage-limit')
-  if (!saysPaused) lines.push(row('next', describeNextAction(nextAction, zone)))
+  // the `claude` row below says the same wait, and when Claude is next asked
+  const saysLimit =
+    health.usageLimit !== null &&
+    nextAction.action === 'wait' &&
+    nextAction.reason === 'usage-limit'
+  if (!saysPaused && !saysLimit) lines.push(row('next', describeNextAction(nextAction, zone)))
+  if (health.usageLimit !== null) {
+    lines.push(row('claude', waitingWords(health.usageLimit, health, now)))
+  }
 
   const failure = readUnrecognised(state.lastUnrecognisedFailure)
   if (failure !== null) {

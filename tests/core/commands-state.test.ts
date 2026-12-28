@@ -30,6 +30,7 @@ import { NO_USAGE } from '../../src/core/usage.js'
 import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
+import { sha256 } from '../../src/ports/fingerprint.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
@@ -221,6 +222,7 @@ function harness(
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
     }),
+    fingerprint: sha256,
     processes: { run: () => Promise.reject(new Error('no program may be started')) },
     signals: {
       subscribe: (handler) => {
@@ -812,6 +814,29 @@ describe('prowlet status', () => {
     )
     assert.match(out, /condition {4}Claude is switched off for this account by an administrator/)
     assert.match(out, /next {9}a review is already running/)
+  })
+
+  it('says a usage-limit wait once, whether or not a review is queued', async () => {
+    const h = harness()
+    store.patchState({
+      usageLimit: {
+        until: T0 + 60 * MIN,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0 - MIN,
+        scope: 'session',
+        source: 'reset',
+        resetText: null,
+      },
+    })
+    for (const queued of [false, true]) {
+      if (queued) enqueue(1)
+      const { out } = await h.run('status')
+      assert.match(out, /\n {2}claude {7}waiting for Claude until \d\d:\d\d/)
+      assert.equal(out.match(/usage limit|session limit|waiting for Claude/g)?.length, 1, out)
+    }
   })
 
   it('says the next action while paused, in a usage-limit wait, and over the cap', async () => {

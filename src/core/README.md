@@ -503,7 +503,7 @@ that works it says `notifications_restored` and goes back.
 When the next review may start, and what a usage limit does to the queue. `prowlet run --once` and `prowlet start` run reviews through the
 small API in `scheduling.ts` and `prowlet status` reads its next action. The files: `scheduler.ts` (the settings and the decision),
 `usageLimit.ts` (reading a limit, making a pause), `interactive.ts` (reading the process table), `zonedTime.ts` (time
-zones), `scheduling.ts` (the API over the database, the clock and the session detector), `breaker.ts` (the circuit breaker
+zones), `seatLook.ts` (noticing another Claude account during a wait), `scheduling.ts` (the API over the database, the clock and the session detector), `breaker.ts` (the circuit breaker
 over ordinary review failures, below).
 
 ```text
@@ -740,7 +740,7 @@ it. `prowlet status` shows a `condition` row while it is set.
 is in force and not `cleared`, `nextAction` runs the same tiny check (below) `EARLY_CHECK_MS` (15 minutes) after the
 limit was seen or last checked, with or without a queued job (`earlyCheckDue`, `waitInForce`). It holds back while
 reviewing is paused (by the owner or by PRowlet), in quiet hours, and while a job is `reviewing`. It does not wait for an open Claude session: with `wait_for_interactive` on, the check still runs. The loop asks once per
-turn, so a check is at most one poll late, and a failing watch pass (GitHub unreachable) delays it until GitHub answers.
+turn, and `rest()` (below) wakes it in time for the check, also while the watch pass fails (GitHub unreachable).
 
 ```text
  wait in force ── 15 min, or asked ──► store checkedAt, drop asked ──► check
@@ -750,6 +750,29 @@ turn, so a check is at most one poll late, and a failing watch pass (GitHub unre
    failed ─────────────────────────► nothing; a history line only if the owner asked
    ended by a stop ────────────────► nothing
 ```
+
+**Another account** (`seatLook.ts`). The service also looks at who is signed in, so a switch does not wait out the 15
+minutes. The loop kicks the look at the top of every turn and never waits for it.
+
+```text
+ loop turn ─► kick(): wait in force, not paused, not quiet hours, not a dry run, 60 s since the last look?
+                 └─► `claude auth status` (10 s at most, its own process group, one at a time)
+                       fingerprint = SHA-256 of [email, orgId]
+                         unknown ───► nothing; look again in a minute
+                         no `seat` ─► store it (the first look of this wait)
+                         same ──────► nothing
+                         another ───► store it, set `switched`, drop `early`, wake the loop
+ next turn ─► earlyCheck: `switched` makes the check due (60 s after the last one at the soonest); it is
+              cleared as the check starts, with one history line that names neither account
+```
+
+It is run as the sign-in check of `init` and `doctor` runs it (`checkContext`, the home folder) and read by the same
+parser (`parseClaudeStatus`). Unknown is: signed out, a failed or stopped run, a timeout, not a JSON object, an
+`authMethod` naming an API key, neither `email` nor `orgId` (Claude Code does not document either), or no `claude`.
+None of these is an error anyone sees. While a wait is in force `rest()` caps the loop's sleep at the time of the next
+look or the next check, whichever comes first, whatever the poll interval; GitHub is polled no more often, and a review held back by a failed pass stays held.
+The first limit of a wait is looked at straight away; after a restart the stored `seat` is compared with at once. A new
+wait starts with no `seat`; a second review that meets the same wait keeps it.
 
 None of these touches `hits`, `relimits` or `failedChecks`' retry rule, so PRowlet never pauses itself because of them.
 
@@ -767,6 +790,14 @@ The stored pause carries `checkedAt` (written before the
 check starts, so a service that keeps dying does not check at every start) and `asked`. Both are optional: an older pause
 reads without them and is due 15 minutes after `at`; a `checkedAt` ahead of the clock or not a number is ignored. While
 the check at the end of a wait is being retried (`failedChecks` above 0), only that schedule runs, unless asked.
+
+**What the screens say of it.** `nextCheckAt` (`usageLimit.ts`) is the one schedule: `earlyCheckDue` is "it is now".
+`healthView` adds `nextCheck` or `checking` to its `usageLimit` through `waitCheck`, only while a service holds the lock
+and reviews are not paused: `checking` while the stored `checking` mark (set with `checkedAt`, removed when the check
+ends; not believed after 5 minutes) or a check is due; `nextCheck` moved to the end of quiet hours when it falls in
+them; neither when it would not come before `until`, or is due behind a review under way. `checkWords` and `shortWhen`
+are the words of the menu, `status`, `inbox` and the terminal UI; the window words the same two facts in its own date
+style (`limitEndWords`). The menu's `refreshAt` includes the next check.
 
 `prowlet resume` during a wait sets `asked` (and ends a pause, if any). The service checks on its next turn, at most one
 check a minute (`ASKED_CHECK_GAP_MS`). It prints one of: `Claude is asked now`, `within a minute, Claude is asked`,
@@ -1115,7 +1146,7 @@ above. A mid-run edit of `reserve_requests` applies on the next check: removing 
 
 Through `WatchStore`; the SQLite file and its tables are described in [../ports/README.md](../ports/README.md). The
 scheduler adds the day-by-day count of started reviews (`review_days`), the usage-limit pause (the `usageLimit` key, with
-`relimits`, `cleared` and `failedChecks`; whether a reset was known is its `source`), the throttle streak (`throttle`), the
+`relimits`, `cleared` and `failedChecks`; whether a reset was known is its `source`; `seat`, `switched` and `checking` belong to "The checks during a wait"), the throttle streak (`throttle`), the
 administrator episode (`adminPause`) and the circuit breaker (the `breaker` key). The command line adds the owner's pause switch (the `paused`, `pausedAt` and `pausedFor` keys), the newest unrecognised failure (`lastUnrecognisedFailure`) and the newest recognised limit's raw text (`lastLimitTail`), the last finished review and whether it was a dry run (`lastReview`), the last claim-time 5xx that counted (`lastServerAttempt`), the history
 `prowlet log` shows (the `events` table) and, per job, the findings a finished review kept and whether the owner asked
 for it (see [../ports/README.md](../ports/README.md)).
@@ -8600,7 +8631,7 @@ system" and change nothing.
                                         └─yes─► links.open(url, open_links_with)   (the owner's opener setting)
 ```
 
-**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words, the count and what each
+**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words and what each
 row does all come from the model, which is rebuilt from the state database at every poll; the applet holds only the
 latest one, in memory, for the next time the menu opens. On disk there are only the files
 `install` writes, all PRowlet's own:
@@ -8635,7 +8666,10 @@ the settings beside it.
   | 8 | `quiet` | quiet hours |
   | 9 | `idle` | none of these |
 
-  The count is never drawn into a picture: macOS writes it as text beside the icon (`99+` above 99).
+  No number is drawn in a picture or written beside the icon: how many need the owner is in the menu's `Needs you (n)`
+  and in the spoken name, which also says it under a problem, a pause or a wait, whose pictures do not. The model's
+  `countText` is always empty. It stays in the model because the applet, built once on the owner's Mac, sets the icon's
+  title from that key: an installed applet drops the number after an upgrade with no `prowlet menubar install`.
 - *Two versions.* The applet asks with `menubar model --json --states 2` and gets `"version":2`. The applet is built once
   on the owner's Mac and calls whatever `prowlet` is installed later, so `menubar model --json` without it still answers
   `"version":1` with only the states an older applet has a picture for, and the names it spoke for them:
@@ -8653,8 +8687,9 @@ the settings beside it.
   applies (after the pause and retrying lines, "Quiet hours until 07:00" comes before the daily limit while no review
   runs; the date is written too when they end on another day): "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
   sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
-  ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
-  usage limit · resumes in 3 h or sooner" (checks during the wait can end it early), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
+  ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Waiting
+  for Claude until 12:52 · next check 10:37" (a usage-limit wait; "· checking now" while a check runs or is due, nothing
+  after the time when no check comes before it; a row too long for that says "Usage limit until" or "Until"), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
   retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "Daily
   limit reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is
   known; spoken with the repository's whole name), "No repositories set up" (`watch.allow` is `list` and no repository
@@ -8737,7 +8772,7 @@ the applet itself.
 - *Every file is closed.* Each question, and each click, opens a pipe to read the command's output. `letGo` closes it once
   it has been read, and, for a command that had to be ended, when that read ends. Nothing else would: left open, a file
   for each question reaches macOS's limit of open files within a day, and from then on no command can be started.
-- *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
+- *The menu is never rebuilt while open.* The poll only changes the icon, its title and the spoken name; the rows are
   built when the menu is about to open, from the model the last question stored, because a rebuild
   drops VoiceOver's place in an open menu.
 - *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
@@ -8844,7 +8879,7 @@ that file aside, not to run `install` (which would refuse it).
 **Worked example.** One pull request waits (a fork) and a review of another was approved 12 minutes ago:
 
 ```text
- prowlet menubar model --json --states 2 ─► {"version":2,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
+ prowlet menubar model --json --states 2 ─► {"version":2,"icon":"needs","countText":"","spoken":"PRowlet, 1 pull request needs you",
    "rows":[ {"title":"Running · 7 of 10 reviews today","action":{"type":"open"}}, {"kind":"separator"},
             {"kind":"heading","title":"Needs you (1)"},
             {"title":"acme/api #412 · From a fork · 2 h","action":{"type":"link","url":"https://github.com/acme/api/pull/412"}},

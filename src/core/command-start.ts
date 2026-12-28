@@ -28,6 +28,9 @@
 // stores, one at a time, and a review never makes a question wait. Each question reads config.toml again; the worker
 // never touches the review queue, the usage-limit pause or the circuit breaker.
 //
+// During a usage-limit wait, a look at which Claude account is signed in runs beside the loop (seatLook.ts); a dry run
+// has none.
+//
 // A sender runs beside the loop (notifySender.ts): each turn kicks it and goes on, so a slow
 // notification never delays a pass or a review. `--dry` reviews and records but posts and sends
 // nothing, exactly as in `run --once`.
@@ -46,6 +49,7 @@ import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
+import { createSeatLook, readSeat } from './seatLook.js'
 import type { Aside } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
@@ -229,6 +233,13 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     first,
     'the request reserve ended: the service restarted and counts the requests left afresh',
   )
+  // So was a check of a usage-limit wait marked as running.
+  const waiting = store.getState().usageLimit
+  if (waiting?.checking === true) {
+    const rest = { ...waiting }
+    delete rest.checking
+    store.patchState({ usageLimit: rest })
+  }
 
   // Keeps the stored hold (what `status` and the scheduler read) and the history in step with the reserve; returns the instant it holds until.
   // A dry run saves its hold (the scheduler reads it), marked as dry, and adds no history rows for it.
@@ -365,6 +376,15 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   })
 
   const answering = asks.run()
+  // The look at which Claude account is signed in runs beside the loop too, and only during a usage-limit wait.
+  const look = createSeatLook({
+    clock,
+    store,
+    stop: askStop.signal,
+    dry,
+    hours: () => state.config.schedule,
+    read: (signal) => readSeat(context.ports, signal),
+  })
 
   /** While the reserve holds until `reset`, a pass waits for it, but wakes for the next head-move pass on the way. */
   const secondsUntilReset = (reset: number): number =>
@@ -488,7 +508,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     rng,
     sleep: (ms, signal) => sleeper.sleep(ms, signal),
     stop,
-    beside: () => sender?.kick(),
+    beside() {
+      sender?.kick()
+      look.kick()
+    },
+    rest: () => look.rest(),
     async watch() {
       // between turns, once GitHub has answered and agrees with the clock; never in a dry run
       if (!dry) sweeper.run()
@@ -537,6 +561,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     stop.removeEventListener('abort', onStop)
     askStop.abort()
     await answering
+    await look.settled()
   })
   await sender?.settled()
   endReserveHold(state, 'the request reserve ended: the service stopped')

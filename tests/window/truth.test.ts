@@ -11,6 +11,7 @@ const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
 type Health = Record<string, unknown>
 type Render = {
+  setShownZone(zone: string): boolean
   holdWords(health: Health): string | null
   clockTime(ms: number, options?: { zone?: string; withZoneName?: boolean }): string
   absoluteTime(iso: string, options?: { zone?: string }): string
@@ -131,6 +132,35 @@ describe('why no review is starting', () => {
     assert.match(render.holdWords(health({ breaker: { until: null } })) ?? '', /in a row/)
     assert.match(render.holdWords(health({ adminSwitchedOff: true })) ?? '', /switched off/)
     assert.match(render.holdWords(health({ throttle: limit })) ?? '', /rate limit/)
+  })
+
+  it('names the next check of a usage-limit wait, or the one under way, in the owner’s zone', () => {
+    render.setShownZone('America/Los_Angeles')
+    try {
+      const until = '2026-12-07T20:52:00.000Z'
+      const said = (more: Record<string, unknown>): string =>
+        render.holdWords(health({ usageLimit: { until, ...more } })) ?? ''
+      assert.match(
+        said({ nextCheckAt: '2026-12-07T18:37:00.000Z' }),
+        /until Dec 7, 12:52.PM PST · next check 10:37.AM PST\.$/,
+      )
+      assert.match(said({ checking: true }), /until Dec 7, 12:52.PM PST · checking now\.$/)
+      assert.match(
+        said({ nextCheckAt: '2026-12-08T08:05:00.000Z' }),
+        /next check Dec 8, 12:05.AM PST\.$/,
+        'another day than the end',
+      )
+      assert.match(
+        words(
+          render.statusBarView(
+            health({ usageLimit: { until, nextCheckAt: '2026-12-07T18:37:00.000Z' } }),
+          ),
+        ),
+        /Usage limit: until Dec 7, 12:52.PM PST · next check 10:37.AM PST/,
+      )
+    } finally {
+      render.setShownZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    }
   })
 
   it('names the request reserve, the daily cap and quiet hours too', () => {

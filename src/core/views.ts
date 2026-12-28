@@ -14,6 +14,8 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { isIdleOwnNotice } from './ownWords.js'
+import { waitCheck, waitInForce } from './usageLimit.js'
+import type { WaitCheck } from './usageLimit.js'
 import type { OwnMode } from './ownMode.js'
 import { isOwnPull } from './publication-policy.js'
 import { breakerHold, readBreaker } from './breaker.js'
@@ -177,8 +179,8 @@ export type HealthView = {
   adminSwitchedOff: boolean
   /** Reviews are held after failing in a row; `until` is null while the next review is the test. */
   breaker: { until: number | null } | null
-  /** Reviews wait for the Claude usage limit to end. */
-  usageLimit: { until: number } | null
+  /** Reviews wait for the Claude usage limit to end; `nextCheck` and `checking` say when Claude is asked meanwhile. */
+  usageLimit: ({ until: number } & WaitCheck) | null
   /** Reviews wait out a rate-limit throttle. */
   throttle: { until: number } | null
   /** Background checks wait for GitHub requests to come back; only while a service is running. */
@@ -239,10 +241,18 @@ export function healthView(input: HealthInput): HealthView {
       : null,
     adminSwitchedOff: state.adminPause !== null,
     breaker: breaker.raised ? { until: breakerHold(breaker, now) } : null,
-    usageLimit:
-      usageLimit !== null && !usageLimit.cleared && usageLimit.until > now
-        ? { until: usageLimit.until }
-        : null,
+    usageLimit: waitInForce(usageLimit, now)
+      ? {
+          until: usageLimit.until,
+          // only a running service asks, and none does while reviews are paused
+          ...(lock.held && !state.paused
+            ? waitCheck(usageLimit, now, {
+                reviewing: queue.reviewing > 0,
+                quietUntil: (at) => quietUntil(at, input.schedule?.quietHours ?? null, input.zone),
+              })
+            : {}),
+        }
+      : null,
     throttle:
       state.throttle !== null && state.throttle.until > now
         ? { until: state.throttle.until }
@@ -895,11 +905,21 @@ export type HealthDocument = Omit<
   reviewingSince: string | null
   paused: { by: 'you' | 'prowlet'; since: string | null } | null
   breaker: { until: string | null } | null
-  usageLimit: { until: string } | null
+  usageLimit: { until: string; nextCheckAt?: string; checking?: true } | null
   throttle: { until: string } | null
   reserve: (Omit<StoredReserve, 'until'> & { until: string }) | null
   quietHours: { until: string } | null
 }
+
+const waitDocument = ({
+  until,
+  nextCheck,
+  checking,
+}: NonNullable<HealthView['usageLimit']>): NonNullable<HealthDocument['usageLimit']> => ({
+  until: iso(until),
+  ...(nextCheck === undefined ? {} : { nextCheckAt: iso(nextCheck) }),
+  ...(checking === undefined ? {} : { checking }),
+})
 
 export function healthDocument(health: HealthView): HealthDocument {
   return {
@@ -913,7 +933,7 @@ export function healthDocument(health: HealthView): HealthDocument {
     paused:
       health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
     breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },
-    usageLimit: health.usageLimit === null ? null : { until: iso(health.usageLimit.until) },
+    usageLimit: health.usageLimit === null ? null : waitDocument(health.usageLimit),
     throttle: health.throttle === null ? null : { until: iso(health.throttle.until) },
     reserve:
       health.reserve === null ? null : { ...health.reserve, until: iso(health.reserve.until) },

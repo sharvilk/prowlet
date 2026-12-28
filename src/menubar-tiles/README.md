@@ -13,9 +13,9 @@ PNGs. They are copied into the built package (`dist/menubar-tiles`, by `scripts/
 | State | What it looks like | What it means | What the owner has to do |
 | --- | --- | --- | --- |
 | `idle` | green owl, eyes open | nothing waits, nothing runs | nothing |
-| `needs` | the same eyes, the head tilted | one or more pull requests wait for him; the number stands beside the owl | look |
+| `needs` | the same eyes, the head tilted | one or more pull requests wait for him; how many is in the menu | look |
 | `reviewing` | eyes on its work | a review runs | nothing |
-| `needs-reviewing` | the eyes of reviewing, the head tilted | both at once, with the number | look |
+| `needs-reviewing` | the eyes of reviewing, the head tilted | both at once | look |
 | `waiting` | grey, one eye open | the Claude usage limit is reached; it goes on by itself | nothing |
 | `retrying` | eyes looking aside | GitHub or Claude does not answer or slows PRowlet down; it tries again by itself | nothing |
 | `quiet` | green, asleep under a moon | the quiet hours, in which it starts no review | nothing |

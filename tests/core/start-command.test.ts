@@ -41,9 +41,11 @@ import type { PanelReviewResult } from '../../src/core/panel.js'
 import { noteAsideLine } from '../../src/core/publisher.js'
 import type { ClearCheck } from '../../src/core/runner.js'
 import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
+import type { ProcessPort } from '../../src/core/ports.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
 import { gateWriter } from '../../src/core/stopGate.js'
 import { nodeApp } from '../../src/ports/app.js'
+import { sha256 } from '../../src/ports/fingerprint.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
@@ -170,6 +172,8 @@ function rig() {
     yieldTurns: false,
     /** The small check at the end of a usage-limit wait; it answers unless a test scripts otherwise. */
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
+    /** What a program the command itself starts answers (`claude auth status`); none may start unless a test says. */
+    program: (() => Promise.reject(new Error('no program may be started'))) as ProcessPort['run'],
     /** The machine effects a chat question is answered with; none unless a test scripts them. */
     askIo: (() => Promise.reject(new Error('no question was expected'))) as () => Promise<AskIo>,
     /** The instants the service log was looked at, and what each look does. */
@@ -324,7 +328,8 @@ function rig() {
         return state.send(event, settings)
       },
     }),
-    processes: { run: () => Promise.reject(new Error('no program may be started')) },
+    fingerprint: sha256,
+    processes: { run: (file, args, options) => state.program(file, args, options) },
     signals: {
       subscribe: (handler) => {
         subscribers.add(handler)
@@ -3144,6 +3149,94 @@ describe('usage limits through a review turn', () => {
       'second words',
       'a failure with no tail leaves the kept one alone',
     )
+  })
+
+  it('forgets a check of a usage-limit wait that a killed service left marked as running', async () => {
+    const r = rig()
+    store.patchState({
+      usageLimit: {
+        until: T0 + 5 * 3_600_000,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0 - 10 * MIN,
+        checkedAt: T0 - MIN,
+        checking: true,
+        scope: '',
+        source: 'reset',
+        resetText: null,
+      },
+    })
+    stopOnSleep(r, 1)
+    await r.run('start')
+    const left = store.getState().usageLimit
+    assert.equal(left?.checking, undefined)
+    assert.equal(left?.checkedAt, T0 - MIN, 'and does not check sooner for it')
+  })
+
+  it('tells a change of Claude account without the address, the organisation or their fingerprint', async () => {
+    const r = rig()
+    r.setup.programs.find = (name) => Promise.resolve(`/bin/${name}`)
+    let looks = 0
+    r.state.program = () => {
+      const who = ++looks < 4 ? 'first' : 'second'
+      return Promise.resolve({
+        exit: { code: 0, signal: null },
+        stdout: JSON.stringify({
+          loggedIn: true,
+          authMethod: 'claude.ai',
+          email: `${who}@example.test`,
+          orgId: `org-${who}-0001`,
+        }),
+        stderr: '',
+        timedOut: false,
+        aborted: false,
+        killed: false,
+        truncated: false,
+      })
+    }
+    r.state.clearCheck = () =>
+      Promise.resolve({ kind: 'limited' as const, hit: { scope: '', reset: null } })
+    r.state.yieldTurns = true
+    store.patchState({
+      usageLimit: {
+        until: T0 + 5 * 3_600_000,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0,
+        scope: '',
+        source: 'reset',
+        resetText: null,
+      },
+    })
+    stopOnSleep(r, 8)
+    const service = await r.run('start')
+    const seat = store.getState().usageLimit?.seat
+    assert.match(seat ?? '', /^[0-9a-f]{64}$/)
+    assert.equal(
+      details().filter((d) => d.includes('another Claude account is signed in')).length,
+      1,
+    )
+    const shown = [service.out, service.err, JSON.stringify([r.sent, details()])]
+    // read as beside a running service
+    r.state.held = true
+    for (const argv of [
+      ['status'],
+      ['log'],
+      ['inbox'],
+      ['inbox', '--json'],
+      ['menubar', 'model', '--json', '--states', '2'],
+    ]) {
+      const ran = await r.run(...argv)
+      assert.equal(ran.code, 0, argv.join(' '))
+      shown.push(ran.out, ran.err)
+    }
+    for (const secret of ['example.test', 'org-first', 'org-second', seat as string])
+      for (const text of shown) assert.ok(!text.includes(secret), secret)
+    assert.match(shown.join('\n'), /"title":"Waiting for Claude until [^"]* · /)
   })
 
   it('a recognised usage limit keeps its raw text in its own entry, newest wins, and leaves the unrecognised one alone', async () => {
