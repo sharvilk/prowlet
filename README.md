@@ -2068,7 +2068,7 @@ reach any pull request that does. It is a bonus: `prowlet status`, the window an
 and quitting it never stops a review.
 
 ```text
- menu bar:  [PRowlet owl] 2                              ← the icon and its count: is anything waiting?
+ menu bar:  [PRowlet owl, head tilted]                   ← the owl alone: is anything waiting?
  ┌──────────────────────────────────────────────────────┐
  │ Running · 7 of 10 reviews today                      │ ← click: opens the window
  │ Needs you (2)                                        │
@@ -2089,7 +2089,7 @@ you can fix it.
 | The owl | State | What it means |
 | --- | --- | --- |
 | green, eyes open | Watching | nothing waits, nothing runs |
-| head tilted | Needs you | pull requests wait for you; their number is beside the owl |
+| head tilted | Needs you | pull requests wait for you; how many is in the menu |
 | eyes on its work | Reviewing | a review runs |
 | head tilted, eyes on its work | Needs you, and reviewing | both at once |
 | grey, one eye open | Waiting for Claude | the Claude usage limit; it goes on by itself |
@@ -2102,6 +2102,10 @@ you can fix it.
 When two are true at once, the owl shows the more pressing one: a problem, then a pause or the wait for Claude, then what
 needs you, then an approval, a review, trying again and quiet hours. Its spoken name, for VoiceOver, says the state in
 words ("PRowlet, 2 pull requests need you").
+
+No number stands beside the owl. How many pull requests need you is in the menu (`Needs you (2)`). While the owl shows a
+problem, a pause or a wait, its picture does not say that something needs you too: the open menu does, and so does the
+spoken name.
 
 **It updates within seconds.** Every 2 seconds the owl reads the size and change time of PRowlet's state database, which
 starts no program, and asks for the menu when they changed, when a time it was told of comes (quiet hours, the usage
@@ -2133,7 +2137,7 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
   a launchd user agent at login. The app lives in `~/.prowlet/menubar/PRowlet.app` and the agent file is
   `~/Library/LaunchAgents/dev.prowlet.menubar.plist`. If macOS asks, allow PRowlet under System Settings > Menu Bar.
 - **It stores nothing and decides nothing about your reviews.** It asks `prowlet` for the menu, which reads the same
-  state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
+  state `prowlet inbox` reads, and draws what comes back: the icon and its spoken name at once, the rows
   each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
   answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something moves into
   needs-you, or a problem starts, it also announces it once. That VoiceOver speaks an announcement posted from a menu-bar
@@ -2152,8 +2156,8 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
 - **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing
   is changed. Planned for later versions.
 - **Where links open:** every link PRowlet opens goes where `open_links_with` says (see [How links open](#how-links-open)).
-- **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
-  signal.
+- **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the tilted owl is the
+  signal; how many pull requests wait is in the menu.
 - **Coming with the window redesign:** posting the private draft from the window, and the draft's findings (pause and
   resume, review again and dismiss are already there). Settings stay in the terminal.
 

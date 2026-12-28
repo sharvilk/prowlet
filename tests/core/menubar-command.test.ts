@@ -87,7 +87,7 @@ describe('prowlet menubar model --json', () => {
     assert.equal(out.split('\n').length, 2, 'one line')
     const model = asModel(out)
     assert.equal(model.icon, 'needs')
-    assert.equal(model.countText, '1')
+    assert.equal(model.countText, '')
     assert.equal(model.spoken, 'PRowlet, 1 pull request needs you')
     const titles = model.rows.map((r) => (r.kind === 'separator' ? '---' : r.title))
     assert.ok(titles.includes('Needs you (1)'))
@@ -104,7 +104,8 @@ describe('prowlet menubar model --json', () => {
     }
     const model = asModel((await m.prowlet('menubar', 'model', '--json')).out)
     assert.equal(document.counts.needsYou, 2)
-    assert.equal(model.countText, String(document.counts.needsYou))
+    const titles = model.rows.map((r) => (r.kind === 'separator' ? '---' : r.title))
+    assert.ok(titles.includes(`Needs you (${document.counts.needsYou})`))
   })
 
   it('shows idle when nothing waits', async () => {

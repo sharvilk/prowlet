@@ -10,6 +10,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The menu bar shows the owl alone, with no number beside it. A tilted head says that pull requests need you; how many
+  is in the menu (`Needs you (2)`) and in the icon's spoken name. An owl already installed follows after the upgrade.
+
 ### Added
 
 - While PRowlet waits for the Claude usage limit, it notices within about a minute that you signed in to another Claude

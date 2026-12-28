@@ -1,10 +1,11 @@
-// The menu bar's menu as data: `prowlet inbox --json`'s document in, the icon state, the count beside the icon, the
+// The menu bar's menu as data: `prowlet inbox --json`'s document in, the icon state, the
 // spoken name and the menu rows out. Pure and fixed-wording; the applet only draws what this returns and runs the
 // action a row names, so every word and every decision about a click is here and tested.
 //
 //   InboxDocument + { window on?, daily cap } ─► buildMenuModel ─► { icon, countText, spoken, rows[], refreshAt }
 //
-//   icon      one of ten states; the count is never drawn in, macOS writes it as text beside the icon. The first that
+//   icon      one of ten states; no number is drawn in it or written beside it: how many need the owner is in the
+//             spoken name and the menu. The first that
 //             is true: problem, paused by the owner, waiting for Claude, needs (with or without a review), approved a
 //             moment ago, reviewing, retrying, quiet hours, idle. An applet of an older version is answered with the
 //             states it knows (`states: 1`)
@@ -78,7 +79,7 @@ export type MenuModel = {
   icon: IconState
   /** Whether anything needs the owner or is wrong, whatever the icon shows (a pause changes the owl, not the need). */
   attention: Attention
-  /** The count shown beside the icon; empty when nothing needs the owner. */
+  /** Always empty: the owl stands alone. The key stays because an applet installed by an older version reads it. */
   countText: string
   /** The icon's spoken name, which also says the count. */
   spoken: string
@@ -119,7 +120,6 @@ export const REASON_MAX = 25
 const DRAFT_MARKERS = [' · draft ready', ' · draft', ''] as const
 /** How much of a repository's name (with its number) a row keeps before the draft marker gives way. */
 const NAME_FLOOR = 14
-const COUNT_TEXT_MAX = 99
 
 export const OPEN_LABEL = 'Open PRowlet'
 export const PAUSE_LABEL = 'Pause reviewing'
@@ -647,11 +647,6 @@ export function legacyIconFor(facts: IconFacts): IconState {
   return reviewing ? 'reviewing' : 'idle'
 }
 
-export function countText(needs: number): string {
-  if (needs <= 0) return ''
-  return needs > COUNT_TEXT_MAX ? `${COUNT_TEXT_MAX}+` : String(needs)
-}
-
 const WAITING_SPOKEN = 'waiting for Claude, usage limit reached'
 
 /**
@@ -902,7 +897,7 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     version: states,
     icon,
     attention: attentionOf(condition, total),
-    countText: countText(total),
+    countText: '',
     spoken: spokenName(icon, condition, total, reviewing),
     rows,
     ...(states === LEGACY_MODEL_VERSION ? {} : { refreshAt: refreshAtOf(input, approval) }),

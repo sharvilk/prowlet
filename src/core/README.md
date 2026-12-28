@@ -8631,7 +8631,7 @@ system" and change nothing.
                                         └─yes─► links.open(url, open_links_with)   (the owner's opener setting)
 ```
 
-**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words, the count and what each
+**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words and what each
 row does all come from the model, which is rebuilt from the state database at every poll; the applet holds only the
 latest one, in memory, for the next time the menu opens. On disk there are only the files
 `install` writes, all PRowlet's own:
@@ -8666,7 +8666,10 @@ the settings beside it.
   | 8 | `quiet` | quiet hours |
   | 9 | `idle` | none of these |
 
-  The count is never drawn into a picture: macOS writes it as text beside the icon (`99+` above 99).
+  No number is drawn in a picture or written beside the icon: how many need the owner is in the menu's `Needs you (n)`
+  and in the spoken name, which also says it under a problem, a pause or a wait, whose pictures do not. The model's
+  `countText` is always empty. It stays in the model because the applet, built once on the owner's Mac, sets the icon's
+  title from that key: an installed applet drops the number after an upgrade with no `prowlet menubar install`.
 - *Two versions.* The applet asks with `menubar model --json --states 2` and gets `"version":2`. The applet is built once
   on the owner's Mac and calls whatever `prowlet` is installed later, so `menubar model --json` without it still answers
   `"version":1` with only the states an older applet has a picture for, and the names it spoke for them:
@@ -8769,7 +8772,7 @@ the applet itself.
 - *Every file is closed.* Each question, and each click, opens a pipe to read the command's output. `letGo` closes it once
   it has been read, and, for a command that had to be ended, when that read ends. Nothing else would: left open, a file
   for each question reaches macOS's limit of open files within a day, and from then on no command can be started.
-- *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
+- *The menu is never rebuilt while open.* The poll only changes the icon, its title and the spoken name; the rows are
   built when the menu is about to open, from the model the last question stored, because a rebuild
   drops VoiceOver's place in an open menu.
 - *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
@@ -8876,7 +8879,7 @@ that file aside, not to run `install` (which would refuse it).
 **Worked example.** One pull request waits (a fork) and a review of another was approved 12 minutes ago:
 
 ```text
- prowlet menubar model --json --states 2 ─► {"version":2,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
+ prowlet menubar model --json --states 2 ─► {"version":2,"icon":"needs","countText":"","spoken":"PRowlet, 1 pull request needs you",
    "rows":[ {"title":"Running · 7 of 10 reviews today","action":{"type":"open"}}, {"kind":"separator"},
             {"kind":"heading","title":"Needs you (1)"},
             {"title":"acme/api #412 · From a fork · 2 h","action":{"type":"link","url":"https://github.com/acme/api/pull/412"}},

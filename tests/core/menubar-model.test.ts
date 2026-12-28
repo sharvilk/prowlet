@@ -81,7 +81,7 @@ describe('the icon state', () => {
     assert.equal(model().icon, 'idle')
   })
 
-  it('shows the needs owl for any count, which is written beside it as text', () => {
+  it('shows the needs owl for any count', () => {
     for (const n of [1, 2, 9, 10, 150]) {
       assert.equal(model({ needsYou: waiting(Math.min(n, 5)), total: n }).icon, 'needs')
     }
@@ -142,11 +142,14 @@ describe('the icon state', () => {
 describe('the count and the spoken name', () => {
   const spoken = (parts: Parameters<typeof inbox>[0]): string => model(parts).spoken
 
-  it('writes the count beside the icon, capped at 99+', () => {
-    assert.equal(model().countText, '')
-    assert.equal(model({ needsYou: waiting(2) }).countText, '2')
-    assert.equal(model({ needsYou: waiting(5), total: 99 }).countText, '99')
-    assert.equal(model({ needsYou: waiting(5), total: 100 }).countText, '99+')
+  it('writes no number beside the icon, however many wait, under either model version', () => {
+    for (const total of [0, 1, 2, 99, 150]) {
+      for (const states of [1, 2] as const) {
+        const m = model({ needsYou: waiting(Math.min(total, 5)), total }, { states })
+        // the key stays: an applet already installed reads it
+        assert.equal(m.countText, '', String(total))
+      }
+    }
   })
 
   it('names the icon in words, the count included', () => {
@@ -179,10 +182,11 @@ describe('the count and the spoken name', () => {
     )
   })
 
-  it('has the visible count in the spoken name', () => {
-    for (const n of [1, 2, 7, 9]) {
-      const m = model({ needsYou: waiting(n) })
-      assert.ok(m.spoken.includes(m.countText), m.spoken)
+  it('says how many in the spoken name and the menu', () => {
+    for (const n of [2, 7, 9, 150]) {
+      const m = model({ needsYou: waiting(Math.min(n, 5)), total: n })
+      assert.ok(m.spoken.includes(`${n} pull requests need you`), m.spoken)
+      assert.ok(titles(m).includes(`Needs you (${n})`))
     }
   })
 
@@ -268,7 +272,7 @@ describe('the rows', () => {
   it('counts the pull requests that wait, even when fewer are listed', () => {
     const m = model({ needsYou: waiting(3), total: 40 })
     assert.ok(titles(m).includes('Needs you (40)'))
-    assert.equal(m.countText, '40')
+    assert.equal(m.spoken, 'PRowlet, 40 pull requests need you')
   })
 
   it('caps Recent at three rows and uses plain words', () => {
