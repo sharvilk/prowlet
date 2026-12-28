@@ -7,7 +7,7 @@
 //         ──► idle           nothing is waiting
 //         ──► wait until T   with a typed reason (and no T while a review is running)
 //
-// Order: a review already running, then a pause (the owner's, or PRowlet's own after the usage limit
+// Order: every place taken by a review under way (`reviews_at_once`), then a pause (the owner's, or PRowlet's own after the usage limit
 // kept coming back), then nothing queued, then the blocks that name an instant (a usage-limit pause,
 // a throttle's short hold, the circuit breaker, quiet hours, the daily cap: the latest instant wins,
 // since nothing can start before all of them end), then an interactive Claude session (checked again soon). Time is the
@@ -313,8 +313,8 @@ export type DecideInput = {
   firstReviewReadyAt?: number | null
   /** Queued reviews of the owner's own pull requests that `queued` leaves out: they wait for colleagues' ones. */
   ownWaiting?: number
-  /** A review is in progress. */
-  running: boolean
+  /** How many reviews are under way; none may start once they fill `reviews_at_once`. */
+  running: number
   /** Reviews are paused: by the owner, or by PRowlet itself (see `pausedFor`). */
   paused: boolean
   /** Why PRowlet paused itself, when it did. */
@@ -363,7 +363,8 @@ export function nextQuietStart(
 
 export function decide(input: DecideInput): NextAction {
   const { now, config } = input
-  if (input.running) return { action: 'wait', until: null, reason: 'already-running' }
+  if (input.running >= reviewPlaces(config))
+    return { action: 'wait', until: null, reason: 'already-running' }
   if (input.paused) {
     return {
       action: 'wait',

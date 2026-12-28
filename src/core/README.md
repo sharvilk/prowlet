@@ -537,7 +537,7 @@ a session is open, in this order, and returns the first that applies:
 
 | Order | Condition | Result | Until |
 | --- | --- | --- | --- |
-| 1 | a job is `reviewing` | wait, `already-running` | no time: when it ends |
+| 1 | as many jobs are `reviewing` as `reviews_at_once` allows (1 unless set); the big review that stands aside takes no place | wait, `already-running` | no time: when one ends |
 | 1b | the owner paused reviewing (`prowlet pause`) | wait, `paused` | no time: until `prowlet resume` |
 | 1b | PRowlet paused itself because the usage limit kept coming back | wait, `paused-usage-limit` | no time: until `prowlet resume` |
 | 2 | nothing is `queued` and ready (a first review still waiting for its head to stand still is not ready) | `idle`, or wait, `first-review-wait` (minutes left) when one is waiting | the earliest time a waiting first review may start |
@@ -553,6 +553,11 @@ a session is open, in this order, and returns the first that applies:
 A usage-limit wait that has ended but whose check has not been answered is not a row of `decide`: the scheduler runs the
 check after `decide` says `run` (see "The check at the end of a wait" below), and `prowlet status`, which runs no check, shows
 `wait, usage-limit-check` ("the Claude session limit's wait is over; one small check runs before the next review").
+
+**Places, and a pull request under review (`underReview.ts`).** The scheduler counts the jobs in `reviewing` against
+`reviews_at_once`; a job left there by a crash holds its place until the next start deals with it. A pull request is
+never read twice at once: while one of its jobs is `reviewing`, the claim passes over every queued job of it (a newer
+head, say), and the scheduler does not count those as waiting, so it never says `run` for a job no claim would take.
 
 Several rows of order 3 can hold at once; the one that ends last is reported, since nothing can start before all have
 ended. Order 4 is only asked about when everything else would let a review start, so a blocked or empty queue never
@@ -4498,6 +4503,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
+ underReview.ts      the queued jobs whose pull request is under review: the claim and the scheduler leave them out
  history.ts          every sentence shown about the queue and the history (fixed text, a table per kind)
  reviewRecord.ts     the one place a review result is read: findings kept, or the failure
  stopGate.ts         the one stop check in front of GitHub writes: `attemptGate(stop)` decides once, at a publish attempt's first step, and `gateWriter` makes every writer call ask it; once it said yes the whole attempt finishes, once it said no every call answers `refused_after_stop` (nothing sent; not an ambiguous failure)

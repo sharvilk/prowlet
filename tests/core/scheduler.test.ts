@@ -28,7 +28,7 @@ const input = (over: Partial<DecideInput> = {}): DecideInput => ({
   now: at('2026-11-25T20:00:00Z'), // 12:00 PST, a Wednesday
   config: config(),
   queued: 1,
-  running: false,
+  running: 0,
   paused: false,
   reviewsToday: 0,
   usagePause: null,
@@ -198,7 +198,7 @@ describe('the decision', () => {
   })
 
   it('never starts a second review', () => {
-    assert.deepEqual(decide(input({ running: true })), {
+    assert.deepEqual(decide(input({ running: 1 })), {
       action: 'wait',
       until: null,
       reason: 'already-running',
@@ -440,7 +440,7 @@ describe('what the person is told', () => {
       describeNextAction(decide(input({ now, ...over })), LA)
     assert.equal(text({ queued: 0 }), 'nothing is waiting for a review')
     assert.equal(text({}), 'ready to review the next pull request')
-    assert.equal(text({ running: true }), 'a review is already running')
+    assert.equal(text({ running: 1 }), 'a review is already running')
     assert.equal(
       text({ config: config({ quietHours: night }) }),
       'waiting until 2026-11-26 07:00: quiet hours',
@@ -484,7 +484,7 @@ describe('a pause the owner asked for', () => {
 
   it('lets a review that is already running be reported as running', () => {
     assert.equal(
-      (decide(input({ paused: true, running: true })) as { reason: string }).reason,
+      (decide(input({ paused: true, running: 1 })) as { reason: string }).reason,
       'already-running',
     )
   })

@@ -56,6 +56,7 @@ import {
   pullName,
   stillHeld,
 } from './ownQueue.js'
+import { waitingBehindReview } from './underReview.js'
 import { localDay } from './zonedTime.js'
 import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
@@ -928,7 +929,7 @@ async function claimNextJob(
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const passed = beside === undefined ? [] : passedOver(deps.store, beside)
+    const passed = passedOver(deps.store, beside)
     const skip = [...waits, ...(takeAny ? [] : later), ...passed, ...own()]
     const job = deps.store.claimNext(now, skip)
     if (job === undefined) {
@@ -968,7 +969,7 @@ async function claimNextJob(
   if (beside === undefined && later.length > 0) {
     const now = deps.clock.now()
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const job = deps.store.claimNext(now, [...waits, ...own()])
+    const job = deps.store.claimNext(now, [...waits, ...passedOver(deps.store), ...own()])
     if (job !== undefined) return (await prepareClaimed(deps, job, dry, login)) ?? undefined
   }
   return undefined
@@ -1028,14 +1029,13 @@ export type Beside = {
   big: Set<number>
 }
 
-/** The queued jobs a claim beside a big review does not take, among them every job of a pull request under review. */
-function passedOver(store: WatchStore, beside: Beside): number[] {
-  const jobs = store.listJobs(['queued', 'reviewing'])
-  const underReview = jobs.filter((j) => j.state === 'reviewing')
-  const same = jobs.filter((j) =>
-    underReview.some((r) => r.repo === j.repo && r.number === j.number),
-  )
-  return [...beside.tried, ...beside.big, ...same.map((j) => j.id)]
+/**
+ * The queued jobs a claim does not take: every job of a pull request under review, and beside a big review also the
+ * ones it has tried and the large ones.
+ */
+function passedOver(store: WatchStore, beside?: Beside): number[] {
+  const same = waitingBehindReview(store.listJobs(['queued', 'reviewing']))
+  return [...(beside?.tried ?? []), ...(beside?.big ?? []), ...same.map((j) => j.id)]
 }
 
 /** How long a large pull request waits for ordinary ones before it takes its turn. */

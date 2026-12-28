@@ -56,6 +56,7 @@ import { readStoredReserve } from './reserve.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchConfig } from './watch-scope.js'
+import { waitingBehindReview } from './underReview.js'
 import { localDay } from './zonedTime.js'
 import {
   OWN_HELD_MOST_MS,
@@ -79,8 +80,6 @@ const SEAT_KINDS: ReadonlySet<string> = new Set([
   'bad-verdicts',
   'bad-cross',
 ])
-
-const pullKey = (job: { repo: string; number: number }): string => `${job.repo}#${job.number}`
 
 /** The pause with no check asked for: the one that is running is it. */
 function withoutAsk(pause: UsagePause): UsagePause {
@@ -135,8 +134,8 @@ export type StartTicket = { day: string }
 
 export type Scheduling = {
   /**
-   * `besides` is the job of a big review that stands aside: it does not count as the review that is running, and a
-   * queued job of a pull request under review does not count as queued.
+   * `besides` is the job of a big review that stands aside: it takes no place. A queued job of a pull request under
+   * review never counts as queued.
    */
   nextAction(besides?: number): Promise<NextAction>
   /** Counts a review against today's cap; call it when a job has been claimed and is about to run. */
@@ -230,9 +229,7 @@ export function createScheduling(deps: {
   const input = (interactive: InteractiveState, besides?: number) => {
     const now = clock.now()
     const jobs = store.listJobs(['queued', 'reviewing'])
-    const underReview = new Set(
-      besides === undefined ? [] : jobs.filter((j) => j.state === 'reviewing').map(pullKey),
-    )
+    const underReview = new Set(waitingBehindReview(jobs).map((j) => j.id))
     const waits =
       deps.dry === true
         ? { until: new Map<number, number>(), ids: [], earliest: null }
@@ -254,7 +251,7 @@ export function createScheduling(deps: {
         (j) =>
           j.state === 'queued' &&
           !waits.until.has(j.id) &&
-          !underReview.has(pullKey(j)) &&
+          !underReview.has(j.id) &&
           !(kept && givesWay(j, login)) &&
           !heldBack(j),
       ).length,
@@ -262,11 +259,12 @@ export function createScheduling(deps: {
         (j) =>
           j.state === 'queued' &&
           !waits.until.has(j.id) &&
+          !underReview.has(j.id) &&
           givesWay(j, login) &&
           (kept || heldBack(j)),
       ).length,
       firstReviewReadyAt: waits.earliest,
-      running: jobs.some((j) => j.state === 'reviewing' && j.id !== besides),
+      running: jobs.filter((j) => j.state === 'reviewing' && j.id !== besides).length,
       paused: store.getState().paused,
       pausedFor: store.getState().pausedFor,
       reviewsToday,

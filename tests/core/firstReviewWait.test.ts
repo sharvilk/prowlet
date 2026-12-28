@@ -354,7 +354,7 @@ describe('the wait among the other holds, and on the inbox rows', () => {
     now: T0,
     config: { ...DEFAULT_SCHEDULE, timeZone: 'UTC' },
     queued: 0,
-    running: false,
+    running: 0,
     paused: false,
     reviewsToday: 0,
     usagePause: null,
