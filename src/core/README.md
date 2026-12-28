@@ -403,6 +403,7 @@ it has a job queued: once that is claimed or dropped, its next review gives way 
                   └─► nothing left? ─► your own, when both of these hold:
                         the day's count is below the part kept for colleagues
                         no colleague's big review is standing aside for this claim
+                        with 2 or more places, fewer of yours are under review than places less one
                         no colleague's review is about to be ready (2 hours at most)
 ```
 
@@ -420,6 +421,9 @@ it has a job queued: once that is claimed or dropped, its next review gives way 
   header, the tag on a list row, "Next in line"). Its place in line counts every colleague's ready job first
   (`turnOrder`). While none of them may start, `status` answers "waiting: your own, after your colleagues' ones" and not
   that nothing is waiting.
+- With `reviews_at_once` 2 or more, yours leave one place free: at most that number less one are under review at once,
+  so a colleague's that arrives has a place. One you asked for by hand is not held back by this, and counts among
+  yours while it is under review. With one place nothing changes.
 - Promoted in the window, or asked for with `prowlet review`, one is an asked-for job like any other: first in the
   order, and not held back by the day's kept part.
 - Without the key nobody's own pull request is in the queue unless asked for by hand, so the order and the requests

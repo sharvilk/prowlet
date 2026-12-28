@@ -293,3 +293,56 @@ describe('one outage counts once', () => {
     assert.equal(held().breaker.failures, 1)
   })
 })
+
+describe('his own pull requests leave one place free', () => {
+  const mine = (n: number) => put(store, n, { author: OWNER })
+
+  /** What the scheduler says and the claim takes until neither offers more; they must agree. */
+  async function fill(r: ReturnType<typeof rig>): Promise<number[]> {
+    const taken: number[] = []
+    for (;;) {
+      const next = await r.scheduling.nextAction()
+      if (next.action !== 'run') return taken
+      const job = await claimReviewJob(r.deps)
+      assert.ok(job, 'the scheduler said run for something no claim takes')
+      taken.push(job.number)
+    }
+  }
+
+  for (const places of [2, 3, 4]) {
+    it(`takes at most ${places - 1} of his own with ${places} places`, async () => {
+      for (let n = 1; n <= 5; n++) mine(n)
+      const r = rig(store, { reviewsAtOnce: places })
+      const taken = await fill(r)
+      assert.deepEqual(taken, [1, 2, 3, 4].slice(0, places - 1))
+      assert.equal(await claimReviewJob(r.deps), undefined)
+      assert.deepEqual(await r.scheduling.nextAction(), { action: 'idle', ownWaiting: true })
+      put(store, 9)
+      assert.deepEqual(await fill(r), [9])
+    })
+  }
+
+  it('gives his own the one place there is, as before', async () => {
+    mine(1)
+    mine(2)
+    assert.deepEqual(await fill(rig(store)), [1])
+  })
+
+  it('still takes one he asked for by hand, which then holds a place of his', async () => {
+    mine(1)
+    assert.equal(store.requestReview('acme/api', 1, T0), 'moved-up')
+    mine(2)
+    const r = rig(store, { reviewsAtOnce: 2 })
+    assert.deepEqual(await fill(r), [1])
+    mine(3)
+    assert.equal(store.requestReview('acme/api', 3, T0), 'moved-up')
+    assert.deepEqual(await fill(r), [3])
+  })
+
+  it('does not count a colleague’s among his', async () => {
+    put(store, 1)
+    mine(2)
+    mine(3)
+    assert.deepEqual(await fill(rig(store, { reviewsAtOnce: 3 })), [1, 2, 3])
+  })
+})

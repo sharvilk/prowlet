@@ -98,3 +98,18 @@ export function turnOrder(
 export function keptForColleagues(cap: number | null, started: number): boolean {
   return cap !== null && cap > 1 && started >= cap - Math.ceil(cap / 4)
 }
+
+/**
+ * Whether as many of the owner's own are under review as may be: with two or more places they leave one free, so that a
+ * colleague never waits for them. One asked for by hand is not held back by this, and counts among them. With one
+ * place nothing is held back here.
+ */
+export function ownPlacesTaken(
+  jobs: readonly QueuedJob[],
+  login: string | null,
+  places: number,
+): boolean {
+  if (places < 2) return false
+  const own = jobs.filter((job) => job.state === 'reviewing' && isOwnPull(job.author, login))
+  return own.length >= places - 1
+}

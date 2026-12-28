@@ -69,6 +69,7 @@ import {
   colleagueDueSoon,
   givesWay,
   keptForColleagues,
+  ownPlacesTaken,
   pullName,
 } from './ownQueue.js'
 import type { QueuedJob } from './watch-types.js'
@@ -272,6 +273,10 @@ export function createScheduling(deps: {
       givesWay(j, login)
     // The owner's own do not count as waiting while the rest of the day is kept for colleagues: no claim would take one.
     const kept = keptForColleagues(config.dailyCap, reviewsToday)
+    // With two or more places one stays free of his own: while the others are full of them none of his may start.
+    const full = ownPlacesTaken(jobs, login, reviewPlaces(config))
+    const waitsForColleagues = (j: QueuedJob): boolean =>
+      givesWay(j, login) && (kept || full || heldBack(j))
     return {
       now,
       config,
@@ -280,16 +285,14 @@ export function createScheduling(deps: {
           j.state === 'queued' &&
           !waits.until.has(j.id) &&
           !underReview.has(j.id) &&
-          !(kept && givesWay(j, login)) &&
-          !heldBack(j),
+          !waitsForColleagues(j),
       ).length,
       ownWaiting: jobs.filter(
         (j) =>
           j.state === 'queued' &&
           !waits.until.has(j.id) &&
           !underReview.has(j.id) &&
-          givesWay(j, login) &&
-          (kept || heldBack(j)),
+          waitsForColleagues(j),
       ).length,
       firstReviewReadyAt: waits.earliest,
       running: jobs.filter((j) => j.state === 'reviewing' && j.id !== besides).length,

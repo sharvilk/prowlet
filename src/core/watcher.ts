@@ -55,6 +55,7 @@ import {
   keptForColleagues,
   pullName,
   stillHeld,
+  ownPlacesTaken,
 } from './ownQueue.js'
 import { waitingBehindReview } from './underReview.js'
 import { localDay } from './zonedTime.js'
@@ -75,6 +76,7 @@ import type {
 } from './watch-types.js'
 import { pastBar } from './bigFacts.js'
 import type { ScheduleConfig } from './scheduler.js'
+import { reviewPlaces } from './scheduler.js'
 import type { BigBar } from './bigFacts.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 
@@ -88,7 +90,7 @@ export type WatchDeps = {
   /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit. */
   limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
   /** The day's cap on reviews, which `claimReviewJob` needs for the owner's own pull requests (ownQueue.ts). */
-  schedule?: Pick<ScheduleConfig, 'dailyCap' | 'timeZone'>
+  schedule?: Pick<ScheduleConfig, 'dailyCap' | 'timeZone' | 'reviewsAtOnce'>
   /** From this size a pull request waits while an ordinary review is waiting; absent means none does. */
   big?: BigBar
   /**
@@ -982,7 +984,8 @@ function givingWay(deps: WatchDeps, login: string): QueuedJob[] {
 
 /**
  * Whether one of the owner's own may be claimed, now that nothing else can: one waits, what is left of the day's limit
- * is not kept for colleagues, and the claim is not beside a colleague's big review, which would wait for it.
+ * is not kept for colleagues, the claim is not beside a colleague's big review, which would wait for it, and with two
+ * or more places one stays free of the owner's own.
  */
 function ownMayStart(deps: WatchDeps, login: string, now: number, beside?: Beside): boolean {
   if (givingWay(deps, login).length === 0) return false
@@ -991,6 +994,8 @@ function ownMayStart(deps: WatchDeps, login: string, now: number, beside?: Besid
   }
   const { schedule } = deps
   if (schedule === undefined) return true
+  if (ownPlacesTaken(deps.store.listJobs(['reviewing']), login, reviewPlaces(schedule)))
+    return false
   return !keptForColleagues(
     schedule.dailyCap,
     deps.store.reviewsOn(localDay(now, schedule.timeZone)),
