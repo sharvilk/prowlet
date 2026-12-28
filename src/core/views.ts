@@ -31,7 +31,7 @@ import { MAX_SUMMARY_CHARS, pullRequestUrl } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import { readStoredReserve } from './reserve.js'
 import type { StoredReserve } from './reserve.js'
-import { quietUntil } from './scheduler.js'
+import { quietUntil, reviewPlaces } from './scheduler.js'
 import type { QuietHours } from './scheduler.js'
 import { conditionKey, conditionStands } from './touched.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
@@ -1338,6 +1338,7 @@ export function settingsDocument(config: ProwletConfig): {
     quietHours: string | null
     waitForInteractive: boolean
     whenInteractiveUnknown: 'run' | 'wait'
+    reviewsAtOnce: number
     reviewBudgetUsd: number | null
     reviewModel: string | null
   }
@@ -1371,6 +1372,7 @@ export function settingsDocument(config: ProwletConfig): {
         quiet === null ? null : `${clock(quiet.startMinute)} to ${clock(quiet.endMinute)}`,
       waitForInteractive: schedule.waitForInteractive,
       whenInteractiveUnknown: schedule.whenInteractiveUnknown,
+      reviewsAtOnce: reviewPlaces(schedule),
       reviewBudgetUsd: schedule.reviewBudgetUsd,
       reviewModel:
         schedule.reviewModel === null ? null : cleanText(schedule.reviewModel, LIMITS.repo),
@@ -1405,6 +1407,7 @@ function listedValues(
     'schedule.quiet_hours': schedule.quietHours,
     'schedule.wait_for_interactive': schedule.waitForInteractive,
     'schedule.interactive_unknown': schedule.whenInteractiveUnknown,
+    'schedule.reviews_at_once': reviewPlaces(schedule),
     'schedule.review_budget_usd': schedule.reviewBudgetUsd,
     'schedule.review_model': schedule.reviewModel,
     'notify.macos': config.notify.macos,

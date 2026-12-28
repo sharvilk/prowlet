@@ -45,6 +45,8 @@ export type ScheduleConfig = {
   waitForInteractive: boolean
   /** What to do when open sessions cannot be detected. */
   whenInteractiveUnknown: 'run' | 'wait'
+  /** `reviews_at_once`, 1 to `MOST_REVIEWS_AT_ONCE`; absent means 1. Read it with `reviewPlaces`. */
+  reviewsAtOnce?: number
   /** What one review may spend in total, split across the panel's passes, in dollars; null for no budget. */
   reviewBudgetUsd: number | null
   /** The model every review pass runs on (`--model`); null leaves the owner's own default. */
@@ -70,6 +72,13 @@ export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
   askModel: null,
   askBudgetUsd: null,
 }
+
+/** The most `reviews_at_once` may be. */
+export const MOST_REVIEWS_AT_ONCE = 4
+
+/** How many reviews may be under way at once under these settings. */
+export const reviewPlaces = (config: Pick<ScheduleConfig, 'reviewsAtOnce'>): number =>
+  config.reviewsAtOnce ?? 1
 
 /** The reviewer pass's part of a budget; the disprove pass gets the rest. */
 const REVIEWER_SHARE = 2 / 3
@@ -106,6 +115,7 @@ export function parseQuietHours(text: string): QuietHours | null | string {
  *   time_zone             an IANA name
  *   wait_for_interactive  true | false
  *   interactive_unknown   "run" | "wait"
+ *   reviews_at_once       a whole number from 1 to 4; absent means 1
  *   review_budget_usd     a number above 0 (no upper bound); absent means no budget
  *   review_model          a model alias or name (letters, digits, . _ : - [ ]), up to 100 characters; absent means the default
  *   ask_stream            true | false; absent means true
@@ -152,6 +162,18 @@ export function resolveScheduleConfig(
   if (unknown !== undefined) {
     if (unknown === 'run' || unknown === 'wait') config.whenInteractiveUnknown = unknown
     else bad('interactive_unknown', 'must be "run" or "wait"')
+  }
+
+  const atOnce = input['reviews_at_once']
+  if (atOnce !== undefined) {
+    if (
+      typeof atOnce === 'number' &&
+      Number.isInteger(atOnce) &&
+      atOnce >= 1 &&
+      atOnce <= MOST_REVIEWS_AT_ONCE
+    ) {
+      config.reviewsAtOnce = atOnce
+    } else bad('reviews_at_once', `must be a whole number from 1 to ${MOST_REVIEWS_AT_ONCE}`)
   }
 
   const budget = input['review_budget_usd']

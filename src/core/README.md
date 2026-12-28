@@ -568,6 +568,7 @@ naming its key, never a silent default):
 | `time_zone` | IANA name; "today" and quiet hours are read in it | the system's zone |
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
+| `reviews_at_once` | how many reviews may be under way at once, a whole number from 1 to 4. The scheduler and the claim count with it; `prowlet start` still runs one review at a time whatever it says | 1 |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 | `ask_stream` | `true` or `false`; kept for a streamed answer, which is not built: an answer is written once, at the end | true |
@@ -4714,6 +4715,7 @@ quiet_hours = "22:00-07:00"
 time_zone = "America/Los_Angeles"
 wait_for_interactive = false
 interactive_unknown = "run"
+# reviews_at_once = 1          # 1 to 4; reviews still run one at a time
 # review_budget_usd = 1.5      # no budget unless set
 # review_model = "sonnet"      # your default Claude model unless set
 # ask_stream = true            # read and checked; changes nothing yet: an answer is written once, at the end
