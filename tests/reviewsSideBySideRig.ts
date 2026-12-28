@@ -34,6 +34,8 @@ export function sideBySide(w: World) {
   let most = 0
   const big = new Set<number>()
   const heads = new Map<number, string>()
+  const own = new Set<number>()
+  const merged = new Set<number>()
   const arrived: number[] = []
 
   /** Pull request `n` on GitHub; a big one is past the big-review bar by GitHub's own counts. */
@@ -45,7 +47,14 @@ export function sideBySide(w: World) {
       if (path.includes('/commits')) return json(200, [{ commit: { message: 'a change' } }])
       if (path.includes('/reviews')) return json(200, [])
       return json(200, {
-        ...(pullJson({ number: n, head: heads.get(n) ?? head, users: [OWNER] }) as object),
+        ...(pullJson({
+          number: n,
+          head: heads.get(n) ?? head,
+          ...(own.has(n) ? { author: OWNER, users: [] } : { users: [OWNER] }),
+        }) as object),
+        ...(merged.has(n)
+          ? { state: 'closed', merged: true, merged_at: '2026-11-25T20:00:00Z' }
+          : {}),
         additions: big.has(n) ? 5000 : 3,
         deletions: 0,
         changed_files: 1,
@@ -148,6 +157,9 @@ export function sideBySide(w: World) {
     started,
     most: () => most,
     heads,
+    own,
+    merged,
+    big,
     pull,
     queued,
     arrives,

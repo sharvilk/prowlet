@@ -183,6 +183,61 @@ describe('reviews side by side', () => {
     assert.equal(s.states(), '#1 queued, #2 reviewing, #3 queued')
   })
 
+  it('throws every error when several reviews throw, once all have ended', async () => {
+    const run = await s.start(
+      placesConfig(3),
+      queue(1, 2, 3),
+      [
+        () => {
+          const two = s.at(2)
+          s.at(1).break(new TypeError('one'))
+          two.break(new RangeError('two'))
+        },
+      ],
+      { stopAt: 20 },
+    )
+    assert.notEqual(run.code, 0)
+    assert.equal(s.running.length, 0)
+    assert.equal(s.states(), '#1 reviewing, #2 reviewing, #3 queued')
+  })
+
+  it('puts three reviews a crash left back in the queue at the next start', async () => {
+    const run = await s.start(
+      placesConfig(3),
+      () => {
+        queue(1, 2, 3)()
+        const store = w.opened.at(-1)!
+        for (let n = 0; n < 3; n++) assert.ok(store.claimNext(w.clock.now()))
+        assert.equal(s.states(), '#1 reviewing, #2 reviewing, #3 reviewing')
+      },
+      [() => assert.deepEqual(s.numbers(), [1, 2, 3])],
+    )
+    assert.equal(run.code, 143)
+    assert.equal(s.states(), '#1 queued, #2 queued, #3 queued')
+  })
+
+  it('posts the review that was being published when a stop arrived, and puts the other three back', async () => {
+    const service = s.start(
+      placesConfig(4),
+      queue(1, 2, 3, 4),
+      [
+        (booted) => {
+          const write = w.writer.createCommentReview.bind(w.writer)
+          w.writer.createCommentReview = (input) => {
+            booted.signal('SIGTERM')
+            return write(input)
+          }
+          s.at(3).end()
+        },
+      ],
+      { stopAt: 20 },
+    )
+    const run = await service
+    assert.equal(run.code, 143)
+    assert.equal(w.count('COMMENTED'), 1)
+    assert.equal(s.states(), '#1 queued, #2 queued, #3 done, #4 queued')
+  })
+
   it('keeps no listener or entry of a finished review', async () => {
     let signal: AbortSignal | undefined
     const counts: number[] = []
