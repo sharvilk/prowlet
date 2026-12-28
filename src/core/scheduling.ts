@@ -434,7 +434,6 @@ export function createScheduling(deps: {
         rng,
       })
       store.patchState({ usageLimit: again })
-      stamp('usageLimit')
       const givesUp = again.relimits >= deps.retries.usageLimitRepeats
       deps.onCondition?.({
         kind: 'usage-limit-check',

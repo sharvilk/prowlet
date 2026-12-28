@@ -198,6 +198,7 @@ describe('a review that works clears only what was there when it began', () => {
     assert.deepEqual(held().adminPause, seen)
   })
 
+  // the check meets the limit a review already recorded, so its stamp still says after
   it('keeps a usage limit that the check at the end of a wait met', async () => {
     for (let n = 1; n <= 3; n++) put(store, n)
     const answers = ['limited']

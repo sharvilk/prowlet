@@ -561,7 +561,7 @@ check after `decide` says `run` (see "The check at the end of a wait" below), an
 **With two or more places (`reviewOrder.ts`).** Reviews then overlap, so two rules use the order they began in, which
 is counted and never read from the clock (`recordStart` gives each review its number; the state key `reviewOrder` keeps
 the count and, for the usage-limit pause, the throttle, the administrator episode and the breaker, the count as it was
-when each was last recorded).
+when a review last recorded each).
 
 ```text
  A begins (1)   B begins (2)        B meets a limit: recorded at 2      A works: 2 >= 1, the pause stays
