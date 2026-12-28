@@ -14,6 +14,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - While PRowlet waits for the Claude usage limit, it notices within about a minute that you signed in to another Claude
   account, and asks that account at once. It never switches accounts itself.
+- A usage-limit wait shows when Claude is next asked, in the menu, the window, the terminal UI, `prowlet inbox` and
+  `prowlet status`: `Waiting for Claude until 12:52 · next check 10:37`. `GET /api/health` and `inbox --json` carry it
+  as `nextCheckAt` and `checking`.
 
 ## [0.1.0-beta.24] - 2026-12-28
 

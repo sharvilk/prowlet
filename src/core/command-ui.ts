@@ -126,7 +126,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       rows,
       [],
       firstReviewWaits(store, config.watch, now).until,
-      null,
+      config.schedule.quietHours,
       config.notify.headline,
       ownPostsOf(config.watch),
     )

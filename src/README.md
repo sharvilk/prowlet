@@ -161,6 +161,7 @@ prowlet status
   repository   acme/api: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved
   re-reviews   acme/api#412  3
   next         waiting until 2026-11-25 07:00: quiet hours
+  claude       waiting for Claude until 12:52 · next check 10:37
   last error   2026-11-25 12:55  acme/api#12  first line of what Claude printed
   paused       by you 3 h ago; `prowlet resume` starts reviewing again
   paused       by PRowlet 2 min ago: the Claude usage limit kept coming back; the queue is kept, and `prowlet resume` starts reviewing again
@@ -184,7 +185,11 @@ includes waiting to restart) or enabled, so a unit that is restarting itself, or
 loaded; a failure to ask counts as not loaded. The heartbeat is the `last check` row: every
 watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, including a usage-limit pause
 and how long it lasts, a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
-small check runs before the next review; `status` runs no check itself. `last error` shows once a failed run whose output
+small check runs before the next review; `status` runs no check itself. `claude` shows while reviews wait for the usage
+limit, whether or not one is queued: when the wait ends, and when a running service next asks Claude (`next check 10:37`,
+or `checking now` while one runs or is due). With nothing to say of a check (no service, reviews paused, none before the
+end) it says instead that PRowlet keeps checking, except while paused. A time on another day carries its date
+(`Jan 3 12:52`). `last error` shows once a failed run whose output
 was not recognised has been kept (see `prowlet log --failure`): when, the job and the first line of what Claude printed
 (standard error first, else the final message; for a pass whose answer could not be used, never the answer: the engine's own fixed sentence, such as `the reviewer's answer could not be read (812 characters: no JSON object)`, because the answer is model prose that can echo pull-request text), with carriage returns turned into line breaks, invisible and control characters removed (tab and line feed stay) and secrets redacted; it is the one row that shows
 text from Claude, and only at your terminal. `paused` says who paused: you, or PRowlet itself after the usage limit

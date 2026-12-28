@@ -338,8 +338,10 @@ describe('refreshAt', () => {
     assert.equal(await at(`${BASE}quiet_hours = "23:00-02:00"\n`), (T0 + 2 * HOUR) / 1000)
   })
 
-  it('names the end of the usage limit', async () => {
+  it('names the next check of a usage-limit wait, and its end when no check comes before', async () => {
     store.patchState({ usageLimit: usageLimit(T0 + 3 * HOUR + 1) })
+    assert.equal(await at(), (T0 + 14 * MIN) / 1000)
+    store.patchState({ usageLimit: { ...usageLimit(T0 + 3 * HOUR + 1), failedChecks: 1 } })
     assert.equal(await at(), (T0 + 3 * HOUR) / 1000 + 1)
   })
 

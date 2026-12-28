@@ -85,6 +85,8 @@ function rig(
     /** What `claude auth status` answers, by the time since the start. */
     answer: ((_after: number): Answer => A) as (after: number) => Answer,
     check: { kind: 'limited', hit: { scope: '', reset: null } } as ClearCheck,
+    /** Runs while Claude is asked. */
+    answering: (() => undefined) as () => void,
   }
   /** Minutes after the start at which `claude auth status` ran, and at which Claude was asked. */
   const looks: number[] = []
@@ -143,6 +145,7 @@ function rig(
     stop: stop.signal,
     clearCheck: () => () => {
       checks.push(after())
+      state.answering()
       return Promise.resolve(state.check)
     },
     onCondition: (condition) => conditions.push(condition),
@@ -219,6 +222,15 @@ describe('a change of Claude account during a usage-limit wait', () => {
     assert.deepEqual(rounded(r.checks), [15, 30])
     assert.equal(stored()?.seat, sha(JSON.stringify([EMAIL, ORG])))
     assert.equal(stored()?.switched, undefined)
+  })
+
+  it('marks a check as running while Claude is asked, and no longer', async () => {
+    const r = rig()
+    let during: boolean | undefined
+    r.state.answering = () => (during = stored()?.checking)
+    await r.until(16)
+    assert.equal(during, true)
+    assert.equal(stored()?.checking, undefined)
   })
 
   it('asks Claude at once when another account is signed in, then 15 minutes again', async () => {

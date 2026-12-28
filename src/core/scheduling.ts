@@ -336,13 +336,16 @@ export function createScheduling(deps: {
     if (store.getState().paused || store.listJobs(['reviewing']).length > 0) return
     if (config.quietHours !== null && inQuietHours(started, config.quietHours, config.timeZone))
       return
-    store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started } })
+    store.patchState({ usageLimit: { ...withoutAsk(pause), checkedAt: started, checking: true } })
     if (pause.switched === true) deps.onCondition?.({ kind: 'usage-limit-account-changed' })
     const result = await ask()
-    if (deps.stop?.aborted === true) return
     // Read again: `resume` may have written while Claude was asked.
     const current = storedPause()
-    if (current === null) return
+    if (current !== null) {
+      delete current.checking
+      store.patchState({ usageLimit: current })
+    }
+    if (current === null || deps.stop?.aborted === true) return
     const now = clock.now()
     const askedAndStill = (found: 'limited' | 'failed'): void => {
       if (pause.asked !== true) return

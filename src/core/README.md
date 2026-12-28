@@ -791,6 +791,14 @@ check starts, so a service that keeps dying does not check at every start) and `
 reads without them and is due 15 minutes after `at`; a `checkedAt` ahead of the clock or not a number is ignored. While
 the check at the end of a wait is being retried (`failedChecks` above 0), only that schedule runs, unless asked.
 
+**What the screens say of it.** `nextCheckAt` (`usageLimit.ts`) is the one schedule: `earlyCheckDue` is "it is now".
+`healthView` adds `nextCheck` or `checking` to its `usageLimit` through `waitCheck`, only while a service holds the lock
+and reviews are not paused: `checking` while the stored `checking` mark (set with `checkedAt`, removed when the check
+ends; not believed after 5 minutes) or a check is due; `nextCheck` moved to the end of quiet hours when it falls in
+them; neither when it would not come before `until`, or is due behind a review under way. `checkWords` and `shortWhen`
+are the words of the menu, `status`, `inbox` and the terminal UI; the window words the same two facts in its own date
+style (`limitEndWords`). The menu's `refreshAt` includes the next check.
+
 `prowlet resume` during a wait sets `asked` (and ends a pause, if any). The service checks on its next turn, at most one
 check a minute (`ASKED_CHECK_GAP_MS`). It prints one of: `Claude is asked now`, `within a minute, Claude is asked`,
 `it is quiet hours; when they end, Claude is asked`, or `the service is not running; when it starts, Claude is asked`,
@@ -8676,8 +8684,9 @@ the settings beside it.
   applies (after the pause and retrying lines, "Quiet hours until 07:00" comes before the daily limit while no review
   runs; the date is written too when they end on another day): "PRowlet isn't running", "Paused · Claude is off for this account", "Paused · reviews keep failing", "GitHub
   sign-in expired" (token or account unavailable, or a refused token), "GitHub is another account", a pause ("Paused 6 d
-  ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Paused ·
-  usage limit · resumes in 3 h or sooner" (checks during the wait can end it early), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
+  ago · 26 waiting", with "· usage limit" when PRowlet paused itself, and "reviews wait" when none is queued), "Waiting
+  for Claude until 12:52 · next check 10:37" (a usage-limit wait; "· checking now" while a check runs or is due, nothing
+  after the time when no check comes before it; a row too long for that says "Usage limit until" or "Until"), "GitHub unreachable · retrying" (network or server error), "Claude is rate-limiting ·
   retrying" (a throttle), "GitHub is rate-limiting · retrying" (a rate limit, or the request reserve holding), "Daily
   limit reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is
   known; spoken with the repository's whole name), "No repositories set up" (`watch.allow` is `list` and no repository

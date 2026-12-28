@@ -46,6 +46,7 @@ import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
 import { describeNextAction } from './scheduler.js'
+import { waitingWords } from './command-inbox.js'
 import { givesWay } from './ownQueue.js'
 import { OWN_WAITS_WORDS, stillHeadWords } from './stateWords.js'
 import { resolveRepo, watchesNothing } from './watch-scope.js'
@@ -98,7 +99,7 @@ async function report({ config, store, context }: State): Promise<number> {
   const zone = config.schedule.timeZone
   const held = await app.lock.inspect()
   const state = store.getState()
-  const health = readHealth(store, held, zone, now)
+  const health = readHealth(store, held, zone, now, config.schedule)
   const { queue, today: usedToday } = health
 
   const lines: string[] = []
@@ -333,6 +334,9 @@ async function report({ config, store, context }: State): Promise<number> {
     nextAction.action === 'wait' &&
     (nextAction.reason === 'paused' || nextAction.reason === 'paused-usage-limit')
   if (!saysPaused) lines.push(row('next', describeNextAction(nextAction, zone)))
+  if (health.usageLimit !== null) {
+    lines.push(row('claude', waitingWords(health.usageLimit, health, now)))
+  }
 
   const failure = readUnrecognised(state.lastUnrecognisedFailure)
   if (failure !== null) {

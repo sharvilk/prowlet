@@ -449,7 +449,7 @@ describe('the status line', () => {
     )
     assert.equal(
       status({ health: { usageLimit: { until: '2026-12-09T20:00:00.000Z' } } }),
-      'Paused · usage limit · resumes in 10 h or sooner',
+      'Waiting for Claude until 20:00',
     )
     assert.equal(
       status({ health: { service: { running: false, pid: null } } }),
@@ -824,7 +824,7 @@ describe('a pause', () => {
 
   it('says when a usage limit lifts', () => {
     const m = model({ health: { usageLimit: { until: '2026-12-09T13:00:00.000Z' } } })
-    assert.equal(titles(m)[0], 'Paused · usage limit · resumes in 3 h or sooner')
+    assert.equal(titles(m)[0], 'Waiting for Claude until 13:00')
     assert.equal(titles(m)[1], 'Check now')
   })
 })

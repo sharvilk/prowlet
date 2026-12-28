@@ -22,6 +22,7 @@ import type { NeedsYouReason } from './publication-types.js'
 import { cleanLine, isRequestSummary } from './notifyEvent.js'
 import type { NotifyKind } from './notifyEvent.js'
 import { isPullPageUrl } from './openLinks.js'
+import { checkWords, shortWhen } from './usageLimit.js'
 import type { FailureKind } from './watch-types.js'
 
 /** The model the applet of this build asks for (`menubar model --json --states 2`). */
@@ -534,6 +535,34 @@ function pausedCondition(
   }
 }
 
+/** The wait for the usage limit: when it ends and when Claude is next asked, in the longest words that fit a row. */
+function waitingCondition(
+  inbox: InboxDocument,
+  wait: NonNullable<InboxDocument['health']['usageLimit']>,
+): Condition {
+  const now = Date.parse(inbox.generatedAt)
+  const { zone } = inbox.health
+  const until = shortWhen(Date.parse(wait.until), now, zone)
+  const check = checkWords(
+    {
+      ...(wait.nextCheckAt === undefined ? {} : { nextCheck: Date.parse(wait.nextCheckAt) }),
+      ...(wait.checking === undefined ? {} : { checking: wait.checking }),
+    },
+    now,
+    zone,
+  )
+  const lines = ['Waiting for Claude until', 'Usage limit until', 'Until'].map(
+    (lead) => `${lead} ${until}${check === null ? '' : ` · ${check}`}`,
+  )
+  return {
+    kind: 'waiting',
+    line: lines.find((line) => line.length <= ROW_HARD_MAX) ?? (lines.at(-1) as string),
+    spoken: 'paused, usage limit reached',
+    open: OPEN_LABEL,
+    said: `Waiting for Claude, usage limit, until ${until}${check === null ? '' : `, ${check}`}`,
+  }
+}
+
 function conditionOf(
   inbox: InboxDocument,
   failure: FailureKind | null | undefined,
@@ -566,21 +595,7 @@ function conditionOf(
   const github = githubCondition(failure)
   if (github !== null && github.kind === 'problem') return github
   if (health.paused !== null) return pausedCondition(inbox, health.paused)
-  if (health.usageLimit !== null) {
-    const left = Date.parse(health.usageLimit.until) - Date.parse(inbox.generatedAt)
-    return {
-      kind: 'waiting',
-      line:
-        left >= 60_000
-          ? `Paused · usage limit · resumes in ${ageShort(left)} or sooner`
-          : 'Paused · Claude usage limit',
-      spoken: 'paused, usage limit reached',
-      open: OPEN_LABEL,
-      ...(left >= 60_000
-        ? { said: `Paused, Claude usage limit, resumes in ${ageSpoken(left)} or sooner` }
-        : {}),
-    }
-  }
+  if (health.usageLimit !== null) return waitingCondition(inbox, health.usageLimit)
   if (github !== null) return github
   if (health.throttle !== null) {
     return {
@@ -696,6 +711,7 @@ function refreshAtOf(input: MenuInput, approval: number | null): number | null {
     ...[health.quietHours, health.usageLimit, health.throttle, health.reserve].map((held) =>
       held === null ? null : Date.parse(held.until),
     ),
+    health.usageLimit?.nextCheckAt === undefined ? null : Date.parse(health.usageLimit.nextCheckAt),
   ].filter((at): at is number => at !== null && at > now)
   return moments.length === 0 ? null : Math.ceil(Math.min(...moments) / 1000)
 }

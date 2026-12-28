@@ -1256,6 +1256,11 @@ two accounts apart it keeps a one-way fingerprint of the address and organisatio
 logged, shown or sent. It does not look while you have paused it, in quiet hours or in a dry run, and it cannot tell
 with an API key or when `claude` says neither address nor organisation: the 15 minutes still apply.
 
+**When it next asks** is shown wherever the wait is: `Waiting for Claude until 12:52 · next check 10:37` in the owl's
+menu, and the same words in `prowlet status`, `prowlet inbox`, the terminal UI and the window; `checking now` while a
+check runs or is due. The times are in your zone, with the date when it is another day. No next check is shown when none
+comes before the wait ends, or while you have paused PRowlet.
+
 A limit can cover one model only, so PRowlet asks each model your reviews use (the trace's, the tie-break's and the
 review model), one after another, and goes on waiting if any of them is limited. One check is at most three tiny calls,
 two with the default settings.
@@ -1369,7 +1374,7 @@ An item of `needsYou` or `recent`:
 | `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |
 | `breaker` | `{ until }` or null | reviews failed in a row; `until` is ISO 8601 text, or null while the next review is the test |
-| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks PRowlet keeps making |
+| `usageLimit` | `{ until, nextCheckAt?, checking? }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text. The wait ends sooner if Claude answers one of the checks PRowlet keeps making: `nextCheckAt` (ISO 8601 text) is the next, `checking` is true while one runs or is due; neither is there when no check is coming |
 | `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
 | `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `quietHours` | object or null | the quiet hours hold reviews until `until` (ISO 8601 text) |

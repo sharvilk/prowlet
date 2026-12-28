@@ -22,7 +22,7 @@
 // stored `UsagePause`.
 
 import type { Rng } from './ports.js'
-import { isValidTimeZone, localParts, nextLocalTime, wallInstants } from './zonedTime.js'
+import { isValidTimeZone, localDay, localParts, nextLocalTime, wallInstants } from './zonedTime.js'
 
 /**
  * The queue stays paused past the stated reset by a random time from the first to the second of these,
@@ -100,6 +100,8 @@ export type UsagePause = {
   seat?: string
   /** Another account was seen, and the check that follows has not started yet. */
   switched?: boolean
+  /** The check begun at `checkedAt` has not ended, for the screens to say so. */
+  checking?: boolean
   /** Early checks answered since a review last worked or a reset passed; the gap between checks doubles with each. */
   early?: number
   /** When the wait an early check ended was to end (ms): a refused review goes back to it. */
@@ -390,22 +392,76 @@ export function waitInForce(pause: UsagePause | null, now: number): pause is Usa
 }
 
 /**
- * Whether an early check is due. The last one is read from the stored pause, so a restart neither
- * starts the 15 minutes again nor checks at once. A recorded time ahead of the clock (a clock set
- * back, an edited database) is ignored, and the check that follows writes a good one. While the
- * check at the end of a wait is being retried (`failedChecks`), that schedule is the only one, but
- * the owner can still ask.
+ * When the next check of a wait in force is due, never earlier than `now`; null outside a wait, and while the check at
+ * the end of one is being retried (`failedChecks`), whose next try is `until`, unless the owner or a switch of account
+ * asks sooner. The last check is read from the stored pause, so a restart neither starts the 15 minutes again nor
+ * checks at once. A recorded time ahead of the clock (a clock set back, an edited database) is ignored, and the check
+ * that follows writes a good one.
  */
-export function earlyCheckDue(pause: UsagePause | null, now: number): boolean {
-  if (!waitInForce(pause, now)) return false
+export function nextCheckAt(pause: UsagePause | null, now: number): number | null {
+  if (!waitInForce(pause, now)) return null
   const past = (t: number | undefined): t is number => t !== undefined && t <= now
   const checked = past(pause.checkedAt) ? pause.checkedAt : undefined
-  if (pause.asked === true || pause.switched === true)
-    return checked === undefined || now - checked >= ASKED_CHECK_GAP_MS
-  if (pause.failedChecks > 0) return false
+  if (pause.asked === true || pause.switched === true) {
+    return checked === undefined ? now : Math.max(now, checked + ASKED_CHECK_GAP_MS)
+  }
+  if (pause.failedChecks > 0) return null
   const last = checked ?? (past(pause.at) ? pause.at : undefined)
   const gap = Math.min(EARLY_CHECK_MAX_MS, EARLY_CHECK_MS * 2 ** Math.min(pause.early ?? 0, 10))
-  return last === undefined || now - last >= gap
+  return last === undefined ? now : Math.max(now, last + gap)
+}
+
+/** Whether an early check is due. */
+export function earlyCheckDue(pause: UsagePause | null, now: number): boolean {
+  return nextCheckAt(pause, now) === now
+}
+
+/** A check marked as running longer ago than this was left by a service that was killed. */
+const CHECKING_MOST_MS = 5 * 60_000
+
+/** What a screen says of the checks of a wait: one is running or due, when the next one is, or neither. */
+export type WaitCheck = { nextCheck?: number; checking?: true }
+
+/**
+ * `WaitCheck` for a wait that a running service is checking. Nothing is said of a check that would come no sooner than
+ * the end of the wait, or of one that is due while a review runs, which holds it back.
+ */
+export function waitCheck(
+  pause: UsagePause,
+  now: number,
+  held: {
+    reviewing: boolean
+    /** The end of the quiet hours that hold at an instant, or null. */
+    quietUntil(at: number): number | null
+  },
+): WaitCheck {
+  const since = pause.checkedAt
+  if (pause.checking === true && since !== undefined && since <= now) {
+    if (now - since < CHECKING_MOST_MS) return { checking: true }
+  }
+  const due = nextCheckAt(pause, now)
+  if (due === null) return {}
+  const at = held.quietUntil(due) ?? due
+  if (at >= pause.until) return {}
+  if (at > now) return { nextCheck: at }
+  return held.reviewing ? {} : { checking: true }
+}
+
+/** A time on the owner's clock as short as it can be told: `12:52` today, else with its date, `Jan 3 12:52`. */
+export function shortWhen(at: number, now: number, zone: string): string {
+  const p = localParts(at, zone)
+  const clock = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`
+  return localDay(at, zone) === localDay(now, zone)
+    ? clock
+    : `${MONTH_NAMES[p.month - 1] as string} ${p.day} ${clock}`
+}
+
+/** `checking now`, `next check 10:37`, or null when there is nothing to say. */
+export function checkWords(check: WaitCheck, now: number, zone: string): string | null {
+  if (check.checking === true) return 'checking now'
+  return check.nextCheck === undefined
+    ? null
+    : `next check ${shortWhen(check.nextCheck, now, zone)}`
 }
 
 /** What a failed check at the end of a wait does to the pause: let reviews start, or wait and check again. */
@@ -466,6 +522,7 @@ export function readUsagePause(
       ...(v['asked'] === true ? { asked: true } : {}),
       ...(typeof v['seat'] === 'string' && SEAT.test(v['seat']) ? { seat: v['seat'] } : {}),
       ...(v['switched'] === true ? { switched: true } : {}),
+      ...(v['checking'] === true ? { checking: true } : {}),
       ...(finite(v['early']) && v['early'] >= 1 ? { early: Math.floor(v['early']) } : {}),
       ...(finite(v['wasUntil'])
         ? { wasUntil: Math.min(v['wasUntil'], (now ?? Infinity) + MAX_PAUSE_MS) }
