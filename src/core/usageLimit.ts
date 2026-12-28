@@ -330,10 +330,12 @@ export function pauseAfterLimit(input: {
     const fresh = pauseAfterLimit({ ...input, previous: null })
     const later = fresh.until > previous.until ? fresh : previous
     const { until, source, resetText, scope } = later
-    const { hits, relimits, early, seat, switched } = previous
+    const { hits, relimits, early, seat, switched, asked, checkedAt } = previous
     return {
       ...fresh,
       ...(early === undefined ? {} : { early }),
+      ...(asked === undefined ? {} : { asked }),
+      ...(checkedAt === undefined ? {} : { checkedAt }),
       ...(seat === undefined ? {} : { seat }),
       ...(switched === undefined ? {} : { switched }),
       until,

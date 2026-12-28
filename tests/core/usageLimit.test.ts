@@ -391,6 +391,22 @@ describe('the pause a limit starts', () => {
     assert.equal(later.failedChecks, 0)
   })
 
+  it('keeps a check the owner asked for and the time of the last check when a second review meets the wait', () => {
+    const now = at('2026-11-25T20:00:00Z')
+    const met = (previous: UsagePause | null, when: number): UsagePause =>
+      pauseAfterLimit({
+        hit: hitOf(OPUS_LIMIT),
+        now: when,
+        ownerTimeZone: LA,
+        previous,
+        rng: NO_JITTER,
+      })
+    const waiting = { ...met(null, now), asked: true, checkedAt: now + 1000 }
+    const again = met(waiting, now + 2000)
+    assert.equal(again.asked, true)
+    assert.equal(again.checkedAt, now + 1000)
+  })
+
   it('never waits longer than a week and a day for a stated reset', () => {
     const p = pause(WEEKLY_LIMIT, '2026-11-25T20:00:00Z')
     assert.ok(p.until - at('2026-11-25T20:00:00Z') <= 8 * 86_400_000 + RESET_MARGIN_MIN_MS)

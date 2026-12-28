@@ -1425,6 +1425,9 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   cannot be read (not one that vanished meanwhile) makes `folderBytes` throw: `status` falls back to `the clone store could
   not be measured`, and a new clone is refused with `the clone store could not be measured: not making a new clone; check
   that every folder under the clones folder is readable`, as if the store were at the cap.
+- **One fetch into a ref at a time.** Every review of a repository fetches the default branch's tip into the same ref,
+  and git refuses a fetch while another holds that ref's lock. Fetches into one ref of one clone wait for each other;
+  fetches into different refs, or into other clones, run side by side.
 - **What a fetch keeps.** Each fetch stores the commit under a ref that belongs to that one `prepare`:
   `refs/prowlet/hold/<id>-pull` (forced, since a pull request can be force-pushed) and `refs/prowlet/hold/<id>-base`, `<id>`
   being 12 random hex digits. Two reviews, even of the same pull request, never share a ref, so one ending cannot take away

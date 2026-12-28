@@ -596,7 +596,7 @@ naming its key, never a silent default):
 | `time_zone` | IANA name; "today" and quiet hours are read in it | the system's zone |
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
-| `reviews_at_once` | how many reviews may be under way at once, a whole number from 1 to 4. The scheduler and the claim count with it; `prowlet start` still runs one review at a time whatever it says | 1 |
+| `reviews_at_once` | how many reviews may be under way at once, a whole number from 1 to 4. `prowlet start` runs that many side by side (see the loop below); `prowlet run --once` runs one | 1 |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 | `ask_stream` | `true` or `false`; kept for a streamed answer, which is not built: an answer is written once, at the end | true |
@@ -713,8 +713,9 @@ that was far ahead) cannot slip past the first cap. With no usable time it backs
 when a stated reset keeps being hit straight away the longer back-off wins, so a misread time cannot make the queue
 spin. The back-off stops growing at 3 hours; what ends the waiting is the fifth re-limit in a row (below). The back-off
 count ends when a review works or when 24 hours pass between hits. A limit met while the wait an earlier hit began is still
-in force (a review that was already running beside it) is the same limit: it is not counted again, and the later of the two
-ends stands. The
+in force (a review that was already running beside it) is the same limit: it is not counted again, the later of the two
+ends stands, and what was learned or asked during the wait stays (the account seen, a check the owner asked for, when
+the last check ran). The
 pause, the job going back to `queued` and today's count taken back are written in one transaction
 (`holdForUsageLimit`). The pause is the state key
 `usageLimit` ([../ports/README.md](../ports/README.md)): a restart keeps it, and a stored value that is not a whole
@@ -1066,7 +1067,47 @@ The review step is also handed the hook a big review uses to let ordinary ones p
 ([above](#a-big-review-lets-ordinary-ones-pass-loopts-bigreviewts-panelts)); the loop runs each gap with the same poll
 times and claim back-off.
 
-Properties the tests pin: one pass of one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
+**With `reviews_at_once` above 1** reviews run side by side, and only the reading does. A desk (`desk.ts`), served first
+come first served, is held by whoever decides or writes; `reviewPool.ts` keeps the desk and the reviews under way.
+
+```text
+ loop turn, at the desk:  watch and head-move pass (when due) ─► next() ─► claim ─► the review begins
+                                                                                 │ gives the desk up
+                                            checkout and Claude's passes, side by side
+                                                                                 │ takes the desk again
+                             decide, last look, post, record the outcome, tell the scheduler ─► gives it back, wakes the loop
+```
+
+With one place nothing of this is used. With more:
+
+- The loop claims one job per `run` from the scheduler, then takes another turn or sleeps. A sleep also ends when a
+  review finishes.
+- While a review is under way, the watcher pass and the head-move pass leave the pull requests under review alone, so
+  what a review ends with is seen by the next pass. The retention sweep waits until none runs.
+- A changed `config.toml` is not applied under a running review: polling goes on, nothing new starts, and it is applied
+  once all have ended. So an account is never swapped under a review. While it names another account, no head-move pass
+  writes anything. A file that does not read is treated as with one place.
+- One big review at a time (`OneBig` in `watcher.ts`): another large pull request met by a claim goes back to the queue
+  and is not tried again until that one has ended. A big review is offered no gap.
+- A usage limit, a throttle, the circuit breaker, a pause and quiet hours start nothing new; the running reviews go on.
+- A pull request that moved holds the next claim until the next poll. It holds back no running review.
+- A stop reaches every review: each puts its job back, or finishes the publish attempt it had begun. Only the holder of
+  the desk can have begun one, so a stop takes no longer than with one place. A holder that never gives the desk back
+  keeps the others waiting until the service manager ends the process; the next start puts their jobs back.
+- An error thrown by one review stops the others, which puts their jobs back, and is thrown once all have ended (several
+  errors as one `AggregateError`). The job of the review that threw stays `reviewing` until the next start, as with one.
+
+**What a review writes away from the desk**, and why that is safe:
+
+| Write | Why it is safe beside other reviews and passes |
+| --- | --- |
+| kept passes (`saveKeptPass`, and the time `findKeptPass` last used one) | keyed by this pull request, which no other review reads; the caps that trim the table only drop a cache |
+| its `claude` runs' notes and its checkout folders | one per run, under names of their own |
+| its hold refs in the clone | named at random per `prepare` |
+| the clone itself (first clone, fetches) | a first clone is made aside and renamed in; fetches into one ref wait for each other; a tidy waits for every user |
+| GitHub | reads only |
+
+Properties the tests pin: with one place, one pass of one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
 scheduler call; a computed sleep or deadline that is not a number counts as the default poll interval, and no deadline
@@ -1804,7 +1845,7 @@ nothing here can stop a review or change what it decides.
 
 ### A big review lets ordinary ones pass (`loop.ts`, `bigReview.ts`, `panel.ts`)
 
-Reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
+With one place reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
 waits for the part that is running and not for the rest, the loop hands the review it starts a hook, and a big review
 calls it in three places: between two parts (the glance over skimmed files counts as a part), before the pass across,
 and before each deep reading an approval needs. An ordinary review never calls it.
@@ -4556,6 +4597,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
+ desk.ts             one holder at a time, in the order asked; reviewPool.ts the reviews that run beside the loop
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
  reviewOrder.ts      the order reviews began in: what a success may clear, and which failures are one outage
  underReview.ts      the queued jobs whose pull request is under review: the claim and the scheduler leave them out

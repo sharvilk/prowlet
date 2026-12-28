@@ -37,6 +37,8 @@ import type { ProcessPort, ProgramFinder } from '../core/ports.js'
 import type { Timeouts } from '../core/giveUp.js'
 import { cloneDirFor, folderBytes, isFolder, makeClone } from './cloneStore.js'
 import { backOff, backedOff, enter, firstFailure, leave } from './cloneUse.js'
+import { createDesk } from '../core/desk.js'
+import type { Desk } from '../core/desk.js'
 
 const GIT_TIMEOUT_MS = 2 * 60_000
 /** The most bytes one UTF-8 character takes: a diff of `n` characters is never longer than this times `n`. */
@@ -65,6 +67,23 @@ const GIT_SAFE = [
 const GIT_PASS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'LOGNAME', 'GH_CONFIG_DIR']
 /** A tidy may take this long; a use of the clone that starts meanwhile waits for it. */
 const TIDY_TIMEOUT_MS = 5 * 60_000
+// Two reviews of one repository fetch the default branch's tip into the same ref, and git refuses the second while the
+// first holds its lock: fetches into one ref of one clone go one at a time, whichever part of the service asks.
+const fetching = new Map<string, { desk: Desk; users: number }>()
+
+async function inTurn<T>(into: string, work: () => Promise<T>): Promise<T> {
+  const ref = fetching.get(into) ?? { desk: createDesk(), users: 0 }
+  fetching.set(into, ref)
+  ref.users++
+  const release = await ref.desk.take()
+  try {
+    return await work()
+  } finally {
+    release()
+    if (--ref.users === 0) fetching.delete(into)
+  }
+}
+
 /** Git's own gc threshold for the number of packs (its default is 50): each fetch can add a pack. */
 const TIDY_PACK_LIMIT = 10
 /**
@@ -319,11 +338,14 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     }
     const auth = await signIn()
     if ('refusal' in auth) return auth
-    return git(dir, fetchArgs(refspec), {
-      ...(signal ? { signal } : {}),
-      credential: auth.args,
-      timeoutMs: deps.timeouts.gitNetworkMs,
-    })
+    // the destination of `+from:into`; a refspec with none fetches by id and writes no ref
+    return inTurn(`${dir}\0${refspec.slice(refspec.indexOf(':') + 1)}`, () =>
+      git(dir, fetchArgs(refspec), {
+        ...(signal ? { signal } : {}),
+        credential: auth.args,
+        timeoutMs: deps.timeouts.gitNetworkMs,
+      }),
+    )
   }
 
   /** What one `prepare` fetched into, so its `release` deletes exactly those refs. */
