@@ -816,6 +816,29 @@ describe('prowlet status', () => {
     assert.match(out, /next {9}a review is already running/)
   })
 
+  it('says a usage-limit wait once, whether or not a review is queued', async () => {
+    const h = harness()
+    store.patchState({
+      usageLimit: {
+        until: T0 + 60 * MIN,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0 - MIN,
+        scope: 'session',
+        source: 'reset',
+        resetText: null,
+      },
+    })
+    for (const queued of [false, true]) {
+      if (queued) enqueue(1)
+      const { out } = await h.run('status')
+      assert.match(out, /\n {2}claude {7}waiting for Claude until \d\d:\d\d/)
+      assert.equal(out.match(/usage limit|session limit|waiting for Claude/g)?.length, 1, out)
+    }
+  })
+
   it('says the next action while paused, in a usage-limit wait, and over the cap', async () => {
     const h = harness()
     enqueue(1)

@@ -16,7 +16,7 @@ import { ask, checkContext, parseClaudeStatus } from './init-checks.js'
 import type { Clock, Ports } from './ports.js'
 import { inQuietHours } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
-import { readUsagePause, waitInForce } from './usageLimit.js'
+import { nextCheckAt, readUsagePause, waitInForce } from './usageLimit.js'
 import type { UsagePause } from './usageLimit.js'
 import type { WatchStore } from './watch-ports.js'
 
@@ -61,8 +61,8 @@ export type SeatLook = {
   /** Starts a look when one is due, and returns at once. */
   kick(): void
   /**
-   * How the loop may sleep while a wait is in force: `most` ms at the longest, so the next look is on time, and `woken`
-   * aborts when another account is seen. Undefined when no look is coming.
+   * How the loop may sleep while a wait is in force: `most` ms at the longest, so the next look and the next check are on
+   * time, and `woken` aborts when another account is seen. Undefined when no look is coming.
    */
   rest(): { most: number; woken: AbortSignal } | undefined
   /** Resolves when no look is running. */
@@ -139,8 +139,11 @@ export function createSeatLook(deps: {
     rest() {
       const pause = deps.dry ? null : wait()
       if (pause === null) return undefined
-      // due and not started (one is running, or quiet hours): a whole interval
-      return { most: dueIn(pause) || LOOK_EVERY_MS, woken: woken.signal }
+      // due and not started (one is running, or quiet hours): a whole interval, for the look and for the check alike
+      const now = clock.now()
+      const check = nextCheckAt(pause, now)
+      const toCheck = check === null || check <= now ? LOOK_EVERY_MS : check - now
+      return { most: Math.min(dueIn(pause) || LOOK_EVERY_MS, toCheck), woken: woken.signal }
     },
 
     settled() {

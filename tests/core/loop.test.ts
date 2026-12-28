@@ -391,6 +391,19 @@ describe('a rest during a wait', () => {
     assert.equal(cut, true)
   })
 
+  it('ends its sleep at a stop request', async () => {
+    const r = rig({ turns: 5 })
+    const cut: boolean[] = []
+    r.deps.sleep = (_ms, signal) => {
+      r.stop.abort()
+      cut.push(signal.aborted)
+      return Promise.resolve()
+    }
+    r.deps.rest = () => ({ most: 40 * SEC, woken: new AbortController().signal })
+    await runLoop(r.deps)
+    assert.deepEqual(cut, [true])
+  })
+
   it('leaves no listener behind on the stop request or the wake', async () => {
     const woken = new AbortController()
     const r = rig({ turns: 20 })

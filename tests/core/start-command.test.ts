@@ -3151,6 +3151,30 @@ describe('usage limits through a review turn', () => {
     )
   })
 
+  it('forgets a check of a usage-limit wait that a killed service left marked as running', async () => {
+    const r = rig()
+    store.patchState({
+      usageLimit: {
+        until: T0 + 5 * 3_600_000,
+        hits: 1,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: T0 - 10 * MIN,
+        checkedAt: T0 - MIN,
+        checking: true,
+        scope: '',
+        source: 'reset',
+        resetText: null,
+      },
+    })
+    stopOnSleep(r, 1)
+    await r.run('start')
+    const left = store.getState().usageLimit
+    assert.equal(left?.checking, undefined)
+    assert.equal(left?.checkedAt, T0 - MIN, 'and does not check sooner for it')
+  })
+
   it('tells a change of Claude account without the address, the organisation or their fingerprint', async () => {
     const r = rig()
     r.setup.programs.find = (name) => Promise.resolve(`/bin/${name}`)

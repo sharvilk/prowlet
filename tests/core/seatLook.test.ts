@@ -366,6 +366,18 @@ describe('a change of Claude account during a usage-limit wait', () => {
     assert.deepEqual(stored(), before)
   })
 
+  it('lets the loop sleep to the next check at the longest, and a whole interval once it is due', () => {
+    // last asked 14 minutes and 40 seconds ago: the next check is in 20 seconds, the next look in a minute
+    store.patchState({ usageLimit: { ...WAIT, checkedAt: T0 - 14 * MIN - 40_000 } })
+    const r = rig()
+    r.look.kick()
+    assert.equal(r.look.rest()?.most, 20_000)
+    r.clock.set(T0 + 20_000)
+    assert.equal(r.look.rest()?.most, 40_000)
+    r.clock.set(T0 + MIN)
+    assert.equal(r.look.rest()?.most, MIN)
+  })
+
   it('drops what a look found when a stop came first', async () => {
     store.patchState({ usageLimit: { ...WAIT, seat: sha('someone') } })
     const before = stored()

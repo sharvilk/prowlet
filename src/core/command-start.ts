@@ -233,6 +233,13 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     first,
     'the request reserve ended: the service restarted and counts the requests left afresh',
   )
+  // So was a check of a usage-limit wait marked as running.
+  const waiting = store.getState().usageLimit
+  if (waiting?.checking === true) {
+    const rest = { ...waiting }
+    delete rest.checking
+    store.patchState({ usageLimit: rest })
+  }
 
   // Keeps the stored hold (what `status` and the scheduler read) and the history in step with the reserve; returns the instant it holds until.
   // A dry run saves its hold (the scheduler reads it), marked as dry, and adds no history rows for it.

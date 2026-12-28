@@ -187,8 +187,8 @@ It is read from the file (the one PRowlet writes, recognised by its marker line:
 `systemctl --user show --property=ActiveState` and `is-enabled`: a unit is loaded when it is active, activating (which
 includes waiting to restart) or enabled, so a unit that is restarting itself, or enabled but down, is not shown as not
 loaded; a failure to ask counts as not loaded. The heartbeat is the `last check` row: every
-watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, including a usage-limit pause
-and how long it lasts, a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
+watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, left out during a usage-limit wait (the `claude`
+row says it), including a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
 small check runs before the next review; `status` runs no check itself. `claude` shows while reviews wait for the usage
 limit, whether or not one is queued: when the wait ends, and when a running service next asks Claude (`next check 10:37`,
 or `checking now` while one runs or is due). With nothing to say of a check (no service, reviews paused, none before the

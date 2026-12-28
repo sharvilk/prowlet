@@ -1257,8 +1257,8 @@ logged, shown or sent. It does not look while you have paused it, in quiet hours
 with an API key or when `claude` says neither address nor organisation: the 15 minutes still apply.
 
 **When it next asks** is shown wherever the wait is: `Waiting for Claude until 12:52 · next check 10:37` in the owl's
-menu, and the same words in `prowlet status`, `prowlet inbox`, the terminal UI and the window; `checking now` while a
-check runs or is due. The times are in your zone, with the date when it is another day. No next check is shown when none
+menu, and the same words in `prowlet status`, `prowlet inbox` and the terminal UI. The window says it with the full date
+and time: `until Dec 7, 12:52 PM PST · next check 10:37 AM PST`. It is `checking now` while a check runs or is due. The times are in your zone, with the date when it is another day. No next check is shown when none
 comes before the wait ends, or while you have paused PRowlet.
 
 A limit can cover one model only, so PRowlet asks each model your reviews use (the trace's, the tie-break's and the
