@@ -102,14 +102,20 @@ function describe(item: InboxItem, section: 'needs you' | 'recent'): string[] {
 /** `waiting for Claude until 12:52 · next check 10:37`, as `status` and the health line say a usage-limit wait. */
 export function waitingWords(
   wait: NonNullable<HealthView['usageLimit']>,
-  { zone, paused }: Pick<HealthView, 'zone' | 'paused'>,
+  {
+    zone,
+    paused,
+    quietHours,
+    service,
+  }: Pick<HealthView, 'zone' | 'paused' | 'quietHours' | 'service'>,
   now: number,
 ): string {
   const words = `waiting for Claude until ${shortWhen(wait.until, now, zone)}`
   const check = checkWords(wait, now, zone)
   if (check !== null) return `${words} · ${check}`
-  // no checks run while reviews are paused
-  return paused === null ? `${words} (${MAY_BE_SOONER})` : words
+  // no check comes with no service, while reviews are paused, or when quiet hours outlast the wait
+  const checks = service.running && paused === null && quietHours === null
+  return checks ? `${words} (${MAY_BE_SOONER})` : words
 }
 
 /** The one-line health summary the inbox ends with. */

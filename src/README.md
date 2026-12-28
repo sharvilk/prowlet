@@ -187,12 +187,13 @@ It is read from the file (the one PRowlet writes, recognised by its marker line:
 `systemctl --user show --property=ActiveState` and `is-enabled`: a unit is loaded when it is active, activating (which
 includes waiting to restart) or enabled, so a unit that is restarting itself, or enabled but down, is not shown as not
 loaded; a failure to ask counts as not loaded. The heartbeat is the `last check` row: every
-watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, left out during a usage-limit wait (the `claude`
-row says it), including a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
+watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, left out when the usage limit is what it would name (the
+`claude` row says it), including a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
 small check runs before the next review; `status` runs no check itself. `claude` shows while reviews wait for the usage
 limit, whether or not one is queued: when the wait ends, and when a running service next asks Claude (`next check 10:37`,
-or `checking now` while one runs or is due). With nothing to say of a check (no service, reviews paused, none before the
-end) it says instead that PRowlet keeps checking, except while paused. A time on another day carries its date
+or `checking now` while one runs or is due). With nothing to say of a check that is being retried at the
+end of the wait it says that PRowlet keeps checking; with no check to come (no service, reviews paused, quiet hours that
+outlast the wait) it says only when the wait ends. A time on another day carries its date
 (`Jan 3 12:52`). `last error` shows once a failed run whose output
 was not recognised has been kept (see `prowlet log --failure`): when, the job and the first line of what Claude printed
 (standard error first, else the final message; for a pass whose answer could not be used, never the answer: the engine's own fixed sentence, such as `the reviewer's answer could not be read (812 characters: no JSON object)`, because the answer is model prose that can echo pull-request text), with carriage returns turned into line breaks, invisible and control characters removed (tab and line feed stay) and secrets redacted; it is the one row that shows

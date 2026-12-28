@@ -44,7 +44,7 @@ export async function ask(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
   /** A shorter limit than the check's own, a stop, or a process group, for a check run by the service. */
-  options: Partial<Pick<StartOptions, 'timeoutMs' | 'signal' | 'group'>> = {},
+  options: Partial<Pick<StartOptions, 'timeoutMs' | 'graceMs' | 'signal' | 'group'>> = {},
 ): Promise<Ran> {
   try {
     const ran = await ports.processes.run(file, args, {

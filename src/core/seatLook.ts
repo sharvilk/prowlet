@@ -24,6 +24,8 @@ import type { WatchStore } from './watch-ports.js'
 export const LOOK_EVERY_MS = 60_000
 /** How long `claude auth status` may take. */
 export const LOOK_TIMEOUT_MS = 10_000
+/** How long a `claude` that ignores the request to end is given before it is killed. */
+const LOOK_GRACE_MS = 2_000
 /** A sign-in by API key is not a seat that can be switched. */
 const API_KEY = /api.?key/i
 
@@ -41,6 +43,7 @@ export async function readSeat(
     if (claude === undefined || signal.aborted) return null
     const status = await ask(ports, claude, ['auth', 'status'], serviceEnv, {
       timeoutMs: LOOK_TIMEOUT_MS,
+      graceMs: LOOK_GRACE_MS,
       signal,
       group: true,
     })

@@ -740,7 +740,7 @@ it. `prowlet status` shows a `condition` row while it is set.
 is in force and not `cleared`, `nextAction` runs the same tiny check (below) `EARLY_CHECK_MS` (15 minutes) after the
 limit was seen or last checked, with or without a queued job (`earlyCheckDue`, `waitInForce`). It holds back while
 reviewing is paused (by the owner or by PRowlet), in quiet hours, and while a job is `reviewing`. It does not wait for an open Claude session: with `wait_for_interactive` on, the check still runs. The loop asks once per
-turn, so a check is at most one poll late, and a failing watch pass (GitHub unreachable) delays it until GitHub answers.
+turn, and `rest()` (below) wakes it in time for the check, also while the watch pass fails (GitHub unreachable).
 
 ```text
  wait in force ── 15 min, or asked ──► store checkedAt, drop asked ──► check
@@ -770,7 +770,7 @@ It is run as the sign-in check of `init` and `doctor` runs it (`checkContext`, t
 parser (`parseClaudeStatus`). Unknown is: signed out, a failed or stopped run, a timeout, not a JSON object, an
 `authMethod` naming an API key, neither `email` nor `orgId` (Claude Code does not document either), or no `claude`.
 None of these is an error anyone sees. While a wait is in force `rest()` caps the loop's sleep at the time of the next
-look, whatever the poll interval; GitHub is polled no more often, and a review held back by a failed pass stays held.
+look or the next check, whichever comes first, whatever the poll interval; GitHub is polled no more often, and a review held back by a failed pass stays held.
 The first limit of a wait is looked at straight away; after a restart the stored `seat` is compared with at once. A new
 wait starts with no `seat`; a second review that meets the same wait keeps it.
 

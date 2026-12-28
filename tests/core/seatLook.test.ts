@@ -409,6 +409,7 @@ describe('a change of Claude account during a usage-limit wait', () => {
     assert.equal(call.options.env['USER'], 'tester')
     assert.equal(LOOK_TIMEOUT_MS, 10_000)
     assert.equal(call.options.timeoutMs, LOOK_TIMEOUT_MS)
+    assert.equal(call.options.graceMs, 2000, 'a stop does not wait ten seconds more for it')
     assert.equal(call.options.group, true)
     assert.ok(call.options.signal !== undefined)
     assert.equal(LOOK_EVERY_MS, MIN)

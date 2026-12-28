@@ -22,7 +22,7 @@
 //   repository   acme/api: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved
 //                (only for a repository on the allow-list with approve on whose recorded id cannot be read)
 //   re-reviews   acme/api#412  3     (one line per pull request PRowlet queued a fresh review for after its head moved: how many, no cap)
-//   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while reviewing is paused, unless a review is running, and during a usage-limit wait; the paused or the claude line says it)
+//   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while reviewing is paused, unless a review is running, and when the usage limit is what it would name; the paused or the claude line says it)
 //   last error   2026-11-27 12:35  acme/api#12  first line of what Claude printed   (only after an unrecognised failure; `prowlet log --failure` shows it all)
 //   version      (always the last row) 0.3.1 (the background service is on the same version) | 0.3.1; the background service is still on 0.3.0: run `prowlet restart` | 0.3.1; the background service is on 0.3.2, newer than this command: this command is the older one | 0.3.1 (no PRowlet is running) | 0.3.1 (a PRowlet started in a terminal is running; its version is not compared)
 //   (more lines only when they apply: nothing watched, paused (by you, or by PRowlet because the

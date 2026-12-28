@@ -138,11 +138,24 @@ describe('the next check in the menu and the health line', () => {
   it('says none while reviews are paused or no service runs', () => {
     const stopped = health(WAIT, { lock: { held: false } })
     assert.deepEqual(stopped.usageLimit, { until: WAIT.until })
-    assert.match(healthLine(stopped, NOW), /until 12:52 \(PRowlet keeps checking/)
+    assert.match(healthLine(stopped, NOW), /waiting for Claude until 12:52$/)
     const paused = health(WAIT, {
       state: { ...INITIAL_WATCH_STATE, usageLimit: WAIT, paused: true },
     })
     assert.deepEqual(paused.usageLimit, { until: WAIT.until })
     assert.match(healthLine(paused, NOW), /waiting for Claude until 12:52$/)
+  })
+
+  it('says that it keeps checking only while a check can still come', () => {
+    // the check at the end of the wait is being retried
+    assert.match(
+      healthLine(health({ ...WAIT, failedChecks: 1 }), NOW),
+      /until 12:52 \(PRowlet keeps checking, so it may be sooner\)$/,
+    )
+    // quiet hours that outlast the wait hold every check back
+    const quiet = health(WAIT, {
+      schedule: { quietHours: { startMinute: 0, endMinute: 23 * 60 }, dailyCap: null },
+    })
+    assert.match(healthLine(quiet, NOW), /waiting for Claude until 12:52$/)
   })
 })
