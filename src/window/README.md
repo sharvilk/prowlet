@@ -550,9 +550,9 @@ group of Needs you, or an author on People, is a body with a heading row). The p
 | Took, Cost | finished lists | `tookMs` and `costUsd` of the row, when any row has one; a `+` and a title say a run reported no cost (`costPartial`); hidden when the card is under 700 px |
 | Waiting, When | every list | the age, with the whole time behind it |
 | Why it is here | Backlog, Bots | the recorded reason |
-| Actions | every list but Bots | Read the draft or See why, and the Actions menu; on the Backlog, Review now and a square link to GitHub |
+| Actions | every list but Bots | Read the draft or See why, and the row menu; on the Backlog, Review now and a row menu that holds the link to GitHub |
 
-A row's Actions menu opens beside its button, inside the row, so the scroller never cuts it off.
+A row's menu is one quiet "..." button ("Actions" to a screen reader) in every table, Home's included. It opens beside its button, inside the row, so the scroller never cuts it off.
 
 The side column: Needs you says what the two kinds are, who has waited longest and who wrote what; People who has the
 most waiting and the oldest of each; the finished lists what happened since (a ring), what was found by severity and by

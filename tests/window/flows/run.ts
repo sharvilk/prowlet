@@ -414,7 +414,7 @@ flow(
         'Nit',
         'src/queue/retry.ts:41',
         'How it was read',
-        'API-equivalent',
+        'at API prices',
         'Files read',
         'Why it needs you',
         'The draft review',

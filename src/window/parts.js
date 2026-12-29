@@ -166,7 +166,12 @@ export const pageHead = (title, says = null, { back = null, extra = '' } = {}) =
     'div',
     { class: `page-head ${extra}`.trim() },
     back
-      ? h('a', { class: 'page-back', href: back.href, 'data-key': 'page-back' }, back.words)
+      ? h(
+          'a',
+          { class: 'page-back', href: back.href, 'data-key': 'page-back' },
+          back.words,
+          icon('chevron', 12),
+        )
       : null,
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page-title cut' }, title),
     says ? h('p', { class: 'page-says cut' }, says) : null,

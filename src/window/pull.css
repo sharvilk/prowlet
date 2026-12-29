@@ -8,16 +8,18 @@ main > .pull-screen {
 .pull-top {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: flex-end;
   gap: var(--space-8) var(--space-16);
   margin: 0 0 11px;
 }
+/* the title takes its own line; the facts and the buttons share the next one */
 .pr-id {
-  flex: 1 1 320px;
-  min-width: 0;
+  display: contents;
 }
 .pr-title {
+  flex: 0 0 100%;
+  min-width: 0;
   margin: 0;
   font-size: 22px;
   font-weight: 600;
@@ -33,7 +35,8 @@ main > .pull-screen {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4) var(--space-10);
-  margin-top: var(--space-6);
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--text-2);
 }
 .pull-screen .meta.facts code {
@@ -478,7 +481,7 @@ main > .page-head:has(+ .pull-screen) .page-title {
 .gate-word {
   flex: none;
   color: var(--amber);
-  font: 600 11.5px var(--font-mono);
+  font-weight: 600;
 }
 .gate-text {
   color: var(--text-2);

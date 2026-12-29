@@ -2,6 +2,7 @@
 // posts a draft), the pass-by-pass panel, and PRowlet's own records of the pull request. Pure functions from the
 // `/api/pull/...` document to nodes, like the other screens; every text from outside is only ever a text node.
 import { askPanel, askSide } from './ask.js'
+import { compactDuration } from './home.js'
 import { icon } from './icons.js'
 import { owl } from './owl.js'
 import { card, columns, pageHead, strip, valueBar } from './parts.js'
@@ -12,7 +13,8 @@ import {
   agoWords,
   compact,
   dollars,
-  durationWords,
+  absoluteTime,
+  repoName,
   findingButton,
   githubLink,
   githubUrl,
@@ -522,7 +524,12 @@ export function passPanel(detail) {
     h(
       'div',
       { class: 'gate' },
-      h('span', { class: 'gate-word mono' }, `GATE · ${detail.gate}`),
+      h(
+        'span',
+        { class: 'gate-word' },
+        h('span', { class: 'sr' }, 'Gate: '),
+        `${detail.gate.charAt(0)}${detail.gate.slice(1).toLowerCase()}`,
+      ),
       h(
         'span',
         { class: 'gate-text' },
@@ -547,7 +554,7 @@ function figures(doc) {
     typeof job?.waitedMs === 'number'
       ? {
           label: 'Waited',
-          value: durationWords(job.waitedMs),
+          value: compactDuration(job.waitedMs),
           // a job still in line has not started, so its wait is still growing
           note: ['queued', 'backlog'].includes(job.state) ? 'so far' : 'request to start',
         }
@@ -555,19 +562,19 @@ function figures(doc) {
     typeof job?.tookMs === 'number'
       ? {
           label: 'Took',
-          value: durationWords(job.tookMs),
+          value: compactDuration(job.tookMs),
           note: job.state === 'reviewing' ? 'so far' : 'start to end',
         }
       : null,
     cost === null
       ? null
-      : { label: 'Cost', value: `${dollars(cost)}${partial ? '+' : ''}`, note: 'API-equivalent' },
+      : { label: 'Cost', value: `${dollars(cost)}${partial ? '+' : ''}`, note: 'at API prices' },
     tokens === null
       ? null
       : {
           label: 'Output',
           value: number(tokens),
-          note: attempt === null ? 'output tokens' : `tokens, attempt ${attempt}`,
+          note: attempt > 1 ? `tokens, attempt ${attempt}` : 'tokens',
         },
     tokens === null && attempt !== null ? { label: 'Attempt', value: String(attempt) } : null,
   ])
@@ -979,8 +986,8 @@ function waitNode(iso, now) {
   return h(
     'span',
     { class: 'wait' },
-    'Waiting ',
-    h('time', { datetime: iso }, durationWords(now - Date.parse(iso))),
+    'waiting ',
+    h('time', { datetime: iso, title: absoluteTime(iso) }, compactDuration(now - Date.parse(iso))),
   )
 }
 
@@ -1397,11 +1404,8 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
     ...(split ? [] : [stateTag(doc)].flat()),
     ...waiting
       .slice(0, 1)
-      .map((n) =>
-        n.kind === 'draft_ready' && emptyDraft(doc)
-          ? h('span', { class: 'tag t-draft' }, 'Draft ready · no findings')
-          : kindTag(n.kind, n.counts, n.why, n.headline),
-      ),
+      // the chip says only what waits; what was found stands in the summary line
+      .map((n) => kindTag(n.kind, null, n.why, n.headline ?? CHIP_WORDS[n.kind])),
   ])
   const state = split ? stateOf(doc) : null
   const stateLine =
@@ -1414,7 +1418,18 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
   const back =
     waiting.length > 0 ? { href: '#/needs-you', words: 'Needs you' } : { href: '#/', words: 'Home' }
   return [
-    pageHead(name, null, { back }),
+    // the reference as it reads everywhere: a long owner is cut first, the number never
+    pageHead(
+      h(
+        'span',
+        { class: 'repo', title: name },
+        repoName(doc.repo),
+        ' ',
+        h('span', { class: 'rnum' }, `#${doc.number}`),
+      ),
+      null,
+      { back },
+    ),
     h(
       'div',
       { class: 'pull-screen' },
@@ -1439,6 +1454,9 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
   ]
 }
 
+/** What the chip over a waiting pull request says, where the list's own words say something else. */
+const CHIP_WORDS = { needs_you: 'Your call', posted: 'Commented' }
+
 /** The pull request's title, the facts under it and its buttons. */
 function headRow(doc, now, empty, waiting, tags) {
   const head = doc.story?.head ?? doc.detail?.headSha ?? doc.jobs[0]?.headSha
@@ -1447,7 +1465,12 @@ function headRow(doc, now, empty, waiting, tags) {
     head === undefined || head === ''
       ? null
       : h('code', {}, h('span', { class: 'sr' }, 'head '), short(head)),
-    doc.jobs.length === 0 || doc.story?.state ? null : h('span', {}, headerWord(doc, now)),
+    // a finished job goes without saying: the chip and the summary line say how it ended
+    doc.jobs.length === 0 ||
+    doc.story?.state ||
+    ((doc.story?.ended ?? null) === null && jobWord(doc.jobs[0], doc) === JOB_WORDS.done)
+      ? null
+      : h('span', {}, headerWord(doc, now)),
     waiting.length === 0 ? null : waitNode(waiting[0].at, now),
   ])
   const post = postButton(doc)

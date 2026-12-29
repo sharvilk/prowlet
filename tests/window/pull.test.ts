@@ -168,7 +168,7 @@ describe('the page from a stored review', () => {
     const nodes = view()
     const text = allText(nodes)
     assert.ok(text.includes('Add retry to the uploader'))
-    assert.ok(factsOf(nodes).startsWith('sam · head b7d4e90 · Finished'), factsOf(nodes))
+    assert.ok(factsOf(nodes).startsWith('sam · head b7d4e90 · waiting 24 m'), factsOf(nodes))
     const headings = nodesOf(nodes, (n) => n.tag === 'h2').map(textOf)
     assert.deepEqual(headings, [
       'Add retry to the uploader',
@@ -199,7 +199,7 @@ describe('the page from a stored review', () => {
     assert.ok(
       textOf(why).includes('A blocker was found, so the review was left as a private draft.'),
     )
-    assert.ok(factsOf(view()).includes('Waiting 24 minutes'))
+    assert.ok(factsOf(view()).includes('waiting 24 m'))
   })
 
   it('draws the kept findings as cards and the refuted one inside a closed list', () => {
@@ -284,7 +284,7 @@ describe('the page from a stored review', () => {
       view({ author: null, detail: detail({ costUsd: null, outputTokens: null, attempt: null }) }),
     )
     assert.equal(text.includes('Output tokens'), false)
-    assert.equal(text.includes('API-equivalent'), false)
+    assert.equal(text.includes('at API prices'), false)
     assert.equal(text.includes('Attempt'), false)
     assert.equal(text.includes('This review'), false)
   })
@@ -370,7 +370,7 @@ describe('the pass-by-pass panel', () => {
     ])
     const gate = nodesOf([panel], (n) => n.attrs['class'] === 'gate')[0]
     assert.ok(gate)
-    assert.ok(textOf(gate).startsWith('GATE · REVISE'))
+    assert.ok(textOf(gate).startsWith('Gate: Revise'))
     assert.ok(textOf(gate).includes('A finding above a nit stood after the verifier'))
     assert.ok(textOf(gate).includes('Left a private draft for you.'))
     assert.ok(textOf(panel).includes('3 passes · 1 m 25 s'))
@@ -1222,8 +1222,10 @@ describe('a merged or closed pull request, and a status card', () => {
     assert.equal(dropped.includes('head b7d4e90 · Dropped'), false)
   })
 
-  it('keeps Finished in the header while the pull request is open', () => {
-    assert.ok(factsOf(view(quietDoc({}))).includes('sam · head b7d4e90 · Finished'))
+  it('does not call a finished job Finished in the header, nor an open pull request merged or closed', () => {
+    const facts = factsOf(view(quietDoc({})))
+    assert.ok(facts.startsWith('sam · head b7d4e90'), facts)
+    assert.doesNotMatch(facts, /Finished|Merged|Closed/)
   })
 
   it('heads the card "Status" when nothing waits on the owner, and "Why it needs you" when something does', () => {
@@ -1751,14 +1753,14 @@ describe('the figures beside a review', () => {
       costUsd: 3.88,
       costPartial: true,
     })
-    assert.ok(said.includes('Waited12 minutesrequest to start'), said)
-    assert.ok(said.includes('Took9 minutesstart to end'), said)
+    assert.ok(said.includes('Waited12 mrequest to start'), said)
+    assert.ok(said.includes('Took9 mstart to end'), said)
     assert.ok(said.includes('$3.88+'), said)
   })
 
   it('says a figure of a job still under way is so far, and leaves out one that was not recorded', () => {
     const said = figures({ state: 'reviewing', waitedMs: null, tookMs: 360_000 })
-    assert.ok(said.includes('Took6 minutesso far'), said)
+    assert.ok(said.includes('Took6 mso far'), said)
     assert.equal(said.includes('Waited'), false)
   })
 

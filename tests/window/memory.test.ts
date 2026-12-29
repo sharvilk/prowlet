@@ -52,8 +52,10 @@ const textOf = (node: Node | string | null): string =>
   node === null ? '' : typeof node === 'string' ? node : node.children.map(textOf).join('')
 const said = (nodes: Node[]): string => nodes.map(textOf).join(' | ')
 
-const doc: Doc = {
+const doc: Doc & { querySelector: () => { namespaceURI: string }; createElementNS: unknown } = {
   createTextNode: (text) => text,
+  querySelector: () => ({ namespaceURI: 'svg' }),
+  createElementNS: (_namespace: string, name: string) => doc.createElement(name),
   createElement: (name) => {
     const element: Fake & Methods = {
       name,

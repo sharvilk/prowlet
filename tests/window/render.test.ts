@@ -814,7 +814,7 @@ describe('the screens', () => {
     )
     const all = texts.join('|')
     for (const part of [
-      'acme/api #412',
+      'acme|/api| |#412',
       'Why it needs you',
       'The change touches the billing code.',
       'Finished · commit abcdef0',
@@ -1460,8 +1460,8 @@ describe('the waiting time and where it sits', () => {
       ),
     )
     const pullWait = pull.elements.find((e) => e.attrs['class'] === 'wait')
-    assert.deepEqual(pullWait?.kids[0], 'Waiting ')
-    assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 minutes')
+    assert.deepEqual(pullWait?.kids[0], 'waiting ')
+    assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 m')
     const fresh = build(render.homeView(inbox({ needsYou: [item({ at: ago(5_000) })] }), NOW))
     assert.ok(fresh.texts.includes('now'))
   })
@@ -2862,7 +2862,7 @@ describe('empty titles and the wiring of app.js', () => {
       NOW,
     )
     const h1 = build(pull).elements.find((e) => e.name === 'h1')
-    assert.equal(h1?.kids[0], 'acme/api #412')
+    assert.equal((h1?.kids[0] as Fake).attrs['title'], 'acme/api #412')
   })
 
   it('draws a small error in the frame when the inbox could not be read', () => {

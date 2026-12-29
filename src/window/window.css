@@ -1999,15 +1999,29 @@ a.strip-cell:focus-visible {
   flex: none;
   max-width: 100%;
 }
+/* beside the way back, a long reference gives way instead of widening the page */
+.page-back + .page-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .page-says {
   margin: 0;
   color: var(--text-2);
   font-size: 12.5px;
   min-width: 0;
 }
+/* the way back: the list's name and a small arrow toward where you are */
 .page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.page-back:hover {
+  color: var(--text);
 }
 .columns {
   display: grid;
