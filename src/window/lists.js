@@ -868,16 +868,16 @@ function groupCard(row, now, selected, ui) {
       { class: 'gtop' },
       pullName(row.repo, row.number, `ref-${row.id}`),
       ageOf(row, now, 'Waiting '),
-    ),
-    h('span', { class: 'ttl cut', title: titleOf(row) }, titleOf(row)),
-    h('span', { class: 'sevs' }, findingsMark(row.counts)),
-    h('span', { class: 'lmain' }, subLine(row), againTag(row.review)),
-    h(
-      'span',
-      { class: 'gfoot' },
-      h('span', { class: 'who cut' }, row.author ?? ''),
       rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
     ),
+    h('span', { class: 'ttl cut', title: titleOf(row) }, titleOf(row)),
+    h(
+      'span',
+      { class: 'gline' },
+      h('span', { class: 'sevs' }, findingsMark(row.counts)),
+      h('span', { class: 'who cut' }, row.author ?? ''),
+    ),
+    h('span', { class: 'lmain' }, subLine(row), againTag(row.review)),
   )
 }
 

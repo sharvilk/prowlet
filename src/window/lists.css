@@ -394,6 +394,12 @@ h1.lh {
 .did-failed {
   color: var(--coral);
 }
+.brow .ttl.cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
 .frow .sub,
 .bwhy {
   display: -webkit-box;
@@ -655,7 +661,7 @@ main:has(> .split) > .split {
   outline-offset: -2px;
 }
 .gtop,
-.gfoot {
+.gline {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -665,9 +671,20 @@ main:has(> .split) > .split {
   font-size: 11.5px;
 }
 .gtop .repo {
+  flex: 1 1 0;
+}
+.gline .who {
+  flex: 1 1 0;
+  text-align: right;
+}
+.gcards .sub {
+  display: flex;
+  gap: 7px;
+}
+.gcards .sub-l {
   flex: 0 1 auto;
 }
-.gfoot .who {
+.gcards .sub-at {
   flex: 1 1 0;
 }
 .gcards .sevs:empty,

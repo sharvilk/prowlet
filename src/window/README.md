@@ -229,7 +229,7 @@ not move at all; a pause's closed eyes are a still pose, not an animation.
 **The mascot.** A small, quiet illustration from PRowlet's mascot set, drawn by the stylesheet (`.mascot-watching`,
 `.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
 technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
-Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
+Home; a list with nothing in it shows the owl and its ring instead (`emptyList` in `parts.js`). The problem mascot sits above the full-page "Open PRowlet again" message shown when the
 session is signed out, whose heading is the size of a list screen's title. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
 stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
 
@@ -496,28 +496,48 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
 ## The list screens
 
 Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
-screens"). They share a header (a focusable title with the true count, the one the frame moves focus to), a sentence
-under it and, where it helps, chips. Every figure is from PRowlet's own records; a column the records cannot fill is
-not drawn.
+screens"). Every figure is from PRowlet's own records; a column the records cannot fill is not drawn. The first node of
+each is `pageHead`: the focusable title with the true count (the one the frame moves focus to) and one sentence.
 
 ```text
- #/needs-you ........... chips (group, repository)
-     |                    Drafts ready ─ Blockers ┐ rows: ref, title, top finding / reason, author, age, Actions
-     |                                  Majors ...┤ "Open group" ─► #/needs-you/<group>
-     |                    Your call ──── Sensitive, Too big, Disagreed, Forks, Other
-     v
- #/needs-you/<group> ... rows (ref, title, top finding, severities, author, age) | preview of the selected row
- #/posted/<list> ....... tabs (the four lists, true counts) | rows: ref, title, what PRowlet posted, author, when, Actions
+ title, count, one sentence
+ (Approved: a strip of four tiles)
+ columns ─┬─ card: tools (filters or tabs) ─ one table, scrolling under its column headings ─ notes
+          └─ side column: what explains the list, counted from the rows sent
+ a group's page: repository chips, then  cards of the group | preview of the selected one
 ```
+
+One function, `listTable`, draws every table from a list of columns (`{ key, head, of(row) }`) and bodies of rows (a
+group of Needs you, or an author on People, is a body with a heading row). The pieces:
+
+| Column | On | Holds |
+| --- | --- | --- |
+| Pull request | every list | the title, and under it the reference (a link to its page here) and the author |
+| The worst finding, or why | Needs you, People | the worst kept finding of a draft (severity, title, file and line) or the reason |
+| What PRowlet did | finished lists | a Comment's findings by severity, or the words |
+| Now | Commented, Approved, Requested changes | what happened since (below) |
+| Took, Cost | finished lists | `tookMs` and `costUsd` of the row, when any row has one; a `+` and a title say a run reported no cost (`costPartial`); hidden when the card is under 700 px |
+| Waiting, When | every list | the age, with the whole time behind it |
+| Why it is here | Backlog, Bots | the recorded reason |
+| Actions | every list but Bots | Read the draft or See why, and the Actions menu; on the Backlog, Review now and a square link to GitHub |
+
+The side column: Needs you says what the two kinds are, who has waited longest and who wrote what; People who has the
+most waiting and the oldest of each; the finished lists what happened since (a ring), what was found by severity and by
+repository, and on Approved the pull requests kept from approval; Backlog what it is, how long they have waited and by
+repository; Bots what is listed and by repository. A count made over the rows sent says so when the list was cut.
+
+The rows scroll inside their card, under column headings that stay in sight; each scroller is named by `data-scroll`, and
+`app.js` puts its place back after a redraw and finds it for Back. A card under 640 px stacks each row and its cells name
+themselves. Under 900 px the side column goes under the list and the page's own area scrolls them both.
 
 | Screen | Shows | From | Keys | Empty |
 | --- | --- | --- | --- | --- |
-| Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
-| A group's page | the rows of one group with their severities and the same Actions menu as every other list, under a breadcrumb above the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
-| Backlog | the pull requests the first start held back, oldest first: reference (number always whole), title, **Why it is here** ("Open at the first start" when the first search listed it, "Found later, but already open before the first start" when a notification brought it), author, how long it has waited, and a menu whose action is **Review now**, which is the existing review-again action (`POST /api/review-again/...`, the same as `prowlet review`; its confirmation says the pull request was never reviewed, in the words of the row's own reason: held back at the first start, or found later when it was already open before it; the button carries which, as `data-from` `backlog` or `backlog-later`). A title that does not fit wraps to two lines like the reason. Below 1200 px a row stacks and the menu sits beside it. "Showing the oldest N of M" when cut at 200. Linked from the Queue figure on Home ("N in the backlog") and from the sidebar's "Not reviewed yet" group | `/api/lists/backlog` | none | what the backlog is and that nothing waits there |
-| People | what needs you, a group per author: the most waiting first, then the oldest item first; the pull requests with no recorded author are last, under "Author not recorded". Each group's heading has the author, the count and the oldest age; its rows are Needs you's rows without the author column, oldest first, with the same Actions menu. A chip per author for the first 30 (and the chosen one) shows that author alone. At most the 500 longest waiting rows are carried, so the reply stays under its size limit: each author keeps the true count, a group with rows left out says "N more, shown as the ones above are dealt with." (no list in the window holds them all), and the page says so once; "Older items are not shown" when the inbox cut its waiting list | `/api/lists/people` | none, as on Needs you | "Nothing needs you right now.", and a link to Bots |
+| Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; tabs All, Drafts ready and Your call, and chips for each group and repository, all with true counts; each group has a heading row (count, oldest age, Hide or Show, Open group); each row links to its pull request (Read the draft or See why) and has Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
+| A group's page | the pull requests of one group as cards (reference, age, title, findings, worst finding or reason, author, the same Actions menu), with a way back to Needs you beside the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
+| Backlog | the pull requests the first start held back, oldest first: title, reference (number always whole) and author, **Why it is here** ("Open at the first start" when the first search listed it, "Found later, but already open before the first start" when a notification brought it), how long it has waited, and a **Review now** button beside a square link to GitHub. Review now is the existing review-again action (`POST /api/review-again/...`, the same as `prowlet review`; its confirmation says the pull request was never reviewed, in the words of the row's own reason: held back at the first start, or found later when it was already open before it; the button carries which, as `data-from` `backlog` or `backlog-later`). While PRowlet cannot review, a banner over the list says why and that nothing starts until that changes. "Showing the oldest N of M" when cut at 200. Linked from the Queue figure on Home ("N in the backlog") and from the sidebar's "Not reviewed yet" group | `/api/lists/backlog` | none | what the backlog is and that nothing waits there |
+| People | what needs you, a group per author: the most waiting first, then the oldest item first; the pull requests with no recorded author are last, under "Author not recorded". Each author has a heading row with the count and the oldest age; the rows are Needs you's rows without the author's name, oldest first. A pair of tabs leads to Bots and back. A chip per author for the first 30 (and the chosen one) shows that author alone. At most the 500 longest waiting rows are carried, so the reply stays under its size limit: each author keeps the true count, a group with rows left out says "N more, shown as the ones above are dealt with." (no list in the window holds them all), and the page says so once; "Older items are not shown" when the inbox cut its waiting list | `/api/lists/people` | none, as on Needs you | "Nothing needs you right now.", and a link to Bots |
 | Bots | the pull requests from bots that asked for your review and were last read in the past 14 days (`BOT_DAYS`), newest read first: reference (a link to GitHub, because PRowlet has no review to show), "Not reviewed: a bot opened it" and when PRowlet last read it. "Asked" means the review-requested search found it or a notification said your review was requested. PRowlet keeps only the repository, number and time of a pull request it leaves alone, so there is no title or author, and one may be merged or closed since. "Showing the newest N of M" past 200 | `/api/lists/bots` | none | says that no bot in the watched repositories has asked in the past 14 days, and to review one on GitHub |
-| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Every list has column headings above its rows (hidden below 1200 px, where each cell names itself instead); a row's reason wraps to three lines instead of being cut. Commented and Approved add a **Now** column (below) and Approved adds four tiles over its rows and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
+| Commented, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the lists with true counts. A row's reason wraps to two lines, with the whole of it on hover. Commented and Approved add a **Now** column (below) and Approved adds four tiles over the list and "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
 | Requested changes | the posted reviews that are requests for changes, newest first, last 24 hours: reference, title, "Requested changes" with the findings by severity, the request's own words (`Requested changes: 1 blocker.`) and, from the request ledger, whether the request **stands** or was **taken back** and why; a Now cell as for Commented. It is a list of its own, so a request is never counted or listed as a Comment; its tab shows only when it has rows or is the list on show | `/api/lists/requested` (`outcomes24h.requested`, `request` on each row) | as the other lists | "Nothing finished here in the last 24 hours." |
 
 - **Counts.** The number in a title, in a tab and in the sidebar are one number: the store's count of the last 24 hours
@@ -578,20 +598,14 @@ not drawn.
   "and K more reasons" line under Kept from approval.
 - **Left out of the design, and why.** Each of these needs a record or a control the store or the page does not have yet,
   or is large enough to be its own piece of work:
-  - the "Why things land here" and "Not in this list" panels: they explain the rules that sort a pull request, which the
-    documents do not carry per row (the group is derived, not a recorded rule);
-  - the group-by control (reason, repository, author): the documents are built by group and re-sectioning by repository
-    or author is a different document shape and its own ordering and counts, so it is left for its own piece;
-  - the per-group "N more" expander: each group shows all its rows of the first 300 and folds as a whole, so a partial
-    expander would hide rows the cap already limits;
-  - the sort control: the order (oldest first in a group) is the one the documents are made in;
-  - People and Bots chips on Needs you: the author split has its own screens, People and Bots, in the sidebar;
-  - "Open first" on a group's page: it would only select the first row, which is already selected;
-  - Approved's summary tiles and "Now" column: they need what happened since the approval (merged, closed, taken back),
-    which is not recorded;
-  - the Approval rules panel: the rules live in the settings, not in this list's document;
-  - the breadcrumb: a group's page has a one-line "Needs you / group" with a link back; the design's fuller breadcrumb is
-    not drawn.
+  - posting a draft from a row or from the preview: a draft is posted from its pull request's page, where it is read;
+  - a finding's explanation in the preview: the preview document carries its severity, place, title and the pass;
+  - tabs for the other groups on a group's page: its document holds one group, and the way back beside the title leads to
+    all of them;
+  - the group-by control and a sort control: the documents are made by group, oldest first;
+  - "Show the other N": a list shows every row it was sent, and says how many there are when it was cut;
+  - "Why things land here" and the Approval rules panels: they explain rules, which live in the settings, not in a list's
+    document.
 - **Errors.** A list that cannot be read shows the same banner as any screen ("PRowlet answered with an error since ...").
   An address that names a group or list that does not exist (`#/needs-you/nonsense`) is not a screen of this page: the
   client's route returns nothing for it, so it opens Home and nothing is fetched. Only a direct call to the API for a
