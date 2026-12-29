@@ -263,7 +263,9 @@
 .s-retrying .o-wave {
   animation: owlWave 1.6s ease-out infinite;
 }
-
+.s-retrying .w2 {
+  animation-delay: 0.22s;
+}
 @keyframes owlBlinkA {
   0%,
   2.6%,

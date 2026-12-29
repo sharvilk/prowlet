@@ -486,10 +486,15 @@ a.side-row[aria-current='page'] {
   color: var(--text-2);
 }
 
+.side-row.l1 {
+  padding-left: 36px;
+  min-height: 23px;
+}
 .side-row.l2 {
   padding-left: 51px;
   min-height: 23px;
 }
+.side-row.l1,
 .side-row.l2 {
   gap: var(--space-8);
 }
