@@ -390,6 +390,17 @@ describe('when the threads are read', () => {
     assert.deepEqual(step.answered, [{ id: 'k1', thread: 10 }])
   })
 
+  it('once, also when a refused request for changes is written again as a Comment', async () => {
+    const serious = finding('b', { severity: 'blocker' })
+    const t = answered([serious, settled], thread(10, settled), { requestChanges: true })
+    t.w.changeWith(() => ({ ok: false, kind: 'forbidden' as WriteFailureKind, message: 'x' }))
+    const step = await t.step()
+    assert.equal(t.w.changed().length, 1)
+    assert.equal(t.w.commented().length, 1)
+    assert.equal(t.asked.reads, 1)
+    assert.deepEqual(step.answered, [{ id: 'k1', thread: 10 }])
+  })
+
   it('once, and the marks are kept, when the answer to the post is lost and the review is found', async () => {
     const t = answered([settled], thread(10, settled), {
       reviewsLater: [
