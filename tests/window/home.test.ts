@@ -18,6 +18,7 @@ type Render = {
   kpiStrip(inbox: unknown, now: number): Node
   homeAlert(inbox: unknown): Node | null
   chartWords(bucket: unknown): string
+  dollars(amount: number): string
   compactDuration(ms: number): string
   newHomeUi(): Ui
   chooseList(ui: Ui, name: string): Ui
@@ -930,6 +931,47 @@ describe('what is being reviewed', () => {
     assert.doesNotMatch(words(view), /Nothing is being reviewed/)
   })
 
+  const stopped = {
+    ...health,
+    service: { running: false, pid: null },
+    interrupted: true,
+  }
+
+  it('puts no figure of the line beside a review that was cut off', () => {
+    const data = inbox({ health: stopped }, { reviewing: [job(7, ago(4 * MIN))] })
+    data.home.kpis.queue.queued = 3
+    const text = words(render.homeView(data, NOW))
+    assert.match(text, /InterruptedJob 7/)
+    assert.match(text, /PRowlet stopped during this review\./)
+    assert.doesNotMatch(text, /so far/)
+  })
+
+  it('says reviews when two were cut off, which take no place', () => {
+    for (const places of [1, 3]) {
+      const reviewing = [job(7, ago(4 * MIN)), job(8, ago(MIN))]
+      const text = words(
+        render.homeView(inbox({ health: { ...stopped, places } }, { reviewing }), NOW),
+      )
+      assert.match(text, /PRowlet stopped during these reviews\./)
+      assert.doesNotMatch(text, / places/)
+    }
+  })
+
+  it('counts the places taken only while they are enough for what runs', () => {
+    const text = (places: number): string => {
+      const reviewing = [job(7, ago(4 * MIN)), job(8, ago(MIN))]
+      return words(render.homeView(inbox({ health: { ...health, places } }, { reviewing }), NOW))
+    }
+    assert.match(text(3), /2 of 3 places/)
+    assert.doesNotMatch(text(1), / places/)
+  })
+
+  it('writes an amount over a thousand dollars with a comma', () => {
+    assert.equal(render.dollars(1234.56), '$1,234.56')
+    assert.equal(render.dollars(0), '$0.00')
+    assert.equal(render.dollars(6.5), '$6.50')
+  })
+
   it('lists the next queued reviews in order, how many more wait, and that reviews are paused when they are', () => {
     const data = inbox(
       { health: { ...health, paused: { by: 'you', since: null } } },
@@ -1292,9 +1334,10 @@ describe('Home with several reviews at once', () => {
     assert.match(words([render.kpiStrip(data(3), NOW)]), /up to 3 at once/)
   })
 
-  it('says today’s words with one place', () => {
+  it('says how many run by what runs, also when only one place is left', () => {
     const text = words(render.homeView(data(undefined), NOW))
-    assert.match(text, /the pass in progress is not shown/)
+    assert.match(text, /the passes in progress are not shown/)
+    assert.doesNotMatch(text, / places/)
     assert.doesNotMatch(text, /waits for/)
     assert.match(words([render.kpiStrip(data(undefined), NOW)]), /one at a time/)
   })

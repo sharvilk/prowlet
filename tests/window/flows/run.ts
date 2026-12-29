@@ -1569,10 +1569,17 @@ flow('brand', async ({ page }, step) => {
     await sleep(300)
     for (const state of states) {
       await shapeOf(state)
-      await page.waitFor(
-        `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
-        `the ${state} owl to stand still under reduced motion`,
-      )
+      await page
+        .waitFor(
+          `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
+          `the ${state} owl to stand still under reduced motion`,
+        )
+        .catch(async (error: Error) => {
+          const moving = await page.eval<string>(
+            `matchMedia('(prefers-reduced-motion: reduce)').matches + ' ' + document.getElementById('owl').getAnimations({ subtree: true }).map((a) => (a.animationName ?? a.transitionProperty) + ' ' + a.playState + ' on ' + (a.effect.target.getAttribute('class') ?? '')).join(', ')`,
+          )
+          throw new Error(`${error.message}; reduced: ${moving}`)
+        })
     }
     await page.reducedMotion(false)
     await shapeOf('idle')

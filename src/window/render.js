@@ -292,7 +292,11 @@ export function timeNode(iso, now, withDate) {
 }
 
 export const number = (n) => new Intl.NumberFormat('en-US').format(n)
-export const dollars = (n) => `$${n.toFixed(2)}`
+const cents = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+export const dollars = (n) => `$${cents.format(n)}`
 
 const KIND_WORDS = {
   draft_ready: 'Draft ready',
@@ -1829,7 +1833,7 @@ function barState(health, unreachable = false) {
   return { word: 'Running', class: 'running' }
 }
 
-const severalCut = (health) => (health.places ?? 1) > 1 && health.queue.reviewing > 1
+const severalCut = (health) => health.queue.reviewing > 1
 
 /**
  * The status bar's count of reviews under way. A service that stopped reviews nothing: what it was on was cut off. One

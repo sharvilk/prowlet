@@ -716,7 +716,6 @@ function todayBodies(inbox, now, ui) {
   const state = running(inbox, now)
   const total = home.kpis.needsYou.total
   const folded = total > FOLD_ABOVE
-  const places = inbox.health.places ?? 1
   const finished = finishedRows(inbox)
   const lineRows = home.next.map((j, i) => tableRow(lineView(j, i, now, state)))
   const bodies = []
@@ -743,10 +742,7 @@ function todayBodies(inbox, now, ui) {
     bodies.push(
       body([
         folded
-          ? sectionRow(
-              runningWords('Under review', !state.cut),
-              places > 1 ? `${state.jobs.length} of ${places} places` : null,
-            )
+          ? sectionRow(runningWords('Under review', !state.cut), placesTaken(inbox, state))
           : null,
         state.jobs.map((j, i) => tableRow(reviewingView(j, i, now, state))),
       ]),
@@ -973,10 +969,20 @@ function nextInLine(inbox, now, state) {
   )
 }
 
+/**
+ * How many places are taken. Null when there is only one, when the number was lowered while more run, and for
+ * reviews that were cut off, which hold none.
+ */
+function placesTaken(inbox, state) {
+  const places = inbox.health.places ?? 1
+  const taken = state.jobs.length
+  return places > 1 && taken <= places && !state.cut ? `${taken} of ${places} places` : null
+}
+
 /** What is said when a review cannot be followed further than this. */
 function reviewNote(inbox, state) {
   if (state.jobs.length === 0) return null
-  const several = (inbox.health.places ?? 1) > 1 && state.jobs.length > 1
+  const several = state.jobs.length > 1
   const words = state.cut
     ? several
       ? `PRowlet stopped during these reviews. ${START_SERVICE} They run again.`
@@ -987,18 +993,23 @@ function reviewNote(inbox, state) {
   return h('p', { class: 'hm-pass-note' }, words)
 }
 
-/** The one large figure beside the owl: minutes of the review, the wait for Claude, or how many are in line. */
+/**
+ * The one large figure beside the owl: minutes of the review, the wait for Claude, or how many are in line. None
+ * beside a review that was cut off or last read a while ago: a count of others would read as its own.
+ */
 function owlFigure(inbox, now, state) {
   const limit = inbox.health.usageLimit
-  if (state.jobs.length > 0 && !state.cut && !state.lost)
-    return [compactDuration(now - Date.parse(state.jobs[0].at)), 'so far']
+  if (state.jobs.length > 0)
+    return state.cut || state.lost
+      ? null
+      : [compactDuration(now - Date.parse(state.jobs[0].at)), 'so far']
   if (limit !== null && Date.parse(limit.until) > now)
     return [compactDuration(Date.parse(limit.until) - now), 'to go']
   return [number(inbox.home.kpis.queue.queued), 'in line']
 }
 
 function oneReview(inbox, now, state, owlIs) {
-  const [figure, after] = owlFigure(inbox, now, state)
+  const figure = owlFigure(inbox, now, state)
   const job = state.jobs[0]
   const value = job !== undefined && !state.cut && !state.lost ? reviewShare(job, now) : null
   const word =
@@ -1017,8 +1028,8 @@ function oneReview(inbox, now, state, owlIs) {
         'div',
         { class: 'hm-owl-say' },
         h('h2', { id: 'now-h' }, word),
-        h('p', { class: 'hm-big' }, figure),
-        h('p', { class: 'hm-after' }, after),
+        figure === null ? null : h('p', { class: 'hm-big' }, figure[0]),
+        figure === null ? null : h('p', { class: 'hm-after' }, figure[1]),
       ),
     ),
     job === undefined
@@ -1049,13 +1060,13 @@ function oneReview(inbox, now, state, owlIs) {
 }
 
 function severalReviews(inbox, now, state, owlIs) {
-  const places = inbox.health.places ?? 1
+  const taken = placesTaken(inbox, state)
   return [
     h(
       'div',
       { class: 'hm-head' },
       h('h2', { id: 'now-h' }, runningWords('Reviewing now', !state.cut)),
-      h('span', { class: 'card-aside' }, `${state.jobs.length} of ${places} places`),
+      taken === null ? null : h('span', { class: 'card-aside' }, taken),
     ),
     h(
       'ul',
