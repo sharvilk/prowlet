@@ -67,7 +67,7 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     assert.match(FINDING_SHAPE, /body is at most three short sentences/)
     assert.match(
       FINDING_SHAPE,
-      /what breaks, the concrete case that triggers it; what to do about it goes into fix/,
+      /what breaks and the concrete case that triggers it\. What to do about it goes into fix/,
     )
     assert.match(FINDING_SHAPE, /Do not restate the pull request or the code the reader can see/)
     assert.match(FINDING_SHAPE, /A nit's body is one sentence at most/)
@@ -313,7 +313,7 @@ describe('a posted nit and diagram', () => {
     )
     return { ...make(), nits: [kept, general], folded: { n: [other], m: [other] } }
   }
-  const ALSO = 'The same problem also shows at `src/a.ts:40`.'
+  const ALSO = `The same goes for ${fileLink(REPO, HEAD, 'src/a.ts', 40)}.`
   /** The general nit as the review's own list writes it, with what stands under it. */
   const listedNit = (...under: string[]): string =>
     `- ${fileLink(REPO, HEAD, 'src/a.ts')} title m\n${under.map((part) => `  ${part}`).join('\n\n')}`
@@ -329,7 +329,7 @@ describe('a posted nit and diagram', () => {
       )
       assert.equal(
         call.comments.find((c) => c.line === 20)?.body,
-        `**nit: title n**\n\nRename it to match the file.\n\n${ALSO}`,
+        `🟡 **title n**\n\nRename it to match the file.\n\n${ALSO}`,
       )
       assert.ok(
         call.body.includes(BLOCK_BODY) || call.comments.some((c) => c.body.includes(BLOCK_BODY)),
@@ -384,7 +384,7 @@ describe('a posted nit and diagram', () => {
 
   it('posts a nit with no folded places as its place, title and first sentence only', async () => {
     const call = await post({}, { ...make(), nits: make().nits })
-    assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${NIT_BODY}`)
+    assert.equal(call.comments.find((c) => c.line === 20)?.body, `🟡 **title n**\n\n${NIT_BODY}`)
     assert.ok(call.body.includes(listedNit(NIT_BODY)), call.body)
   })
 
@@ -392,10 +392,10 @@ describe('a posted nit and diagram', () => {
     const call = await post({ nitDetail: 'title' }, folded(LONG_NIT))
     assert.ok(!call.body.includes('Rename it'), call.body)
     assert.ok(call.body.includes(listedNit(alsoListed())), call.body)
-    assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${ALSO}`)
+    assert.equal(call.comments.find((c) => c.line === 20)?.body, `🟡 **title n**\n\n${ALSO}`)
     const plain = await post({ nitDetail: 'title' })
     assert.ok(plain.body.includes(`- ${fileLink(REPO, HEAD, 'src/a.ts')} title m\n\n`), plain.body)
-    assert.equal(plain.comments.find((c) => c.line === 20)?.body, '**nit: title n**')
+    assert.equal(plain.comments.find((c) => c.line === 20)?.body, '🟡 **title n**')
   })
 
   it('posts a nit with its whole body under "full"', async () => {
@@ -403,7 +403,7 @@ describe('a posted nit and diagram', () => {
     assert.ok(call.body.includes(listedNit(LONG_NIT, alsoListed())), call.body)
     assert.equal(
       call.comments.find((c) => c.line === 20)?.body,
-      `**nit: title n**\n\n${LONG_NIT}\n\n${ALSO}`,
+      `🟡 **title n**\n\n${LONG_NIT}\n\n${ALSO}`,
     )
   })
 
@@ -451,7 +451,7 @@ describe('a posted nit and diagram', () => {
 
   it('always keeps the body of a blocking finding', async () => {
     const call = await post({ nitDetail: 'title' }, { ...make(), nits: [] })
-    assert.equal(call.comments[0]?.body, `**major: title b**\n\n${BLOCK_BODY}`)
+    assert.equal(call.comments[0]?.body, `💬 **title b**\n\n${BLOCK_BODY}`)
     const asQuestion = make()
     const q = await post(
       { nitDetail: 'title' },
@@ -486,7 +486,7 @@ describe('a posted nit and diagram', () => {
     const call = await post({}, make({ diagram: FLOW }))
     assert.equal(
       call.comments[0]?.body,
-      `**major: title b**\n\n${BLOCK_BODY}\n\n\`\`\`text\n${FLOW}\n\`\`\``,
+      `💬 **title b**\n\n${BLOCK_BODY}\n\n\`\`\`text\n${FLOW}\n\`\`\``,
     )
   })
 

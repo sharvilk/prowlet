@@ -109,7 +109,7 @@ describe('the prompts and a fix', () => {
   it('asks a finder for it, apart from the body', () => {
     assert.match(FINDING_SHAPE, /suggestion, fix, diagram and claim are optional/)
     assert.match(FINDING_SHAPE, /- fix \(optional\): one plain sentence that says what to change/)
-    assert.match(FINDING_SHAPE, /what to do about it goes into fix/)
+    assert.match(FINDING_SHAPE, /What to do about it goes into fix/)
   })
 
   it('shows it to the cross-examiner and the verifier beside the body, and no key without one', () => {

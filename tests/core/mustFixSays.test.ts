@@ -75,8 +75,8 @@ describe('the list at the top of a Comment', () => {
     assert.deepEqual(listed(body, WAIT), ['A name that hides', 'A comment that lies'])
     assert.ok(body.indexOf(FIX) < body.indexOf(WAIT))
     const inline = comments.map((c) => c.body)
-    assert.ok(inline.some((b) => b.startsWith('**major, fix before merging: Pager')))
-    assert.ok(inline.some((b) => b.startsWith('**minor: A name that hides**')))
+    assert.ok(inline.some((b) => /^🔴 \*\*Pager[^\n]*\nThis needs a fix before merging\./.test(b)))
+    assert.ok(inline.some((b) => b.startsWith('🟡 **A name that hides**\nThis can wait.')))
   })
 
   it('says "Fix first" on a pull request merged meanwhile, after the line that says so', async () => {
@@ -88,7 +88,7 @@ describe('the list at the top of a Comment', () => {
     assert.ok(body.indexOf('Merged while it was being read') < body.indexOf(LATER))
     assert.match(body, /^3 things are worth fixing in a follow-up\.$/m)
     const inline = comments.map((c) => c.body)
-    assert.ok(inline.some((b) => b.startsWith('**major, fix first: Pager')))
+    assert.ok(inline.some((b) => /^🔴 \*\*Pager[^\n]*\nFix first\./.test(b)))
 
     const strict = await commentOf(MIXED, { pull, approve: true, approvalMode: 'strict' })
     assert.equal(listed(strict.body, LATER).length, 5)
@@ -115,9 +115,11 @@ describe('the list at the top of a Comment', () => {
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.deepEqual(listed(body, FIX), ['Is this locked'])
-    assert.match(under(body, 'Is this locked'), /^This one could not be settled from the code\./)
-    assert.doesNotMatch(body, /❓/, 'asked for once, among what to fix first')
+    assert.deepEqual(listed(body, '**❓ To answer before merging**'), ['Is this locked'])
+    assert.match(body, /^\d\. Is this locked: \[/m)
+    assert.match(body, /^This one could not be settled from the code, and it decides/m)
+    assert.deepEqual(listed(body, FIX), [])
+    assert.doesNotMatch(body, /\*\*❓ (A question|Questions)\*\*/, 'asked once')
   })
 
   it('is not there when nothing holds, on an approval with comments, or with fix_first off', async () => {
@@ -135,7 +137,7 @@ describe('the list at the top of a Comment', () => {
     const off = await commentOf(MIXED, { fixFirst: false })
     assert.doesNotMatch(off.body, RANKED)
     assert.equal(listed(off.body, '**💬 Comments**').length, 5)
-    assert.ok(off.comments.every((c) => !c.body.includes('fix before merging')))
+    assert.ok(off.comments.every((c) => c.body.startsWith('💬 ')))
   })
 })
 
@@ -151,7 +153,7 @@ describe('the list under each mode', () => {
     assert.deepEqual(listed(body, FIX), ['A name that hides', 'A comment that lies'])
     assert.equal(under(body, 'A name that hides'), 'PRowlet approves nothing above a nit here.')
     assert.doesNotMatch(body, RANKED_TO_WAIT)
-    assert.ok(comments.every((c) => c.body.startsWith('**minor, fix before merging: ')))
+    assert.ok(comments.every((c) => /^🔴 [^\n]*\nThis needs a fix before merging\./.test(c.body)))
   })
 
   it('says strict’s sentence for a minor nobody answered for', async () => {

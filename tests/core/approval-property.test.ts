@@ -388,7 +388,11 @@ describe('property: an approval is written exactly when every gate holds, at bot
       for (const sent of t.w.commented()) {
         const said = reasonSaid(sent.body)
         if (said === undefined) continue
-        const summary = step.notification?.summary ?? ''
+        // a hold that waits for the checks says so after the reason, which the review's own sentence promises
+        const summary = (step.notification?.summary ?? '').replace(
+          ', and an approval with these comments waits for them to pass.',
+          '.',
+        )
         const exact = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
           (why) =>
             summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.` ||
