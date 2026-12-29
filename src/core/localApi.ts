@@ -1355,25 +1355,28 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       foldDuplicates: config.publishing.foldDuplicates,
       dismissals: store.listDismissals(key, number),
     })
+    const story = pullStory(
+      view,
+      detail,
+      seenOf(
+        view,
+        store.pullSince(key, number, record?.jobId ?? null),
+        newestOutcome,
+        config.rereview.onNewCommits,
+        record !== null && store.isApprovalSettled(record.jobId),
+      ),
+    )
+    // a newer review dropped because the pull request ended leaves the kept one to speak, so the times are its own
+    const keptSpeaks = newestJob?.state === 'dropped' && story.ended !== null && record !== null
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
       request: requestStateOf(store.newestChangeRequest(key, number)),
       detail,
-      course: courseOf(runs, newestJob?.id),
+      course: courseOf(runs, keptSpeaks ? record.jobId : newestJob?.id),
       // only the page of a running review shows how long the others took, so only it reads them
       ...(newestJob?.state === 'reviewing' ? { recentTookMs: recentTook(store, now) } : {}),
-      story: pullStory(
-        view,
-        detail,
-        seenOf(
-          view,
-          store.pullSince(key, number, record?.jobId ?? null),
-          newestOutcome,
-          config.rereview.onNewCommits,
-          record !== null && store.isApprovalSettled(record.jobId),
-        ),
-      ),
+      story,
       draft:
         waiting === null
           ? null

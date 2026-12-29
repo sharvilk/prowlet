@@ -489,14 +489,16 @@ const DECISION_WORDS = {
 }
 
 const FOLLOWS = 'What was found can follow later.'
-/** An approval can stand over small findings: the gate's sentence would then contradict it. */
-const followsLater = (detail) => detail?.postedKind === 'approval' && detail.gate === 'REVISE'
-const gateWords = (detail) => (followsLater(detail) ? FOLLOWS : GATE_WORDS[detail?.gate])
-const shortGate = (detail) =>
-  followsLater(detail) ? 'what was found can follow later' : SHORT_GATE[detail.gate]
+/** An approval that stands can stand over small findings: the gate's sentence would then contradict it. */
+const followsLater = (detail, story) =>
+  detail?.postedKind === 'approval' && detail.gate === 'REVISE' && !story?.takenBack
+const gateWords = (detail, story) =>
+  followsLater(detail, story) ? FOLLOWS : GATE_WORDS[detail?.gate]
+const shortGate = (detail, story) =>
+  followsLater(detail, story) ? 'what was found can follow later' : SHORT_GATE[detail.gate]
 
 /** How it was read: one row per recorded pass with its result, time, cost and a bar as long as its time, then the gate. */
-export function passPanel(detail) {
+export function passPanel(detail, story = null) {
   // The reason every REVISE has is already in the gate sentence; the others say what else mattered.
   const gate = detail.reasons
     .filter((r) => r !== 'surviving_finding')
@@ -551,7 +553,7 @@ export function passPanel(detail) {
       h(
         'span',
         { class: 'gate-text' },
-        `${gateWords(detail) ?? ''}${gate === '' ? '' : ` Also: ${gate}.`} ${DECISION_WORDS[detail.postedKind] ?? ''}`.trim(),
+        `${gateWords(detail, story) ?? ''}${gate === '' ? '' : ` Also: ${gate}.`} ${DECISION_WORDS[detail.postedKind] ?? ''}`.trim(),
       ),
     ),
   )
@@ -827,13 +829,13 @@ function severityGroups(kept, card) {
 }
 
 /** The one-line summary of a review: severities, files, the gate, what was posted, passes and time. */
-export function summaryLine(detail) {
+export function summaryLine(detail, story = null) {
   const files = detail.filesInFull.length + detail.filesDiffOnly.length
   const posted = DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '')
   return [
     countsLine(detail.counts) || 'No finding stood',
     files === 0 ? null : plural(files, 'file read', 'files read'),
-    shortGate(detail) ?? null,
+    shortGate(detail, story) ?? null,
     posted ?? null,
     detail.passes.length === 0 ? null : plural(detail.passes.length, 'pass', 'passes'),
   ]
@@ -1351,7 +1353,7 @@ function detailPanels(doc, now, empty, waiting, inbox) {
         : statusLine(
             statusOf(doc, {
               waiting,
-              gate: gateWords(detail) ?? null,
+              gate: gateWords(detail, doc.story) ?? null,
               short,
               draft: draftWords(doc),
             }),
@@ -1370,7 +1372,7 @@ function detailPanels(doc, now, empty, waiting, inbox) {
   )
   const side = reading ? [...readingSide(doc, now, inbox), figures(doc, true)] : [figures(doc)]
   // how the review shown was read, also while a newer one runs
-  const read = detail === null ? [] : [passPanel(detail), filesPanel(detail)]
+  const read = detail === null ? [] : [passPanel(detail, doc.story), filesPanel(detail)]
   const beside = compact([...side, ...read])
   return [beside.length === 0 ? main : columns([main], beside, 'About this review')]
 }
@@ -1479,7 +1481,7 @@ export function pullView(doc, now, tab = 'detail', ask = undefined, inbox = null
         : { href: `#/posted/${list}`, words: situation.from ?? situation.words }
   const summary =
     (doc.detail ?? null) !== null
-      ? summaryLine(doc.detail)
+      ? summaryLine(doc.detail, doc.story)
       : situation?.name === 'reviewing' && runningWords('Reviewing now') === 'Reviewing now'
         ? 'PRowlet is reading it now.'
         : null

@@ -25,7 +25,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- The window reads better with a full day in it: long repository names give up the owner first, finished lists give the pull request more room, and a posted Comment, an approval with small findings, a review dropped by a merge and a pass that did not finish each say what happened.
+- The window reads better with a full day in it: long repository names give up the owner first, finished lists give
+  the pull request more room, a finding's title has no stray backslash, and a posted Comment, an approval with small
+  findings, a review dropped by a merge and a pass that did not finish each say what happened.
 - A list, a table or the side column no longer jumps back to its top when the window reads again, and opened parts of a
   pull request stay open.
 - When PRowlet stops, the owl, Home and the status bar say so at the same moment.

@@ -208,10 +208,17 @@ flow('open', async ({ page }, step) => {
     )
     assert.equal(still, 'none')
     // what stands before and after an element moves on its own, and only this list has it
-    const all = await page.eval<string>(
-      `document.getAnimations().map((a) => (a.animationName ?? a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? '')).join(', ')`,
-    )
-    assert.equal(all, '', 'something still moves under reduced motion')
+    const moves = (): Promise<string> =>
+      page.eval<string>(
+        `document.getAnimations().map((a) => (a.animationName ?? a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? '')).join(', ')`,
+      )
+    // a short transition that had begun may end; what repeats is still there after two seconds
+    let all = await moves()
+    for (let i = 0; all !== '' && i < 20; i++) {
+      await sleep(100)
+      all = await moves()
+    }
+    assert.equal(all, '', `still moves under reduced motion: ${all}`)
     await page.reducedMotion(false)
   })
 })
@@ -995,6 +1002,29 @@ flow('a long name in a narrow place', async ({ page }, step) => {
       assert.deepEqual(drawn, ['false,false,false', 'false,true,false', 'true,true,false'])
     },
   )
+  await step('an author with room for a letter or two goes, and one with more stays', async () => {
+    const drawn = await page.eval<boolean[]>(`(async () => {
+      const { repoName, toDom, h } = await import('/render.js')
+      const box = document.createElement('div')
+      const line = () => toDom(document, h('span', { class: 'row-sub' }, h('span', { class: 'repo' }, repoName('acmecorp/shop_server')), h('span', { class: 'who cut' }, 'riley-longname')))
+      const probe = line()
+      probe.style.width = 'max-content'
+      document.querySelector('#screen').append(probe)
+      const name = probe.querySelector('.repo').getBoundingClientRect().width
+      probe.remove()
+      for (const room of [30, 70]) {
+        const row = line()
+        row.style.width = name + room + 'px'
+        box.append(row)
+      }
+      document.querySelector('#screen').append(box)
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const out = [...box.querySelectorAll('.who')].map((w) => w.classList.contains('bare'))
+      box.remove()
+      return out
+    })()`)
+    assert.deepEqual(drawn, [true, false])
+  })
   await step('a finished list gives its room to the pull request', async () => {
     await go(page, '#/posted/approved', "!!document.querySelector('#screen .ltable .lrow')")
     const wide = await page.eval<number[]>(

@@ -723,7 +723,8 @@ const AUTHOR_ROOM = 40
 /**
  * Every drawn repository name, after each change of the page. An ellipsis cuts between letters, which leaves up to a
  * letter's width blank before the slash, so a shortened owner gets exactly the width of the letters that fit; with room
- * for fewer than three it goes, and its slash with it. All widths are read before any is written.
+ * for fewer than three it goes, and its slash with it. The names are measured together, then drawn, then the authors
+ * are, so a page is laid out twice however many rows it has.
  */
 function fitRepoNames() {
   const names = [...document.querySelectorAll('.rname')]
@@ -745,7 +746,11 @@ function fitRepoNames() {
     const width = (letters) => pen.measureText(`${head.textContent.slice(0, letters)}\u2026`).width
     let letters = head.textContent.length - 1
     while (letters >= OWNER_LETTERS && width(letters) > room) letters -= 1
-    cuts.push({ name, head, width: letters < OWNER_LETTERS ? null : Math.ceil(width(letters)) })
+    cuts.push({
+      name,
+      head,
+      width: letters < OWNER_LETTERS ? null : Math.min(room, Math.ceil(width(letters))),
+    })
   }
   for (const cut of cuts) {
     if (cut.width === null) cut.name.classList.add('bare')

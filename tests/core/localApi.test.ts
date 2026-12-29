@@ -2,8 +2,9 @@
 // session cookie, token), every endpoint's shape against the views, that the GitHub token is in no body, and the
 // once-a-minute refusal log.
 
+import { findingsViewOf } from '../../src/core/findingDismissals.js'
 import { WITHDRAWN_LINES } from '../../src/core/history.js'
-import { figuresFrom } from '../../src/core/rowFigures.js'
+import { REVIEW_STARTED, figuresFrom } from '../../src/core/rowFigures.js'
 import assert from 'node:assert/strict'
 import { pullStory } from '../../src/core/pullStory.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -352,6 +353,51 @@ const enqueueHead = (n: number, headSha: string): void => {
     },
     { ...job(n), headSha },
   )
+}
+
+/** A finished review of a claimed job with one major finding and a draft, unless the test says otherwise. */
+const saveReview = (
+  claimed: { id: number; headSha: string; baseSha: string },
+  over: Partial<NewReviewRecord> = {},
+): void => {
+  store.saveReviewRecord({
+    jobId: claimed.id,
+    repo: 'acme/api',
+    number: 412,
+    headSha: claimed.headSha,
+    baseSha: claimed.baseSha,
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [
+      {
+        id: 'f1',
+        severity: 'major',
+        category: 'correctness',
+        file: 'src/uploader.ts',
+        line: 12,
+        endLine: null,
+        text: 'The retry runs late\nIt retries after the file is gone.',
+        kept: true,
+        lens: 'correctness',
+        verdict: 'confirmed',
+      },
+    ],
+    draftText: 'body',
+    coverage: { readInFull: ['src/uploader.ts'], diffOnly: [], deleted: [], binary: [] },
+    lenses: [{ lens: 'correctness', ran: true, findings: 1, why: null }],
+    postedKind: 'draft',
+    reviewId: 5150,
+    model: null,
+    costUsd: 0.5,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: 900,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: T0 - 2 * HOUR,
+    ...over,
+  })
 }
 
 describe('the guards', () => {
@@ -1414,43 +1460,7 @@ describe('the endpoints', () => {
       postedHead: claimed.headSha,
       repositoryId: '5001',
     })
-    store.saveReviewRecord({
-      jobId: claimed.id,
-      repo: 'acme/api',
-      number: 412,
-      headSha: claimed.headSha,
-      baseSha: claimed.baseSha,
-      gate: 'REVISE',
-      reasons: ['surviving_finding'],
-      findingsText: '',
-      findings: [
-        {
-          id: 'f1',
-          severity: 'major',
-          category: 'correctness',
-          file: 'src/uploader.ts',
-          line: 12,
-          endLine: null,
-          text: 'The retry runs late\nIt retries after the file is gone.',
-          kept: true,
-          lens: 'correctness',
-          verdict: 'confirmed',
-        },
-      ],
-      draftText: 'body',
-      coverage: { readInFull: ['src/uploader.ts'], diffOnly: [], deleted: [], binary: [] },
-      lenses: [{ lens: 'correctness', ran: true, findings: 1, why: null }],
-      postedKind: 'draft',
-      reviewId: 5150,
-      model: null,
-      costUsd: 0.5,
-      costPartial: false,
-      inputTokens: null,
-      outputTokens: 900,
-      cacheReadTokens: null,
-      cacheWriteTokens: null,
-      createdAt: T0 - 2 * HOUR,
-    })
+    saveReview(claimed)
     store.recordUsage(
       { jobId: claimed.id, repo: 'acme/api', number: 412, outcome: 'done' },
       [
@@ -1502,6 +1512,74 @@ describe('the endpoints', () => {
       { pass: 'correctness', ran: true, result: '1 found', durationMs: 52_000, costUsd: 0.5 },
     ])
     assert.equal(body.detail.attempt, 1)
+  })
+
+  it('/api/pull draws a title without its escaping, and keeps the reference a dismissal finds it by', async () => {
+    enqueue(412)
+    const claimed = store.claimNext(T0 - 3 * HOUR)
+    assert.ok(claimed)
+    const stored = 'The field canceled\\_at is never read'
+    store.finish(claimed.id, 'done', T0 - 2 * HOUR, 1)
+    saveReview(claimed, {
+      findings: [
+        {
+          id: 'f1',
+          severity: 'major',
+          category: 'correctness',
+          file: 'src/a.ts',
+          line: 1,
+          endLine: null,
+          text: `${stored}\nBody.`,
+          kept: true,
+          lens: 'correctness',
+          verdict: 'confirmed',
+        },
+      ],
+    })
+    const body = parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
+      findings: { holding: { title: string; ref: string }[] }
+    }
+    const [held] = body.findings.holding
+    assert.equal(held?.title, 'The field canceled_at is never read')
+    const view = findingsViewOf(store.getLatestReviewRecord('acme/api', 412), {}, [])
+    assert.equal(held?.ref, view?.holding[0]?.ref)
+    assert.equal(view?.holding[0]?.title, stored)
+  })
+
+  it('/api/pull gives the times of the review that speaks: the kept one when the end dropped a newer one', async () => {
+    enqueueHead(412, 'a'.repeat(40))
+    const claimed = store.claimNext(T0 - 3 * HOUR)
+    assert.ok(claimed)
+    store.addEvent(
+      {
+        kind: 'review_started',
+        repo: 'acme/api',
+        number: 412,
+        headSha: claimed.headSha,
+        detail: REVIEW_STARTED,
+      },
+      T0 - 3 * HOUR,
+    )
+    store.finish(claimed.id, 'done', T0 - 2 * HOUR, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 5150,
+      postedHead: claimed.headSha,
+      repositoryId: '5001',
+    })
+    saveReview(claimed, { postedKind: 'comment', draftText: null })
+    enqueueHead(412, 'b'.repeat(40))
+    const newer = store.claimNext(T0 - 40 * MIN)
+    assert.ok(newer)
+    store.retire(newer.id, 'dropped', 'the pull request is closed or merged', T0 - 30 * MIN)
+    const times = async (): Promise<{ startedAt: string | null }> =>
+      (
+        parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
+          course: { startedAt: string | null }
+        }
+      ).course
+    assert.equal((await times()).startedAt, null, 'open: the dropped review never began')
+    store.noteHeadSeen('acme/api', 412, 'b'.repeat(40), T0 - 20 * MIN, 'merged')
+    assert.equal((await times()).startedAt, new Date(T0 - 3 * HOUR).toISOString())
   })
 
   it('/api/pull and /api/inbox say a pull request is queued with its place, then reviewing now', async () => {

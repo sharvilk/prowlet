@@ -1163,9 +1163,9 @@ What the window does and does not show, by choice:
 
 - A table's figure under a minute is "<1 m", read out as "under 1 minute"; sentences keep "under 1 m".
 - "Not approved because: ..." is shown in a column as the reason alone; the tooltip keeps the sentence.
-- An approval over small findings says "What was found can follow later." instead of the gate's sentence, on the
+- An approval that stands over small findings says "What was found can follow later." instead of the gate's sentence, on the
   status line, the summary line and "How it was read".
 - On a merged or closed pull request with a kept review, a newer review that was dropped does not turn the chip to
-  "Dropped", and why it was dropped is not said.
+  "Dropped", and the top of the card does not say why it was dropped ("Everything recorded" does).
 - A finding's title is shown without the escaping GitHub's Markdown needs; the stored text, and every key made from
   it, keep it.

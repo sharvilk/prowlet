@@ -1361,7 +1361,7 @@ export function panel(id, title, count, ...body) {
 export const pullLabel = (repo, num) =>
   repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
 
-/** The name of a pull request as it is drawn in lists: a long repository name is cut in the middle (`repoName`), the number never is. */
+/** The name of a pull request as it is drawn in lists: a long name gives up its owner first (`repoName`), the number never is cut. */
 export function pullTag(repo, num, extra = '') {
   const full = pullLabel(repo, num)
   const attrs = { class: `label ${extra}`.trim(), title: full }

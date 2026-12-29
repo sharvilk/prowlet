@@ -101,7 +101,7 @@ export type DetailFinding = {
 
 export type DetailPass = {
   pass: string
-  /** False for a lens that was left out, with its stored reason in `result`. */
+  /** False for a lens that was left out or did not finish, with its stored reason in `result`. */
   ran: boolean
   result: string | null
   durationMs: number | null
@@ -270,7 +270,7 @@ const UNFINISHED = 'did not finish'
 function resultOf(pass: string, record: StoredReviewRecord): string | null {
   const lens = record.lenses.find((l) => l.lens === pass)
   if (lens !== undefined) {
-    // a pass that began and brought nothing usable did run: its time and cost stand beside these words
+    // a pass that began and brought nothing usable did run, and may have cost something
     if (!lens.ran && lens.why === UNFINISHED) return UNFINISHED
     if (!lens.ran) return `not run: ${lens.why ?? 'no reason kept'}`
     return lens.why === null
