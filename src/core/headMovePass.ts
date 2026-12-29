@@ -112,6 +112,8 @@ export type HeadMovePassDeps = {
     | 'logApproval'
     | 'approvalLogged'
     | 'listLiveChangeRequests'
+    | 'listReviewRecords'
+    | 'listPullRetention'
     | 'liveChangeRequest'
     | 'changeRequestIds'
     | 'listLostChangeRequests'
@@ -153,6 +155,8 @@ export type HeadMovePassDeps = {
   leave?: readonly { repo: string; number: number }[]
   /** `[rereview] quiet_minutes`: how long the new head must have been the head first (with `onNewCommits`). Absent counts as 0. */
   quietMinutes?: number
+  /** `[rereview] keep_review_days`: how long a request on a closed pull request is watched; absent or 0, for ever. */
+  keepReviewDays?: number
   /**
    * Replaces the switch in code (`codeSwitch`) for the re-decision of a held approval. Only tests pass it, through
    * `Ports.approvalSwitchOverride` (`tests/lint/policy-switch-override.test.ts` pins where it may be named).
@@ -1061,6 +1065,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
             login,
             approval: passDeps.approval,
             headSettled: facts.headSettled === true,
+            ...(deps.keepReviewDays === undefined ? {} : { keepReviewDays: deps.keepReviewDays }),
             counts: report,
             log,
             queueReReview: (row) =>

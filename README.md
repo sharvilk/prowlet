@@ -854,8 +854,11 @@ merging**, those it rests on first.
 **How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
 vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
 is never touched. It dismisses its own request, with a fixed message, when a later review shows the problems gone (the
-follow-up check answered each one fixed, quoting the code), when you dismiss the findings it rests on, when you turn the
-repository's `request_changes` off or take it out of `config.toml`, and when the pull request is closed without merging.
+follow-up check answered each one fixed, quoting the code, and nothing else in that review reaches the level), when you
+dismiss the findings it rests on, and when you turn the repository's `request_changes` off or take it out of
+`config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
+is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
+stops and leaves the request on GitHub for you to dismiss.
 A new push to a pull request PRowlet holds a request on is reviewed again after the quiet period even where
 `[rereview] on_new_commits` is off, so the author can lift the request by fixing it. A request is never taken back on a
 guess: a finding that merely stops appearing keeps it.

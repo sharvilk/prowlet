@@ -117,6 +117,11 @@ function rig(
 
 type Rig = ReturnType<typeof rig>
 
+/** The owner turns requests off for the repository: the plainest reason a standing one is taken back. */
+const stopRequesting = (r: Rig): void => {
+  r.mutable.settings = { ...SETTINGS, requestChanges: false }
+}
+
 const kept = (id: string, over: Partial<KeptFinding> = {}): KeptFinding => ({
   id,
   severity: 'blocker',
@@ -289,27 +294,79 @@ const dismissalOf = (f: KeptFinding, over: { severity?: KeptFinding['severity'] 
 })
 
 describe('a pull request that closed or merged', () => {
-  it('closed without merging: the request is dismissed with its fixed message and the row is settled', async () => {
+  /** The pull request closed without merging, seen by a pass at T0 and stamped by the retention sweep. */
+  const closed = async (r: Rig): Promise<void> => {
+    r.pulls.set(1, { state: 'closed' })
+    await headMovePass(r.deps)
+    store.sweepRetention(T0, 7)
+  }
+  const DAY = 24 * 60 * 60_000
+
+  it('closed without merging: nothing is dismissed, and a reopening at the same commit finds the request standing', async () => {
+    const r = rig()
+    r.deps.keepReviewDays = 7
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    await closed(r)
+    r.clock.set(T0 + 6 * DAY)
+    await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), r.mutable.writerBuilds], [[], 0])
+    assert.equal(rowOf(1)?.state, 'standing')
+    r.pulls.set(1, { state: 'open' })
+    r.clock.set(T0 + 7 * DAY)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), report.queued, report.cleared], [[], 0, 0])
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('stayed closed for the retention time: the row is settled and the review is left on GitHub', async () => {
+    const r = rig()
+    r.deps.keepReviewDays = 7
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    await closed(r)
+    r.clock.set(T0 + 7 * DAY)
+    await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), r.mutable.writerBuilds], [[], 0])
+    assert.equal(rowOf(1), null)
+    assert.ok(store.listEvents(20).some((e) => e.detail.includes('stayed closed')))
+  })
+
+  it('with a retention of 0 days the row is kept for as long as it is closed', async () => {
+    const r = rig()
+    r.deps.keepReviewDays = 0
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    await closed(r)
+    r.clock.set(T0 + 400 * DAY)
+    await headMovePass(r.deps)
+    assert.deepEqual(dismissals(r), [])
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('closed, then dismissed by hand on GitHub: the row is settled and nothing is written', async () => {
+    const r = rig()
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    await closed(r)
+    r.reviews.set(1, [requestReview(OLD, 'DISMISSED')])
+    r.clock.set(T0 + DAY)
+    await headMovePass(r.deps)
+    assert.deepEqual(dismissals(r), [])
+    assert.equal(rowOf(1), null)
+  })
+
+  it('closed with the findings dismissed by the owner: taken back on the owner’s word', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed' })
     r.reviews.set(1, [requestReview()])
     request(1)
-    const report = await headMovePass(r.deps)
-    assert.deepEqual(dismissals(r), [
-      {
-        repo: REPO,
-        number: 1,
-        reviewId: REVIEW,
-        message: REQUEST_WITHDRAW_MESSAGES.request_closed,
-      },
-    ])
-    assert.equal(report.cleared, 1)
-    assert.equal(rowOf(1), null)
-    assert.ok(store.listEvents(20).some((e) => e.detail.includes('closed without merging')))
-    r.gh.clear()
+    store.dismissFinding({ ...dismissalOf(kept('F1')), number: 1 })
     await headMovePass(r.deps)
-    assert.equal(dismissals(r).length, 1, 'not dismissed again')
-    assert.deepEqual(r.gh.paths(), [], 'a settled row costs nothing')
+    assert.deepEqual(
+      dismissals(r).map((d) => d.message),
+      [REQUEST_WITHDRAW_MESSAGES.request_owner_dismissed],
+    )
   })
 
   it('merged: the row is settled and nothing is written, nor are the reviews read', async () => {
@@ -326,7 +383,7 @@ describe('a pull request that closed or merged', () => {
 describe('a request whose pull request has no outcome left to watch', () => {
   it('is still taken back: a forgotten outcome never hides a live row', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     store.forgetOutcomes(REPO, 1, T0)
@@ -798,9 +855,9 @@ describe('a request that is gone from GitHub', () => {
 })
 
 describe('paused', () => {
-  it('writes nothing and reads no reviews for a request that stands, even for a closed pull request, and clears after the resume', async () => {
+  it('writes nothing and reads no reviews for a request that stands, and clears after the resume', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     store.patchState({ paused: true })
@@ -827,7 +884,7 @@ describe('paused', () => {
 
   it('a stop the unreadable switch says (the state cannot be read) is the same as paused', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     const real = store.getState.bind(store)
@@ -881,7 +938,7 @@ describe('never a review that is not proved its own', () => {
   for (const [name, reviews] of unprovable) {
     it(`${name}: the request stays, the owner is told once, and nothing is written`, async () => {
       const r = rig()
-      r.pulls.set(1, { state: 'closed' })
+      stopRequesting(r)
       r.reviews.set(1, reviews)
       const id = request(1)
       r.clock.set(T0 + 90 * 60_000)
@@ -894,7 +951,7 @@ describe('never a review that is not proved its own', () => {
       assert.match(told[0]?.summary ?? '', /cannot confirm its earlier request for changes/)
       assert.equal(
         reads(r, 1),
-        1,
+        2,
         'after the first hour an unproven request is looked at every 30 minutes, not every pass',
       )
     })
@@ -933,7 +990,7 @@ describe('a dismissal that fails', () => {
 
   it('a refusal marks the row stuck, tells the owner once, is tried again with a growing wait, and the block lifts when it clears', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     const id = request(1)
     failWith(r, 'forbidden', 2)
@@ -972,7 +1029,7 @@ describe('a dismissal that fails', () => {
 
   it('after the first day a refused dismissal is tried once a day, no oftener', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     failWith(r, 'forbidden', 99)
@@ -1000,7 +1057,7 @@ describe('a dismissal that fails', () => {
 
   it('a server fault is not a refusal: no stuck mark, no notice, tried again', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     failWith(r, 'server', 1)
@@ -1015,7 +1072,7 @@ describe('a dismissal that fails', () => {
   it('a rate limit ends the pass: the next pull request is not looked at', async () => {
     const r = rig()
     for (const n of [1, 2]) {
-      r.pulls.set(n, { state: 'closed' })
+      stopRequesting(r)
       r.reviews.set(n, [requestReview()])
       request(n)
     }
@@ -1415,7 +1472,7 @@ describe('a pushed commit while a request stands', () => {
 describe('the request reserve', () => {
   it('a standing request is read through the guarded-free port while the reserve holds, so it is never left for the hourly reset', async () => {
     const r = rig()
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     const RESET_S = T0 / 1000 + 600
@@ -1438,7 +1495,7 @@ describe('the request reserve', () => {
 describe('a dry pass', () => {
   it('counts what it would take back, builds no writer and writes nothing', async () => {
     const r = rig({ dry: true })
-    r.pulls.set(1, { state: 'closed' })
+    stopRequesting(r)
     r.reviews.set(1, [requestReview()])
     request(1)
     request(2, { writing: true })
@@ -1569,15 +1626,74 @@ describe('what a pass costs', () => {
     store.patchState({ login: OWNER })
     store.pinRepository(REPO, '5001', T0)
     const gone = rig()
-    gone.pulls.set(1, { state: 'closed' })
+    stopRequesting(gone)
     gone.reviews.set(1, [requestReview()])
     request(1)
     await headMovePass(gone.deps)
     assert.equal(
       gone.gh.paths().length,
-      2,
-      'taken back: the pull request and its reviews, once each',
+      3,
+      'taken back: the pull request, the look that it is still there, and the proof before the dismissal',
     )
-    assert.equal(reads(gone, 1), 1)
+    assert.equal(reads(gone, 1), 2)
+  })
+})
+
+describe('a later review with the old problem fixed and a new one at its level', () => {
+  const F1 = kept('F1')
+  const F9 = kept('F9', { file: 'src/c.ts', line: 7 })
+  const later = (findings: KeptFinding[], over: Partial<NewReviewRecord> = {}) => {
+    request(1)
+    const next = finished(1, NEW, T0 - 20_000)
+    store.saveReviewRecord(
+      recordOf(next, 1, NEW, findings, {
+        coverage: answeredFixed([keyOf(F1)]),
+        lenses: FOLLOWUP,
+        ...over,
+      }),
+    )
+  }
+  const pass = async (r: Rig) => {
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [requestReview()])
+    for (const at of [0, 1, 25]) {
+      r.clock.set(T0 + at * 60 * 60_000)
+      await headMovePass(r.deps)
+    }
+  }
+
+  it('keeps the request standing over several passes', async () => {
+    const r = rig({ quietMinutes: 0 })
+    later([F9])
+    await pass(r)
+    assert.deepEqual(dismissals(r), [])
+    assert.equal(rowOf(1)?.state, 'standing')
+  })
+
+  it('also when the deeper reading did not finish', async () => {
+    const r = rig({ quietMinutes: 0 })
+    later([], {
+      lenses: [...FOLLOWUP, { lens: 'deep-trace', ran: false, findings: null, why: 'x' }],
+    })
+    await pass(r)
+    assert.deepEqual(dismissals(r), [])
+  })
+
+  it('is taken back once nothing new at the level is there', async () => {
+    const r = rig({ quietMinutes: 0 })
+    later([kept('F9', { severity: 'minor' })])
+    await pass(r)
+    assert.deepEqual(
+      dismissals(r).map((d) => d.message),
+      [REQUEST_WITHDRAW_MESSAGES.request_fixed],
+    )
+  })
+
+  it('is taken back once the owner dismissed the new one too', async () => {
+    const r = rig({ quietMinutes: 0 })
+    later([F9])
+    store.dismissFinding({ ...dismissalOf(F9), number: 1 })
+    await pass(r)
+    assert.equal(dismissals(r).length, 1)
   })
 })

@@ -4203,6 +4203,7 @@ from the request path ([Requesting changes](#requesting-changes)), which writes 
         │
         ├─ proveOwnRequest(row, the viewer's reviews)  ── clearable | settle (no write) | unsure (no write, tell the owner)
         ├─ requestStandingFromRecord(row, newest stored review, dismissals) ─ how many of the findings the request rests on are still open, or null
+        ├─ mayTakeBack(facts) ─ the one rule, asked by the publish step and by the head-move pass
         └─ decideRequestStep(facts) ─ one step per live row, each pass
 ```
 
@@ -4233,6 +4234,13 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 | the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
 
+**One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
+the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
+review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
+records, and the scan sentence on a review of that commit). The publish step fills it from the review it is writing up,
+the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
+and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
+
 ```text
  live row ──► row `writing`                          reconcile: read the reviews (no write): the marked review is the request (`standing`);
               │                                       the marked review a person dismissed ─► settled as dismissed, with the block;
@@ -4240,10 +4248,14 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
               ├─ the pull request is another repository's now ─► unprovable: a notice, no write
               ├─ PRowlet is paused ─────────────────────────────► wait: no write, no reviews read
               ├─ merged ────────────────────────────────────────► settle `merged`, no write
-              ├─ closed, not merged ────────────────────────────► clear (closed)
+              ├─ closed, not merged: it cannot merge, so nothing is taken back for closing
+              │     the newest review record or a dismissal lets go (the two rows below) ─► clear
+              │     closed for `keep_review_days` since the sweep first saw it ─► settle `closed`, no write
+              │     otherwise ─► keep
               ├─ configuration unreadable ──────────────────────► wait
               ├─ request_changes off, publish not post, a skip label or author ─► clear (stopped)
-              ├─ every finding the request rests on is settled in the newest review record of the pull request
+              ├─ every finding the request rests on is settled in the newest review record of the pull request,
+              │     and `mayTakeBack` allows it
               │     all by the owner's dismissal that is live now and still reaches the finding, or a note the owner still has
               │       and a review is given (the request's own record or a later one) ─► clear (owner_dismissed)
               │     a later review, of the commit the pull request is at, whose follow-up check ran and whose own
@@ -4256,6 +4268,13 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
               │     (never twice for a head, never for a draft; the request took the owner off the reviewers, so the follow-up counts as requested)
               └─ otherwise ─► keep
 ```
+
+**A closed pull request.** The request stays on it and the row stays at the slow pace. It ends on a merge, on a
+dismissal (by hand on GitHub, or of its findings), on a fix a stored review already shows, or after the pull request has
+stayed closed for `keep_review_days` (the time the retention sweep stamped in `pull_retention`; 0 keeps the row for
+ever). At that last end nothing is written on GitHub: the history says PRowlet stopped watching, and the request is the
+owner's to dismiss if the pull request is opened again. Reopened before that at the same commit, the request still stands
+and nothing new is posted. An approval of PRowlet's own is different: it is still dismissed when the pull request closes.
 
 A push alone clears nothing, and nothing is cleared on a guess. A request rests on named findings: the ledger row keeps their keys
 (the fingerprints the owner's dismissals use, written with the row). It is taken back only when every one of them is settled by

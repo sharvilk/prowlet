@@ -10,6 +10,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A request for changes of PRowlet's own stays on a pull request that is closed without merging. It ends on a merge, your
+  dismissal, a fix, or once the pull request has stayed closed for `keep_review_days`, when PRowlet stops watching and
+  leaves the request for you to dismiss.
+
+### Fixed
+
+- Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
+  settled and nothing else at that level is there.
+
 ## [0.1.0-beta.27] - 2026-12-29
 
 ### Changed

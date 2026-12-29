@@ -146,11 +146,40 @@ describe('a request whose problems are fixed over several pushes', () => {
     assert.equal(life.row?.state, 'standing', 'f9 still asks for changes')
     assert.deepEqual(life.row?.fixedKeys, rests(f1))
     assert.equal(life.w.writes.dismissReview, 0)
+    // the passes between reviews decide by the same rule as the review did
+    await life.later(8)
+    assert.equal(life.row?.state, 'standing')
+    assert.equal(life.w.writes.dismissReview, 0)
+    assert.equal(life.states[0], 'CHANGES_REQUESTED')
     await life.push(follow([]))
     assert.equal(life.row, null)
     assert.equal(life.w.writes.dismissReview, 1)
     assert.equal(life.w.writes.createChangesReview, 1)
     assert.equal(life.w.writes.createApprovalReview, 1)
+  })
+
+  it('closed without merging and reopened at the same commit: the request still stands and nothing new is posted', async () => {
+    const life = new Life(APPROVES)
+    await life.begin([f1])
+    const real = life.w.http.get
+    let closed = true
+    life.w.http.get = async (path, options) => {
+      const res = await real(path, options)
+      if (!closed || !/\/repos\/acme\/api\/pulls\/1(\?|$)/.test(path)) return res
+      return { ...res, body: { ...(res.body as object), state: 'closed', merged: false } }
+    }
+    await life.later(4)
+    assert.equal(
+      life.b.store.pullSince('acme/api', 1).seen?.state,
+      'closed',
+      'the pass saw it closed',
+    )
+    assert.equal(life.row?.state, 'standing')
+    closed = false
+    await life.later(4)
+    assert.equal(life.row?.state, 'standing')
+    assert.deepEqual(life.states, ['CHANGES_REQUESTED'])
+    assert.equal(life.w.writes.dismissReview, 0)
   })
 
   it('f1 fixed, back again, then fixed: a problem that is shown again is open again', async () => {

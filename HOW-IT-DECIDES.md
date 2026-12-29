@@ -95,7 +95,10 @@ changes stands, and no file is of a sensitive kind (workflows, dependencies, mig
 ### Asking for changes is off until you ask for it, and rests only on confirmed problems
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
-confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed.
+confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed
+and nothing new at that level. Closing the pull request without merging does not take it back: a closed pull request cannot
+merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
+`keep_review_days`, PRowlet stops watching and leaves the request there for you to dismiss.
 
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 

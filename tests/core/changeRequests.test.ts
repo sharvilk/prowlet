@@ -684,19 +684,23 @@ describe('one pass step per row of the table', () => {
     )
   })
 
-  it('merged settles without a write; closed clears', () => {
+  it('merged settles without a write; closed keeps the request until a fix or the retention time', () => {
+    const closed = { state: 'closed' as const, headSha: HEAD, draft: false, repositoryId: '5001' }
     assert.deepEqual(
       step({ pull: { state: 'merged', headSha: HEAD, draft: false, repositoryId: '5001' } }),
       { kind: 'settle', why: 'merged' },
     )
-    assert.deepEqual(
-      step({ pull: { state: 'closed', headSha: HEAD, draft: false, repositoryId: '5001' } }),
-      {
-        kind: 'clear',
-        why: 'closed',
-        reReviewAfter: false,
-      },
-    )
+    assert.deepEqual(step({ pull: closed }), { kind: 'keep' })
+    assert.deepEqual(step({ pull: closed, settings: { stop: true } }), { kind: 'keep' })
+    assert.deepEqual(step({ pull: closed, closedTooLong: true }), {
+      kind: 'settle',
+      why: 'closed',
+    })
+    assert.deepEqual(step({ pull: closed, evidence: { requesting: false, own: false } }), {
+      kind: 'clear',
+      why: 'fixed',
+      reReviewAfter: false,
+    })
   })
 
   it('told to stop clears; unreadable settings wait', () => {
@@ -847,7 +851,6 @@ describe('taking a request back', () => {
       ['fixed', REQUEST_WITHDRAW_MESSAGES.request_fixed],
       ['owner_dismissed', REQUEST_WITHDRAW_MESSAGES.request_owner_dismissed],
       ['stopped', REQUEST_WITHDRAW_MESSAGES.request_stopped],
-      ['closed', REQUEST_WITHDRAW_MESSAGES.request_closed],
     ] as const) {
       const t = clearEnv([apiReview(100, 'CHANGES_REQUESTED')])
       assert.deepEqual(await clearRequest(t.env as never, row(), why), { kind: 'cleared' })
@@ -916,7 +919,7 @@ describe('taking a request back', () => {
     )
     assert.deepEqual(none.w.calls, [])
     const gone = clearEnv([apiReview(100, 'DISMISSED')])
-    assert.deepEqual(await clearRequest(gone.env as never, row(), 'closed'), {
+    assert.deepEqual(await clearRequest(gone.env as never, row(), 'stopped'), {
       kind: 'settled',
       why: 'already_dismissed',
     })

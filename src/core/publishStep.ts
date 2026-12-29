@@ -48,6 +48,7 @@ import {
   findOrphanRequest,
   findOwnRequestReview,
   fixedKeysAfter,
+  mayTakeBack,
   lookOwnRequestReview,
   requestStandingFromPanel,
 } from './changeRequests.js'
@@ -1559,16 +1560,20 @@ async function takeBackRequest(
     // the next review is asked only about what this one still lists, so what it answered fixed is kept on the row; the
     // caller keeps it once the review is decided, whether or not its Comment could be written (see `publishStep`)
     fixed.keep = { row, keys: fixedKeysAfter(row, input.panel) }
-    // a second reading that did not finish is not grounds to take anything back; what was answered fixed is kept
-    if (input.panel.deepTrace === 'failed') return false
     const verdict = panelVerdict(input.panel, {
       foldDuplicates: input.foldDuplicates,
       requestLevels: settings.requestLevels,
     })
-    if (!verdict.ok || verdict.verdict.requesting !== 0) return false
-    // not enough that nothing confirmed asks now: every finding the request rests on must be settled by this review
     const standing = requestStandingFromPanel(row, input.panel)
-    if (standing === null || standing.open > 0) return false
+    if (!verdict.ok || standing === null) return false
+    // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
+    const allows = mayTakeBack({
+      standing,
+      asking: verdict.verdict.requesting !== 0,
+      deepReadFailed: input.panel.deepTrace === 'failed',
+      scanHeld: false,
+    })
+    if (!allows) return false
     if (!(await asideStillStands(input, row.findingKeys))) return false
     const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
     const live = await readLivePull(input.http, repo, job.number, input.sleep)
