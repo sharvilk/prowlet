@@ -36,6 +36,17 @@ export const TOPUP_MAX_BATCHES =
 /** The least one list should be given of a review's money: measured passes cost 0.07 to 0.22 dollars. */
 export const TOPUP_LEAST_USD = 0.25
 
+/**
+ * What a list after the first must leave of the review's money for what has to run after it: the dearest
+ * cross-examination (0.18), verifier (0.37), tie-break (0.28) and second trace (0.97) measured, in dollars. A check
+ * that runs out of money loses the whole review; a list not run costs only an approval.
+ */
+export const CHECKS_LEAST_USD = 1.8
+
+/** Whether a list that may spend `listUsd` of the `leftUsd` could leave the checks less than they need. */
+export const starvesTheChecks = (listUsd: number, leftUsd: number): boolean =>
+  leftUsd - listUsd < CHECKS_LEAST_USD
+
 /** How often one file is asked for. A file still unread after that stays unread. */
 export const TOPUP_MAX_ASKS = 2
 
@@ -114,8 +125,11 @@ export async function inBatches(spec: {
   approval?: ForApproval | undefined
   /** What is unread now, by the coverage proof. */
   unread: () => TopUpTarget[]
-  /** Asked before every pass: whether no more reading can change anything, or there is nothing to pay it with. */
-  gainless: () => Promise<boolean>
+  /**
+   * Asked before every pass, with the lists still to run of this round: whether no more reading can change anything,
+   * or there is no money for it.
+   */
+  gainless: (left: number) => Promise<boolean>
   /** Runs one pass. `left` counts the lists still to run of this round, this one included. */
   ask: (batch: TopUpTarget[], left: number) => Promise<BatchOutcome>
 }): Promise<boolean> {
@@ -139,7 +153,8 @@ export async function inBatches(spec: {
     )
     const lists = Math.ceil(list.length / TOPUP_BATCH_FILES)
     for (let at = 0; at < lists; at++) {
-      if (batches >= TOPUP_MAX_BATCHES || outOfReach() || (await spec.gainless()))
+      const left = Math.min(lists - at, TOPUP_MAX_BATCHES - batches)
+      if (batches >= TOPUP_MAX_BATCHES || outOfReach() || (await spec.gainless(left)))
         return outOfReach()
       // a pass before this one may have opened some of these without being asked
       const still = new Map(spec.unread().map((target) => [target.path, target]))
@@ -148,7 +163,6 @@ export async function inBatches(spec: {
         .flatMap(({ path }) => still.get(path) ?? [])
       if (batch.length === 0) continue
       for (const { path } of batch) asks.set(path, round + 1)
-      const left = Math.min(lists - at, TOPUP_MAX_BATCHES - batches)
       batches++
       const outcome = await spec.ask(batch, left)
       failures = outcome === 'failed' ? failures + 1 : 0

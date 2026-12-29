@@ -61,4 +61,13 @@ describe('the lists of a large review run after every part', () => {
     const always = await review(files, { ...withBudget(10), topup: 'always' }, priced(files, 0.7))
     assert.ok(listsIn(always.calls).length > 0)
   })
+
+  it('starts no list after the first once the checks would be left too little', async () => {
+    const one = folders(1, 40, 80)
+    const { calls } = await review(one, withBudget(3), priced(one, 0.3))
+    // 1.80 is left of 3: after one list, less than what the checks may need
+    assert.equal(listsIn(calls).length, 1)
+    const roomy = await review(one, withBudget(30), priced(one, 0.3))
+    assert.equal(listsIn(roomy.calls).length, 5)
+  })
 })

@@ -303,8 +303,9 @@ describe('the top-up stops when nothing more can be gained', () => {
       (asked) => ({ reads: asked.map(({ path }) => ({ path })), cost: 3 }),
       { options: { totalBudgetUsd: 5 } },
     )
-    assert.equal(seen.asked.length, 2)
-    assert.equal(unread(panelOf(result)), 28)
+    // after the first, 1.10 is left: less than what the checks may need
+    assert.equal(seen.asked.length, 1)
+    assert.equal(unread(panelOf(result)), 36)
   })
 
   it('shares what is left between the batches still to run', async () => {
@@ -440,5 +441,59 @@ describe('the reading pass asks a second time', () => {
       reading: () => ({ cost: 2 }),
     })
     assert.equal(seen.reading.length, 1)
+  })
+})
+
+describe('the lists leave the checks their money', () => {
+  const minor = [finding('a small thing', 'minor')]
+
+  it('starts no list after the first once the checks would be left too little', async () => {
+    for (const totalBudgetUsd of [3, 3.25, 3.5]) {
+      const { result } = await review(namesOf(99), openingAll, {
+        lensFindings: minor,
+        options: { totalBudgetUsd, lensesDisagree: 'tiebreak' },
+        // the three lenses leave half of each budget
+        prices: { lens: totalBudgetUsd / 6, list: 0.1, cross: 0.18, verifier: 0.37 },
+      })
+      assert.ok(result.ok, `budget ${totalBudgetUsd}`)
+    }
+  })
+
+  it('never ends for its budget a review that one list would have left to finish', async () => {
+    const rng = lcg(29)
+    const between = (least: number, most: number): number =>
+      Math.round((least + rng.next() * (most - least)) * 100) / 100
+    let compared = 0
+    for (let run = 0; run < 400; run++) {
+      const paths = namesOf(1 + Math.floor(rng.next() * 99))
+      // mostly small budgets, where one list more or less decides
+      const totalBudgetUsd = between(1, rng.next() < 0.7 ? 6 : 30)
+      const rig = {
+        lensFindings: minor,
+        options: {
+          lensesDisagree: 'tiebreak' as const,
+          totalBudgetUsd,
+          topup: rng.next() < 0.5 ? ('always' as const) : ('for_approval' as const),
+        },
+        // the dearest cross-examination and verifier measured
+        prices: {
+          // a lens fits its share of the budget up to about this
+          lens: between(0.05, Math.max(0.05, totalBudgetUsd * 0.17)),
+          list: between(0.02, 0.6),
+          cross: between(0.05, 0.18),
+          verifier: between(0.1, 0.37),
+        },
+      }
+      // one list that opens every file, as a single top-up pass would
+      const one = await review(paths, () => ({ reads: paths.map((path) => ({ path })) }), rig)
+      if (!one.result.ok) continue
+      compared++
+      const many = await review(paths, openingAll, rig)
+      assert.ok(
+        many.result.ok,
+        `run ${run}: ${paths.length} files, ${JSON.stringify(rig)} ${JSON.stringify(many.result)}`,
+      )
+    }
+    assert.ok(compared > 200, String(compared))
   })
 })

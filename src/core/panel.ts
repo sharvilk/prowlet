@@ -139,7 +139,14 @@ import {
   tracePrompt,
 } from './prompts.js'
 import type { TiebreakUnit } from './prompts.js'
-import { inBatches, listAhead, TOPUP_MAX_ASKS, topUpTargets, unrepeated } from './topUp.js'
+import {
+  inBatches,
+  listAhead,
+  starvesTheChecks,
+  TOPUP_MAX_ASKS,
+  topUpTargets,
+  unrepeated,
+} from './topUp.js'
 import type { ForApproval } from './topUp.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import { isLighterEffort } from './usage.js'
@@ -1612,14 +1619,24 @@ async function runPasses(
     let unfinished = 0
     const total = { findings: 0, costUsd: 0, readCalls: 0 }
     let ended: PanelReviewResult | null = null
+    /** The passes a list shares the money with. */
+    const ahead = (left: number): PassName[] =>
+      listAhead(
+        left,
+        [...fu, 'cross', 'verifier', ...tb],
+        options.totalBudgetUsd === null ? null : { totalUsd: options.totalBudgetUsd, spentUsd },
+      )
+    /** Whether a list after the first is not to be paid for: the checks after it come first. */
+    const noMoneyFor = (left: number): boolean => {
+      const totalUsd = options.totalBudgetUsd
+      if (asked === 0 || totalUsd === null) return false
+      const listUsd = passBudgetUsd({ totalUsd, spentUsd, ahead: ahead(left) })
+      return starvesTheChecks(listUsd, totalUsd - spentUsd)
+    }
     await inBatches({
       approval: forApproval,
       unread: () => topUpTargets(coverageOf(coverageCalls)),
-      gainless: async () =>
-        (asked > 0 &&
-          options.totalBudgetUsd !== null &&
-          options.totalBudgetUsd - spentUsd < MIN_PASS_BUDGET_USD) ||
-        (await readingGainsNothing()),
+      gainless: async (left) => noMoneyFor(left) || (await readingGainsNothing()),
       ask: async (batch, left) => {
         asked++
         // A list's failure costs coverage, not the review: its findings and Reads are dropped, its files stay
@@ -1629,11 +1646,7 @@ async function runPasses(
           'top-up',
           topUpPrompt(input, batch),
           options.topupTimeoutMs,
-          listAhead(
-            left,
-            [...fu, 'cross', 'verifier', ...tb],
-            options.totalBudgetUsd === null ? null : { totalUsd: options.totalBudgetUsd, spentUsd },
-          ),
+          ahead(left),
           (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
           undefined,
           undefined,

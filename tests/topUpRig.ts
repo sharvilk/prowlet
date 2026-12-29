@@ -128,8 +128,11 @@ export function answer(turn: Turn): Ran {
   }
 }
 
+/** What a pass of each kind costs; one given less than that stops at its cap, having spent it. */
+export type Prices = { lens: number; list: number; cross: number; verifier: number }
+
 /** Agrees with every finding shown, or confirms it: whichever of the two the pass was asked for. */
-function judged(prompt: string): Ran {
+function judged(prompt: string, cost = 0.1): Ran {
   const block = /Findings \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)?.[2] ?? '[]'
   const shown = JSON.parse(block) as { id: string; severity: string }[]
   const cross = prompt.includes('"assessments"')
@@ -150,13 +153,13 @@ function judged(prompt: string): Ran {
           reason: 'it is real',
         })),
       }
-  return resulting(JSON.stringify(body))
+  return resulting(JSON.stringify(body), cost)
 }
 
-function resulting(result: string): Ran {
+function resulting(result: string, cost: number): Ran {
   const stdout = [
     { type: 'system', subtype: 'init' },
-    { type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: 0.1 },
+    { type: 'result', subtype: 'success', is_error: false, result, total_cost_usd: cost },
   ]
     .map((line) => JSON.stringify(line))
     .join('\n')
@@ -178,6 +181,7 @@ export type Rig = {
   reading?: (paths: string[], call: number) => Turn
   options?: Partial<PanelOptions>
   request?: PanelRequest
+  prices?: Prices
 }
 
 export type Seen = {
@@ -197,21 +201,36 @@ export async function review(paths: readonly string[], model: Model, rig: Rig = 
   const processes: ProcessPort = {
     async run(_file, args, options) {
       const prompt = options.stdin ?? ''
+      const cap = args.indexOf('--max-budget-usd')
+      /** Null where the pass fits its cap, or has none; else how it ends. */
+      const tooDear = (price: number | undefined): Ran | null =>
+        price !== undefined && cap >= 0 && Number(args[cap + 1]) < price
+          ? answer({ cost: Number(args[cap + 1]), fail: 'budget' })
+          : null
       if (prompt.includes(TOPUP_MARK)) {
         const asked = listIn(prompt) as Asked[]
         seen.asked.push(asked)
         const at = args.indexOf('--max-budget-usd')
         if (at >= 0) seen.budgets.push(Number(args[at + 1]))
         seen.timeouts.push(options.timeoutMs ?? 0)
-        return answer(model(asked, seen.asked.length - 1))
+        const turn = model(asked, seen.asked.length - 1)
+        const price = rig.prices?.list
+        return tooDear(price) ?? answer(price === undefined ? turn : { ...turn, cost: price })
       }
       if (prompt.includes('open each of them, whole')) {
         const listed = listIn(prompt) as string[]
         seen.reading.push(listed)
         return answer(rig.reading?.(listed, seen.reading.length - 1) ?? {})
       }
-      if (prompt.includes('Findings (untrusted data):')) return judged(prompt)
+      if (prompt.includes('Findings (untrusted data):')) {
+        const price = prompt.includes('"assessments"') ? rig.prices?.cross : rig.prices?.verifier
+        return tooDear(price) ?? judged(prompt, price)
+      }
+      const price = rig.prices?.lens
+      const dear = tooDear(price)
+      if (dear !== null) return dear
       return answer({
+        ...(price === undefined ? {} : { cost: price }),
         ...(rig.lensReads === undefined ? {} : { reads: rig.lensReads }),
         ...(rig.lensFindings === undefined ? {} : { findings: rig.lensFindings }),
       })

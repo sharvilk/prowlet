@@ -7934,6 +7934,7 @@ still shows unread is asked for once more.
 | --- | --- | --- |
 | files in one pass (`TOPUP_BATCH_FILES`) | 8 | about the most a model reliably opens before it answers |
 | least money for one list (`TOPUP_LEAST_USD`) | $0.25 | measured passes cost $0.07 to $0.22, and a list that runs out of money ends the reading |
+| money a list after the first leaves (`CHECKS_LEAST_USD`) | $1.80 | the checks after the lists, at the dearest each was measured |
 | passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 16 | 13 lists hold every file of the largest ordinary review (99, one under the default `big_min_files`), and 3 more ask again |
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
@@ -7960,7 +7961,10 @@ pull request's page say "top-up" once, with the findings, cost and Reads of the 
 usage` counts every pass. Where one list
 did not finish and others answered, the record carries how many (`unfinished`), its cost includes theirs, the footer
 reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. With a money limit each list takes its share of what is left, which keeps the shares of the
-cross-examination and the verifier; no list starts once the limit is spent. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
+cross-examination and the verifier. The first list of a review runs whenever a pass can; no later one starts where it
+could leave less than $1.80 (`CHECKS_LEAST_USD`) of the review's money, the sum of the dearest cross-examination (0.18),
+verifier (0.37), tie-break (0.28) and second trace (0.97) measured: a check that runs out of money loses the whole
+review, a list not run costs only an approval. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
 of what is left; the money limit itself does not move. A finding a second list reports again (the
 same file, category and title on the same lines, or on overlapping lines in the same words, no more severe) is
 counted once.

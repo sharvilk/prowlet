@@ -36,6 +36,7 @@ import {
   mapBlock,
   skimmedPrompt,
 } from './bigPrompts.js'
+import { passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
@@ -58,7 +59,7 @@ import {
   tracePrompt,
 } from './prompts.js'
 import type { IntentInput, PromptNote } from './prompts.js'
-import { inBatches, listAhead, topUpTargets, unrepeated } from './topUp.js'
+import { inBatches, listAhead, starvesTheChecks, topUpTargets, unrepeated } from './topUp.js'
 import type { ForApproval } from './topUp.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
@@ -492,6 +493,9 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   const partSpent = (): boolean =>
     big.scope !== null && ctx.spentUsd() - big.scope.startSpent >= big.scope.totalUsd - SPENT_USD
 
+  /** How many lists of the top-up were run, of every part. */
+  let listsAsked = 0
+
   /** A part whose passes ran: what its lists are about, and what those passes cost. */
   type ReadPart = { files: readonly BigFile[]; diff: string; spentUsd: number }
 
@@ -503,27 +507,43 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   /** Opens what every pass left unread of a part's files, as the ordinary review's top-up does (topUp.ts). */
   async function topUp({ files, diff }: ReadPart): Promise<BigStop | null> {
     let ended: BigStop | null = null
+    /** The passes a list shares the part's money with. */
+    const ahead = (left: number): PassName[] =>
+      listAhead(
+        left,
+        [],
+        big.scope === null
+          ? null
+          : { totalUsd: big.scope.totalUsd, spentUsd: ctx.spentUsd() - big.scope.startSpent },
+      )
+    /** Whether a list after the review's first is not to be paid for: the checks after it come first. */
+    const noMoneyFor = (left: number): boolean => {
+      if (listsAsked === 0 || big.totalUsd === null || big.scope === null) return false
+      const spent = ctx.spentUsd()
+      const listUsd = passBudgetUsd({
+        totalUsd: big.scope.totalUsd,
+        spentUsd: spent - big.scope.startSpent,
+        ahead: ahead(left),
+      })
+      return starvesTheChecks(listUsd, big.totalUsd - spent)
+    }
     const lost = await inBatches({
       approval: ctx.forApproval,
       unread: () => unreadOf(files),
-      gainless: async () =>
-        stopped || approvalLost || partSpent() || (await ctx.readingGainsNothing()),
+      gainless: async (left) =>
+        stopped ||
+        approvalLost ||
+        partSpent() ||
+        noMoneyFor(left) ||
+        (await ctx.readingGainsNothing()),
       ask: async (batch, left) => {
+        listsAsked++
         const before = partBroke
         partBroke = false
         const ran = await finder(
           'top-up',
           topUpPrompt({ title: author.title, diff }, batch),
-          listAhead(
-            left,
-            [],
-            big.scope === null
-              ? null
-              : {
-                  totalUsd: big.scope.totalUsd,
-                  spentUsd: ctx.spentUsd() - big.scope.startSpent,
-                },
-          ),
+          ahead(left),
           { timeoutMs: ctx.timeouts.topupMs },
         )
         const overCap = partBroke
