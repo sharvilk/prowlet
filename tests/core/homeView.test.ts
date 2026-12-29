@@ -32,6 +32,7 @@ import {
 import type { InboxItem } from '../../src/core/views.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
+import { NO_FIGURES } from '../../src/core/rowFigures.js'
 import { hourStart, startOfLocalDay } from '../../src/core/zonedTime.js'
 
 const NOW = Date.parse('2026-11-25T21:20:00Z')
@@ -76,6 +77,7 @@ const input = (over: Partial<HomeInput> = {}): HomeInput => ({
   cost: { reviews: 0, costUsd: null, partial: false },
   dailyCap: null,
   authorOf: () => null,
+  figuresOf: () => NO_FIGURES,
   ...over,
 })
 
@@ -181,6 +183,7 @@ describe('the groups', () => {
         item({ kind: 'draft_ready', counts: { blocker: 2 } }),
       ],
       () => null,
+      () => NO_FIGURES,
     )
     assert.deepEqual(
       groups.map((g) => [g.key, g.part, g.count]),
@@ -205,10 +208,14 @@ describe('the groups', () => {
         repo: i < 5 ? 'acme/api' : 'acme/web',
       }),
     )
-    const [group] = groupNeedsYou(items, (repo, number) => {
-      asked.push(`${repo}#${number}`)
-      return 'sam'
-    })
+    const [group] = groupNeedsYou(
+      items,
+      (repo, number) => {
+        asked.push(`${repo}#${number}`)
+        return 'sam'
+      },
+      () => NO_FIGURES,
+    )
     assert.equal(group?.count, 7)
     assert.equal(group?.rows.length, GROUP_ROWS)
     assert.deepEqual(
@@ -229,7 +236,11 @@ describe('the groups', () => {
     const items = ['a/a', 'b/b', 'b/b', 'c/c', 'c/c', 'c/c', 'd/d'].map((repo) =>
       item({ kind: 'draft_ready', repo, counts: { major: 1 } }),
     )
-    const [group] = groupNeedsYou(items, () => null)
+    const [group] = groupNeedsYou(
+      items,
+      () => null,
+      () => NO_FIGURES,
+    )
     assert.deepEqual(group?.repos, [
       { repo: 'c/c', count: 3 },
       { repo: 'b/b', count: 2 },
@@ -241,6 +252,7 @@ describe('the groups', () => {
     const [group] = groupNeedsYou(
       [item({ repo: null, number: null, url: null, title: 'Reviews keep failing' })],
       () => assert.fail('asked an author of a notice'),
+      () => NO_FIGURES,
     )
     assert.equal(group?.key, 'other')
     assert.equal(group?.rows[0]?.author, null)
@@ -412,22 +424,38 @@ describe('whether the queue is growing', () => {
 })
 
 describe('the chart', () => {
-  it('has seven hourly buckets ending with the hour in progress, each with its count of arrived and reviewed', () => {
+  it('has eleven hourly buckets ending with the hour in progress, each with its count of arrived and reviewed', () => {
     const home = homeView(
       input({
-        arrivedAt: [NOW - 5 * MIN, NOW - 25 * MIN, NOW - 80 * MIN, NOW - 7 * HOUR],
+        arrivedAt: [NOW - 5 * MIN, NOW - 25 * MIN, NOW - 80 * MIN, NOW - 11 * HOUR],
         reviewed: [{ at: NOW - 10 * MIN, waitMs: 1 }],
       }),
     )
     assert.equal(home.chart.length, CHART_HOURS)
     assert.deepEqual(
       home.chart.map((b) => b.label),
-      ['15:00', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00'],
+      [
+        '11:00',
+        '12:00',
+        '13:00',
+        '14:00',
+        '15:00',
+        '16:00',
+        '17:00',
+        '18:00',
+        '19:00',
+        '20:00',
+        '21:00',
+      ],
     )
     // NOW is 21:20: the 21:00 bucket holds the last 20 minutes; 20:00 sharp belongs to the 20:00 bucket.
     assert.deepEqual(
       home.chart.map((b) => [b.arrived, b.reviewed]),
       [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0],
         [0, 0],
         [0, 0],
         [0, 0],
@@ -443,7 +471,7 @@ describe('the chart', () => {
     const home = homeView(input())
     assert.deepEqual(
       home.chart.map((b) => b.partial),
-      [false, false, false, false, false, false, true],
+      [false, false, false, false, false, false, false, false, false, false, true],
     )
   })
 
@@ -534,13 +562,22 @@ describe('the counts', () => {
         input({
           needsYou: [item({ kind: 'draft_ready', counts: { major: 1 } })],
           queuedAt: [NOW - MIN],
-          reviewing: [{ repo: 'acme/api', number: 1, title: 't', at: NOW - 3 * MIN, url: null }],
+          reviewing: [
+            {
+              repo: 'acme/api',
+              number: 1,
+              title: 't',
+              at: NOW - 3 * MIN,
+              url: null,
+              ...NO_FIGURES,
+            },
+          ],
         }),
       ),
     )
     assert.equal(doc.kpis.queue.oldestQueuedAt, new Date(NOW - MIN).toISOString())
     assert.equal(doc.reviewing[0]?.at, new Date(NOW - 3 * MIN).toISOString())
-    assert.equal(doc.chart[0]?.start, '2026-11-25T15:00:00.000Z')
+    assert.equal(doc.chart[0]?.start, '2026-11-25T11:00:00.000Z')
     assert.equal(typeof doc.groups[0]?.oldestAt, 'string')
   })
 })
@@ -721,6 +758,17 @@ describe('readInbox: Home over a real store', () => {
     addJob(newJob({ number: 1 }), NOW - 50 * MIN)
     addJob(newJob({ number: 2, headSha: 'c'.repeat(40) }), NOW - 40 * MIN)
     const wet = store.claimNext(NOW - 30 * MIN)
+    // the start the wait is counted to
+    store.addEvent(
+      {
+        kind: 'review_started',
+        repo: wet!.repo,
+        number: wet!.number,
+        headSha: wet!.headSha,
+        detail: '',
+      },
+      NOW - 30 * MIN,
+    )
     store.finish(wet!.id, 'done', NOW - 25 * MIN, 0, false)
     const dry = store.claimNext(NOW - 20 * MIN)
     store.finish(dry!.id, 'done', NOW - 15 * MIN, 0, true)

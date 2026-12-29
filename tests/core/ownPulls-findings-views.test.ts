@@ -34,6 +34,7 @@ import type {
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fakePorts, fixedClock } from '../fakes.js'
 import { OWNER, sha } from '../fixtures/github.js'
+import { NO_FIGURES } from '../../src/core/rowFigures.js'
 
 const T0 = Date.parse('2026-12-09T10:05:00Z')
 const HEAD = sha(1)
@@ -654,7 +655,15 @@ describe('"Next in line" in the window', () => {
     const inbox = readInbox(store, { held: false }, 'UTC', T0)
     const doc = inboxDocument(inbox)
     doc.home.next = [
-      { repo: 'acme/api', number: 9, title: 'Add a button', at: '', url: null, own: true },
+      {
+        repo: 'acme/api',
+        number: 9,
+        title: 'Add a button',
+        at: '',
+        url: null,
+        own: true,
+        ...NO_FIGURES,
+      },
     ]
     const row = nodeOf(home.homeView(doc, T0), (n) => n.attrs?.['title'] === 'Add a button')
     assert.equal(textOf(row?.children), 'Add a button')

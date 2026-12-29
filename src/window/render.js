@@ -70,7 +70,7 @@ const ATTRIBUTES = new Set([
 ])
 
 /** The drawings the window builds: their elements belong to SVG, and take these attributes besides the ones above. */
-const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'line', 'rect'])
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'line', 'rect', 'text'])
 const SVG_ATTRIBUTES = new Set([
   'viewBox',
   'preserveAspectRatio',
@@ -87,6 +87,12 @@ const SVG_ATTRIBUTES = new Set([
   'cy',
   'r',
   'rx',
+  'x',
+  'y',
+  'text-anchor',
+  'pathLength',
+  'stroke-dasharray',
+  'stroke-dashoffset',
 ])
 
 /** What a control of the Ask tab may carry: what it does, and which question and source it means. */
@@ -1361,7 +1367,16 @@ export function replacedLine(count) {
 }
 
 /** The lists of the lists panel, in order. */
-export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed', 'own']
+export const HOME_LISTS = [
+  'today',
+  'needs',
+  'changes',
+  'requested',
+  'approved',
+  'none',
+  'failed',
+  'own',
+]
 /** The groups of Needs you, in the order Home lists them. */
 export const HOME_GROUPS = [
   'blockers',

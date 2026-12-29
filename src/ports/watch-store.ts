@@ -2,6 +2,8 @@
 // queue, what was decided about each pull request and a few small values. Schema changes are
 // numbered migrations tracked in `PRAGMA user_version`; a file from a newer PRowlet is refused.
 
+import { requestedAt } from '../core/rowFigures.js'
+import type { ReviewRunJob } from '../core/watch-ports.js'
 import { OWN_DISMISSED_SINCE, OWN_IDLE_SUMMARIES } from '../core/ownWords.js'
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -882,8 +884,10 @@ export const LIST_OWN_REVIEWS_SQL = `SELECT id, repo, number, title, findings, o
 /** The statements behind `listArrivals`, `listFinishedReviews` and `countNotificationsSince`; exported so a test can read their query plans. */
 export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
-export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revived_at, created_at) AS requested, asked, promoted
-   FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
+export const LIST_FINISHED_REVIEWS_SQL = `SELECT j.updated_at AS at, j.created_at, j.revived_at, j.asked, j.promoted,
+     (SELECT MAX(e.at) FROM events AS e WHERE e.repo = j.repo AND e.number = j.number AND e.kind = 'review_started'
+        AND e.head_sha = j.head_sha AND e.at <= j.updated_at) AS started
+   FROM jobs AS j WHERE j.state = 'done' AND j.dry = 0 AND j.updated_at >= ? ORDER BY j.updated_at, j.id`
 /** Leaves out the notices that only say nothing was posted on the owner's own pull request: they are left to nobody. */
 const NOT_IDLE_OWN_SQL = `(kind <> 'needs_you' OR summary IS NULL OR (summary NOT IN (${OWN_IDLE_SUMMARIES.map(
   (said) => `'${said.replaceAll("'", "''")}'`,
@@ -919,6 +923,25 @@ export const LATEST_RECORD_FINDINGS_SQL = `SELECT job_id, findings FROM review_r
 
 /** One job's pass rows, through the unique key on (job, attempt, pass); exported so a test can read its query plan. */
 export const LIST_JOB_USAGE_SQL = 'SELECT * FROM pass_usage WHERE job_id = ? ORDER BY at, id'
+
+/**
+ * The two statements behind `listReviewRuns`, each given the job ids as one JSON list and driven by it, so the cost
+ * follows the jobs named: the jobs by their id with each pull request's history through `events_by_pull`, and the pass
+ * rows through the unique key on (job, attempt, pass). Exported so a test can read their query plans.
+ */
+export const REVIEW_RUN_JOBS_SQL = `SELECT j.id, j.state, j.created_at, j.updated_at, j.revived_at, j.asked, j.promoted, j.dry, e.at AS started
+  FROM json_each(?) AS w CROSS JOIN jobs AS j ON j.id = w.value
+  LEFT JOIN events AS e ON e.repo = j.repo AND e.number = j.number AND e.kind = 'review_started' AND e.head_sha = j.head_sha`
+export const REVIEW_RUN_USAGE_SQL =
+  'SELECT u.* FROM json_each(?) AS w CROSS JOIN pass_usage AS u ON u.job_id = w.value'
+/** The statement behind `listPullAuthors`, given `[repo, number]` pairs as one JSON list; exported so a test can read its query plan. */
+export const PULL_AUTHORS_SQL = `SELECT json_extract(w.value, '$[0]') AS repo, json_extract(w.value, '$[1]') AS number,
+    (SELECT author FROM jobs WHERE repo = json_extract(w.value, '$[0]') AND number = json_extract(w.value, '$[1]')
+      ORDER BY id DESC LIMIT 1) AS author
+  FROM json_each(?) AS w`
+/** The statement behind `listFailedSince`; exported so a test can read its query plan. */
+export const LIST_FAILED_SINCE_SQL = `SELECT created_at FROM notifications INDEXED BY notifications_by_time
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = 'failed' ORDER BY created_at`
 
 /** When PRowlet first found a pull request (see `pullFirstSeenAt`); the primary key makes it one lookup. */
 export const PULL_FIRST_SEEN_SQL =
@@ -3789,18 +3812,61 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_JOB_USAGE_SQL, jobId).map(toPassUsage)
     },
 
+    listReviewRuns(jobIds) {
+      const ids = JSON.stringify([...new Set(jobIds)])
+      const jobs = new Map<number, ReviewRunJob>()
+      for (const row of all(REVIEW_RUN_JOBS_SQL, ids)) {
+        const id = row['id'] as number
+        let job = jobs.get(id)
+        if (job === undefined) {
+          job = {
+            id,
+            state: row['state'] as QueueState,
+            createdAt: row['created_at'] as number,
+            updatedAt: row['updated_at'] as number,
+            revivedAt: (row['revived_at'] as number | null) ?? null,
+            asked: row['asked'] as number,
+            promoted: row['promoted'] === 1,
+            dry: row['dry'] === 1,
+            starts: [],
+          }
+          jobs.set(id, job)
+        }
+        if (row['started'] !== null) job.starts.push(row['started'] as number)
+      }
+      return { jobs: [...jobs.values()], usage: all(REVIEW_RUN_USAGE_SQL, ids).map(toPassUsage) }
+    },
+
+    listPullAuthors(pulls) {
+      const pairs = JSON.stringify(pulls.map((p) => [p.repo, p.number]))
+      return all(PULL_AUTHORS_SQL, pairs).flatMap((row) =>
+        typeof row['author'] !== 'string'
+          ? []
+          : [{ repo: String(row['repo']), number: Number(row['number']), author: row['author'] }],
+      )
+    },
+
+    listFailedSince(since) {
+      return all(LIST_FAILED_SINCE_SQL, since).map((row) => row['created_at'] as number)
+    },
+
     listArrivals(since) {
       return all(LIST_ARRIVALS_SQL, since).map((row) => row['created_at'] as number)
     },
 
     listFinishedReviews(since) {
-      return all(LIST_FINISHED_REVIEWS_SQL, since).map((row) => ({
-        at: row['at'] as number,
-        waitMs:
-          (row['asked'] as number) > 0 || row['promoted'] === 1
-            ? null
-            : Math.max(0, (row['at'] as number) - (row['requested'] as number)),
-      }))
+      return all(LIST_FINISHED_REVIEWS_SQL, since).map((row) => {
+        const requested = requestedAt({
+          createdAt: row['created_at'] as number,
+          revivedAt: (row['revived_at'] as number | null) ?? null,
+          asked: row['asked'] as number,
+          promoted: row['promoted'] === 1,
+        })
+        const started = (row['started'] as number | null) ?? null
+        const waitMs =
+          requested === null || started === null ? null : Math.max(0, started - requested)
+        return { at: row['at'] as number, waitMs }
+      })
     },
 
     countNotificationsSince(since) {

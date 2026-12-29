@@ -16,9 +16,10 @@ type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | str
 type Fake = { name: string; attrs: Record<string, string>; kids: (Fake | string)[] }
 type Doc = {
   createElement(tag: string): FakeElement
-  createTextNode(text: string): string
+  // a drawing is made in the namespace of the page's own first one
   createElementNS(namespace: string, tag: string): FakeElement
   querySelector(selector: string): { namespaceURI: string }
+  createTextNode(text: string): string
 }
 type FakeElement = Fake & {
   style: { setProperty(name: string, value: string): void }
@@ -676,11 +677,11 @@ describe('words, not glyphs', () => {
           { list, open: null },
         ),
       ).texts.join('|')
-    assert.match(listed('approved'), /Approved\|/)
-    assert.match(listed('failed'), /Review failed/)
+    assert.match(listed('approved'), /\|Approved\|/)
+    assert.match(listed('failed'), /\|Failed\|/)
     assert.match(listed('none'), /No findings\|/)
-    assert.match(listed('changes'), /Comment posted/)
-    assert.match(listed('approved'), /2 hours ago/)
+    assert.match(listed('changes'), /\|Commented\|/)
+    assert.match(listed('approved'), /\|2 h\|/)
     const all = listed('approved') + listed('needs')
     assert.equal(/[✓✔✗✕●○▲]/.test(all), false)
   })
@@ -740,16 +741,16 @@ describe('words, not glyphs', () => {
 })
 
 describe('the screens', () => {
-  it('Home: five numbers, the lists panel and the side panels, with headings', () => {
+  it('Home: the numbers, the table and the side cards, with headings', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Ended today · 0'],
+      ['Home', 'Lists', 'Needs you, reviewing', 'Arrived and reviewed', 'Ended today'],
     )
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
-    assert.ok(all.includes('1 draft · 0 your call'))
-    assert.ok(all.includes('Majors'))
+    assert.ok(all.includes('1 draft, 0 your call'))
+    assert.ok(all.includes('Draft ready'))
     assert.ok(all.includes('Nothing is being reviewed right now.'))
     const section = elements.filter((e) => e.name === 'section')
     assert.ok(
@@ -1463,7 +1464,7 @@ describe('the waiting time and where it sits', () => {
     assert.ok(fresh.texts.includes('now'))
   })
 
-  it('puts the reference, the title, the author, the age and a menu with Open in GitHub, Review again and Dismiss in every group row', () => {
+  it('puts the reference, the title, the author, the age and a menu with Open in GitHub, Review again and Dismiss in every waiting row', () => {
     const view = render.homeView(
       inbox({
         needsYou: [
@@ -1474,23 +1475,27 @@ describe('the waiting time and where it sits', () => {
       NOW,
     )
     const { elements } = build(view)
-    const rows = elements.filter((e) => e.attrs['class'] === 'grp-row')
+    const rows = elements.filter((e) => e.name === 'tr' && e.attrs['class'] === 'hm-row waits')
     assert.equal(rows.length, 2)
     for (const row of rows) {
+      const inside = walk(row).elements
+      const cells = row.kids.map((k) => (k as Fake).attrs['class'])
+      for (const column of ['hm-c-res', 'hm-c-pr', 'hm-c-why', 'hm-c-age', 'hm-c-menu'])
+        assert.ok(cells.includes(column), column)
+      assert.ok(inside.some((e) => e.attrs['class'] === 'repo'))
+      const pop = inside.find((e) => e.attrs['class'] === 'menu-pop')
       assert.deepEqual(
-        row.kids.map((k) => (k as Fake).attrs['class'] ?? (k as Fake).name),
-        ['repo', 'cut ttl', 'who cut', 'when', 'row-menu'],
-      )
-      const menu = row.kids[4] as Fake
-      const pop = menu.kids[1] as Fake
-      assert.deepEqual(
-        pop.kids.map((k) => (k as Fake).attrs['class']),
+        pop?.kids.map((k) => (k as Fake).attrs['class']),
         ['btn small', 'btn small', 'btn small'],
       )
     }
-    const title = rows[1]?.kids[1] as Fake
-    assert.equal(title.attrs['title'], 'a very long title '.repeat(12))
-    assert.equal((rows[0]?.kids[2] as Fake).kids[0], 'sam')
+    const texts = walk(rows[0] as Fake).texts.join('|')
+    assert.match(texts, /, sam/)
+    assert.match(texts, /2 h/)
+    assert.ok(
+      walk(rows[0] as Fake).texts.includes('a very long title '.repeat(12)) ||
+        walk(rows[1] as Fake).texts.includes('a very long title '.repeat(12)),
+    )
   })
 })
 
@@ -2813,7 +2818,9 @@ describe('empty titles and the wiring of app.js', () => {
         NOW,
       ),
     )
-    const titles = home.elements.filter((e) => e.attrs['class'] === 'cut ttl')
+    const titles = home.elements
+      .filter((e) => e.attrs['class'] === 'row-title cut')
+      .map((e) => e.kids[0] as Fake)
     assert.deepEqual(
       titles.map((e) => [e.kids[0], e.attrs['title']]),
       [['acme/api#412', 'acme/api#412']],

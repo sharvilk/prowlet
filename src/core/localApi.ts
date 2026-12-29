@@ -72,15 +72,17 @@ import { apiTurn } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
+import { figuresFrom } from './rowFigures.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
 import { NOTE_ID_PATTERN, repoKey } from './memory.js'
-import type { ApiNotes } from './memoryStore.js'
+import type { ApiNotes, RepoListing } from './memoryStore.js'
 import {
   NOTES_FOLDER_UNREADABLE,
   memoryDocument,
   repoFilesDocument,
+  setAsideTotal,
   unreadableMemoryDocument,
   usedMap,
 } from './memoryView.js'
@@ -130,11 +132,14 @@ import {
   newestWithCut,
   usageAttemptDocument,
   usageExtras,
+  failedByDay,
+  FAILED_DAYS,
   usageChartStart,
   attemptsStartingFrom,
   usageView,
 } from './views.js'
 import type { InboxView, ReviewNow } from './views.js'
+import type { UsageAttempt } from './usageReport.js'
 import { pullDetail, waitingDraft } from './pullDetail.js'
 import { pullStory, seenOf } from './pullStory.js'
 
@@ -415,6 +420,9 @@ export type ApiStore = Pick<
   | 'listKnownRepos'
   | 'listTurns'
   | 'listPendingTurns'
+  | 'listReviewRuns'
+  | 'listPullAuthors'
+  | 'listFailedSince'
   | 'listSkippedRequests'
 >
 
@@ -947,6 +955,31 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return body
   }
 
+  /** What a list reads about its pull requests, with the authors and the figures of all its rows read at once. */
+  const listDepsFor = (
+    store: ApiStore,
+    rows: readonly { repo: string | null; number: number | null }[],
+    now: number,
+  ): ListDeps => {
+    const pulls = rows.flatMap((r) =>
+      r.repo === null || r.number === null ? [] : [{ repo: r.repo, number: r.number }],
+    )
+    const authors = new Map(
+      store
+        .listPullAuthors(pulls)
+        .map((p) => [`${p.repo}#${p.number}`, cleanText(p.author, LIST_AUTHOR_MAX)]),
+    )
+    return {
+      authorOf: (repo, number) => authors.get(`${repo}#${number}`) ?? null,
+      recordOf: (repo, number) => store.getLatestRecordFindings(repo, number),
+      figuresFor: (listed) =>
+        figuresFrom(
+          store.listReviewRuns(listed.flatMap((r) => (r.jobId === null ? [] : [r.jobId]))),
+          now,
+        ),
+    }
+  }
+
   /** The list screens' answers: Needs you, one group of it, or one list of what ended in the last day. */
   const listAnswer = async (
     match: RegExpExecArray,
@@ -956,16 +989,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     config: ProwletConfig,
   ): Promise<LocalApiResponse> => {
     const [, name, group] = match as unknown as [string, string, string | undefined]
-    const listDeps: ListDeps = {
-      authorOf: (repo, number) => {
-        const author = store.listPullJobs(repo, number, 1)[0]?.author ?? null
-        return author === null ? null : cleanText(author, LIST_AUTHOR_MAX)
-      },
-      recordOf: (repo, number) => store.getLatestRecordFindings(repo, number),
-    }
     if (name === 'needs-you') {
       if (group !== undefined && !isGroupKey(group)) return answer(404, NOT_FOUND)
       const { view } = await inbox(store, zone, now, config)
+      const listDeps = listDepsFor(store, view.needsYou, now)
       return json(
         group === undefined
           ? needsYouDocument(view.needsYou, view.truncated, listDeps, now)
@@ -979,6 +1006,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (name === 'people') {
       if (group !== undefined) return answer(404, NOT_FOUND)
       const { view } = await inbox(store, zone, now, config)
+      const listDeps = listDepsFor(store, view.needsYou, now)
       return json(peopleDocument(view.needsYou, view.truncated, listDeps, now))
     }
     if (name === 'bots') {
@@ -1013,12 +1041,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           places: reviewPlaces(config.schedule),
         },
       )
+    const listDeps = listDepsFor(store, rows, now)
     return json(
       finishedDocument(
         name,
         rows,
         counts,
         listDeps.authorOf,
+        listDeps.figuresFor(rows),
         now,
         held,
         sinceOf,
@@ -1055,6 +1085,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return body
   }
 
+  /** The attempts as the page lists them, each with the clock time it took. */
+  const attemptRows = (store: ApiStore, attempts: readonly UsageAttempt[], now: number) => {
+    const figuresOf = figuresFrom(store.listReviewRuns(attempts.map((a) => a.jobId)), now)
+    return attempts.map((attempt) => ({
+      ...usageAttemptDocument(attempt),
+      tookMs: figuresOf(attempt.jobId, attempt.at).tookMs,
+    }))
+  }
+
   const read = async (path: string): Promise<LocalApiResponse> => {
     const { config, store } = deps.read()
     const now = deps.clock.now()
@@ -1081,7 +1120,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           passes: extras.passes,
           reviewBudgetUsd: config.schedule.reviewBudgetUsd,
           truncated: view.attempts.length > USAGE_ATTEMPTS_SHOWN,
-          attempts: view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN).map(usageAttemptDocument),
+          attempts: attemptRows(store, view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN), now),
+          failedByDay: failedByDay(
+            // a day more than counted, so the oldest day is whole whatever the zone
+            store.listFailedSince(now - (FAILED_DAYS + 1) * DAY_MS),
+            zone,
+            now,
+          ),
           totals: {
             today: view.totals.today,
             last7Days: view.totals.last7Days,
@@ -1127,11 +1172,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
    * accepts and that has no file yet (no notes), by name: the places a first note can be kept from the window.
    */
   const withKnownRepos = (
-    withNotes: { repo: string; notes: number | null }[],
+    withNotes: RepoListing[],
     store: ApiStore,
     config: ProwletConfig,
+    used: Used,
   ): RepoListDocument['repositories'] => {
-    const listed = new Map(withNotes.map((r) => [r.repo, r.notes]))
+    const listed = new Map(
+      withNotes.map((r) => [
+        r.repo,
+        { notes: r.notes, setAside: r.notes === null ? null : setAsideTotal(r.ids, used) },
+      ]),
+    )
     let known: string[] = []
     try {
       known = store.listKnownRepos()
@@ -1139,11 +1190,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       // the notes are still listed
     }
     for (const repo of known) {
-      if (!listed.has(repo) && resolveRepo(config.watch, repo).allowed) listed.set(repo, 0)
+      if (!listed.has(repo) && resolveRepo(config.watch, repo).allowed) {
+        listed.set(repo, { notes: 0, setAside: used === null ? null : 0 })
+      }
     }
     return [...listed]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([repository, notes]) => ({ repository, notes }))
+      .map(([repository, figures]) => ({ repository, ...figures }))
   }
 
   /**
@@ -1161,7 +1214,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       let listed: RepoListDocument
       try {
         listed = {
-          repositories: withKnownRepos(await deps.notes.repos(), store, config),
+          repositories: withKnownRepos(await deps.notes.repos(), store, config, noteUse(store)),
           problem: null,
         }
       } catch {
@@ -1254,6 +1307,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       headline: config.notify.headline,
       own: ownModeOf(store, config.watch, key, number),
       places: reviewPlaces(config.schedule),
+      figuresOf: figuresFrom(store.listReviewRuns(jobs.slice(0, PULL_JOBS).map((j) => j.id)), now),
       findings: findingsViewOf(
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),

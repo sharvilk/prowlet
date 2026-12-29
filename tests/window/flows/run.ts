@@ -222,61 +222,52 @@ flow('home', async ({ page }, step) => {
     for (const label of [
       'Needs you',
       'Queue',
-      'Reviews run in the last hour',
+      'Reviewed, last hour',
       'Median wait',
-      'Today',
+      'Started today',
     ])
       await has(page, label)
     await has(page, 'Reviewing now')
-    await has(page, 'Arrived vs reviewed')
+    await has(page, 'Ended today')
     await has(page, 'acme/web#131')
   })
-  await step('the arrived-versus-reviewed bars have a width and two colours', async () => {
-    const bar = (kind: string): Promise<{ w: number; bg: string }> =>
-      page.eval<{ w: number; bg: string }>(
-        `(() => { const e = document.querySelector('.chart .bar.${kind}'); return { w: e.getBoundingClientRect().width, bg: getComputedStyle(e).backgroundColor } })()`,
-      )
-    const [arrived, reviewed] = [await bar('arr'), await bar('rev')]
-    assert.ok(arrived.w > 4, `an Arrived bar is ${arrived.w}px wide`)
-    assert.ok(reviewed.w > 4, `a Reviewed bar is ${reviewed.w}px wide`)
-    assert.notEqual(arrived.bg, reviewed.bg, 'Arrived and Reviewed are one colour')
+  await step('the chart has bars with a height and a line of another colour', async () => {
+    const seen = await page.eval<{ bar: number; fill: string; line: string }>(
+      `(() => { const bars = [...document.querySelectorAll('.hm-bar')]; return { bar: Math.max(...bars.map((b) => b.getBoundingClientRect().height)), fill: getComputedStyle(bars[0]).fill, line: getComputedStyle(document.querySelector('.hm-line')).stroke } })()`,
+    )
+    assert.ok(seen.bar > 4, `the tallest bar is ${seen.bar}px`)
+    assert.notEqual(seen.fill, seen.line, 'Arrived and Reviewed are one colour')
   })
-  await step('each Ended today bar draws its own tone, none of them the Usage green', async () => {
-    const fills = await page.eval<[string, string][]>(
-      `[...document.querySelectorAll('.done-row')].map((r) => [r.querySelector('.done-l').innerText, getComputedStyle(r.querySelector('.fill')).backgroundColor])`,
+  await step('each arc of Ended today draws its own colour', async () => {
+    const strokes = await page.eval<string[]>(
+      `[...document.querySelectorAll('.hm-arc')].map((a) => getComputedStyle(a).stroke)`,
     )
-    const colour = (label: string): string => fills.find(([l]) => l === label)?.[1] ?? ''
-    for (const label of ['Commented', 'Approved', 'No findings', 'Failed', 'Left to you'])
-      assert.notEqual(colour(label), '', `no bar for ${label}`)
-    assert.equal(
-      new Set(fills.map(([, c]) => c)).size,
-      5,
-      `the bars share colours: ${JSON.stringify(fills)}`,
-    )
+    assert.ok(strokes.length >= 3, `only ${strokes.length} arcs`)
+    assert.equal(new Set(strokes).size, strokes.length, `arcs share colours: ${strokes}`)
   })
   await step(
     'the counts agree: Started today covers the reviews run in the hour, and the Ended today rows add up',
     async () => {
       const figures = await page.eval<Record<string, number>>(
-        `(() => { const out = {}; for (const k of document.querySelectorAll('.kpi')) out[k.querySelector('.kpi-l').innerText] = Number(k.querySelector('.kpi-v').innerText.replace(/,/g, '')); const t = document.querySelector('#done-h'); out.ended = Number(t.innerText.split('·')[1]); out.endedRows = [...document.querySelectorAll('.done-n')].reduce((a, e) => a + Number(e.innerText), 0); return out })()`,
+        `(() => { const out = {}; for (const k of document.querySelectorAll('.strip-cell')) out[k.querySelector('.strip-label').innerText] = Number(k.querySelector('.strip-value').innerText.replace(/,/g, '')); out.ended = Number(document.querySelector('.hm-total').textContent); out.endedRows = [...document.querySelectorAll('.hm-done-n')].reduce((a, e) => a + Number(e.innerText), 0); return out })()`,
       )
       assert.equal(figures['ended'], figures['endedRows'], 'the rows do not add up to Ended today')
       const started = figures['Started today'] ?? 0
       assert.ok(
-        started >= (figures['Reviews run in the last hour'] ?? 0),
+        started >= (figures['Reviewed, last hour'] ?? 0),
         `Started today ${started} is below the reviews run in the last hour`,
       )
       assert.ok(started >= 1, 'nothing started today')
     },
   )
   await step('there is no alert while nothing is off', async () => {
-    assert.equal(await page.count('#screen [role="alert"], #screen .alert'), 0)
+    assert.equal(await page.count('#screen [role="alert"], #screen .hm-banner'), 0)
   })
   await step('the list tabs switch', async () => {
     await page.click('button[data-key="list-approved"]')
     assert.equal(
       await page.eval(
-        'document.querySelector("button[data-key=list-approved]").classList.contains("on")',
+        'document.querySelector("button[data-key=list-approved]").getAttribute("aria-pressed") === "true"',
       ),
       true,
     )
@@ -285,8 +276,11 @@ flow('home', async ({ page }, step) => {
     await has(page, 'acme/api#126')
     await page.click('button[data-key="list-needs"]')
     await has(page, 'Blockers')
+    await page.click('button[data-key="list-today"]')
+    await has(page, 'acme/api#101')
   })
   await step('a group opens and folds', async () => {
+    await page.click('button[data-key="list-needs"]')
     await page.click('button[data-key="group-majors"]')
     await page.waitFor('document.body.innerText.includes("acme/web#103")', 'the group to open')
     await page.click('button[data-key="group-majors"]')
@@ -940,7 +934,7 @@ flow('pause and resume', async ({ page, server }, step) => {
   })
   await step('the alert on Home offers Resume, and it works', async () => {
     await page.waitFor(
-      'document.querySelector("#screen [role=alert], #screen .alert") !== null',
+      'document.querySelector("#screen [role=alert], #screen .hm-banner") !== null',
       'the alert',
     )
     await page.clickText('#screen button', 'Resume')
@@ -1449,22 +1443,22 @@ flow('brand', async ({ page }, step) => {
       await page.eval(`document.getElementById('brand-probe').remove()`)
     }
   })
-  await step('the empty Needs you list shows the watching mascot', async () => {
+  await step('the empty Home shows the owl in its ring and says nothing needs you', async () => {
     await page.eval(`(async () => {
       const render = await import('/render.js')
       const home = await import('/home.js')
       const inbox = await fetch('/api/inbox').then((r) => r.json())
       inbox.needsYou = []
       inbox.home.groups = []
+      inbox.home.kpis.needsYou = { total: 0, drafts: 0, yourCall: 0, newLastHour: 0 }
+      inbox.home.reviewing = []
+      inbox.home.next = []
+      inbox.home.finished = { commented: [], requested: [], approved: [], noFindings: [], failed: [] }
       document
         .getElementById('screen')
         .replaceChildren(...home.homeView(inbox, Date.now()).map((n) => render.toDom(document, n)))
     })()`)
-    assert.equal(await page.count('#screen .mascot-watching'), 1)
-    const image = await page.eval<string>(
-      `getComputedStyle(document.querySelector('#screen .mascot-watching')).backgroundImage`,
-    )
-    assert.match(image, /mascot-watching\.svg/)
+    assert.equal(await page.count('#screen .empty-list .owl-stage'), 1)
     await has(page, 'Nothing needs you right now.')
   })
 })
@@ -1515,7 +1509,7 @@ flow('head moved during a review', async ({ page }, step) => {
 flow('live', async ({ page, server }, step) => {
   await go(page, '#/', title('Home'))
   const approvedTab = (): Promise<string> =>
-    page.eval<string>(`document.querySelector('[data-list="approved"] .ltab-n')?.innerText ?? ''`)
+    page.eval<string>(`document.querySelector('[data-list="approved"] .count')?.innerText ?? ''`)
   const bar = (): Promise<string> => page.text('#statusbar')
   await step(
     'the status bar says when GitHub was last checked and when the window last heard',
@@ -1577,7 +1571,7 @@ flow('live', async ({ page, server }, step) => {
         createdAt: now,
       })
       await page.waitFor(
-        `document.querySelector('[data-list="approved"] .ltab-n')?.innerText === ${JSON.stringify(String(before + 1))}`,
+        `document.querySelector('[data-list="approved"] .count')?.innerText === ${JSON.stringify(String(before + 1))}`,
         'Approved to count the new review',
       )
     },
@@ -2682,22 +2676,22 @@ flow('window sizes', async ({ page }, step) => {
       await go(page, '#/', title('Home'))
       await page.click('button[data-key="list-changes"]')
       await page.waitFor(
-        'document.querySelector("#screen .recent-row .again-line") !== null',
+        'document.querySelector("#screen .hm-c-note") !== null',
         'the queued-again row',
       )
       const geometry = await page.eval<{
-        again: { top: number; width: number }
+        again: { top: number; height: number }
         title: { top: number; bottom: number }
         actions: { top: number }
         rowRight: number
         againRight: number
       }>(`(() => {
-        const row = document.querySelector('#screen .recent-row:has(.again-line)')
+        const row = document.querySelector('#screen .hm-row:has(.hm-c-note)')
         const box = (e) => e.getBoundingClientRect()
-        const again = box(row.querySelector('.again-line .tag'))
-        const ttl = box(row.querySelector('.ttl'))
+        const again = box(row.querySelector('.hm-c-note .tag'))
+        const ttl = box(row.querySelector('.row-title'))
         return {
-          again: { top: again.top, width: again.width },
+          again: { top: again.top, height: again.height },
           title: { top: ttl.top, bottom: ttl.bottom },
           actions: { top: box(row.querySelector('summary')).top },
           rowRight: box(row).right,
@@ -2706,10 +2700,7 @@ flow('window sizes', async ({ page }, step) => {
       })()`)
       assert.ok(geometry.again.top >= geometry.title.bottom - 1, 'the tag sits under the title')
       assert.ok(geometry.actions.top < geometry.again.top, 'Actions stays on the title line')
-      assert.ok(
-        geometry.again.width > 250,
-        `the tag is on one line (${geometry.again.width} px wide)`,
-      )
+      assert.ok(geometry.again.height < 30, `the tag is on one line (${geometry.again.height} px)`)
       assert.ok(geometry.againRight <= geometry.rowRight, 'the tag stays inside the row')
       await page.shot(`size-${width}-home-queued-again`)
       const side = await page.eval<{
@@ -2817,22 +2808,22 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
         await go(page, '#/', title('Home'))
         await page.click('button[data-key="list-changes"]')
         await page.waitFor(
-          `document.querySelector('#screen .recent-row .kind-cell') !== null`,
+          `document.querySelector('#screen .hm-row .fmark') !== null`,
           'the Commented rows',
         )
         const rows = await page.eval<{ pull: string; kinds: number; chars: number }[]>(`(() => {
         const probe = document.createElement('span')
         probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
         probe.textContent = '0'.repeat(100)
-        const rows = [...document.querySelectorAll('#screen .recent-row')]
+        const rows = [...document.querySelectorAll('#screen .hm-row')]
         return rows.map((r) => {
-          const t = r.querySelector('.ttl')
+          const t = r.querySelector('.row-title')
           t.appendChild(probe)
           const ch = probe.getBoundingClientRect().width / 100
           t.removeChild(probe)
           return {
-            pull: r.querySelector('.label').title,
-            kinds: r.querySelectorAll('.kind-cell > *').length,
+            pull: r.querySelector('.repo').title,
+            kinds: r.querySelectorAll('.fbar').length,
             chars: Math.floor(t.getBoundingClientRect().width / ch),
           }
         })
@@ -2883,7 +2874,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
           if (hash === '#/') {
             await page.click('button[data-key="list-approved"]')
             await page.waitFor(
-              `document.querySelector('#screen .label[title*="${LONG_REPO}"]') !== null`,
+              `document.querySelector('#screen .hm-row .repo[title*="${LONG_REPO}"]') !== null`,
               'the finished row of the long name',
             )
           }
@@ -3098,13 +3089,13 @@ flow('requests for changes', async ({ page, server }, step) => {
         const tab = await page.eval<string>(
           `document.querySelector('[data-list="requested"]').innerText`,
         )
-        assert.match(tab.replace(/\s+/g, ''), /Requestedchanges2/)
+        assert.match(tab.replace(/\s+/g, ''), /Changesasked2/)
         await page.click('button[data-key="list-requested"]')
         await page.waitFor(
-          `document.querySelector('#screen .recent-row') !== null && document.querySelector('#screen').innerText.includes('Guard the token refresh')`,
+          `document.querySelector('#screen .hm-row') !== null && document.querySelector('#screen').innerText.includes('Guard the token refresh')`,
           'the requested rows',
         )
-        await has(page, 'Requested changes')
+        await has(page, 'Changes asked')
         await hasNot(page, 'Comment posted')
       },
     )
@@ -3182,7 +3173,7 @@ const LAYOUT_PROBLEMS = `(() => {
   if (screen.scrollWidth > screen.clientWidth) out.push('the screen scrolls sideways: ' + screen.scrollWidth + ' in ' + screen.clientWidth)
   const toggle = document.getElementById('lists-toggle').getClientRects().length > 0
   if (toggle !== innerWidth < 900) out.push('the Lists button is ' + (toggle ? 'shown' : 'missing'))
-  for (const t of document.querySelectorAll('#screen :is(.lrow, .grp-row, .recent-row) .ttl')) {
+  for (const t of document.querySelectorAll('#screen :is(.lrow .ttl, .hm-row .row-title)')) {
     const w = t.getBoundingClientRect().width
     if (t.getClientRects().length > 0 && w < 120) out.push('a title has ' + Math.round(w) + ' px: ' + t.textContent)
   }
@@ -3339,11 +3330,11 @@ flow('window layout', async ({ page, server }, step) => {
       'Jump to a pull request or run a command',
     )
   })
-  await step('on a narrow window the author of a Home row sits under its title', async () => {
+  await step('on a narrow window the reference of a Home row sits under its title', async () => {
     await page.viewport(700, 800)
     await show('#/')
     const off = await page.eval<number>(
-      `(() => { const row = document.querySelector('#screen .grp-row'); return Math.round(row.children[2].getBoundingClientRect().left - row.children[1].getBoundingClientRect().left) })()`,
+      `(() => { const row = document.querySelector('#screen .hm-row:has(.hm-who)'); return Math.round(row.querySelector('.row-sub').getBoundingClientRect().left - row.querySelector('.row-title').getBoundingClientRect().left) })()`,
     )
     assert.equal(off, 0)
     await page.viewport(420, 600)
@@ -3488,23 +3479,24 @@ flow('window layout', async ({ page, server }, step) => {
     for (const width of [1200, 1280, 1366, 1440, 1920]) {
       await page.viewport(width, 800)
       await show('#/')
+      await page.click('button[data-key="list-needs"]')
       for (const six of [false, true]) {
         const seen = await page.eval<{ lines: number; off: number; right: number }>(`(() => {
-          const strip = document.querySelector('.list-tabs-in')
+          const strip = document.querySelector('.hm-tabs .track-tabs')
           const own = strip.querySelector('[data-list="requested"]')
-          const counts = [...strip.querySelectorAll('.ltab-n')]
+          const counts = [...strip.querySelectorAll('.count')]
           const before = counts.map((c) => c.textContent)
           let added = null
           if (${six} && !own) {
             added = strip.lastElementChild.cloneNode(true)
-            added.querySelector('.ltab-name').textContent = 'Requested changes'
+            added.firstChild.textContent = 'Changes asked'
             strip.append(added)
           }
           if (!${six} && own) own.style.display = 'none'
-          const tabs = [...strip.querySelectorAll('.ltab')].filter((t) => t.getClientRects().length > 0)
-          for (const t of tabs) t.querySelector('.ltab-n').textContent = '88'
+          const tabs = [...strip.querySelectorAll('.track-tab')].filter((t) => t.getClientRects().length > 0)
+          for (const t of tabs) { const c = t.querySelector('.count'); if (c) c.textContent = '88' }
           const tops = tabs.map((t) => Math.round(t.getBoundingClientRect().top))
-          const link = document.querySelector('.view-all').getBoundingClientRect()
+          const link = document.querySelector('.hm-view-all').getBoundingClientRect()
           const first = tabs[0].getBoundingClientRect()
           const panel = strip.parentElement.getBoundingClientRect()
           const out = {
@@ -3519,12 +3511,6 @@ flow('window layout', async ({ page, server }, step) => {
         })()`)
         const at = `${width}, ${six ? 'six' : 'five'} tabs: ${JSON.stringify(seen)}`
         assert.equal(seen.off, 0, at)
-        // an inline-block inside a link takes no underline, so the short link is one run of text
-        assert.equal(
-          await page.eval("getComputedStyle(document.querySelector('.view-all-all')).display"),
-          'inline',
-          at,
-        )
         assert.ok(seen.right <= 17, at)
         assert.ok(seen.lines <= (six && width < 1920 ? 2 : 1), at)
       }
@@ -3799,7 +3785,7 @@ flow('several reviews at once', async ({ page, server }, step) => {
       'the reason a queued review waits',
     )
     await has(page, 'the passes in progress are not shown')
-    await has(page, 'up to 2 reviews at once')
+    await has(page, 'up to 2 at once')
     await fits(page)
     await page.shot('at-once-home-700')
     // a narrow status bar drops the queue, so the count is read at full width
@@ -4056,6 +4042,7 @@ flow(
       await fresh()
       for (let n = 1500; n < 1506; n++) tooBig(n, `Rewrite every module, part ${n}`)
       await page.click('#refresh')
+      await page.click('button[data-key="list-needs"]')
       await screenSays('too big to review in full')
       const groups = await page.eval<string[]>(
         `[...document.querySelectorAll('button[data-group]')].map((b) => b.dataset.group)`,

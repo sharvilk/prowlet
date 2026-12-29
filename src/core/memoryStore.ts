@@ -32,8 +32,9 @@ export const LOG_FILE = 'log.md'
 
 export type Opened = { ok: true; file: RepoNotes } | { ok: false; sentence: string }
 
-/** One repository that has a notes file: how many notes it holds, or that the file cannot be read as notes. */
-export type RepoListing = { repo: string; notes: number } | { repo: string; notes: null }
+/** One repository that has a notes file: how many notes it holds and their ids, or that the file cannot be read as notes. */
+export type RepoListing =
+  { repo: string; notes: number; ids: string[] } | { repo: string; notes: null }
 
 export type NotesStore = {
   /** Every repository that has a notes file, by repository name; a file that cannot be read is listed with `notes: null`. A folder that cannot be listed is an error. */
@@ -139,7 +140,12 @@ export function notesStore(deps: { profile: ProfilePort; clock: Clock; rng: Rng 
       for (const { name, parsed } of await scan()) {
         const repo = parsed.kind === 'ok' ? parsed.file.repo : repoOfFileName(name)
         if (repo === null) continue
-        listed.set(repo, { repo, notes: parsed.kind === 'ok' ? parsed.file.notes.length : null })
+        listed.set(
+          repo,
+          parsed.kind === 'ok'
+            ? { repo, notes: parsed.file.notes.length, ids: parsed.file.notes.map((n) => n.id) }
+            : { repo, notes: null },
+        )
       }
       return [...listed.values()].sort((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0))
     },
