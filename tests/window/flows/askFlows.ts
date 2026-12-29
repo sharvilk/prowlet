@@ -56,7 +56,7 @@ async function signIn(page: Page, server: Server): Promise<void> {
 async function openAsk(page: Page, number: number): Promise<void> {
   await page.eval(`location.hash = '#/pull/acme/api/${number}'`)
   await page.waitFor(
-    `document.querySelector('.crumb')?.innerText.includes('#${number}')`,
+    `document.getElementById('title')?.innerText.includes('#${number}')`,
     'the pull request',
   )
   await page.click('#tab-ask')

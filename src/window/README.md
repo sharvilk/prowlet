@@ -499,6 +499,31 @@ GitHub ("Nothing goes to GitHub" under `private`; a Comment under `post`). The r
 review of the latest commit. In "Next in line" the title comes first and "your own, after your colleagues' ones" has the
 line below. Under 900 px a row of Home's lists gives the title a line of its own.
 
+## The pull request page
+
+```
+ Home > owner/repo #n                                   (the screen's title; "Needs you" when something waits)
+ The request's title                                    [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
+ chip  author  commit  state  Waiting 24 minutes
+ [Detail | Ask]  one summary line
+ +-- main card, scrolls --------------------------------+  +-- side, scrolls by itself ----------+
+ | Why it needs you (amber) / Status, and what to do    |  | Waited | Took                       |
+ | The draft review: findings                           |  | Cost   | Output                     |
+ |   Fix before merging / Can follow later / severities |  | How it was read: passes, bars, gate |
+ | Timeline                                             |  | Files read: bar, counts, names      |
+ +------------------------------------------------------+  +-------------------------------------+
+```
+
+- The figures come from the job that wrote the review (`jobs[].waitedMs`, `tookMs`, `costUsd`, `costPartial`), and the
+  output tokens and attempt from the review record. "Took" is the clock time of the job; the passes' own sum stays in
+  "How it was read". A figure that was not stored has no cell.
+- When the review said of a finding that it must be fixed before merging, those lead under "Fix before merging", the
+  ones that can follow under "Can follow later", and the rest by severity. With no such answer all are by severity.
+- A finding's `fix`, when stored, is drawn after its explanation as "What would fix it: ...".
+- At 900 px and wider, in a window 540 px high or more, the screen fills the height and only the two columns scroll
+  (`data-scroll="main"` keeps the card's place across a redraw and Back). Otherwise the whole screen scrolls and the
+  side goes under the main card.
+
 ## The list screens
 
 Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
@@ -818,6 +843,7 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 
 ```
 +-- title, buttons, facts, tabs: stay in view ------------------------------------------+
+|  beside it, in a wide window: What it is about (the findings), What questions cost     |
 | This pull request is closed.  /  There are new commits since PRowlet's review: ...    |
 | +-- transcript (role=log): the only part that scrolls --------------------------------+|
 | |                         [Show earlier questions]                                    ||
@@ -879,6 +905,10 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
 - **Fitting.** The screen is one screenful and only the transcript scrolls. Below 900 px wide and 700 px high the
   breadcrumb and the facts under the title are left out on this tab (they are on Detail); where even that is not enough,
   the screen scrolls, never the page.
+  A narrow and short window keeps the screen's title, the tabs, the transcript and the input: the request's title,
+  its facts and buttons stay on the Detail tab.
+- **Beside the conversation** (`askSide`): the findings that stood, at most six, and a bar for each of the last five
+  answered questions on the page with its cost. Not drawn before a review, or below 900 px.
 - **Nothing outside is markup.** Questions, answers, notes and sources are text nodes. A file link is built in `ask.js`
   from the repository, the turn's commit, the encoded path and the line; a comment or review link is used only when it is
   an address on this pull request on `https://github.com/`; `render.js` drops any other `href`.
@@ -921,7 +951,7 @@ No alert watches the tab: it runs in the owner's browser, and the service logs i
 | Home, a finished list cut at 10 (**fixed**) | "Showing the newest 10 of N. View all lists the rest." under the list | `says older entries are not shown when a cap cut...` |
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
-| Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; for a pull request reviewed in parts, Files read also lists the files not reached, read in part and only skimmed, each file in one list (with how many groups of code ran), and the pass panel names the diagnosis, the tests and documents, the skimmed files and the pass across the groups; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
+| Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), How it was read (a row per recorded pass: result, time, cost, a bar; then GATE and the decision), the figures (Waited, Took, Cost, Output), Files read; for a pull request reviewed in parts, Files read also lists the files not reached, read in part and only skimmed, each file in one list (with how many groups of code ran), and the pass panel names the diagnosis, the tests and documents, the skimmed files and the pass across the groups; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
 | Pull page, findings hold the approval | "Findings holding the approval" ("Findings that can follow later" when all of them can, "Findings that do not hold the approval" when none holds it): a card for each finding of the newest review that holds it, or that can follow later and says so (severity, file, id such as F1, title), with **Dismiss finding** and **Remember this**; a dismissed one shows who and when and the reason and **Undo dismissal**; a dismissal the newest review no longer shows is listed with Undo too; none of it when the newest review has no such finding | `tests/window/findingActions.test.ts`; the flow `dismiss a finding` |
 | Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
@@ -937,7 +967,7 @@ No alert watches the tab: it runs in the owner's browser, and the service logs i
 | Pull page, a backlog job | "In the backlog: open at the first start, ..." for a job the first-start search listed; "found after the first start, but the request was already open before it, ..." for one a notification found | `tests/core/pullStory.test.ts` (`a backlog job says how it entered the backlog`) |
 | List rows, the reference | "#number" is a part as wide as its own text and never shrinks (any number of digits); a long repository name is cut in the middle, only when its row has no room: the owner's start gives way with an ellipsis and the end of the repository's name stays (`repoName`: the name and its slash, up to 22 characters), so two repositories under one long owner read differently; the full name is in the title. The column grows with the window (`--repo-col`, 190 to 400 px). The Usage attempts table and the sidebar's repository rows follow the same rule | `tests/window/counts.test.ts` (`a pull request reference in a list`); the flow `references` measures it at 1024, 1440 and 1920 |
 | Needs you, one repository chosen | "Showing acme/api · Show all" under the heading; the heading's count, each group's count and the sentence under the heading ("a private draft for N and left M") are what the filter leaves, counted from the rows the page holds (with a plus when it holds fewer rows than items); the chips keep the whole list's counts; the chips wrap at a narrow window | `tests/window/lists.test.ts` |
-| Pull page, readability | one summary line above the columns (`summaryLine`); findings by severity (blocker and major open, minor, question and nit folded with their count, refuted folded; a finding the owner dismissed is left out of every count and drawn once, as a dismissed card, under "Dismissed by you"; a finding one of the owner's notes set aside is drawn once under "Set aside by one of your notes" with the note's id (never its text), and when it was the only one that held the page says a finding was set aside by a note instead of "No finding stood"), a file heading inside each; a card shows severity, place, title and the first sentence, the rest behind "Show explanation" (in the page, so find-in-page reaches it); the card of a finding that holds the approval carries Dismiss or Undo (matched through `holdId` on the finding) and only holding findings the cards do not carry, and dismissals no longer in the review, get a block of their own; one Timeline of reviews, what PRowlet did, notices (dry runs labelled) and history, newest 5 and "Show all N"; the review panel and Files read are closed `details`; no review kept says why (`story.pending`): a failed review gives one reason, the sentence of its failed notice (the one the Failed list shows), else the one stored on the job; a commit left to the owner says "No review ran" when PRowlet stopped before reading it (a fork, a sensitive or too big change) and "The review ran, but PRowlet kept nothing from it" when it ended in a verdict it could not act on; a private draft with nothing in it says PRowlet found nothing, so post the empty review or dismiss it; a notice that only repeats what its job or outcome already says ("Approved on GitHub" and "Approved") is left out of the timeline; a waiting item and the review state are a chip and a sentence, not one line of three messages; below 1100 px the page is one column; the three side cards are headed alike | `tests/window/pull.test.ts` (`the page kept readable`); `tests/core/pullStory.test.ts` |
+| Pull page, readability | one summary line beside the tabs (`summaryLine`); findings by severity (blocker and major open, minor, question and nit folded with their count, refuted folded; a finding the owner dismissed is left out of every count and drawn once, as a dismissed card, under "Dismissed by you"; a finding one of the owner's notes set aside is drawn once under "Set aside by one of your notes" with the note's id (never its text), and when it was the only one that held the page says a finding was set aside by a note instead of "No finding stood"), a file heading inside each; a card shows severity, place, title and the first sentence, the rest behind "Show explanation" (in the page, so find-in-page reaches it); the card of a finding that holds the approval carries Dismiss or Undo (matched through `holdId` on the finding) and only holding findings the cards do not carry, and dismissals no longer in the review, get a block of their own; one Timeline of reviews, what PRowlet did, notices (dry runs labelled) and history, newest 5 and "Show all N"; How it was read and Files read are open cards, the file names in a closed `details`; no review kept says why (`story.pending`): a failed review gives one reason, the sentence of its failed notice (the one the Failed list shows), else the one stored on the job; a commit left to the owner says "No review ran" when PRowlet stopped before reading it (a fork, a sensitive or too big change) and "The review ran, but PRowlet kept nothing from it" when it ended in a verdict it could not act on; a private draft with nothing in it says PRowlet found nothing, so post the empty review or dismiss it; a notice that only repeats what its job or outcome already says ("Approved on GitHub" and "Approved") is left out of the timeline; a waiting item and the review state are a chip and a sentence, not one line of three messages; below 900 px the page is one column | `tests/window/pull.test.ts` (`the page kept readable`); `tests/core/pullStory.test.ts` |
 | Pull page, job states                                            | "Waiting in the queue", "In the backlog", "Reviewing now", "Finished", "Failed", "Replaced by a newer commit", "Dropped"                                                                                                     | `words every job state on the pull request page`                        |
 | Pull page, nothing waiting                                       | "Nothing is waiting on you here." and no Dismiss                                                                                                                                                                             | `says nothing waits on the owner here...`                               |
 | Pull page, a reminder                                            | listed under Notices as "Reminder"; never a card on Home                                                                                                                                                                     | `shows a reminder only under Notices on the pull request page` |
@@ -1026,7 +1056,7 @@ finding; dismiss it if you disagree."
 | The "From a person" or "From a bot" tag on the pull request page | PRowlet stores the author's login only, not whether it is a bot |
 | "wants to merge N files +x -y into main · requested N ago" | the store keeps no changed-line counts; the request time is on the Reviews list |
 | "Copy as Markdown" on the draft | the draft's text lives on GitHub, not in the store |
-| The group step of the crumb ("Home / Blockers / ...") | the pull request page opens from any list and carries no group; the crumb is "Home / name" |
+| The group step of the crumb ("Home / Blockers / ...") | the pull request page opens from any list and carries no group; the way back is "Needs you" or "Home" |
 | The tie-break row "not needed" | a pass that did not run for no recorded reason is not drawn, so no row says why |
 | The Review again dialog's "On GitHub: a new private draft" row | what a repository publishes is a setting the pull request document does not carry |
 

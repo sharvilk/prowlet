@@ -18,7 +18,6 @@ type Pull = {
   passPanel(detail: unknown): Node
   summaryLine(detail: unknown): string
   verdictWords(finding: unknown): string
-  clock(ms: number | null): string
   totalWords(ms: number): string
 }
 type Render = {
@@ -151,22 +150,35 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
 const view = (over: Record<string, unknown> = {}, tab = 'detail'): Node[] =>
   pull.pullView(doc(over), NOW, tab)
 
+/** The facts under the pull request's title, each as it reads, without the chips before them. */
+const factsOf = (nodes: Node[]): string =>
+  nodesOf(nodes, (n) => n.attrs['class'] === 'meta facts')
+    .flatMap((p) => p.children)
+    .filter(
+      (n) =>
+        typeof n !== 'string' &&
+        n.attrs['class'] !== 'tag' &&
+        !String(n.attrs['class']).startsWith('tag '),
+    )
+    .map((n) => textOf(n as Node))
+    .join(' · ')
+
 describe('the page from a stored review', () => {
   it("shows the title, who wrote it, the head and the state, then the blocks in the design's order", () => {
     const nodes = view()
     const text = allText(nodes)
     assert.ok(text.includes('Add retry to the uploader'))
-    assert.ok(text.includes('sam · head b7d4e90 · Finished'))
+    assert.ok(factsOf(nodes).startsWith('sam · head b7d4e90 · Finished'), factsOf(nodes))
     const headings = nodesOf(nodes, (n) => n.tag === 'h2').map(textOf)
-    assert.deepEqual(headings.slice(0, 3), ['Why it needs you', 'The draft review', 'Timeline'])
-    assert.ok((headings[3] ?? '').startsWith('This review'))
-    const folds = nodesOf(nodes, (n) => n.tag === 'summary' && n.attrs['id'] !== undefined).map(
-      textOf,
-    )
-    assert.deepEqual(folds, [
-      'The review panel3 passes · 1 m 25 ssomething needs fixing',
-      'Files read1 in full, 1 from the diff alone',
+    assert.deepEqual(headings, [
+      'Add retry to the uploader',
+      'Why it needs you',
+      'The draft review',
+      'Timeline',
+      'How it was read',
+      'Files read',
     ])
+    assert.equal(nodesOf(nodes, (n) => n.attrs['aria-label'] === 'This review').length, 1)
   })
 
   it('marks a file only the reading pass opened as opened, not reviewed, and the rest as diff only', () => {
@@ -187,7 +199,7 @@ describe('the page from a stored review', () => {
     assert.ok(
       textOf(why).includes('A blocker was found, so the review was left as a private draft.'),
     )
-    assert.ok(textOf(why).includes('Waiting 24 minutes'))
+    assert.ok(factsOf(view()).includes('Waiting 24 minutes'))
   })
 
   it('draws the kept findings as cards and the refuted one inside a closed list', () => {
@@ -352,20 +364,16 @@ describe('the pass-by-pass panel', () => {
     const panel = pull.passPanel(detail())
     const rows = nodesOf([panel], (n) => n.tag === 'li').map((n) => n.children.map(textOf))
     assert.deepEqual(rows, [
-      ['1', 'Trace', '', '0:37$0.20'],
-      ['2', 'Correctness', '1 found', '0:48'],
-      ['3', 'Security', 'not run: no risk files', '–'],
+      ['1', 'Trace', '', '37 s$0.20', ''],
+      ['2', 'Correctness', '1 found', '48 s', ''],
+      ['3', 'Security', 'not run: no risk files', '–', ''],
     ])
     const gate = nodesOf([panel], (n) => n.attrs['class'] === 'gate')[0]
     assert.ok(gate)
     assert.ok(textOf(gate).startsWith('GATE · REVISE'))
     assert.ok(textOf(gate).includes('A finding above a nit stood after the verifier'))
     assert.ok(textOf(gate).includes('Left a private draft for you.'))
-    assert.ok(
-      nodesOf([panel], (n) => n.tag === 'summary')
-        .map(textOf)[0]
-        ?.includes('3 passes · 1 m 25 s'),
-    )
+    assert.ok(textOf(panel).includes('3 passes · 1 m 25 s'))
   })
 
   it('says so when no pass was recorded, and leaves the total out when no time was', () => {
@@ -387,14 +395,6 @@ describe('the pass-by-pass panel', () => {
         ),
       ).includes('Also: the diff was cut.'),
     )
-  })
-
-  it('formats times as minutes and seconds', () => {
-    assert.equal(pull.clock(37_000), '0:37')
-    assert.equal(pull.clock(247_000), '4:07')
-    assert.equal(pull.clock(null), '–')
-    assert.equal(pull.totalWords(247_000), '4 m 7 s')
-    assert.equal(pull.totalWords(9_000), '9 s')
   })
 })
 
@@ -713,20 +713,20 @@ describe('the page kept readable', () => {
     assert.equal(nodesOf(nodes, (n) => n.attrs['class'] === 'panel holding-block').length, 0)
   })
 
-  it('folds the review panel and the files to one line each', () => {
+  it('draws a bar beside each pass and lists the files behind one closed line', () => {
     const nodes = view()
-    const folds = nodesOf(
-      nodes,
-      (n) => n.tag === 'details' && String(n.attrs['class']).includes('fold'),
-    )
-    assert.equal(folds.length, 2)
-    for (const f of folds) assert.equal(f.attrs['open'], undefined)
+    assert.equal(nodesOf(nodes, (n) => n.attrs['class'] === 'vbar tone-amber').length, 1)
+    const [list] = nodesOf(nodes, (n) => n.attrs['class'] === 'file-list')
+    assert.ok(list)
+    assert.equal(list.attrs['open'], undefined)
+    assert.ok(textOf(list).startsWith('List the files'))
   })
 
   it('opens with one summary line', () => {
     const line = textOf(nodesOf(view(), (n) => n.attrs['class'] === 'summary-line')[0] as Node)
     assert.ok(line.includes('something needs fixing'))
-    assert.ok(line.includes('3 passes in 1 m 25 s'))
+    assert.ok(line.includes('3 passes'))
+    assert.equal(line.includes('1 m 25 s'), false, 'the sum of the passes is not the time it took')
   })
 
   it('shows the newest five records in one timeline and the rest behind "Show all N"', () => {
@@ -1165,7 +1165,7 @@ describe('a commit no review ran for', () => {
     })
     const text = allText(nodes)
     assert.ok(text.includes('No review ran · commit'))
-    assert.ok(text.includes('· No review ran'))
+    assert.ok(factsOf(nodes).includes('· No review ran'), factsOf(nodes))
     assert.equal(text.includes('Finished'), false)
   })
 })
@@ -1205,17 +1205,17 @@ describe('a merged or closed pull request, and a status card', () => {
   })
 
   it('says Merged in the header, with when it was seen, not Finished', () => {
-    const text = allText(
+    const text = factsOf(
       view(quietDoc({ ended: 'merged', endedAt: '2026-11-25T20:30:00.000Z', canReview: false })),
     )
-    assert.ok(text.includes('sam · head b7d4e90 · Merged (seen 30 minutes ago)'))
-    assert.equal(text.includes('sam · head b7d4e90 · Finished'), false)
+    assert.ok(text.startsWith('sam · head b7d4e90 · Merged (seen 30 minutes ago)'), text)
+    assert.equal(text.includes('Finished'), false)
   })
 
   it('says Closed in the header, and Merged instead of Dropped when the newest job was dropped', () => {
-    const closed = allText(view(quietDoc({ ended: 'closed', endedAt: '2026-11-25T20:30:00.000Z' })))
+    const closed = factsOf(view(quietDoc({ ended: 'closed', endedAt: '2026-11-25T20:30:00.000Z' })))
     assert.ok(closed.includes('· Closed (seen 30 minutes ago)'))
-    const dropped = allText(
+    const dropped = factsOf(
       view(quietDoc({ ended: 'merged', endedAt: '2026-11-25T20:30:00.000Z' }, 'dropped')),
     )
     assert.ok(dropped.includes('· Merged (seen 30 minutes ago)'))
@@ -1223,7 +1223,7 @@ describe('a merged or closed pull request, and a status card', () => {
   })
 
   it('keeps Finished in the header while the pull request is open', () => {
-    assert.ok(allText(view(quietDoc({}))).includes('sam · head b7d4e90 · Finished'))
+    assert.ok(factsOf(view(quietDoc({}))).includes('sam · head b7d4e90 · Finished'))
   })
 
   it('heads the card "Status" when nothing waits on the owner, and "Why it needs you" when something does', () => {
@@ -1734,5 +1734,46 @@ describe('a large review on the page', () => {
     assert.ok(read(9).includes(' 9 passes were taken from an earlier review of it.'))
     assert.ok(read(1).includes(' 1 pass was taken from an earlier review of it.'))
     assert.ok(!read().includes('earlier review'))
+  })
+})
+
+describe('the figures beside a review', () => {
+  const figures = (job: Record<string, unknown>): string => {
+    const nodes = view({ jobs: [{ id: 1, headSha: HEAD, at: '2026-11-25T20:36:00.000Z', ...job }] })
+    return textOf(nodesOf(nodes, (n) => n.attrs['aria-label'] === 'This review')[0] as Node)
+  }
+
+  it('says how long the job waited and took by the clock, and what it cost', () => {
+    const said = figures({
+      state: 'done',
+      waitedMs: 720_000,
+      tookMs: 540_000,
+      costUsd: 3.88,
+      costPartial: true,
+    })
+    assert.ok(said.includes('Waited12 minutesrequest to start'), said)
+    assert.ok(said.includes('Took9 minutesstart to end'), said)
+    assert.ok(said.includes('$3.88+'), said)
+  })
+
+  it('says a figure of a job still under way is so far, and leaves out one that was not recorded', () => {
+    const said = figures({ state: 'reviewing', waitedMs: null, tookMs: 360_000 })
+    assert.ok(said.includes('Took6 minutesso far'), said)
+    assert.equal(said.includes('Waited'), false)
+  })
+
+  it('draws what would fix a finding after its explanation, when the record kept it', () => {
+    const finding = (detail().findings as Record<string, unknown>[])[0]
+    const card = (fix: unknown): string =>
+      textOf(
+        nodesOf(
+          view({ detail: detail({ findings: [{ ...finding, fix }] }) }),
+          (n) => n.tag === 'article',
+        )[0] as Node,
+      )
+    assert.ok(
+      card('Stop after three tries.').includes('What would fix it: Stop after three tries.'),
+    )
+    assert.equal(card(undefined).includes('What would fix it'), false)
   })
 })

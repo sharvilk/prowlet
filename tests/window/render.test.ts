@@ -824,7 +824,7 @@ describe('the screens', () => {
     ]) {
       assert.ok(all.includes(part), part)
     }
-    assert.ok(elements.some((e) => e.attrs['href'] === '#/'))
+    assert.ok(elements.some((e) => e.attrs['href'] === '#/needs-you'))
   })
 
   it('Pull request: says so when PRowlet has no record of it', () => {
@@ -2059,7 +2059,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     const headings = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
     assert.equal(headings.includes('The draft'), false)
     assert.equal(headings.includes('What was read'), false)
-    assert.deepEqual(headings, ['Why it needs you', 'Timeline'])
+    assert.deepEqual(headings.slice(1), ['Why it needs you', 'Timeline'])
   })
 
   it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
@@ -2089,16 +2089,15 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
   })
 
   it('draws the same title and buttons above the tabs on both tabs', () => {
+    // the frame's title, then everything of the screen before the tabs
     const above = (nodes: Node[]): Node[] => {
-      const inner = (nodes[0]?.children ?? []) as Node[]
-      return inner.slice(
-        0,
-        inner.findIndex((n) => n.attrs['role'] === 'tablist'),
-      )
+      const screen = (nodes[1]?.children ?? []) as Node[]
+      const tabs = screen.findIndex((n) => n.attrs['class'] === 'pr-tabrow')
+      return [nodes[0] as Node, ...screen.slice(0, tabs)]
     }
     const detail = render.pullView(pullDoc(), NOW, 'detail')
     const ask = render.pullView(pullDoc(), NOW, 'ask')
-    assert.ok(above(detail).length >= 3)
+    assert.ok(above(detail).length >= 2)
     assert.deepEqual(above(detail), above(ask))
   })
 
@@ -2148,11 +2147,14 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
 
   it('wraps a long title on the pull request screen instead of cutting it, and keeps it whole in the title attribute', () => {
     const long = 'a very long title '.repeat(20)
-    const [h1] = find(render.pullView(pullDoc({ title: long }), NOW), (n) => n.tag === 'h1')
-    assert.match(String(h1?.attrs['class']), /\bwrap\b/)
-    assert.doesNotMatch(String(h1?.attrs['class']), /\bcut\b/)
-    assert.equal(h1?.attrs['title'], long)
-    assert.deepEqual(h1?.children, [long])
+    const [title] = find(
+      render.pullView(pullDoc({ title: long }), NOW),
+      (n) => n.tag === 'h2' && String(n.attrs['class']).includes('pr-title'),
+    )
+    assert.match(String(title?.attrs['class']), /\bwrap\b/)
+    assert.doesNotMatch(String(title?.attrs['class']), /\bcut\b/)
+    assert.equal(title?.attrs['title'], long)
+    assert.deepEqual(title?.children, [long])
   })
 
   it('names the pull request in the Copy link button, and builds the address only from a checked repository and number', () => {

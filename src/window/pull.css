@@ -1,289 +1,603 @@
 /* One pull request's page and its Ask tab. Tokens and shared parts are in window.css. */
 
-/* The pull request screen */
+/* The pull request screen: the title and its buttons, the tabs, then the review in a card that scrolls beside what
+   explains it. In a wide and tall enough window the screen fills the height, so only the two columns scroll. */
 main > .pull-screen {
   max-width: none;
-}
-.pull-screen h1 {
-  margin: 0;
-  font-size: 22px;
-  letter-spacing: -0.01em;
-  color: var(--text-strong);
 }
 .pull-top {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-12) var(--space-24);
-  margin: 0 0 var(--space-10);
+  gap: var(--space-8) var(--space-16);
+  margin: 0 0 11px;
 }
-.pull-top h1 {
+.pr-id {
   flex: 1 1 320px;
   min-width: 0;
+}
+.pr-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.026em;
+  line-height: 1.24;
+  overflow-wrap: anywhere;
+}
+.pull-screen .meta {
+  margin: 0;
+}
+.pull-screen .meta.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-10);
+  margin-top: var(--space-6);
+  color: var(--text-2);
+}
+.pull-screen .meta.facts code {
+  font: 12px var(--font-mono);
+}
+.pull-screen .meta.state-line {
+  margin: 0 0 11px;
+  color: var(--text-2);
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 .pull-top .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
   margin: 0;
 }
-.pull-screen .meta {
-  margin: 0 0 var(--space-6);
+.pull-screen .acts .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--button-fill);
+  box-shadow: var(--button-shadow);
+  color: var(--text);
+  font-size: inherit;
+  text-decoration: none;
 }
-.pull-screen .meta.facts {
+.pull-screen .acts .btn:hover {
+  filter: brightness(1.2);
+}
+.pull-screen .acts .btn.icon-only {
+  width: 30px;
+  padding: 0;
+}
+.pull-screen .acts [data-action='post-draft'],
+.pull-screen .acts.newer [data-action='review-again'] {
+  background: var(--primary-fill);
+  box-shadow: var(--primary-shadow);
+  color: var(--brand-black);
+  font-weight: 600;
+}
+.pr-tabrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+  margin: 0 0 11px;
+}
+.pull-screen .ptabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: inline-flex;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.pull-screen .ptab {
+  height: 26px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-2);
-  font-size: 13px;
+  font: inherit;
+  cursor: pointer;
 }
-.pull-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 360px);
-  gap: var(--space-16);
-  align-items: start;
+.pull-screen .ptab[aria-selected='true'] {
+  background: var(--raised-fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--text);
 }
-.pull-main,
-.pull-side {
+.pull-screen .summary-line {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* The title beside the way back gives way, so a long repository name never widens the screen */
+main > .page-head:has(+ .pull-screen) .page-title {
+  flex: 0 1 auto;
   min-width: 0;
 }
-.pull-screen .panel {
-  margin: 0 0 var(--space-16);
-  border-radius: var(--radius-panel);
+
+/* The chips under the title read as the table labels do */
+.pull-screen .meta .tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 21px;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: 6px;
+  font: 500 11.5px var(--font-sans);
 }
-.pull-screen .panel > h2 {
-  justify-content: space-between;
-  gap: var(--space-10);
-  padding: var(--space-14) var(--space-16) var(--space-8);
-  font: 600 15px var(--font-sans);
-  letter-spacing: 0;
+
+/* Dismiss and Remember are quiet beside the finding they are about */
+.pull-screen .finding-actions {
+  gap: 2px;
+  margin: 7px 0 0 calc(-1 * var(--space-8));
+}
+.pull-screen .finding-actions .btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.pull-screen .finding-actions .btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+/* The main card */
+.pr-main {
+  min-width: 0;
+  padding: var(--space-4) 0 var(--space-8);
+}
+.pull-screen .panel {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.pull-screen .panel > h2,
+.review-title h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 600 13.5px var(--font-sans);
+  letter-spacing: -0.005em;
   text-transform: none;
   color: var(--text);
-  background: transparent;
-  border-bottom: 0;
+}
+.pull-screen .panel > h2 {
+  padding: var(--space-12) var(--space-20) var(--space-6);
 }
 .pull-screen .panel > h2 .count {
   font: 400 12px var(--font-sans);
   color: var(--text-3);
 }
 .pull-screen .panel-text {
-  padding: var(--space-8) var(--space-16) var(--space-12);
+  margin: 0;
+  padding: var(--space-6) var(--space-20);
+  overflow-wrap: anywhere;
 }
-.pull-screen .rows li {
-  padding: var(--space-8) var(--space-16);
+/* Why it needs you: amber, with the words that say so in its heading */
+.pull-screen .panel.waits {
+  margin: var(--space-8) var(--space-12) 0;
+  border-radius: var(--radius-card);
+  background: rgba(233, 196, 106, 0.09);
+}
+.pull-screen .panel.waits > h2 {
+  padding: 11px 14px 0;
+  color: var(--amber);
 }
 .pull-screen .why {
-  padding: var(--space-8) var(--space-16);
+  padding: var(--space-4) 14px 11px;
   border-left: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pull-screen .panel.waits .quiet {
+  color: var(--text-2);
+}
+.why-next {
+  margin: var(--space-6) 0 0;
+}
+.pull-screen .rows li {
+  padding: var(--space-4) var(--space-20);
 }
 .review-title {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8) var(--space-12);
-  padding: var(--space-14) var(--space-16) var(--space-8);
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  padding: var(--space-14) var(--space-20) var(--space-4);
 }
-.review-title h2 {
-  margin: 0;
-  font: 600 15px var(--font-sans);
-  color: var(--text);
+.review-title .note {
+  color: var(--text-3);
+  font-size: 12.5px;
 }
 .outcome-line,
-.counts-line,
 .moved-note {
   margin: 0;
-  padding: 0 var(--space-16) var(--space-8);
+  padding: 0 var(--space-20) var(--space-6);
   overflow-wrap: anywhere;
-}
-.counts-line {
-  color: var(--text-2);
-  font-size: 13px;
 }
 .pull-screen .moved-note {
   padding-top: 0;
 }
-.pull-screen .meta .state-next {
-  font-size: 13px;
-}
-.review-title .note {
-  flex: 1 1 auto;
-  color: var(--text-3);
-  font-size: 12.5px;
-}
+
+/* A finding: a bar in the colour of its severity, its title, what it says, then where it is and who found it */
 .finding {
-  padding: var(--space-14) var(--space-16);
+  position: relative;
+  margin: 0 var(--space-20);
+  padding: 13px 0 13px var(--space-16);
+}
+.finding + .finding {
   border-top: 1px solid var(--line-row);
+}
+.finding::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  bottom: 13px;
+  left: 0;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--nit-bar);
+}
+.finding.sev-blocker::before {
+  background: var(--pink-strong);
+}
+.finding.sev-major::before {
+  background: var(--amber);
+}
+.finding.sev-minor::before {
+  background: var(--minor);
+}
+.finding.sev-question::before {
+  background: var(--purple);
 }
 .finding.refuted {
   opacity: 0.75;
 }
-.finding-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-4) var(--space-10);
-}
-.sq {
-  align-self: center;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  background: var(--nit);
-}
-.sq.sev-blocker {
-  background: var(--coral);
-}
-.sq.sev-major {
-  background: var(--amber);
-}
-.sq.sev-minor {
-  background: var(--blue);
-}
-.sq.sev-question {
-  background: var(--purple);
-}
-.finding-head .sev {
-  font-weight: 600;
-}
-.sev-blocker > .finding-head .sev {
-  color: var(--coral);
-}
-.sev-major > .finding-head .sev {
-  color: var(--amber);
-}
-.sev-minor > .finding-head .sev {
-  color: var(--blue);
-}
-.sev-question > .finding-head .sev {
-  color: var(--purple);
-}
-.finding-head .where {
-  font: 12px var(--font-mono);
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.found-by {
-  margin-left: auto;
-  color: var(--text-3);
-  font-size: 12px;
-}
 .finding-title {
-  margin: var(--space-8) 0 var(--space-4);
-  font: 600 14px var(--font-sans);
-  color: var(--text-strong);
+  margin: 0 0 3px;
+  font: 600 13.5px/1.4 var(--font-sans);
+  letter-spacing: -0.008em;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 .finding-body,
 .finding-note {
   margin: 0;
+  line-height: 1.5;
   color: var(--text-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .finding-note {
-  margin-top: var(--space-6);
+  margin-top: var(--space-4);
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 12px;
+}
+.finding-note.finding-fix {
+  color: var(--text-2);
+  font-size: inherit;
+}
+.finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-10);
+  margin-top: 5px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.finding-head .sev {
+  font-weight: 500;
+}
+.sev-blocker > .finding-head .sev {
+  color: var(--pink);
+}
+.sev-major > .finding-head .sev {
+  color: var(--amber);
+}
+.sev-question > .finding-head .sev {
+  color: var(--purple);
+}
+.sev-minor > .finding-head .sev,
+.sev-nit > .finding-head .sev {
+  color: var(--text-2);
+}
+.finding-head .where {
+  font: 11.5px var(--font-mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.pull-screen .sev-group > .group-head,
+.pull-screen .sev-group > summary {
+  margin: 0;
+  padding: var(--space-10) var(--space-20);
+  font: 600 12.5px var(--font-sans);
+  color: var(--text);
+}
+.pull-screen .sev-group > summary,
+.refuted-list > summary {
+  cursor: pointer;
+}
+.group-head .count {
+  font-weight: 400;
+  color: var(--text-2);
 }
 .refuted-list > summary {
-  padding: var(--space-10) var(--space-16);
-  border-top: 1px solid var(--line-row);
+  padding: var(--space-10) var(--space-20);
   color: var(--text-2);
+}
+.pull-screen .file-head {
+  margin: 0;
+  padding: var(--space-6) var(--space-20) 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.pull-screen .file-head code {
+  overflow-wrap: anywhere;
+}
+.explain > summary {
+  margin-top: var(--space-4);
+  color: var(--text-2);
+  font-size: 12px;
   cursor: pointer;
+}
+.explain .finding-body.full {
+  margin-top: var(--space-6);
+}
+
+/* The review that is not there yet */
+.pull-screen .panel.pending {
+  padding-bottom: var(--space-10);
+}
+.pull-screen .panel.pending.reading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 36px var(--space-16);
+  text-align: center;
+}
+
+/* The timeline: a dot for each thing that happened */
+.pull-screen .timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pull-screen .timeline .tl-row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-10);
+  padding: var(--space-4) var(--space-20) var(--space-4) 36px;
+  border: 0;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.timeline .tl-row::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: var(--space-20);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--nit-bar);
+}
+.timeline .tl-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.timeline-more > summary {
+  padding: var(--space-6) var(--space-20);
+  color: var(--text-2);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+/* The side column: the figures, how it was read, the files */
+.pull-screen .figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.figures .strip-cell {
+  border-bottom: 1px solid var(--line);
+  white-space: normal;
+}
+.figures .strip-cell + .strip-cell {
+  border-left: 0;
+}
+.figures .strip-cell:nth-child(even) {
+  border-left: 1px solid var(--line);
 }
 .pass-rows {
   list-style: none;
   margin: 0;
-  padding: 0 var(--space-16);
+  padding: 0 15px;
 }
 .pass {
-  display: grid;
-  grid-template-columns: 18px minmax(86px, auto) minmax(0, 1fr) auto;
-  gap: var(--space-10);
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  padding: var(--space-8) 0;
-  border-top: 1px solid var(--line-row);
-}
-.pass:first-child {
-  border-top: 0;
+  gap: 2px var(--space-8);
+  padding-top: var(--space-6);
 }
 .pass .n {
-  color: var(--text-3);
-  font: 12px var(--font-mono);
-}
-.pass .pname {
-  font-weight: 500;
+  display: none;
 }
 .pass .presult {
-  color: var(--text-2);
+  flex: 1 1 60px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+.pass .presult.found {
+  color: var(--amber);
 }
 .pass.skipped .pname {
   color: var(--text-3);
 }
 .pass .ptime {
   display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  font: 12px var(--font-mono);
-  color: var(--text-3);
+  gap: var(--space-8);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
 }
 .pass .pcost {
-  font-size: 11px;
+  color: var(--text-3);
+}
+.pass .vbar {
+  flex-basis: 100%;
 }
 .gate {
   display: flex;
-  gap: var(--space-12);
-  margin: var(--space-12) var(--space-16) var(--space-16);
-  padding: var(--space-12);
-  border-radius: var(--radius-code);
-  background: var(--tag-amber-bg);
-  color: var(--tag-amber-text);
+  gap: var(--space-10);
+  margin: var(--space-12) 15px 0;
+  padding: var(--space-10) 0 var(--space-12);
+  border-top: 1px solid var(--line);
+  line-height: 1.45;
 }
 .gate-word {
   flex: none;
-  font: 500 12px var(--font-mono);
-  letter-spacing: 0.04em;
-  opacity: 0.85;
+  color: var(--amber);
+  font: 600 11.5px var(--font-mono);
 }
-.stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-16) var(--space-24);
-  padding: var(--space-4) var(--space-16) var(--space-16);
+.gate-text {
+  color: var(--text-2);
 }
-.stats .k {
+.files-fold > p {
+  margin: 0;
+  padding: var(--space-6) 15px 0;
+}
+.share-bar {
   display: block;
-  color: var(--text-3);
-  font-size: 12px;
+  width: calc(100% - 30px);
+  height: 7px;
+  margin: var(--space-4) 15px 0;
+  border-radius: 4px;
 }
-.stats b {
-  font: 600 20px var(--font-sans);
-  color: var(--text-strong);
+.share-full {
+  fill: var(--text);
+  background: var(--text);
+}
+.share-diff {
+  fill: var(--text-3);
+  background: var(--text-3);
+}
+.share-part {
+  fill: var(--amber);
+  background: var(--amber);
+}
+.share-skimmed {
+  fill: var(--nit-bar);
+  background: var(--nit-bar);
+}
+.share-left {
+  fill: var(--pink-strong);
+  background: var(--pink-strong);
+}
+.file-legend {
+  list-style: none;
+  margin: var(--space-8) 0 0;
+  padding: 0 15px;
+}
+.file-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 2px 0;
+}
+.file-legend li b {
+  margin-left: auto;
+  font-weight: 500;
+}
+.swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+.file-list > summary {
+  padding: var(--space-8) 15px var(--space-10);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
 }
 .files {
   list-style: none;
   margin: 0;
-  padding: 0 var(--space-16) var(--space-14);
+  padding: 0 15px var(--space-12);
 }
 .files li {
   padding: var(--space-4) 0;
   overflow-wrap: anywhere;
 }
 .files code {
-  font: 12.5px var(--font-mono);
+  font: 11.5px var(--font-mono);
 }
 
+/* A wide and tall window: the screen fills the height, and the columns scroll on their own */
+@media (min-width: 900px) and (min-height: 540px) {
+  main:has(.pull-screen) {
+    display: flex;
+    flex-direction: column;
+  }
+  main > .pull-screen,
+  .pull-screen > #tabpanel {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: 100%;
+    min-height: 240px;
+  }
+  .pull-screen > :not(#tabpanel) {
+    flex: none;
+  }
+  #tabpanel > .columns {
+    flex: 1;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  #tabpanel > .pr-main,
+  #tabpanel .column-main > .pr-main {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  #tabpanel .column-main > .ask {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  main > .pull-screen:has(.ask),
+  .pull-screen:has(.ask) > #tabpanel {
+    min-height: 0;
+  }
+  #tabpanel .column-side {
+    overflow-y: auto;
+  }
+  #tabpanel .column-side > * {
+    flex: none;
+  }
+}
 @media (max-width: 899px) {
-  .pull-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .found-by {
-    margin-left: 0;
-    flex-basis: 100%;
-  }
-  .pass {
-    grid-template-columns: 18px minmax(70px, auto) minmax(0, 1fr);
-  }
-  .pass .ptime {
-    grid-column: 3;
-    align-items: flex-start;
+  .finding {
+    margin: 0 var(--space-12);
   }
 }
 
@@ -350,154 +664,63 @@ main > .pull-screen {
   font-weight: 600;
 }
 
-/* The pull request page, kept readable: one summary line, findings grouped by severity with their explanation folded,
-   the panels folded to one line, one timeline. */
-.pull-screen .summary-line {
-  margin: 0 0 var(--space-12);
-  color: var(--text-2);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.pull-screen .sev-group > .group-head {
-  margin: 0;
-  padding: var(--space-10) var(--space-16);
-  line-height: 1.2;
-  font: 600 12.5px var(--font-sans);
-  color: var(--text-2);
-}
-.pull-screen .sev-group > summary {
-  padding: var(--space-10) var(--space-16);
-  border-top: 1px solid var(--line-row);
-  color: var(--text-2);
-  cursor: pointer;
-}
-.pull-screen .file-head {
-  margin: 0;
-  padding: var(--space-4) var(--space-16) 0;
-  line-height: 1.2;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.pull-screen .file-head code {
-  overflow-wrap: anywhere;
-}
-.explain > summary {
-  margin-top: var(--space-6);
-  color: var(--text-2);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.explain .finding-body.full {
-  margin-top: var(--space-6);
-}
-.fold > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-4) var(--space-12);
-  padding: var(--space-12) var(--space-16);
-  cursor: pointer;
-}
-.fold .fold-title {
-  font: 600 15px var(--font-sans);
-  color: var(--text);
-}
-.fold .count {
-  font: 400 12px var(--font-sans);
-  color: var(--text-3);
-}
-.fold[open] > summary {
-  border-bottom: 1px solid var(--line-row);
-}
-.fold > .files {
-  padding: var(--space-8) var(--space-16);
-}
-.files-fold > p {
-  padding: 0 var(--space-16) var(--space-8);
-}
-.timeline .tl-kind {
-  color: var(--text-3);
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.timeline-more > summary {
-  padding: var(--space-10) var(--space-16);
-  border-top: 1px solid var(--line-row);
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-/* The pull request page: the header's second message is a sentence; the three side cards are headed alike. */
-.pull-screen .meta.state-line {
-  color: var(--text-2);
-  font-size: 13px;
-}
-.pull-side .panel.side-card > h2,
-.pull-side .fold > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: flex-start;
-  gap: var(--space-4) var(--space-12);
-  padding: var(--space-12) var(--space-16);
-}
-.pull-side .side-card .fold-title {
-  font: 600 15px var(--font-sans);
-  color: var(--text);
-}
-.pull-side .side-card .count {
-  font: 400 12px var(--font-sans);
-  color: var(--text-3);
-}
-
-.limit .track {
-  background: var(--line-control);
-}
-
 /* The pull request's Ask tab: the transcript scrolls, so the header, the tabs and the input stay in view. */
+.ask {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 0 var(--space-10);
+}
 main:has(.ask) {
   display: flex;
   flex-direction: column;
 }
 main:has(.ask) > .pull-screen,
-.pull-screen:has(.ask) > #tabpanel,
-.ask {
+.pull-screen:has(.ask) > #tabpanel {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
   width: 100%;
 }
-main:has(.ask) .ptabs {
-  position: static;
+.pull-screen:has(.ask) > :not(#tabpanel) {
   flex: none;
+}
+#tabpanel > .ask {
+  flex: 1;
 }
 .ask > * {
   flex: none;
+}
+.ask > .panel-text {
+  padding-top: var(--space-14);
 }
 .ask > .ask-log {
   /* holds the hidden words for a screen reader, which would otherwise make the page behind it scroll */
   position: relative;
   flex: 1 0 140px;
   height: 0;
+  padding: 0 var(--space-20);
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
 .ask-notice {
-  margin: 0 0 var(--space-6);
+  margin: 0;
+  padding: var(--space-10) var(--space-20);
+  border-bottom: 1px solid var(--line);
   color: var(--amber);
-  font-size: 12.5px;
 }
 .ask-day {
-  margin: var(--space-10) 0;
+  margin: var(--space-12) 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 11.5px;
   text-align: center;
-  border-bottom: 1px solid var(--line-row);
 }
 .ask-turn {
-  margin: 0 0 var(--space-16);
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 var(--space-18);
 }
 .ask-turn p {
   margin: 0 0 var(--space-6);
@@ -508,17 +731,42 @@ main:has(.ask) .ptabs {
   white-space: pre-wrap;
 }
 .ask-q {
-  padding: var(--space-6) var(--space-10);
-  border-left: 2px solid var(--accent);
-  background: var(--panel-active);
-  color: var(--text-strong);
+  align-self: flex-end;
+  max-width: min(85%, 620px);
+  padding: var(--space-10) var(--space-14);
+  border-radius: 14px 14px 4px 14px;
+  background: var(--raised-fill);
+}
+.ask-answer {
+  display: flex;
+  gap: 14px;
+}
+.ask-answer .owl-stage {
+  width: 28px;
+  height: 28px;
+}
+.ask-answer .owl-ring {
+  display: none;
+}
+.ask-answer .owl-face {
+  width: 100%;
+  height: 100%;
+}
+.ask-a {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.ask-turn > :is(.ask-note, .ask-sources, .ask-meta, .ask-end, .ask-stage) {
+  padding-left: 42px;
 }
 .ask-door,
 .ask-meta,
 .ask-note,
 .ask-cost {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .ask-stage {
   display: flex;
@@ -532,33 +780,57 @@ main:has(.ask) .ptabs {
   align-items: center;
   gap: var(--space-6);
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .ask-sources > a,
-.ask-sources > .ask-src {
-  font: 12px var(--font-mono);
-}
+.ask-sources > .ask-src,
 .ask-sources .btn {
+  padding: var(--space-4) var(--space-10);
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  font: 11.5px var(--font-mono);
+  color: var(--text-2);
   white-space: normal;
   text-align: left;
 }
 .ask-earlier {
   text-align: center;
-  margin-bottom: var(--space-10);
+  margin: var(--space-10) 0;
+}
+.ask > .ask-notes:empty {
+  display: none;
+}
+.ask-starters,
+.ask > .ask-status {
+  padding: 0 var(--space-20);
 }
 .ask-starters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-6);
+  padding-top: var(--space-10);
+  border-top: 1px solid var(--line);
 }
 .ask-starters > p {
   width: 100%;
+  margin: 0;
+  color: var(--text-2);
+}
+.ask-starters .btn {
+  height: 28px;
+  padding: 0 var(--space-12);
+  border-radius: 14px;
 }
 .ask-box {
   display: flex;
   align-items: flex-end;
   gap: var(--space-6);
-  margin-top: var(--space-10);
+  margin: var(--space-10) var(--space-20) 0;
+  padding: var(--space-6);
+  border: 1px solid var(--line-control);
+  border-radius: 14px;
+  background: var(--field);
 }
 .ask-box textarea {
   flex: 1;
@@ -569,12 +841,16 @@ main:has(.ask) .ptabs {
   padding: var(--space-6) var(--space-10);
   font: 13px/1.45 var(--font-sans);
   color: var(--text);
-  background: var(--control-bg);
-  border: 1px solid var(--line-control);
-  border-radius: var(--r);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
 }
-.ask-box .btn {
-  padding: var(--space-6) var(--space-14);
+.ask-box .ask-send {
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  font-size: 16px;
 }
 .ask-box .btn[aria-disabled='true'],
 .ask-stage .btn[aria-disabled='true'] {
@@ -590,22 +866,92 @@ main:has(.ask) .ptabs {
   font-size: 12.5px;
 }
 
-/* A narrow and short window has no room for both: the breadcrumb and the facts stay on the Detail tab, so the title,
-   the tabs and the input stay in view with the banner up too. */
+#tabpanel:has(.ask) > .columns {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+}
+.column-main > .ask {
+  flex: 1;
+}
+@media (max-width: 899px) {
+  .columns:has(.ask) > .column-side {
+    display: none;
+  }
+}
+
+/* Beside the conversation: what it is about, and what the questions cost */
+.ask-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.about-list,
+.cost-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 15px var(--space-12);
+}
+.about-list li {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-10) 0 0;
+  padding-left: var(--space-10);
+  border-left: 3px solid var(--nit-bar);
+  overflow-wrap: anywhere;
+}
+.about-list .sev-blocker {
+  border-color: var(--pink-strong);
+}
+.about-list .sev-major {
+  border-color: var(--amber);
+}
+.about-list .sev-minor {
+  border-color: var(--minor);
+}
+.about-list code {
+  font: 11.5px var(--font-mono);
+  color: var(--text-3);
+}
+.cost-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px auto;
+  gap: var(--space-10);
+  align-items: center;
+  padding: var(--space-4) 0;
+}
+.cost-list b {
+  font-weight: 500;
+}
+
+/* A short window gives the transcript less to start from */
+@media (max-height: 700px) {
+  .ask > .ask-log {
+    flex-basis: 100px;
+  }
+}
+
+/* A narrow and short window has no room for both: the request's title, facts and buttons stay on the Detail tab, so the
+   screen's title, the tabs and the input stay in view with the banner up too. */
 @media (max-width: 899px) and (max-height: 700px) {
   main:has(.ask) {
     padding-top: var(--space-8);
     padding-bottom: var(--space-8);
   }
-  main:has(.ask) :is(.crumb, .meta) {
+  main:has(.ask) :is(.pull-top, .meta, .summary-line) {
     display: none;
   }
-  main:has(.ask) .ptabs {
+  .pull-screen:has(.ask) .pr-tabrow {
     margin-bottom: var(--space-6);
+  }
+  .ask {
+    padding-bottom: var(--space-4);
+  }
+  .ask-starters {
     padding-top: var(--space-4);
   }
-  .ask > .ask-log {
-    flex-basis: 100px;
+  .ask-box {
+    margin-top: var(--space-4);
+    padding: 2px;
   }
   /* a refusal takes the room of the starters' sentence, so the cost line under it stays whole */
   .ask:has(.ask-problems > p) .ask-starters > p {

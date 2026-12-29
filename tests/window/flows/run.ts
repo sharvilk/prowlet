@@ -86,8 +86,9 @@ const go = async (page: Page, to: string, until: string): Promise<void> => {
   await page.waitFor(until, `${to} to draw`)
   await sleep(150)
 }
+/** The screen's title, or on a pull request's page the request's own title under it, holds `text`. */
 const title = (text: string): string =>
-  `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+  `[...document.querySelectorAll('#title, .pr-title')].some((n) => n.innerText.includes(${JSON.stringify(text)}))`
 /** A pull request's own page is drawn, whichever one: a list's first rows depend on what earlier flows left in it. */
 const ON_A_PULL = "!!document.querySelector('#screen [role=tablist]')"
 /** Nothing on the screen is wider than the window or runs out of its row. */
@@ -412,8 +413,8 @@ flow(
         'Major',
         'Nit',
         'src/queue/retry.ts:41',
-        'The review panel',
-        'This review',
+        'How it was read',
+        'API-equivalent',
         'Files read',
         'Why it needs you',
         'The draft review',
@@ -422,14 +423,15 @@ flow(
     })
     await step('a large review names its passes and what it left out', async () => {
       await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
-      await page.click('#passes-h')
-      await page.click('#files-h')
+      await page.click('.file-list > summary')
       for (const text of [
         'Diagnosis',
         'Tests and documents',
         'Skimmed files',
         'Across the groups',
-        '1 read in part, 1 not reached, 1 only skimmed',
+        'Read in part',
+        'Not reached',
+        'Only skimmed',
         'src/export/rows.ts',
         'src/export/totals.ts',
         'reviewed in parts: 2 groups of code ran. It was planned as mostly recorded data.',

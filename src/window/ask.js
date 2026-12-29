@@ -17,6 +17,8 @@ import {
   isConnectionLost,
   runningWords,
 } from './render.js'
+import { owl } from './owl.js'
+import { card, valueBar } from './parts.js'
 
 /** How often the tab reads again while a question is waiting or being answered. */
 export const ASK_POLL_MS = 500
@@ -32,6 +34,8 @@ export const POLL_FAILED = 'Could not read the conversation from PRowlet.'
 const TURN_STATES = ['asked', 'running', 'answered', 'failed', 'cancelled']
 const HEX = /^[0-9a-f]{40}$/
 
+const ABOUT_SHOWN = 6
+const COSTS_SHOWN = 5
 const isPending = (turn) => turn.state === 'asked' || turn.state === 'running'
 export const pendingTurn = (state) => state.turns.findLast(isPending) ?? null
 
@@ -568,7 +572,12 @@ function turnBody(doc, turn, now, unread, cancelling) {
     ]
   const notes = (Array.isArray(turn.notes) ? turn.notes : []).map(noteWords).filter(Boolean)
   return [
-    h('p', { class: 'ask-a' }, answer ?? 'The answer is empty.'),
+    h(
+      'div',
+      { class: 'ask-answer' },
+      owl('idle', { size: 'small' }),
+      h('p', { class: 'ask-a' }, answer ?? 'The answer is empty.'),
+    ),
     notes.map((words) => h('p', { class: 'ask-note' }, words)),
     sourcesLine(doc, turn),
     spent,
@@ -696,7 +705,7 @@ export function askPanel(doc, now, state = newAskState()) {
     const canReview = doc.story?.canReview !== false && githubUrl(doc.repo, doc.number) !== null
     return h(
       'section',
-      { class: 'ask', 'aria-label': 'Ask' },
+      { class: 'card ask', 'aria-label': 'Ask' },
       h(
         'p',
         { class: 'panel-text' },
@@ -711,7 +720,7 @@ export function askPanel(doc, now, state = newAskState()) {
   }
   return h(
     'section',
-    { class: 'ask', 'aria-label': 'Ask' },
+    { class: 'card ask', 'aria-label': 'Ask' },
     h('div', { class: 'ask-notes' }, notes),
     log,
     h('div', { class: 'ask-starters' }, askStarters(state)),
@@ -733,14 +742,80 @@ export function askPanel(doc, now, state = newAskState()) {
         'button',
         {
           type: 'button',
-          class: 'btn small pri',
+          class: 'btn small pri ask-send',
+          title: 'Send',
           'data-ask': 'send',
           'data-key': 'ask-send',
           'aria-disabled': canSend(state) ? 'false' : 'true',
         },
-        'Send',
+        h('span', { class: 'arrow', 'aria-hidden': 'true' }, '↑'),
+        h('span', { class: 'sr' }, 'Send'),
       ),
     ),
     h('div', { class: 'ask-status' }, askStatus(state)),
   )
+}
+
+/** The findings that stood, as short lines: the worst first, as the review lists them. */
+function aboutCard(doc) {
+  const kept = (doc.detail?.findings ?? []).filter(
+    (f) => f.kept !== false && !['folded', 'dismissed', 'set-aside'].includes(f.posted),
+  )
+  return card(
+    { id: 'ask-about-h', title: 'What it is about' },
+    kept.length === 0
+      ? h('p', { class: 'panel-text quiet' }, 'No finding stood after the verifier.')
+      : h(
+          'ul',
+          { class: 'about-list' },
+          kept
+            .slice(0, ABOUT_SHOWN)
+            .map((f) =>
+              h(
+                'li',
+                { class: `sev-${f.postedSeverity ?? f.severity}` },
+                h('span', {}, f.title),
+                typeof f.file === 'string' && f.file !== ''
+                  ? h('code', {}, Number.isInteger(f.line) ? `${f.file}:${f.line}` : f.file)
+                  : null,
+              ),
+            ),
+        ),
+    kept.length > ABOUT_SHOWN
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          `${kept.length - ABOUT_SHOWN} more on the Detail tab.`,
+        )
+      : null,
+  )
+}
+
+/** What each answered question on the page cost, as bars against the dearest; null when none has a cost. */
+function costCard(turns) {
+  const paid = turns.filter((t) => typeof t.cost_usd === 'number').slice(-COSTS_SHOWN)
+  if (paid.length === 0) return null
+  const most = Math.max(...paid.map((t) => t.cost_usd))
+  return card(
+    { id: 'ask-cost-h', title: 'What questions cost' },
+    h(
+      'ul',
+      { class: 'cost-list' },
+      paid.map((t) =>
+        h(
+          'li',
+          {},
+          h('span', { class: 'cut' }, t.question),
+          valueBar(t.cost_usd, most, 'grey'),
+          h('b', {}, dollars(t.cost_usd)),
+        ),
+      ),
+    ),
+  )
+}
+
+/** Beside the conversation: the findings it can speak of and what the questions shown here cost. Null before a review. */
+export function askSide(doc, state = newAskState()) {
+  if ((doc.detail ?? null) === null) return null
+  return h('div', { class: 'ask-side' }, aboutCard(doc), costCard(state.turns))
 }
