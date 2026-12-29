@@ -25,6 +25,8 @@ export type HeadMoveRecord = {
   postedHead: string
   /** The base branch the review was made against; absent or empty counts as unknown. */
   baseRef?: string
+  /** An approval of this record already ended with a move of the base branch. */
+  baseEnded?: boolean
   /** ISO time; used only to order records of one pull request. */
   postedAt: string
 }
@@ -170,6 +172,8 @@ function checkRecord(raw: unknown): RecordCheck {
   if (!isObject(raw)) return bad
   const { repositoryId, repo, number, kind, reviewId, postedHead, postedAt, baseRef } = raw
   if (baseRef !== undefined && typeof baseRef !== 'string') return bad
+  const { baseEnded } = raw
+  if (baseEnded !== undefined && typeof baseEnded !== 'boolean') return bad
   if (typeof repositoryId !== 'string' || repositoryId === '') return bad
   if (typeof repo !== 'string' || !REPO_NAME.test(repo)) return bad
   if (!isPositiveInt(number)) return bad
@@ -189,6 +193,7 @@ function checkRecord(raw: unknown): RecordCheck {
       postedHead,
       postedAt,
       ...(baseRef === undefined ? {} : { baseRef }),
+      ...(baseEnded === true ? { baseEnded } : {}),
     },
   }
 }
@@ -375,8 +380,8 @@ function evaluate(
   const current = validSha(facts.headSha)
   if (current === null) return needs('current_head_malformed')
   if (stored === current) {
-    // the base branch is half of the diff: an approval is over once it is another one
-    if (record.kind === 'approved' && baseMoved(record, facts)) {
+    // the base branch is half of the diff: an approval is over once it was found to be another one, even moved back
+    if (record.kind === 'approved' && (record.baseEnded === true || baseMoved(record, facts))) {
       const proven = prove(record, facts, viewerLogin, stored, 'base_moved_approval_proven')
       return { decision: proven, moved: true, baseMoved: true }
     }

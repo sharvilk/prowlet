@@ -467,6 +467,8 @@ export type StoredOutcome = Omit<
   outcomeAt: number
   /** The base branch the job was reviewed against; empty counts as unknown. */
   baseRef: string
+  /** The approval of this outcome ended because the base branch moved: it is over wherever the pull request points now. */
+  baseEnded: boolean
   /** An approved outcome whose approval was withdrawn or found already dismissed: its reviews are not read again. */
   approvalSettled: boolean
 }
@@ -979,6 +981,8 @@ export type WatchStore = NotificationStore & {
   promoteBacklog(repo: string, number: number, now: number): boolean
   /** The base branch and commit a claimed job is reviewed against, where the pull request was moved to another since it was queued. */
   setJobBase(id: number, baseRef: string, baseSha: string): void
+  /** Records that this done, approved job's approval ended with a move of the base branch. True the first time. */
+  endApprovalForBase(jobId: number): boolean
   /**
    * Queues a done job's head again for review against another base branch, once its approval is over (settled): its
    * approval record is removed, so the new review decides afresh, and its open hold is settled. The earlier outcome

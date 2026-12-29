@@ -489,6 +489,43 @@ describe('the base branch changed', () => {
     assert.equal(store.approvalLogged(REPO, 1, OLD), true)
   })
 
+  it('one GitHub dismissed by itself is over too, even moved back before the quiet period ends', async () => {
+    const r = rig()
+    approvedOn(r, { ...moved, users: [] })
+    r.reviews.set(1, [approvedReview(4242, OLD, 'DISMISSED')])
+    const deps = { ...r.deps, onNewCommits: true, quietMinutes: 10 }
+    assert.equal((await headMovePass(deps)).queued, 0, 'the quiet period starts with the move')
+    r.pulls.set(1, { head: OLD, baseRef: 'main', users: [] })
+    const later = await headMovePass({ ...deps, clock: fixedClock(T0 + 10 * 60_000) })
+    assert.deepEqual([later.queued, r.w.dismissed()], [1, []])
+  })
+
+  it('a failed dismissal is tried again after a move back, and a later one raises its own notice', async () => {
+    const r = rig()
+    const id = approvedOn(r)
+    const dismiss = r.w.writer.dismissReview.bind(r.w.writer)
+    const fail = () =>
+      Promise.resolve({ ok: false as const, kind: 'server' as const, message: 'x' })
+    r.w.writer.dismissReview = fail
+    assert.equal((await headMovePass(r.deps)).notified, 1)
+    r.pulls.set(1, { head: OLD, baseRef: 'main' })
+    r.w.writer.dismissReview = dismiss
+    const again = await headMovePass(r.deps)
+    assert.deepEqual([again.withdrawn, again.queued], [1, 1])
+
+    assert.equal(store.claimNext(T0)?.id, id)
+    store.finish(id, 'done', T0, 0, false, undefined, {
+      kind: 'approved',
+      reviewId: 4343,
+      postedHead: OLD,
+      repositoryId: '5001',
+    })
+    r.pulls.set(1, moved)
+    r.reviews.set(1, [approvedReview(4343)])
+    r.w.writer.dismissReview = fail
+    assert.equal((await headMovePass(r.deps)).notified, 1)
+  })
+
   it('a failed dismissal queues nothing and keeps the approval record', async () => {
     const r = rig()
     approvedOn(r)

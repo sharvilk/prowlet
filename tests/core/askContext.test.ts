@@ -103,6 +103,7 @@ const store = (
       repo: REPO,
       number: NUMBER,
       baseRef: 'main',
+      baseEnded: false,
       outcomeAt: Date.parse('2026-12-01T10:05:00Z'),
       approvalSettled: false,
     },

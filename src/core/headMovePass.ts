@@ -100,6 +100,7 @@ export type HeadMovePassDeps = {
     | 'listOutcomePulls'
     | 'listOutcomes'
     | 'forgetOutcomes'
+    | 'endApprovalForBase'
     | 'requeueForNewBase'
     | 'restartQuiet'
     | 'listApprovalHolds'
@@ -278,6 +279,7 @@ function toRecord(o: StoredOutcome): HeadMoveRecord {
     reviewId: o.reviewId,
     postedHead: o.postedHead,
     baseRef: o.baseRef,
+    baseEnded: o.baseEnded,
     postedAt: Number.isFinite(o.outcomeAt) ? new Date(o.outcomeAt).toISOString() : '',
   }
 }
@@ -698,13 +700,13 @@ async function applyAll(
 ): Promise<void> {
   let unresolved = keep
   let closedWithdrawn = false
-  let quietAgain = false
+  // written before the dismissal, so a pass cut short still knows the approval is over if the base moves back
+  const quietAgain = endForBase(c, decisions) && restartQuiet(c)
   for (const decision of decisions) {
     if (decision.kind !== 'withdraw') continue
     const done = await applyWithdraw(c, decision)
     if (!done) unresolved = true
     else if (decision.reason === 'closed_approval_proven' && !c.deps.dry) closedWithdrawn = true
-    else if (decision.reason === 'base_moved_approval_proven') quietAgain = restartQuiet(c)
   }
   for (const decision of decisions) {
     if (decision.kind === 'withdraw') continue
@@ -717,12 +719,30 @@ async function applyAll(
   }
 }
 
+/** Records an approval this pass found over because of the base branch. Whether it is the first time it was found. */
+function endForBase(c: PullContext, decisions: HeadMoveDecision[]): boolean {
+  if (c.deps.dry) return false
+  let first = false
+  for (const decision of decisions) {
+    const over =
+      (decision.kind === 'withdraw' && decision.reason === 'base_moved_approval_proven') ||
+      // one that GitHub or the owner dismissed first
+      (decision.kind === 'none' &&
+        decision.reason === 'already_dismissed' &&
+        Boolean(decision.record.baseRef) &&
+        decision.record.baseRef !== c.pull.baseRef)
+    const jobId = over ? jobIdOf(c, decision.record) : null
+    if (jobId !== null && c.deps.store.endApprovalForBase(jobId)) first = true
+  }
+  return first
+}
+
 /**
  * With follow-ups on, a change of base waits out the quiet period like a new commit, counted from now; the head did not
  * move, so its own time says nothing. Whether the re-review is to wait.
  */
 function restartQuiet(c: PullContext): boolean {
-  if (!c.onNewCommits || (c.deps.quietMinutes ?? 0) <= 0 || c.deps.dry) return false
+  if (!c.onNewCommits || (c.deps.quietMinutes ?? 0) <= 0) return false
   c.deps.store.restartQuiet(c.repo, c.number, c.pull.headSha, c.deps.clock.now())
   return true
 }
@@ -833,6 +853,7 @@ async function withApprovalFacts(
   const moved = pending.some(
     (o) =>
       asciiLower(o.postedHead) !== asciiLower(pull.headSha) ||
+      o.baseEnded ||
       (o.baseRef !== '' && o.baseRef !== pull.baseRef),
   )
   const synthetic: HeadMoveReview[] = approved

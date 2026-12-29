@@ -867,8 +867,11 @@ function toReviewRecord(row: Row): StoredReviewRecord {
   }
 }
 
+/** `jobs.failure` of a done, approved job whose approval ended because the pull request moved to another base branch. */
+const BASE_ENDED = 'approval:base-moved'
+
 /** The statements behind `listOutcomes` and `forgetOutcomes`; exported so a test can read their query plans. */
-export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, base_ref, repository_id, outcome_at, approval_settled_at FROM jobs
+export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, base_ref, repository_id, outcome_at, approval_settled_at, failure FROM jobs
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
 
@@ -1233,6 +1236,7 @@ function toOutcome(row: Row): StoredOutcome {
     reviewId: (row['review_id'] as number | null) ?? null,
     postedHead: row['posted_head'] as string,
     baseRef: row['base_ref'] as string,
+    baseEnded: row['failure'] === BASE_ENDED,
     repositoryId: row['repository_id'] as string,
     outcomeAt: row['outcome_at'] as number,
     approvalSettled:
@@ -1733,6 +1737,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
   }
 
   /** Records when the owner's own ask started a job's review; null drops it, as for a job queued by something else. */
+  /**
+   * A job queued again after its approval ended starts clean: the record that stops a second approval of the head and
+   * any hold go, and the job's once-only notices of a moved head can be raised for the next approval.
+   */
+  const endEarlierApproval = (id: number, now: number): void => {
+    run(
+      `DELETE FROM approval_log WHERE (repo, number, head_sha) IN (SELECT repo, number, head_sha FROM jobs WHERE id = ?)`,
+      id,
+    )
+    run('UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL', now, id)
+    run(
+      `UPDATE notifications SET episode = episode || ':before:' || id WHERE episode IN (?, ?)`,
+      `head_move:${id}`,
+      `withdraw_failed:${id}`,
+    )
+  }
+
   const noteOwnAsk = (jobId: number, at: number | null): void => {
     const { [jobId]: earlier, ...others } = readState().ownAsks
     if (at === null && earlier === undefined) return
@@ -2597,6 +2618,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return typeof row?.['at'] === 'number'
     },
 
+    endApprovalForBase(jobId) {
+      return (
+        run(
+          `UPDATE jobs SET failure = ? WHERE id = ? AND state = 'done' AND outcome = 'approved' AND failure IS NOT ?`,
+          BASE_ENDED,
+          jobId,
+          BASE_ENDED,
+        ) > 0
+      )
+    },
+
     markApprovalSettled(jobId, now) {
       checkNow(now)
       run(
@@ -2613,7 +2645,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       return transaction(() => {
         const changed = run(
-          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?, approval_settled_at = NULL
+          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?
            WHERE id = ? AND outcome IN ('posted', 'needs_you') AND outcome_forgotten_at IS NULL
              AND (review_id IS NULL OR review_id <> ?)`,
           reviewId,
@@ -2828,11 +2860,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     saveReviewRecord(record) {
       checkReviewRecord(record)
       transaction(() => {
-        // A job the owner asked to have reviewed again keeps one record, the newest; for any other job a second record
-        // is refused. A head-move re-review (`rereview` without an ask) is a job of its own for the new head, so it
-        // never writes a second record and does not get this allowance.
+        // A job that runs again keeps one record, the newest review's: one the owner asked for again, and one queued
+        // again on the same head (for another base branch, or back from the list). For any other job a second record
+        // is refused. A new head is a job of its own.
         const reviewedAgain =
-          get('SELECT 1 AS found FROM jobs WHERE id = ? AND asked > 0', record.jobId) !== undefined
+          get(
+            'SELECT 1 AS found FROM jobs WHERE id = ? AND (asked > 0 OR revived_at IS NOT NULL)',
+            record.jobId,
+          ) !== undefined
         run(
           `INSERT ${reviewedAgain ? 'OR REPLACE ' : ''}INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
@@ -3485,15 +3520,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           id,
         )
         if (changed === 0) return false
-        run(
-          `DELETE FROM approval_log WHERE (repo, number, head_sha) IN (SELECT repo, number, head_sha FROM jobs WHERE id = ?)`,
-          id,
-        )
-        run(
-          'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
-          now,
-          id,
-        )
+        endEarlierApproval(id, now)
         noteOwnAsk(id, null)
         return true
       })
@@ -3556,11 +3583,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // An approval stays the last word on its head: never queue another review over it. A Comment whose approval
           // was only held back by the pull request's state (nothing approved) does not count; an approval that was
           // written, or whose write was not confirmed, may be live.
+          // One that ended because the base branch moved, and is dismissed, is over: the head can be asked for again.
           const approved = get(
-            `SELECT 1 AS found FROM jobs WHERE id = ? AND outcome = 'approved'`,
+            `SELECT failure, approval_settled_at AS settled FROM jobs WHERE id = ? AND outcome = 'approved'`,
             id,
           )
-          if (approved !== undefined) return 'done'
+          if (approved !== undefined) {
+            if (approved['failure'] !== BASE_ENDED || approved['settled'] === null) return 'done'
+            endEarlierApproval(id, now)
+          }
           const mayBeLive = get(
             `SELECT 1 AS found FROM jobs j
              WHERE j.id = ? AND (

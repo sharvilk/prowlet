@@ -304,6 +304,7 @@ const outcome = (over: Partial<StoredOutcome>): StoredOutcome => ({
   postedHead: HEAD,
   repositoryId: '5001',
   baseRef: 'main',
+  baseEnded: false,
   outcomeAt: T0,
   approvalSettled: false,
   ...over,
