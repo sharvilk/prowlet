@@ -332,6 +332,35 @@ describe('a top-up list of a large review that fails', () => {
   })
 })
 
+describe('a trace of a part that lost a finding', () => {
+  it('keeps what it could read, and the review is not approved, as when the trace did not finish', async () => {
+    const files = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
+    const plan = JSON.stringify({
+      shape: 'parts',
+      groups: [{ name: 'api', files: files.map(([path]) => path) }],
+    })
+    const one = { id: 'f1', severity: 'minor', category: 'correctness', title: 't', body: 'b' }
+    const text = JSON.stringify({
+      findings: [
+        { ...one, path: 'api/f10.ts', line: 1 },
+        { ...one, id: 'f2', path: 'api/f10.ts', line: 'two' },
+      ],
+    })
+    const { result } = await review(files, { ...BIG_OPTIONS, topup: 'never' }, (pass) => {
+      if (pass === 'diagnosis') return { text: plan }
+      return pass === 'trace' ? { text } : {}
+    })
+    const panel = panelOf(result)
+    const record = panel.lenses.find((lens) => lens.lens === 'trace')
+    assert.ok(record?.ran === true)
+    assert.deepEqual(record.leftOut, { count: 1, reason: 'bad-line' })
+    assert.equal(record.findings, 1)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.bigHold, 'big_pass_failed')
+  })
+})
+
 describe('the top-up of a part of a big pull request', () => {
   const FILES = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
   const onePart = JSON.stringify({

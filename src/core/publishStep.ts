@@ -89,6 +89,8 @@ import {
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import { fixFirstIds } from './reviewTextInput.js'
+import { unreadAnswers } from './lensLine.js'
+import type { UnreadAnswer } from './lensLine.js'
 import {
   FORBIDDEN_TOOL_REASON,
   NEEDS_YOU_SUMMARIES,
@@ -697,6 +699,12 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
     return true
   const why = decision.notApproved
   return why !== undefined && (liftsByItself(why) || why === 'unreadable')
+}
+
+/** The readings of the panel whose answer was not read whole, for the folded part of the review. */
+function unreadOf(panel: PanelResult): { unreadAnswers?: UnreadAnswer[] } {
+  const unread = unreadAnswers(panel.lenses)
+  return unread.length === 0 ? {} : { unreadAnswers: unread }
 }
 
 /** What holds the approval of findings the decision gave no reason for; it only words the review and the notice. */
@@ -2364,6 +2372,7 @@ async function liveEffect(
     ...runFigures(input.panel.passUsage),
     ...(input.prowletAddress === undefined ? {} : { prowletAddress: input.prowletAddress }),
     ...(p.unfinishedLists === undefined ? {} : { unfinishedLists: p.unfinishedLists }),
+    ...unreadOf(input.panel),
     // A file named as not reached is not also listed as read from the diff.
     notOpened:
       p.howRead === undefined

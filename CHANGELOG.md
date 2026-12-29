@@ -27,6 +27,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the
   diff, and no longer says an approval waits for the checks when none will follow.
+- One finding that cannot be read no longer throws away everything the trace or the extra reading found: the others are
+  kept, the review says how many were lost, and it is not approved until the change has been traced again in full.
 - A list, a table or the side column no longer jumps back to its top when the window reads again, and opened parts of a
   pull request stay open.
 - When PRowlet stops, the owl, Home and the status bar say so at the same moment.

@@ -259,6 +259,45 @@ function assertHeld(t: Published): void {
 
 const deepRecord = (t: Published) => t.panel.lenses.find((l) => l.lens === 'deep-trace')
 
+/** A finding the validator refuses (its line is not a number), beside one nit it keeps. */
+const lossy = answer(found('nit', 13, 'kept nit'), {
+  ...found('blocker'),
+  id: 'F2',
+  line: 'twelve',
+})
+
+describe('a reading that lost a finding', () => {
+  it('is read again before an approval, and the second reading decides', async () => {
+    const t = await published({ first: lossy })
+    assert.deepEqual(
+      t.traces().map((r) => r.effort),
+      ['medium', 'xhigh'],
+    )
+    assert.deepEqual(
+      t.panel.nits.map((f) => f.title),
+      ['kept nit'],
+      'the findings that could be read are kept',
+    )
+    assert.equal(t.panel.deepTrace, 'done')
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+
+  it('is read again even when it read as deep as an approval needs', async () => {
+    const t = await published({ first: lossy, options: { traceEffort: 'xhigh' } })
+    assert.equal(t.traces().length, 2)
+  })
+
+  it('does not approve when the second reading loses a finding too, and keeps what both gave', async () => {
+    const t = await published({
+      first: lossy,
+      second: answer(found('nit', 11, 'second nit'), { ...found('major'), id: 'F2', path: 7 }),
+    })
+    assert.equal(t.panel.deepTrace, 'failed')
+    assert.deepEqual(t.panel.nits.map((f) => f.title).sort(), ['kept nit', 'second nit'])
+    assertHeld(t)
+  })
+})
+
 describe('the room a budget needs for a second trace', () => {
   const row = (pass: string, costUsd: number | null) => ({ pass, costUsd })
   const figures: [string, ReturnType<typeof row>[], RegExp][] = [
@@ -391,7 +430,14 @@ describe('a light trace, and a deep one before an approval', () => {
         t.panel.nits.map((f) => f.title),
         ['kept nit'],
       )
-      assert.deepEqual(deepRecord(t), { lens: 'deep-trace', ran: false, why: 'did not finish' })
+      // an answer that could not be read is marked beside the reason
+      const unusable = name === 'answers badly' ? { unusable: 'not-json' } : {}
+      assert.deepEqual(deepRecord(t), {
+        lens: 'deep-trace',
+        ran: false,
+        why: 'did not finish',
+        ...unusable,
+      })
       assertHeld(t)
     })
   }

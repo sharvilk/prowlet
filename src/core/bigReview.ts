@@ -47,8 +47,16 @@ import { riskFiles } from './fileKinds.js'
 import type { Finding, TextSignals, ValidatedFindings } from './findings.js'
 import type { TakenPass } from './keptPasses.js'
 import type { BigHold } from './approvalGates.js'
-import type { BigRead, FolderCount, LensName, LensRecord, PassRecord } from './panelResult.js'
-import { parseFindings } from './passOutput.js'
+import type {
+  BigRead,
+  FolderCount,
+  LensName,
+  LensRecord,
+  LostFindings,
+  PassRecord,
+} from './panelResult.js'
+import { parseFindings, parseFindingsKeeping } from './passOutput.js'
+import type { Unusable } from './passOutput.js'
 import {
   intentPrompt,
   reviewerPrompt,
@@ -273,6 +281,10 @@ type Tally = {
   ran: number
   /** Lists of the top-up that did not finish. */
   unfinished: number
+  /** Findings of this pass's answers that could not be read. */
+  leftOut?: LostFindings
+  /** Why an answer of this pass could not be used at all. */
+  unusable?: Unusable
 }
 
 /** How one pass is to be run, apart from its prompt. */
@@ -392,6 +404,30 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     ...(how.taken === undefined ? {} : { taken: how.taken }),
   })
 
+  /**
+   * A trace or a list of the top-up whose answer is not exact: the findings that can be read are kept and the rest
+   * counted. The pass still counts as not finished, so nothing it read proves a file read and no approval rests on it.
+   */
+  function keepWhatReads(pass: PassName, text: string, entry: Tally): void {
+    const lens = lensOf(pass)
+    const source = { pass: 'reviewer', lens } as const
+    const answer = parseFindingsKeeping(text, ctx.diff, source, ctx.inCommit)
+    if (!answer.ok) {
+      entry.unusable = answer.unusable
+      return
+    }
+    if (answer.leftOut === undefined) return
+    ctx.addSignals(answer.value.signals)
+    const findings = ctx.keep(answer.value.findings)
+    ctx.found.push({ lens, findings })
+    entry.ran++
+    entry.findings += findings.length
+    entry.leftOut = {
+      count: (entry.leftOut?.count ?? 0) + answer.leftOut.count,
+      reason: entry.leftOut?.reason ?? answer.leftOut.reason,
+    }
+  }
+
   /** One finder pass. `stop` ends the review; `false` says it did not finish. */
   async function finder(
     pass: PassName,
@@ -442,7 +478,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens }, ctx.inCommit)
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
-      if (pass === 'top-up') entry.unfinished++
+      if (pass === 'trace' || pass === 'top-up') keepWhatReads(pass, ran.value.text, entry)
+      if (pass === 'top-up' && entry.leftOut === undefined) entry.unfinished++
       missed()
       return false
     }
@@ -929,11 +966,16 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   for (const lens of order) {
     const entry = tallies.get(lens)
     if (entry === undefined) continue
-    const { ran, unfinished: lists, ...figures } = entry
+    const { ran, unfinished: lists, unusable, ...figures } = entry
     ctx.records.push(
       ran > 0
         ? { lens, ran: true, ...figures, ...(lists === 0 ? {} : { unfinished: lists }) }
-        : { lens, ran: false, why: 'did not finish' },
+        : {
+            lens,
+            ran: false,
+            why: 'did not finish',
+            ...(unusable === undefined ? {} : { unusable }),
+          },
     )
   }
   return {

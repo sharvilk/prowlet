@@ -29,6 +29,7 @@ import type {
   Since,
 } from './publisher.js'
 import type { FileKind } from './fileKinds.js'
+import type { UnreadAnswer } from './lensLine.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import type {
   ClosedFile,
@@ -70,6 +71,7 @@ export type TextSource = {
   diagrams: boolean
   lensesRan: readonly string[]
   unfinishedLists?: number
+  unreadAnswers?: readonly UnreadAnswer[]
   changedFiles: number
   notOpened: readonly string[]
   deleted: readonly string[]
@@ -591,6 +593,7 @@ export function reviewTextInput(
       ...(from(folded, lens) === 0 ? {} : { same: from(folded, lens) }),
     })),
     ...(input.unfinishedLists === undefined ? {} : { unfinishedLists: input.unfinishedLists }),
+    ...(input.unreadAnswers === undefined ? {} : { unreadAnswers: input.unreadAnswers }),
     riskKinds: input.riskKinds ?? [],
     run: input.run,
     team: input.team ?? null,

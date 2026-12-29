@@ -7,7 +7,15 @@ import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
 import type { FindingVerdict, Result, Verdict } from './engineTypes.js'
 import { MUST_FIX_LIMIT } from './prompts.js'
-import { NO_SIGNALS, SEVERITIES, addSignals, scrubText, validateFindings } from './findings.js'
+import {
+  NO_SIGNALS,
+  SEVERITIES,
+  addSignals,
+  scrubText,
+  validateFindings,
+  validateFindingsKeeping,
+} from './findings.js'
+import type { LeftOut, RejectionReason } from './findings.js'
 import type {
   Finding,
   FindingSource,
@@ -294,6 +302,25 @@ export function parseFindings(
     return fail('bad-findings', `${checked.rejection.reason}: ${checked.rejection.detail}`)
   }
   return { ok: true, value: checked.value }
+}
+
+/** Why an answer could not be used at all. */
+export type Unusable = RejectionReason | 'not-json'
+
+export type KeptFindings =
+  { ok: true; value: ValidatedFindings; leftOut?: LeftOut } | { ok: false; unusable: Unusable }
+
+/** `parseFindings` for a pass the review can go on without (see `validateFindingsKeeping`). */
+export function parseFindingsKeeping(
+  text: string,
+  diff: ParsedDiff,
+  source: FindingSource,
+  inCommit?: ReadonlySet<string>,
+): KeptFindings {
+  const json = readJson(text, hasList('findings'))
+  if (!json.ok) return { ok: false, unusable: 'not-json' }
+  const checked = validateFindingsKeeping(json.value, diff, source, inCommit)
+  return checked.ok ? checked : { ok: false, unusable: checked.rejection.reason }
 }
 
 /** The longest verdict reason kept, before and after cleaning; a longer one rejects the answer. */

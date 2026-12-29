@@ -7,7 +7,15 @@
 // repository.
 
 import type { FileKind } from './fileKinds.js'
-import { KIND_WORDS, PART_LABELS, TRIGGERED, listed, unfinishedLists } from './lensLine.js'
+import {
+  KIND_WORDS,
+  PART_LABELS,
+  TRIGGERED,
+  listed,
+  unfinishedLists,
+  unreadSentence as unreadAnswerSentence,
+} from './lensLine.js'
+import type { UnreadAnswer } from './lensLine.js'
 import { OUTSIDE_CLEARS, OUTSIDE_PLACE_CLEARS, fileAddress, outsideLabel } from './outsideDiff.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
@@ -157,6 +165,8 @@ export type ReviewTextInput = {
   passes: readonly PassCount[]
   /** The top-up's reading lists that did not finish. */
   unfinishedLists?: number
+  /** The readings whose answer was not read whole. */
+  unreadAnswers?: readonly UnreadAnswer[]
   riskKinds: readonly FileKind[]
   /** How many passes ran in all, and how long they took; null when not known. */
   run: { passes: number; minutes: number } | null
@@ -981,6 +991,7 @@ function aboutFold(input: ReviewTextInput): Block[] {
   const lines = [
     [teamSentence(input), runSentence(input.run)].filter((s) => s !== null).join(' '),
     otherPasses(input) ?? '',
+    ...(input.unreadAnswers ?? []).map(unreadAnswerSentence),
     ...bigLines(input.read),
     ...setAsideLines(input),
     ...cameBackLines(input),

@@ -1592,7 +1592,8 @@ and the ETag changes whatever the read state.
 The review engine's pure parts (`runner.ts`, `passOutput.ts`, `prompts.ts`, `findings.ts`, `diffParse.ts`, `markup.ts`,
 `redact.ts` and the rest) are described, with the findings schema and its validator, in [../README.md](../README.md#the-review-engine).
 The findings files are pure like everything here: `diffParse.ts` reads a unified diff into new-side line ranges,
-`findings.ts` validates a model's answer against them, `markup.ts` and `redact.ts` clean the text. `PanelResult.blocking`,
+`findings.ts` validates a model's answer against them (whole or nothing with `validateFindings`, entry by entry with
+`validateFindingsKeeping` for the trace and the top-up), `markup.ts` and `redact.ts` clean the text. `PanelResult.blocking`,
 `nits` and `dropped` are the lists of `Finding`s the panel kept, each `inline` or `general`, and `PanelResult.signals` the
 count of what was removed from the model's text. A finding's text is either cleaned and checked or the whole answer is
 rejected (the fail-closed rule, with every rejection reason and its exact text, is in [../README.md](../README.md#findings-the-schema-and-the-validator)). The one field that is left out instead is `fix`, the sentence that says what to change (`diagram` is the other); the same page says where it is kept, which passes are shown it and where the owner reads it. `notifyEvent.ts` turns findings into the notifier's counts in one place, `countFindings`.
@@ -1698,7 +1699,8 @@ review with a hold (`big_*`) never pays for it.
       └ one fails or the money ends ─► what the earlier ones found is checked while money is left ─► `failed`
 ```
 
-A part whose first trace did not finish holds an approval (`big_pass_failed`). In this reading a check that fails is told
+A part whose first trace did not finish holds an approval (`big_pass_failed`). So does a trace that lost a finding (see
+"An answer that is not read whole"): what it could read is kept, and it counts as not finished. In this reading a check that fails is told
 as in an ordinary review (`failed`, with `deepTraceBudget` when it was the money), not kept as one of the big review's own.
 A pass that ends without saying what it cost is charged its whole share, so after a tie-break that timed out the owner can
 read that nothing was left of the money although less was really used. `reviewLimitMs` does not count parts: a big review
@@ -5112,7 +5114,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`; a pull request the owner opened is marked `(your own)` there (`own` in `--json`) and in `prowlet log`, by the author its job stored, so a closed one whose job the retention sweep has removed loses the mark while its usage rows stay. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`), `fix_first` (`true` by default; the same message with `publishing.fix_first`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other five to `publish`. |
-| `lensLine.ts` | PRowlet's own words for the passes that ran, which `reviewText.ts` writes: the parts of a big pull request, the reason a pass that only runs when called for ran (top-up, follow-up, tie-break, second trace), the kinds of risk-listed files, and how many of the top-up's lists did not finish. Never a file name or a word of the pull request. |
+| `lensLine.ts` | PRowlet's own words for the passes that ran, which `reviewText.ts` writes: the parts of a big pull request, the reason a pass that only runs when called for ran (top-up, follow-up, tie-break, second trace), the kinds of risk-listed files, how many of the top-up's lists did not finish, and what is said of an answer that was not read whole. Never a file name or a word of the pull request. |
 | `reviewText.ts` | The words and shape of a review, as blocks and then Markdown; [described above](#the-text-of-a-review-reviewtextts-showntextts). |
 | `shownText.ts` | How a name, a path or a finding's words are written into anything posted. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
@@ -7788,7 +7790,8 @@ change. Such a finding is kept beside the others.
  lens answer ─► validateFindings (findings.ts)
                   │ path in the diff ─────────────► anchored inline or general
                   │ plain path outside it ────────► line: null, anchor: general, outside: {exists:false}, wasOutside
-                  │ anything else, or a 4th one ──► the whole answer is rejected (bad-findings: path-not-in-diff)
+                  │ anything else, or a 4th one ──► the whole answer is rejected (bad-findings: path-not-in-diff);
+                  │                                 the trace and the top-up leave out that entry instead
                   ▼
  panel.ts: locate() sets `exists` and `folder` from the commit's tree, before the cross-examination and again after the earlier,
            dismissed and set-aside findings are in (a file the diff now changes loses the mark)
@@ -8029,13 +8032,43 @@ the prompt size caps. When a budget is set the trace's weight is 4 and the secur
 ### Failures
 
 The trace is optional like the top-up. A time-out, a stream cut off, a bad answer or a refused call to a tool the
-sandbox denied does not fail the review: its findings and Reads are dropped, what it cost is still charged and recorded,
+sandbox denied does not fail the review: its findings and Reads are dropped (an answer with only some bad entries keeps
+the others, see below), what it cost is still charged and recorded,
 the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
 finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
 as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
-usage limit, a throttle and an administrator's pause (`stage` is `trace`). An answer with an unusable finding (a path that
-is no plain path or is a slip for a changed one, or more than 3 outside the diff) is a bad answer, which for the trace is
-a failed trace.
+usage limit, a throttle and an administrator's pause (`stage` is `trace`).
+
+#### An answer that is not read whole
+
+The trace, the second trace and the top-up are passes a review goes on without, and one bad entry does not cost them
+their answer. An entry that cannot be read (a missing or wrong field, a path that is no plain path or is a slip for a
+changed one, a fourth finding outside the diff, unsafe text) is left out and counted. An answer that is wrong as a whole
+(not JSON, not an object, no `findings` list, over 50 entries) is not used at all. Every other pass still rejects its
+whole answer at the first bad entry.
+
+```text
+ answer ─► parseFindingsKeeping
+             ├─ all exact ─────────► used as before
+             ├─ some entries bad ──► the others are kept; `leftOut: {count, reason}` on the lens record
+             │                        the pass's Reads prove no file read
+             │                        trace: not "traced", so the second reading runs before an approval
+             │                        second trace: `deepTrace: failed`, no approval
+             │                        top-up list: its files stay unread and are asked for as after a failed list
+             └─ wrong as a whole ──► `ran: false`, `did not finish`, `unusable: <reason>`
+```
+
+**The rule:** no approval rests on a trace that lost a finding, since the lost one may have been the blocker.
+
+| Where it is said | Lost entries | Whole answer unused |
+| --- | --- | --- |
+| the stored record's `why` (`lensWhy`), and the pull request's page | `2 findings could not be read (bad-line)` | `its answer could not be used (not-an-object)` |
+| the history line (`unreadNotes`) | `; 2 findings of the trace pass could not be read (bad-line)` | `; the trace pass's answer could not be used (not-an-object), so this review went on without it` |
+| the posted review, under "About this review" (`unreadSentence`) | `2 of the first reading's findings could not be read.` | `The first reading's answer could not be used, so this review rests on the other passes.` |
+
+The posted review never shows the reason word, and no place shows a word of the model's. The second trace is "the second
+reading" (and `; the deeper second reading's answer ..., so this review does not approve` in the history), the top-up
+"the extra reading". Records stored before this carry `did not finish` and read as they did.
 
 ### Cost
 
@@ -8258,7 +8291,9 @@ Each list is a pass of its own: it is paid for, timed out and recorded like any 
 pull request's page say "top-up" once, with the findings, cost and Reads of the lists that answered added up; `prowlet
 usage` counts every pass. Where one list
 did not finish and others answered, the record carries how many (`unfinished`), its cost includes theirs, the footer
-reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. With a money limit each list takes its share of what is left, which keeps the shares of the
+reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. A
+list that answered with bad entries counts as answered for its findings and as failed for its files ("An answer that is
+not read whole"). With a money limit each list takes its share of what is left, which keeps the shares of the
 cross-examination and the verifier. The first list of a review runs whenever a pass can; no later one starts where it
 could leave less than $2.50 (`CHECKS_LEAST_USD`) of the review's money: a cross-examination or a verifier that runs out of money loses the whole review, a follow-up
 check that does leaves every earlier finding open, and a list not run costs only an approval. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share

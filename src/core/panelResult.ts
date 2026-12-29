@@ -26,7 +26,8 @@ import type { BigHold } from './approvalGates.js'
 import type { Shape } from './bigPlan.js'
 import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
-import type { Finding, Severity, TextSignals } from './findings.js'
+import type { Finding, LeftOut, Severity, TextSignals } from './findings.js'
+import type { Unusable } from './passOutput.js'
 
 export type LensName =
   | 'trace'
@@ -125,6 +126,9 @@ export type FindingGroup = {
   split: boolean
 }
 
+/** How many findings of a pass's answer could not be read, and what was wrong with the first. */
+export type LostFindings = Pick<LeftOut, 'count' | 'reason'>
+
 export type LensRecord =
   | {
       lens: LensName
@@ -135,11 +139,17 @@ export type LensRecord =
       readCalls: number
       /** How many of the top-up's lists did not finish while others answered; absent when all did. */
       unfinished?: number
+      /** Findings of this pass that could not be read and are not in the review. No approval rests on a trace with any. */
+      leftOut?: LostFindings
     }
   | {
       lens: LensName
       ran: false
       why: 'no risk files' | 'stopped before any pass' | 'did not finish'
+      /** Set when the pass finished and nothing of its answer could be used. */
+      unusable?: Unusable
+      /** As above, for a second reading that did not count because it lost findings. */
+      leftOut?: LostFindings
     }
 
 /** One claude run of the panel. */
