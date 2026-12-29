@@ -915,3 +915,27 @@ describe('a held item’s headline', () => {
     )
   })
 })
+
+describe('the terminal UI with several reviews at once', () => {
+  const screen = (places: number | undefined, pressed: string[] = []): string => {
+    const base = snapshot()
+    const dashboard = {
+      ...base.dashboard,
+      ...(places === undefined ? {} : { places, ownHeld: 1 }),
+    }
+    const state = keys(initialState(snapshot({ dashboard })), ...pressed)
+    return render(state, plainView(80, 40)).join('\n')
+  }
+
+  it('says how many run of how many may, and why your own wait', () => {
+    assert.match(screen(3), /reviewing now \(1 of 3\)/)
+    assert.match(screen(3), /1 queued: your own, leaving one place free/)
+    assert.match(screen(3, ['t']), /reviewing +1 of 3/)
+  })
+
+  it('says today’s words with one place', () => {
+    const text = screen(undefined)
+    assert.match(text, /reviewing now\n/)
+    assert.doesNotMatch(text + screen(undefined, ['t']), / of 3|one place free/)
+  })
+})
