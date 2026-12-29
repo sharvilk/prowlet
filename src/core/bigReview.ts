@@ -508,10 +508,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   /** Opens what every pass left unread of a part's files, as the ordinary review's top-up does (topUp.ts). */
   async function topUp({ files, diff }: ReadPart): Promise<BigStop | null> {
     let ended: BigStop | null = null
-    /** The passes a list shares the part's money with. */
+    /**
+     * The passes a list shares the part's money with: one more than are still to run, so that the last of a round is
+     * not given all that is left, and one that times out, which is charged all it was given, leaves a second ask.
+     */
     const ahead = (left: number): PassName[] =>
       listAhead(
-        left,
+        left + 1,
         [],
         big.scope === null
           ? null

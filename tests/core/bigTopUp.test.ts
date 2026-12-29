@@ -87,6 +87,20 @@ describe('a list of a large review that fails', () => {
     assert.equal(panel.coverage.filesCovered.length, 8)
     assert.equal(panel.big?.hold, null)
   })
+
+  it('leaves money to ask again when it was the last of its part and timed out', async () => {
+    let lists = 0
+    const { result } = await review(files, BIG_OPTIONS, (pass) => {
+      if (pass === 'diagnosis') return { text: planOf(files) }
+      // a pass that timed out reports no cost, so it is charged all it was given
+      if (pass === 'top-up') {
+        return lists++ === 0 ? { over: { timedOut: true, stdout: '' } } : {}
+      }
+      return { reads: [] }
+    })
+    assert.equal(lists, 2)
+    assert.equal(panelOf(result).coverage.filesCovered.length, 8)
+  })
 })
 
 describe('a file of one part that a later part opens', () => {

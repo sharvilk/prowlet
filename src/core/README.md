@@ -1668,7 +1668,8 @@ what is left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`
 The top-up's lists come after every part and the pass across, so that they take no money from a part's passes and ask
 for nothing any pass opened. They share what the parts left of their money, the quarter kept aside not counted: each
 part with something unread gets an equal share of what remains, and never more than `review_budget_usd` leaves after
-that part's passes. Under `for_approval` none runs when a file was not reached or a changed line was shown to no pass,
+that part's passes. Within it each list takes one list's share, the last of a round too, so a list that times out (and
+is charged all it was given) leaves money to ask again. Under `for_approval` none runs when a file was not reached or a changed line was shown to no pass,
 because nothing can then approve the change.
 Inside a part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends
 when its cap is spent, and a pass with no reported cost is charged its share. Coverage leaves the skimmed files out, so they are not
