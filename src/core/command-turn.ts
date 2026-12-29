@@ -23,6 +23,8 @@
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
 import { isOwnPull } from './publication-policy.js'
+import { unreadNotes } from './lensLine.js'
+import type { NotedLens } from './lensLine.js'
 import { shapeSentence } from './bigPlan.js'
 import { REVIEW_STARTED } from './rowFigures.js'
 import { sameLogin } from './account.js'
@@ -177,9 +179,18 @@ export function followUpNote(checked: FixedCounts | undefined): string {
 }
 
 /** The closing words about a pass that did not finish and that the review went on without. */
-export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]): string {
-  const failed = (name: string): boolean => lenses.some((lens) => lens.lens === name && !lens.ran)
+export function unfinishedNote(lenses: readonly NotedLens[]): string {
+  // an answer that was not read is said in its own words below
+  const failed = (name: string): boolean =>
+    lenses.some(
+      (lens) =>
+        lens.lens === name &&
+        !lens.ran &&
+        lens.unusable === undefined &&
+        lens.leftOut === undefined,
+    )
   return (
+    unreadNotes(lenses) +
     (failed('trace') ? '; the trace pass did not finish, so this review went on without it' : '') +
     (failed('deep-trace')
       ? '; the deeper second reading did not finish, so this review does not approve'

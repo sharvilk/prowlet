@@ -302,13 +302,13 @@ describe('beside something to fix first', () => {
     because: 'the checks are still running',
   }
 
-  it('never says that an approval waits, which it does say when nothing is to fix', () => {
+  it('never speaks of an approval, and says only that the checks run when nothing is to fix', () => {
     const said = (fixFirst: string[]): string =>
       writtenReview({
         findings: { ...found, ...(fixFirst.length > 0 ? { fixFirst } : {}) },
         stateNotes: [waits],
       })
-    assert.match(said([]), /approval waits for them/)
+    assert.match(said([]), /^Checks are still running\.$/m)
     assert.doesNotMatch(said(['F1']), /approval|Approving/i)
   })
 

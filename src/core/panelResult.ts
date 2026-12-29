@@ -26,7 +26,8 @@ import type { BigHold } from './approvalGates.js'
 import type { Shape } from './bigPlan.js'
 import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
-import type { Finding, Severity, TextSignals } from './findings.js'
+import type { Finding, LeftOut, Severity, TextSignals } from './findings.js'
+import type { Unusable } from './passOutput.js'
 
 export type LensName =
   | 'trace'
@@ -125,6 +126,15 @@ export type FindingGroup = {
   split: boolean
 }
 
+/** What two answers of one pass lost, together; the first one's reason stands. */
+export function alsoLost(
+  before: LeftOut | undefined,
+  lost: LeftOut | undefined,
+): LeftOut | undefined {
+  if (before === undefined || lost === undefined) return before ?? lost
+  return { count: before.count + lost.count, reason: before.reason }
+}
+
 export type LensRecord =
   | {
       lens: LensName
@@ -135,11 +145,19 @@ export type LensRecord =
       readCalls: number
       /** How many of the top-up's lists did not finish while others answered; absent when all did. */
       unfinished?: number
+      /** Set when the answer of one of the top-up's lists could not be used while others answered. */
+      unusable?: Unusable
+      /** Findings of this pass that could not be read and are not in the review. No approval rests on a trace or a top-up with any. */
+      leftOut?: LeftOut
     }
   | {
       lens: LensName
       ran: false
       why: 'no risk files' | 'stopped before any pass' | 'did not finish'
+      /** Set when the pass finished and nothing of its answer could be used. */
+      unusable?: Unusable
+      /** As above, for a second reading that did not count because it lost findings. */
+      leftOut?: LeftOut
     }
 
 /** One claude run of the panel. */

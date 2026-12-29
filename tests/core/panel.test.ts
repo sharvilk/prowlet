@@ -3311,7 +3311,11 @@ describe('runPanel: the top-up pass', () => {
         ['correctness', 'intent', 'security', 'top-up', 'top-up'],
         'the failed passes are still in the usage record',
       )
-      assert.deepEqual(panel.lenses.at(-1), { lens: 'top-up', ran: false, why: 'did not finish' })
+      // an answer that was not read is marked, a pass that was cut off is not
+      const last = panel.lenses.at(-1)
+      assert.ok(last?.ran === false)
+      assert.deepEqual([last.lens, last.why], ['top-up', 'did not finish'])
+      assert.ok(last.unusable === undefined || last.unusable === 'not-json')
       const verdict = panelVerdict(panel)
       assert.ok(verdict.ok)
       if (verdict.ok)
@@ -3750,10 +3754,28 @@ describe('runPanel: the trace pass', () => {
     assert.ok(panelVerdict(panel).ok)
   })
 
-  it('does not fail the review when it answers badly', async () => {
+  it('does not fail the review when it answers badly, and keeps why', async () => {
     const { deps } = setup([built('not json at all', 0.1, []), normal, normal])
     const panel = panelOf(await runPanel(deps, request, withTrace))
-    assert.deepEqual(panel.lenses[0], { lens: 'trace', ran: false, why: 'did not finish' })
+    assert.deepEqual(panel.lenses[0], {
+      lens: 'trace',
+      ran: false,
+      why: 'did not finish',
+      unusable: 'not-json',
+    })
+  })
+
+  it('marks what it could not read of an answer, and proves no file read by it', async () => {
+    const one = { id: 'F1', severity: 'huge', category: 'correctness', path: 'src/a.ts' }
+    const lossy = built(JSON.stringify({ findings: [one] }), 0.1, ['src/a.ts', 'src/b.ts'])
+    const quiet = built('{"findings":[]}', 0.1, [])
+    const { deps } = setup([lossy, quiet, quiet])
+    const panel = panelOf(await runPanel(deps, request, { ...withTrace, topup: 'never' }))
+    const record = panel.lenses[0]
+    assert.ok(record?.ran === true)
+    assert.deepEqual(record.leftOut, { count: 1, reason: 'unknown-severity' })
+    assert.equal(record.findings, 0)
+    assert.deepEqual(panel.coverage.filesCovered, [])
   })
 
   it('still ends the review for a usage limit in the trace', async () => {

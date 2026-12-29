@@ -154,6 +154,17 @@ function facts(): Facts {
         ] as const)
       : 'unspecified',
     ...(chance(0.5) ? { approvalFollows: true as const } : {}),
+    // the gate holds on unread files only where some were left unread
+    ...(chance(0.4)
+      ? {
+          heldBy: pick([
+            skipped.length > 0 ? 'unread' : 'lens',
+            'label',
+            'state',
+            'not_opted_in',
+          ] as const),
+        }
+      : {}),
     findings: {
       blocking,
       questions,
@@ -192,6 +203,17 @@ function facts(): Facts {
     scanHold: chance(0.15) ? { places: null } : null,
     hidden: chance(0.1) ? { places: [{ path: 'src/a.ts', line: 3, cp: 0x202e }], more: 0 } : null,
     run: chance(0.5) ? { passes: 4, minutes: 3 } : null,
+    ...(chance(0.3)
+      ? {
+          unreadAnswers: [
+            {
+              reading: pick(['first', 'second', 'extra'] as const),
+              ...(chance(0.75) ? { count: 1 + int(3) } : {}),
+              ...(chance(0.2) ? { readAgain: true as const } : {}),
+            },
+          ],
+        }
+      : {}),
     prowletAddress: null,
   }
   // the publisher's own rule: only a finding that would have a comment and holds nothing loses it to an answer
@@ -268,6 +290,7 @@ function truth({ source, posted }: Facts) {
     byOwner,
     byNote,
     unranked: !source.fixFirst,
+    lost: (source.unreadAnswers ?? []).some((a) => a.count !== undefined && !a.readAgain),
     nits: findings.nits.length,
     merged: source.merged !== null,
   }
@@ -316,18 +339,32 @@ const TITLES: Row[] = [
   [/^👀 Not read$/, (t) => t.nothingLooked],
   [/^(🛠️|❓) .+ before this merges$/u, (t) => t.fixes + t.toAnswer > 0],
   [
-    /^🟡 Nothing has to be fixed first$/,
-    (t) => t.rest > 0 && t.fixes + t.toAnswer === 0 && t.readAll,
+    /^🟡 Nothing (else )?has to be fixed first$/,
+    (t, m) =>
+      (m[1] !== undefined) === t.lost && t.rest > 0 && t.fixes + t.toAnswer === 0 && t.readAll,
   ],
   [
-    /^🟡 Nothing found that has to be fixed first$/,
-    (t) => t.rest > 0 && t.fixes + t.toAnswer === 0 && !t.readAll,
+    /^🟡 Nothing (else )?found that has to be fixed first$/,
+    (t, m) =>
+      (m[1] !== undefined) === t.lost && t.rest > 0 && t.fixes + t.toAnswer === 0 && !t.readAll,
   ],
   [/^💬 (\w+) comments?$/, (t, m) => num(m[1] as string) === t.rest],
   [/^❓ (\w+) questions?$/, (t, m) => num(m[1] as string) === t.questions],
-  [/^👀 Nothing found in what was read$/, (t) => !t.readAll && t.byOwner + t.byNote === 0],
-  [/^👀 Nothing else found in what was read$/, (t) => !t.readAll && t.byOwner + t.byNote > 0],
-  [/^✅ Nothing to fix$/, (t) => t.readAll && t.rest + t.fixes + t.questions + t.toAnswer === 0],
+  [
+    /^👀 Nothing found in what was read$/,
+    (t) => !t.readAll && t.byOwner + t.byNote === 0 && !t.lost,
+  ],
+  [
+    /^👀 Nothing else found in what was read$/,
+    (t) => !t.readAll && (t.byOwner + t.byNote > 0 || t.lost),
+  ],
+  [
+    /^✅ Nothing (else )?to fix$/,
+    (t, m) =>
+      (m[1] !== undefined) === t.lost &&
+      t.readAll &&
+      t.rest + t.fixes + t.questions + t.toAnswer === 0,
+  ],
 ]
 
 const SENTENCES: Row[] = [
@@ -351,16 +388,18 @@ const SENTENCES: Row[] = [
     (t, m) => num(m[1] as string) === t.rest && t.fixes + t.toAnswer + t.questions === 0,
   ],
   [
-    /^There (?:is|are) (\w+) small comments?(?: on the code| below)? and (\w+) questions?, and nothing has to be fixed\.$/,
+    /^There (?:is|are) (\w+) small comments?(?: on the code| below)? and (\w+) questions?, and nothing (else )?has to be fixed\.$/,
     (t, m) =>
+      (m[3] !== undefined) === t.lost &&
       num(m[1] as string) === t.rest &&
       num(m[2] as string) === t.questions &&
       t.readAll &&
       nothingAtAll(t),
   ],
   [
-    /^There (?:is|are) (\w+) small comments?(?: on the code| below)? and (\w+) questions?, and nothing has to be fixed in what was read\.$/,
+    /^There (?:is|are) (\w+) small comments?(?: on the code| below)? and (\w+) questions?, and nothing (else )?has to be fixed in what was read\.$/,
     (t, m) =>
+      (m[3] !== undefined) === t.lost &&
       num(m[1] as string) === t.rest &&
       num(m[2] as string) === t.questions &&
       !t.readAll &&
@@ -370,10 +409,13 @@ const SENTENCES: Row[] = [
     /^There (?:is|are) (\w+) small comments?(?: on the code| below)?, and (?:it does not have|none of them has) to hold this up\.$/,
     (t, m) => num(m[1] as string) === t.rest,
   ],
-  [/^Nothing has to be fixed as far as the code shows\.$/, (t) => t.readAll && nothingAtAll(t)],
   [
-    /^Nothing has to be fixed as far as what was read shows\.$/,
-    (t) => !t.readAll && nothingAtAll(t),
+    /^Nothing (else )?has to be fixed as far as the code shows\.$/,
+    (t, m) => (m[1] !== undefined) === t.lost && t.readAll && nothingAtAll(t),
+  ],
+  [
+    /^Nothing (else )?has to be fixed as far as what was read shows\.$/,
+    (t, m) => (m[1] !== undefined) === t.lost && !t.readAll && nothingAtAll(t),
   ],
   [/^Could you check (?:this one|these \w+)\?$/, (t) => t.questions > 0],
   [/^(?:It|They) could not be settled from it\.$/, (t) => t.questions > 0],
@@ -441,19 +483,44 @@ const SENTENCES: Row[] = [
     /^Not approved: some changed files were reviewed from the diff only\.$/,
     (t) => notApproved(t) && !t.readAll,
   ],
+  [
+    /^Not approved: (\d+) of the (\d+) (?:changed )?files (?:was|were) read only in the diff\.$/,
+    (t, m) =>
+      notApproved(t) &&
+      num(m[1] as string) === t.total - t.inFull &&
+      num(m[2] as string) === t.total,
+  ],
+  [/^Not approved: no changed file was read in full\.$/, (t) => notApproved(t) && t.inFull === 0],
   [/^Not approved: .+\.$/, (t) => notApproved(t)],
   [/^Looks good\.$/, (t) => t.source.headline.startsWith('approved')],
   [
     /^All (\d+) files read, and nothing in them has to change\.$/,
-    (t, m) => t.readAll && num(m[1] as string) === t.total,
+    (t, m) => !t.lost && t.readAll && num(m[1] as string) === t.total,
   ],
-  [/^The one file was read, and nothing in it has to change\.$/, (t) => t.readAll && t.total === 1],
+  [
+    /^All (\d+) files read, and nothing else in what was read has to change\.$/,
+    (t, m) => t.lost && t.readAll && num(m[1] as string) === t.total,
+  ],
+  [
+    /^The one file was read, and nothing in it has to change\.$/,
+    (t) => !t.lost && t.readAll && t.total === 1,
+  ],
+  [
+    /^The one file was read, and nothing else in what was read has to change\.$/,
+    (t) => t.lost && t.readAll && t.total === 1,
+  ],
   [
     /^The change only deletes files or changes binary ones, so there was nothing to open\.$/,
     (t) => t.total === 0,
   ],
-  [/^Nothing here has to change\.$/, (t) => t.readAll && t.total === 0],
-  [/^Nothing in what was read has to change\.$/, (t) => !t.readAll],
+  [
+    /^Nothing (else )?here has to change\.$/,
+    (t, m) => (m[1] !== undefined) === t.lost && t.readAll && t.total === 0,
+  ],
+  [
+    /^Nothing (else )?in what was read has to change\.$/,
+    (t, m) => (m[1] !== undefined) === t.lost && !t.readAll,
+  ],
   [/^No file was read in full(, so this is not approved)?\.$/, (t) => !t.readAll && t.inFull === 0],
   [
     /^(\d+) of (\d+) files (?:was|were) read in full(?:, the other (\d+|one) only in the diff)?(, so this is not approved)?\.$/,
@@ -512,11 +579,12 @@ const SENTENCES: Row[] = [
       t.merged &&
       !t.readAll &&
       t.fixes + t.toAnswer + t.rest + t.questions + t.nits === 0 &&
-      (m[1] !== undefined) === t.byOwner + t.byNote > 0,
+      (m[1] !== undefined) === (t.byOwner + t.byNote > 0 || t.lost),
   ],
   [
-    /^Nothing needs a follow-up\.$/,
-    (t) =>
+    /^Nothing (else )?needs a follow-up\.$/,
+    (t, m) =>
+      (m[1] !== undefined) === t.lost &&
       t.merged &&
       t.readAll &&
       t.source.scanHold === null &&
@@ -550,8 +618,25 @@ function found(t: Truth, lens: string): { own: number; folded: number } {
 function footerTrue(line: string, t: Truth): boolean {
   if (t.nothingLooked) return false
   let text = line.replace('**Checked for** ', '')
-  // with findings set aside no check may be said to have found nothing at all
-  const aside = t.byOwner + t.byNote > 0
+  // with findings set aside, or lost where no check names them, no check may be said to have found nothing at all
+  const unread = t.source.unreadAnswers ?? []
+  const named = t.source.lensesRan.includes('trace')
+  const aside = t.byOwner + t.byNote > 0 || unread.some((a) => a.reading === 'extra' || !named)
+  // what the readings of the change lost is said beside their check, and nowhere else in the line
+  const readings = unread.filter((a) => a.reading !== 'extra')
+  const lost = readings.reduce((sum, a) => sum + (a.count ?? 0), 0)
+  const unusable = readings.filter((a) => a.count === undefined).length
+  const losses = [
+    ...(lost > 0 ? [`${lost} could not be read`] : []),
+    ...(unusable > 0 ? [`${unusable} answer could not be read`] : []),
+  ].join(', ')
+  if (named && losses !== '') {
+    const trace = new RegExp(`broken flows \\(([^)]*?)(?:, )?${losses}\\)`)
+    if (!trace.test(text)) return false
+    text = text.replace(trace, (_, rest: string) =>
+      rest === '' ? 'broken flows (lost)' : `broken flows (${rest})`,
+    )
+  } else if (/could not be read/.test(text)) return false
   if (/nothing found/.test(text) && aside) return false
   if (/nothing else found/.test(text) && !aside) return false
   text = text.replaceAll('nothing else found', 'nothing found')
@@ -567,7 +652,10 @@ function footerTrue(line: string, t: Truth): boolean {
     const at = new RegExp(`(?:^|, )${name}(?: \\(([^)]*)\\))?`).exec(text)
     if (at === null) return own + folded === 0 && (clean ?? '').includes(name)
     const inside = at[1] ?? ''
-    if (own + folded === 0) return /(^|; )nothing found$/.test(inside)
+    if (own + folded === 0) {
+      if (lens === 'trace' && losses !== '') return /(^|; )lost$|^[^0-9]*$/.test(inside)
+      return /(^|; )nothing found$/.test(inside)
+    }
     if (own === 0) return new RegExp(`the same ${folded === 1 ? 'one' : 'ones'}$`).test(inside)
     const counted = [...inside.matchAll(/(\d+) (?:found|questions?|nits?)/g)].reduce(
       (sum, m) => sum + Number(m[1]),
@@ -578,6 +666,16 @@ function footerTrue(line: string, t: Truth): boolean {
 }
 
 const LINES: Row[] = [
+  [
+    /^(\d+) of the (first|second|extra) reading's findings could not be read\.$/,
+    (t, m) =>
+      (t.source.unreadAnswers ?? []).some((a) => a.reading === m[2] && a.count === Number(m[1])),
+  ],
+  [
+    /^The (first|second|extra) reading's answer could not be used, so this review rests on the other passes\.$/,
+    (t, m) =>
+      (t.source.unreadAnswers ?? []).some((a) => a.reading === m[1] && a.count === undefined),
+  ],
   [/^\*\*Checked for\*\* .*$/, (t, m) => footerTrue(m[0], t)],
   [
     /^(Posted by PRowlet for|Drafted with PRowlet, checked and sent by) @riley-owner · a{40}$|^Read by PRowlet for its author · a{40}$/,
@@ -646,8 +744,18 @@ const LINES: Row[] = [
     (t) => !t.readAll,
   ],
   [
-    /^(?:Checks are still running; approval waits for them\.|Not approvable until the merge conflict is fixed\.)$/,
+    /^(?:Checks are still running\.|Not approvable until the merge conflict is fixed\.)$/,
     (t) => t.source.stateNotes.length > 0,
+  ],
+  // that an approval waits is said only of a short Comment the state holds back and an approval follows
+  [
+    /^Checks are still running; approval waits for them\.$/,
+    (t) =>
+      t.posted &&
+      t.source.headline === 'short' &&
+      t.source.notApproved === 'state' &&
+      t.source.approvalFollows === true &&
+      (t.source.again ?? 0) === 0,
   ],
   [/^- `Old \d+`.*$/, () => true],
 ]
@@ -722,7 +830,9 @@ describe('every sentence of a review is true of its facts', () => {
       const lead = blocks.find((b) => b.kind === 'lead')
       if (
         !t.readAll &&
-        !/read in full|nothing of it was read/.test(lead?.kind === 'lead' ? lead.text : '')
+        !/read in full|read only in the diff|nothing of it was read/.test(
+          lead?.kind === 'lead' ? lead.text : '',
+        )
       ) {
         fail(
           `not said that not all was read: ${one.source.headline}${t.merged ? ' merged' : ''}`,

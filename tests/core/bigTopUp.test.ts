@@ -169,7 +169,7 @@ describe('a list of a large review that fails', () => {
     let lists = 0
     const { result } = await review(files, withBudget(30), (pass) => {
       if (pass === 'diagnosis') return { text: planOf(files) }
-      if (pass === 'top-up') return lists++ === 0 ? { text: 'not json' } : {}
+      if (pass === 'top-up') return lists++ === 0 ? { over: { timedOut: true } } : {}
       return { reads: [] }
     })
     assert.equal(lists, 2)
@@ -190,6 +190,23 @@ describe('a list of a large review that fails', () => {
     })
     assert.equal(lists, 2)
     assert.equal(panelOf(result).coverage.filesCovered.length, 8)
+  })
+})
+
+describe('a list of a large review that lost a finding', () => {
+  const files = folders(1, 8, 400)
+  const lost = { id: 'f1', severity: 'blocker', category: 'security', title: 't', body: 'b' }
+  const lossy = JSON.stringify({ findings: [{ ...lost, path: 'g0/f10.ts', line: 'two' }] })
+
+  it('is the last one paid for, in a reading for an approval', async () => {
+    const options = { ...withBudget(30), wouldApprove: async () => true }
+    const { calls, result } = await review(files, options, (pass) => {
+      if (pass === 'diagnosis') return { text: planOf(files) }
+      return pass === 'top-up' ? { text: lossy } : { reads: [] }
+    })
+    assert.equal(listsIn(calls).length, 1)
+    // the files it was to open stay unopened, which holds the approval
+    assert.equal(panelOf(result).big?.hold, 'big_unopened')
   })
 })
 

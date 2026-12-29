@@ -21,6 +21,7 @@ import { allowedName } from './lookups.js'
 import type { LookupProgram, PassLookups } from './lookups.js'
 import type { Effort } from './usage.js'
 import { errorCodeOf, fail } from './engineTypes.js'
+import { withoutFileMentions } from './promptText.js'
 import type { EngineFailure, Result } from './engineTypes.js'
 import type { UsageLimitHit } from './usageLimit.js'
 import type { ProcessPort, ProgramFinder } from './ports.js'
@@ -232,7 +233,7 @@ export async function runPass(
         outputCap: STREAM_OUTPUT_CAP,
         endAtCap: true,
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
-        stdin: pass.prompt,
+        stdin: withoutFileMentions(pass.prompt),
         group: true,
         onStart: listed.onStart,
         ...(signal === undefined ? {} : { signal }),

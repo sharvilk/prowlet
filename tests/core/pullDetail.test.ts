@@ -151,10 +151,12 @@ describe('pullDetail', () => {
     assert.equal(detail?.totalMs, 41_000 + 52_000 + 41_000)
   })
 
-  it('says beside what a lens found that one of its lists did not finish', () => {
-    const lenses = [{ lens: 'top-up', ran: true, findings: 2, why: '1 list did not finish' }]
+  it('says beside what a lens found that one of its lists did not finish or could not be read', () => {
+    const lenses = [
+      { lens: 'top-up', ran: true, findings: 2, why: '1 list did not finish or could not be read' },
+    ]
     const detail = pullDetail({ record: record({ lenses }), usage: [pass('top-up')] })
-    assert.equal(detail?.passes[0]?.result, '2 found; 1 list did not finish')
+    assert.equal(detail?.passes[0]?.result, '2 found; 1 list did not finish or could not be read')
   })
 
   it('does not call a pass that began and brought nothing usable "not run"', () => {

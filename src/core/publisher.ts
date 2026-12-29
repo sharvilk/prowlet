@@ -39,6 +39,7 @@ import type { Finding, Severity } from './findings.js'
 import { CATEGORIES, LIMITS, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
+import type { UnreadAnswer } from './lensLine.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES } from './pretrust.js'
 import type { HiddenInCode, ScanStops } from './pretrust.js'
@@ -284,6 +285,8 @@ type Shared = {
   lensesRan: readonly string[]
   /** The top-up's lists that did not finish, which the footer names beside it. */
   unfinishedLists?: number
+  /** The readings whose answer was not read whole. */
+  unreadAnswers?: readonly UnreadAnswer[]
   /** Required files the review did not open in full (hash-only lockfiles, files no Read covered). */
   notOpened: readonly string[]
   /** Deleted files and exempt binary files, which are never opened; the footer says which they are. */
@@ -340,6 +343,8 @@ type Shared = {
   stateNotes: readonly StateNote[]
   /** An approval is held for when running checks pass; only then does the review say that one follows. */
   approvalFollows?: true
+  /** The first approval gate that does not hold, for a review whose decision gave no reason. */
+  heldBy?: NotApprovedWhy
   /** How the earlier findings stand; absent when the pull request had none. */
   since?: Since
   /** Set when the owner was asked only through a team: that team's plain slug, or null when there is none to name. */
@@ -1132,6 +1137,22 @@ function readRequesting(
   return named.length === ids.length && new Set(named).size === named.length ? named : null
 }
 
+const READINGS_UNREAD: readonly unknown[] = ['first', 'second', 'extra']
+
+/** The readings not read whole, rebuilt from their two fields. It only words the review, so anything else is left out. */
+function readUnread(value: unknown): { unreadAnswers?: UnreadAnswer[] } {
+  if (!Array.isArray(value)) return {}
+  const read = value.flatMap((entry: unknown): UnreadAnswer[] => {
+    if (!isRecord(entry) || !READINGS_UNREAD.includes(entry['reading'])) return []
+    const reading = entry['reading'] as UnreadAnswer['reading']
+    const count = entry['count']
+    const again = entry['readAgain'] === true ? { readAgain: true as const } : {}
+    if (count === undefined) return [{ reading, ...again }]
+    return isCount(count) ? [{ reading, count, ...again }] : []
+  })
+  return read.length === 0 ? {} : { unreadAnswers: read }
+}
+
 /** A copy of the `fixFirst` ids that name a listed entry. It only words the review, so anything else is left out. */
 function readFixFirst(
   value: unknown,
@@ -1164,12 +1185,14 @@ function readInput(given: PublishInput): ReadInput | null {
       footerStyle,
       riskKinds,
       unfinishedLists,
+      unreadAnswers,
       foldNits,
       fixFirst,
       nitDetail,
       diagrams,
       stateNotes,
       approvalFollows,
+      heldBy,
       since,
       team,
       beforeSubmit,
@@ -1387,6 +1410,7 @@ function readInput(given: PublishInput): ReadInput | null {
       prowletAddress:
         typeof prowletAddress === 'string' && ADDRESS.test(prowletAddress) ? prowletAddress : null,
       ...(unfinishedLists === undefined ? {} : { unfinishedLists }),
+      ...readUnread(unreadAnswers),
       notOpened: skipped,
       deleted: gone,
       binary: media,
@@ -1405,6 +1429,9 @@ function readInput(given: PublishInput): ReadInput | null {
       scanHold: scanHold === undefined ? null : { places: readScan(scanHold['places']) },
       stateNotes: notes,
       ...(approvalFollows === true ? { approvalFollows: true as const } : {}),
+      ...(NOT_APPROVED_WHY.includes(heldBy as NotApprovedWhy)
+        ? { heldBy: heldBy as NotApprovedWhy }
+        : {}),
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,

@@ -531,7 +531,10 @@ describe('what is said beside the usual sentences', () => {
       passes: [{ lens: 'top-up', found: 0, questions: 0, nits: 0 }],
       unfinishedLists: 2,
     })
-    assert.match(text, /top-up \(files were still unread; 2 lists did not finish\)/)
+    assert.match(
+      text,
+      /top-up \(files were still unread; 2 lists did not finish or could not be read\)/,
+    )
   })
 
   it('never says a merged pull request needs no follow-up above a list', () => {

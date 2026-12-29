@@ -1183,9 +1183,9 @@ budget is set, that an approval needs room for a second trace, with the dearest 
 readings count in the review's longest run.
 
 When the second reading fails, runs out of time or budget, or one of the checks of what it found does not finish, there
-is no approval: the review is posted as a Comment that says "Not approved: the final, more thorough check of this commit
-did not finish. Ask for the review again to retry it.", with everything already found (the same line stands under the
-findings when there are some), and the next review does the same check. When the pull request gets a new commit first,
+is no approval: the review is posted as a Comment that says "Not approved: the second, deeper reading did not finish. Ask
+for the review again to run it." under its title, with everything already found (where something has to be fixed first,
+that is said instead; where the reading's answer could not be used, the sentence says so), and the next review does the same check. When the pull request gets a new commit first,
 nothing is posted, as for any review whose commit is no longer the newest, and the new commit gets the review.
 What the review answered fixed for a standing request for changes of PRowlet's own is kept, but the request is not
 taken back by that review. A usage limit, a throttle or an administrator's pause met by the second reading puts the
@@ -1193,12 +1193,15 @@ whole review back in the queue, as when an earlier pass meets one, and nothing o
 the same. If approval becomes possible only while a review is running (you switch approvals on, say), that review did
 not run the second reading: it says so, and asking again runs it. No second trace runs where nothing could be approved
 (no `approve = true`, `publish` not `"post"`, `prowlet approvals off`), or where `trace_effort` is already at or above
-`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`. Nor does it run where the commit can
+`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`, unless a finding was lost or an answer could not be used. Nor does it run where the commit can
 only get a Comment whatever it finds: the safety scan matched (in this review or an earlier one of the commit), a
 review of your own stands on the pull request, or the review may only comment because you were taken off. An approval always rests on a trace that
-finished. In a [big pull request](#big-pull-requests) the second reading goes part by part, on what is left of
+finished, and never on an answer that lost a finding. Where the trace, or a top-up pass, gave a finding that could not be
+read, the others are kept, the review says how many were lost, and the whole change is traced again before any approval,
+also when `trace_effort` is already at or above `approval_trace_effort`. A second reading that loses one approves nothing,
+and the review says so. In a [big pull request](#big-pull-requests) the second reading goes part by part, on what is left of
 `big_review_budget_usd`, a part whose trace was taken from a review of an earlier commit included, and a part whose
-first trace did not finish keeps it from being approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
+first trace did not finish, or that lost a finding of a trace or a top-up pass, keeps it from being approved. With no first one (`trace = false`), or one that did not finish, a trace at `approval_trace_effort` runs before
 it, and `trace_effort` does not matter then.
 
 Before the second reading PRowlet looks whether an approval is possible at all. That costs a repository that approves and

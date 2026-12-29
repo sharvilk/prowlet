@@ -42,13 +42,15 @@ import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
-import type { BigBudget, EngineFailure, FailureKind } from './engineTypes.js'
+import type { BigBudget, EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
-import type { Finding, TextSignals, ValidatedFindings } from './findings.js'
+import type { Finding, LeftOut, TextSignals, ValidatedFindings } from './findings.js'
 import type { TakenPass } from './keptPasses.js'
 import type { BigHold } from './approvalGates.js'
+import { alsoLost } from './panelResult.js'
 import type { BigRead, FolderCount, LensName, LensRecord, PassRecord } from './panelResult.js'
-import { parseFindings } from './passOutput.js'
+import { parseFindings, parseFindingsKeeping } from './passOutput.js'
+import type { Unusable } from './passOutput.js'
 import {
   intentPrompt,
   reviewerPrompt,
@@ -273,6 +275,10 @@ type Tally = {
   ran: number
   /** Lists of the top-up that did not finish. */
   unfinished: number
+  /** Findings of this pass's answers that could not be read. */
+  leftOut?: LeftOut
+  /** Why an answer of this pass could not be used at all. */
+  unusable?: Unusable
 }
 
 /** How one pass is to be run, apart from its prompt. */
@@ -375,7 +381,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let broke = false
   /** The same of the part that is running. */
   let partBroke = false
-  /** A part's top-up left unread what an approval needs: no later part's could change anything. */
+  /** A list left unread what an approval needs, or lost a finding: no later list could change anything. */
   let approvalLost = false
 
   const tally = (lens: LensName): Tally => {
@@ -391,6 +397,28 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     ...(how.same === undefined ? {} : { same: how.same }),
     ...(how.taken === undefined ? {} : { taken: how.taken }),
   })
+
+  /**
+   * A pass's answer. A trace and a list of the top-up whose answer is not exact keep the findings that can be read,
+   * with the rest counted in `leftOut`; every other pass rejects the whole answer.
+   */
+  function answerOf(
+    pass: PassName,
+    text: string,
+    entry: Tally,
+  ): { answer: Result<ValidatedFindings>; leftOut?: LeftOut } {
+    const source = { pass: 'reviewer', lens: lensOf(pass) } as const
+    if (pass !== 'trace' && pass !== 'top-up') {
+      return { answer: parseFindings(text, ctx.diff, source, ctx.inCommit) }
+    }
+    const read = parseFindingsKeeping(text, ctx.diff, source, ctx.inCommit)
+    if (read.ok) {
+      const { value, leftOut } = read
+      return { answer: { ok: true, value }, ...(leftOut === undefined ? {} : { leftOut }) }
+    }
+    entry.unusable = read.unusable
+    return { answer: fail('bad-findings', read.unusable) }
+  }
 
   /** One finder pass. `stop` ends the review; `false` says it did not finish. */
   async function finder(
@@ -410,8 +438,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       againOf(how),
     )
     const lens = lensOf(pass)
-    // The pass across and the glance are told apart from a part: each has its own reason. A list of the top-up is no
-    // pass the review rests on: what it left unread is for the coverage proof to say.
+    // The pass across and the glance are told apart from a part: each has its own reason. A list of the top-up that did
+    // not run is no pass the review rests on: what it left unread is for the coverage proof to say.
     const missed = (): void => {
       if (pass !== 'across' && pass !== 'skimmed' && pass !== 'top-up') unfinished = true
     }
@@ -439,17 +467,30 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     // a taken pass says nothing of whether Claude answers now
     if (ran.kept?.taken !== true) inARow = 0
     entry.costUsd += ran.chargedUsd
-    const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens }, ctx.inCommit)
-    if (!answer.ok) {
-      last = { failure: answer.failure, stage: pass }
-      if (pass === 'top-up') entry.unfinished++
+    const { answer, leftOut } = answerOf(pass, ran.value.text, entry)
+    /** An answer that was not read whole proves no file read and counts as a pass that did not finish. */
+    const notWhole = (failure: EngineFailure): false => {
+      last = { failure, stage: pass }
+      // a list's files may be opened later, so only this holds an approval that would rest on what it lost
+      if (pass === 'top-up') {
+        unfinished = true
+        approvalLost ||= ctx.forApproval !== undefined
+      }
       missed()
       return false
     }
-    const read = ran.kept?.taken === true ? ran.kept.restore(answer.value) : answer.value
-    if (ran.kept?.taken === false) ran.kept.save(read)
+    if (!answer.ok) {
+      if (pass === 'top-up') entry.unfinished++
+      return notWhole(answer.failure)
+    }
+    const whole = leftOut === undefined
+    let read = answer.value
+    if (whole) {
+      if (ran.kept?.taken === true) read = ran.kept.restore(read)
+      else if (ran.kept?.taken === false) ran.kept.save(read)
+      ctx.reads(ran.value.toolCalls)
+    }
     ctx.addSignals(read.signals)
-    ctx.reads(ran.value.toolCalls)
     const kept = ctx.keep(read.findings)
     const findings =
       pass === 'top-up'
@@ -462,6 +503,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     entry.ran++
     entry.findings += findings.length
     entry.readCalls += ran.value.toolCalls.filter((call) => call.tool === 'Read').length
+    if (!whole) {
+      const lost = alsoLost(entry.leftOut, leftOut)
+      if (lost !== undefined) entry.leftOut = lost
+      return notWhole(fail('bad-findings', leftOut.reason).failure)
+    }
     finished++
     return true
   }
@@ -929,11 +975,16 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   for (const lens of order) {
     const entry = tallies.get(lens)
     if (entry === undefined) continue
-    const { ran, unfinished: lists, ...figures } = entry
+    const { ran, unfinished: lists, unusable, ...figures } = entry
     ctx.records.push(
       ran > 0
         ? { lens, ran: true, ...figures, ...(lists === 0 ? {} : { unfinished: lists }) }
-        : { lens, ran: false, why: 'did not finish' },
+        : {
+            lens,
+            ran: false,
+            why: 'did not finish',
+            ...(unusable === undefined ? {} : { unusable }),
+          },
     )
   }
   return {
@@ -1025,9 +1076,11 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
       ? ['Some changed lines of it were not shown to any pass.']
       : []),
     ...(done.unfinished || (files.size > 0 && !done.acrossDone)
-      ? ['Some passes did not finish, so parts of it are less reviewed than others.']
+      ? [
+          'Some passes did not finish or could not be read whole, so parts of it are less reviewed than others.',
+        ]
       : []),
-    ...(unchecked ? ['The checks of its findings did not finish.'] : []),
+    ...(unchecked ? ['The checks of its findings did not finish or could not be read whole.'] : []),
   ]
   const nothingClose = files.size === 0
   const nothingLooked = nothingClose && !done.skimmedSeen

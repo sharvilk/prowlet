@@ -9,7 +9,7 @@
 // cleaning it had before, so nothing raw can reach the database. A record is a note about the review: building or
 // saving one never changes what the review decided or did.
 
-import { unfinishedLists } from './lensLine.js'
+import { lensWhy } from './lensLine.js'
 import { outsideOf, placeWords } from './outsideDiff.js'
 import { readScan } from './stopCard.js'
 import { PRETRUST_CODES } from './pretrust.js'
@@ -262,13 +262,8 @@ function coverageOf(
 function lensesOf(panel: PanelResult): KeptLens[] {
   return panel.lenses.map((l) =>
     l.ran
-      ? {
-          lens: l.lens,
-          ran: true,
-          findings: l.findings,
-          why: l.unfinished === undefined ? null : unfinishedLists(l.unfinished),
-        }
-      : { lens: l.lens, ran: false, findings: null, why: l.why },
+      ? { lens: l.lens, ran: true, findings: l.findings, why: lensWhy(l) }
+      : { lens: l.lens, ran: false, findings: null, why: lensWhy(l) },
   )
 }
 

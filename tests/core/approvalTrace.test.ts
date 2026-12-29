@@ -54,6 +54,10 @@ const FILES = ['src/a.ts', 'src/b.ts']
 const WHY = 'the final, more thorough check of this commit did not finish'
 const SAID =
   'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
+/** The same where the second reading finished and nothing of its answer could be used. */
+const UNUSABLE_SAID =
+  "Not approved: the second, deeper reading's answer could not be used. Ask for the review again to run it."
+const UNUSABLE_WHY = "the second, deeper reading's answer could not be used"
 const SECOND_READING_SAID = /more thorough check|second, deeper reading|Ask for the review again/
 const NOT_RUN = 'this review did not run the final, more thorough check that an approval needs'
 
@@ -246,18 +250,58 @@ async function published(spec: Spec = {}) {
 type Published = Awaited<ReturnType<typeof published>>
 
 /** Not approved for want of the second reading: a Comment that says so, and no hold that could approve later. */
-function assertHeld(t: Published): void {
+function assertHeld(t: Published, said = SAID, why = WHY): void {
   assert.equal(t.panel.deepTrace !== 'done', true)
   assert.deepEqual(t.rig.w.approved(), [], 'no approval')
   assert.equal(t.rig.w.commented().length, 1)
   const body = t.rig.w.commented()[0]?.body ?? ''
-  assert.ok(body.includes(SAID), body)
+  assert.ok(body.includes(said), body)
   assert.doesNotMatch(body, /review_budget_usd/)
-  assert.equal(t.step.notification?.summary, `Not approved because: ${WHY}.`)
+  assert.equal(t.step.notification?.summary, `Not approved because: ${why}.`)
   assert.equal(t.step.outcome?.holdsApproval, undefined)
 }
 
 const deepRecord = (t: Published) => t.panel.lenses.find((l) => l.lens === 'deep-trace')
+
+/** A finding the validator refuses (its line is not a number), beside one nit it keeps. */
+const lossy = answer(found('nit', 13, 'kept nit'), {
+  ...found('blocker'),
+  id: 'F2',
+  line: 'twelve',
+})
+
+describe('a reading that lost a finding', () => {
+  it('is read again before an approval, and the second reading decides', async () => {
+    const t = await published({ first: lossy })
+    assert.deepEqual(
+      t.traces().map((r) => r.effort),
+      ['medium', 'xhigh'],
+    )
+    assert.deepEqual(
+      t.panel.nits.map((f) => f.title),
+      ['kept nit'],
+      'the findings that could be read are kept',
+    )
+    assert.equal(t.panel.deepTrace, 'done')
+    assert.equal(t.rig.w.approved().length, 1)
+  })
+
+  it('is read again even when it read as deep as an approval needs', async () => {
+    const t = await published({ first: lossy, options: { traceEffort: 'xhigh' } })
+    assert.equal(t.traces().length, 2)
+  })
+
+  it('does not approve when the second reading loses a finding too, and keeps what both gave', async () => {
+    const t = await published({
+      first: lossy,
+      second: answer(found('nit', 11, 'second nit'), { ...found('major'), id: 'F2', path: 7 }),
+    })
+    assert.equal(t.panel.deepTrace, 'failed')
+    assert.deepEqual(t.panel.nits.map((f) => f.title).sort(), ['kept nit', 'second nit'])
+    const lost = 'a finding of the second, deeper reading could not be read'
+    assertHeld(t, `Not approved: ${lost}. Ask for the review again to run it.`, lost)
+  })
+})
 
 describe('the room a budget needs for a second trace', () => {
   const row = (pass: string, costUsd: number | null) => ({ pass, costUsd })
@@ -391,8 +435,16 @@ describe('a light trace, and a deep one before an approval', () => {
         t.panel.nits.map((f) => f.title),
         ['kept nit'],
       )
-      assert.deepEqual(deepRecord(t), { lens: 'deep-trace', ran: false, why: 'did not finish' })
-      assertHeld(t)
+      // an answer that could not be read is marked beside the reason
+      const unusable = name === 'answers badly' ? { unusable: 'not-json' } : {}
+      assert.deepEqual(deepRecord(t), {
+        lens: 'deep-trace',
+        ran: false,
+        why: 'did not finish',
+        ...unusable,
+      })
+      if (name === 'answers badly') assertHeld(t, UNUSABLE_SAID, UNUSABLE_WHY)
+      else assertHeld(t)
     })
   }
 
@@ -497,7 +549,8 @@ describe('a light trace, and a deep one before an approval', () => {
       assert.equal(t.rig.w.approved().length, 1)
       const both = await published({ first, second: first, options })
       assert.equal(both.panel.deepTrace, 'failed')
-      assertHeld(both)
+      if (name === 'ran out of time') assertHeld(both)
+      else assertHeld(both, UNUSABLE_SAID, UNUSABLE_WHY)
     })
   }
 
