@@ -123,7 +123,7 @@ export function statusOf(doc, { waiting, gate, short, draft }) {
     }
     if (running) parts.push(state?.next)
   }
-  if (doc.request && doc.request.stands !== true) parts.push(doc.request.detail)
+  if (doc.request && doc.request.stands !== true) parts.push(doc.request.label, doc.request.detail)
   if (!failed && !running && draft === null) {
     // what was done is said above by the review; without one, PRowlet's last act says it
     if (review === null && bold !== story.happened) parts.push(story.happened)
