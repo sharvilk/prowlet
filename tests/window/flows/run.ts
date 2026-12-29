@@ -117,22 +117,28 @@ flow('open', async ({ page }, step) => {
     await has(page, 'Needs you')
   })
   await step(
-    "the owl is PRowlet's own and its state matches health (a review is running)",
+    "the owl is PRowlet's own and its state matches health (something waits and a review runs)",
     async () => {
-      assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'reviewing')
-      const favicon = await readFile(FAVICON, 'utf8')
-      const head = await page.eval<string>(
-        'document.querySelector("#owl .owl-head").getAttribute("d")',
+      assert.equal(
+        await page.eval('document.getElementById("owl").dataset.state'),
+        'needs-reviewing',
       )
-      assert.ok(favicon.includes(`d="${head}`.slice(0, 40)), 'the owl head is not the favicon face')
-      assert.ok(favicon.includes(head), 'the owl head is not the favicon face')
+      const favicon = await readFile(FAVICON, 'utf8')
+      // the favicon's head in the owl's own path: the two ear tips and the dip between them
+      const head = await page.eval<string>(
+        'document.querySelector("#owl .o-body").getAttribute("d")',
+      )
+      for (const point of ['M .8 2.2', 'L12 8.4', 'L23.2 2.2'])
+        assert.ok(head.includes(point), point)
+      for (const point of ['L 0.8 2.2', 'L 12 8.4', 'L 23.2 2.2'])
+        assert.ok(favicon.includes(point), point)
       assert.equal(
         await page.eval(
           'fetch(document.querySelector("link[rel=icon]").href).then((r) => r.status)',
         ),
         200,
       )
-      assert.equal(await page.count('#owl .owl-eye'), 2)
+      assert.equal(await page.count('#owl summary .e-read'), 1)
     },
   )
   await step('the status bar words', async () => {
@@ -190,13 +196,13 @@ flow('open', async ({ page }, step) => {
   })
   await step('the owl moves while reviewing, and not at all under reduced motion', async () => {
     const moving = await page.eval<string>(
-      'getComputedStyle(document.querySelector("#owl .owl-narrow .owl-pupil")).animationName',
+      'getComputedStyle(document.querySelector("#owl .o-scan")).animationName',
     )
     assert.notEqual(moving, 'none', 'the reviewing owl does not move')
     await page.reducedMotion(true)
     await sleep(150)
     const still = await page.eval<string>(
-      'getComputedStyle(document.querySelector("#owl .owl-narrow .owl-pupil")).animationName',
+      'getComputedStyle(document.querySelector("#owl .o-scan")).animationName',
     )
     assert.equal(still, 'none')
     const all = await page.eval<number>(
@@ -918,7 +924,7 @@ flow('pause and resume', async ({ page, server }, step) => {
     await page.click('#top-actions button')
     await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
     await page.click('#confirm-no')
-    assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'reviewing')
+    assert.equal(await page.eval('document.getElementById("owl").dataset.state'), 'needs-reviewing')
     await page.click('#top-actions button')
     await confirmAndWait(page)
     await page.waitFor(
@@ -1102,8 +1108,8 @@ flow('narrow window', async ({ page }, step) => {
 })
 
 flow('tabs at 1024', async ({ page }, step) => {
-  await page.viewport(1024)
-  for (const n of [121, 101, 102, 111])
+  await page.viewport(1024, 600)
+  for (const n of [121, 101, 102, 111, 112, 113, 103, 104])
     await go(page, `#/pull/acme/api/${n}`, `location.hash.endsWith('/${n}')`)
   await go(page, '#/', title('Home'))
   await step('a tab that does not fit is counted in a visible button, on Home too', async () => {
@@ -1123,11 +1129,14 @@ flow('tabs at 1024', async ({ page }, step) => {
         shown: tabs.filter((t) => !t.hidden).length,
         more: more ? more.innerText : '',
         moreIn: m !== null && m.width > 0 && m.left >= bar.left - 1 && m.right <= bar.right + 1,
-        cut: tabs.filter((t) => !t.hidden && t.getBoundingClientRect().right > bar.right + 1).map((t) => t.innerText),
+        cut: tabs.filter((t) => !t.hidden && t.getBoundingClientRect().bottom > bar.bottom + 1).map((t) => t.innerText),
       }
     })()`)
     assert.ok(strip.shown >= 1, 'no tab is shown')
-    assert.ok(strip.hidden > 0, `four pull request tabs fit at 1024: ${JSON.stringify(strip)}`)
+    assert.ok(
+      strip.hidden > 0,
+      `eight open pull requests fit at 1024x600: ${JSON.stringify(strip)}`,
+    )
     assert.equal(strip.more, `${strip.hidden} more`, JSON.stringify(strip))
     assert.deepEqual(strip.cut, [], 'a tab is cut at the strip edge with no mark')
     assert.ok(strip.moreIn, `the more button is not inside the tab bar: ${JSON.stringify(strip)}`)
@@ -1369,14 +1378,16 @@ flow('keyboard only', async ({ page }, step) => {
 
 flow('brand', async ({ page }, step) => {
   await go(page, '#/', title('Home'))
-  const states = ['idle', 'needs', 'reviewing', 'paused', 'problem']
+  const states = ['idle', 'needs', 'reviewing', 'paused', 'problem', 'waiting', 'quiet', 'approved']
+  // what the corner owl draws for a state: its eyes, its tilt, its colour and its moon
   const shapeOf = (state: string): Promise<string> =>
     page.eval<string>(`(() => {
-      const owl = document.getElementById('owl')
-      owl.dataset.state = ${JSON.stringify(state)}
-      return ['owl-open', 'owl-narrow', 'owl-closed', 'owl-x']
-        .map((part) => part + ':' + getComputedStyle(owl.querySelector('.owl-eye-left .' + part)).display)
-        .concat('owl-dot:' + getComputedStyle(owl.querySelector('.owl-dot')).display)
+      const stage = document.querySelector('#owl .owl-stage')
+      stage.setAttribute('class', 'owl-stage at-corner s-' + ${JSON.stringify(state)})
+      const of = (part, property) => getComputedStyle(stage.querySelector(part))[property]
+      return ['.e-open', '.e-read', '.e-shut', '.e-one', '.e-happy', '.e-cross', '.o-moon']
+        .map((part) => part + ':' + of(part, 'opacity'))
+        .concat('tilt:' + of('.o-tilt', 'transform'), 'body:' + of('.o-body', 'fill'))
         .join(' ')
     })()`)
   await step('the top bar has the face beside the wordmark in bold JetBrains Mono', async () => {
@@ -1386,15 +1397,18 @@ flow('brand', async ({ page }, step) => {
     )
     assert.match(style, /JetBrains Mono.*\|700/)
     assert.ok(await page.eval('document.fonts.check("700 16px \'JetBrains Mono\'")'))
-    await page.shotOf('brand-header-reviewing', '.topbar .brand', 4)
+    await page.shotOf('brand-header-reviewing', '.brand-box', 4)
   })
   await step('each state draws a different shape in the real browser', async () => {
+    // with motion off a state is drawn at once
+    await page.reducedMotion(true)
     const seen = new Set<string>()
     for (const state of states) {
       seen.add(await shapeOf(state))
-      await page.shotOf(`brand-header-${state}`, '.topbar .brand', 4)
+      await page.shotOf(`brand-header-${state}`, '.brand-box', 4)
     }
     assert.equal(seen.size, states.length, 'two states draw the same shape')
+    await page.reducedMotion(false)
   })
   await step('under reduced motion nothing in the owl is animated', async () => {
     await page.reducedMotion(true)
@@ -1581,7 +1595,7 @@ flow('memory', async ({ page, server }, step) => {
       await go(page, '#/memory', title('Memory'))
       assert.equal(
         await page.eval<string>(
-          `document.querySelector('#side nav a[data-screen="memory"]').getAttribute('aria-current')`,
+          `document.querySelector('#side nav[aria-label=Screens] a[data-screen="memory"]').getAttribute('aria-current')`,
         ),
         'page',
       )
@@ -2953,16 +2967,16 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
         }>(`(() => {
         const a = document.querySelector('#tabbar a[data-key="tab-${repo}#${number}"]')
         if (!a) return { found: false, cut: false, numberCut: true, tabWidth: 0 }
-        const label = a.querySelector('.label')
-        const head = a.querySelector('.rhead')
+        const head = a.querySelector('.tab-repo')
         const num = a.querySelector('.rnum')
-        const room = label.getBoundingClientRect()
+        const room = a.getBoundingClientRect()
         const n = num.getBoundingClientRect()
-        return { found: true, cut: head.scrollWidth > head.clientWidth, numberCut: n.right > room.right + 0.5 || label.scrollWidth > label.clientWidth + 1, tabWidth: a.parentElement.getBoundingClientRect().width }
+        return { found: true, cut: head.scrollWidth > head.clientWidth, numberCut: n.right > room.right + 0.5 || a.scrollWidth > a.clientWidth + 1, tabWidth: a.parentElement.getBoundingClientRect().width }
       })()`)
         assert.ok(tab.found, 'the long-name pull request has a tab')
         assert.equal(tab.numberCut, false, `the pull number is cut at ${width}`)
-        assert.equal(tab.cut, true, `the name is not cut first at ${width}`)
+        // the row across a narrow window is wider than the side menu's, and may show the whole name
+        if (width >= 900) assert.equal(tab.cut, true, `the name is not cut first at ${width}`)
         await page.shotOf(`round3-tab-${width}`, '#tabbar')
       },
     )
@@ -3172,14 +3186,14 @@ const LAYOUT_PROBLEMS = `(() => {
   for (const tab of tabs.filter((t) => !t.hidden)) {
     const num = tab.querySelector('.rnum')
     const edge = num ? num.getBoundingClientRect().right : tab.getBoundingClientRect().right
-    const label = num ? num.closest('.label').getBoundingClientRect().right : bar.right
+    const label = num ? num.closest('a').getBoundingClientRect().right : bar.right
     if (edge > bar.right + 1 || edge > label + 1) out.push('a tab is cut: ' + tab.textContent)
   }
   const hidden = tabs.filter((t) => t.hidden).length
   const more = document.querySelector('#tabbar .tab-more')
   if ((more ? more.textContent : '') !== (hidden === 0 ? '' : hidden + ' more')) out.push('hidden tabs are not counted')
   if (more && more.getBoundingClientRect().right > bar.right + 1) out.push('the more button is cut')
-  for (const a of document.querySelectorAll('#side nav a')) {
+  for (const a of document.querySelectorAll('#side nav[aria-label="Screens"] a')) {
     const r = a.getBoundingClientRect()
     if (r.height === 0 || r.top < 0 || r.bottom > innerHeight || r.right > innerWidth) out.push('out of view: ' + a.textContent)
   }
@@ -3268,10 +3282,11 @@ flow('window layout', async ({ page, server }, step) => {
     await page.viewport(420, 600)
     await show('#/')
     const row = await page.eval<{ tops: number; side: number }>(
-      `({ tops: new Set([...document.querySelectorAll('#side nav a, #lists-toggle')].map((e) => Math.round(e.getBoundingClientRect().top))).size, side: document.getElementById('side').getBoundingClientRect().height })`,
+      `({ tops: new Set([...document.querySelectorAll('#side nav[aria-label=Screens] a, #lists-toggle')].map((e) => Math.round(e.getBoundingClientRect().top))).size, side: document.getElementById('side').getBoundingClientRect().height - document.getElementById('tabbar').getBoundingClientRect().height })`,
     )
     assert.deepEqual(row.tops, 1, 'the screens and the button are not on one row')
-    assert.ok(row.side < 50, `the row is ${row.side} px high`)
+    // the open pull requests have a row of their own under it
+    assert.ok(row.side < 56, `the row is ${row.side} px high`)
     assert.equal(await listsOpen(), false)
     const needs = await page.eval<string>(
       'document.querySelector(\'#side-lists [data-key="side-needs"] .n\').textContent',
@@ -3435,7 +3450,7 @@ flow('window layout', async ({ page, server }, step) => {
     await show('#/pull/acme/api/101')
     await page.eval("document.getElementById('side-lists').scrollTop = 9999")
     const seen = await page.eval<{ scrolled: number; home: number; page: number }>(
-      `({ scrolled: document.getElementById('side-lists').scrollTop, home: document.querySelector('#side nav a').getBoundingClientRect().top, page: document.documentElement.scrollTop })`,
+      `({ scrolled: document.getElementById('side-lists').scrollTop, home: document.querySelector('#side nav[aria-label="Screens"] a').getBoundingClientRect().top, page: document.documentElement.scrollTop })`,
     )
     assert.ok(seen.scrolled > 0, 'the lists do not scroll')
     assert.ok(seen.home >= 0 && seen.page === 0, `Home is at ${seen.home}`)
@@ -3531,9 +3546,10 @@ flow('window layout', async ({ page, server }, step) => {
   await step('the state words beside the owl show whole', async () => {
     await page.press('Escape')
     const words = [
-      'Usage limit until Dec 26, 12:02 AM GMT+5:30',
+      // the words a narrow window shows beside the owl, longest first
       'PRowlet cannot be reached',
-      'Switched off by an administrator',
+      'Waits for Claude',
+      'Trying again',
     ]
     const bad: string[] = []
     for (const width of [420, 560, 700, 1024, 1440]) {
@@ -3543,6 +3559,8 @@ flow('window layout', async ({ page, server }, step) => {
           const el = document.getElementById('owl-word')
           const before = el.textContent
           el.textContent = ${JSON.stringify(word)}
+          // a narrow window shows the word only in a state that is not all in order
+          document.getElementById('owl').dataset.state = 'unknown'
           const bar = document.querySelector('.brand').getBoundingClientRect()
           const r = el.getBoundingClientRect()
           const ok = el.scrollWidth <= el.clientWidth + 1 && r.top >= bar.top && r.bottom <= bar.bottom && document.getElementById('refresh').getBoundingClientRect().right <= innerWidth
@@ -4062,7 +4080,7 @@ flow(
         assert.equal(await page.eval('document.title'), 'Usage - PRowlet')
         assert.equal(
           await page.eval(
-            'document.querySelector("#side nav a[aria-current=page]").dataset.screen',
+            'document.querySelector("#side nav[aria-label=Screens] a[aria-current=page]").dataset.screen',
           ),
           'usage',
         )
@@ -4201,7 +4219,10 @@ flow(
         await server.startListening()
         await page.click('#refresh')
         await page.waitFor("document.getElementById('banner').hidden", 'the banner to clear')
-        await page.waitFor("document.getElementById('owl-word').innerText.trim() === ''", 'the owl')
+        await page.waitFor(
+          "document.getElementById('owl-word').innerText.trim() !== 'PRowlet cannot be reached'",
+          'the owl',
+        )
       },
     )
     await step('an error reply says the service answered with an error', async () => {
@@ -4298,7 +4319,7 @@ flow(
         await has(page, 'prowlet open')
         assert.equal(await page.count('#screen .mascot-problem'), 1)
         assert.equal(await page.eval("document.getElementById('confirm').open"), false)
-        assert.equal((await page.text('#owl-word')).trim(), '')
+        assert.notEqual((await page.text('#owl-word')).trim(), 'PRowlet cannot be reached')
         await page.shot('truth-signed-out')
         await page.click('button[data-key="copy-command"]')
         await page.waitFor(

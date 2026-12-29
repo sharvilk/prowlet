@@ -332,7 +332,7 @@ function signIn(code) {
 }
 
 function markNav(name) {
-  for (const link of document.querySelectorAll('#side nav a')) {
+  for (const link of document.querySelectorAll('#side nav[aria-label="Screens"] a')) {
     if (link.dataset.screen === name) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
@@ -609,6 +609,7 @@ function drawStatus(now) {
 
 /** Drops the zone, then the last GitHub check, only as far as the status bar needs room; the freshness and the rest stay. */
 function fitStatusBar() {
+  statusbar.classList.remove('wrap')
   const drop = [
     ...statusbar.querySelectorAll('.sb-zone'),
     ...statusbar.querySelectorAll('.sb-checked'),
@@ -620,6 +621,8 @@ function fitStatusBar() {
     if (statusbar.scrollWidth <= statusbar.clientWidth) return
     seg.hidden = true
   }
+  // beside the side menu the bar can still be short of room: it takes a second row, and nothing is cut
+  if (statusbar.scrollWidth > statusbar.clientWidth) statusbar.classList.add('wrap')
 }
 
 /** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
@@ -634,7 +637,9 @@ function drawFrame(inbox, now) {
     redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
     fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
-    redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
+    redraw(sideLists, frameErrorView(), () =>
+      document.querySelector('#side nav[aria-label="Screens"] a'),
+    )
     drawListsCount(null)
     if (health === null) redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
     else drawStatus(now)
@@ -649,7 +654,9 @@ function drawFrame(inbox, now) {
   redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
   fitTabBar()
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
-  redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
+  redraw(sideLists, sidebarView(inbox, location.hash), () =>
+    document.querySelector('#side nav[aria-label="Screens"] a'),
+  )
   drawListsCount(inbox)
 }
 
