@@ -382,7 +382,7 @@ describe('the last look before the Comment is posted', () => {
     assert.deepEqual(w.commented(), [], 'nothing was posted')
     const body = bodyOf(w.created()[0])
     assert.ok(body.includes('Drafted with PRowlet'), body)
-    assert.ok(!body.includes('Posted by PRowlet'), body)
+    assert.doesNotMatch(body, /Posted by/)
     return why
   }
 

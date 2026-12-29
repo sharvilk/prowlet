@@ -753,7 +753,7 @@ describe('how a finding outside the diff goes away', () => {
   it('is said once when two passes report the same claim, which is one place', async () => {
     const run = await review({ intent: [UNCHANGED], correctness: [UNCHANGED], linked: true })
     const body = await posted(run)
-    assert.doesNotMatch(body, /same problem also shows/i)
+    assert.doesNotMatch(body, /same problem also shows|The same goes for/i)
     assert.equal(times(body, CLEARS), 1, body)
     const record = { ...recordOf(run.panel), postedKind: 'nothing' as const }
     const forAuthor = pullDetail({ record, usage: [] })?.forAuthor ?? ''

@@ -97,7 +97,7 @@ describe('a large pull request of recorded data only', () => {
     // why it was not, in sight, and how much was read is not said a second time
     assert.match(body, /nothing of it was read\. Not approved: [^\n]*recorded data/)
     assert.doesNotMatch(body, /^No file read in full\.$/m)
-    assert.doesNotMatch(body, /\b0 files|No blocking findings/)
+    assert.doesNotMatch(body, /\b0 files|Nothing to fix|has to change/)
   })
 })
 
@@ -131,7 +131,7 @@ describe('what an author is told of a large pull request', () => {
     const { body } = await posted(many(20), costly, ROOMY)
     assert.equal(body.match(/`area\d+\/` 1 of 1/g)?.length, 12)
     assert.match(body, /, and 5 more folders\.$/m)
-    assert.doesNotMatch(body, /area0\/f0\.ts|Reviewed from the diff only: none|\b0 files/)
+    assert.doesNotMatch(body, /area0\/f0\.ts|Read only in the diff|\b0 files/)
     assert.match(
       body,
       /Not approved: this pull request is too large to read whole within the reviewer's limits\./,
