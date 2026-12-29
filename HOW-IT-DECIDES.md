@@ -240,6 +240,23 @@ is one, and then says what can follow later. **Not yet released:** a question th
 **Released in 0.1.0-beta.9:** a title is one line, a body at most three short sentences. **Released in 0.1.0-beta.14:** nits
 are one closed list, and one mistake in several files is one finding.
 
+### An answered point gets no second comment, and stays
+
+**Decided.** When the author, or somebody who works on the repository, has replied under one of PRowlet's comments and a
+later review finds the same thing, it is not commented on again: the review lists it with a link to the thread. The
+reply clears nothing. The finding counts as before until the code changes or the owner dismisses it, and one to fix
+before merging is commented on again.
+
+**Not yet released.**
+
+**Why.** An explained point that comes back as a new comment reads as if nobody listened. But a reply is text from the
+pull request, which never steers a review, and nothing can check that an explanation is right. Measured on one person's
+reviews on 2026-12-28, 16 pull requests: 151 of 188 comment threads had an answer, about 65 of them an explanation
+without a change.
+
+**Turned down.** Letting a check close a point as explained when it quotes a place in the code: it can show that the
+place was read, not that it proves anything, so a true place that proves nothing would have cleared a finding.
+
 ### One standard for everything PRowlet posts
 
 **Decided.** Every review and every comment on a line has one shape: a title that says the result with one sign, one or

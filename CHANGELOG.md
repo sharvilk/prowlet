@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A point already answered under one of PRowlet's comments gets no second comment: the review lists it with a link to
+  the thread, and `prowlet findings` and the window say "answered before". The reply changes nothing else: what is
+  approved, requested, held and counted is as before, and a finding to fix before merging or one that became more
+  severe is commented on again.
 - Reviews are written in a new shape: a title that says the result, one short lead, what to fix first as a
   numbered list, then questions, what can wait, nits and a folded part about the review. A finding is listed once, its
   text stands on its line when it has a comment there, and nothing says an approval waits while something has to be
