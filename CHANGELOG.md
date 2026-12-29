@@ -10,6 +10,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The message GitHub shows beside an approval or a request for changes that PRowlet takes back is one short line, for
+  example "↩️ Approval taken back: there are new commits since."
+
 ### Fixed
 
 - A list of the extra reading pass that did not finish, beside others that answered, is now named in the footer and on

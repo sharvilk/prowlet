@@ -4075,7 +4075,7 @@ ledger that cannot be read holds the approval too. `viewerHistory` counts a `CHA
 marker as PRowlet's own latest review, so a follow-up keeps standing in for the owner's request.
 
 **When a request is taken back, and only then.** One function, `clearRequest`, reads the reviews once, proves the row, dismisses
-with a fixed message and settles the row. It is called from two places:
+with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) and settles the row. It is called from two places:
 
 | Where | When |
 | --- | --- |

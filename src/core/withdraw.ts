@@ -7,6 +7,7 @@
 //                                                                   └ failed: a fixed failure kind, nothing else
 
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
+import { takenBack } from './reviewText.js'
 
 /** Why PRowlet takes its own approval back; the head-move decision carries it and the message follows it. */
 export type WithdrawReason =
@@ -14,12 +15,9 @@ export type WithdrawReason =
 
 /** The message GitHub shows beside the dismissed review; one fixed sentence per reason, nothing from the pull request. */
 export const WITHDRAW_MESSAGES: Readonly<Record<WithdrawReason, string>> = {
-  head_moved_approval_proven:
-    'PRowlet withdrew its approval because the pull request changed after the approval.',
-  stopped_approval_proven:
-    'PRowlet withdrew its approval because it was told to stop approving this pull request.',
-  closed_approval_proven:
-    'PRowlet withdrew its approval because the pull request was closed without merging.',
+  head_moved_approval_proven: takenBack('approval', 'there are new commits since'),
+  stopped_approval_proven: takenBack('approval', 'it was told to stop'),
+  closed_approval_proven: takenBack('approval', 'the pull request was closed without merging'),
 }
 
 /** Why PRowlet takes its own request for changes back; a request never carries an approval's message, nor the reverse. */
@@ -27,14 +25,10 @@ export type RequestWithdrawReason =
   'request_fixed' | 'request_owner_dismissed' | 'request_stopped' | 'request_closed'
 
 export const REQUEST_WITHDRAW_MESSAGES: Readonly<Record<RequestWithdrawReason, string>> = {
-  request_fixed:
-    'PRowlet took back its request for changes: the new commit no longer has the problems it listed.',
-  request_owner_dismissed:
-    'PRowlet took back its request for changes: its owner dismissed the findings it rested on.',
-  request_stopped:
-    'PRowlet took back its request for changes because it was told to stop requesting changes on this pull request.',
-  request_closed:
-    'PRowlet took back its request for changes because the pull request was closed without merging.',
+  request_fixed: takenBack('request', 'the new commit no longer has the problems it listed'),
+  request_owner_dismissed: takenBack('request', 'its owner dismissed the findings'),
+  request_stopped: takenBack('request', 'it was told to stop'),
+  request_closed: takenBack('request', 'the pull request was closed'),
 }
 
 export type WithdrawResult =
