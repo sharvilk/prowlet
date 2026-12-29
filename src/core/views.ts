@@ -20,7 +20,9 @@ import type { OwnMode } from './ownMode.js'
 import { isOwnPull } from './publication-policy.js'
 import { breakerHold, readBreaker } from './breaker.js'
 import { minutesLeft } from './firstReviewWait.js'
-import { givesWay, turnOrder } from './ownQueue.js'
+import { turnOrder } from './ownQueue.js'
+import { waitingFacts } from './queueWaits.js'
+import type { WaitsFor } from './queueWaits.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
@@ -33,7 +35,7 @@ import { MAX_SUMMARY_CHARS, pullRequestUrl } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import { readStoredReserve } from './reserve.js'
 import type { StoredReserve } from './reserve.js'
-import { quietUntil } from './scheduler.js'
+import { quietUntil, reviewPlaces } from './scheduler.js'
 import type { QuietHours } from './scheduler.js'
 import { conditionKey, conditionStands } from './touched.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
@@ -162,11 +164,13 @@ export type HealthInput = {
   zone: string
   now: number
   /** The settings that hold reviews by the clock or the day's count; absent means neither is set. */
-  schedule?: { quietHours: QuietHours | null; dailyCap: number | null }
+  schedule?: { quietHours: QuietHours | null; dailyCap: number | null; reviewsAtOnce?: number }
 }
 
 export type HealthView = {
   service: { running: boolean; pid: number | null }
+  /** `reviews_at_once`, only when it is 2 or more. */
+  places?: number
   /** When the last watch pass ran (ms); null before any. */
   lastCheckAt: number | null
   /** What went wrong in the last watch pass (a rate limit, a sign-in that GitHub refused, no network), in PRowlet's own sentence, and when; null when the last pass worked. */
@@ -221,10 +225,12 @@ export function healthView(input: HealthInput): HealthView {
     failed: countState(jobs, 'failed'),
   }
   const cap = input.schedule?.dailyCap ?? null
+  const places = reviewPlaces(input.schedule ?? {})
   const quietEnd = quietUntil(now, input.schedule?.quietHours ?? null, input.zone)
   return {
     service: { running: lock.held, pid: lock.held ? lock.pid : null },
     zone: input.zone,
+    ...(places > 1 ? { places } : {}),
     lastCheckAt: state.lastPassAt,
     lastFailure:
       state.lastFailure === null
@@ -298,6 +304,13 @@ export function readHealth(
 // ---------------------------------------------------------------------------------------------
 // where a review stands
 
+/** What the place in line of a queued review is worked out from. */
+export type QueueLine = Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'> &
+  Partial<Pick<WatchState, 'bigWait' | 'restWait'>> & {
+    /** `reviews_at_once` of a running service; absent means 1. */
+    places?: number
+  }
+
 /**
  * A pull request's review right now: waiting in the queue (`place` is its turn, 1 for the next one claimed) or being
  * reviewed. A pull request with neither has none (null).
@@ -311,6 +324,8 @@ export type ReviewNow =
       waitMinutes?: number
       /** The owner's own pull request, which gives way to every colleague's. */
       own?: true
+      /** With two or more places: why it cannot start beside the reviews under way. */
+      waits?: WaitsFor
     }
   | { state: 'reviewing' }
 
@@ -349,7 +364,7 @@ export function reviewNow(
   /** The queued first reviews still waiting for their head to stand still, with the time each may start, and the time now. */
   wait?: { until: ReadonlyMap<number, number>; now: number },
   /** What says which jobs are the owner's own and give way; without it none does. */
-  state?: Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'>,
+  state?: QueueLine,
 ): ReviewNow | null {
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
@@ -364,10 +379,17 @@ export function reviewNow(
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
   if (at < 0) return null
   const readyAt = wait?.until.get(queued[at]?.id ?? -1)
+  const facts = waitingFacts(queued[at] as QueuedJob, jobs, {
+    login: state?.login ?? null,
+    bigWait: state?.bigWait ?? null,
+    restWait: state?.restWait ?? [],
+    places: state?.places ?? 1,
+  })
   return {
     state: 'queued',
     place: at + 1,
-    ...(givesWay(queued[at] as QueuedJob, state?.login ?? null) ? { own: true as const } : {}),
+    ...(facts.own ? { own: true as const } : {}),
+    ...(facts.waits === undefined ? {} : { waits: facts.waits }),
     ...(held === null ? {} : { held }),
     ...(readyAt === undefined || wait === undefined
       ? {}
@@ -515,6 +537,11 @@ export type InboxView = {
 
 const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 
+const homeWaits = ({ own, waits }: { own: boolean; waits?: WaitsFor }) => ({
+  ...(own ? { own: true as const } : {}),
+  ...(waits === undefined ? {} : { waits }),
+})
+
 /** One notification as an inbox item; `jobs` and `held` add the pull request's review state. */
 export function itemOf(
   n: StoredNotification,
@@ -523,7 +550,7 @@ export function itemOf(
   held: 'paused' | 'usage_limit' | null = null,
   firstWaits?: ReadonlyMap<number, number>,
   style: HeadlineStyle = DEFAULT_HEADLINE_STYLE,
-  state?: Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'>,
+  state?: QueueLine,
 ): InboxItem {
   const at = stamp(n)
   const why =
@@ -668,7 +695,7 @@ function ownItem(
   now: number,
   jobs: readonly QueuedJob[],
   hold: 'paused' | 'usage_limit' | null,
-  state: WatchState,
+  state: QueueLine,
   firstWaits?: ReadonlyMap<number, number>,
 ): InboxItem {
   const repo = cleanRepo(r.repo) ?? r.repo
@@ -712,20 +739,22 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
   const source = input.home
+  // a stopped service reads nothing, so nothing waits for its places
+  const line = { ...state, places: health.service.running ? (health.places ?? 1) : 1 }
   const own = (input.own ?? []).slice(0, OWN_REVIEWS_MAX).map((r) => ({
-    ...ownItem(r, now, jobs, hold, state, firstWaits),
+    ...ownItem(r, now, jobs, hold, line, firstWaits),
     ...(input.ownPosts === undefined
       ? {}
       : { own: input.ownPosts(r.repo) ? ('post' as const) : ('private' as const) }),
   }))
-  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, state))
+  const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, line))
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
     title: cleanText(j.title, LIMITS.prTitle),
     at: j.state === 'reviewing' ? j.updatedAt : waitingSince(j),
     url: pullRequestLink(j.repo, j.number),
-    ...(j.state === 'queued' && givesWay(j, state.login) ? { own: true as const } : {}),
+    ...(j.state === 'queued' ? homeWaits(waitingFacts(j, jobs, line)) : {}),
   })
   const queued = turnOrder(claimOrder(jobs), state, firstWaits ?? new Map(), now)
   // A promoted job, and a dry-run job queued again for a live run (still marked dry), wait from when they were last put in the queue.
@@ -774,7 +803,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     ...(own.length === 0 ? {} : { own }),
     ...((input.own?.length ?? 0) > OWN_REVIEWS_MAX ? { ownTruncated: true as const } : {}),
     needsYou,
-    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, state)),
+    recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, line)),
     health,
     home,
   }
@@ -820,8 +849,10 @@ export function readInbox(
   headline?: HeadlineStyle,
   /** `ownPostsOf` the settings; absent leaves the owner's own rows without it. */
   ownPosts?: (repo: string) => boolean,
+  /** `schedule.reviews_at_once`; absent means 1. */
+  reviewsAtOnce = 1,
 ): InboxView {
-  const health = readHealth(store, lock, zone, now, { quietHours, dailyCap })
+  const health = readHealth(store, lock, zone, now, { quietHours, dailyCap, reviewsAtOnce })
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
   const state = store.getState()
   const dayStart = startOfLocalDay(now, zone)
@@ -1008,6 +1039,8 @@ export type PullInput = {
   headline?: HeadlineStyle
   /** Given for the owner's own pull request (`ownModeOf`). */
   own?: OwnMode | undefined
+  /** `schedule.reviews_at_once`; absent means 1. */
+  places?: number
 }
 
 export type PullView = {
@@ -1073,7 +1106,7 @@ export function pullView(input: PullInput): PullView {
       number,
       reviewHold(input.state, now),
       input.firstWaits === undefined ? undefined : { until: input.firstWaits, now },
-      input.state,
+      { ...input.state, places: input.places ?? 1 },
     ),
     jobs: jobs.map((j) => ({
       id: j.id,
@@ -1358,6 +1391,7 @@ export function settingsDocument(config: ProwletConfig): {
     quietHours: string | null
     waitForInteractive: boolean
     whenInteractiveUnknown: 'run' | 'wait'
+    reviewsAtOnce: number
     reviewBudgetUsd: number | null
     reviewModel: string | null
   }
@@ -1391,6 +1425,7 @@ export function settingsDocument(config: ProwletConfig): {
         quiet === null ? null : `${clock(quiet.startMinute)} to ${clock(quiet.endMinute)}`,
       waitForInteractive: schedule.waitForInteractive,
       whenInteractiveUnknown: schedule.whenInteractiveUnknown,
+      reviewsAtOnce: reviewPlaces(schedule),
       reviewBudgetUsd: schedule.reviewBudgetUsd,
       reviewModel:
         schedule.reviewModel === null ? null : cleanText(schedule.reviewModel, LIMITS.repo),
@@ -1425,6 +1460,7 @@ function listedValues(
     'schedule.quiet_hours': schedule.quietHours,
     'schedule.wait_for_interactive': schedule.waitForInteractive,
     'schedule.interactive_unknown': schedule.whenInteractiveUnknown,
+    'schedule.reviews_at_once': reviewPlaces(schedule),
     'schedule.review_budget_usd': schedule.reviewBudgetUsd,
     'schedule.review_model': schedule.reviewModel,
     'notify.macos': config.notify.macos,

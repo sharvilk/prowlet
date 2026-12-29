@@ -34,6 +34,12 @@
 // one poll interval, not a day of silence. `beside` is called at the top of every turn and returns at once. A stop request ends a sleep at once and is passed to the review in flight, which ends its
 // `claude` process group and puts the job back; the loop then returns.
 //
+// With two or more places (`places`) reviews run side by side (reviewPool.ts). Every turn is then taken at the desk:
+// watch, `next`, one claim. The review gives the desk up while it reads and the loop goes on, to another turn or to a
+// sleep that also ends when a review finishes. No gap is offered: a big one keeps its place. A pull request that moved
+// holds the next claim until the next poll and no review that is running. A stop or an error ends every review, and the
+// loop returns when all have settled.
+//
 // A big review lets ordinary ones pass. `review` is handed a hook, which the big review calls between
 // its parts, before the pass across them and between its deep readings. One call is one gap, and `next` answers
 // that nothing may run when config.toml no longer reads as the settings in force:
@@ -46,6 +52,8 @@
 // does not reach the big review: it ends the gaps and is thrown once the big review is over.
 
 import { nextDelayMs, DEFAULT_POLL_SECONDS } from './pacing.js'
+import { createReviewPool } from './reviewPool.js'
+import type { Place } from './reviewPool.js'
 import type { Clock, Rng } from './ports.js'
 import type { NextAction } from './scheduler.js'
 import type { FailureKind, WatchFailure } from './watch-types.js'
@@ -97,8 +105,10 @@ export type LoopDeps = {
   /** One watcher pass, already logged by the caller: the poll interval to follow, and why it failed if it did. */
   watch(): Promise<Pass>
   next(): Promise<NextAction>
-  /** Claims one job and reviews it. `standAside` is given only when `aside` is. */
-  review(standAside?: StandAside): Promise<Turn>
+  /** How many reviews may be under way at once now; absent means 1. It never changes while one is under way. */
+  places?(): number
+  /** Claims one job and reviews it. `standAside` is given only when `aside` is, `place` only with two or more places. */
+  review(standAside?: StandAside, place?: Place): Promise<Turn>
   /** Absent: a big review runs to its end before anything else does. */
   aside?(): Aside
 }
@@ -113,16 +123,21 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   let claimDelayMs = 0
   let passFailed = false
 
+  const pool = createReviewPool<Turn>(stop)
+  const halt = pool.halt
+
   const delayOf = (ms: number): number => (Number.isFinite(ms) ? ms : DEFAULT_POLL_SECONDS * 1000)
   const sleepUntil = async (deadline: number): Promise<void> => {
     const rest = deps.rest?.()
     const wait = Math.min(delayOf(deadline - clock.now()), rest?.most ?? Infinity)
     const ms = Math.min(Math.max(MIN_SLEEP_MS, wait), Math.max(MIN_SLEEP_MS, pollDelayMs))
-    if (rest === undefined) return deps.sleep(ms, stop)
+    // a review under way, or one that has just ended, ends the sleep when it finishes
+    const woken = pool.size() > 0 || pool.woken().aborted ? [pool.woken()] : []
+    if (rest === undefined && woken.length === 0) return deps.sleep(ms, halt)
     // by hand, not `AbortSignal.any`: the listeners come off after each sleep, so none piles up on `stop`
     const cut = new AbortController()
     const end = (): void => cut.abort()
-    const signals = [stop, rest.woken]
+    const signals = [halt, ...(rest === undefined ? [] : [rest.woken]), ...woken]
     for (const signal of signals) signal.addEventListener('abort', end, { once: true })
     if (signals.some((signal) => signal.aborted)) end()
     try {
@@ -135,7 +150,7 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
   /** A watcher pass and the next one's time, whoever asked for it; false when it failed. */
   const poll = async (watch: () => Promise<Pass>): Promise<boolean> => {
     const pass = await watch()
-    if (stop.aborted) return false
+    if (halt.aborted) return false
     pollFailures = pass.failure === undefined ? 0 : pollFailures + 1
     pollDelayMs = delayOf(
       nextDelayMs({
@@ -214,51 +229,68 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     return turn
   }
 
-  while (!stop.aborted) {
+  /** One turn, taken at the desk: until when to sleep, or null to go straight on. */
+  const takeTurn = async (): Promise<number | null> => {
     deps.beside?.()
     const at = clock.now()
     if (nextPollAt > at + pollDelayMs) nextPollAt = at + pollDelayMs
     if (claimHeldUntil > at + claimDelayMs) claimHeldUntil = at + claimDelayMs
+    if (pool.takeMoved() && nextPollAt > Math.max(at, claimHeldUntil)) {
+      claimHeldUntil = nextPollAt
+      claimDelayMs = nextPollAt - at
+    }
     if (clock.now() >= nextPollAt) {
       const ok = await poll(() => deps.watch())
-      if (stop.aborted) return
+      if (halt.aborted) return null
       passFailed = !ok
-      if (!ok) {
-        await sleepUntil(nextPollAt)
-        continue
-      }
+      if (!ok) return nextPollAt
     }
 
     const action = await deps.next()
-    if (stop.aborted) return
+    if (halt.aborted) return null
 
     if (action.action !== 'run') {
       const until = action.action === 'wait' && action.until !== null ? action.until : Infinity
-      await sleepUntil(Math.min(until, nextPollAt))
-      continue
+      return Math.min(until, nextPollAt)
     }
     // `rest` can end the back-off sleep of a failed pass early: its review still waits for a pass that works
-    if (passFailed) {
-      await sleepUntil(nextPollAt)
-      continue
-    }
-    if (clock.now() < claimHeldUntil) {
-      await sleepUntil(Math.min(claimHeldUntil, nextPollAt))
-      continue
-    }
+    if (passFailed) return nextPollAt
+    if (clock.now() < claimHeldUntil) return Math.min(claimHeldUntil, nextPollAt)
 
-    const turn = await reviewTurn()
-    if (stop.aborted) return
+    const turn =
+      (deps.places?.() ?? 1) > 1
+        ? await pool.start((place) => deps.review(undefined, place))
+        : await reviewTurn()
+    if (halt.aborted) return null
+    if (turn === 'under-way') {
+      claimFailures = 0
+      return null
+    }
     if (turn.claimFailure !== undefined) {
       claimFailed(turn)
-      if (turn.claimReserved !== true) await sleepUntil(Math.min(claimHeldUntil, nextPollAt))
-      continue
+      return turn.claimReserved === true ? null : Math.min(claimHeldUntil, nextPollAt)
     }
     claimFailures = 0
-    if (turn.moved === true) {
-      await sleepUntil(nextPollAt)
-      continue
-    }
-    if (!turn.ran) await sleepUntil(Math.min(clock.now() + NOTHING_CLAIMED_MS, nextPollAt))
+    if (turn.moved === true) return nextPollAt
+    if (turn.ran) return null
+    // beside reviews under way there is nothing to ask again about before one ends or a pass has run
+    return pool.size() > 0 ? nextPollAt : Math.min(clock.now() + NOTHING_CLAIMED_MS, nextPollAt)
   }
+
+  try {
+    while (!halt.aborted) {
+      const release = await pool.take()
+      let until: number | null = null
+      try {
+        pool.renew()
+        if (!halt.aborted) until = await takeTurn()
+      } finally {
+        release()
+      }
+      if (until !== null) await sleepUntil(until)
+    }
+  } catch (error) {
+    pool.fail(error)
+  }
+  await pool.close()
 }

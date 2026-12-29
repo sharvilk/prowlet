@@ -1672,6 +1672,27 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     assert.ok(!(prompts[1] as string).includes('Round money half-even.'))
   })
 
+  // another review of the repository fetches the default branch between this one's reads
+  it('reads REVIEW.md and the instruction files from one commit, whatever is fetched meanwhile', async () => {
+    const w = await world('rmd-one-tip', false, {
+      base: { 'REVIEW.md': 'RULES AT THE TIP\n', 'AGENTS.md': 'NOTES AT THE TIP\n' },
+      head: { 'REVIEW.md': 'LATER RULES\n', 'AGENTS.md': 'LATER NOTES\n' },
+    })
+    const moved = recording(async (call) => {
+      if (call.args.includes('ls-tree') && call.args.includes('REVIEW.md')) {
+        await git(w.bare, 'update-ref', 'refs/prowlet/default', w.head)
+      }
+      return undefined
+    })
+    const run = await w.runner({ processes: moved.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(run.ok, JSON.stringify(run))
+    const prompts = (await promptsOf(w.record, true)).join('\n')
+    assert.match(prompts, /RULES AT THE TIP/)
+    assert.match(prompts, /NOTES AT THE TIP/)
+    assert.doesNotMatch(prompts, /LATER (RULES|NOTES)\n```/)
+    assert.equal(blockOf(prompts)?.text, 'RULES AT THE TIP\n')
+  })
+
   it('never uses a REVIEW.md that only the pull request adds or changes', async () => {
     const added = await reviewed('rmd-head-added', { head: { 'REVIEW.md': 'HEAD RULES\n' } })
     assert.ok(added.every((prompt) => blockOf(prompt) === null))
@@ -1750,6 +1771,9 @@ describe('the repository REVIEW.md, read from the default branch', () => {
 
   it('fetches the default branch’s tip and reads REVIEW.md from it, in the same isolated environment', async () => {
     const w = await world('rmd-calls', false, { base: { 'REVIEW.md': 'rules\n' } })
+    // the default branch has moved on since the job was claimed
+    await git(w.origin, 'commit', '--quiet', '--allow-empty', '-m', 'moved on')
+    const tip = await git(w.origin, 'rev-parse', 'main')
     const seen = recording()
     const result = await w.runner({ processes: seen.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
@@ -1758,10 +1782,7 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     )
     // REVIEW.md's tree and blob, then the root and .github listings for the instruction files (none exist here).
     assert.equal(reads.length, 4)
-    assert.ok(
-      (reads[0] as Call).args.includes('refs/prowlet/default'),
-      'the tree read names the default branch’s tip',
-    )
+    assert.ok((reads[0] as Call).args.includes(tip), 'the tree read names the default branch’s tip')
     assert.ok(!(reads[0] as Call).args.includes(w.base))
     assert.ok(!(reads[0] as Call).args.includes(w.head))
     for (const call of reads) {

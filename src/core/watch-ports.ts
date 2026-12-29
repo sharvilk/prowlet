@@ -529,6 +529,9 @@ export type NoteUse = {
   timesSetAside: number
 }
 
+/** Pull requests a pass leaves alone: they are under review. Their names are compared without regard to case. */
+export type LeftAlone = readonly { repo: string; number: number }[]
+
 /** The database the watcher keeps its memory in (SQLite, in the ports folder). Every method is one transaction. */
 export type WatchStore = NotificationStore & {
   /** The `[limits]` that bound what the store keeps; until it is called nothing is removed. */
@@ -583,9 +586,9 @@ export type WatchStore = NotificationStore & {
    * (0 when it is not pending). The count starts again whenever the pull request is re-opened.
    */
   noteReadFailure(repo: string, number: number): number
-  /** Entries found but not yet decided, oldest first. */
-  listPending(limit: number | null): PendingCheck[]
-  countPending(): number
+  /** Entries found but not yet decided, oldest first. Those in `leave` take no place under the limit and are not listed. */
+  listPending(limit: number | null, leave?: LeftAlone): PendingCheck[]
+  countPending(leave?: LeftAlone): number
   listJobs(states?: readonly QueueState[]): QueuedJob[]
   /** The newest `limit` jobs of one pull request (any state), newest first; reads the `(repo, number)` index, never the whole table. */
   listPullJobs(repo: string, number: number, limit: number): QueuedJob[]
@@ -793,6 +796,7 @@ export type WatchStore = NotificationStore & {
     limit: number | null,
     reserve?: number,
     withFollowUps?: boolean,
+    leave?: LeftAlone,
   ): { repo: string; number: number }[]
   /**
    * Notes that `head` is the pull request's head as of `now` and returns when PRowlet first saw it: `now` when it is a
@@ -866,7 +870,11 @@ export type WatchStore = NotificationStore & {
   /** The review ids of every ledger row of the pull request that has one, live or settled: the only reviews of the owner's account that are PRowlet's own, and never forgotten once the row is settled. */
   changeRequestIds(repo: string, number: number): number[]
   /** The live rows whose next check is due, in due order; `limit` is a positive integer or null. */
-  listLiveChangeRequests(limit: number | null, now: number): StoredChangeRequest[]
+  listLiveChangeRequests(
+    limit: number | null,
+    now: number,
+    leave?: LeftAlone,
+  ): StoredChangeRequest[]
   /** Every live row, due or not, oldest first (for `pause`, `status` and the reset). */
   listStandingChangeRequests(): StoredChangeRequest[]
   /** The request is over: `cleared` (or `lost` for `not_found`), with why. False when the row is not live. */
@@ -884,7 +892,7 @@ export type WatchStore = NotificationStore & {
   /** PRowlet is about to dismiss the live request itself: a dismissed review is then not the owner's doing. */
   markOwnDismissal(jobId: number): void
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
-  listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
+  listApprovalHolds(limit: number | null, now: number, leave?: LeftAlone): StoredApprovalHold[]
   /** The pull request's holds that are not settled, due or not. */
   listOpenApprovalHolds(repo: string, number: number): StoredApprovalHold[]
   /**

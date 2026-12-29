@@ -64,6 +64,7 @@
 // repository, a number, a path or a setting. The one query read, `before`, is a turn id of digits, used only as a row
 // id. Every refusal by a guard is a fixed 403 body, each kind logged as one fixed line at most once a minute.
 
+import { reviewPlaces } from './scheduler.js'
 import { isOwnPullOf } from './ownQueue.js'
 import { ownModeOf, ownPostsOf } from './ownMode.js'
 import { NOT_REVIEWED } from './askEnqueue.js'
@@ -895,6 +896,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       config.schedule.quietHours,
       config.notify.headline,
       ownPostsOf(config.watch),
+      config.schedule.reviewsAtOnce,
     )
     const body = json(inboxDocument(view))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
@@ -984,7 +986,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const hold = reviewHold(store.getState(), now)
     const firstWaits = firstReviewWaits(store, config.watch, now).until
     const reviewOf = (repo: string, number: number): ReviewNow | null =>
-      reviewNow(jobs, repo, number, hold, { until: firstWaits, now }, store.getState())
+      reviewNow(
+        jobs,
+        repo,
+        number,
+        hold,
+        { until: firstWaits, now },
+        {
+          ...store.getState(),
+          places: reviewPlaces(config.schedule),
+        },
+      )
     return json(
       finishedDocument(
         name,
@@ -1225,6 +1237,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       now,
       headline: config.notify.headline,
       own: ownModeOf(store, config.watch, key, number),
+      places: reviewPlaces(config.schedule),
       findings: findingsViewOf(
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),

@@ -4,6 +4,7 @@
 //   QUEUE_SECTIONS ──► `prowlet queue` headings and notes
 //   stateWords()   ──► the pull request page's header: what the state means and what happens next
 
+import type { WaitsFor } from './queueWaits.js'
 import type { QueueState } from './watch-types.js'
 
 /** What a backlog entry is, in the terminal's and the window's shared words. */
@@ -39,6 +40,16 @@ export type StateWords = {
 
 /** What a queued review of the owner's own pull request says while it gives way, in every view. */
 export const OWN_WAITS_WORDS = "your own, after your colleagues' ones"
+
+/** Why a queued review cannot start beside the ones under way (queueWaits.ts). */
+export const WAITS_WORDS: Record<WaitsFor, string> = {
+  places: 'waits for a free place',
+  same_pull: 'waits for its review now running',
+  big: 'waits for the big review now running',
+  left: 'waits for a review a restart left behind',
+  retry: 'tries again when the reviews beside it end',
+  own_place: 'your own, leaving one place free',
+}
 
 /** The words for a first review that waits for its head to stand still, shared by the terminal, the window and `status`. */
 export const stillHeadWords = (minutesLeft: number): string =>

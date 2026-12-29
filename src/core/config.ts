@@ -10,7 +10,8 @@
 //                request_changes, request_changes_security, request_changes_intent, request_changes_other   (watch-scope.ts; request_changes = true needs publish = "post" in the same exact entry)
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
-//                interactive_unknown, review_budget_usd, review_model, ask_stream, ask_model, ask_budget_usd   (scheduler.ts)
+//                interactive_unknown, reviews_at_once, review_budget_usd, review_model, ask_stream, ask_model,
+//                ask_budget_usd   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address), headline ("reason_first", the default, "needs_you" or
 //                "reason_only": what a pull request left for you to review says first)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
@@ -165,6 +166,7 @@ const KNOWN_KEYS = new Set([
   'schedule.time_zone',
   'schedule.wait_for_interactive',
   'schedule.interactive_unknown',
+  'schedule.reviews_at_once',
   'schedule.review_budget_usd',
   'schedule.review_model',
   'schedule.ask_stream',
@@ -280,6 +282,7 @@ export function resolveUnpinnedConfig(
       'time_zone',
       'wait_for_interactive',
       'interactive_unknown',
+      'reviews_at_once',
       'review_budget_usd',
       'review_model',
       'ask_stream',

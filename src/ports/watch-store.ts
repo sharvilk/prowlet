@@ -42,6 +42,7 @@ import type {
   KeptCoverage,
   KeptFinding,
   KeptLens,
+  LeftAlone,
   NewJob,
   NewOutcome,
   NewReviewRecord,
@@ -82,6 +83,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from '../core/watch-types.js'
+import { asciiLower } from '../core/marker.js'
 import { KEPT_CHARS_IN_ALL, KEPT_PASSES_IN_ALL, KEPT_PASSES_PER_PULL } from '../core/keptPasses.js'
 import { IN_INBOX, sweepRetention } from './retentionSweep.js'
 import { DIR_MODE, FILE_MODE } from './state.js'
@@ -698,6 +700,12 @@ const MAX_REQUEST_KEY_LENGTH = 500
 const REQUEST_COLUMNS = `job_id, repo, number, head_sha, repository_id, state, review_id, logged_at, standing_at,
   settled_at, settled_why, refused_at, next_check_at, finding_keys, fixed_keys`
 const LIVE_REQUEST = `state IN ('writing', 'standing')`
+
+/** Keeps the pull requests a pass leaves alone out of a list before its limit; binds `leftKeys`. */
+const notLeft = (repo: string, number: string): string =>
+  `lower(${repo}) || '#' || ${number} NOT IN (SELECT value FROM json_each(?))`
+const leftKeys = (leave: LeftAlone): string =>
+  JSON.stringify(leave.map((pull) => `${asciiLower(pull.repo)}#${pull.number}`))
 
 /** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
 function holdOf(r: Record<string, unknown>): StoredApprovalHold {
@@ -1984,10 +1992,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row === undefined ? 0 : (row['read_attempts'] as number)
     },
 
-    listPending(limit) {
+    listPending(limit, leave = []) {
       return all(
         `SELECT repo, number, source, listed, request_at, seen_updated_at FROM pr_checks
-         WHERE verdict = 'pending' ORDER BY first_seen_at, repo, number LIMIT ?`,
+         WHERE verdict = 'pending' AND ${notLeft('repo', 'number')}
+         ORDER BY first_seen_at, repo, number LIMIT ?`,
+        leftKeys(leave),
         limit ?? -1,
       ).map((r): PendingCheck => ({
         repo: r['repo'] as RepoKey,
@@ -1999,9 +2009,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }))
     },
 
-    countPending() {
+    countPending(leave = []) {
       return Number(
-        get(`SELECT COUNT(*) AS n FROM pr_checks WHERE verdict = 'pending'`)?.['n'] ?? 0,
+        get(
+          `SELECT COUNT(*) AS n FROM pr_checks WHERE verdict = 'pending' AND ${notLeft('repo', 'number')}`,
+          leftKeys(leave),
+        )?.['n'] ?? 0,
       )
     },
 
@@ -2384,15 +2397,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       ).map((r) => r['review_id'] as number)
     },
 
-    listLiveChangeRequests(limit, now) {
+    listLiveChangeRequests(limit, now, leave = []) {
       if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
         throw new StoreError('the limit must be a positive integer')
       }
       checkNow(now)
       return all(
         `SELECT ${REQUEST_COLUMNS} FROM change_requests
-         WHERE ${LIVE_REQUEST} AND next_check_at <= ? ORDER BY next_check_at, job_id LIMIT ?`,
+         WHERE ${LIVE_REQUEST} AND next_check_at <= ? AND ${notLeft('repo', 'number')}
+         ORDER BY next_check_at, job_id LIMIT ?`,
         now,
+        leftKeys(leave),
         limit ?? -1,
       ).map(requestOf)
     },
@@ -2481,7 +2496,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
-    listApprovalHolds(limit, now) {
+    listApprovalHolds(limit, now, leave = []) {
       if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
         throw new StoreError('the limit must be a positive integer')
       }
@@ -2490,9 +2505,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread, h.minors,
                 j.review_id AS review_id
          FROM approval_holds h JOIN jobs j ON j.id = h.job_id
-         WHERE h.settled_at IS NULL AND h.next_check_at <= ?
+         WHERE h.settled_at IS NULL AND h.next_check_at <= ? AND ${notLeft('h.repo', 'h.number')}
          ORDER BY h.next_check_at, h.job_id LIMIT ?`,
         now,
+        leftKeys(leave),
         limit ?? -1,
       ).map(holdOf)
     },
@@ -3089,7 +3105,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_OUTCOMES_SQL, repo, number).map(toOutcome)
     },
 
-    listOutcomePulls(limit, reserve = 0, withFollowUps = false) {
+    listOutcomePulls(limit, reserve = 0, withFollowUps = false, leave = []) {
       if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
         throw new StoreError('the limit must be a positive integer')
       }
@@ -3101,12 +3117,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         all(
           `SELECT repo, number FROM jobs
            WHERE outcome IN (${withFollowUps ? FOLLOW_UP_OUTCOMES : DECIDING_OUTCOMES}) AND outcome_forgotten_at IS NULL
+             AND ${notLeft('repo', 'number')}
            GROUP BY repo, number
            ${having}
            ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC,
              COALESCE((SELECT last_read_at FROM head_seen WHERE head_seen.repo = lower(jobs.repo) AND head_seen.number = jobs.number), 0),
              MAX(outcome_at) DESC, repo, number
            LIMIT ?`,
+          leftKeys(leave),
           max,
         ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
       const ordered = rows('', limit ?? -1)

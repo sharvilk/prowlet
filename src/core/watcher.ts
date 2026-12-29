@@ -55,7 +55,9 @@ import {
   keptForColleagues,
   pullName,
   stillHeld,
+  ownPlacesTaken,
 } from './ownQueue.js'
+import { waitingBehindReview } from './underReview.js'
 import { localDay } from './zonedTime.js'
 import { requestRemovedByHand } from './publishFacts.js'
 import { REREVIEW_PASSES } from './watch-types.js'
@@ -74,6 +76,7 @@ import type {
 } from './watch-types.js'
 import { pastBar } from './bigFacts.js'
 import type { ScheduleConfig } from './scheduler.js'
+import { reviewPlaces } from './scheduler.js'
 import type { BigBar } from './bigFacts.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 
@@ -87,11 +90,11 @@ export type WatchDeps = {
   /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit. */
   limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
   /** The day's cap on reviews, which `claimReviewJob` needs for the owner's own pull requests (ownQueue.ts). */
-  schedule?: Pick<ScheduleConfig, 'dailyCap' | 'timeZone'>
+  schedule?: Pick<ScheduleConfig, 'dailyCap' | 'timeZone' | 'reviewsAtOnce'>
   /** From this size a pull request waits while an ordinary review is waiting; absent means none does. */
   big?: BigBar
   /**
-   * Pull requests under review while a big review stands aside: a pass leaves them pending, so nothing is decided
+   * Pull requests under review while reviews run beside the loop, or while a big review stands aside: a pass leaves them pending, so nothing is decided
    * or queued for them until a later pass, as when the watcher could not run during a review.
    */
   leave?: readonly { repo: string; number: number }[]
@@ -584,12 +587,12 @@ async function confirmAll(
   fail: (e: unknown) => boolean,
 ): Promise<boolean> {
   const { store } = deps
-  const batch = store.listPending(deps.limits.confirmationsPerPass)
+  // those left alone are taken out before the limit, so that they cost others no place
+  const batch = store.listPending(deps.limits.confirmationsPerPass, deps.leave)
   // What the limit held back, counted before the pass changes anything: a pull request still pending
   // because its read failed is waiting for another reason and is not counted.
-  const heldBack = store.countPending() - batch.length
+  const heldBack = store.countPending(deps.leave) - batch.length
   for (const p of batch) {
-    if (deps.leave?.some((l) => l.repo === p.repo && l.number === p.number) === true) continue
     if (await confirmOne(deps, viewer, p, report, fail)) return true
   }
   if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
@@ -886,9 +889,10 @@ export async function claimReviewJob(
   deps: WatchDeps,
   dry = false,
   beside?: Beside,
+  atOnce?: AtOnce,
 ): Promise<ReviewJob | undefined> {
   try {
-    return await claimNextJob(deps, dry, beside)
+    return await claimNextJob(deps, dry, beside, atOnce)
   } finally {
     forgetHeld(deps.store)
   }
@@ -908,7 +912,11 @@ async function claimNextJob(
   deps: WatchDeps,
   dry: boolean,
   beside: Beside | undefined,
+  atOnce: AtOnce | undefined,
 ): Promise<ReviewJob | undefined> {
+  const bigBehind = atOnce === undefined ? undefined : bigUnderWay(deps.store, atOnce)
+  if (atOnce !== undefined && bigBehind === undefined) atOnce.passed.clear()
+  const resting = atOnce === undefined ? [] : stillResting(deps.store, atOnce.resting)
   const sweep = deps.limits.claimSweepJobs ?? Infinity
   // Nothing is claimed under a login that has not been checked against the pin: a pass checks `/user` first.
   const login = deps.store.getState().login
@@ -928,7 +936,7 @@ async function claimNextJob(
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const passed = beside === undefined ? [] : passedOver(deps.store, beside)
+    const passed = [...passedOver(deps.store, beside), ...(atOnce?.passed ?? []), ...resting]
     const skip = [...waits, ...(takeAny ? [] : later), ...passed, ...own()]
     const job = deps.store.claimNext(now, skip)
     if (job === undefined) {
@@ -955,6 +963,20 @@ async function claimNextJob(
       beside.big.add(job.id)
       continue
     }
+    // One big review at a time: while one is under way another big one waits, asked for or not.
+    if (large && atOnce !== undefined && bigBehind !== undefined) {
+      deps.store.unclaim(job.id, now)
+      atOnce.passed.add(job.id)
+      // only the views read this; a job a restart left claimed is of no known size
+      deps.store.patchState({
+        bigWait: {
+          behind: bigBehind,
+          ids: [...atOnce.passed].slice(-100),
+          ...(bigBehind === atOnce.id ? {} : { left: true as const }),
+        },
+      })
+      continue
+    }
     // One that has waited long enough takes its turn like any other.
     const askedFor = job.promoted || job.asked > 0
     if (large && !askedFor && !dry && !takeAny && now - job.createdAt < BIG_WAIT_MOST_MS) {
@@ -962,14 +984,24 @@ async function claimNextJob(
       later.push(job.id)
       continue
     }
+    if (large && atOnce !== undefined) atOnce.id = job.id
     return ready
   }
   // Nothing was claimed while large ones wait (the sweep limit ran out): the first is claimed rather than nothing.
   if (beside === undefined && later.length > 0) {
     const now = deps.clock.now()
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const job = deps.store.claimNext(now, [...waits, ...own()])
-    if (job !== undefined) return (await prepareClaimed(deps, job, dry, login)) ?? undefined
+    const skip = [...waits, ...passedOver(deps.store), ...resting, ...own()]
+    const job = deps.store.claimNext(now, skip)
+    if (job !== undefined) {
+      let large = false
+      const ready = await prepareClaimed(deps, job, dry, login, (body) => {
+        large = deps.big !== undefined && isLarge(body, deps.big)
+      })
+      // what is claimed here need not be large: it is noted as the big one only when this read says so
+      if (ready !== null && large && atOnce !== undefined) atOnce.id = job.id
+      return ready ?? undefined
+    }
   }
   return undefined
 }
@@ -981,7 +1013,8 @@ function givingWay(deps: WatchDeps, login: string): QueuedJob[] {
 
 /**
  * Whether one of the owner's own may be claimed, now that nothing else can: one waits, what is left of the day's limit
- * is not kept for colleagues, and the claim is not beside a colleague's big review, which would wait for it.
+ * is not kept for colleagues, the claim is not beside a colleague's big review, which would wait for it, and with two
+ * or more places one stays free of the owner's own.
  */
 function ownMayStart(deps: WatchDeps, login: string, now: number, beside?: Beside): boolean {
   if (givingWay(deps, login).length === 0) return false
@@ -990,6 +1023,8 @@ function ownMayStart(deps: WatchDeps, login: string, now: number, beside?: Besid
   }
   const { schedule } = deps
   if (schedule === undefined) return true
+  if (ownPlacesTaken(deps.store.listJobs(['reviewing']), login, reviewPlaces(schedule)))
+    return false
   return !keptForColleagues(
     schedule.dailyCap,
     deps.store.reviewsOn(localDay(now, schedule.timeZone)),
@@ -1020,6 +1055,51 @@ function holdOwn(deps: WatchDeps, login: string, now: number): number[] {
   return skip
 }
 
+/**
+ * What claims keep between them with two or more places. `id` is the big review under way and `passed` the large pull
+ * requests passed over because of it, kept until it ends; `id` counts only while that job is under review. `resting`
+ * holds each job whose review failed while others ran, with those others' jobs: it is not claimed again until all of
+ * them have ended, so that a retry never runs through a job's attempts while the reviews beside it cannot yet say
+ * whether something shared is wrong. `held` is what was still under review once the start had put back what it could: a
+ * killed service's `claude` run may still be going, or an approval could not be recorded. Nothing rests until one of
+ * those ends.
+ */
+export type AtOnce = {
+  id: number | null
+  held: readonly number[]
+  passed: Set<number>
+  resting: Map<number, Set<number>>
+}
+
+/**
+ * The job of the big review under way, if there is one: the one a claim noted, or one that the start could not put
+ * back. What size the latter is, nothing says, so it counts as a big one until a later start puts it back.
+ */
+function bigUnderWay(store: WatchStore, atOnce: AtOnce): number | undefined {
+  const running = new Set(store.listJobs(['reviewing']).map((job) => job.id))
+  return [atOnce.id, ...atOnce.held].find((id): id is number => id !== null && running.has(id))
+}
+
+/** Stores the jobs that rest, for the views. */
+export function noteResting(
+  store: Pick<WatchStore, 'patchState'>,
+  resting: AtOnce['resting'],
+): void {
+  const restWait = [...resting].slice(-100).map(([id, beside]) => ({ id, beside: [...beside] }))
+  store.patchState({ restWait })
+}
+
+/** Drops what has ended from the jobs that rest; only a claim makes a job `reviewing`, so none is missed. */
+function stillResting(store: WatchStore, resting: AtOnce['resting']): number[] {
+  if (resting.size === 0) return []
+  const running = new Set(store.listJobs(['reviewing']).map((job) => job.id))
+  for (const [id, beside] of resting) {
+    for (const other of beside) if (!running.has(other)) beside.delete(other)
+    if (beside.size === 0) resting.delete(id)
+  }
+  return [...resting.keys()]
+}
+
 /** What a claim beside a big review that stands aside passes over, kept between its claims. */
 export type Beside = {
   /** Claimed in this gap already, so that one that failed is not tried again before the big review goes on. */
@@ -1028,14 +1108,13 @@ export type Beside = {
   big: Set<number>
 }
 
-/** The queued jobs a claim beside a big review does not take, among them every job of a pull request under review. */
-function passedOver(store: WatchStore, beside: Beside): number[] {
-  const jobs = store.listJobs(['queued', 'reviewing'])
-  const underReview = jobs.filter((j) => j.state === 'reviewing')
-  const same = jobs.filter((j) =>
-    underReview.some((r) => r.repo === j.repo && r.number === j.number),
-  )
-  return [...beside.tried, ...beside.big, ...same.map((j) => j.id)]
+/**
+ * The queued jobs a claim does not take: every job of a pull request under review, and beside a big review also the
+ * ones it has tried and the large ones.
+ */
+function passedOver(store: WatchStore, beside?: Beside): number[] {
+  const same = waitingBehindReview(store.listJobs(['queued', 'reviewing']))
+  return [...(beside?.tried ?? []), ...(beside?.big ?? []), ...same.map((j) => j.id)]
 }
 
 /** How long a large pull request waits for ordinary ones before it takes its turn. */

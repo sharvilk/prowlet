@@ -191,6 +191,18 @@ describe('the head-move pass: each decision, once', () => {
     assert.equal(rereviewJobs().length, 1)
   })
 
+  it('gives the places of pulls_per_pass to pull requests that are not under review', async () => {
+    const r = rig({ 3: { head: sha(0xee) }, 4: { head: sha(0xee) } })
+    speak(3, 'needs_you', sha(0xa3))
+    speak(4, 'needs_you', sha(0xa4))
+    const limits = { ...NO_LIMITS, pullsPerPass: 1 }
+    await headMovePass({ ...r.deps, limits, leave: [{ repo: 'Acme/API', number: 3 }] })
+    assert.deepEqual(
+      rereviewJobs().map((job) => job.number),
+      [4],
+    )
+  })
+
   it('a draft outcome waits for someone to ask again: nothing is queued', async () => {
     const r = rig({ 4: { head: sha(0xee) } })
     speak(4, 'draft', sha(0xa4))

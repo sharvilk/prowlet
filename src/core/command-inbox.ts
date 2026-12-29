@@ -48,6 +48,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       config.schedule.quietHours,
       config.notify.headline,
       ownPostsOf(config.watch),
+      config.schedule.reviewsAtOnce,
     )
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
@@ -118,6 +119,12 @@ export function waitingWords(
   return checks ? `${words} (${MAY_BE_SOONER})` : words
 }
 
+/** "2 of 3" with several places, else the number alone. */
+const reviewingCount = ({ places, queue, service }: HealthView): string =>
+  places !== undefined && service.running && queue.reviewing <= places
+    ? `${queue.reviewing} of ${places}`
+    : String(queue.reviewing)
+
 /** The one-line health summary the inbox ends with. */
 export function healthLine(health: HealthView, now: number): string {
   const parts = [
@@ -125,7 +132,7 @@ export function healthLine(health: HealthView, now: number): string {
     health.lastCheckAt === null
       ? 'no check yet'
       : `last check ${formatAge(now - health.lastCheckAt)} ago`,
-    `${health.queue.reviewing} reviewing · ${health.queue.queued} queued · ${health.queue.backlog} backlog · ${health.queue.failed} failed`,
+    `${reviewingCount(health)} reviewing · ${health.queue.queued} queued · ${health.queue.backlog} backlog · ${health.queue.failed} failed`,
   ]
   if (health.paused !== null) parts.push(`paused by ${health.paused.by}`)
   if (health.adminSwitchedOff) parts.push('Claude is switched off for this account')
@@ -133,6 +140,11 @@ export function healthLine(health: HealthView, now: number): string {
   if (health.usageLimit !== null) parts.push(waitingWords(health.usageLimit, health, now))
   if (health.throttle !== null) parts.push('waiting out a rate limit')
   if (health.reserve !== null) parts.push('background checks are waiting for GitHub requests')
-  if (health.interrupted) parts.push('the service stopped while a review was running')
+  if (health.interrupted)
+    parts.push(
+      health.places !== undefined && health.queue.reviewing > 1
+        ? 'the service stopped while reviews were running'
+        : 'the service stopped while a review was running',
+    )
   return parts.join(' · ')
 }

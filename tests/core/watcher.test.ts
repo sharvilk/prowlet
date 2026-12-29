@@ -354,6 +354,17 @@ describe('the first start', () => {
     })
   }
 
+  it('gives the places of confirmations_per_pass to pull requests it may look at, not to ones under review', async () => {
+    const e = env()
+    e.deps.limits = { confirmationsPerPass: 1, claimSweepJobs: null }
+    e.hits.push({ number: 1 }, { number: 2 })
+    e.gh.on('/repos/acme/api/pulls/2', json(200, pullJson({ number: 2 })))
+    const report = await watchOnce({ ...e.deps, leave: [{ repo: 'acme/api', number: 1 }] })
+    assert.equal(store.getCheck('acme/api', 1)?.verdict, 'pending')
+    assert.equal(store.getCheck('acme/api', 2)?.verdict, 'accepted')
+    assert.ok(!report.events.some((x) => x.type === 'confirmation_cap_reached'))
+  })
+
   it('lists a backlog the size of the first pass limit across passes without queueing any of it', async () => {
     const e = env()
     e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweepJobs: null }

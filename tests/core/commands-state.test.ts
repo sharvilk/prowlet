@@ -3877,3 +3877,81 @@ describe('chat questions in status and usage', () => {
     assert.equal((await h.run('usage')).out, 'no reviews have used Claude yet\n  asks: 1, $0.25\n')
   })
 })
+
+describe('several reviews at once in the terminal', () => {
+  const AT_ONCE = (places: number): ConfigFile => ({
+    kind: 'text',
+    text: `${WATCH_ALL}reviews_at_once = ${places}\n`,
+  })
+  const running = (places: number, claimed: number, waiting: number): Harness => {
+    const h = harness(AT_ONCE(places))
+    for (let n = 1; n <= claimed + waiting; n++) enqueue(n)
+    for (let n = 1; n <= claimed; n++) store.claimNext(T0 - MIN)
+    h.setLock({ held: true, pid: 77 })
+    return h
+  }
+
+  it('status says how many run of how many may, and never that one is already running', async () => {
+    const free = (await running(3, 2, 1).run('status')).out
+    assert.match(free, /next {9}2 of 3 reviews are running; ready to review the next pull request/)
+    assert.doesNotMatch(free, /already running/)
+  })
+
+  it('status with every place taken says only that', async () => {
+    const full = (await running(3, 3, 1).run('status')).out
+    assert.match(full, /next {9}3 of 3 reviews are running\n/)
+  })
+
+  it('status says how many run while reviews are paused', async () => {
+    const h = running(3, 2, 0)
+    store.patchState({ paused: true, pausedAt: T0 - MIN })
+    assert.match((await h.run('status')).out, /next {9}2 of 3 reviews are running\n/)
+  })
+
+  it('status and inbox say reviews, in the plural, once several were cut off', async () => {
+    const h = running(3, 2, 0)
+    h.setLock({ held: false })
+    assert.match((await h.run('status')).out, /interrupted {2}reviews were cut off; they go back/)
+    assert.match((await h.run('inbox')).out, /the service stopped while reviews were running/)
+  })
+
+  it('one review cut off is said in the singular, whatever the places', async () => {
+    const h = running(3, 1, 0)
+    h.setLock({ held: false })
+    assert.match((await h.run('status')).out, /interrupted {2}a review was cut off; it goes back/)
+    assert.match((await h.run('inbox')).out, /the service stopped while a review was running/)
+  })
+
+  it('inbox counts them of the places', async () => {
+    assert.match((await running(3, 2, 1).run('inbox')).out, /2 of 3 reviewing · 1 queued/)
+  })
+
+  it('inbox says the number alone with one place', async () => {
+    assert.match((await running(1, 1, 1).run('inbox')).out, / · 1 reviewing · 1 queued/)
+  })
+
+  it('queue says why a queued one waits, and nothing new with one place', async () => {
+    const two = (await running(2, 2, 1).run('queue')).out
+    assert.match(two, /acme\/api#3 .*ago {2}waits for a free place/)
+  })
+
+  it('queue says nothing new with one place', async () => {
+    assert.doesNotMatch((await running(1, 1, 1).run('queue')).out, /waits for/)
+  })
+
+  it('says your own leaves a place free, and not that colleagues come first when none waits', async () => {
+    const h = harness(AT_ONCE(2))
+    store.patchState({ login: OWNER })
+    enqueue(1, { author: OWNER })
+    store.claimNext(T0 - MIN)
+    enqueue(2, { author: OWNER })
+    h.setLock({ held: true, pid: 77 })
+    const { out } = await h.run('status')
+    assert.match(out, /next {9}1 of 2 reviews are running; your own, leaving one place free\n/)
+    assert.match(out, /waiting .*acme\/api#2 {2}your own, leaving one place free\n/)
+    assert.doesNotMatch(out, /colleagues/)
+    const queue = (await h.run('queue')).out
+    assert.match(queue, /your own, leaving one place free/)
+    assert.doesNotMatch(queue, /colleagues/)
+  })
+})

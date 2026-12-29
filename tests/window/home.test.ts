@@ -1199,3 +1199,36 @@ describe('the Home tab and the Home screen do not share a class', () => {
     assert.doesNotMatch(shared, /from '\.\/home\.js'/)
   })
 })
+
+describe('Home with several reviews at once', () => {
+  const job = (n: number, over: Record<string, unknown> = {}) => ({
+    repo: 'an-organisation-with-a-long-name/and-a-repository-with-one-too',
+    number: n,
+    title: `Job ${n}`,
+    at: ago(4 * MIN),
+    url: null,
+    ...over,
+  })
+  const data = (places: number | undefined, waits?: string) =>
+    inbox(
+      { health: { ...health, ...(places === undefined ? {} : { places }) } },
+      {
+        reviewing: [job(1), job(2)],
+        next: [job(3, waits === undefined ? {} : { waits })],
+      },
+    )
+
+  it('says why the next one waits, passes in the plural and how many may run', () => {
+    const text = words(render.homeView(data(3, 'big'), NOW))
+    assert.match(text, /waits for the big review now running/)
+    assert.match(text, /the passes in progress are not shown/)
+    assert.match(words([render.kpiStrip(data(3), NOW)]), /up to 3 reviews at once/)
+  })
+
+  it('says today’s words with one place', () => {
+    const text = words(render.homeView(data(undefined), NOW))
+    assert.match(text, /the pass in progress is not shown/)
+    assert.doesNotMatch(text, /waits for/)
+    assert.match(words([render.kpiStrip(data(undefined), NOW)]), /one review at a time/)
+  })
+})

@@ -80,9 +80,10 @@ import { attemptSentence, sumUsage, secondTraceBudgetClause } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
+import type { Away } from './reviewPool.js'
 import type { StandAside } from './loop.js'
-import { claimReviewJob, failedItsJob } from './watcher.js'
-import type { Beside, WatchDeps } from './watcher.js'
+import { claimReviewJob, failedItsJob, noteResting } from './watcher.js'
+import type { Beside, AtOnce, WatchDeps } from './watcher.js'
 import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo, ownPullRequestsFor } from './watch-scope.js'
@@ -963,16 +964,21 @@ export async function claimAndReview(
     standAside?: StandAside
     /** Set when this review runs beside a big one that stands aside: it claims only what `Beside` allows. */
     beside?: Beside
+    /** With two or more places: leaves the desk for the checkout and the passes (reviewPool.ts). */
+    away?: Away
+    /** With two or more places: what claims keep between them (one big review, retries after the others). */
+    atOnce?: AtOnce
   } = {},
 ): Promise<TurnResult> {
   const { config, store, context } = state
   const { clock, app } = context.ports
-  const say = (line: string): void => context.io.out(`${line}\n`)
+  // with no pass summary to lead with (reviews run side by side), a line is the review's own words
+  const say = (line: string): void => context.io.out(`${line.replace(/^; /, '')}\n`)
   const log = (event: HistoryEvent): void => logEvent(state, event)
 
   let job
   try {
-    job = await claimReviewJob(deps, dry, aside.beside)
+    job = await claimReviewJob(deps, dry, aside.beside, aside.atOnce)
   } catch (error) {
     let kind: FailureKind
     if (error instanceof GithubError) kind = error.kind
@@ -1004,7 +1010,8 @@ export async function claimAndReview(
       return { code: STOPPED, ran: false }
     }
     // beside a big review, finding nothing that may run now is the ordinary end of a gap
-    if (aside.beside === undefined)
+    const heldBack = (aside.atOnce?.passed.size ?? 0) + (aside.atOnce?.resting.size ?? 0)
+    if (aside.beside === undefined && heldBack === 0)
       say(`${prefix}; no review: the queued pull requests are no longer to be reviewed`)
     return { code: EXIT_OK, ran: false }
   }
@@ -1100,76 +1107,80 @@ export async function claimAndReview(
     head: job.headSha,
     signal: stop,
   })
-  const result = await app.reviewer(config)(
-    job,
-    {
-      ...scheduling.panelOptions(),
-      keptPasses: {
-        version: context.ports.setup.version,
-        now: () => clock.now(),
-        find: (hash) => store.findKeptPass(target.repo, job.number, hash, clock.now()),
-        save: (row) => store.saveKeptPass(target.repo, job.number, row),
+  const away: Away = aside.away ?? ((work) => work())
+  // Away from the desk a review reads GitHub and the store, and writes only what is its own run's.
+  const result = await away(() =>
+    app.reviewer(config)(
+      job,
+      {
+        ...scheduling.panelOptions(),
+        keptPasses: {
+          version: context.ports.setup.version,
+          now: () => clock.now(),
+          find: (hash) => store.findKeptPass(target.repo, job.number, hash, clock.now()),
+          save: (row) => store.saveKeptPass(target.repo, job.number, row),
+        },
+        // a dry run is one review asked for as it is: it does not give way
+        ...(standAside === undefined || dry ? {} : { standAside: () => standAside(job.jobId) }),
+        ...(earlier.length === 0 ? {} : { earlier }),
+        ...(dismissed.size === 0 ? {} : { dismissed }),
+        ...(notes.length === 0
+          ? {}
+          : {
+              notes: { list: notes, repo: target.repo },
+              onNoteQuoted: () => void (noteQuoted = true),
+            }),
+        ...(noteSplit.aside.length === 0 ? {} : { noteAsideEarlier: noteSplit.aside }),
+        ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
+        pullEnded: closeOnly
+          ? async () => ((await watch.ended()) === 'closed' ? 'closed' : null)
+          : watch.ended,
+        ...(closeOnly
+          ? {}
+          : {
+              headMoved: async () => {
+                const sha = await watch()
+                if (sha !== null) moved.to = sha
+                return sha
+              },
+            }),
+        topup: repoSettings.topup,
+        readDocsAndTests: repoSettings.readDocsAndTests,
+        approvalMode: repoSettings.approvalMode,
+        refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+        loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+        approvalPossible:
+          !own &&
+          repoSettings.approve &&
+          repoSettings.approveRequiresFullRead &&
+          repoSettings.publish === 'post' &&
+          approvalsOnAtStart(store),
+        // not the owner's switch: it can be turned on while the review runs
+        approvingRepository:
+          !own &&
+          repoSettings.approve &&
+          repoSettings.publish === 'post' &&
+          job.commentOnly === undefined,
+        // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
+        wouldApprove: (look) =>
+          wouldApprove({
+            job,
+            clock,
+            ...look,
+            ...decisionFacts(),
+            approval: approvalStepInput(
+              store,
+              deps.config,
+              target,
+              () => clock.now(),
+              context.ports.approvalSwitchOverride,
+            ),
+          }),
       },
-      // a dry run is one review asked for as it is: it does not give way
-      ...(standAside === undefined || dry ? {} : { standAside: () => standAside(job.jobId) }),
-      ...(earlier.length === 0 ? {} : { earlier }),
-      ...(dismissed.size === 0 ? {} : { dismissed }),
-      ...(notes.length === 0
-        ? {}
-        : {
-            notes: { list: notes, repo: target.repo },
-            onNoteQuoted: () => void (noteQuoted = true),
-          }),
-      ...(noteSplit.aside.length === 0 ? {} : { noteAsideEarlier: noteSplit.aside }),
-      ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
-      pullEnded: closeOnly
-        ? async () => ((await watch.ended()) === 'closed' ? 'closed' : null)
-        : watch.ended,
-      ...(closeOnly
-        ? {}
-        : {
-            headMoved: async () => {
-              const sha = await watch()
-              if (sha !== null) moved.to = sha
-              return sha
-            },
-          }),
-      topup: repoSettings.topup,
-      readDocsAndTests: repoSettings.readDocsAndTests,
-      approvalMode: repoSettings.approvalMode,
-      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-      approvalPossible:
-        !own &&
-        repoSettings.approve &&
-        repoSettings.approveRequiresFullRead &&
-        repoSettings.publish === 'post' &&
-        approvalsOnAtStart(store),
-      // not the owner's switch: it can be turned on while the review runs
-      approvingRepository:
-        !own &&
-        repoSettings.approve &&
-        repoSettings.publish === 'post' &&
-        job.commentOnly === undefined,
-      // Asked of the publish step's own decision, over the same facts it will read, before a second reading is paid for.
-      wouldApprove: (look) =>
-        wouldApprove({
-          job,
-          clock,
-          ...look,
-          ...decisionFacts(),
-          approval: approvalStepInput(
-            store,
-            deps.config,
-            target,
-            () => clock.now(),
-            context.ports.approvalSwitchOverride,
-          ),
-        }),
-    },
-    stop,
-    // Observed and guarded like the watch pass's reads, so the reserve holds them back and learns from them.
-    deps.http,
+      stop,
+      // Observed and guarded like the watch pass's reads, so the reserve holds them back and learns from them.
+      deps.http,
+    ),
   )
   const record = summarizeReview(result)
   const now = clock.now()
@@ -1400,7 +1411,7 @@ export async function claimAndReview(
       (asideSentence === '' ? '' : `; ${asideSentence}`) +
       (memorySentence === '' ? '' : `; ${memorySentence}`)
     settle(() => {
-      scheduling.recordSuccess()
+      scheduling.recordSuccess(ticket)
       store.patchState({ lastReview: { at: doneAt, dry } })
       log({ kind: 'review_done', ...target, detail: `review done: ${words}${dryNote}${note}` })
     })
@@ -1600,6 +1611,18 @@ export async function claimAndReview(
     return { code: EXIT_FAILED, ran: true }
   }
   const final = store.releaseClaim(job.jobId, now, reason, config.retries.claimAttempts, failed)
+  if (final === 'requeued' && aside.atOnce !== undefined) {
+    // one the start could not put back never ends here, so nothing waits for it
+    const stuck = aside.atOnce.held
+    const others = store
+      .listJobs(['reviewing'])
+      .map((other) => other.id)
+      .filter((id) => !stuck.includes(id))
+    if (others.length > 0) {
+      aside.atOnce.resting.set(job.jobId, new Set(others))
+      noteResting(store, aside.atOnce.resting)
+    }
+  }
   const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${attemptCount(config.retries.claimAttempts)}` : ''}`
   log({ kind: 'review_failed', ...target, detail })
   say(

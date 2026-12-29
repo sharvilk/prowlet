@@ -187,7 +187,7 @@ It is read from the file (the one PRowlet writes, recognised by its marker line:
 `systemctl --user show --property=ActiveState` and `is-enabled`: a unit is loaded when it is active, activating (which
 includes waiting to restart) or enabled, so a unit that is restarting itself, or enabled but down, is not shown as not
 loaded; a failure to ask counts as not loaded. The heartbeat is the `last check` row: every
-watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, left out when the usage limit is what it would name (the
+watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends (with `reviews_at_once` above 1 the loop goes on polling instead). `next` is the scheduler's `describeNextAction`, left out when the usage limit is what it would name (the
 `claude` row says it), including a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
 small check runs before the next review; `status` runs no check itself. `claude` shows while reviews wait for the usage
 limit, whether or not one is queued: when the wait ends, and when a running service next asks Claude (`next check 10:37`,
@@ -314,7 +314,7 @@ Exit 0 otherwise. The switch is one of three keys; the others are the switch in 
 
 ### pause and resume
 
-`pause` sets a switch in the state database; while it is on, the scheduler starts nothing (the `paused` row says `by you`, and `next` is left out unless a review is running),
+`pause` sets a switch in the state database; while it is on, the scheduler starts nothing (the `paused` row says `by you`, and `next` is left out unless a review is running; with `reviews_at_once` above 1 it says how many are),
 but the watcher still finds and queues requests, so nothing is lost. It survives restarts and applies to every process
 using the state folder. `resume` clears it (the owner's pause or one PRowlet made itself after the usage limit came back five times in a row, with
 the queue kept) and, whichever pause it ends, sets the re-limit count back to 0. Both say what they did (`paused: no review starts until `prowlet resume`;
@@ -556,7 +556,10 @@ says so, once per head. The pass reads the pull request's reviews to tell the tw
 `needs_you` notification. It never writes to GitHub. A pull request read that fails is skipped until the next pass. `run --once` never runs it. See
 [core/README.md](core/README.md#the-head-move-pass-headmovepassts).
 
-One review runs at a time and the loop does nothing else meanwhile. Every sleep is at least one second, and every turn
+One review runs at a time and the loop does nothing else meanwhile, unless `[schedule] reviews_at_once` is higher: then
+up to that many are read side by side, the loop goes on polling, and a review's lines are not led by a pass summary.
+The window, `status`, `inbox`, `queue`, the terminal UI, the menu and `doctor` then also say how many run and why a
+queued one waits (`core/queueWaits.ts`). Every sleep is at least one second, and every turn
 does work or sleeps, so it never busy-loops. A failed watch pass (GitHub, the token) and a claim that failed on GitHub's side never end the loop: they are logged and
 retried after the back-off. An unexpected exception (for example a locked state database) ends `start` with exit 1 after the
 lock is released; nothing restarts it. Output: `prowlet: watching` once

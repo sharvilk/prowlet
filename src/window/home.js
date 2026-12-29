@@ -24,6 +24,7 @@ import {
   LIST_HREF,
   marker,
   OWN_WAITS_WORDS,
+  waitsWords,
   severityParts,
   number,
   plural,
@@ -191,7 +192,9 @@ export function kpiStrip(inbox, now) {
       number(k.reviewed.lastHour),
       null,
       `${number(k.reviewed.arrivedLastHour)} arrived`,
-      'one review at a time',
+      (inbox.health.places ?? 1) > 1
+        ? `up to ${inbox.health.places} reviews at once`
+        : 'one review at a time',
     ),
     k.wait.medianMs === null
       ? null
@@ -609,6 +612,8 @@ function reviewingPanel(inbox, now) {
   const cut = !inbox.health.service.running && running.length > 0
   // with the service out of reach, what was running may have ended since
   const lost = isConnectionLost()
+  // with several places more than one may be under review
+  const several = (inbox.health.places ?? 1) > 1 && running.length > 1
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': 'now-h' },
@@ -640,8 +645,12 @@ function reviewingPanel(inbox, now) {
           'p',
           { class: 'panel-text quiet' },
           cut
-            ? `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`
-            : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
+            ? several
+              ? `PRowlet stopped during these reviews. ${START_SERVICE} They run again.`
+              : `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`
+            : several
+              ? 'PRowlet records each pass when its review ends, so the passes in progress are not shown.'
+              : 'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
         ),
     home.next.length === 0
       ? null
@@ -660,6 +669,9 @@ function reviewingPanel(inbox, now) {
                 elapsed('found', j.at, now),
                 h('span', { class: 'cut ttl', title: j.title }, j.title),
                 j.own === true ? h('span', { class: 'quiet own-waits' }, OWN_WAITS_WORDS) : null,
+                waitsWords(j) === null
+                  ? null
+                  : h('span', { class: 'quiet own-waits' }, waitsWords(j)),
               ),
             ),
           ),

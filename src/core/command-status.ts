@@ -45,7 +45,12 @@ import { formatCount, formatUsd, isLighterEffort, orDash, secondTraceRoom } from
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
-import { describeNextAction } from './scheduler.js'
+import { describeNextAction, reviewPlaces } from './scheduler.js'
+import type { Load } from './scheduler.js'
+import { waitingFacts } from './queueWaits.js'
+import type { LineState } from './queueWaits.js'
+import type { QueuedJob } from './watch-types.js'
+import { WAITS_WORDS } from './stateWords.js'
 import { waitingWords } from './command-inbox.js'
 import { givesWay } from './ownQueue.js'
 import { OWN_WAITS_WORDS, stillHeadWords } from './stateWords.js'
@@ -299,9 +304,15 @@ async function report({ config, store, context }: State): Promise<number> {
   const stillWaiting = firstReviewWaits(store, config.watch, now).until
   let ownRows = 0
   let ownMore = 0
+  const places0 = reviewPlaces(config.schedule)
+  const inLine = places0 > 1 ? store.listJobs(['queued', 'reviewing']) : []
   for (const waiting of store.listJobs(['queued'])) {
     const readyAt = stillWaiting.get(waiting.id)
     const own = givesWay(waiting, state.login)
+    const facts =
+      places0 > 1
+        ? waitingFacts(waiting, inLine, { ...state, places: health.service.running ? places0 : 1 })
+        : { own }
     if (readyAt === undefined && !own) continue
     if (own && ownRows >= OWN_ROWS_MAX) {
       ownMore++
@@ -309,9 +320,11 @@ async function report({ config, store, context }: State): Promise<number> {
     }
     if (own) ownRows++
     const words = [
-      own ? OWN_WAITS_WORDS : null,
+      facts.own ? OWN_WAITS_WORDS : null,
+      facts.waits === 'own_place' ? WAITS_WORDS.own_place : null,
       readyAt === undefined ? null : stillHeadWords(minutesLeft(readyAt, now)),
     ].filter((w) => w !== null)
+    if (words.length === 0) continue
     lines.push(row('waiting', `${waiting.repo}#${waiting.number}  ${words.join(' · ')}`))
   }
   if (ownMore > 0) lines.push(row('waiting', `and ${ownMore} more of your own`))
@@ -338,7 +351,21 @@ async function report({ config, store, context }: State): Promise<number> {
     health.usageLimit !== null &&
     nextAction.action === 'wait' &&
     nextAction.reason === 'usage-limit'
-  if (!saysPaused && !saysLimit) lines.push(row('next', describeNextAction(nextAction, zone)))
+  const places = reviewPlaces(config.schedule)
+  const load: Load = { running: health.queue.reviewing, places }
+  if (places > 1)
+    load.own = ownWaitingWords(store.listJobs(['queued', 'reviewing']), state.login, places)
+  if (!saysPaused && !saysLimit) {
+    lines.push(row('next', describeNextAction(nextAction, zone, load)))
+  } else if (places > 1 && load.running > 0) {
+    // the pause or the wait has its own row; how many still run is said here
+    lines.push(
+      row(
+        'next',
+        describeNextAction({ action: 'wait', until: null, reason: 'already-running' }, zone, load),
+      ),
+    )
+  }
   if (health.usageLimit !== null) {
     lines.push(row('claude', waitingWords(health.usageLimit, health, now)))
   }
@@ -380,7 +407,12 @@ async function report({ config, store, context }: State): Promise<number> {
   }
   if (health.interrupted) {
     lines.push(
-      row('interrupted', 'a review was cut off; it goes back in the queue at the next start'),
+      row(
+        'interrupted',
+        places > 1 && health.queue.reviewing > 1
+          ? 'reviews were cut off; they go back in the queue at the next start'
+          : 'a review was cut off; it goes back in the queue at the next start',
+      ),
     )
   }
   if (health.adminSwitchedOff) {
@@ -422,4 +454,19 @@ async function report({ config, store, context }: State): Promise<number> {
   )
   context.io.out(`prowlet status\n${lines.join('')}`)
   return EXIT_OK
+}
+
+/** What `status` says of the owner's own that wait, with several places: the reason that holds them. */
+function ownWaitingWords(
+  jobs: readonly QueuedJob[],
+  login: LineState['login'],
+  places: number,
+): string {
+  const facts = jobs
+    .filter((job) => job.state === 'queued')
+    .map((job) => waitingFacts(job, jobs, { login, bigWait: null, places }))
+  if (facts.some((one) => one.waits === 'own_place')) return WAITS_WORDS.own_place
+  return facts.some((one) => one.own)
+    ? OWN_WAITS_WORDS
+    : "the rest of today is kept for your colleagues' pull requests"
 }

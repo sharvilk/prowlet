@@ -14,6 +14,7 @@
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
 // SIGTERM, SIGHUP and an exception. Without a terminal on both input and output it prints one fixed line and exits 2.
 
+import { reviewPlaces } from './scheduler.js'
 import { isOwnPullOf } from './ownQueue.js'
 import { ownModeOf, ownPostsOf } from './ownMode.js'
 import type { CommandContext, Handler, Io } from './commands.js'
@@ -129,6 +130,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       config.schedule.quietHours,
       config.notify.headline,
       ownPostsOf(config.watch),
+      config.schedule.reviewsAtOnce,
     )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
@@ -165,6 +167,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         now,
         headline: config.notify.headline,
         own: ownModeOf(store, config.watch, item.repo, item.number),
+        places: inbox.health.service.running ? reviewPlaces(config.schedule) : 1,
         findings: findingsViewOf(
           store.getLatestReviewRecord(item.repo, item.number),
           holdSettingsOf(config, item.repo),
@@ -189,6 +192,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         notifications: rows,
         rowLimit: INBOX_ROWS,
         dailyCap: config.schedule.dailyCap,
+        places: inbox.health.service.running ? reviewPlaces(config.schedule) : 1,
         zone: config.schedule.timeZone,
         now,
       }),

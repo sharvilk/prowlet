@@ -257,6 +257,21 @@ A review waits when your Claude seat is at its limit and goes on by itself when 
 ordinary review and no daily limit on reviews unless you set one; a big pull request is capped at $30 by default.
 `prowlet usage` shows what each review used.
 
+### One review at a time, unless you ask for more
+
+**Decided.** PRowlet reads one pull request at a time. `reviews_at_once` lets up to four be read side by side; only the
+reading does, and deciding and posting stay one at a time. One big pull request at a time, and your own leave a place
+free for a colleague's. Failures of reviews that ran together count once towards pausing reviews, and an outage that
+ends every review still pauses them before any pull request has used up its attempts: a review that failed is tried
+again only after the ones that ran beside it have ended. Once paused, reviews start one at a time until one works, so the
+rest of a long outage costs what it would with one; only the failures side by side before that first pause can cost a
+pull request an attempt more.
+
+**Why.** A long review holds up every other one. More at once ends the queue sooner and spends your seat sooner, so it
+is your choice and it starts at one.
+
+**Settings:** `reviews_at_once` in `[schedule]` (1 to 4).
+
 ### A switch of Claude account is noticed during a wait, never made
 
 **Decided.** While reviews wait for the usage limit, PRowlet looks about once a minute at which account is signed in, and

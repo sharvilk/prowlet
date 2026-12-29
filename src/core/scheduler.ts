@@ -7,7 +7,7 @@
 //         ──► idle           nothing is waiting
 //         ──► wait until T   with a typed reason (and no T while a review is running)
 //
-// Order: a review already running, then a pause (the owner's, or PRowlet's own after the usage limit
+// Order: every place taken by a review under way (`reviews_at_once`), then a pause (the owner's, or PRowlet's own after the usage limit
 // kept coming back), then nothing queued, then the blocks that name an instant (a usage-limit pause,
 // a throttle's short hold, the circuit breaker, quiet hours, the daily cap: the latest instant wins,
 // since nothing can start before all of them end), then an interactive Claude session (checked again soon). Time is the
@@ -45,6 +45,8 @@ export type ScheduleConfig = {
   waitForInteractive: boolean
   /** What to do when open sessions cannot be detected. */
   whenInteractiveUnknown: 'run' | 'wait'
+  /** `reviews_at_once`, 1 to `MOST_REVIEWS_AT_ONCE`; absent means 1. Read it with `reviewPlaces`. */
+  reviewsAtOnce?: number
   /** What one review may spend in total, split across the panel's passes, in dollars; null for no budget. */
   reviewBudgetUsd: number | null
   /** The model every review pass runs on (`--model`); null leaves the owner's own default. */
@@ -70,6 +72,13 @@ export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
   askModel: null,
   askBudgetUsd: null,
 }
+
+/** The most `reviews_at_once` may be. */
+export const MOST_REVIEWS_AT_ONCE = 4
+
+/** How many reviews may be under way at once under these settings. */
+export const reviewPlaces = (config: Pick<ScheduleConfig, 'reviewsAtOnce'>): number =>
+  config.reviewsAtOnce ?? 1
 
 /** The reviewer pass's part of a budget; the disprove pass gets the rest. */
 const REVIEWER_SHARE = 2 / 3
@@ -106,6 +115,7 @@ export function parseQuietHours(text: string): QuietHours | null | string {
  *   time_zone             an IANA name
  *   wait_for_interactive  true | false
  *   interactive_unknown   "run" | "wait"
+ *   reviews_at_once       a whole number from 1 to 4; absent means 1
  *   review_budget_usd     a number above 0 (no upper bound); absent means no budget
  *   review_model          a model alias or name (letters, digits, . _ : - [ ]), up to 100 characters; absent means the default
  *   ask_stream            true | false; absent means true
@@ -152,6 +162,18 @@ export function resolveScheduleConfig(
   if (unknown !== undefined) {
     if (unknown === 'run' || unknown === 'wait') config.whenInteractiveUnknown = unknown
     else bad('interactive_unknown', 'must be "run" or "wait"')
+  }
+
+  const atOnce = input['reviews_at_once']
+  if (atOnce !== undefined) {
+    if (
+      typeof atOnce === 'number' &&
+      Number.isInteger(atOnce) &&
+      atOnce >= 1 &&
+      atOnce <= MOST_REVIEWS_AT_ONCE
+    ) {
+      config.reviewsAtOnce = atOnce
+    } else bad('reviews_at_once', `must be a whole number from 1 to ${MOST_REVIEWS_AT_ONCE}`)
   }
 
   const budget = input['review_budget_usd']
@@ -291,8 +313,8 @@ export type DecideInput = {
   firstReviewReadyAt?: number | null
   /** Queued reviews of the owner's own pull requests that `queued` leaves out: they wait for colleagues' ones. */
   ownWaiting?: number
-  /** A review is in progress. */
-  running: boolean
+  /** How many reviews are under way; none may start once they fill `reviews_at_once`. */
+  running: number
   /** Reviews are paused: by the owner, or by PRowlet itself (see `pausedFor`). */
   paused: boolean
   /** Why PRowlet paused itself, when it did. */
@@ -341,7 +363,8 @@ export function nextQuietStart(
 
 export function decide(input: DecideInput): NextAction {
   const { now, config } = input
-  if (input.running) return { action: 'wait', until: null, reason: 'already-running' }
+  if (input.running >= reviewPlaces(config))
+    return { action: 'wait', until: null, reason: 'already-running' }
   if (input.paused) {
     return {
       action: 'wait',
@@ -416,8 +439,31 @@ export function decide(input: DecideInput): NextAction {
   return { action: 'run' }
 }
 
-/** One line for `status` and the log: what is being waited for, and until when in the owner's time. */
-export function describeNextAction(action: NextAction, timeZone: string): string {
+/** How many reviews are under way and how many may be, and what to say of the owner's own that wait. */
+export type Load = { running: number; places: number; own?: string }
+
+/**
+ * One line for `status` and the log: what is being waited for, and until when in the owner's time. With two or more
+ * places it also says how many reviews are running.
+ */
+export function describeNextAction(action: NextAction, timeZone: string, load?: Load): string {
+  if (load === undefined || load.places < 2) return nextWords(action, timeZone)
+  const { running, places, own } = load
+  const waitsOwn = action.action === 'idle' && action.ownWaiting === true
+  if (running === 0) {
+    return waitsOwn && own !== undefined ? `waiting: ${own}` : nextWords(action, timeZone)
+  }
+  // more than the places: a number lowered in config.toml while they run
+  const count = running > places ? `${running}` : `${running} of ${places}`
+  const head = `${count} ${count === '1' ? 'review is' : 'reviews are'} running`
+  if (action.action === 'wait' && action.reason === 'already-running') return head
+  if (action.action === 'idle') {
+    return `${head}; ${waitsOwn ? (own ?? nextWords(action, timeZone)) : 'nothing else is ready to start'}`
+  }
+  return `${head}; ${nextWords(action, timeZone)}`
+}
+
+function nextWords(action: NextAction, timeZone: string): string {
   if (action.action === 'run') return 'ready to review the next pull request'
   if (action.action === 'idle') {
     return action.ownWaiting === true

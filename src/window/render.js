@@ -392,6 +392,23 @@ export const isConnectionLost = () => connectionLost
 export const OWN_WAITS_WORDS = "your own, after your colleagues' ones"
 const ownWaits = (review) => (review.own === true ? ` · ${OWN_WAITS_WORDS}` : '')
 
+/** Why a queued review cannot start beside the ones under way (the words `stateWords.ts` has). */
+export const WAITS_WORDS = {
+  places: 'waits for a free place',
+  same_pull: 'waits for its review now running',
+  big: 'waits for the big review now running',
+  left: 'waits for a review a restart left behind',
+  retry: 'tries again when the reviews beside it end',
+  own_place: 'your own, leaving one place free',
+}
+/** Those words for a job, or null; a service that stopped reads nothing, so nothing waits for it. */
+export const waitsWords = (job) =>
+  serviceRunning && Object.hasOwn(WAITS_WORDS, job.waits) ? WAITS_WORDS[job.waits] : null
+const waitsAfter = (review) => {
+  const words = waitsWords(review)
+  return words === null ? '' : ` · ${words}`
+}
+
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
@@ -407,7 +424,7 @@ export function reviewWords(review) {
       Number.isInteger(review.place) && review.place > 0
         ? `Queued for review · place ${review.place}`
         : 'Queued for review'
-    }${ownWaits(review)}${held}${stillHead(review)}`
+    }${ownWaits(review)}${waitsAfter(review)}${held}${stillHead(review)}`
   }
   return null
 }
@@ -427,7 +444,7 @@ export function againWords(review) {
     Number.isInteger(review.place) && review.place > 0
       ? `Queued again · place ${review.place}`
       : 'Queued again'
-  }${ownWaits(review)}${held}${stillHead(review)}`
+  }${ownWaits(review)}${waitsAfter(review)}${held}${stillHead(review)}`
 }
 
 /** The small tag a list row carries while its pull request is queued for another review or being reviewed again; null otherwise. */
@@ -1774,6 +1791,8 @@ function barState(health, unreachable = false) {
   return { word: 'Running', class: 'running' }
 }
 
+const severalCut = (health) => (health.places ?? 1) > 1 && health.queue.reviewing > 1
+
 /**
  * The status bar's count of reviews under way. A service that stopped reviews nothing: what it was on was cut off. One
  * that cannot be read gives only what was last read.
@@ -1781,9 +1800,11 @@ function barState(health, unreachable = false) {
 function reviewingWords(health, fresh, since) {
   const n = health.queue.reviewing
   if (!health.service.running) return `0 reviewing${n > 0 ? `, ${n} interrupted` : ''}`
+  const places = health.places ?? 1
+  const count = places > 1 && n <= places ? `${n} of ${places}` : `${n}`
   if (fresh !== null && (fresh.stale || fresh.readFailed === true))
-    return `${n} reviewing when last read`
-  return `${n} reviewing${n > 0 ? since : ''}`
+    return `${count} reviewing when last read`
+  return `${count} reviewing${n > 0 ? since : ''}`
 }
 
 /**
@@ -1838,9 +1859,11 @@ export function statusBarView(health, fresh = null) {
     ),
     health.interrupted
       ? seg(
-          'Interrupted: the service stopped while a review was running',
+          severalCut(health)
+            ? 'Interrupted: the service stopped while reviews were running'
+            : 'Interrupted: the service stopped while a review was running',
           'sb-seg sb-warn',
-          `${START_SERVICE} The review runs again.`,
+          `${START_SERVICE} ${severalCut(health) ? 'They run again.' : 'The review runs again.'}`,
         )
       : null,
     health.lastFailure === null || health.lastFailure === undefined

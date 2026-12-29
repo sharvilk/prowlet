@@ -17,12 +17,24 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `[schedule] reviews_at_once` (1 to 4, 1 unless set) lets several pull requests be read side by side; deciding and
+  posting stay one at a time, one big review runs at a time, and your own leave one place free. With 2 or more the
+  window, the menu, the terminal UI, `status`, `inbox`, `queue` and `doctor` say how many run and why a queued one
+  waits. Your Claude limit is reached sooner, and each review beyond the first is estimated to take about 0.3 to
+  0.5 GB more memory (from single reviews; several at once were not measured).
 - While PRowlet waits for the Claude usage limit, it notices within about a minute that you signed in to another Claude
   account, and asks that account at once. It never switches accounts itself.
 - A usage-limit wait shows when Claude is next asked: `Waiting for Claude until 12:52 · next check 10:37` in the menu, and
   the same in the terminal UI, `prowlet inbox` and `prowlet status`, where a `claude` row says it instead of `next`
   when the limit is what holds the next review. The window says it with the full date and time. `GET /api/health` and `inbox --json` carry it as `nextCheckAt` and
   `checking`.
+
+### Fixed
+
+- With `confirmations_per_pass`, `pulls_per_pass` or `holds_per_pass` set, a pull request under review no longer takes
+  one of those places, so others are not left waiting for nothing.
+- `REVIEW.md` and the repository's instruction files are read from one commit of the default branch, even when
+  something else fetches it during the review.
 
 ## [0.1.0-beta.24] - 2026-12-28
 

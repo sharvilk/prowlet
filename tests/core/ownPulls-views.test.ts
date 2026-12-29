@@ -127,7 +127,7 @@ describe('when only your own wait', () => {
       config: { ...DEFAULT_SCHEDULE, timeZone: 'UTC' },
       queued: 0,
       ownWaiting: 1,
-      running: false,
+      running: 0,
       paused: false,
       reviewsToday: 0,
       usagePause: null,

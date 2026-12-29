@@ -14,6 +14,10 @@
 // puts its job back with no attempt counted, releases the lock and exits 130, 143 or 129.
 // A failed pass never ends the loop: it is logged as a fixed sentence and the loop goes on after
 // the watcher's back-off.
+// With `reviews_at_once` above 1, reviews run side by side (reviewPool.ts). While one is under way, every pass leaves
+// the pull requests under review alone, a changed config.toml is not applied and nothing new starts until the reviews
+// have ended. The retention sweep runs all the same.
+//
 // config.toml is read again at the start of every turn, so a repository taken off the allow-list
 // stops being reviewed within one poll. A file that no longer reads keeps the last good settings
 // and adds one history row ("config_unreadable") until it reads again; `prowlet status` then
@@ -56,11 +60,11 @@ import { createSender } from './notifySender.js'
 import { openWindow } from './command-window.js'
 import { createClockWatch, recordGithubDate } from './githubDate.js'
 import { createRetentionSweeper } from './retentionSweeper.js'
-import { reviewOptionsFor } from './scheduler.js'
+import { reviewOptionsFor, reviewPlaces } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
-import type { Beside, WatchDeps } from './watcher.js'
+import type { Beside, AtOnce, WatchDeps } from './watcher.js'
 import { usage } from './command-common.js'
 import type { State } from './command-common.js'
 import { attemptGate } from './stopGate.js'
@@ -180,10 +184,16 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         ),
       stop,
       onCondition: (condition) => raiseCondition(state, condition, dry),
+      held: () => atOnce.held,
     })
   }
+  const atOnce: AtOnce = { id: null, held: [], passed: new Set(), resting: new Map() }
   let scheduling = build()
   let unreadable = false
+  // The reviews running beside the loop, the settings read while they ran and not yet in force, and what their claims
+  // keep between them.
+  let underWay = 0
+  let deferred: ProwletConfig | null = null
   const turn = async (): Promise<void> => {
     const read = await reread(state)
     if (read.kind !== 'text') {
@@ -200,11 +210,17 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
               : 'config.toml no longer reads: the settings read last stay in force until it is fixed',
         })
       }
+      // a change already read and waiting for the reviews to end still takes effect
+      if (deferred === null) return
+    } else unreadable = false
+    const config = read.kind === 'text' ? read.config : (deferred as ProwletConfig)
+    deferred = null
+    if (sameSettings(config, state.config)) return
+    // Never under a running review: an account is not swapped, and no limit moves, until all have ended.
+    if (underWay > 0) {
+      deferred = config
       return
     }
-    unreadable = false
-    const config = read.config
-    if (sameSettings(config, state.config)) return
     const scheduleChanged =
       JSON.stringify(schedulingInputs(config)) !== JSON.stringify(schedulingInputs(state.config))
     const previous = state.config
@@ -264,8 +280,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
 
   forgetIdentity(state)
+  // nothing rests in a service that has just started
+  store.patchState({ restWait: [] })
   const held = await reclaimKilledPasses(state)
   releaseInterruptedReviews(state, held)
+  // whatever is still claimed now stays claimed until a later start: a run that may still be going, or an approval
+  atOnce.held = store.listJobs(['reviewing']).map((job) => job.id)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
   // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the
@@ -299,11 +319,17 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   const sweeper = createRetentionSweeper({
     store,
     clock,
-    keepReviewDays: () => state.config.rereview.keepReviewDays,
+    keepReviewDays: () => (deferred ?? state.config).rereview.keepReviewDays,
     say,
     watch: clockWatch,
   })
   let prefix = 'pass: nothing new'
+  // The sweep removes by config.toml as it reads now, also while a change waits for the reviews to end.
+  const sweep = (): void => {
+    if (dry) return
+    store.setRetention((deferred ?? state.config).limits)
+    sweeper.run()
+  }
   // The service log is cut down when the loop first turns and then at most once a day; a failure is told once.
   let nextLogBoundAt = 0
   let logBoundFailed = false
@@ -515,19 +541,29 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     rest: () => look.rest(),
     async watch() {
       // between turns, once GitHub has answered and agrees with the clock; never in a dry run
-      if (!dry) sweeper.run()
+      // beside reviews under way too: a long queue must not hold it off (retentionSweeper.ts)
+      sweep()
       await turn()
       await boundLog()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
       const failedBefore = store.getState().lastFailure?.kind
-      const report = syncReserve() === null ? await watchOnce(deps) : null
+      // the outcome of a review that is running is seen by the pass after it ends
+      const under = underWay > 0 ? store.listJobs(['reviewing']) : []
+      const report =
+        syncReserve() === null
+          ? await watchOnce(under.length === 0 ? deps : { ...deps, leave: under })
+          : null
       if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
       // the responses of this pass may be what made the skew fresh, so a sweep follows them whatever the poll interval
-      if (!dry) sweeper.run()
+      sweep()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
-      if (report?.failure === undefined || reserveStopped) await moveHeads()
+      // Nothing is written under the old pin once config.toml names another account.
+      const otherAccount =
+        deferred !== null && !sameLogin(deferred.github.account, state.config.github.account)
+      if ((report?.failure === undefined || reserveStopped) && !otherAccount)
+        await moveHeads(under, deferred?.rereview)
       if (reserveStopped) {
         // Not a failure of the pass: it waits for the reset, but wakes for the next head-move pass on the way.
         if (report !== null) for (const event of passEvents(report)) logEvent(state, event)
@@ -548,12 +584,28 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     async next() {
       await turn()
       syncReserve()
+      // settings the owner has moved on from start nothing
+      if (deferred !== null) return { action: 'idle' }
       return scheduling.nextAction()
     },
-    review: (standAside) =>
-      claimAndReview(state, deps, scheduling, prefix, stop, dry, observed, {
-        ...(standAside === undefined ? {} : { standAside }),
-      }),
+    places: () => reviewPlaces(state.config.schedule),
+    async review(standAside, place) {
+      if (place === undefined) {
+        return claimAndReview(state, deps, scheduling, prefix, stop, dry, observed, {
+          ...(standAside === undefined ? {} : { standAside }),
+        })
+      }
+      underWay++
+      try {
+        // no pass summary: beside other reviews it would be an old one in front of this one's lines
+        return await claimAndReview(state, deps, scheduling, '', place.stop, dry, observed, {
+          away: place.away,
+          atOnce,
+        })
+      } finally {
+        underWay--
+      }
+    },
     // A dry run is left as it is: a big one there runs to its end.
     ...(dry ? {} : { aside: standingAside }),
   }).finally(async () => {

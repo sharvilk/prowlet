@@ -403,6 +403,7 @@ it has a job queued: once that is claimed or dropped, its next review gives way 
                   └─► nothing left? ─► your own, when both of these hold:
                         the day's count is below the part kept for colleagues
                         no colleague's big review is standing aside for this claim
+                        with 2 or more places, fewer of yours are under review than places less one
                         no colleague's review is about to be ready (2 hours at most)
 ```
 
@@ -420,6 +421,9 @@ it has a job queued: once that is claimed or dropped, its next review gives way 
   header, the tag on a list row, "Next in line"). Its place in line counts every colleague's ready job first
   (`turnOrder`). While none of them may start, `status` answers "waiting: your own, after your colleagues' ones" and not
   that nothing is waiting.
+- With `reviews_at_once` 2 or more, yours leave one place free: at most that number less one are under review at once,
+  so a colleague's that arrives has a place. One you asked for by hand is not held back by this, and counts among
+  yours while it is under review. With one place nothing changes.
 - Promoted in the window, or asked for with `prowlet review`, one is an asked-for job like any other: first in the
   order, and not held back by the day's kept part.
 - Without the key nobody's own pull request is in the queue unless asked for by hand, so the order and the requests
@@ -512,7 +516,7 @@ over ordinary review failures, below).
     │ wait until <time> (typed reason)                          counts today's review ◄──────────────────┘
     │ idle (nothing queued)                                            │
                                                                        └─► the panel (.., panelOptions())
-                                                                              ├─ ok ──► recordSuccess()  (clears the limit count, the throttle streak and the administrator episode)
+                                                                              ├─ ok ──► recordSuccess(ticket)  (clears the limit count, the throttle streak, the administrator episode and the breaker)
                                                                               └─ failed ─► onFailure(job, ticket, failure)
                                                                                      │ a `usage-limit` failure: pause the whole queue, job back to
                                                                                      │ `queued`, no attempt counted, today's count taken back; the
@@ -537,7 +541,7 @@ a session is open, in this order, and returns the first that applies:
 
 | Order | Condition | Result | Until |
 | --- | --- | --- | --- |
-| 1 | a job is `reviewing` | wait, `already-running` | no time: when it ends |
+| 1 | as many jobs are `reviewing` as `reviews_at_once` allows (1 unless set); the big review that stands aside takes no place | wait, `already-running` | no time: when one ends |
 | 1b | the owner paused reviewing (`prowlet pause`) | wait, `paused` | no time: until `prowlet resume` |
 | 1b | PRowlet paused itself because the usage limit kept coming back | wait, `paused-usage-limit` | no time: until `prowlet resume` |
 | 2 | nothing is `queued` and ready (a first review still waiting for its head to stand still is not ready) | `idle`, or wait, `first-review-wait` (minutes left) when one is waiting | the earliest time a waiting first review may start |
@@ -554,6 +558,57 @@ A usage-limit wait that has ended but whose check has not been answered is not a
 check after `decide` says `run` (see "The check at the end of a wait" below), and `prowlet status`, which runs no check, shows
 `wait, usage-limit-check` ("the Claude session limit's wait is over; one small check runs before the next review").
 
+**With two or more places (`reviewOrder.ts`).** Reviews then overlap, so two rules use the order they began in, which
+is counted and never read from the clock (`recordStart` gives each review its number; the state key `reviewOrder` keeps
+the count and, for the usage-limit pause, the throttle, the administrator episode and the breaker, the count as it was
+when a review last recorded each).
+
+```text
+ A begins (1)   B begins (2)        B meets a limit: recorded at 2      A works: 2 >= 1, the pause stays
+                                                                        C begins (3), works: 2 < 3, cleared
+ A, B, C, D running   all four throttled: the first counts (2 minutes), the other three go back and count nothing
+```
+
+- A review that works clears only what was recorded before it began.
+- One outage counts once. A throttle or an ordinary failure of a review that was already running when the last one was
+  counted takes no further step of the throttle or the breaker and does not trip it again. A throttled job goes back with
+  no attempt. Another failure goes the way the counted one went: its claim is released by the caller as `ordinary`, or,
+  when that one tripped the breaker, it is given back by the breaker's rules.
+- An outage that ends every review still pauses in time. The breaker notes the failures it does not count (`beside` in
+  its state), and one from a second job shows the fault is not one pull request's. Reviews pause once the failures of
+  both sorts since the last success reach 3 plus the reviews that can run beside one (`reviews_at_once`, or fewer pull
+  requests, less one). So 2 places pause at the 4th failure and 4 places at the 6th at the latest.
+- After a pause of the breaker, reviews start one at a time until one works (`placesNow` in `scheduling.ts`). The first
+  review after a pause is the test of whether the fault is gone, and with several places all of them would be that test:
+  each would be given back again, and from its third give-back a job counts an attempt, so a long outage would end jobs
+  that one place keeps. A job that a restart left under review takes its place on top of that one. What stays more than
+  with one place is the cost of the first round, before the first pause: a job can spend two attempts there, not one.
+
+  ```text
+  outage ─► up to `reviews_at_once` reviews fail side by side ─► pause 15 min
+              └─► one review ─► fails: pause 30, then 60 min ─► one review ─► ...
+                            └─► works: back to `reviews_at_once`
+  ```
+
+- A retry waits for the reviews that ran beside the failure. A job whose review failed as `ordinary` while others ran
+  is not claimed again until all of those have ended (`resting` in `watcher.ts`, kept in memory and copied to
+  `restWait` for the views, which say `tries again when the reviews beside it end`). Without this, a quick
+  review beside a slow one could use up its three attempts before the slow one had failed once. A job the start could
+  not put back is not one of those: it stays under review until a later start, so nothing waits for it.
+
+```text
+ 2 places, both pull requests fail at once:   A1 counts, B1 noted ─► A2 counts, B2 noted: the 4th, paused
+ 2 places, A fails in seconds, B in minutes:  A1 counts, A rests ─► B1 noted, A rests no more ─► A2, B2: paused
+ 4 places, one blip ends all four:            1 counts, 3 noted; 4 is under 6: they are tried again
+```
+- With one place neither rule applies: every review that works clears everything and every failure counts. Only a big
+  review that stands aside overlaps others then, and one that works also clears a limit met in its gaps.
+
+**Places, and a pull request under review (`underReview.ts`).** The scheduler counts the jobs in `reviewing` against
+`reviews_at_once`; a job left there by a crash holds its place until the next start deals with it. A pull request is
+never read twice at once: while one of its jobs is `reviewing`, the claim passes over every queued job of it (a newer
+head, say), and the scheduler does not count those as waiting, so it never says `run` for a job no claim would take.
+
 Several rows of order 3 can hold at once; the one that ends last is reported, since nothing can start before all have
 ended. Order 4 is only asked about when everything else would let a review start, so a blocked or empty queue never
 runs `ps`. A wait whose end is `null` is "until the running review ends".
@@ -568,6 +623,7 @@ naming its key, never a silent default):
 | `time_zone` | IANA name; "today" and quiet hours are read in it | the system's zone |
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
+| `reviews_at_once` | how many reviews may be under way at once, a whole number from 1 to 4. `prowlet start` runs that many side by side (see the loop below); `prowlet run --once` runs one | 1 |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 | `ask_stream` | `true` or `false`; kept for a streamed answer, which is not built: an answer is written once, at the end | true |
@@ -684,8 +740,9 @@ that was far ahead) cannot slip past the first cap. With no usable time it backs
 when a stated reset keeps being hit straight away the longer back-off wins, so a misread time cannot make the queue
 spin. The back-off stops growing at 3 hours; what ends the waiting is the fifth re-limit in a row (below). The back-off
 count ends when a review works or when 24 hours pass between hits. A limit met while the wait an earlier hit began is still
-in force (a review that was already running beside it) is the same limit: it is not counted again, and the later of the two
-ends stands. The
+in force (a review that was already running beside it) is the same limit: it is not counted again, the later of the two
+ends stands, and what was learned or asked during the wait stays (the account seen, a check the owner asked for, when
+the last check ran). The
 pause, the job going back to `queued` and today's count taken back are written in one transaction
 (`holdForUsageLimit`). The pause is the state key
 `usageLimit` ([../ports/README.md](../ports/README.md)): a restart keeps it, and a stored value that is not a whole
@@ -886,6 +943,8 @@ to `breakerFailure`:
             -> 'tripped', or 'given-up' when it ended
             the first trip of an episode (raised was false) is reported once through takeBreakerAlert()
  a review that works (recordSuccess): the whole state back to the start
+ with two or more places a success clears only what was counted before it began, and failures of reviews that ran
+ together count once, with the rest noted (see "With two or more places" above)
 ```
 
 Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, and `sanitize-failed` when instruction files were left) never reach it. The state is
@@ -1037,7 +1096,67 @@ The review step is also handed the hook a big review uses to let ordinary ones p
 ([above](#a-big-review-lets-ordinary-ones-pass-loopts-bigreviewts-panelts)); the loop runs each gap with the same poll
 times and claim back-off.
 
-Properties the tests pin: one pass of one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
+**With `reviews_at_once` above 1** reviews run side by side, and only the reading does. A desk (`desk.ts`), served first
+come first served, is held by whoever decides or writes; `reviewPool.ts` keeps the desk and the reviews under way.
+
+**What the views say then (`queueWaits.ts`).** The health block carries `places`, `next` says how many run
+(`describeNextAction`), and a queued review carries why it cannot start beside them, the first that holds of: its pull
+request is under review; it is big and a big one runs; its review failed while others ran and one of them still does
+(`tries again when the reviews beside it end`); it is the owner's own and one place stays free; every place is taken.
+Only the claim knows which queued ones are big, so it records the ones it passed over in `bigWait`, with the job they
+wait behind; the reason is said only while that job is under review. A job a restart left claimed is of no known size,
+so a large one passed over for it reads `waits for a review a restart left behind`. With one place none of this is
+said.
+
+```text
+ loop turn, at the desk:  watch and head-move pass (when due) ─► next() ─► claim ─► the review begins
+                                                                                 │ gives the desk up
+                                            checkout and Claude's passes, side by side
+                                                                                 │ takes the desk again
+                             decide, last look, post, record the outcome, tell the scheduler ─► gives it back, wakes the loop
+```
+
+With one place nothing of this is used. With more:
+
+- The loop claims one job per `run` from the scheduler, then takes another turn or sleeps. A sleep also ends when a
+  review finishes.
+- While a review is under way, the watcher pass and the head-move pass leave the pull requests under review alone, so
+  what a review ends with is seen by the next pass. They are taken out before `confirmations_per_pass`,
+  `pulls_per_pass` and `holds_per_pass` are applied, so they cost no other pull request a place.
+- The retention sweep runs while reviews do, so a queue that keeps every place busy cannot hold it off. It is one
+  synchronous transaction taken at the desk. A pull request with a job under review is not past its time, so its records
+  and questions stay. Its kept finder passes, only a cache, still go after two days or once it was last seen closed
+  without merging, and the row caps of the logs take the oldest rows whichever pull request they belong to. It removes by
+  `config.toml` as it reads now, also while a change waits for the reviews to end.
+- A changed `config.toml` is not applied under a running review: polling goes on, nothing new starts, and it is applied
+  once all have ended. So an account is never swapped under a review. While it names another account, no head-move pass
+  writes anything. A file that does not read is treated as with one place; a change read before it stopped reading still
+  takes effect once the reviews have ended.
+- One big review at a time (`AtOnce` in `watcher.ts`): another large pull request met by a claim goes back to the queue
+  and is not tried again until that one has ended. A big review is offered no gap. A job that a killed service left
+  under review, because its `claude` run may still be going, counts as a big one (its size is not known) until a later
+  start puts it back.
+- A usage limit, a throttle, the circuit breaker, a pause and quiet hours start nothing new; the running reviews go on.
+- A pull request that moved holds the next claim until the next poll. It holds back no running review.
+- A job that failed while others ran waits for them before its next attempt. It stays queued; the other queued jobs
+  are claimed meanwhile.
+- A stop reaches every review: each puts its job back, or finishes the publish attempt it had begun. Only the holder of
+  the desk can have begun one, so a stop takes no longer than with one place. A holder that never gives the desk back
+  keeps the others waiting until the service manager ends the process; the next start puts their jobs back.
+- An error thrown by one review stops the others, which puts their jobs back, and is thrown once all have ended (several
+  errors as one `AggregateError`). The job of the review that threw stays `reviewing` until the next start, as with one.
+
+**What a review writes away from the desk**, and why that is safe:
+
+| Write | Why it is safe beside other reviews and passes |
+| --- | --- |
+| kept passes (`saveKeptPass`, and the time `findKeptPass` last used one) | keyed by this pull request, which no other review reads; the caps that trim the table only drop a cache |
+| its `claude` runs' notes and its checkout folders | one per run, under names of their own |
+| its hold refs in the clone | named at random per `prepare` |
+| the clone itself (first clone, fetches) | a first clone is made aside and renamed in; fetches into one ref wait for each other; a tidy waits for every user |
+| GitHub | reads only |
+
+Properties the tests pin: with one place, one pass of one review at a time; every sleep is at least `MIN_SLEEP_MS` (1 s), so a deadline that is already
 due cannot spin; a failed pass skips the scheduler that turn and the loop never ends because of it; a stop ends a sleep
 at once, is passed to the review in flight (the runner ends its `claude` process group), and returns without another
 scheduler call; a computed sleep or deadline that is not a number counts as the default poll interval, and no deadline
@@ -1147,7 +1266,7 @@ above. A mid-run edit of `reserve_requests` applies on the next check: removing 
 Through `WatchStore`; the SQLite file and its tables are described in [../ports/README.md](../ports/README.md). The
 scheduler adds the day-by-day count of started reviews (`review_days`), the usage-limit pause (the `usageLimit` key, with
 `relimits`, `cleared` and `failedChecks`; whether a reset was known is its `source`; `seat`, `switched` and `checking` belong to "The checks during a wait"), the throttle streak (`throttle`), the
-administrator episode (`adminPause`) and the circuit breaker (the `breaker` key). The command line adds the owner's pause switch (the `paused`, `pausedAt` and `pausedFor` keys), the newest unrecognised failure (`lastUnrecognisedFailure`) and the newest recognised limit's raw text (`lastLimitTail`), the last finished review and whether it was a dry run (`lastReview`), the last claim-time 5xx that counted (`lastServerAttempt`), the history
+administrator episode (`adminPause`), the circuit breaker (the `breaker` key) and the order reviews began in (`reviewOrder`, see "With two or more places"). The command line adds the owner's pause switch (the `paused`, `pausedAt` and `pausedFor` keys), the newest unrecognised failure (`lastUnrecognisedFailure`) and the newest recognised limit's raw text (`lastLimitTail`), the last finished review and whether it was a dry run (`lastReview`), the last claim-time 5xx that counted (`lastServerAttempt`), the history
 `prowlet log` shows (the `events` table) and, per job, the findings a finished review kept and whether the owner asked
 for it (see [../ports/README.md](../ports/README.md)).
 
@@ -1775,7 +1894,7 @@ nothing here can stop a review or change what it decides.
 
 ### A big review lets ordinary ones pass (`loop.ts`, `bigReview.ts`, `panel.ts`)
 
-Reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
+With one place reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
 waits for the part that is running and not for the rest, the loop hands the review it starts a hook, and a big review
 calls it in three places: between two parts (the glance over skimmed files counts as a part), before the pass across,
 and before each deep reading an approval needs. An ordinary review never calls it.
@@ -4527,7 +4646,11 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
+ desk.ts             one holder at a time, in the order asked; reviewPool.ts the reviews that run beside the loop
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
+ reviewOrder.ts      the order reviews began in: what a success may clear, and which failures are one outage
+ underReview.ts      the queued jobs whose pull request is under review: the claim and the scheduler leave them out
+ queueWaits.ts       what a view says of a queued review: whose turn it gives way to, and with several places why it waits
  history.ts          every sentence shown about the queue and the history (fixed text, a table per kind)
  reviewRecord.ts     the one place a review result is read: findings kept, or the failure
  stopGate.ts         the one stop check in front of GitHub writes: `attemptGate(stop)` decides once, at a publish attempt's first step, and `gateWriter` makes every writer call ask it; once it said yes the whole attempt finishes, once it said no every call answers `refused_after_stop` (nothing sent; not an ambiguous failure)
@@ -4708,7 +4831,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting, whether `accept_stale_approval` accepts the stale-approval rule and, only when it is true, `lowered_holds_approval` and, only when it is `all`, `refuted_holds_approval` (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
 | `withdraw.ts` | `withdrawApproval(writer, { repo, number, reviewId, why })`: one dismissal of PRowlet's own approval with a fixed message per reason (`head_moved`, `stopped`, `closed`), ok only when GitHub's answer says `DISMISSED`, else a fixed failure kind (`not_dismissed`, or the writer's kind, or `internal` for a throw). The caller has proven the review is PRowlet's approval (`headMoves.ts`); the head-move pass and `scripts/approval-probe.mjs` both call it. |
 | `changeRequests.ts`, `requestPass.ts`, `reviewLines.ts` | A request for changes of PRowlet's own, after it is written (see "A request for changes of PRowlet's own"): `proveOwnRequest`, `decideRequestStep`, `clearRequest`, `requestStandingFromRecord`, `requestStandingFromPanel`, and the pass's one step per live row. `reviewLines.ts` holds the fixed first lines of a review's body (`REQUEST_HEADLINE_PREFIX`, `TOOK_BACK_LINE`; `AGAIN_LINE` is in `approvalGates.ts`) so the code that writes them and the code that recognises them share one text. |
-| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded: `waitUntilUnloaded` polls `launchctl print` every 500 ms for up to 30 s through the injected sleeper (only its exit 113, "not found", counts as gone; a timeout or any other failure keeps polling and at the bound counts as still loaded), and `bootstrapAgent` retries a bootstrap refused with exit 5 once, after a pause of one poll and the same wait (restart's rollback and install use both); the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval and required-workflows check built on the state reader. |
+| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-places.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded: `waitUntilUnloaded` polls `launchctl print` every 500 ms for up to 30 s through the injected sleeper (only its exit 113, "not found", counts as gone; a timeout or any other failure keeps polling and at the bound counts as still loaded), and `bootstrapAgent` retries a bootstrap refused with exit 5 once, after a pause of one poll and the same wait (restart's rollback and install use both); the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval and required-workflows check built on the state reader. |
 | `lockfile.ts` | `lockHolder`: a lock is live only when the process exists, its program is `node` or `prowlet`, and it started when the lock says; anything else is stale. |
 
 ### The configuration file (`~/.prowlet/config.toml`)
@@ -4745,6 +4868,7 @@ quiet_hours = "22:00-07:00"
 time_zone = "America/Los_Angeles"
 wait_for_interactive = false
 interactive_unknown = "run"
+# reviews_at_once = 1          # 1 to 4; how many pull requests may be read side by side
 # review_budget_usd = 1.5      # no budget unless set
 # review_model = "sonnet"      # your default Claude model unless set
 # ask_stream = true            # read and checked; changes nothing yet: an answer is written once, at the end
@@ -4833,7 +4957,7 @@ nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`; an unknown `notify.headline` is `must be "reason_first", "needs_you" or "reason_only"`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
-setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
+setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `reviews_at_once: must be a whole number from 1 to 4`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
 a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `enabled` and `port`, an `enabled` that is not `true` or `false` (`'window.enabled': must be true or false`), or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
@@ -6848,7 +6972,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `POST /open` | `303` to `/` with `Set-Cookie` (a new signed session) and an empty body; `400 {"error":"bad request"}` when the content type is not a form or the body is not exactly one `code` field; `413 {"error":"request too large"}` over 1 KiB; `403` with a small HTML page ("Open PRowlet again", the same sentence the window shows, with the page's security headers) for a wrong, used or expired code; guards 1 to 5 otherwise. `GET /open` is `405` |
 | `POST /api/proof` | `200 {"proof":"<hex>"}`: the HMAC-SHA256, keyed by the token, of `"prowlet-window-proof:"` and the `nonce` in the body (16 to 128 URL-safe characters, else `400`). It asks nothing of the caller and gives away nothing: HMAC does not reveal its key |
 | `POST /api/code` | `200 {"code":"<43 characters>","expiresInSeconds":60}`; `429 {"error":"too many codes waiting"}` when 4 live codes already wait; guards 1 to 4 and 6 otherwise |
-| `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other, changed }`, the settings in force for the window to show; `changed` lists the `config.toml` keys the window lists one by one (`schedule.max_reviews_per_day`, `watch.allow`, ...) whose value differs from what an empty `config.toml` gives, so the window can say Default or Changed. A webhook is only `"webhook": true or false`; no token and no path is in it |
+| `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other, changed }`, the settings in force for the window to show (`schedule.reviewsAtOnce` is among them; the window's settings screen shows it); `changed` lists the `config.toml` keys the window lists one by one (`schedule.max_reviews_per_day`, `watch.allow`, ...) whose value differs from what an empty `config.toml` gives, so the window can say Default or Changed. A webhook is only `"webhook": true or false`; no token and no path is in it |
 | `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
 | `GET /api/lists/needs-you` | `{ version: 1, generatedAt, truncated, total, drafts, yourCall, groups, repos, rows }`: every waiting item counted (`total`, `drafts`, `yourCall`, `groups` with `key`, `part` and `count`, `repos`), and at most 300 `rows` in group order, oldest first in a group, each `{ id, group, part, repo, number, title, why, counts, author, top, at, url }`; `top` is a draft's worst kept finding (`severity`, `title`, `file`, `line`) from its newest review record, else null; `author` is the pull request's newest job's author, else null. The waiting items are the ones `/api/inbox` lists (the same cached read), so `total` equals `counts.needsYou` |
 | `GET /api/lists/needs-you/<group>` | one group (`blockers`, `majors`, `minors`, `unrated`, `sensitive`, `too_big`, `disagreed`, `forks`, `other`; any other name is `404`): `{ version: 1, generatedAt, truncated, group, part, total, repos, rows }` with at most 50 rows, oldest first, each a row as above plus `preview: { findings, more }`: the newest review record's kept findings, worst first, at most 8, each `{ severity, title, file, line, lens }`, and how many were not listed |
