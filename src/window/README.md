@@ -167,10 +167,11 @@ shows a plus; the outcome counts are true counts and never do:
 Beside the "Repositories" heading stand the words "waiting · done"; the whole sentence ("Repositories show: waiting on
 you now · finished in the last 24 hours") is its title and what a screen reader hears. A repository name is one name drawn
 in two parts by `repoName` (the start with an ellipsis, the end of the repository's name and its slash kept), with the
-full name in the row's title. The row of the list on screen is the current page (`aria-current`). No count is ever made
+full name in the row's title. A shortened start gets exactly the width of the letters that fit (`fitRepoNames` in
+`app.js`), so no gap is left before the name's end. The row of the list on screen is the current page (`aria-current`). No count is ever made
 up: when the inbox cannot be read the lists say "Could not read the lists."
 
-**Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (while something waits on you and the service runs, the owl's word, such as "Needs you, reviewing"), then
+**Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (while something waits on you, the service runs and the last read worked, the owl's word, such as "Needs you, reviewing"), then
 reviewing (with "since 3:05 PM" while one runs: the service keeps no per-pass progress, so nothing more is said), queued,
 backlog and "N failed jobs" (the jobs now in the failed state that PRowlet is not retrying, with a tooltip saying how it
 differs from the Failed list, which counts reviews that ended badly in the last 24 hours); "Interrupted" when the service
@@ -301,7 +302,8 @@ The page says nothing it cannot back up, and no click leads nowhere.
 
 A `403` turns the whole window into "Open PRowlet again": the sleeping owl, that reviews go on without the window, and
 a card with the two ways back, **From the menu bar** (click the owl, then Open PRowlet) and **From a terminal**
-(`prowlet open`, with a button that copies it). The poll stops. Either way opens a window that signs in, and a
+(`prowlet open`, with a button that copies it). The menu bar exists on macOS only, so elsewhere (`navigator.platform`) the
+terminal is the one way shown. The poll stops. Either way opens a window that signs in, and a
 window of the same browser shares its cookie, so the old one can recover:
 
 ```
@@ -526,6 +528,7 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
   "How it was read". A figure that was not stored has no cell.
 - When the review said of a finding that it must be fixed before merging, those lead under "Fix before merging", the
   ones that can follow under "Can follow later", and the rest by severity. With no such answer all are by severity.
+- The gate's word under the passes is green when the review approved, violet when it asked for changes, else amber.
 - A finding's `fix`, when stored, is drawn after its explanation as "What would fix it: ...".
 - At 900 px and wider, in a window 540 px high or more, the screen fills the height and only the two columns scroll
   (`data-scroll="main"` keeps the card's place across a redraw and Back). Otherwise the whole screen scrolls and the
@@ -662,7 +665,8 @@ Usage stack in one column, and below 900 px every one of these screens does and 
 time in the owner's zone (`zone` in the reply; the words are "5 minutes ago" and the exact date and time beside them), a
 label for its kind, the pull request when there is one, and PRowlet's fixed sentence. The time cell reads the clock (with
 the date once the row is not from today) and then how long ago; the full date and time is its title. Beside the table,
-"What it was" counts the rows read by chip, one bar each. Tabs and pills filter by kind and by repository
+"Today" draws Home's hours (arrived and
+reviewed) from the inbox reply the page already holds, and "What it was" counts the rows read by chip, one bar each. Tabs and pills filter by kind and by repository
 and combine; the counts on the chips count the rows the page holds (not the whole history). A row's `kind` falls into a chip:
 
 | Chip | Kinds |
@@ -699,7 +703,7 @@ when a cost and a review are known, "A review, on average" (the 30 days' cost an
 run in them, saying "some figures missing" in its second line when the total is). The three periods read:
 the cost at API prices, then reviews (attempts that ran to their end), attempts and output tokens; a figure nobody
 reported says "not reported", never zero, and a period with a missing or understated figure says "some figures
-missing" at the end of its second line. The chart has one bar per owner-local day for the last 30 days (the strip's Last 30 days covers the same days, from the start
+missing" at the end of its second line. The output tokens have a line of their own. The chart has one bar per owner-local day for the last 30 days (the strip's Last 30 days covers the same days, from the start
 of the oldest one, and counts an attempt by when it started, so one that straddles that midnight is left out whole, never
 split), drawn against a scale of dollars at the left (zero, a third, two thirds and a round top that holds the tallest
 day) with a date each week below, and in steps of 5

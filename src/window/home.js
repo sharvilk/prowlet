@@ -1191,7 +1191,7 @@ function chartDrawing(chart, top) {
 }
 
 /** Requests found against reviews finished, hour by hour; the last hour is the one still in progress. */
-function chartCard(inbox) {
+export function chartCard(inbox) {
   const chart = inbox.home.chart
   const max = Math.max(0, ...chart.flatMap((b) => [b.arrived, b.reviewed]))
   const last = chart[chart.length - 1]

@@ -16,7 +16,7 @@ type Render = {
   clockTime(ms: number, options?: { zone?: string; withZoneName?: boolean }): string
   absoluteTime(iso: string, options?: { zone?: string }): string
   cannotReadView(title: string, answered: boolean): Node[]
-  signedOutView(): Node[]
+  signedOutView(options?: { mac: boolean }): Node[]
   newSignInRetry(): { take(): boolean; rearm(): void }
   toDom(doc: unknown, node: Node): unknown
   nothingShown(last: { hash: string } | null, hash: string): boolean
@@ -290,9 +290,15 @@ describe('the signed-out screen', () => {
     assert.equal(find(view, (n) => n.attrs['data-copy'] === 'command').length, 1)
   })
 
+  it('leaves out the menu bar where there is none, and keeps the command', () => {
+    const elsewhere = words(render.signedOutView({ mac: false }))
+    assert.doesNotMatch(elsewhere, /menu bar|Click the owl/)
+    assert.match(elsewhere, /From a terminal.*prowlet open/s)
+  })
+
   it('says the easy way back first: the menu bar, then the command', () => {
     assert.match(
-      words(render.signedOutView()),
+      words(render.signedOutView({ mac: true })),
       /From the menu bar.*Click the owl, then Open PRowlet\..*From a terminal.*prowlet open/s,
     )
   })

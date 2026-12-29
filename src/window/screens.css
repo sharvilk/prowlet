@@ -2,7 +2,7 @@
 
 /* The one confirmation dialog */
 dialog#confirm {
-  width: min(470px, calc(100% - 32px));
+  width: min(394px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   padding: var(--space-24);
   overflow-y: auto;
@@ -183,6 +183,9 @@ a.pbtn {
 }
 .usage-strip .strip-cell p {
   margin: 0;
+}
+.strip-tokens {
+  display: block;
 }
 .usage-strip .strip-cell {
   white-space: normal;
