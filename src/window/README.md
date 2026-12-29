@@ -336,7 +336,7 @@ the versions the pulses name and loads itself again, at the same address.
   being sent, an open dialog, palette, row menu or the narrow window's lists, a message on show (a failure can carry the
   only copy of what was typed) or the field of an address to copy, an action still running. Each of them ends with what
   the owner does on the screen in front of them, so nothing holds an old page for good.
-- **Handed over:** the open tabs, the pull request's inner tab (Detail or Ask), and what was typed and not sent on any
+- **Handed over:** the open tabs, the pull request's inner tab (Review or Ask), and what was typed and not sent on any
   screen: dismissal reasons kept for their dialog, and questions, with the word on one that got no answer (`leaveAsk` and
   `takeAsk` in `ask.js`), so a later read still finds out whether it was taken. `takeLeft` drops whatever is not of that shape. The
   opened groups, the chips and the scroll position start afresh.
@@ -509,7 +509,7 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
  Home > owner/repo #n                                   (the screen's title; "Needs you" when something waits)
  The request's title
  chip  author  commit  state  waiting 24 m               [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
- [Detail | Ask]  one summary line
+ [Review | Ask]  one summary line
  +-- main card, scrolls --------------------------------+  +-- side, scrolls by itself ----------+
  | Why it needs you (amber) / Status, and what to do    |  | Waited | Took                       |
  | The draft review: findings                           |  | Cost   | Output                     |
@@ -913,10 +913,10 @@ the edges) and the flows `memory` and `remember a finding, keep a note and remov
   key, so the page announces it once, as the text crosses the limit. After Show earlier questions is pressed from the
   keyboard, focus is on the first question just loaded.
 - **Fitting.** The screen is one screenful and only the transcript scrolls. Below 900 px wide and 700 px high the
-  breadcrumb and the facts under the title are left out on this tab (they are on Detail); where even that is not enough,
+  breadcrumb and the facts under the title are left out on this tab (they are on Review); where even that is not enough,
   the screen scrolls, never the page.
   A narrow and short window keeps the screen's title, the tabs, the transcript and the input: the request's title,
-  its facts and buttons stay on the Detail tab.
+  its facts and buttons stay on the Review tab.
 - **Beside the conversation** (`askSide`): the findings that stood, at most six, and a bar for each of the last five
   answered questions on the page with its cost. Not drawn before a review, or below 900 px.
 - **Nothing outside is markup.** Questions, answers, notes and sources are text nodes. A file link is built in `ask.js`

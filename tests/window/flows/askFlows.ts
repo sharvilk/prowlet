@@ -201,7 +201,7 @@ export function askFlows(flow: Register): void {
       assert.match(await page.text('#live'), /PRowlet answered:/)
       assert.equal(await page.eval(STILL), true, 'the screen around the transcript scrolls')
     })
-    await step('a finding source goes to its card on the Detail tab', async () => {
+    await step('a finding source goes to its card on the Review tab', async () => {
       await page.clickText('.ask-sources button', 'Finding F1')
       await page.waitFor(
         "document.activeElement?.classList.contains('finding')",

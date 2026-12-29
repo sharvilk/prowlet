@@ -1959,9 +1959,9 @@ export function frameErrorView() {
 
 /** The tabs of a pull request screen, in order. */
 export const TABS = ['detail', 'ask']
-export const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
+export const TAB_WORDS = { detail: 'Review', ask: 'Ask' }
 
-/** The tab a name stands for; Detail for anything else. */
+/** The tab a name stands for; Review for anything else. */
 export function parseTab(name) {
   return TABS.includes(name) ? name : 'detail'
 }
@@ -1985,7 +1985,7 @@ export function loadedScreen(route, data, hash) {
   return { route, data, hash }
 }
 
-/** The tab to show after a load: the chosen one while the same address is refreshed, Detail for a new address or none loaded. */
+/** The tab to show after a load: the chosen one while the same address is refreshed, Review for a new address or none loaded. */
 export function tabAfterLoad(last, hash, tab) {
   return last === null || last.hash !== hash ? 'detail' : tab
 }

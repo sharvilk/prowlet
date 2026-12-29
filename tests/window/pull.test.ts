@@ -271,7 +271,7 @@ describe('the page from a stored review', () => {
     assert.equal(headings.includes('Why it needs you'), true)
   })
 
-  it('draws the conversation on the Ask tab, and no Detail', () => {
+  it('draws the conversation on the Ask tab, and no Review', () => {
     const text = allText(view({}, 'ask'))
     assert.ok(text.includes('Uses your Claude seat'))
     assert.equal(text.includes('The draft review'), false)
@@ -279,7 +279,7 @@ describe('the page from a stored review', () => {
 
   it('labels the tabs plainly and draws nothing the document does not carry', () => {
     const tabs = nodesOf(view(), (n) => n.attrs['role'] === 'tab').map(textOf)
-    assert.deepEqual(tabs, ['Detail', 'Ask'])
+    assert.deepEqual(tabs, ['Review', 'Ask'])
     const text = allText(
       view({ author: null, detail: detail({ costUsd: null, outputTokens: null, attempt: null }) }),
     )

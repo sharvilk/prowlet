@@ -1850,7 +1850,7 @@ function fillAsk(change) {
   input?.setSelectionRange(input.value.length, input.value.length)
 }
 
-/** Goes to what a source cites on the Detail tab: the finding's card, else the review. */
+/** Goes to what a source cites on the Review tab: the finding's card, else the review. */
 function showSource(source) {
   if (!selectTab('detail')) return
   const cards = [...screen.querySelectorAll('article.finding')]
