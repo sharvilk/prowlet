@@ -434,7 +434,8 @@ number in `config.toml`:
   asked for by hand does not wait for that.
 - A change to `config.toml` waits for the reviews under way: nothing new starts until they have ended, then it applies.
 - Your Claude seat reaches its limit sooner. The day's cap, quiet hours, your pause and the usage limit hold as before.
-- Each review beyond the first takes about 0.5 GB more memory. That figure is for 2; 3 and 4 were not measured.
+- Each review beyond the first is estimated to take about 0.3 to 0.5 GB more memory. The estimate comes from single
+  reviews; several at once were not measured.
 
 With 2 or more, `prowlet status` says `next  2 of 3 reviews are running`, and the window and `prowlet queue` say why a
 queued one waits: `waits for a free place`, `waits for its review now running`, `waits for the big review now running`

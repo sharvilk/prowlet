@@ -19,7 +19,7 @@ export async function placesChecks(ports: Pick<Ports, 'app'>): Promise<CheckResu
       result(
         PLACES_CHECK_ID,
         'ok',
-        `Up to ${places} reviews run at once (\`reviews_at_once\`): your Claude limit is reached sooner, and each review beyond the first takes about 0.5 GB more memory.`,
+        `Up to ${places} reviews run at once (\`reviews_at_once\`): your Claude limit is reached sooner, and each review beyond the first is estimated to take about 0.3 to 0.5 GB more memory (from single reviews; several at once were not measured).`,
       ),
     ]
   } catch {
