@@ -677,17 +677,20 @@ claude -p, one pass
 ```
 
 **A prompt names no file.** Claude Code adds a file to a prompt that names it (`@path`), and a prompt here quotes other
-people's text. Two locks keep that out, each enough by itself: the environment above, and `withoutFileMentions`
-(`promptText.ts`), the last step before the prompt is sent, which ends every such mention with an invisible character:
+people's text. The environment above switches it off. `withoutFileMentions` (`promptText.ts`), the last step before the
+prompt is sent, is the second lock, for a Claude Code that does not know the switch: it puts an invisible character
+before the `@` of every mention that leads out of the checkout, so that no mention starts there.
 
 ```
-See @/etc/hosts            the @ starts a word and a path follows     ended
-import x from '@/lib/x'    a quote stands before it: an import        untouched
-@riley, @Injectable()      no path follows: a name                    untouched
+See @/etc/hosts            starts a word, leads out of the checkout     ended
+See @src/a.ts              a file of the checkout, open to a pass       untouched
+import x from '@/lib/x'    inside a word (a quote before it): import    untouched
+@riley, @Injectable()      no path: a name                              untouched
 ```
 
 So a pass opens files with its tools only, which the tripwire watches. `scripts/probes/file-mention/run.mjs` asks the
-installed Claude Code; measured on 2.1.331: with neither lock the file is added, with either one it is not.
+installed Claude Code, in several spellings; measured on 2.1.331: with neither lock the file is added, with either one
+it is not.
 
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).

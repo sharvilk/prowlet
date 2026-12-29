@@ -594,7 +594,8 @@ describe('injection', () => {
     answered(result)
     const prompt = world.runs[0]?.options.stdin ?? ''
     assert.ok(prompt.split('/etc/hosts').length >= 5, 'the text is there, in each place')
-    assert.doesNotMatch(prompt, /@[/~.]/)
+    assert.doesNotMatch(prompt, /(?<!\S)@[/~.]/)
+    assert.equal(prompt.split('\u2060@').length, prompt.split(/@[/~.]/).length)
   })
 
   it('keeps a comment holding the closing fence inside one block with a longer fence', async () => {

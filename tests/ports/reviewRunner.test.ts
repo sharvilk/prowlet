@@ -2132,7 +2132,7 @@ describe('the repository’s own instruction files, read from the default branch
       base: { 'CLAUDE.md': 'See @/etc/hosts and @~/notes.txt for the rules.\n' },
     })
     assert.ok(finderPrompts(prompts).some((p) => p.includes('/etc/hosts')))
-    for (const prompt of prompts) assert.doesNotMatch(prompt, /(?<![\w'"`])@[/~.]/)
+    for (const prompt of prompts) assert.doesNotMatch(prompt, /(?<!\S)@[/~.]/)
   })
 
   it('takes all five names in any case and extension, in fill order, and nothing nested', async () => {
