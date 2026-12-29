@@ -3527,7 +3527,8 @@ and which state notes stay. `publisher.ts` makes the comments on changed lines, 
   package states it: no address of a repository is written in the code that ships. A name is written as
   it is when nothing in it can read as Markdown or as an address, else in a code span. A file is named by its last part,
   with folders when two paths of the review end alike. A deleted file, and a place outside the diff that is no plain
-  file of the commit, are not linked.
+  file of the commit, are not linked. A place outside the diff with no link is named by its whole path, since what is
+  said of it (no such file, or a folder) is true of that path alone.
 - A deleted file, and an exempt binary file (a picture, a font, audio, video), has nothing to open. It counts neither
   as read nor as unread: every count of files is of those that can be opened. The About fold names such files in a line
   of their own, `Nothing to open: ...`, at most ten (fewer when `footer_files` or the size limit say so), then how many

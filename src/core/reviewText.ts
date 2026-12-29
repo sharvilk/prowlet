@@ -249,7 +249,10 @@ function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string 
         )
       : !(outside.exists && isPlainPath(path))
   const label = outside === undefined ? '' : `${outsideLabel(outside)} `
-  if (gone || !WELL_FORMED.test(path)) return `${label}${text}`
+  // With no link to carry it, a place outside the diff needs its whole path: what is said is about that path alone.
+  if (gone || !WELL_FORMED.test(path)) {
+    return `${label}${outside === undefined ? text : named(`${path}${lines}`)}`
+  }
   const anchor = line === null ? '' : `#L${line}${end === null ? '' : `-L${end}`}`
   return `${label}[${text}](${fileAddress(at.input.repo, at.input.head, path)}${anchor})`
 }
