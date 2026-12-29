@@ -225,7 +225,7 @@ h1.lh {
 }
 .ltable th,
 .ltable td {
-  padding: 6px 6px;
+  padding: 6px 5px;
   text-align: left;
   vertical-align: middle;
 }
@@ -414,6 +414,9 @@ h1.lh {
 .frow .sub.cut {
   white-space: normal;
 }
+.now.cut {
+  white-space: normal;
+}
 .now {
   display: inline-block;
 }
@@ -459,9 +462,23 @@ h1.lh {
 .lrow .row-menu > summary {
   white-space: nowrap;
 }
-/* A row's menu stands over the rows under it, inside the scroller that clips it. */
-.lscroll:has(details.row-menu[open]) {
-  min-height: 140px;
+/* A row's menu opens beside its button, inside the row: the scroller cannot clip it, on the last row too. */
+.ltable .row-menu,
+.gcards .row-menu {
+  position: relative;
+}
+.ltable .row-menu .menu-pop,
+.gcards .row-menu .menu-pop {
+  top: 50%;
+  right: calc(100% + 4px);
+  bottom: auto;
+  left: auto;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  width: max-content;
+  margin: 0;
 }
 
 /* The tiles over the Approved list. */
