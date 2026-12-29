@@ -52,6 +52,8 @@ import {
   pullTag,
   replacedLine,
   shownKind,
+  shortFigure,
+  shortWhy,
 } from './render.js'
 
 /** The key of the Resume button in the alert, so focus stays on it across a redraw. */
@@ -398,8 +400,8 @@ function tableRow(view) {
     cell('res', view.label),
     cell('pr', view.name),
     cell('why', view.why),
-    cell('wait', figures.waited),
-    cell('took', figures.took),
+    cell('wait', shortFigure(figures.waited)),
+    cell('took', shortFigure(figures.took)),
     cell(
       'cost',
       figures.cost === null
@@ -419,7 +421,7 @@ const ageCell = (iso, now) =>
 const reason = (words, tone = '', full = words) =>
   words === null || words === undefined || words === ''
     ? null
-    : h('span', { class: `hm-reason cut ${tone}`.trim(), title: full ?? words }, words)
+    : h('span', { class: `hm-reason cut ${tone}`.trim(), title: full ?? words }, shortWhy(words))
 
 /** The findings as bars and words, else why. */
 const findingsOr = (counts, why, tone) =>

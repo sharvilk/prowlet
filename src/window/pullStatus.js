@@ -47,9 +47,7 @@ function postedOf(doc) {
   // nothing was written on GitHub, because there was nothing to say
   if (doc.notifications.find((n) => n.commit === commit && !n.dry)?.kind === 'no_findings')
     return 'none'
-  if (kind !== 'comment' && kind !== 'posted') return null
-  const counts = doc.detail?.counts
-  return counts && Object.values(counts).every((n) => n === 0) ? 'none' : 'commented'
+  return kind === 'comment' || kind === 'posted' ? 'commented' : null
 }
 
 /** The one name of where a pull request stands, or null when its own words say it better (dry run, replaced). */
@@ -59,7 +57,9 @@ export function situationOf(doc) {
   let name = null
   if (state === 'reviewing') name = 'reviewing'
   else if (state === 'queued' || state === 'backlog' || state === 'failed') name = state
-  else if (state === 'dropped' && doc.own === undefined) name = state
+  // a newer review dropped because the pull request had ended leaves the kept one to speak; the end is said already
+  else if (state === 'dropped' && doc.own === undefined && !(doc.story?.ended && doc.detail))
+    name = state
   else if (doc.own !== undefined) name = 'own'
   else if (job?.dry !== true) name = postedOf(doc)
   return name === null ? null : { name, ...SITUATIONS[name] }

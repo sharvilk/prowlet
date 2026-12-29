@@ -280,10 +280,11 @@ describe('an earlier review with something after it', () => {
     )
     assert.equal(story(true, null), 'It no longer stands on GitHub.')
     assert.equal(story(false, line), null)
+    assert.equal(story(false, null, { ended: 'merged' }), null, 'one that stood at the merge')
     assert.equal(
       story(true, line, { ended: 'merged' }),
-      null,
-      'an approval that ended with the merge did its work',
+      'The head moved after PRowlet approved: its approval was dismissed.',
+      'a merge does not bring back an approval that was dismissed before it',
     )
     assert.equal(
       story(true, WITHDRAWN_LINES.closed_approval_proven, { ended: 'closed', forgotten: true }),
@@ -756,6 +757,22 @@ describe('what the head-move pass saw after the review', () => {
     const view = approvedView()
     return pullStory(view, detail, seenOf(view, f, approved, onNewCommits))
   }
+
+  it('does not explain a review dropped by the end of the pull request while one is kept', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [],
+      jobs: [job({ id: 2, headSha: B, state: 'dropped', failure: 'not_open' })],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const gone = pullStory(view, detailOf(), seenOf(view, facts(B, 'merged'), approved, true))
+    assert.equal(gone.ended, 'merged')
+    assert.equal(gone.trouble, null)
+  })
 
   it('says merged, and offers no Review', () => {
     const story = storyWith(facts(A, 'merged'))

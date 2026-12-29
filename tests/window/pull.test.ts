@@ -1879,7 +1879,7 @@ describe('the page in each situation', () => {
     assert.equal(first(asked, 'lbl'), 'Changes asked')
     assert.equal(classed(asked, 'tone-violet').length, 1)
     const none = done('comment')
-    assert.equal(first(none, 'lbl'), 'No findings')
+    assert.equal(first(none, 'lbl'), 'Commented', 'a posted Comment is in the Commented list')
     assert.ok(first(none, 'no-finding').includes('No findings'))
     assert.equal(classed(none, 's-approved').length, 0)
   })
@@ -1999,7 +1999,7 @@ describe('the page in each situation', () => {
   it('an approval that was taken back never looks like one', () => {
     const nodes = page(
       {
-        detail: detail({ findings: [], counts: {}, postedKind: 'approval' }),
+        detail: detail({ gate: 'REVISE', counts: { minor: 1 }, postedKind: 'approval' }),
         outcomes: [{ kind: 'approved', headSha: HEAD, at: course.endedAt, withdrawn: true }],
       },
       kept('Approved', {
@@ -2016,6 +2016,8 @@ describe('the page in each situation', () => {
     assert.equal(classed(nodes, 's-approved').length, 0, 'the pleased owl')
     assert.match(allText(nodes), /Approved.*Taken back/)
     assert.doesNotMatch(first(nodes, 'status-line'), /Approved on GitHub/)
+    // nothing speaks for an approval that is gone: not the card, the line under the title or "How it was read"
+    assert.doesNotMatch(allText(nodes), /can follow later/i)
   })
 
   it('a failed review over an earlier one: why it failed, and which commit the findings below are of', () => {

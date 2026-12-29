@@ -68,8 +68,8 @@ export type PullSeen = {
   /** `[rereview] on_new_commits`: a push brings the pull request back for a follow-up review. */
   onNewCommits: boolean
   /**
-   * The approval of the kept review is over: taken back, found dismissed, or ended with the pull request. Asked of the
-   * job itself, since the outcome row is forgotten once the pull request is closed.
+   * The approval of the kept review is over: taken back, or found dismissed. A merge ends none. Asked of the job itself,
+   * since the outcome row is forgotten once the pull request is closed.
    */
   approvalOver: boolean
 }
@@ -525,13 +525,13 @@ export function pullStory(
             ),
           ),
         )}.${newest.attempts > 0 ? ` It was tried ${count(newest.attempts, 'time', 'times')}.` : ''}`
-      : newest?.state === 'dropped'
+      : // dropped because the pull request ended, with an earlier review kept: the end is said already
+        newest?.state === 'dropped' && !(ended !== null && detail !== null)
         ? `Why it was dropped: ${lowerFirst(reasonOf(newest.failure ?? 'PRowlet gave up on it'))}.`
         : null
-  // an approval that ended with the merge did what it was for
+  // a merge ends no approval, so one that is over was taken back before it, and the page says so after it too
   const goneApproval =
     detail?.postedKind === 'approval' &&
-    ended !== 'merged' &&
     (seen?.approvalOver === true ||
       view.outcomes.some(
         (o) => o.withdrawn && o.headSha.toLowerCase() === detail.headSha.toLowerCase(),

@@ -31,6 +31,9 @@ import {
   severityParts,
   shownKind,
   holdWords,
+  shortFigure,
+  shortWhy,
+  ownerless,
 } from './render.js'
 import { icon } from './icons.js'
 import { banner, columns, findingsMark, pageHead, valueBar, emptyList } from './parts.js'
@@ -265,16 +268,8 @@ function repoChips(doc, ui) {
     ui.repo !== null && !doc.repos.some((r) => r.repo === ui.repo)
       ? [...doc.repos, { repo: ui.repo, count: 0 }]
       : doc.repos
-  const owners = new Set(listed.map((r) => r.repo.split('/')[0]))
-  const owner = owners.size === 1 ? [...owners][0] : null
-  return listed.map((r) =>
-    chip(
-      owner === null ? r.repo : r.repo.slice(owner.length + 1),
-      r.count,
-      `repo:${r.repo}`,
-      ui.repo === r.repo,
-    ),
-  )
+  const short = ownerless(listed.map((r) => r.repo))
+  return listed.map((r) => chip(short(r.repo), r.count, `repo:${r.repo}`, ui.repo === r.repo))
 }
 
 const OUTSIDE_CLEARS =
@@ -420,7 +415,7 @@ function barsCard(title, aside, items, foot = null) {
         h(
           'li',
           {},
-          h('span', { class: 'lbar-l cut', title: i.label }, i.label),
+          h('span', { class: 'lbar-l cut', title: i.title ?? i.label }, i.label),
           valueBar(i.value, max, i.tone ?? 'grey'),
           h('span', { class: 'lbar-v' }, i.words ?? number(i.value)),
         ),
@@ -454,18 +449,23 @@ function topBars(title, entries, foot = null, tone = 'grey') {
   return barsCard(
     title,
     null,
-    entries.slice(0, SIDE_LINES).map(([label, value]) => ({ label, value, tone })),
+    entries
+      .slice(0, SIDE_LINES)
+      .map(([label, value, title = label]) => ({ label, value, tone, title })),
     [more > 0 ? `and ${number(more)} more.` : null, foot].filter((w) => w !== null).join(' ') ||
       null,
   )
 }
 
-const byRepository = (rows, total) =>
-  topBars(
+function byRepository(rows, total) {
+  const entries = tally(rows, (r) => r.repo)
+  const short = ownerless(entries.map(([repo]) => repo))
+  return topBars(
     'By repository',
-    tally(rows, (r) => r.repo),
+    entries.map(([repo, n]) => [short(repo), n, repo]),
     countedOver(rows.length, total),
   )
+}
 
 /** The one link into a waiting pull request: its draft, or why it was left to the owner. */
 function openLink(row) {
@@ -958,7 +958,7 @@ function postedCell(row) {
       lead === null || severities.length === 0 ? null : ' ',
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
     ),
-    row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, row.why),
+    row.why === null ? null : h('span', { class: 'sub cut', title: row.why }, shortWhy(row.why)),
     row.request === undefined || row.request === null
       ? null
       : h('span', { class: 'sub cut', title: row.request.detail }, row.request.label),
@@ -1016,7 +1016,7 @@ function finishedColumns(rows, now, ui) {
       head: 'Took',
       of: (row) =>
         typeof row.tookMs === 'number'
-          ? h('span', {}, named('Took '), compactDuration(row.tookMs))
+          ? h('span', {}, named('Took '), shortFigure(compactDuration(row.tookMs)))
           : null,
     },
     has('costUsd') && { key: 'cost', head: 'Cost', of: costCell },

@@ -21,6 +21,8 @@ import {
   pullTag,
   pullName,
   timeNode,
+  shortFigure,
+  ownerless,
 } from './render.js'
 import { chartCard } from './home.js'
 import { icon } from './icons.js'
@@ -278,8 +280,7 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
   const quiet = all.filter(isQuietCheck).length
   const groups = collapseRows(shown)
   const repos = [...new Set(all.map((a) => a.repo).filter((r) => r !== null))].sort()
-  const owners = new Set(repos.map((r) => r.split('/')[0]))
-  const owner = owners.size === 1 ? [...owners][0] : null
+  const short = ownerless(repos)
   const inKind = (name) => all.filter((a) => name === 'all' || chipOfRow(a) === name).length
   const counted = doc.truncated
     ? `Only the newest ${number(all.length)} rows are read, and each chip counts its rows among those. A dropped review counts under Notices.`
@@ -291,12 +292,7 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
     ),
   ]
   const byRepo = repos.map((r) =>
-    filterItem(
-      owner === null ? r : r.slice(owner.length + 1),
-      all.filter((a) => a.repo === r).length,
-      `repo:${r}`,
-      ui.repo === r,
-    ),
+    filterItem(short(r), all.filter((a) => a.repo === r).length, `repo:${r}`, ui.repo === r),
   )
   const checks =
     hidden > 0 || (ui.kind === 'all' && ui.repo === null && ui.checks && quiet > 0)
@@ -768,7 +764,7 @@ function attemptsCard(doc, now, keys) {
                     a.title ? h('span', { class: 'att-title', title: a.title }, a.title) : null,
                   ),
                   h('td', {}, attemptWords(a)),
-                  timed ? h('td', { class: 'num' }, tookWords(a.tookMs)) : null,
+                  timed ? h('td', { class: 'num' }, shortFigure(tookWords(a.tookMs))) : null,
                   h(
                     'td',
                     { class: 'num' },

@@ -22,7 +22,7 @@ import { NOTE_ID_PATTERN } from './memory.js'
 import { MUST_FIX_LIMIT } from './prompts.js'
 import { approvalModeOf } from './publication-policy.js'
 import type { ApprovalMode } from './watch-scope.js'
-import { unescapeMarkdown } from './views.js'
+import { plainTitle, unescapeMarkdown } from './views.js'
 import { postedViewOfRecord } from './postedFindings.js'
 import type { Category, Severity } from './findings.js'
 import type { DismissedFinding } from './panelResult.js'
@@ -576,4 +576,17 @@ export function holdSettingsOf(config: ProwletConfig, repo: string): HoldSetting
     loweredHoldsApproval: settings.loweredHoldsApproval,
     approvalMode: settings.approvalMode,
   }
+}
+
+/**
+ * The view as a page draws it: each title without the escaping GitHub's Markdown needs. A copy: the stored record and
+ * every key made from its text are left as they are.
+ */
+export function shownFindings(view: FindingsView | null): FindingsView | null {
+  if (view === null) return null
+  const shown = <T extends { title: string }>(entry: T): T => ({
+    ...entry,
+    title: plainTitle(entry.title),
+  })
+  return { ...view, holding: view.holding.map(shown), gone: view.gone.map(shown) }
 }
