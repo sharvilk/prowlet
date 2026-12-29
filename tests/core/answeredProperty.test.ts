@@ -22,7 +22,9 @@ import { CLEAR_STATE, HEAD, build, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const AUTHOR = 'sam-author'
-const RUNS = 1500
+/** Several, since one seed can pass by luck; the counts at the end are of all of them together. */
+const SEEDS = [4242, 11, 12, 15, 16, 20261229]
+const RUNS = 400
 
 const seeded = (seed: number): (() => number) => {
   let a = seed
@@ -365,110 +367,115 @@ function assertNothingLost(
 }
 
 describe('whatever was answered, the review decides what it decided and loses nothing', () => {
-  it(`over ${RUNS} random pull requests with several reviews`, async () => {
-    const next = seeded(20261229)
-    const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T
-    const draw: Draw = { next, pick }
-    const seen = {
-      dropped: 0,
-      droppedFolded: 0,
-      allDropped: 0,
-      approvals: 0,
-      requests: 0,
-      standing: 0,
-      held: 0,
-      refused: 0,
-      reviews3: 0,
-    }
-    for (let run = 0; run < RUNS; run++) {
-      const history: History = { records: [], comments: [], threads: new Map() }
-      const earlier = pick([1, 2, 2, 3])
-      let before: Generated | undefined
-      for (let at = 1; at <= earlier; at++) before = await review(history, at, draw, before)
-      const made = generate(draw, before)
-      const approve = next() < 0.35
-      const requestChanges = next() < 0.25
-      const refused = next() < 0.08
-      const setup: Setup = {
-        publish: pick(['post', 'post', 'post', 'post', 'draft']),
-        approve,
-        approveLater: approve,
-        approvalSwitch: approve && next() < 0.8,
-        requestChanges,
-        ...(requestChanges && next() < 0.5 ? { requestRow: ROW } : {}),
-        fixFirst: next() < 0.8,
-        foldNits: next() < 0.6,
-        foldDuplicates: next() < 0.85,
-        approvalMode: pick(['balanced', 'lenient', 'lenient', 'strict']),
-        ...(next() < 0.25 ? { prState: { ...CLEAR_STATE, checks: 'pending' as const } } : {}),
-      }
-      const run1 = () => {
-        const t = build({ publish: 'post', ...setup, outcome: outcomeFor(made) })
-        if (refused) {
-          let sent = 0
-          // GitHub refuses a line only where there is one to refuse
-          t.w.commentWith((input) =>
-            sent++ === 0 && input.comments.length > 0
-              ? { ok: false, kind: 'line_not_in_diff' as WriteFailureKind, message: 'x' }
-              : { ok: true, reviewId: 7 },
-          )
+  const seen = {
+    dropped: 0,
+    droppedFolded: 0,
+    allDropped: 0,
+    approvals: 0,
+    requests: 0,
+    standing: 0,
+    held: 0,
+    refused: 0,
+    reviews3: 0,
+  }
+  for (const seed of SEEDS) {
+    it(`over ${RUNS} random pull requests with several reviews, seed ${seed}`, async () => {
+      const next = seeded(seed)
+      const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T
+      const draw: Draw = { next, pick }
+      for (let run = 0; run < RUNS; run++) {
+        const history: History = { records: [], comments: [], threads: new Map() }
+        const earlier = pick([1, 2, 2, 3])
+        let before: Generated | undefined
+        for (let at = 1; at <= earlier; at++) before = await review(history, at, draw, before)
+        const made = generate(draw, before)
+        const approve = next() < 0.35
+        const requestChanges = next() < 0.25
+        const refused = next() < 0.08
+        const setup: Setup = {
+          publish: pick(['post', 'post', 'post', 'post', 'draft']),
+          approve,
+          approveLater: approve,
+          approvalSwitch: approve && next() < 0.8,
+          requestChanges,
+          ...(requestChanges && next() < 0.5 ? { requestRow: ROW } : {}),
+          fixFirst: next() < 0.8,
+          foldNits: next() < 0.6,
+          foldDuplicates: next() < 0.85,
+          approvalMode: pick(['balanced', 'lenient', 'lenient', 'strict']),
+          ...(next() < 0.25 ? { prState: { ...CLEAR_STATE, checks: 'pending' as const } } : {}),
         }
-        return t
-      }
-      const without = run1()
-      const withThem = run1()
-      withThem.input.answers = answers(history)
-      let reads = 0
-      withThem.input.answers.read = () => {
-        reads++
-        return answers(history).read()
-      }
-      const [a, b] = [await without.step(), await withThem.step()]
-      const decided = (step: PublishStepResult) => {
-        const rest = { ...step }
-        delete rest.draftText
-        delete rest.answered
-        return rest
-      }
-      assert.deepEqual(decided(b), decided(a), `run ${run}`)
-      const calls = (t: typeof without) => t.w.calls.map((call) => call.method)
-      // a refused line is written again without lines; a review with every point answered had none to refuse
-      const fewer = refused && withThem.w.calls.length < without.w.calls.length
-      if (!fewer) assert.deepEqual(calls(withThem), calls(without), `run ${run}: the same writes`)
-      assert.deepEqual(withThem.logs, without.logs, `run ${run}`)
-      assert.deepEqual(withThem.requestLogs, without.requestLogs, `run ${run}`)
-      assert.deepEqual(withThem.recorded, without.recorded, `run ${run}`)
-      assert.ok(reads <= 1, `run ${run}`)
-      let gone: ReviewComment[] = []
-      for (const [i, call] of withThem.w.calls.entries()) {
-        const mine = call.input as CreatePendingReview
-        const theirs = without.w.calls[i]!.input as CreatePendingReview
-        if (mine.comments === undefined) continue
-        const these = assertNothingLost(mine, theirs, history.threads, run)
-        gone = [...gone, ...these]
-        assert.equal(mine.body.split('\n')[0], theirs.body.split('\n')[0], `run ${run}: title`)
-        for (const [, address] of mine.body.matchAll(/\]\((https:[^)\s]*)\)/g)) {
-          assert.match(
-            address!,
-            /^https:\/\/github\.com\/acme\/api\/(blob\/[0-9a-f]{40}\/\S+|pull\/1#discussion_r\d+)$/,
-            `run ${run}`,
-          )
+        const run1 = () => {
+          const t = build({ publish: 'post', ...setup, outcome: outcomeFor(made) })
+          if (refused) {
+            let sent = 0
+            // GitHub refuses a line only where there is one to refuse
+            t.w.commentWith((input) =>
+              sent++ === 0 && input.comments.length > 0
+                ? { ok: false, kind: 'line_not_in_diff' as WriteFailureKind, message: 'x' }
+                : { ok: true, reviewId: 7 },
+            )
+          }
+          return t
         }
-        assert.ok(!mine.body.includes('evil.example'), `run ${run}`)
+        const without = run1()
+        const withThem = run1()
+        withThem.input.answers = answers(history)
+        let reads = 0
+        withThem.input.answers.read = () => {
+          reads++
+          return answers(history).read()
+        }
+        const [a, b] = [await without.step(), await withThem.step()]
+        const decided = (step: PublishStepResult) => {
+          const rest = { ...step }
+          delete rest.draftText
+          delete rest.answered
+          return rest
+        }
+        assert.deepEqual(decided(b), decided(a), `run ${run}`)
+        const calls = (t: typeof without) => t.w.calls.map((call) => call.method)
+        // a refused line is written again without lines; a review with every point answered had none to refuse
+        const fewer = refused && withThem.w.calls.length < without.w.calls.length
+        if (!fewer) assert.deepEqual(calls(withThem), calls(without), `run ${run}: the same writes`)
+        assert.deepEqual(withThem.logs, without.logs, `run ${run}`)
+        assert.deepEqual(withThem.requestLogs, without.requestLogs, `run ${run}`)
+        assert.deepEqual(withThem.recorded, without.recorded, `run ${run}`)
+        assert.ok(reads <= 1, `run ${run}`)
+        let gone: ReviewComment[] = []
+        for (const [i, call] of withThem.w.calls.entries()) {
+          const mine = call.input as CreatePendingReview
+          const theirs = without.w.calls[i]!.input as CreatePendingReview
+          if (mine.comments === undefined) continue
+          const these = assertNothingLost(mine, theirs, history.threads, run)
+          gone = [...gone, ...these]
+          assert.equal(mine.body.split('\n')[0], theirs.body.split('\n')[0], `run ${run}: title`)
+          for (const [, address] of mine.body.matchAll(/\]\((https:[^)\s]*)\)/g)) {
+            assert.match(
+              address!,
+              /^https:\/\/github\.com\/acme\/api\/(blob\/[0-9a-f]{40}\/\S+|pull\/1#discussion_r\d+)$/,
+              `run ${run}`,
+            )
+          }
+          assert.ok(!mine.body.includes('evil.example'), `run ${run}`)
+        }
+        if (earlier === 3) seen.reviews3++
+        if (gone.length === 0) continue
+        seen.dropped++
+        if (gone.some((one) => one.body.includes('The same goes for'))) seen.droppedFolded++
+        if ((withThem.w.calls.at(-1)!.input as CreatePendingReview).comments.length === 0) {
+          seen.allDropped++
+        }
+        if (withThem.w.approved().length > 0) seen.approvals++
+        if (withThem.w.changed().length > 0) seen.requests++
+        if (setup.requestRow) seen.standing++
+        if (setup.approve && setup.prState) seen.held++
+        if (refused) seen.refused++
       }
-      if (earlier === 3) seen.reviews3++
-      if (gone.length === 0) continue
-      seen.dropped++
-      if (gone.some((one) => one.body.includes('The same goes for'))) seen.droppedFolded++
-      if ((withThem.w.calls.at(-1)!.input as CreatePendingReview).comments.length === 0) {
-        seen.allDropped++
-      }
-      if (withThem.w.approved().length > 0) seen.approvals++
-      if (withThem.w.changed().length > 0) seen.requests++
-      if (setup.requestRow) seen.standing++
-      if (setup.approve && setup.prState) seen.held++
-      if (refused) seen.refused++
-    }
+    })
+  }
+
+  it('and they held every case it has to be true of', () => {
     console.log(`answered property: ${JSON.stringify(seen)}`)
     assert.ok(seen.dropped > 150, JSON.stringify(seen))
     assert.ok(seen.allDropped > 30, JSON.stringify(seen))

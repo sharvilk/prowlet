@@ -236,6 +236,47 @@ describe('an answered point gets no second comment', () => {
     assert.ok(posted(t).body.includes(SENTENCE(10)))
   })
 
+  /** A finding with others of the same words folded into it, one a line; the answered comment stood for `earlier`. */
+  const foldedAt = (lines: readonly number[]): Finding[] => [
+    retry,
+    ...lines.map((line, at) => ({ ...caller, id: `F${at + 2}`, path: 'src/b.ts', line })),
+  ]
+  const afterAnswer = async (lines: readonly number[], earlier: readonly number[]) => {
+    const kept = foldedAt(lines)
+    const outcome = kept.slice(1).reduce((o, one) => link(o, one.id, 'F1'), outcomeOf({ kept }))
+    const t = answered(kept, thread(10, retry), { outcome })
+    t.input.answers!.reviews = reviews({
+      reviewId: 900,
+      findings: foldedAt(earlier).map((one, at) => stored(one, at === 0 ? {} : { sameAs: 'F1' })),
+      coverage: { foldDuplicates: true },
+    })
+    await t.step()
+    return posted(t)
+  }
+
+  it('names a folded place that moved since the answered comment named it', async () => {
+    const review = await afterAnswer([3], [2])
+    assert.deepEqual(review.comments, [])
+    assert.ok(review.body.includes(SENTENCE(10)))
+    assert.match(review.body, /The same goes for \[`b\.ts:3`\]/)
+  })
+
+  it('names the places the answered comment only counted', async () => {
+    const review = await afterAnswer([6, 7], [2, 3, 4, 5, 6, 7])
+    assert.deepEqual(review.comments, [])
+    assert.match(review.body, /The same goes for \[`b\.ts:6`\][^\n]* and \[`b\.ts:7`\]/)
+  })
+
+  it('names the second of two answered points that are one finding now', async () => {
+    const again = { ...retry, id: 'F2', line: 20 }
+    const outcome = link(outcomeOf({ kept: [retry, again] }), 'F2', 'F1')
+    const threads = [...thread(10, retry), ...thread(20, again)]
+    const t = answered([retry, again], threads, { outcome })
+    await t.step()
+    assert.deepEqual(posted(t).comments, [])
+    assert.match(posted(t).body, /The same goes for \[`a\.ts:20`\]/)
+  })
+
   const harder: [string, Partial<Finding>][] = [
     ['became more severe', { severity: 'major' }],
     ['has to be fixed first', { mustFix: { must: true, why: 'now' } }],

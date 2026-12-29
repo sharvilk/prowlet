@@ -3724,6 +3724,8 @@ review is posted as if nothing had been answered. A private draft keeps every co
 **The posted line:** "Answered before in [this thread](https://github.com/<owner>/<repo>/pull/<number>#discussion_r<id>),
 thanks. Still open, so it is listed here without a new comment." It is said only of a finding that got no comment on its
 line because a reply that counts stands under an earlier one. The address is made of the job's repository and numbers.
+The places folded into the finding follow it ("The same goes for ..."), since the rule compares words and not lines: the
+answered comment may name a line that has moved since, or only say how many places there were.
 
 A worked example: the review of one commit comments `**The limit counts refused refunds**` on `src/routes.ts`, and the
 author replies under it. A later review finds a `minor` with that title and those words there, which may wait: it gets

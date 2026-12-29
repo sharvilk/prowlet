@@ -327,7 +327,13 @@ const answeredSentence = (address: string): string =>
 
 /** What a finding says under its line: nothing when a comment on the changed line says it. */
 function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): string | null {
-  if (finding.answered !== undefined) return answeredSentence(finding.answered)
+  if (finding.answered !== undefined) {
+    // the answered comment may name other places than these, or only count them
+    const also = alsoSentence(finding, at)
+    return also === null
+      ? answeredSentence(finding.answered)
+      : `${answeredSentence(finding.answered)}\n\n${also}`
+  }
   const parts: (string | null)[] = [finding.why ? posted(finding.why) : null]
   if (!finding.onLine) {
     parts.push(

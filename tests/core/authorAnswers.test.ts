@@ -260,35 +260,41 @@ describe('which points were answered', () => {
     )
   })
 
-  it('decides over 40 reviews of 60 findings with 40 answered points in under 20 ms', () => {
+  it('takes about four times as long for four times the reviews, not sixteen', () => {
     const body = 'words '.repeat(50)
-    const reviews = Array.from({ length: 40 }, (_, r) => ({
-      ...review(
-        Array.from({ length: 60 }, (_, i) =>
-          kept({ id: `F${i}`, text: `Point ${r} ${i}\n${body}` }),
+    /** The quickest of five runs over so many reviews of 60 findings, each with one answered point. */
+    const quickest = (count: number): number => {
+      const reviews = Array.from({ length: count }, (_, r) => ({
+        ...review(
+          Array.from({ length: 60 }, (_, i) =>
+            kept({ id: `F${i}`, text: `Point ${r} ${i}\n${body}` }),
+          ),
+          1000 + r,
         ),
-        1000 + r,
-      ),
-      coverage: { foldDuplicates: true, answeredFixed: [`src/x.ts|correctness|point ${r}`] },
-    }))
-    const comments = Array.from({ length: 40 }, (_, r) => [
-      root(10 * r + 1, { reviewId: 1000 + r, firstLine: `**major: Point ${r} 0**` }),
-      reply(10 * r + 2, 10 * r + 1),
-    ]).flat()
-    const parts = Array.from({ length: 60 }, (_, i) =>
-      present({ text: `Point ${i % 40} 0\n${body}` }),
-    )
-    let best = Infinity
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const from = process.hrtime.bigint()
-      const found = points(comments, reviews)
-      const now = timesSaid(parts)
-      for (const part of parts) answeredFor({ severity: 'major', parts: [part] }, found, now)
-      best = Math.min(best, Number(process.hrtime.bigint() - from) / 1e6)
-      assert.equal(found.length, 40)
+        coverage: { foldDuplicates: true, answeredFixed: [`src/x.ts|correctness|point ${r}`] },
+      }))
+      const comments = Array.from({ length: count }, (_, r) => [
+        root(10 * r + 1, { reviewId: 1000 + r, firstLine: `**major: Point ${r} 0**` }),
+        reply(10 * r + 2, 10 * r + 1),
+      ]).flat()
+      const parts = Array.from({ length: 60 }, (_, i) =>
+        present({ text: `Point ${i % count} 0\n${body}` }),
+      )
+      let best = Infinity
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const from = process.hrtime.bigint()
+        const found = points(comments, reviews)
+        const now = timesSaid(parts)
+        for (const part of parts) answeredFor({ severity: 'major', parts: [part] }, found, now)
+        best = Math.min(best, Number(process.hrtime.bigint() - from) / 1e6)
+        assert.equal(found.length, count)
+      }
+      return best
     }
-    assert.ok(best < 20, `${best} ms`)
-    console.log(`answered points, 40 reviews: ${best.toFixed(1)} ms`)
+    quickest(25) // the first runs also pay for compiling the code
+    const some = quickest(25)
+    const many = quickest(100)
+    assert.ok(many < some * 10, `${some} ms for 25 reviews, ${many} ms for 100`)
   })
 
   it('takes hostile titles and bodies without matching what they were not written for', () => {
