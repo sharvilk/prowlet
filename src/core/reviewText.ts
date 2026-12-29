@@ -386,7 +386,7 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     ]
   }
   if (read.big?.nothingLooked) {
-    return ['This pull request is large, and nothing of it was read.']
+    return ['This pull request is large, and nothing of it was read.', notApprovedSentences(input)]
   }
   if (fixFirst.length > 0) {
     const also =
@@ -880,7 +880,12 @@ function notes(input: ReviewTextInput, said: string): Block[] {
   const unfolded = input.footerStyle !== 'full' || input.result === 'approved_later'
   // What the folded part would have said and a reader must not miss. How much was read is not said again after a
   // lead that counts it.
-  const counted = readAll(input.read) || input.result === 'approved_later' || said.includes(IN_FULL)
+  const counted =
+    readAll(input.read) ||
+    input.result === 'approved_later' ||
+    said.includes(IN_FULL) ||
+    // the lead has said that nothing was read
+    input.read.big?.nothingLooked === true
   const kept = unfolded
     ? [
         ...(counted ? [] : [`${capital(readWords(input.read))}.`]),

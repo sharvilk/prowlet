@@ -436,8 +436,7 @@ export function reviewTextInput(
   const fixing = fixFirst.length > 0
   const read = readOf(input)
   // the lead says the reason only where nothing else takes its place
-  const spoken =
-    !fixing && input.scanHold === null && input.hidden === null && !read.big?.nothingLooked
+  const spoken = !fixing && input.scanHold === null && input.hidden === null
   const since = input.since
   const dismissed: readonly DismissedNote[] = since?.dismissed ?? []
   const lenses = [...new Set(input.lensesRan)]

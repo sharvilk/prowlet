@@ -277,6 +277,7 @@ describe('the posted review of a big pull request', () => {
       publish: 'post',
       approve: true,
       outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
     })
     const step = await t.step()
     assert.equal(step.outcome?.kind, 'posted', JSON.stringify(step))
@@ -288,12 +289,13 @@ describe('the posted review of a big pull request', () => {
     )
     assert.match(
       body,
-      /Not approved because: this pull request is too large to read whole within the reviewer's limits/,
+      /Not approved: this pull request is too large to read whole within the reviewer's limits/,
     )
-    assert.doesNotMatch(body, /No blocking findings|Reviewed from the diff only: none/)
-    assert.match(body, /Nothing blocking was found in the 2 files read/)
+    assert.doesNotMatch(body, /Nothing to fix|has to change/)
+    assert.match(body, /^### 👀 Nothing found in what was read\n\n1 of 4 files was read in full\./)
     assert.equal(step.notification?.kind, 'posted')
-    assert.doesNotMatch(body, /Reviewed from the diff only: [^\n]*web\/b\.ts/)
+    // not reached is not the same as read in the diff: it is named once
+    assert.doesNotMatch(body, /^- `?web\/`?: /m)
   })
 })
 
@@ -323,6 +325,7 @@ describe('a top-up list of a large review that fails', () => {
       publish: 'post',
       approve: true,
       outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
     })
     await t.step()
     assert.match(t.w.commented()[0]?.body ?? '', /top-up[^.\n]*1 list did not finish/)

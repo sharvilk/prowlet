@@ -13,7 +13,7 @@ import { secondTraceBudgetClause } from '../../src/core/usage.js'
 import { BIG_OPTIONS, WIDE, bigPanel, diffOfFiles, passOf, request, review } from '../bigRig.js'
 import type { Answer, Call, Sized } from '../bigRig.js'
 import { HEAD, JOB, build } from '../publishStepRig.js'
-import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { SCAN_HELD_SENTENCE } from '../../src/core/reviewText.js'
 
 const panelOf = (result: PanelReviewResult): PanelResult => {
   assert.ok(result.ok, JSON.stringify(result))
@@ -322,37 +322,43 @@ describe('the first line of a large review that nothing blocks', () => {
     const t = build({
       publish: 'post',
       outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
       ...(matched ? { pull: { body: STEERING } } : {}),
     })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(body !== '', step.note)
-    assert.equal(body.includes(WRITTEN_UP_TO_BETA_25.scan), matched, body)
+    assert.equal(body.includes(SCAN_HELD_SENTENCE), matched, body)
     return body
   }
-  const PARTIAL =
-    /Nothing blocking was found in the 1 file read; the rest of this large pull request was not read\./
+  const PARTIAL = /^1 of 2 files (was )?read in full/m
+  const NOTHING_TO_FIX = /Nothing to fix|has to change/
 
   it('read whole, no scan match: nothing blocks, and why it is not approved', async () => {
-    assert.match(await commented(false, false), /No blocking findings\. Not approved because: /)
+    assert.match(
+      await commented(false, false),
+      /^### ✅ Nothing to fix\n\nAll 2 files read, and nothing in them has to change\. Not approved: /,
+    )
   })
 
-  it('read whole, scan match: nothing blocks, with the reason left to its own section', async () => {
+  it('read whole, scan match: a person has to look, with no other reason', async () => {
     const body = await commented(false, true)
-    assert.match(body, /No blocking findings\./)
-    assert.doesNotMatch(body, /Not approved because/)
+    assert.ok(body.startsWith('### 👀 This needs a person\n'), body)
+    assert.doesNotMatch(body, /Not approved:/)
   })
 
   it('read in part, no scan match: says what was not read, and why it is not approved', async () => {
     const body = await commented(true, false)
+    assert.ok(body.startsWith('### 👀 Nothing found in what was read\n'), body)
     assert.match(body, PARTIAL)
-    assert.match(body, /not read\. Not approved because: /)
-    assert.doesNotMatch(body, /No blocking findings/)
+    assert.match(body, /read in full\. Not approved: /)
+    assert.doesNotMatch(body, NOTHING_TO_FIX)
   })
 
   it('read in part, scan match: says what was not read, and never that nothing blocks', async () => {
     const body = await commented(true, true)
-    assert.match(body, PARTIAL)
-    assert.doesNotMatch(body, /Not approved because|No blocking findings/)
+    assert.match(body, /<summary>About this review · 1 of 2 files read in full/)
+    assert.doesNotMatch(body, /Not approved:/)
+    assert.doesNotMatch(body, NOTHING_TO_FIX)
   })
 })

@@ -38,6 +38,7 @@ export async function posted(
     publish: 'post',
     approve: true,
     outcome: { panel: { ...panel, head: HEAD }, diff: run.result.diff },
+    footerStyle: 'full',
   })
   const step = await t.step()
   return { ...run, t, step, panel, body: (t.w.commented()[0] ?? t.w.approved()[0])?.body ?? '' }
@@ -53,8 +54,10 @@ describe('only what ran is named', () => {
       [],
     )
     assert.ok(ran(panel).includes('lighter') && ran(panel).includes('skimmed'))
-    assert.match(body, /Lenses that ran: .*`tests and documents, lighter`/)
-    assert.match(body, /`recorded data, samples`, `across the parts`/)
+    assert.match(
+      body,
+      /^Also ran: tests and documents, lighter \([^)]*\); recorded data, samples \([^)]*\); across the parts /m,
+    )
   })
 
   it('lists no lens for a pass that only ran over tests', async () => {
@@ -87,7 +90,13 @@ describe('a large pull request of recorded data only', () => {
     const { body, panel, t } = await posted(DATA, (pass) => (pass === 'skimmed' ? late : {}))
     assert.equal(panel.big?.hold, 'big_data_only')
     assert.equal(t.w.commented().length, 1)
-    assert.match(body, /Nothing of this large pull request was looked at\./)
+    assert.match(
+      body,
+      /^### 👀 Not read\n\nThis pull request is large, and nothing of it was read\./,
+    )
+    // why it was not, in sight, and how much was read is not said a second time
+    assert.match(body, /nothing of it was read\. Not approved: [^\n]*recorded data/)
+    assert.doesNotMatch(body, /^No file read in full\.$/m)
     assert.doesNotMatch(body, /\b0 files|No blocking findings/)
   })
 })
@@ -125,7 +134,7 @@ describe('what an author is told of a large pull request', () => {
     assert.doesNotMatch(body, /area0\/f0\.ts|Reviewed from the diff only: none|\b0 files/)
     assert.match(
       body,
-      /Not approved because: this pull request is too large to read whole within the reviewer's limits\./,
+      /Not approved: this pull request is too large to read whole within the reviewer's limits\./,
     )
   })
 
