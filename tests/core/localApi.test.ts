@@ -57,6 +57,7 @@ import {
   activityView,
   healthDocument,
   inboxDocument,
+  standingApprovals,
   pullDocument,
   pullView,
   readHealth,
@@ -1303,7 +1304,9 @@ describe('the endpoints', () => {
     )
     const answer = await rig().handle(request({ target: '/api/inbox' }))
     assert.equal(answer.status, 200)
-    const expected = JSON.stringify(inboxDocument(readInbox(store, LOCK, 'UTC', T0)))
+    const view = readInbox(store, LOCK, 'UTC', T0)
+    const approvals = standingApprovals(view, (jobId) => store.isApprovalSettled(jobId))
+    const expected = JSON.stringify(inboxDocument(view, approvals))
     assert.equal(answer.body, expected)
     const body = parse(answer) as {
       version: number
@@ -1630,6 +1633,57 @@ describe('the endpoints', () => {
     assert.equal(
       body.attempts.some((a) => a.repo === 'acme/old'),
       false,
+    )
+  })
+
+  it('/api/usage gives each attempt the title of its job, made safe to show, and none where no job is left', async () => {
+    enqueue(1)
+    const id = store.listPullJobs('acme/api', 1, 1)[0]?.id as number
+    const passes = [
+      {
+        pass: 'correctness' as const,
+        usage: {
+          inputTokens: 3,
+          outputTokens: 10,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd: 1,
+          turns: 1,
+          durationMs: 1000,
+          apiDurationMs: 900,
+          models: [],
+        },
+      },
+    ]
+    store.recordUsage({ jobId: id, repo: 'acme/api', number: 1, outcome: 'done' }, passes, T0 - MIN)
+    store.recordUsage({ jobId: id + 50, repo: 'acme/api', number: 2, outcome: 'done' }, passes, T0)
+    const body = parse(await rig().handle(request({ target: '/api/usage' }))) as {
+      attempts: { number: number; title?: string }[]
+    }
+    assert.deepEqual(
+      body.attempts.map((a) => [a.number, a.title]),
+      [
+        [2, undefined],
+        [1, 'Add retry to the uploader'],
+      ],
+    )
+  })
+
+  it('/api/inbox says when an approval that still stands was given, not when its notice went out', async () => {
+    const stands = store.raiseNotification(
+      row({ kind: 'approved', number: 1, counts: null, createdAt: T0 - 30 * MIN }),
+    ) as number
+    store.markSent(stands, T0 - MIN)
+    sent({ kind: 'posted', number: 2 })
+    const body = parse(await rig().handle(request({ target: '/api/inbox' }))) as {
+      recent: { kind: string; at: string; approvedAt?: string }[]
+    }
+    assert.deepEqual(
+      body.recent.map((i) => [i.kind, i.approvedAt]),
+      [
+        ['approved', new Date(T0 - 30 * MIN).toISOString()],
+        ['posted', undefined],
+      ],
     )
   })
 

@@ -23,6 +23,8 @@ import type {
 /** What one job's waiting and running times are worked out from. */
 export type ReviewRunJob = {
   id: number
+  /** As stored: outside text, to be cleaned before it is shown. */
+  title: string
   state: QueueState
   createdAt: number
   updatedAt: number

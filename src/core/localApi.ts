@@ -137,6 +137,8 @@ import {
   usageChartStart,
   attemptsStartingFrom,
   usageView,
+  standingApprovals,
+  shownTitle,
 } from './views.js'
 import type { InboxView, ReviewNow } from './views.js'
 import type { UsageAttempt } from './usageReport.js'
@@ -421,6 +423,7 @@ export type ApiStore = Pick<
   | 'listTurns'
   | 'listPendingTurns'
   | 'listReviewRuns'
+  | 'isApprovalSettled'
   | 'listPullAuthors'
   | 'listFailedSince'
   | 'listSkippedRequests'
@@ -922,7 +925,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       ownPostsOf(config.watch),
       config.schedule.reviewsAtOnce,
     )
-    const body = json(inboxDocument(view))
+    const approvals = standingApprovals(view, (jobId) => store.isApprovalSettled(jobId))
+    const body = json(inboxDocument(view, approvals))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
     return { body, view }
   }
@@ -1087,11 +1091,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
 
   /** The attempts as the page lists them, each with the clock time it took. */
   const attemptRows = (store: ApiStore, attempts: readonly UsageAttempt[], now: number) => {
-    const figuresOf = figuresFrom(store.listReviewRuns(attempts.map((a) => a.jobId)), now)
-    return attempts.map((attempt) => ({
-      ...usageAttemptDocument(attempt),
-      tookMs: figuresOf(attempt.jobId, attempt.at).tookMs,
-    }))
+    const runs = store.listReviewRuns(attempts.map((a) => a.jobId))
+    const figuresOf = figuresFrom(runs, now)
+    const titles = new Map(runs.jobs.map((job) => [job.id, job.title]))
+    return attempts.map((attempt) => {
+      const title = titles.get(attempt.jobId)
+      return {
+        ...usageAttemptDocument(attempt),
+        ...(title === undefined ? {} : { title: shownTitle(title) }),
+        tookMs: figuresOf(attempt.jobId, attempt.at).tookMs,
+      }
+    })
   }
 
   const read = async (path: string): Promise<LocalApiResponse> => {

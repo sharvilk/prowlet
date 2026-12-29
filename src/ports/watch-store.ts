@@ -929,7 +929,7 @@ export const LIST_JOB_USAGE_SQL = 'SELECT * FROM pass_usage WHERE job_id = ? ORD
  * follows the jobs named: the jobs by their id with each pull request's history through `events_by_pull`, and the pass
  * rows through the unique key on (job, attempt, pass). Exported so a test can read their query plans.
  */
-export const REVIEW_RUN_JOBS_SQL = `SELECT j.id, j.state, j.created_at, j.updated_at, j.revived_at, j.asked, j.promoted, j.dry, e.at AS started
+export const REVIEW_RUN_JOBS_SQL = `SELECT j.id, j.title, j.state, j.created_at, j.updated_at, j.revived_at, j.asked, j.promoted, j.dry, e.at AS started
   FROM json_each(?) AS w CROSS JOIN jobs AS j ON j.id = w.value
   LEFT JOIN events AS e ON e.repo = j.repo AND e.number = j.number AND e.kind = 'review_started' AND e.head_sha = j.head_sha`
 export const REVIEW_RUN_USAGE_SQL =
@@ -3821,6 +3821,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (job === undefined) {
           job = {
             id,
+            title: row['title'] as string,
             state: row['state'] as QueueState,
             createdAt: row['created_at'] as number,
             updatedAt: row['updated_at'] as number,

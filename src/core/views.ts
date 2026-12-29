@@ -1001,7 +1001,11 @@ export function healthDocument(health: HealthView): HealthDocument {
 
 /** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
 /** An item as `/api/inbox` shows it: the time as ISO 8601 text, and no job. */
-type ItemDocument = Omit<InboxItem, 'at' | 'raisedAt' | 'jobId'> & { at: string }
+type ItemDocument = Omit<InboxItem, 'at' | 'raisedAt' | 'jobId'> & {
+  at: string
+  /** When an approval that still stands was given: only on such a recent item, and only where the reader asked for it. */
+  approvedAt?: string
+}
 
 export type InboxDocument = Omit<
   InboxView,
@@ -1014,6 +1018,32 @@ export type InboxDocument = Omit<
   own?: ItemDocument[]
   health: HealthDocument
 }
+
+/**
+ * The recent approvals that still stand, each with the time it was given. That is when its notification was raised, not
+ * when it went out: one that could not be sent goes out later, and the approval is then no news. The menu bar and the
+ * window both say "just approved" from this.
+ */
+export function standingApprovals(
+  view: InboxView,
+  isSettled: (jobId: number) => boolean,
+): ReadonlyMap<number, number> {
+  return new Map(
+    view.recent
+      .filter((item) => item.kind === 'approved' && (item.jobId === null || !isSettled(item.jobId)))
+      .map((item) => [item.id, item.raisedAt]),
+  )
+}
+
+/** A job's title as the Usage attempts show it. */
+export const shownTitle = (title: string): string => cleanText(title, LIMITS.prTitle)
+
+const recentDocument =
+  (approvals: ReadonlyMap<number, number>) =>
+  (i: InboxItem): ItemDocument => {
+    const at = approvals.get(i.id)
+    return at === undefined ? itemDocument(i) : { ...itemDocument(i), approvedAt: iso(at) }
+  }
 
 const itemDocument = (i: InboxItem): ItemDocument => ({
   id: i.id,
@@ -1031,13 +1061,16 @@ const itemDocument = (i: InboxItem): ItemDocument => ({
   ...(i.own === undefined ? {} : { own: i.own }),
 })
 
-export function inboxDocument(view: InboxView): InboxDocument {
+export function inboxDocument(
+  view: InboxView,
+  approvals: ReadonlyMap<number, number> = new Map(),
+): InboxDocument {
   const { own, ...rest } = view
   return {
     ...rest,
     generatedAt: iso(view.generatedAt),
     needsYou: view.needsYou.map(itemDocument),
-    recent: view.recent.map(itemDocument),
+    recent: view.recent.map(recentDocument(approvals)),
     ...(own === undefined ? {} : { own: own.map(itemDocument) }),
     health: healthDocument(view.health),
     home: homeDocument(view.home),
