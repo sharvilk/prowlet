@@ -82,7 +82,7 @@ function reposCard(repos) {
     h('p', { class: 'card-line mem-totals' }, totalsWords(repos)),
     h(
       'div',
-      { class: 'table-scroll' },
+      { class: 'table-scroll', 'data-scroll': 'table' },
       h(
         'table',
         { class: 'grid mem-repos' },
@@ -458,7 +458,7 @@ export function memoryRepoView(doc, now, ui = {}) {
           { class: 'card table-card notes-card scr', 'aria-label': 'Notes of this repository' },
           h(
             'div',
-            { class: 'table-scroll' },
+            { class: 'table-scroll', 'data-scroll': 'table' },
             noteForm(doc, ui.noteDraft ?? ''),
             notesPart(doc, now),
           ),

@@ -173,6 +173,15 @@ export const pageHead = (title, says = null, { back = null, extra = '' } = {}) =
     says ? h('p', { class: 'page-says cut' }, says) : null,
   )
 
+/** A section that opens and closes. `app.js` keeps it as the owner left it when the screen is drawn again, by its name. */
+export const fold = (name, className, summary, ...inside) =>
+  h(
+    'details',
+    { class: className, 'data-section': name },
+    h('summary', { 'data-key': `section-${name}` }, summary),
+    ...inside,
+  )
+
 /**
  * A screen in two columns: what it is about, and beside it what explains it. The main column fills the height and its
  * table scrolls; the side column scrolls by itself in a low window and goes under the main one in a narrow window.
@@ -182,5 +191,5 @@ export const columns = (main, side, label = 'More about this list') =>
     'div',
     { class: 'columns' },
     h('div', { class: 'column-main' }, main),
-    h('aside', { class: 'column-side', 'aria-label': label }, side),
+    h('aside', { class: 'column-side', 'aria-label': label, 'data-scroll': 'side' }, side),
   )

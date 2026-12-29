@@ -18,6 +18,7 @@ export function safeHref(text) {
 const ATTRIBUTES = new Set([
   'type',
   'data-scroll',
+  'data-section',
   'colspan',
   'data-action',
   'data-repo',

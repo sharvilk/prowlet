@@ -1748,6 +1748,70 @@ flow('live', async ({ page, server }, step) => {
   })
 })
 
+flow('a redraw keeps your place', async ({ page }, step) => {
+  /** Draws the screen again as a minute later would: every age on it has changed. */
+  const later = async (): Promise<void> => {
+    await page.eval(`(() => {
+      document.querySelector('#screen > *').dataset.drawnBefore = 'yes'
+      const real = Date.now.real ?? Date.now
+      const ahead = (Date.now.ahead ?? 0) + 3600000
+      Date.now = Object.assign(() => real() + ahead, { real, ahead })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+    await page.waitFor(
+      `document.querySelector('#screen > *') !== null && document.querySelector('[data-drawn-before]') === null`,
+      'the screen to be drawn again',
+    )
+  }
+  await page.viewport(1280, 600)
+  for (const [hash, heading, name] of [
+    ['#/', 'Home', 'home-today'],
+    ['#/', 'Home', 'side'],
+    ['#/activity', 'Activity', 'table'],
+    ['#/usage', 'Usage', 'table'],
+    ['#/memory', 'Memory', 'table'],
+  ] as const) {
+    await step(`${heading}: the ${name} scroller stays where it was`, async () => {
+      // few repositories have notes: only a low window makes that table scroll
+      await page.viewport(1280, heading === 'Memory' ? 360 : 600)
+      await go(page, hash, title(heading))
+      const at = `document.querySelector('[data-scroll="${name}"]').scrollTop`
+      await page.eval(`${at} = 90`)
+      const before = await page.eval<number>(at)
+      assert.ok(before > 20, `it scrolls: ${before}`)
+      await later()
+      assert.equal(await page.eval<number>(at), before)
+    })
+  }
+  await step(
+    'a pull request: opened sections stay open, closed ones closed, and focus stays',
+    async () => {
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      const states = `[...document.querySelectorAll('#screen [data-section]')].map((e) => e.dataset.section + ':' + e.open).join()`
+      const first = await page.eval<string>(
+        `document.querySelector('#screen [data-section]').dataset.section`,
+      )
+      await page.eval(`(() => {
+      const fold = document.querySelector('#screen [data-section]')
+      fold.open = true
+      fold.querySelector('summary').focus()
+    })()`)
+      const before = await page.eval<string>(states)
+      assert.ok(before.includes(`${first}:true`) && before.includes(':false'), before)
+      await later()
+      assert.equal(await page.eval<string>(states), before)
+      assert.equal(
+        await page.eval<string>('document.activeElement.dataset.key'),
+        `section-${first}`,
+      )
+      await page.eval(`document.querySelector('#screen [data-section]').open = false`)
+      await later()
+      assert.ok((await page.eval<string>(states)).includes(`${first}:false`))
+    },
+  )
+  await page.viewport(1440, 900)
+})
+
 flow('memory', async ({ page, server }, step) => {
   const NOW = Date.now()
   await step(

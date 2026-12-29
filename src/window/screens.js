@@ -333,7 +333,11 @@ export function activityView(doc, now, ui = newActivityUi()) {
           checks,
           shown.length === 0
             ? emptyList('Nothing here matches these filters.')
-            : h('div', { class: 'table-scroll' }, activityTable(doc, now, groups)),
+            : h(
+                'div',
+                { class: 'table-scroll', 'data-scroll': 'table' },
+                activityTable(doc, now, groups),
+              ),
           doc.truncated ? h('p', { class: 'card-line' }, OLDER_NOT_SHOWN) : null,
         ],
   )
@@ -719,7 +723,7 @@ function attemptsCard(doc, now, keys) {
       ? h('p', { class: 'card-line' }, 'No review has run in this period.')
       : h(
           'div',
-          { class: 'table-scroll' },
+          { class: 'table-scroll', 'data-scroll': 'table' },
           h(
             'table',
             { class: 'grid' },
@@ -856,7 +860,7 @@ const repoCard = (repos) =>
       ? h('p', { class: 'card-line' }, 'None listed')
       : h(
           'div',
-          { class: 'table-scroll' },
+          { class: 'table-scroll', 'data-scroll': 'table' },
           h(
             'table',
             { class: 'grid set-repos' },

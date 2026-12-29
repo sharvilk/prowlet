@@ -401,6 +401,17 @@ function placeListScrolls(places) {
   }
 }
 
+/** Which sections of the screen (`data-section`) are open: a redraw makes them anew, closed as they are first drawn. */
+const foldStates = () =>
+  [...screen.querySelectorAll('[data-section]')].map((e) => [e.dataset.section, e.open])
+
+function placeFolds(states) {
+  for (const [name, open] of states) {
+    const found = screen.querySelector(`[data-section="${CSS.escape(name)}"]`)
+    if (found !== null) found.open = open
+  }
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
   const inside =
@@ -410,6 +421,7 @@ function show(nodes, { moveFocus }) {
   const scrolled = askScroll()
   // a card that scrolls by itself keeps its place when the same screen is drawn again
   const places = moveFocus ? [] : listPlaces()
+  const folds = moveFocus ? [] : foldStates()
   const elements = nodes.map((node) => toDom(document, node))
   // a screen's title is its first node: the top bar shows it, beside the search and Pause
   const head = elements[0]?.classList?.contains('page-head') ? elements.shift() : null
@@ -421,6 +433,8 @@ function show(nodes, { moveFocus }) {
     const input = screen.querySelector('#ask-input')
     if (input.value !== askState().draft) input.value = askState().draft
   } else screen.replaceChildren(...elements)
+  // an open section makes its card longer, so they come before the places
+  placeFolds(folds)
   placeListScrolls(places)
   placeAskScroll(scrolled)
   markBusy()
@@ -730,7 +744,9 @@ function showBanner() {
 function scroller() {
   // the card a screen is about comes first, then any other that scrolls by itself, then the page
   const main = screen.querySelector('[data-scroll="main"]')
-  const cards = [...screen.querySelectorAll('[data-scroll]')].filter((card) => card !== main)
+  const cards = [...screen.querySelectorAll('[data-scroll]')].filter(
+    (card) => card !== main && card.dataset.scroll !== 'side',
+  )
   const candidates = [...(main === null ? [] : [main]), ...cards, screen, ...screen.children]
   for (let e = screen.parentElement; e !== null; e = e.parentElement) candidates.push(e)
   const found = candidates.find(

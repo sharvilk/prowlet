@@ -5,7 +5,7 @@ import { askPanel, askSide } from './ask.js'
 import { compactDuration } from './home.js'
 import { icon } from './icons.js'
 import { owl } from './owl.js'
-import { card, columns, pageHead, strip, valueBar } from './parts.js'
+import { card, columns, fold, pageHead, strip, valueBar } from './parts.js'
 import {
   TABS,
   TAB_WORDS,
@@ -213,10 +213,10 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
     preview === '' ? null : h('p', { class: 'finding-body' }, preview),
     finding.body === '' || finding.body === preview
       ? null
-      : h(
-          'details',
-          { class: 'explain' },
-          h('summary', {}, 'Show explanation'),
+      : fold(
+          `explain-${finding.id ?? finding.title}`,
+          'explain',
+          'Show explanation',
           h('p', { class: 'finding-body full' }, finding.body),
         ),
     fixNote(finding),
@@ -690,10 +690,10 @@ function filesPanel(detail) {
               : ''
           }`,
         ),
-    h(
-      'details',
-      { class: 'file-list' },
-      h('summary', {}, 'List the files'),
+    fold(
+      'files',
+      'file-list',
+      'List the files',
       h('ul', { class: 'files' }, rows),
       cut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
     ),
@@ -791,10 +791,10 @@ function severityGroups(kept, card) {
           h('h3', { class: 'group-head' }, plural(own.length, word, `${word}s`)),
           fileGroups(own, card),
         )
-      return h(
-        'details',
-        { class: `sev-group folded sev-${severity}` },
-        h('summary', {}, plural(own.length, word, `${word}s`)),
+      return fold(
+        severity,
+        `sev-group folded sev-${severity}`,
+        plural(own.length, word, `${word}s`),
         fileGroups(own, card),
       )
     })
@@ -919,10 +919,10 @@ function reviewBlock(doc, detail, now, shown) {
         ),
     refuted.length === 0
       ? null
-      : h(
-          'details',
-          { class: 'refuted-list' },
-          h('summary', {}, `${plural(refuted.length, 'finding', 'findings')} the verifier refuted`),
+      : fold(
+          'refuted',
+          'refuted-list',
+          `${plural(refuted.length, 'finding', 'findings')} the verifier refuted`,
           fileGroups(refuted, card),
         ),
     detail.findingsCut
@@ -1114,10 +1114,10 @@ function timelinePanel(doc, now) {
     h('ul', { class: 'rows timeline' }, shown.map(li)),
     rest.length === 0
       ? null
-      : h(
-          'details',
-          { class: 'timeline-more' },
-          h('summary', {}, `Show all ${rows.length}`),
+      : fold(
+          'timeline',
+          'timeline-more',
+          `Show all ${rows.length}`,
           h('ul', { class: 'rows timeline' }, rest.map(li)),
         ),
     doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,

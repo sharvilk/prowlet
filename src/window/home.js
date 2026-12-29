@@ -913,7 +913,7 @@ function tableCard(inbox, now, ui) {
     ),
     h(
       'div',
-      { class: 'hm-scroll' },
+      { class: 'hm-scroll', 'data-scroll': `home-${list}` },
       rows ? tableOf(list, bodies) : emptyList(empty ?? 'Nothing needs you right now.'),
       compact(notes),
     ),
