@@ -29,6 +29,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   when the limit is what holds the next review. The window says it with the full date and time. `GET /api/health` and `inbox --json` carry it as `nextCheckAt` and
   `checking`.
 
+### Fixed
+
+- With `confirmations_per_pass`, `pulls_per_pass` or `holds_per_pass` set, a pull request under review no longer takes
+  one of those places, so others are not left waiting for nothing.
+- `REVIEW.md` and the repository's instruction files are read from one commit of the default branch, even when
+  something else fetches it during the review.
+
 ## [0.1.0-beta.24] - 2026-12-28
 
 ### Changed
