@@ -527,8 +527,8 @@ describe('what the request says', () => {
     assert.deepEqual(
       t.w.changed()[0]?.comments.map((c) => [c.path, c.line, c.body.split('\n')[0]]),
       [
-        ['src/a.ts', 11, '**blocker: title a**'],
-        ['src/a.ts', 12, '**minor: title m**'],
+        ['src/a.ts', 11, '🔴 **title a**'],
+        ['src/a.ts', 12, '🟡 **title m**'],
       ],
     )
   })

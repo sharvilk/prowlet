@@ -199,7 +199,7 @@ describe('the body and footer of a posted review', () => {
     )
     assert.deepEqual(
       w.commented()[0]?.comments.map((c) => [c.path, c.line, c.body.split('\n')[0]]),
-      [['src/a.ts', 11, '**major: title a**']],
+      [['src/a.ts', 11, '💬 **title a**']],
       'no nit is an inline comment',
     )
   })

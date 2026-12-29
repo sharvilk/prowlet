@@ -768,7 +768,7 @@ describe('how a finding outside the diff goes away', () => {
     const comment = t.w.commented()[0]
     const all = [comment?.body ?? '', ...(comment?.comments ?? []).map((c) => c.body)].join('\n')
     assert.doesNotMatch(all, /stays until then|: It clears/)
-    assert.match(all, /also shows at .*docs\/guide\.md/)
+    assert.match(all, /The same goes for [^\n]*guide\.md/)
     assert.equal(times(all, 'when the maintainer dismisses it'), 1, all)
   })
 

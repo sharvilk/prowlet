@@ -164,7 +164,7 @@ describe('nits in one closed section', () => {
     )
     assert.deepEqual(
       call.comments.map((c) => c.body.split('\n')[0]),
-      ['**major: title a**'],
+      ['💬 **title a**'],
     )
   })
 
@@ -285,7 +285,7 @@ describe('nits in one closed section', () => {
     )
     assert.deepEqual(
       call.comments.map((c) => c.body.split('\n')[0]),
-      ['**minor: title m**'],
+      ['🟡 **title m**'],
     )
   })
 
@@ -433,7 +433,7 @@ describe('fold_nits = false', () => {
     )
     assert.deepEqual(
       call.comments.map((c) => c.body.split('\n')[0]),
-      ['**major: title a**', '**nit: title n**'],
+      ['💬 **title a**', '🟡 **title n**'],
     )
   })
 
@@ -481,7 +481,7 @@ describe('a private draft', () => {
       const call = await drafted(settings, f)
       assert.deepEqual(
         call.comments.map((c) => c.body.split('\n')[0]),
-        ['**major: title a**', '**nit: title n**'],
+        ['💬 **title a**', '🟡 **title n**'],
       )
       assert.ok(call.body.includes(`- ${at('src/a.ts')} title m\n  body m.`), call.body)
     }
@@ -674,7 +674,7 @@ describe('a refused inline line', () => {
   it('counts the inline comments of blockers only, and stops at the cap with no nit among them', async () => {
     const blocking = Array.from({ length: 70 }, (_, i) => major(`b${i}`, { line: 11 }))
     const { call, result } = await comment(findings({ blocking, nits: [nit('n')] }))
-    assert.ok(call.comments.every((c) => c.body.startsWith('**major')))
+    assert.ok(call.comments.every((c) => c.body.startsWith('💬 **')))
     assert.equal(result.kind === 'posted' ? result.inline : -1, call.comments.length)
   })
 })

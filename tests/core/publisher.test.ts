@@ -170,7 +170,7 @@ describe('publish: what each decision does', () => {
       path: 'src/a.ts',
       line: 11,
       side: 'RIGHT',
-      body: '**major: title b1**\n\nbody b1',
+      body: '💬 **title b1**\n\nbody b1',
     })
     assert.deepEqual(rec.other, [])
   })
@@ -843,7 +843,7 @@ describe('publish: what is posted', () => {
     const sent = rec.creates[0] as CreatePendingReview
     assert.deepEqual(
       sent.comments.map((c) => c.body.split('\n')[0]),
-      ['**major: title b1**', '**nit: title n1**'],
+      ['💬 **title b1**', '🟡 **title n1**'],
     )
     assert.ok(sent.body.includes('title b2'))
     assert.ok(sent.body.includes('title d1'))
@@ -1255,7 +1255,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
     const r = await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
     assert.equal(sent.comments.length, MAX_COMMENTS)
-    assert.equal(sent.comments[0]?.body.split('\n')[0], '**nit: nitty 0**')
+    assert.equal(sent.comments[0]?.body.split('\n')[0], '🟡 **nitty 0**')
     for (let i = MAX_COMMENTS; i < MAX_COMMENTS + 5; i++)
       assert.ok(sent.body.includes(`nitty ${i}`))
     assert.ok(!sent.body.includes('nitty 0**'))
@@ -1271,7 +1271,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
     })
     await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
-    assert.equal(sent.comments[0]?.body.split('\n')[0], '**major: title b1**')
+    assert.equal(sent.comments[0]?.body.split('\n')[0], '💬 **title b1**')
     assert.ok(sent.body.includes(`nitty ${MAX_COMMENTS - 1}`))
   })
 })
@@ -1487,7 +1487,7 @@ describe('publish: the folded map', () => {
     const sent = rec.creates[0] as CreatePendingReview
     assert.equal(
       sent.comments[0]?.body,
-      '**major: title F1**\n\nbody F1\n\nThe same problem also shows at `src/a.ts:40`.',
+      `💬 **title F1**\n\nbody F1\n\nThe same goes for [\`a.ts:40\`](https://github.com/${REPO}/blob/${HEAD}/src/a.ts#L40).`,
     )
   })
 

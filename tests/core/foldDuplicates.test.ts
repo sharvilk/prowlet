@@ -573,8 +573,8 @@ describe('folding through the panel verdict', () => {
     assert.ok(one.body.startsWith('### 🛠️ One fix before this merges\n'), one.body)
     assert.doesNotMatch(one.body, /title F1|Can wait/)
     assert.equal(
-      one.comments[0]?.body,
-      '**major, fix before merging: title F2**\n\nbody F2\n\nThe same problem also shows at `src/a.ts:11`.',
+      unlinkedText(one.comments[0]?.body ?? ''),
+      `🔴 **title F2**\nThis needs a fix before merging.\n\nbody F2\n\n${bodySentence(['src/a.ts:11'])}`,
     )
     const two = await write(false)
     assert.equal(two.comments.length, 2)
@@ -591,7 +591,7 @@ describe('folding through the panel verdict', () => {
     const panel = grouped(outcomeOf({ kept: [a, b] }).panel, [['F1', 'F2']])
     const text = await posted(panel)
     assert.match(text, /off by one/)
-    assert.match(text, /\*\*major, fix before merging: other/)
+    assert.match(text, /^🔴 \*\*other\*\*\nThis needs a fix before merging\.$/m)
     assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
 
@@ -599,14 +599,14 @@ describe('folding through the panel verdict', () => {
     const a = onLens(finding('F1', { severity: 'major', line: 11 }), 'trace')
     const b = onLens(finding('F2', { severity: 'minor', line: 40 }), 'security')
     const panel = link(grouped(outcomeOf({ kept: [a, b] }).panel, [['F1', 'F2']]), 'F2', 'F1')
-    const text = await posted(panel)
-    assert.ok(text.includes('The same problem also shows at `src/a.ts:40`.'), text)
+    const text = unlinkedText(await posted(panel))
+    assert.ok(text.includes('The same goes for `a.ts:40`.'), text)
     assert.ok(!text.includes('\\`'), text)
-    assert.equal((text.match(/The same problem also shows/g) ?? []).length, 1)
+    assert.equal((text.match(/The same goes for/g) ?? []).length, 1)
     assert.deepEqual(renderingProblems(sentenceIn(text)), [])
     assert.match(
       text,
-      /\*\*major, fix before merging: title F1\*\*\n\nbody F1\n\nThe same problem also shows at `src\/a\.ts:40`\./,
+      /^🔴 \*\*title F1\*\*\nThis needs a fix before merging\.\n\nbody F1\n\nThe same goes for `a\.ts:40`\./m,
     )
   })
 
@@ -619,7 +619,7 @@ describe('folding through the panel verdict', () => {
       'F1',
     )
     const text = await posted(panel)
-    assert.match(text, /This one could not be settled from the code\.\n\n {3}body F1/)
+    assert.match(text, /\*\*❓ To answer before merging\*\*[^]*title F1: [^\n]*\n {3}body F1/)
     assert.match(text, /title F2/)
     assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
@@ -643,7 +643,7 @@ describe('folding through the panel verdict', () => {
     const text = await posted(panel)
     assert.match(text, /title F1/)
     assert.match(text, /title F2/)
-    assert.match(text, /title F2: [^\n]*\n {3}This one could not be settled from the code\./)
+    assert.match(text, /\*\*❓ To answer before merging\*\*[^]*title F2: /)
     assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
 
@@ -787,22 +787,7 @@ function bodySentence(places: string[]): string {
 const unlinkedText = (text: string): string => text.replace(/\[(`[^`\n]*`)\]\([^)\n]*\)/g, '$1')
 
 /** The sentence in a review's text, alone. */
-const sentenceIn = (text: string): string =>
-  /The same problem also shows at .*\./.exec(text)?.[0] ?? ''
-
-/** The expected sentence, written independently of the publisher. */
-function sentence(places: string[]): string | null {
-  if (places.length === 0) return null
-  const quoted = places.map((p) => `\`${p}\``)
-  if (quoted.length === 1) return `The same problem also shows at ${quoted[0]}.`
-  if (quoted.length === 2) return `The same problem also shows at ${quoted[0]} and ${quoted[1]}.`
-  if (quoted.length === 3)
-    return `The same problem also shows at ${quoted[0]}, ${quoted[1]} and ${quoted[2]}.`
-  const more = quoted.length - 3
-  const files = [...new Set(places.slice(3).map((p) => `\`${p.replace(/:\d.*$/, '')}\``))]
-  const inFiles = files.length <= 3 ? ` in ${files.join(', ')}` : ''
-  return `The same problem also shows at ${quoted.slice(0, 3).join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}${inFiles}.`
-}
+const sentenceIn = (text: string): string => /The same goes for .*\./.exec(text)?.[0] ?? ''
 
 describe('the review text of folded findings', () => {
   const others = (lines: number[], over: Partial<Finding> = {}) =>
@@ -816,37 +801,35 @@ describe('the review text of folded findings', () => {
   const kept = finding('F1', { line: 11, endLine: 15 })
 
   it('words one, two, three and five places exactly, in line order, without repeats', async () => {
-    const cases: [number[], string][] = [
-      [[40], 'The same problem also shows at `src/a.ts:40`.'],
-      [[77, 40], 'The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.'],
+    const cases: [number[], string[]][] = [
+      [[40], ['40']],
+      [
+        [77, 40],
+        ['40', '77'],
+      ],
       [
         [77, 40, 40, 90],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.',
+        ['40', '77', '90'],
       ],
       [
         [90, 77, 60, 50, 40],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.',
+        ['40', '50', '60', '77', '90'],
       ],
       [
         [90, 77, 60, 40],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:60`, `src/a.ts:77` and 1 more place in `src/a.ts`.',
+        ['40', '60', '77', '90'],
       ],
     ]
-    for (const [lines, expected] of cases) {
-      const text = await render(kept, others(lines))
-      assert.ok(
-        text.includes(`body F1\n\n${expected}\n`) ||
-          text.endsWith(`${expected}`) ||
-          text.includes(expected),
-        expected,
-      )
-      assert.equal((text.match(/The same problem also shows/g) ?? []).length, 1)
-      assert.ok(!text.includes('\\`'))
+    for (const [lines, named] of cases) {
+      const expected = bodySentence(named.map((line) => `src/a.ts:${line}`))
+      const text = unlinkedText(await render(kept, others(lines)))
       assert.ok(text.includes(expected), `${expected}\n${text}`)
+      assert.equal((text.match(/The same goes for/g) ?? []).length, 1)
+      assert.ok(!text.includes('\\`'))
     }
   })
 
-  it('orders places by path then line, and names the files of the places it only counts', async () => {
+  it('orders places by path then line, names two of them and counts the rest', async () => {
     const rest = [
       finding('F2', { path: 'src/c.ts', line: 5 }),
       finding('F3', { path: 'src/b.ts', line: 90 }),
@@ -854,51 +837,43 @@ describe('the review text of folded findings', () => {
       finding('F5', { path: 'src/d.ts', line: 1 }),
       finding('F6', { path: 'src/c.ts', line: 2 }),
     ]
-    const text = await render(kept, rest)
-    assert.ok(
-      text.includes(
-        'The same problem also shows at `src/b.ts:20`, `src/b.ts:90`, `src/c.ts:2` and 2 more places in `src/c.ts`, `src/d.ts`.',
-      ),
-      text,
-    )
+    const text = unlinkedText(await render(kept, rest))
+    assert.ok(text.includes('The same goes for `b.ts:20`, `b.ts:90` and 3 more places.'), text)
   })
 
   it('adds nothing for a member inside the kept range, and names a partial overlap in full', async () => {
     const inside = await render(kept, others([12, 15]))
     assert.doesNotMatch(inside, SAME_ELSEWHERE)
-    const partial = await render(kept, others([14], { endLine: 20 }))
-    assert.ok(partial.includes('The same problem also shows at `src/a.ts:14-20`.'), partial)
+    const partial = unlinkedText(await render(kept, others([14], { endLine: 20 })))
+    assert.ok(partial.includes('The same goes for `a.ts:14-20`.'), partial)
   })
 
   it('matches the independent wording for varied place counts', async () => {
     for (let n = 1; n <= 7; n++) {
       const lines = Array.from({ length: n }, (_, i) => 100 + i * 3)
-      const text = await render(kept, others(lines))
-      assert.ok(text.includes(sentence(lines.map((l) => `src/a.ts:${l}`)) as string), String(n))
+      const text = unlinkedText(await render(kept, others(lines)))
+      assert.ok(text.includes(bodySentence(lines.map((l) => `src/a.ts:${l}`))), String(n))
     }
   })
 
-  it('shows an awkward path as place() does: one code span, no link, no escapes', async () => {
+  it('shows an awkward path by its short name in one code span, linked, with no escapes', async () => {
     const path = 'src/@scope/www.site/x_y#12.ts'
     const text = await render(kept, others([12 + 28], { path }))
-    assert.ok(text.includes(`The same problem also shows at \`${path}:40\`.`), text)
-    assert.deepEqual(renderingProblems(sentenceIn(text)), [])
+    assert.ok(unlinkedText(text).includes('The same goes for `x_y#12.ts:40`.'), text)
+    assert.deepEqual(renderingProblems(sentenceIn(unlinkedText(text))), [])
     assert.ok(!text.includes('\\'))
   })
 
-  it('renders a path with a backtick, a "<" or 300 characters as place() does, and still posts', async () => {
+  it('renders a path with a backtick, a "<" or 300 characters in one code span, and still posts', async () => {
     const long = `${'x'.repeat(300)}.ts`
     const cases: [string, string][] = [
-      ['src/a`b.ts', "src/a'b.ts:40"],
-      ['src/<x>.ts', 'src/&lt;x>.ts:40'],
+      ['src/a`b.ts', "a'b.ts:40"],
+      ['src/<x>.ts', '&lt;x>.ts:40'],
       [long, `${`${long}:40`.slice(0, 200)}...`],
     ]
     for (const [path, expected] of cases) {
-      const text = await render(kept, others([40], { path }))
-      assert.ok(
-        text.includes(`The same problem also shows at \`${expected}\`.`),
-        `${path}\n${text}`,
-      )
+      const text = unlinkedText(await render(kept, others([40], { path })))
+      assert.ok(text.includes(`The same goes for \`${expected}\`.`), `${path}\n${text}`)
     }
   })
 })
@@ -1110,13 +1085,13 @@ describe('the same decisions with folding on and off, over many panels', () => {
                 ...on.findings.questions,
               ].find((f) => f.id === keeperId)
               if (keeper === undefined || call === undefined) continue
-              const expected = sentence(outside(keeper, members))
-              if (expected !== null) {
+              const places = outside(keeper, members)
+              if (places.length > 0) {
                 renderedChecks++
                 // a comment on the line says it, or the review's text where there is none
+                const expected = bodySentence(places)
                 assert.ok(
-                  text.includes(expected) ||
-                    unlinkedText(text).includes(bodySentence(outside(keeper, members))),
+                  unlinkedText(text).includes(expected),
                   `round ${round} ${publish}: ${expected}`,
                 )
               }

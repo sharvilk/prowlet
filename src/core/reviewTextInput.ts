@@ -37,6 +37,7 @@ import type {
   ReviewResult,
   ReviewTextInput,
   ScanPlaceText,
+  Standing,
   TextFinding,
 } from './reviewText.js'
 
@@ -219,6 +220,7 @@ export function textFinding(
       ? finding.body
       : null
   const diagram = !compact && full && input.diagrams ? (finding.diagram ?? null) : null
+  const fix = !compact && full ? (finding.fix ?? null) : null
   const also = compact || full ? otherPlaces(finding, input.findings.folded) : []
   return {
     title: finding.title,
@@ -226,7 +228,7 @@ export function textFinding(
     line: finding.line,
     endLine: finding.endLine,
     text,
-    fix: null,
+    fix,
     onLine,
     ...(why ? { why } : {}),
     ...(also.length === 0
@@ -401,6 +403,34 @@ function resultOf(headline: Headline): ReviewResult {
   return headline
 }
 
+/**
+ * Whether nothing can be said to wait: the owner does not have PRowlet say what to fix first, or a serious finding
+ * stands and none was named.
+ */
+function isUnranked(input: TextSource): boolean {
+  const result = resultOf(input.headline)
+  if (result === 'approved' || result === 'approved_with_comments') return false
+  const first = fixFirstIds(input)
+  const asks = requestingIds(input)
+  return (
+    !input.fixFirst ||
+    (first.size === 0 &&
+      input.findings.blocking.some(
+        (f) => !asks.has(f.id) && (f.severity === 'major' || f.severity === 'blocker'),
+      ))
+  )
+}
+
+/** How a finding with a comment on its line stands, which its comment says in a sign and a sentence. */
+export function standingOf(input: TextSource, finding: CleanedFinding): Standing {
+  if (!isAboveNit(finding.severity)) return 'nit'
+  if (requestingIds(input).has(finding.id) || fixFirstIds(input).has(finding.id)) {
+    return input.merged === null ? 'fix' : 'follow_up'
+  }
+  // an approval leaves nothing unranked, but with the setting off no comment says what can wait
+  return !input.fixFirst || isUnranked(input) ? 'unknown' : 'wait'
+}
+
 const bySeverity = (a: CleanedFinding, b: CleanedFinding): number =>
   SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity)
 
@@ -427,14 +457,8 @@ export function reviewTextInput(
       ...(why === undefined ? {} : { why }),
     })
   const urgent = (finding: CleanedFinding): TextFinding => listed(finding, whyFirst(input, finding))
-  const approving = result === 'approved' || result === 'approved_with_comments'
   const rest = blocking.filter((finding) => !asks.has(finding.id) && !first.has(finding.id))
-  // Nothing can be said to wait when the owner does not have PRowlet say what to fix first, or a serious finding
-  // stands and none was named.
-  const unranked =
-    !approving &&
-    (!input.fixFirst ||
-      (first.size === 0 && rest.some((f) => f.severity === 'major' || f.severity === 'blocker')))
+  const unranked = isUnranked(input)
   const fixFirst = requesting.length > 0 ? requesting : marked
   const fixing = fixFirst.length + answer.length > 0
   const lead = notApprovedOf(input, posted, fixing)

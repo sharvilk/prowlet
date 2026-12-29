@@ -31,26 +31,24 @@
 
 import { isOwnPull } from './publication-policy.js'
 import type { OutsideDiff } from './outsideDiff.js'
-import { OUTSIDE_PLACE_CLEARS, outsideMarkdown, outsideOf } from './outsideDiff.js'
+import { outsideOf } from './outsideDiff.js'
 import { NOT_APPROVED_WHY, notApprovedSentence, onlyChecksRunning } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { fingerprintOf } from './earlierFindings.js'
 import type { Finding, Severity } from './findings.js'
-import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
+import { CATEGORIES, LIMITS, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES } from './pretrust.js'
 import type { HiddenInCode, ScanStops } from './pretrust.js'
 import { readScan } from './stopCard.js'
-import { fenceFor } from './prompts.js'
-import { detailLength, joinReview, reviewBlocks } from './reviewText.js'
+import { detailLength, diagramBlock, joinReview, lineComment, reviewBlocks } from './reviewText.js'
 import {
-  firstSentence,
   fixFirstIds,
-  otherPlaces,
   requestingIds,
   reviewTextInput,
+  standingOf,
   textFinding,
 } from './reviewTextInput.js'
 import type { Fit, Headline } from './reviewTextInput.js'
@@ -112,6 +110,14 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
     if (typeof f.diagram !== 'string' || !stable(f.diagram, 'diagram') || !diagramFits(f.diagram)) {
       return null
     }
+  }
+  // a fix that does not hold up is left out: it never costs the finding
+  const { fix } = f
+  if (
+    fix !== undefined &&
+    !(typeof fix === 'string' && fix !== '' && fix.length <= LIMITS.fix && stable(fix, 'line'))
+  ) {
+    delete f.fix
   }
   if (f.mustFix !== undefined) {
     const { mustFix } = f
@@ -618,150 +624,51 @@ function outcome<K extends Exclude<PublishOutcome['kind'], Fixed>>(
 
 export { inert, shown }
 
-/** The commit a review's links point at. */
-type Reviewed = { repo: string; head: string }
-
-function place(finding: CleanedFinding, at: Reviewed): string {
-  if (finding.outside !== undefined) {
-    const { path, outside } = finding
-    return outsideMarkdown(shown(path), { path, outside }, at.repo, at.head)
-  }
-  if (finding.line === null) return shown(finding.path)
-  const end =
-    finding.endLine !== null && finding.endLine > finding.line ? `-${finding.endLine}` : ''
-  return shown(`${finding.path}:${finding.line}${end}`)
-}
-
-/** How a finding is listed: a plain finding, a question (not disproved), or a refuted one (a draft only). */
-type Kind = 'finding' | 'question' | 'refuted'
-
-const LABELS: Readonly<Record<Kind, (severity: string) => string>> = {
-  finding: (severity) => severity,
-  question: (severity) => `Question (${severity})`,
-  refuted: (severity) => `Refuted (${severity})`,
-}
-
-function heading(finding: CleanedFinding, kind: Kind = 'finding'): string {
-  return `**${inert(`${LABELS[kind](finding.severity)}: ${finding.title}`)}**`
-}
-
 /** The fixed sentence that opens a question's text, so it reads as one. */
 export const QUESTION_LEAD =
   'PRowlet could not rule this out. Could you confirm whether it is a problem?'
 
-/** The most other places the sentence names; the rest are counted. */
-const MAX_NAMED = 3
+export { diagramBlock }
 
 type Folded = NonNullable<PublishFindings['folded']>
 
-/**
- * The sentence naming where the findings folded into `kept` point, or null when there is nothing to add: each place
- * outside the kept lines once, ordered by path then line, at most three named and the rest counted, with their files
- * named when they are three or fewer. It is built here, from `shown`, because a code span cannot be part of a
- * cleaned body.
- */
-function alsoShows(kept: CleanedFinding, folded: Folded | undefined, at: Reviewed): string | null {
-  const places: string[] = []
-  const files: string[] = []
-  const ordered = otherPlaces(kept, folded)
-  for (const member of ordered) {
-    const text = place(member, at)
-    if (places.includes(text)) continue
-    places.push(text)
-    files.push(shown(member.path))
-  }
-  if (places.length === 0) return null
-  const named = places.slice(0, MAX_NAMED)
-  const more = places.length - named.length
-  const moreFiles = [...new Set(files.slice(named.length))]
-  const inFiles = moreFiles.length <= 3 ? ` in ${moreFiles.join(', ')}` : ''
-  const list =
-    more > 0
-      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}${inFiles}`
-      : named.length === 1
-        ? (named[0] as string)
-        : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
-  const clears =
-    kept.outside === undefined && ordered.some((member) => member.outside !== undefined)
-      ? ` ${OUTSIDE_PLACE_CLEARS}`
-      : ''
-  return `The same problem also shows at ${list}.${clears}`
-}
-
-/** What a finding's text is made of besides the words: the folded places, and whether its diagram is shown. */
-type Detail = { folded: Folded | undefined; diagrams: boolean; at: Reviewed }
-
-/** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
-export function diagramBlock(diagram: string): string {
-  const fence = fenceFor(diagram)
-  return `${fence}text\n${diagram}\n${fence}`
-}
-
-/**
- * A finding's text: its own words, the sentence naming the places folded into it when there is one, then its
- * diagram when it has one and diagrams are shown.
- */
-function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
-  const also = alsoShows(finding, detail.folded, detail.at)
-  const diagram = detail.diagrams && isText(finding.diagram) ? finding.diagram : null
-  return [
-    `${lead}${inert(finding.body)}`,
-    ...(also === null ? [] : [also]),
-    ...(diagram === null ? [] : [diagramBlock(diagram)]),
-  ].join('\n\n')
-}
-
-const reviewedOf = (input: ReadInput): Reviewed => ({
-  repo: input.job.repo,
-  head: input.reviewedHead,
-})
-
-const detailOf = (input: ReadInput): Detail => ({
-  folded: input.findings.folded,
-  diagrams: input.diagrams,
-  at: reviewedOf(input),
-})
-
-/** Whether a finding is a nit shown short: by its place and title, and not its whole body. */
-const compactNit = (input: ReadInput, finding: CleanedFinding): boolean =>
-  input.nitDetail !== 'full' && !isAboveNit(finding.severity)
-
-/** What a compact nit shows after its heading: its first sentence (`short` only), then the sentence naming folded places. */
-function nitText(input: ReadInput, finding: CleanedFinding): string[] {
-  const also = alsoShows(finding, input.findings.folded, reviewedOf(input))
-  return [
-    ...(input.nitDetail === 'title' ? [] : [inert(firstSentence(finding.body))]),
-    ...(also === null ? [] : [also]),
-  ].filter((text) => text !== '')
-}
-
-/** A compact nit: its heading, then what `nitText` shows, as paragraphs. */
-const compactNitText = (input: ReadInput, finding: CleanedFinding, head: string): string =>
-  [head, ...nitText(input, finding)].join('\n\n')
+/** Every path the review names, so that a comment and the review shorten a file the same way. */
+const namedPaths = (findings: PublishFindings): string[] =>
+  [
+    ...findings.blocking,
+    ...findings.questions,
+    ...findings.dropped,
+    ...findings.nits,
+    ...Object.values(findings.folded ?? {}).flat(),
+  ].map((finding) => finding.path)
 
 function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
 }
 
-/** A finding's heading on its changed line, which also says when it is one to fix before merging. */
-function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
-  if (!fixFirstIds(input).has(finding.id)) return heading(finding)
-  return heading(finding).replace(
-    ': ',
-    `, ${input.merged === null ? 'fix before merging' : 'fix first'}: `,
-  )
-}
-
 function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
   const line = finding.line ?? 1
   const end = finding.endLine
+  const at = {
+    repo: input.job.repo,
+    head: input.reviewedHead,
+    read: {
+      total: 0,
+      inFull: 0,
+      diffOnly: [],
+      nothingToOpen: input.deleted.map((path) => ({ path, why: 'deleted' as const })),
+    },
+  }
   const base: ReviewComment = {
     path: finding.path,
     line: end !== null && end > line ? end : line,
     side: 'RIGHT',
-    body: compactNit(input, finding)
-      ? compactNitText(input, finding, heading(finding))
-      : `${inlineHeading(input, finding)}\n\n${textOf(finding, '', detailOf(input))}`,
+    body: lineComment(
+      textFinding(input, finding, { full: true, onLine: false }),
+      standingOf(input, finding),
+      at,
+      namedPaths(input.findings),
+    ),
   }
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
 }

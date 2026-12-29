@@ -281,17 +281,28 @@ function alsoSentence(finding: TextFinding, at: Places): string | null {
   return `The same goes for ${list}.${clears}`
 }
 
+/** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
+export function diagramBlock(diagram: string): string {
+  const fence = fenceFor(diagram)
+  return `${fence}text\n${diagram}\n${fence}`
+}
+
+/** What happens, what would fix it, the diagram and the other places: the same words wherever a finding is written. */
+function explanation(finding: TextFinding, at: Places): (string | null)[] {
+  return [
+    finding.text ? inert(finding.text) : null,
+    finding.fix ? `**What would fix it:** ${inert(finding.fix)}` : null,
+    finding.diagram ? diagramBlock(finding.diagram) : null,
+    alsoSentence(finding, at),
+  ]
+}
+
 /** What a finding says under its line: nothing when a comment on the changed line says it. */
 function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): string | null {
-  const parts: (string | null | undefined)[] = [finding.why ? inert(finding.why) : null]
+  const parts: (string | null)[] = [finding.why ? inert(finding.why) : null]
   if (!finding.onLine) {
-    const diagram = finding.diagram
-    const fence = diagram ? fenceFor(diagram) : ''
     parts.push(
-      finding.text ? inert(finding.text) : null,
-      finding.fix ? `**What would fix it:** ${inert(finding.fix)}` : null,
-      alsoSentence(finding, at),
-      diagram ? `${fence}text\n${diagram}\n${fence}` : null,
+      ...explanation(finding, at),
       finding.outside !== undefined && !severityIsNit ? OUTSIDE_CLEARS : null,
     )
   }
@@ -299,13 +310,68 @@ function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): str
   return said.length === 0 ? null : said.join('\n\n')
 }
 
+/** A title as a line of its own writes it: on one line, without the full stop that ends it. */
+const titled = (title: string): string =>
+  inert(title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, '')
+
 /** `Title: file.ts:12`. */
 function itemOf(finding: TextFinding, at: Places, nit = false): Item {
-  const title = inert(finding.title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, '')
+  const title = titled(finding.title)
   return {
     line: nit ? `${link(finding, at)} ${title}` : `${title}: ${link(finding, at)}`,
     detail: detailOf(finding, at, nit),
   }
+}
+
+// ── Comments on lines ────────────────────────────────────────────────────────────────────────────
+
+/** How a finding with a comment on its line stands: a nit, or above a nit and to fix first, able to wait, or neither said. */
+export type Standing = 'fix' | 'follow_up' | 'wait' | 'unknown' | 'nit'
+
+const STANDINGS: Readonly<Record<Standing, { sign: string; said: string | null }>> = {
+  fix: { sign: '🔴', said: 'This needs a fix before merging.' },
+  /** The pull request was merged while it was being read. */
+  follow_up: { sign: '🔴', said: 'Fix first.' },
+  wait: { sign: '🟡', said: 'This can wait.' },
+  unknown: { sign: '💬', said: null },
+  nit: { sign: '🟡', said: null },
+}
+
+/**
+ * The comment on a finding's line: the sign and the title, how it stands, what happens, what would fix it, the diagram
+ * and the other places. `paths` are every path the review names, so that a file has the same short name in the comment
+ * as in the review.
+ */
+export function lineComment(
+  finding: TextFinding,
+  standing: Standing,
+  input: Places['input'],
+  paths: Iterable<string>,
+): string {
+  const { sign, said } = STANDINGS[standing]
+  const first = `${sign} **${titled(finding.title)}**`
+  const at: Places = { input, name: shortNames(paths) }
+  return [said === null ? first : `${first}\n${said}`, ...explanation(finding, at)]
+    .filter((part) => !!part)
+    .join('\n\n')
+}
+
+const COMMENT_TITLE = new RegExp(
+  `^(?:${[...new Set(Object.values(STANDINGS).map((one) => one.sign))].join('|')}) \\*\\*(.+)\\*\\*$`,
+  'u',
+)
+/** The first line of a comment as versions up to 0.1.0-beta.25 wrote it: `**major, fix first: Title**`. */
+const COMMENT_TITLE_UP_TO_BETA_25 =
+  /^\*\*(?:blocker|major|minor|nit)(?:, (?:fix before merging|fix first))?: (.+)\*\*$/
+
+/**
+ * The title of a comment on a line that PRowlet wrote, as the comment writes it (Markdown, escapes and all), or null
+ * for any other text. Whose comment it is stays the caller's to check.
+ */
+export function titleInComment(body: unknown): string | null {
+  if (typeof body !== 'string') return null
+  const first = body.split(/\r?\n/, 1)[0] ?? ''
+  return (COMMENT_TITLE.exec(first) ?? COMMENT_TITLE_UP_TO_BETA_25.exec(first))?.[1] ?? null
 }
 
 // ── Title and lead ───────────────────────────────────────────────────────────────────────────────

@@ -9,12 +9,12 @@
 
    **What would fix it:** Save an idempotency key first and pass it to the bank.
 
-   The same goes for [`refund.ts:77`](https://github.com/acme/shop/blob/af2655dccccccccccccccccccccccccccccccccc/src/billing/refund.ts#L77), [`refund.ts:90`](https://github.com/acme/shop/blob/af2655dccccccccccccccccccccccccccccccccc/src/billing/refund.ts#L90) and one more place.
-
    ```text
    queue -> bank
    queue -> bank
    ```
+
+   The same goes for [`refund.ts:77`](https://github.com/acme/shop/blob/af2655dccccccccccccccccccccccccccccccccc/src/billing/refund.ts#L77), [`refund.ts:90`](https://github.com/acme/shop/blob/af2655dccccccccccccccccccccccccccccccccc/src/billing/refund.ts#L90) and one more place.
 
 2. The other caller still sends cents: Not in the changed files: [pay.ts](https://github.com/acme/shop/blob/af2655dccccccccccccccccccccccccccccccccc/src/legacy/pay.ts)
    It was not changed.
