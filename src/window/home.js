@@ -921,7 +921,8 @@ function tableCard(inbox, now, ui) {
 }
 
 /** The share of an hour a review has run, for the ring. */
-const reviewShare = (job, now) => Math.min(1, Math.max(0, (now - Date.parse(job.at)) / 3_600_000))
+export const reviewShare = (job, now) =>
+  Math.min(1, Math.max(0, (now - Date.parse(job.at)) / 3_600_000))
 
 /** The line under the owl: what is next, why it waits, and how many more. */
 function nextInLine(inbox, now, state) {

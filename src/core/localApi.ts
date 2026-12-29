@@ -72,7 +72,8 @@ import { apiTurn } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
-import { figuresFrom } from './rowFigures.js'
+import { attemptsOf } from './usageReport.js'
+import { courseOf, figuresFrom } from './rowFigures.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
@@ -213,6 +214,9 @@ export const PULL_JOBS = 100
 export const PULSE_CACHE_MS = 5000
 /** The most pull request documents kept at once; a window shows a few at a time. */
 export const PULL_CACHE_ENTRIES = 32
+/** The reviews "The last ten took" counts, and how far back it looks for them. */
+const RECENT_TOOK_ROWS = 10
+const RECENT_TOOK_DAYS = 7
 /** The longest author name a list row carries. */
 const LIST_AUTHOR_MAX = 100
 
@@ -239,6 +243,7 @@ export const PAGE_FILES = [
   'pull.css',
   'screens.css',
   'parts.js',
+  'pullStatus.js',
   'icons.js',
   'owl.js',
   'app.js',
@@ -281,6 +286,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/pull.css', { file: 'pull.css', type: CSS }],
   ['/screens.css', { file: 'screens.css', type: CSS }],
   ['/parts.js', { file: 'parts.js', type: JS }],
+  ['/pullStatus.js', { file: 'pullStatus.js', type: JS }],
   ['/icons.js', { file: 'icons.js', type: JS }],
   ['/owl.js', { file: 'owl.js', type: JS }],
   ['/app.js', { file: 'app.js', type: JS }],
@@ -1082,6 +1088,20 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return body
   }
 
+  /** How long the newest ten finished reviews of the last week took, oldest first; those with no known end are left out. */
+  const recentTook = (store: ApiStore, now: number): number[] => {
+    const since = now - RECENT_TOOK_DAYS * DAY_MS
+    const newest = attemptsOf(attemptsStartingFrom(store.listUsage(since - DAY_MS), since))
+      .filter((a) => a.outcome === 'done')
+      .sort((a, b) => b.at - a.at)
+      .slice(0, RECENT_TOOK_ROWS)
+    const figuresOf = figuresFrom(store.listReviewRuns(newest.map((a) => a.jobId)), now)
+    return newest
+      .reverse()
+      .map((a) => figuresOf(a.jobId, a.at).tookMs)
+      .filter((ms) => ms !== null)
+  }
+
   /** The attempts as the page lists them, each with the clock time it took. */
   const attemptRows = (store: ApiStore, attempts: readonly UsageAttempt[], now: number) => {
     const runs = store.listReviewRuns(attempts.map((a) => a.jobId))
@@ -1290,6 +1310,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       PULL_EVENT_ROWS,
     )
     const jobs = store.listPullJobs(key, number, PULL_JOBS + 1)
+    const runs = store.listReviewRuns(jobs.slice(0, PULL_JOBS).map((j) => j.id))
     const view = pullView({
       repo: key,
       number,
@@ -1304,7 +1325,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       headline: config.notify.headline,
       own: ownModeOf(store, config.watch, key, number),
       places: reviewPlaces(config.schedule),
-      figuresOf: figuresFrom(store.listReviewRuns(jobs.slice(0, PULL_JOBS).map((j) => j.id)), now),
+      figuresOf: figuresFrom(runs, now),
       findings: findingsViewOf(
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),
@@ -1337,6 +1358,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
       request: requestStateOf(store.newestChangeRequest(key, number)),
       detail,
+      course: courseOf(runs, newestJob?.id),
+      // only the page of a running review shows how long the others took, so only it reads them
+      ...(newestJob?.state === 'reviewing' ? { recentTookMs: recentTook(store, now) } : {}),
       story: pullStory(
         view,
         detail,
