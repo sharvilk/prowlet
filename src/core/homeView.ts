@@ -191,6 +191,20 @@ export type HomeGroup = {
   more: number
 }
 
+const oldestOf = (items: readonly HomeItem[]): HomeItem[] =>
+  [...items].sort((a, b) => a.at - b.at || a.id - b.id)
+
+/** The jobs behind the rows `groupNeedsYou` lists, so their figures are read for those and not for every waiting item. */
+export function listedJobIds(items: readonly HomeItem[]): number[] {
+  const by = new Map<HomeGroupKey, HomeItem[]>()
+  for (const item of items) by.set(groupOf(item), [...(by.get(groupOf(item)) ?? []), item])
+  return [...by.values()].flatMap((members) =>
+    oldestOf(members)
+      .slice(0, GROUP_ROWS)
+      .flatMap((m) => (m.jobId === null ? [] : [m.jobId])),
+  )
+}
+
 /** The waiting items grouped; a group with nothing in it is left out. `authorOf` is asked for the listed rows only. */
 export function groupNeedsYou(
   items: readonly HomeItem[],
@@ -208,7 +222,7 @@ export function groupNeedsYou(
   for (const key of GROUP_ORDER) {
     const members = by.get(key)
     if (members === undefined) continue
-    const oldest = [...members].sort((a, b) => a.at - b.at || a.id - b.id)
+    const oldest = oldestOf(members)
     const repos = new Map<string, number>()
     for (const m of members) if (m.repo !== null) repos.set(m.repo, (repos.get(m.repo) ?? 0) + 1)
     groups.push({

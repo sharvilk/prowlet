@@ -26,7 +26,7 @@ import type { WaitsFor } from './queueWaits.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
-import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS } from './homeView.js'
+import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS, listedJobIds } from './homeView.js'
 import type { FinishedLists, HomeDocument, HomeFinished, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, DEFAULT_HEADLINE_STYLE, heldHeadline, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, HeadlineStyle, NotifyKind } from './notifyEvent.js'
@@ -759,8 +759,10 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const reviewing = jobs.filter((j) => j.state === 'reviewing')
   // every row's figures from one read: the jobs behind the waiting items, the finished rows, the line and the owner's own
   const shownJobs = [
-    ...needsYou.map((i) => i.jobId),
-    ...Object.values(source?.finished ?? {}).flatMap((rows) => rows.map((n) => n.jobId)),
+    ...listedJobIds(needsYou),
+    ...Object.values(source?.finished ?? {}).flatMap((rows) =>
+      rows.slice(0, HOME_FINISHED_ROWS).map((n) => n.jobId),
+    ),
     ...(input.own ?? []).slice(0, OWN_REVIEWS_MAX).map((r) => r.jobId),
     ...[...reviewing, ...queued.slice(0, NEXT_JOBS)].map((j) => j.id),
   ].filter((id): id is number => id !== null)

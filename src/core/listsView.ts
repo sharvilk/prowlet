@@ -165,8 +165,8 @@ export type ListDeps = {
   authorOf: (repo: string, number: number) => string | null
   /** The job and findings of its newest review record. */
   recordOf: (repo: string, number: number) => RecordFindings | null
-  /** The times and cost of a row's job, read for all the rows at once. */
-  figuresOf: FiguresOf
+  /** The times and costs of the jobs of the rows a document lists, read for all of them at once: each document asks once. */
+  figuresFor: (rows: readonly { jobId: number | null }[]) => FiguresOf
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -274,7 +274,12 @@ const recordFor = (item: InboxItem, deps: ListDeps): RecordFindings | null =>
 const topFor = (item: InboxItem, record: RecordFindings | null): TopFinding | null =>
   item.kind === 'draft_ready' ? topFindingOf(record) : null
 
-function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | null): ListRow {
+function rowOf(
+  { item, group }: Entry,
+  deps: ListDeps,
+  record: RecordFindings | null,
+  figuresOf: FiguresOf,
+): ListRow {
   return {
     id: item.id,
     group,
@@ -290,7 +295,7 @@ function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | 
     review: item.review,
     at: iso(item.at),
     url: item.url,
-    ...deps.figuresOf(item.jobId, item.raisedAt),
+    ...figuresOf(item.jobId, item.raisedAt),
   }
 }
 
@@ -309,9 +314,10 @@ export function needsYouDocument(
     const count = entries.filter((e) => e.group === key).length
     return count === 0 ? [] : [{ key, part: GROUP_PART[key], count }]
   })
-  const ordered = GROUP_ORDER.flatMap((key) =>
+  const listed = GROUP_ORDER.flatMap((key) =>
     entries.filter((e) => e.group === key).sort(oldestFirst),
-  )
+  ).slice(0, NEEDS_YOU_ROWS)
+  const figuresOf = deps.figuresFor(listed.map((e) => e.item))
   return {
     version: LISTS_VERSION,
     generatedAt: iso(now),
@@ -322,7 +328,7 @@ export function needsYouDocument(
     groups,
     repos: reposOf(entries),
     authors: authorsOf(entries, deps),
-    rows: ordered.slice(0, NEEDS_YOU_ROWS).map((e) => rowOf(e, deps, recordFor(e.item, deps))),
+    rows: listed.map((e) => rowOf(e, deps, recordFor(e.item, deps), figuresOf)),
   }
 }
 
@@ -354,6 +360,7 @@ export function peopleDocument(
 ): PeopleDocument {
   const waiting = entriesOf(items).sort(oldestFirst)
   const carried = new Set(waiting.slice(0, PEOPLE_ROWS))
+  const figuresOf = deps.figuresFor([...carried].map((e) => e.item))
   const written: Written[] = waiting.map((entry) => ({
     author: authorFor(entry.item, deps),
     entry,
@@ -382,7 +389,7 @@ export function peopleDocument(
         .filter((e) => carried.has(e))
         .map((e) => {
           const record = e.item.kind === 'draft_ready' ? recordFor(e.item, deps) : null
-          return rowOf(e, { ...deps, authorOf: () => author }, record)
+          return rowOf(e, { ...deps, authorOf: () => author }, record, figuresOf)
         }),
     })),
   }
@@ -435,6 +442,8 @@ export function groupPageDocument(
   const entries = entriesOf(items)
     .filter((e) => e.group === group)
     .sort(oldestFirst)
+  const listed = entries.slice(0, GROUP_PAGE_ROWS)
+  const figuresOf = deps.figuresFor(listed.map((e) => e.item))
   return {
     version: LISTS_VERSION,
     generatedAt: iso(now),
@@ -443,9 +452,9 @@ export function groupPageDocument(
     part: GROUP_PART[group],
     total: entries.length,
     repos: reposOf(entries),
-    rows: entries.slice(0, GROUP_PAGE_ROWS).map((e) => {
+    rows: listed.map((e) => {
       const record = recordFor(e.item, deps)
-      return { ...rowOf(e, deps, record), preview: previewOf(record, e.item.jobId) }
+      return { ...rowOf(e, deps, record, figuresOf), preview: previewOf(record, e.item.jobId) }
     }),
   }
 }

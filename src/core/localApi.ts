@@ -942,7 +942,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   /** What a list reads about its pull requests, with the authors and the figures of all its rows read at once. */
   const listDepsFor = (
     store: ApiStore,
-    rows: readonly { repo: string | null; number: number | null; jobId: number | null }[],
+    rows: readonly { repo: string | null; number: number | null }[],
     now: number,
   ): ListDeps => {
     const pulls = rows.flatMap((r) =>
@@ -953,11 +953,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         .listPullAuthors(pulls)
         .map((p) => [`${p.repo}#${p.number}`, cleanText(p.author, LIST_AUTHOR_MAX)]),
     )
-    const jobIds = rows.flatMap((r) => (r.jobId === null ? [] : [r.jobId]))
     return {
       authorOf: (repo, number) => authors.get(`${repo}#${number}`) ?? null,
       recordOf: (repo, number) => store.getLatestRecordFindings(repo, number),
-      figuresOf: figuresFrom(store.listReviewRuns(jobIds), now),
+      figuresFor: (listed) =>
+        figuresFrom(
+          store.listReviewRuns(listed.flatMap((r) => (r.jobId === null ? [] : [r.jobId]))),
+          now,
+        ),
     }
   }
 
@@ -1029,7 +1032,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         rows,
         counts,
         listDeps.authorOf,
-        listDeps.figuresOf,
+        listDeps.figuresFor(rows),
         now,
         held,
         sinceOf,
