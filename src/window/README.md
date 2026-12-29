@@ -187,6 +187,7 @@ prices ("(partial)" when a figure is missing). The state word is the first of: *
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, a usage limit that holds and the
 cost stay. At 560 px and under the time zone and "Usage limit clear" are hidden too, so the bar takes two rows, not three.
+Where dropping those is not enough (beside the side menu, or at 200% zoom), the bar takes a second row.
 
 **The brand.** The lockup at the top of the side menu is the owl beside the name "PRowlet" in Inter 600, near white.
 The palette is tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green
