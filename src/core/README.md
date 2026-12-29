@@ -7943,7 +7943,9 @@ taken for a live review for that much longer. A stop is not slower: it ends the 
 pass starts.
 
 Worked example, 29 unread files and a model that opens the first 4 of each list: four passes ask for 8, 8, 8 and 5 files
-(16 are opened), then two more ask again for 8 and 5 of the 13 left (8 are opened), and 5 stay unread.
+(16 are opened), and a fifth asks again for 8 of the 13 left (4 are opened). The other 4 of that list were asked for
+twice, so no approval can come of more reading: under `for_approval` it ends with 9 unread. Under `always` a sixth pass
+asks for the remaining 5, and 5 stay unread.
 
 Each list is a pass of its own: it is paid for, timed out and recorded like any pass. The lens record, the footer and the
 pull request's page say "top-up" once, with the findings, cost and Reads of the lists that answered added up; `prowlet
