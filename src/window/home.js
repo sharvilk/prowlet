@@ -743,6 +743,7 @@ function todayBodies(inbox, now, ui) {
             'a',
             { class: 'hm-sec-all', href: LIST_HREF.needs, 'data-key': 'all-needs' },
             `All ${listCount(inbox, 'needs')}`,
+            icon('chevron', 12),
           ),
         ),
       ]),
@@ -924,6 +925,7 @@ function tableCard(inbox, now, ui) {
             h('span', { class: 'hm-view-word' }, 'View '),
             `all ${listCount(inbox, list)}`,
             h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
+            icon('chevron', 12),
           ),
     ),
     h(

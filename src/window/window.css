@@ -1150,11 +1150,11 @@ td {
   padding: 6px 12px;
   border-bottom: 1px solid var(--line-row);
 }
+/* a column heading, the same in every table */
 thead th {
-  font-size: 11px;
-  color: var(--mut);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 400;
 }
 tbody th {
   color: var(--hd);
