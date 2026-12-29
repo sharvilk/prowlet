@@ -130,11 +130,12 @@ export function sideBySide(w: World) {
     config: string,
     setup: () => void,
     steps: ((booted: Awaited<ReturnType<typeof boot>>) => void | Promise<void>)[],
-    over: { stopAt?: number; every?: number } = {},
+    over: { stopAt?: number; every?: number; reclaim?: BootOptions['reclaim'] } = {},
   ) {
     let broke: unknown
     const booted = await boot(w, {
       reviewer,
+      ...(over.reclaim === undefined ? {} : { reclaim: over.reclaim }),
       advance: (n) => {
         try {
           const step = steps[n - 1]

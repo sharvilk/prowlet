@@ -31,7 +31,7 @@ for (const [name, lines, noted] of [
           changed_files: 1,
         }),
       )
-      const atOnce: AtOnce = { id: null, passed: new Set(), resting: new Map() }
+      const atOnce: AtOnce = { id: null, held: [], passed: new Set(), resting: new Map() }
       const job = await claimReviewJob(
         {
           ...deps,

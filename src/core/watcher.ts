@@ -914,9 +914,8 @@ async function claimNextJob(
   beside: Beside | undefined,
   atOnce: AtOnce | undefined,
 ): Promise<ReviewJob | undefined> {
-  const bigRuns =
-    atOnce !== undefined && deps.store.listJobs(['reviewing']).some((job) => job.id === atOnce.id)
-  if (atOnce !== undefined && !bigRuns) atOnce.passed.clear()
+  const bigBehind = atOnce === undefined ? undefined : bigUnderWay(deps.store, atOnce)
+  if (atOnce !== undefined && bigBehind === undefined) atOnce.passed.clear()
   const resting = atOnce === undefined ? [] : stillResting(deps.store, atOnce.resting)
   const sweep = deps.limits.claimSweepJobs ?? Infinity
   // Nothing is claimed under a login that has not been checked against the pin: a pass checks `/user` first.
@@ -965,15 +964,11 @@ async function claimNextJob(
       continue
     }
     // One big review at a time: while one is under way another big one waits, asked for or not.
-    if (large && bigRuns) {
+    if (large && atOnce !== undefined && bigBehind !== undefined) {
       deps.store.unclaim(job.id, now)
       atOnce.passed.add(job.id)
       // only the views read this
-      if (atOnce.id !== null) {
-        deps.store.patchState({
-          bigWait: { behind: atOnce.id, ids: [...atOnce.passed].slice(-100) },
-        })
-      }
+      deps.store.patchState({ bigWait: { behind: bigBehind, ids: [...atOnce.passed].slice(-100) } })
       continue
     }
     // One that has waited long enough takes its turn like any other.
@@ -1059,9 +1054,24 @@ function holdOwn(deps: WatchDeps, login: string, now: number): number[] {
  * requests passed over because of it, kept until it ends; `id` counts only while that job is under review. `resting`
  * holds each job whose review failed while others ran, with those others' jobs: it is not claimed again until all of
  * them have ended, so that a retry never runs through a job's attempts while the reviews beside it cannot yet say
- * whether something shared is wrong.
+ * whether something shared is wrong. `held` is what the start found it could not put back, since a killed service's
+ * `claude` run may still be going.
  */
-export type AtOnce = { id: number | null; passed: Set<number>; resting: Map<number, Set<number>> }
+export type AtOnce = {
+  id: number | null
+  held: readonly number[]
+  passed: Set<number>
+  resting: Map<number, Set<number>>
+}
+
+/**
+ * The job of the big review under way, if there is one: the one a claim noted, or one that a killed service left with
+ * a `claude` run still going. What size the latter is, nothing says, so it counts as a big one until it is put back.
+ */
+function bigUnderWay(store: WatchStore, atOnce: AtOnce): number | undefined {
+  const running = new Set(store.listJobs(['reviewing']).map((job) => job.id))
+  return [atOnce.id, ...atOnce.held].find((id): id is number => id !== null && running.has(id))
+}
 
 /** Drops what has ended from the jobs that rest; only a claim makes a job `reviewing`, so none is missed. */
 function stillResting(store: WatchStore, resting: AtOnce['resting']): number[] {

@@ -7,9 +7,10 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { parseEnvelope } from '../../src/core/envelope.js'
+import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import { runLoop } from '../../src/core/loop.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
-import { APPROVE, MIN, enqueue, newFolder, world } from '../crashRig.js'
+import { APPROVE, MIN, T0, enqueue, newFolder, world } from '../crashRig.js'
 import type { World } from '../crashRig.js'
 import { fixedClock, scriptedRng } from '../fakes.js'
 import { sha } from '../fixtures/github.js'
@@ -124,6 +125,24 @@ describe('reviews side by side', () => {
       assert.equal(/#1 (queued|reviewing)/.test(states), followsUp, states)
     })
   }
+
+  it('counts a review a killed service may still be running as the big one', async () => {
+    let held = 0
+    const setup = (): void => {
+      s.queued(1, true)
+      s.queued(2, true)
+      s.queued(3)
+      // as a killed service left it: claimed, and its `claude` run still going
+      held = w.opened.at(-1)!.claimNext(T0)!.id
+    }
+    await s.start(
+      placesConfig(3),
+      setup,
+      [() => assert.deepEqual(s.numbers(), [3]), () => s.at(3).end()],
+      { reclaim: () => ({ ...NOTHING_RECLAIMED, heldJobs: [held] }) },
+    )
+    assert.equal(s.states(), '#1 reviewing, #2 queued, #3 done')
+  })
 
   it('runs one at a time with one place', async () => {
     const service = s.start(placesConfig(1), queue(1, 2), [], { stopAt: 1 })

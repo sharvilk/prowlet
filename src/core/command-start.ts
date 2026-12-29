@@ -192,7 +192,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   // keep between them.
   let underWay = 0
   let deferred: ProwletConfig | null = null
-  const atOnce: AtOnce = { id: null, passed: new Set(), resting: new Map() }
+  const atOnce: AtOnce = { id: null, held: [], passed: new Set(), resting: new Map() }
   const turn = async (): Promise<void> => {
     const read = await reread(state)
     if (read.kind !== 'text') {
@@ -280,6 +280,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   forgetIdentity(state)
   const held = await reclaimKilledPasses(state)
+  atOnce.held = held
   releaseInterruptedReviews(state, held)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
