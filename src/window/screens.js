@@ -673,7 +673,7 @@ export function usageView(doc, now, inbox = null) {
             id: 'cost-h',
             title: 'Cost per day',
             aside:
-              today === undefined || today.costUsd === null
+              today === undefined || today.attempts === 0 || today.costUsd === null
                 ? null
                 : `Today so far ${dollars(today.costUsd)}, ${plural(today.reviews, 'review', 'reviews')}`,
             extra: 'cost-card scr',
@@ -699,12 +699,15 @@ export function tookWords(ms) {
   return `${Math.floor(minutes / 60)} h ${minutes % 60} m`
 }
 
+/** How an attempt ended, and which one it was when it was not the first. */
+const attemptWords = (a) =>
+  `${ATTEMPT_WORDS[a.outcome] ?? 'Unknown'}${a.attempt > 1 ? `, attempt ${a.attempt}` : ''}`
+
 function attemptsCard(doc, now, keys) {
   const timed = doc.attempts.some((a) => tookWords(a.tookMs) !== '')
   const heads = [
     ['When'],
     ['Pull request'],
-    ['Attempt', 'num'],
     ['Result'],
     timed ? ['Took', 'num'] : null,
     ['Output tokens', 'num'],
@@ -743,8 +746,7 @@ function attemptsCard(doc, now, keys) {
                     pullName(a.repo, a.number, keys[row]),
                     a.title ? h('span', { class: 'att-title', title: a.title }, a.title) : null,
                   ),
-                  h('td', { class: 'num' }, String(a.attempt)),
-                  h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),
+                  h('td', {}, attemptWords(a)),
                   timed ? h('td', { class: 'num' }, tookWords(a.tookMs)) : null,
                   h(
                     'td',

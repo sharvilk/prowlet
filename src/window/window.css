@@ -1524,8 +1524,9 @@ dialog p {
     width: 38px;
     height: 38px;
   }
+  /* the word beside the owl starts right after the small ring, so the count stays over the ring */
   .owl-count {
-    left: 34px;
+    left: 27px;
   }
   .owl-word {
     max-width: 60px;

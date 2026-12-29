@@ -706,14 +706,15 @@ day) with a date each week below, and in steps of 5
 percent, a nonzero share never empty (the page allows no inline style, so a bar's height is a class), today's in a light
 colour; each bar has a spoken label ("Mon, Nov 9: $2.00 at
 API prices, 1 review, 2 attempts"), also its tooltip. Paler bars are days with a missing figure, and today, which is not over
-("today so far"). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
+("today so far"; the cost so far stands beside the heading only once an attempt is recorded today). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
 row records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel
 says so. The newest attempts show the pull request's title when its job is still kept, and their last column is Cost (the
 sentence on top says what a dollar there means). Below 1100 px the chart, the
 attempts table and the cards stack in one column, and the attempts table scrolls sideways inside its card. Limits, in
 plain sentences: the daily cap on reviews (from the inbox's Today figures) with how many are left today, the spend limit
 per review and the usage-limit state (until a time, or clear); when the inbox could not be read these say "not reported".
-Then the attempts table (newest 100), with "Took" (`tookMs`: "7 m", "under 1 m"; the column is left out when no attempt
+Then the attempts table (newest 100), where the result says which attempt it was when it was not the first
+("Finished, attempt 2"), with "Took" (`tookMs`: "7 m", "under 1 m"; the column is left out when no attempt
 was timed), with "Older entries are not shown. The totals above count all of
 them." when cut.
 

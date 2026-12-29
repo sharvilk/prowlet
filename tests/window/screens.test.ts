@@ -484,6 +484,34 @@ describe('Usage', () => {
     assert.ok(said(view).includes('1 of 40'))
   })
 
+  it('gives no cost so far beside the chart when nothing is recorded today', () => {
+    const day = { day: '2026-12-07', costUsd: 0, reviews: 0, attempts: 0, partial: false }
+    const view = screens.usageView(usageDoc({ daily: [day] }), NOW)
+    assert.equal(said(view).includes('Today so far'), false)
+  })
+
+  it('has no column for the attempt: the result says it when it was not the first', () => {
+    const doc = usageDoc() as { attempts: Record<string, unknown>[] }
+    const [first] = doc.attempts
+    const view = screens.usageView(
+      usageDoc({
+        attempts: [
+          { ...first, attempt: 1, outcome: 'done' },
+          { ...first, attempt: 2, outcome: 'done' },
+        ],
+      }),
+      NOW,
+    )
+    const words = said(view)
+    assert.equal(words.split(', attempt 2').length - 1, 1)
+    assert.equal(words.includes(', attempt 1'), false)
+    const heads = flat(view)
+      .filter((n) => n.tag === 'th')
+      .map(textOf)
+    assert.ok(heads.includes('Result'))
+    assert.equal(heads.includes('Attempt'), false)
+  })
+
   it('says "not reported" for a cost nobody reported, never zero', () => {
     const doc = usageDoc({
       totals: {
