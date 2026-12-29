@@ -161,7 +161,10 @@ describe('a pull request that adds a hidden character to code', () => {
       })
       await t.step()
       assert.equal(t.w.approved().length, 0)
-      assert.ok(t.w.commented()[0]?.body.includes(SCAN_HELD_SENTENCE))
+      const body = t.w.commented()[0]?.body ?? ''
+      assert.ok(body.includes(SCAN_HELD_SENTENCE))
+      // what held it is a hidden character, which the review has to say: nothing there reads like an order
+      assert.match(body, /hidden characters/)
     }
   })
 })
