@@ -3633,6 +3633,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `Dismissed by ...` with its list | About: `Set aside by @owner: N` (a count, no list) |
 | `Dismissed by ..., but not any more` | About: `Set aside before, and back:`, each with its rating, or that it is a security finding now |
 | findings set aside by the owner's note | About: `Set aside by a note of this repository: N` |
+| a check that found nothing, in a review with findings set aside | footer: `nothing else found` (the check that found the set-aside one is not known) |
 | the scan section (`scanLines`) | `👀 This needs a person`, `👀 Where to look` |
 | hidden characters (`hiddenLines`) | the same section |
 | `N findings are shown by title only ...` | note `This review is long, ...` |

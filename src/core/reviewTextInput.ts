@@ -520,6 +520,7 @@ export function reviewTextInput(
     unranked,
     nits: shownNits.slice(0, fit.nits).map((f) => listed(f)),
     nitsLeftOut: Math.max(0, shownNits.length - fit.nits),
+    nitsOnLines: nits.length - shownNits.length,
     ruledOut: dropped.map((f) => listed(f)),
     since:
       since === undefined
@@ -531,6 +532,7 @@ export function reviewTextInput(
               since.open.length + since.moreOpen === 0 &&
               dismissed.length === 0 &&
               !since.noteAside,
+            othersOpen: since.open.length + since.moreOpen > 0,
             // of those beyond the list it is not known which are still there, so then no number is given
             openCount:
               since.moreOpen > 0 ? 0 : since.open.filter((one) => one.status === 'still').length,

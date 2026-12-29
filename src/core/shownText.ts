@@ -121,16 +121,19 @@ const MARKER = String.raw`(?:[-+*]|\d{1,9}[.)])[ \t]+`
 const HEADING = new RegExp(
   String.raw`^([ \t]*(?:${MARKER})*[ \t]*)(#{1,6}(?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$))`,
 )
-const LIST_LINE = new RegExp(String.raw`^ {0,3}${MARKER}`)
+const LIST_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/
 
-/** Outside a list a line indented by four or more is code, where a backslash would show; inside one it is not. */
+/**
+ * Before any list a line indented by four or more is code, where a backslash would show. From the first list marker on
+ * it may belong to an item, however the lines between them stand, so every such line is taken as one that could be a
+ * heading.
+ */
 function withoutHeadings(text: string): string {
   let inList = false
   return text
     .split('\n')
     .map((line) => {
       if (LIST_LINE.test(line)) inList = true
-      else if (/^[^ \t]/.test(line)) inList = false
       const code = !inList && /^(?: {4}|\t)/.test(line)
       return code ? line : line.replace(HEADING, '$1\\$2')
     })

@@ -123,6 +123,8 @@ export type ReviewTextInput = {
   nits: readonly TextFinding[]
   /** Nits the size limit leaves no room to list; they are counted. */
   nitsLeftOut?: number
+  /** Nits that are comments on their lines and stand nowhere in the review. */
+  nitsOnLines?: number
   /** For `approved_later`: the review of this commit holds small comments. */
   commentsAbove?: boolean
   /** Findings the double check ruled out, shown in a private draft so that none is lost. */
@@ -132,6 +134,8 @@ export type ReviewTextInput = {
     fixedCount: number
     /** Every earlier finding was found fixed: none is open or set aside. */
     allGone: boolean
+    /** Some earlier finding is still there or not settled. */
+    othersOpen: boolean
     /** Those the review found still there; one it could not settle is asked as a question and not counted here. */
     openCount: number
   } | null
@@ -439,7 +443,9 @@ function title(input: ReviewTextInput): string {
     const n = questions.length
     return `❓ ${capital(inWords(n))} ${plural(n, 'question', 'questions')}`
   }
-  if (!readAll(read)) return '👀 Nothing found in what was read'
+  if (!readAll(read)) {
+    return `👀 Nothing ${anySetAside(input) ? 'else ' : ''}found in what was read`
+  }
   return '✅ Nothing to fix'
 }
 
@@ -451,9 +457,13 @@ function smallComments(findings: readonly TextFinding[]): string {
   return `There ${plural(n, 'is', 'are')} ${inDigits(n)} small ${plural(n, 'comment', 'comments')}${where}`
 }
 
+/** Whether findings of this review were set aside, by its owner or by a note: found, and not listed. */
+const anySetAside = ({ setAside }: ReviewTextInput): boolean =>
+  setAside.byOwner + setAside.byNote > 0
+
 function lastTime(since: ReviewTextInput['since']): string | null {
   if (since === null) return null
-  const { fixedCount: fixed, openCount: open, allGone } = since
+  const { fixedCount: fixed, openCount: open, allGone, othersOpen } = since
   const still =
     open === 0
       ? null
@@ -464,7 +474,11 @@ function lastTime(since: ReviewTextInput['since']): string | null {
     ? one
       ? 'The problem from last time is'
       : `The ${fixed} problems from last time are`
-    : `${capital(inDigits(fixed))} of the problems from last time ${plural(fixed, 'is', 'are')}`
+    : othersOpen
+      ? `${capital(inDigits(fixed))} of the problems from last time ${plural(fixed, 'is', 'are')}`
+      : one
+        ? 'A problem from last time is'
+        : `${fixed} problems from last time are`
   const gone = `${what} gone, thanks for fixing ${one ? 'it' : 'them'}.`
   return still === null ? gone : `${gone} ${still}`
 }
@@ -639,7 +653,8 @@ function followUp(input: ReviewTextInput): string | null {
 }
 
 function mergedLead(input: ReviewTextInput): (string | null)[] {
-  const c = input.unranked ? input.canWait.length : 0
+  // where nothing is said to come first, a question may be as serious as any finding
+  const c = input.unranked ? input.canWait.length + input.questions.length : 0
   const small = input.questions.length + input.canWait.length + input.nits.length
   const { read, scan, hidden } = input
   const whole = readAll(read)
@@ -647,12 +662,12 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
   const nothing = !whole
     ? read.big?.nothingLooked
       ? null
-      : 'Nothing was found in what was read.'
+      : `Nothing ${anySetAside(input) ? 'else ' : ''}was found in what was read.`
     : scan === null && hidden === null
       ? 'Nothing needs a follow-up.'
       : null
   const quiet =
-    small + (input.nitsLeftOut ?? 0) > 0
+    small + (input.nitsLeftOut ?? 0) + (input.nitsOnLines ?? 0) > 0
       ? 'None of the comments needs a follow-up right away.'
       : nothing
   return [
@@ -1015,16 +1030,18 @@ function said(check: Check, count: string): string {
 const CHECKED = '**Checked for**'
 
 /** What was checked and what each check found; checks that found nothing are said together when three or more. */
-function checkedLine(checks: readonly Check[]): string | null {
+/** `aside`: findings were set aside, which only the folded part counts, so no check may be said to have found nothing. */
+function checkedLine(checks: readonly Check[], aside: boolean): string | null {
   if (checks.length === 0) return null
+  const nothing = aside ? 'nothing else found' : 'nothing found'
   const hits = checks.filter((check) => check.said !== '')
   const clean = checks.filter((check) => check.said === '')
   const names = listed(clean.map((check) => said(check, '')))
-  if (hits.length === 0) return `${CHECKED} ${names}: nothing found`
+  if (hits.length === 0) return `${CHECKED} ${names}: ${nothing}`
   const parts =
     clean.length >= 3
-      ? [...hits.map((check) => said(check, check.said)), `${names} (nothing found)`]
-      : checks.map((check) => said(check, check.said || 'nothing found'))
+      ? [...hits.map((check) => said(check, check.said)), `${names} (${nothing})`]
+      : checks.map((check) => said(check, check.said || nothing))
   return `${CHECKED} ${parts.join(', ')}`
 }
 
@@ -1046,9 +1063,10 @@ function footer(input: ReviewTextInput): Block {
   }
   // of a pull request nothing of which was read, no check has anything to say
   if (input.read.big?.nothingLooked) return { kind: 'footer', lines: [first] }
-  let checked = checkedLine(checksOf(input, false))
+  const aside = anySetAside(input)
+  let checked = checkedLine(checksOf(input, false), aside)
   if (checked !== null && visibleText(`${first}\n${checked}`).length >= MAX_VISIBLE_FOOTER) {
-    checked = checkedLine(checksOf(input, true))
+    checked = checkedLine(checksOf(input, true), aside)
   }
   return { kind: 'footer', lines: checked === null ? [first] : [first, checked] }
 }
