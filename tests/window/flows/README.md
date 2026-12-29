@@ -20,7 +20,7 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 
 ## The pictures in the documents
 
-`README.md` and `src/window/README.md` show the window from `docs/images/`. They are made, never taken by hand:
+`src/window/README.md` shows the window from `docs/images/`. They are made, never taken by hand:
 
 ```
 pnpm window:pictures              writes them into docs/images/
@@ -40,7 +40,7 @@ The pictures are JPEG at twice the size, 1280 by 800 except `home` (990 high, so
 high, so its last row is whole), `narrow` (420 wide) and `owl` (1280 by 220, the window's own `owl.js` and style sheets
 in one row). The run fails, naming the picture, when a screen shows a banner, a notice, a dialog, a screen still loading
 or a console warning or error, or when a picture is over 450 KB. It stops Chrome and the server when it ends or fails.
-The package does not carry `docs/`, so the README that npm shows loads the pictures from GitHub by their full address.
+The package does not carry `docs/`.
 
 ## How the flows are built
 

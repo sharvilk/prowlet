@@ -1,8 +1,9 @@
 # PRowlet
 
-PRowlet is a background service and command line that watches GitHub for pull requests that ask for your review,
-reviews each one with your own `claude`, and leaves the review on GitHub as a private pending draft for you to edit
-and send, or posts it as a Comment on the repositories you name.
+PRowlet is a background service and command line that watches GitHub for pull requests that ask for your review and
+reviews each one with your own `claude`, on your own machine. It drafts, comments or approves, as you decide for each
+repository: a private pending draft on GitHub for you to edit and send, a posted Comment review, or an approval where you
+have turned approval on.
 
 Why it behaves the way it does, with the numbers behind each choice: `HOW-IT-DECIDES.md` in the repository.
 
@@ -2297,8 +2298,8 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
 - **Where links open:** every link PRowlet opens goes where `open_links_with` says (see [How links open](#how-links-open)).
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the tilted owl is the
   signal; how many pull requests wait is in the menu.
-- **Coming with the window redesign:** posting the private draft from the window, and the draft's findings (pause and
-  resume, review again and dismiss are already there). Settings stay in the terminal.
+- **More in the window:** **Open PRowlet** opens it. There you can also post the private draft and read its findings.
+  Settings stay in the terminal.
 
 ## Coming next: a published comparison
 

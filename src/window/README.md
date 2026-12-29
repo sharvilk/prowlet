@@ -58,6 +58,8 @@ owl and every screen are still drawn by `render.js`, `home.js` and the other vie
 
 ## The frame
 
+![The owl in each of its ten states with its word under it: Watching, Needs you, Reviewing, Needs you and reviewing, Waits for Claude, Trying again, Quiet hours, Just approved, Paused and Problem](../../docs/images/owl.jpg)
+
 Every screen sits in the same frame, drawn from one `/api/inbox` reply (the screen's own data comes from its own
 request; on Home they are the same reply). The frame is dark only (`color-scheme: dark`): its colour, type, spacing and
 radius tokens are CSS custom properties at the top of `window.css`. Every control has a 2 px accent focus ring (inside
@@ -352,6 +354,10 @@ the versions the pulses name and loads itself again, at the same address.
 
 ## Home
 
+![The PRowlet window's Home: figures across the top, a table of pull requests that need you, are being reviewed, wait in line or ended today, and beside it the owl, today's arrivals by hour and how reviews ended](../../docs/images/home.jpg)
+
+![Home in a window 420 pixels wide: the screens across the top, the figures in two rows and the table's rows stacked](../../docs/images/narrow.jpg)
+
 Home is one table of pull requests in the middle, the numbers in a strip above it and, beside it, the owl, the hours and
 how today ended. The screen fills the height: the table's card and the side column each scroll by themselves, and the
 header row of the table stays in sight. Below 900 px the side column goes under the table and the screen scrolls as one.
@@ -507,6 +513,10 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
 
 ## The pull request page
 
+![A pull request in the window: why it needs you, the private draft review with a blocker and a major finding, each with what would fix it, and what each pass of the review took and cost](../../docs/images/pull-request.jpg)
+
+![An approved pull request in the window: its status, the approval with one nit behind a fold, the timeline of the review, and the passes with their time and cost](../../docs/images/approved-pull-request.jpg)
+
 ```text
  Home > owner/repo #n                                   (the screen's title; "Needs you" when something waits)
  The request's title
@@ -535,6 +545,8 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
   side goes under the main card.
 
 ## The list screens
+
+![The Needs you list: pull requests grouped under Blockers, Majors and Sensitive or workflow files, each with its worst finding or the reason, how long it has waited and a button to read it](../../docs/images/needs-you.jpg)
 
 Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
 screens"). Every figure is from PRowlet's own records; a column the records cannot fill is not drawn. The first node of
@@ -652,6 +664,8 @@ themselves. Under 900 px the side column goes under the list and the page's own 
 
 ## Activity, Usage, Settings and the command palette
 
+![The Usage screen: cost today, over 7 and 30 days and per review, a bar chart of cost per day, the share of output tokens by pass, the limits and the newest attempts](../../docs/images/usage.jpg)
+
 All four are in `screens.js` as pure functions; `app.js` holds the palette's dialog, focus and keys. Each screen starts
 with `pageHead` (title and one sentence); the styles are `screens.css`. A screen with a table is `columns`: the table
 scrolls inside its card with its header row in sight, and the cards beside it explain it. Below 1100 px Activity and
@@ -748,6 +762,8 @@ finding F2** (or **Undo dismissal of F2**) while keyboard focus is inside a find
 with no finding focused it offers neither. Focus returns to where it was when the palette closes.
 
 ## Memory
+
+![The Memory page of a repository: a field to keep a new note, four notes with how many reviews were told each, and what a note does](../../docs/images/memory.jpg)
 
 `memory.js` (pure functions: data in, nodes out), reading `/api/memory` and `/api/memory/<owner>/<repo>` (see "The Memory
 screen" in `src/core/README.md`). It shows the notes and has two ways to change them, the same two things the terminal
@@ -850,6 +866,8 @@ the Remember this button), `tests/core/memoryWrite.test.ts` (every guard on each
 the edges) and the flows `memory` and `remember a finding, keep a note and remove one`, which take the screenshots.
 
 ## The Ask tab
+
+![The Ask tab of a pull request: two questions, each answered with its sources, cost and time, beside the findings the review made](../../docs/images/ask.jpg)
 
 ```
 +-- title, buttons, facts, tabs: stay in view ------------------------------------------+
