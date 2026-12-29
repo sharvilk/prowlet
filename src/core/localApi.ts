@@ -74,7 +74,7 @@ import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
 import { attemptsOf } from './usageReport.js'
 import { courseOf, figuresFrom } from './rowFigures.js'
-import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
+import { findingsViewOf, holdSettingsOf, isFindingId, shownFindings } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
 import { NOTE_ID_PATTERN, repoKey } from './memory.js'
@@ -1326,13 +1326,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       own: ownModeOf(store, config.watch, key, number),
       places: reviewPlaces(config.schedule),
       figuresOf: figuresFrom(runs, now),
-      findings: findingsViewOf(
-        store.getLatestReviewRecord(key, number),
-        holdSettingsOf(config, key),
-        store.listDismissals(key, number),
-        config.publishing.foldDuplicates,
-        store.liveChangeRequest(key, number)?.findingKeys ?? [],
-        isOwnPullOf(store, key, number),
+      findings: shownFindings(
+        findingsViewOf(
+          store.getLatestReviewRecord(key, number),
+          holdSettingsOf(config, key),
+          store.listDismissals(key, number),
+          config.publishing.foldDuplicates,
+          store.liveChangeRequest(key, number)?.findingKeys ?? [],
+          isOwnPullOf(store, key, number),
+        ),
       ),
     })
     const record = store.getLatestReviewRecord(key, number)
@@ -1353,25 +1355,33 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       foldDuplicates: config.publishing.foldDuplicates,
       dismissals: store.listDismissals(key, number),
     })
+    const story = pullStory(
+      view,
+      detail,
+      seenOf(
+        view,
+        store.pullSince(key, number, record?.jobId ?? null),
+        newestOutcome,
+        config.rereview.onNewCommits,
+        record !== null && store.isApprovalSettled(record.jobId),
+      ),
+    )
+    // a newer review dropped because the pull request ended leaves the kept one to speak, so the times are its own;
+    // one that still runs speaks for itself
+    const keptSpeaks =
+      view.review === null &&
+      newestJob?.state === 'dropped' &&
+      story.ended !== null &&
+      record !== null
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
       request: requestStateOf(store.newestChangeRequest(key, number)),
       detail,
-      course: courseOf(runs, newestJob?.id),
+      course: courseOf(runs, keptSpeaks ? record.jobId : newestJob?.id),
       // only the page of a running review shows how long the others took, so only it reads them
       ...(newestJob?.state === 'reviewing' ? { recentTookMs: recentTook(store, now) } : {}),
-      story: pullStory(
-        view,
-        detail,
-        seenOf(
-          view,
-          store.pullSince(key, number, record?.jobId ?? null),
-          newestOutcome,
-          config.rereview.onNewCommits,
-          record !== null && store.isApprovalSettled(record.jobId),
-        ),
-      ),
+      story,
       draft:
         waiting === null
           ? null

@@ -511,10 +511,6 @@ a.side-row[aria-current='page'] {
 .side-row .rtail {
   font-weight: inherit;
 }
-/* the start of a long repository name keeps room for a letter and the ellipsis */
-.side-row .rhead {
-  min-width: 2em;
-}
 .side-row .n {
   font-family: var(--font-sans);
 }

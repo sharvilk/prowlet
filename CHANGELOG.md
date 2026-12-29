@@ -32,6 +32,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A change is no longer approved when one of the short passes that open unread files lost a finding, unless the change
   is traced again in full first; a large pull request is then not approved.
 - "Checked for" no longer reads "nothing found" for a check that found something which could not be read.
+- The window reads better with a full day in it: long repository names give up the owner first, finished lists give
+  the pull request more room, a finding's title has no stray backslash, and a posted Comment, an approval with small
+  findings, a review dropped by a merge and a pass that did not finish each say what happened.
 - A list, a table or the side column no longer jumps back to its top when the window reads again, and opened parts of a
   pull request stay open.
 - When PRowlet stops, the owl, Home and the status bar say so at the same moment.

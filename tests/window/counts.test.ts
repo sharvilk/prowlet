@@ -178,16 +178,12 @@ describe('a pull request reference in a list', () => {
     assert.equal(textOf(parts[1] ?? null), '#412')
     assert.equal(textOf(link), 'acme/a-repository-with-a-very-long-name-indeed#412')
     assert.equal(link.attrs['title'], 'acme/a-repository-with-a-very-long-name-indeed#412')
-    // the name is two parts: the start that gives way, and the end of the repository's name that is kept
+    // the owner gives way first, then goes with its slash; the repository's own name is cut only after it
     const name = parts[0]
     const pieces = (name?.children ?? []).filter((c): c is Node => typeof c !== 'string')
     assert.deepEqual(pieces.map(classes), ['rhead', 'rtail'])
-    // the kept end is the repository's name, cut at its own start when the name is long
-    assert.equal(textOf(pieces[1] ?? null), 'tory-with-a-very-long-name-indeed'.slice(-22))
-    assert.equal(
-      textOf(pieces[0] ?? null) + textOf(pieces[1] ?? null),
-      'acme/a-repository-with-a-very-long-name-indeed',
-    )
+    assert.equal(textOf(pieces[1] ?? null), '/a-repository-with-a-very-long-name-indeed')
+    assert.equal(pieces.map(textOf).join(''), 'acme/a-repository-with-a-very-long-name-indeed')
   })
 
   it("keeps each repository's own name in the kept end, so two repositories under one long owner read differently", () => {

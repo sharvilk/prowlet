@@ -2,7 +2,7 @@
 // the "Shared parts" rules of window.css. A screen composes these and adds only what is its own.
 import { icon } from './icons.js'
 import { owl } from './owl.js'
-import { h, SEVERITY_MARKER, findingWords } from './render.js'
+import { h, SEVERITY_MARKER, findingWords, severityCount } from './render.js'
 
 /** A card: the surface everything on a screen sits on. `title` is its heading, `aside` the quiet words at its end. */
 export function card({ id, title, aside, extra = '' }, ...body) {
@@ -57,7 +57,7 @@ export const chip = (kind, words) =>
 const shortWords = (counts) =>
   Object.keys(SEVERITY_MARKER)
     .filter((s) => (counts[s] ?? 0) > 0)
-    .map((s) => `${counts[s]} ${counts[s] > 1 && (s === 'nit' || s === 'question') ? `${s}s` : s}`)
+    .map((s) => severityCount(s, counts[s]))
     .join(', ')
 
 /** One small bar for each finding in the colour of its severity (ten at most), then the words. Null with no finding. */
