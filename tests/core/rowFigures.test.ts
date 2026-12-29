@@ -165,6 +165,16 @@ describe('the figures of a listed pull request', () => {
     assert.deepEqual(figures([job.id])(job.id), { ...NO_FIGURES, costUsd: 0.25 })
   })
 
+  it('never takes the start of an earlier commit of the same pull request', () => {
+    found(1, NOW - 60 * MIN)
+    claim(NOW - 50 * MIN)
+    found(1, NOW - 40 * MIN, { headSha: 'c'.repeat(40) })
+    const newer = store.claimNext(NOW - 30 * MIN)
+    assert.equal(newer?.headSha, 'c'.repeat(40))
+    store.finish(newer.id, 'failed', NOW - 29 * MIN)
+    assert.deepEqual(figures([newer.id])(newer.id), NO_FIGURES)
+  })
+
   it('a review that recorded no pass has no known end, so no length and no cost', () => {
     found(1, NOW - HOUR)
     const id = claim(NOW - 30 * MIN)
