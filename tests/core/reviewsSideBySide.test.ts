@@ -12,6 +12,7 @@ import type { PanelReviewResult } from '../../src/core/panel.js'
 import { APPROVE, MIN, enqueue, newFolder, world } from '../crashRig.js'
 import type { World } from '../crashRig.js'
 import { fixedClock, scriptedRng } from '../fakes.js'
+import { sha } from '../fixtures/github.js'
 import { SESSION_LIMIT, ranWith } from '../fixtures/usageLimit.js'
 import { failing, headOf, placesConfig, sideBySide } from '../reviewsSideBySideRig.js'
 
@@ -81,6 +82,48 @@ describe('reviews side by side', () => {
     await s.start(placesConfig(2), setup, [nothing, nothing, nothing], { every: 61 * MIN })
     assert.ok(sweeps.filter((running) => running === 2).length >= 2, sweeps.join())
   })
+
+  // #1 is posted and then pushed while #2 is still under review; `change` is config.toml from the push on
+  for (const [name, change, followsUp] of [
+    ['queues a follow-up', (config: string) => config, true],
+    [
+      'queues no follow-up once config.toml names another account',
+      (config: string) => config.replace(/account = "[^"]*"/, 'account = "somebody-else"'),
+      false,
+    ],
+    [
+      'follows up as config.toml says now, before it can be applied',
+      (config: string) => `${config}[rereview]\non_new_commits = false\n`,
+      false,
+    ],
+  ] as const) {
+    it(`${name} while a review is under way`, async () => {
+      const config = placesConfig(2)
+      let states = ''
+      const wait = nothing
+      await s.start(
+        config,
+        queue(1, 2),
+        [
+          () => s.at(1).end(),
+          (booted) => {
+            s.heads.set(1, sha(0xee))
+            booted.configure(change(config))
+          },
+          wait,
+          wait,
+          wait,
+          wait,
+          () => {
+            assert.ok(s.running.some((one) => one.number === 2))
+            states = s.states()
+          },
+        ],
+        { every: 6 * MIN },
+      )
+      assert.equal(/#1 (queued|reviewing)/.test(states), followsUp, states)
+    })
+  }
 
   it('runs one at a time with one place', async () => {
     const service = s.start(placesConfig(1), queue(1, 2), [], { stopAt: 1 })
