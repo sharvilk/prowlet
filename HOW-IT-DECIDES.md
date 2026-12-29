@@ -103,8 +103,8 @@ confirmed blocker, asks for changes. PRowlet takes the request back itself once 
 
 ### A minor question does not end the wait for running checks
 
-**Not yet released.** A review whose only open points are minor questions, posted while the checks still run, is looked
-at again when they pass, like a review with minor findings: PRowlet approves if every gate then holds. Before, it stayed
+**Released in 0.1.0-beta.26.** A review whose only open points are minor questions, posted while the checks still run, is
+looked at again when they pass, like a review with minor findings: PRowlet approves if every gate then holds. Before, it stayed
 a Comment for ever. It is read the second, deeper time first, as any approval is.
 
 **Why.** A question is not a reason to hold an approval back, and most reviews are posted before the checks finish. A
@@ -152,10 +152,11 @@ between its parts instead, so the small ones do not wait for all of it (0.1.0-be
 
 ### An approval needs every file read, so what was skipped is asked for again
 
-**Decided.** An approval is given only when every changed file that can be opened was read, proven from what the reading
-tool was asked for, never from what the model says. Where the passes left files unread, further short passes open them,
-at most 8 files each, and ask once more for what is still unread or read in part; at most 16 such passes in a review, or
-in a part of a big one, which is enough for every file of the largest review that is not read in parts. They run only while an approval could follow: none starts once a file asked for twice is still unread, once more is
+**Released in 0.1.0-beta.26.** An approval is given only when every changed file that can be opened was read, proven from
+what the reading tool was asked for, never from what the model says. Where the passes left files unread, further short
+passes open them, at most 8 files each, and ask once more for what is still unread or read in part; at most 16 such
+passes in a review, or in a part of a big one, which is enough for every file of the largest review that is not read in
+parts. They run only while an approval could follow: none starts once a file asked for twice is still unread, once more is
 unread than the passes left can hold, or, in a big review, once a pass did not finish or a part stayed unread.
 
 **Why.** One pass used to be handed the whole list and told to open every file first. It answered early: with up to 10
@@ -228,7 +229,7 @@ A pull request from a fork, or from an author who is not a member, owner or coll
 ### The author reads first what has to be fixed
 
 **Released in 0.1.0-beta.22.** A review starts with "Fix before merging", with the reason a finding cannot wait where there
-is one, and then says what can follow later. **Not yet released:** a question that holds is asked in a list of its own,
+is one, and then says what can follow later. **Released in 0.1.0-beta.26:** a question that holds is asked in a list of its own,
 "To answer before merging", since nobody can fix what is not yet known to be wrong.
 
 **Why.** Twenty findings in one list hide the one that matters.
@@ -248,7 +249,7 @@ Other words, a new place, one more of it, a finding settled as fixed that has co
 fix before merging are all commented on. The reply clears nothing. The finding counts as before until the code changes
 or the owner dismisses it.
 
-**Not yet released.**
+**Released in 0.1.0-beta.26.**
 
 **Why.** An explained point that comes back as a new comment reads as if nobody listened. But a reply is text from the
 pull request, which never steers a review, and nothing can check that an explanation is right. Measured on one person's
@@ -269,7 +270,7 @@ place was read, not that it proves anything, so a true place that proves nothing
 two sentences in the words of a colleague, then what has to be done, most urgent first. A comment on a line says the
 problem, whether it has to be fixed before merging or can wait, what happens and what would fix it.
 
-**Not yet released.**
+**Released in 0.1.0-beta.26.**
 
 **Why.** Reviews read badly when they repeat themselves: the same finding was written two to four times in one review,
 and the same sentence stood under every open question. So:

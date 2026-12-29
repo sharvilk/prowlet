@@ -1512,6 +1512,58 @@ flow('keyboard only', async ({ page }, step) => {
     const bare = seen.filter((s) => !s.ring).map((s) => `${s.tag} ${s.text}`)
     assert.deepEqual(bare, [], `controls reached by Tab with no focus ring: ${bare.join(' ; ')}`)
   })
+  for (const [to, heading] of [
+    ['#/', 'Home'],
+    ['#/posted/approved', 'Approved'],
+    ['#/pull/acme/api/101', 'Add retry to the uploader'],
+  ] as const) {
+    await step(
+      `${heading}: Tab stops at every control of the screen, in view, and leaves it`,
+      async () => {
+        await go(page, to, title(heading))
+        // what a person can use with a mouse on the screen itself, numbered in the order it stands in
+        const count = await page.eval<number>(`(() => {
+        const usable = [...document.querySelectorAll('#screen :is(a[href], button, summary, input, select, textarea, [tabindex="0"])')]
+          .filter((e) => !e.disabled && e.tabIndex >= 0 && e.checkVisibility({ visibilityProperty: true }))
+        usable.forEach((e, i) => { e.dataset.stop = String(i) })
+        document.getElementById('title').focus()
+        return usable.length
+      })()`)
+        assert.ok(count > 3, `${count} controls`)
+        const stops: number[] = []
+        const hidden: string[] = []
+        for (let i = 0; i < count + 30; i++) {
+          await page.press('Tab')
+          const at = await page.eval<{
+            stop: string | null
+            inView: boolean
+            name: string
+          }>(`(() => {
+          const e = document.activeElement
+          const r = e.getBoundingClientRect()
+          const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          return {
+            stop: e.dataset?.stop ?? null,
+            inView: r.top >= 0 && r.bottom <= innerHeight + 1 && over !== null && (e.contains(over) || over.contains(e)),
+            name: (e.innerText || e.getAttribute('aria-label') || e.id || e.tagName).slice(0, 40),
+          }
+        })()`)
+          if (at.stop === null) {
+            if (stops.length > 0) break
+            continue
+          }
+          stops.push(Number(at.stop))
+          if (!at.inView) hidden.push(at.name)
+        }
+        assert.deepEqual(hidden, [], 'Tab stopped where it cannot be seen')
+        assert.deepEqual(
+          stops,
+          Array.from({ length: count }, (_, i) => i),
+          'each control once, in the order it stands in',
+        )
+      },
+    )
+  }
   await step('the live region speaks a manual refresh and a moved selection', async () => {
     await page.eval('document.getElementById("live").textContent = ""')
     await page.eval('document.getElementById("refresh").focus()')
@@ -1776,6 +1828,8 @@ flow('a redraw keeps your place', async ({ page }, step) => {
       // few repositories have notes: only a low window makes that table scroll
       await page.viewport(1280, heading === 'Memory' ? 360 : 600)
       await go(page, hash, title(heading))
+      // the list the owner left open is not always this one
+      if (name === 'home-today') await page.click('button[data-list="today"]')
       const at = `document.querySelector('[data-scroll="${name}"]').scrollTop`
       await page.eval(`${at} = 90`)
       const before = await page.eval<number>(at)
@@ -1811,6 +1865,49 @@ flow('a redraw keeps your place', async ({ page }, step) => {
     },
   )
   await page.viewport(1440, 900)
+})
+
+flow('a pull request in each situation', async ({ page }, step) => {
+  /** What the header's chip and the line or block under it say. */
+  const says = (): Promise<string> =>
+    page.eval<string>(
+      `[document.querySelector('#screen .lbl'), document.querySelector('#screen .status-line') ?? document.querySelector('#screen .owl-block')].map((e) => e?.innerText ?? 'nothing').join(' / ')`,
+    )
+  // pull requests no other flow asks to review again
+  for (const [list, chip, words, pull] of [
+    ['approved', 'Approved', /Approved on GitHub/, 'acme/api/121'],
+    ['comments', 'Commented', /comment/i, 'acme/web/125'],
+    ['no-findings', 'No findings', /Nothing is waiting on you/, 'acme/api/123'],
+    ['failed', 'Failed', /Why it failed/, 'acme/api/126'],
+  ] as const) {
+    await step(`${chip}: opened from its list, the page says so and leads back there`, async () => {
+      await go(page, `#/posted/${list}`, title(chip))
+      await page.click(`#screen .lrow a[href="#/pull/${pull}"]`)
+      await page.waitFor(
+        `document.querySelector('#screen .course, #screen .timeline') !== null`,
+        'the page',
+      )
+      const said = await says()
+      assert.ok(said.startsWith(`${chip} / `), said)
+      assert.match(said, words)
+      assert.equal(await page.text('.page-back'), chip)
+      await page.shot(`pull-${list}`)
+    })
+  }
+  await step('under review, and in line', async () => {
+    await go(page, '#/pull/acme/web/131', title('Add a dark theme'))
+    await page.waitFor(`document.querySelector('.owl-block.reading') !== null`, 'the reading owl')
+    assert.match(await says(), /^Reviewing \/ Reading it now/)
+    await has(page, 'In line')
+    await hasNot(page, 'has not reviewed it yet')
+    await page.shot('pull-reviewing')
+    await go(page, '#/pull/acme/api/132', title('Group the settings screen'))
+    await page.waitFor(
+      `document.querySelector('#screen .lbl')?.innerText === 'In line'`,
+      'the chip',
+    )
+    await page.shot('pull-in-line')
+  })
 })
 
 flow('memory', async ({ page, server }, step) => {
@@ -3348,8 +3445,10 @@ flow('requests for changes', async ({ page, server }, step) => {
           `#/pull/acme/api/${REQUEST_PULLS.standing}`,
           title('Guard the token refresh'),
         )
-        await page.waitFor(`document.body.innerText.includes('Request stands')`, 'the request line')
-        await has(page, 'Request stands')
+        await page.waitFor(
+          `document.body.innerText.includes('The request for changes stands.')`,
+          'the request line',
+        )
         await has(page, 'Changes asked')
         assert.equal(
           await page.eval<number>(
@@ -3481,7 +3580,7 @@ flow('window layout', async ({ page, server }, step) => {
       const every = [
         ...screens,
         LONG_PULL,
-        '#/posted/commented',
+        '#/posted/comments',
         '#/posted/requested',
         '#/posted/no-findings',
         '#/posted/failed',
@@ -3508,6 +3607,10 @@ flow('window layout', async ({ page, server }, step) => {
         await page.waitFor("document.getElementById('confirm').open", 'the question')
         await look(`${width}x${height} a question`)
         await page.press('Escape')
+        await show('#/pull/acme/api/113')
+        await page.click('#tab-ask')
+        await page.waitFor("document.querySelectorAll('.ask-turn').length === 6", 'the questions')
+        await look(`${width}x${height} Ask`)
       }
       assert.deepEqual(problems.slice(0, 8), [])
     },

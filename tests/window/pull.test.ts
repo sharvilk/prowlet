@@ -13,7 +13,7 @@ const HEAD = 'b7d4e90'.padEnd(40, '0')
 
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
 type Pull = {
-  pullView(doc: unknown, now: number, tab?: string): Node[]
+  pullView(doc: unknown, now: number, tab?: string, ask?: unknown, inbox?: unknown): Node[]
   findingCard(finding: unknown, hold?: unknown, repo?: string | null): Node
   passPanel(detail: unknown): Node
   summaryLine(detail: unknown): string
@@ -21,6 +21,8 @@ type Pull = {
   totalWords(ms: number): string
 }
 type Render = {
+  setServiceRunning(running: boolean): boolean
+  setConnectionLost(lost: boolean): boolean
   confirmView(
     action: unknown,
     doc?: unknown,
@@ -380,7 +382,7 @@ describe('the pass-by-pass panel', () => {
     ])
     const gate = nodesOf([panel], (n) => n.attrs['class'] === 'gate')[0]
     assert.ok(gate)
-    assert.ok(textOf(gate).startsWith('Gate: Revise'))
+    assert.ok(textOf(gate).startsWith('Gate: Left to you'))
     assert.ok(textOf(gate).includes('A finding above a nit stood after the verifier'))
     assert.ok(textOf(gate).includes('Left a private draft for you.'))
     assert.ok(textOf(panel).includes('3 passes · 1 m 25 s'))
@@ -635,9 +637,8 @@ describe('a pull request whose head moved during the review', () => {
 
   it('says what happened and what comes next when nothing waits', () => {
     const text = allText(movedView({ notifications: [] }))
-    assert.ok(
-      text.includes('Nothing is waiting on you here. PRowlet left it for you on commit a1c2e3f.'),
-    )
+    assert.ok(text.includes('Nothing is waiting on you here.'))
+    assert.ok(text.includes('a1c2e3f'))
   })
 })
 
@@ -739,7 +740,7 @@ describe('the page kept readable', () => {
     assert.equal(line.includes('1 m 25 s'), false, 'the sum of the passes is not the time it took')
   })
 
-  it('shows the newest five records in one timeline and the rest behind "Show all N"', () => {
+  it('keeps every record in one timeline behind "Everything recorded", under the course of the review', () => {
     const activity = Array.from({ length: 9 }, (_, i) => ({
       id: i + 1,
       at: new Date(NOW - (i + 1) * 60_000).toISOString(),
@@ -747,12 +748,12 @@ describe('the page kept readable', () => {
     }))
     const nodes = view({ activity })
     const timeline = nodesOf(nodes, (n) => n.tag === 'ul' && n.attrs['class'] === 'rows timeline')
-    assert.equal(timeline[0]?.children.length, 5)
+    assert.equal(timeline[0]?.children.length, 10)
     const more = nodesOf(
       nodes,
       (n) => n.tag === 'details' && n.attrs['class'] === 'timeline-more',
     )[0]
-    assert.ok(textOf(more as Node).startsWith('Show all 10'))
+    assert.ok(textOf(more as Node).startsWith('Everything recorded, 10'))
     assert.ok(allText(nodes).includes('history 9'), 'every record stays in the page')
   })
 
@@ -789,7 +790,7 @@ describe('the page kept readable', () => {
       pending(
         { ...base, pending: 'Reviewing now. The result appears here when the review finishes.' },
         [{ ...job, state: 'reviewing' }],
-      ).includes('The result appears here when the review finishes.'),
+      ).includes('Each pass is recorded when the review ends'),
     )
     assert.ok(
       pending(
@@ -801,9 +802,20 @@ describe('the page kept readable', () => {
       ).includes('It was tried 2 times.'),
     )
     assert.ok(
-      pending({ ...base, pending: 'PRowlet has not reviewed this pull request yet.' }, [
-        { ...job, state: 'queued' },
-      ]).includes('has not reviewed this pull request yet'),
+      pending({ ...base, pending: 'PRowlet has not reviewed this pull request yet.' }, []).includes(
+        'has not reviewed this pull request yet',
+      ),
+    )
+    // in line, what happened so far says it
+    assert.ok(
+      pending(
+        {
+          ...base,
+          pending: 'No review has been kept for this commit yet.',
+          happened: 'PRowlet has not reviewed it yet.',
+        },
+        [{ ...job, state: 'queued' }],
+      ).includes('PRowlet has not reviewed it yet.'),
     )
   })
 
@@ -1092,7 +1104,8 @@ describe('a page where nothing waits and a review is pending, held or dropped', 
       state: { label: 'Queued for review', next: 'PRowlet starts it on its turn.', review: false },
       pending: 'No review has been kept for this commit yet.',
     })
-    assert.ok(text.includes('Nothing is waiting on you here. PRowlet has not reviewed it yet.'))
+    assert.ok(text.includes('PRowlet has not reviewed it yet.'))
+    assert.ok(text.includes('Nothing is waiting on you here.'))
   })
 
   it('shows a held approval once, on the review card, not again under "Why it needs you"', () => {
@@ -1238,10 +1251,14 @@ describe('a merged or closed pull request, and a status card', () => {
     assert.doesNotMatch(facts, /Finished|Merged|Closed/)
   })
 
-  it('heads the card "Status" when nothing waits on the owner, and "Why it needs you" when something does', () => {
-    const quiet = nodesOf(view(quietDoc({})), (n) => n.tag === 'h2').map(textOf)
-    assert.equal(quiet.includes('Status'), true)
+  it('heads the card with one line of where it stands when nothing waits on the owner, and "Why it needs you" when something does', () => {
+    const nodes = view(quietDoc({}))
+    const quiet = nodesOf(nodes, (n) => n.tag === 'h2').map(textOf)
     assert.equal(quiet.includes('Why it needs you'), false)
+    assert.equal(
+      nodesOf(nodes, (n) => String(n.attrs['class']).startsWith('status-line ')).length,
+      1,
+    )
     const waiting = nodesOf(view(), (n) => n.tag === 'h2').map(textOf)
     assert.equal(waiting.includes('Why it needs you'), true)
   })
@@ -1793,5 +1810,173 @@ describe('the figures beside a review', () => {
       card('Stop after three tries.').includes('What would fix it: Stop after three tries.'),
     )
     assert.equal(card(undefined).includes('What would fix it'), false)
+  })
+})
+
+describe('the page in each situation', () => {
+  const job = {
+    id: 1,
+    headSha: HEAD,
+    at: '2026-11-25T20:30:00.000Z',
+    failure: null,
+    attempts: 1,
+    dry: false,
+  }
+  const story = { head: HEAD, state: null, review: null, happened: 'h.', next: 'n.' }
+  const course = {
+    arrivedAt: '2026-11-25T20:00:00.000Z',
+    startedAt: '2026-11-25T20:30:00.000Z',
+    endedAt: '2026-11-25T20:40:00.000Z',
+  }
+  const page = (over: Record<string, unknown>, more: Record<string, unknown> = {}): Node[] =>
+    view({
+      notifications: [],
+      outcomes: [],
+      activity: [],
+      draft: null,
+      detail: null,
+      jobs: [{ ...job, state: 'done' }],
+      story: { ...story, ...more },
+      course,
+      ...over,
+    })
+  const classed = (nodes: Node[], name: string): Node[] =>
+    nodesOf(nodes, (n) =>
+      String(n.attrs['class'] ?? '')
+        .split(' ')
+        .includes(name),
+    )
+  const first = (nodes: Node[], name: string): string => textOf(classed(nodes, name)[0] as Node)
+  const reviewed = (postedKind: string, counts: Record<string, number>) => ({
+    review: {
+      line: postedKind === 'approval' ? 'Approved' : 'Posted.',
+      commit: HEAD,
+      moved: false,
+    },
+    of: detail({ postedKind, gate: 'PASS', findings: [], counts }),
+  })
+  const done = (postedKind: string, counts: Record<string, number> = {}): Node[] => {
+    const { review, of } = reviewed(postedKind, counts)
+    return page({ detail: of }, { review })
+  }
+
+  it('approved: chip, way back, green line, the pleased owl and the course', () => {
+    const nodes = done('approval')
+    assert.equal(first(nodes, 'lbl'), 'Approved')
+    assert.equal(first(nodes, 'page-back'), 'Approved')
+    assert.ok(first(nodes, 'tone-green').startsWith('Approved on GitHub. Nothing above a nit'))
+    assert.ok(first(nodes, 'tone-green').endsWith('Nothing is waiting on you here.'))
+    assert.ok(classed(nodes, 's-approved').length > 0)
+    assert.equal(classed(nodes, 'course-step').length, 3)
+    assert.ok(first(nodes, 'gate').includes('Approved'))
+  })
+
+  it('commented, changes asked and no findings say so, and only an approval gets its owl', () => {
+    assert.equal(first(done('comment', { minor: 1 }), 'lbl'), 'Commented')
+    const asked = done('changes_requested', { blocker: 1 })
+    assert.equal(first(asked, 'lbl'), 'Changes asked')
+    assert.equal(classed(asked, 'tone-violet').length, 1)
+    const none = done('comment')
+    assert.equal(first(none, 'lbl'), 'No findings')
+    assert.ok(first(none, 'no-finding').includes('No findings'))
+    assert.equal(classed(none, 's-approved').length, 0)
+  })
+
+  it('under review: the reading owl, never "not reviewed", and the two side cards', () => {
+    const inbox = {
+      health: { places: 1 },
+      home: { reviewing: [], next: [], nextMore: 0 },
+    }
+    const doc = {
+      repo: 'acme/api',
+      number: 7,
+      author: 'riley',
+      title: 'Sign the releases',
+      jobs: [{ ...job, state: 'reviewing' }],
+      outcomes: [],
+      notifications: [],
+      activity: [],
+      course: { ...course, endedAt: null },
+      recentTookMs: [180_000, 840_000, 300_000],
+      story: { ...story, pending: 'No review has been kept for this commit yet.' },
+    }
+    const nodes = pull.pullView(doc, NOW, 'detail', undefined, inbox) as Node[]
+    const said = allText(nodes)
+    assert.equal(first(nodes, 'lbl'), 'Reviewing')
+    assert.equal(first(nodes, 'page-back'), 'Home')
+    assert.ok(said.includes('Reading it now'))
+    assert.ok(said.includes('under review for'))
+    assert.ok(!said.includes('has not reviewed'))
+    assert.ok(said.includes('Nothing else is in line.'))
+    assert.ok(said.includes('The last 3 took'))
+    assert.ok(said.includes('3 to 14 m'))
+    const two = pull.pullView({ ...doc, recentTookMs: [1, 2] }, NOW, 'detail', undefined, inbox)
+    assert.ok(!allText(two as Node[]).includes('took'))
+  })
+
+  it('cut off or last read a while ago: says so, with an owl at rest and no share of the time', () => {
+    const doc = {
+      repo: 'acme/api',
+      number: 7,
+      author: 'riley',
+      title: 'Sign the releases',
+      jobs: [{ ...job, state: 'reviewing' }],
+      outcomes: [],
+      notifications: [],
+      activity: [],
+      course: { ...course, endedAt: null },
+      story: { ...story, pending: 'No review has been kept for this commit yet.' },
+    }
+    const shown = (): { said: string; reading: number } => {
+      const nodes = pull.pullView(doc, NOW, 'detail', undefined, null) as Node[]
+      return { said: allText(nodes), reading: classed(nodes, 's-reviewing').length }
+    }
+    assert.equal(shown().reading, 1)
+    try {
+      render.setServiceRunning(false)
+      const stopped = shown()
+      assert.equal(stopped.reading, 0)
+      assert.match(stopped.said, /Interrupted/)
+      assert.match(stopped.said, /prowlet status/)
+      assert.doesNotMatch(stopped.said, /Reading it now|is reading it now|has not reviewed/)
+    } finally {
+      render.setServiceRunning(true)
+    }
+    try {
+      render.setConnectionLost(true)
+      const lost = shown()
+      assert.equal(lost.reading, 0)
+      assert.doesNotMatch(lost.said, /Reading it now|is reading it now|has not reviewed/)
+    } finally {
+      render.setConnectionLost(false)
+    }
+  })
+
+  it('failed: the reason and what helps in a pink line, and Review again first', () => {
+    const nodes = page(
+      { jobs: [{ ...job, state: 'failed' }] },
+      { pending: 'Why it failed: it ran out of time.', next: 'Ask for a review.' },
+    )
+    assert.equal(first(nodes, 'lbl'), 'Failed')
+    assert.equal(first(nodes, 'tone-pink'), 'Why it failed: it ran out of time. Ask for a review.')
+    assert.equal(classed(nodes, 'newer').length, 1)
+  })
+
+  it('in line: says once that it was not reviewed yet', () => {
+    const nodes = page(
+      { jobs: [{ ...job, state: 'queued' }], review: { state: 'queued', position: 1 } },
+      {
+        pending: 'No review has been kept for this commit yet.',
+        happened: 'PRowlet has not reviewed it yet.',
+      },
+    )
+    const said = allText(nodes)
+    assert.match(said, /PRowlet has not reviewed it yet\./)
+    assert.doesNotMatch(said, /No review has been kept/)
+  })
+
+  it('in line and the own pull request have their chips', () => {
+    assert.equal(first(page({ jobs: [{ ...job, state: 'queued' }] }), 'lbl'), 'In line')
+    assert.equal(first(page({ own: {} }), 'lbl'), 'Your own')
   })
 })

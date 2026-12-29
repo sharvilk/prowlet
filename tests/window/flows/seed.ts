@@ -298,7 +298,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   finished(
     { n: 123, title: 'Update a comment', author: 'lee-t', ageMin: 35 },
     'no_findings',
-    'approved',
+    null,
     null,
   )
   finished(

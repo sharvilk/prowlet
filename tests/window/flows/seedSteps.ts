@@ -212,7 +212,8 @@ export function seedSteps(
   const finished = (
     spec: Spec,
     kind: 'approved' | 'no_findings' | 'posted',
-    outcomeKind: 'approved' | 'posted',
+    /** What was written on GitHub; null when nothing was. */
+    outcomeKind: 'approved' | 'posted' | null,
     summary: string | null,
     findings: KeptFinding[] = [],
   ): number => {
@@ -225,20 +226,22 @@ export function seedSteps(
       findings.length,
       false,
       notice(spec, id, { kind, summary, counts: findings.length > 0 ? counts(findings) : null }),
-      {
-        kind: outcomeKind,
-        reviewId: 7000 + spec.n,
-        postedHead: headOf(spec.n),
-        repositoryId: '5001',
-      },
+      outcomeKind === null
+        ? undefined
+        : {
+            kind: outcomeKind,
+            reviewId: 7000 + spec.n,
+            postedHead: headOf(spec.n),
+            repositoryId: '5001',
+          },
     )
     store.saveReviewRecord(
       record(
         spec,
         id,
         findings,
-        outcomeKind === 'approved' ? 'approval' : 'comment',
-        7000 + spec.n,
+        outcomeKind === null ? 'nothing' : outcomeKind === 'approved' ? 'approval' : 'comment',
+        outcomeKind === null ? null : 7000 + spec.n,
         0.21,
       ),
     )

@@ -9,6 +9,10 @@ Why it behaves the way it does, with the numbers behind each choice: `HOW-IT-DEC
 
 **This is a beta. The full feature set is macOS only, and there is no support during the beta.** Linux gets a smaller, untested feature set and Windows is not supported (see [Supported systems](#supported-systems)).
 
+![The PRowlet window's Home: figures across the top, a table of pull requests that need you, are being reviewed, wait in line or ended today, and beside it the owl, today's arrivals by hour and how reviews ended](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/home.jpg)
+
+The window on an ordinary day, with invented repositories: what waits for you, what is being reviewed and what ended.
+
 ## Table of contents
 
 - [What you need](#what-you-need)
@@ -1721,6 +1725,8 @@ The notes are private to you: they go to the model with the review's prompts, li
 repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.
 
+![The Memory page of a repository: a field to keep a new note, four notes with how many reviews were told each, and what a note does](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/memory.jpg)
+
 ```text
 $ prowlet remember acme/api "SQL migrations are applied by hand before the code deploys"
 noted m-3f9a1c20 for acme/api; the next review of a pull request in it is told about it
@@ -1773,6 +1779,8 @@ in a checkout of the changed files at the reviewed commit; it can read those fil
 diff, the pull request's comments and its check runs, and it cannot write anything or reach anything else. Nothing is posted to
 GitHub. Every source the answer names (a file and line, a finding, a comment, the checks) is checked by PRowlet before you see
 it, and the links are built by PRowlet, never by the model.
+
+![The Ask tab of a pull request: two questions, each answered with its sources, cost and time, beside the findings the review made](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/ask.jpg)
 
 ```text
 $ prowlet ask acme/api#412 "why does the retry loop stop after three tries?"
@@ -1934,7 +1942,7 @@ running, paused, stopped, held by the usage limit or failing in a row, the queue
 blinks when idle, looks about while a review runs, pulses when something needs you, closes its eyes when paused and is
 still for a problem; with "reduce motion" set in the system nothing moves, and the state is always in words too. The
 sidebar, the top and the status bar stay in place: the sidebar and the main area scroll on their own. In a window
-narrower than about 900 pixels the sidebar's lists fold behind a **Lists** button and wide tables scroll sideways. Long
+narrower than about 900 pixels the sidebar's lists fold behind a **Lists** button, and rows put their parts under each other. Long
 titles and repository names in lists are cut with an ellipsis, with the full text on hover; the pull request heading
 wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the
 heading).
@@ -1951,19 +1959,28 @@ heading).
   nothing usable says anything the cell has a dash, which is most Commented rows unless `[rereview] on_new_commits` is
   on. Approved also has four tiles over its pull requests, each counted once by its newest row: Standing (with how old
   the oldest read behind it is), Merged, Withdrawn and Kept from approval.
+
+  ![The Needs you list: pull requests grouped under Blockers, Majors and Sensitive or workflow files, each with its worst finding or the reason, how long it has waited and a button to read it](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/needs-you.jpg)
+
 - **People** and **Bots**: People is what needs you, grouped by who wrote it, the author with the most waiting first.
   Bots is the pull requests from bots that asked for your review: PRowlet does not review them, so review them on GitHub.
   It lists those PRowlet last read in the past 14 days, so one may have been merged or closed since. People lists at
   most 500 pull requests, the longest waiting first; the counts are of all of them.
-- **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
-  the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
-  **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
-- **A pull request**: its title, who wrote it, the head commit, its state, and four buttons (**Open in GitHub**, **Copy
-  link**, **Review again**, **Dismiss**, and **Post as a Comment review** while a private draft waits), then two tabs. **Review** shows why it needs you; the newest review PRowlet kept,
+- **Home**: figures across the top (what needs you, the queue, reviews in the last hour, the usual wait, today's reviews
+  and their cost), then **Today**: one table of what needs you, what is being reviewed, what waits in line and what ended,
+  each with its findings or the reason, how long it waited, how long the review took and what it cost. A row's menu has
+  **Open in GitHub**, **Review again** and **Dismiss**. Beside it, the owl with the review that runs and what comes next,
+  how many pull requests arrived and were reviewed each hour, and how today's reviews ended. When PRowlet is paused,
+  stopped or held back, a line above the table says why and what to do.
+- **A pull request**: its title, its state, who wrote it, the head commit and how long ago, the buttons (**Open in
+  GitHub**, **Copy link**, **Review again**, **Dismiss** while it waits for you, and **Post as a Comment review** while a
+  private draft waits), then two tabs. **Review** starts with why it needs you, or with one line that says how it ended;
+  while a review runs, the owl shows how far along it usually is by now. Then comes the newest review PRowlet kept,
   with each finding as a card (severity, file and line, title, the explanation, which passes found it and what the verifier
-  said; a finding the verifier refuted sits in a closed list below); **The review panel**, one row per pass with what it
-  found, how long it took and what it cost, then the gate and what PRowlet did about it; what the review used; the files
-  it read; and its reviews, what PRowlet did on GitHub, its notices and its history. **Post as a Comment review** is
+  said; a finding the verifier refuted sits in a closed list below). Beside it: how long it waited, how long it took and
+  what it cost; **How it was read**, one row per pass with what it found, its time and cost, then what PRowlet did about
+  it; and the files it read. Along the foot: when it arrived, when the review began and how it ended, with everything
+  else PRowlet recorded behind it. **Post as a Comment review** is
   described below. A value PRowlet did not store is left out, never guessed: there is no code
   excerpt on a finding, no per-pass result for the trace, top-up and follow-up passes, and no changed-line counts.
   **Findings holding the approval** lists, below the review, each finding of the newest review that stops PRowlet
@@ -1971,6 +1988,9 @@ heading).
   the dismissal would also reach, which you must tick) and, once dismissed, the reason and **Undo dismissal**.
   **Ask** is the chat about this pull request (below). The tabs are a
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
+
+  ![A pull request in the window: why it needs you, the private draft review with a blocker and a major finding, each with what would fix it, and what each pass of the review took and cost](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/pull-request.jpg)
+
 - **A pull request's Ask tab**: your earlier questions, oldest first under a line for each day, each with its answer, its
   sources, its cost and time, and **Show earlier questions** for the page before. The input at the bottom takes Enter to send
   and Shift+Enter for a new line. While a question is pending it shows the stage and a counter, and **Cancel**; you can
@@ -1985,6 +2005,9 @@ heading).
   notices) and by repository; holds and failures are marked.
 - **Usage**: what reviews used of your Claude (dollars at API prices, not a bill): today, 7 days and 30 days, a bar chart
   of the cost per day, the output tokens by pass, the attempts and the limits in force.
+
+  ![The Usage screen: cost today, over 7 and 30 days and per review, a bar chart of cost per day, the share of output tokens by pass, the limits and the newest attempts](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/usage.jpg)
+
 - **Settings**, read only, grouped as `config.toml` is, with "Change settings in the terminal".
 - **The command palette** (the search button, or ⌘K on macOS and Ctrl+K elsewhere): jump to a pull request or a screen,
   or run Open in GitHub, Review again, Dismiss or Post the draft on the pull request on screen, and Dismiss finding (or
@@ -2238,6 +2261,10 @@ you can fix it.
 | happy eyes | Just approved | for a minute after PRowlet approved a pull request |
 | grey, eyes closed | Paused | you paused it, or the usage limit kept coming back and PRowlet paused itself; it waits for you to resume it |
 | rose, crossed eyes | Problem | it does not run, Claude is off for your account, reviews keep failing, or GitHub signed you out |
+
+The window draws the same states, in the same order:
+
+![The owl in each of its ten states with its word under it: Watching, Needs you, Reviewing, Needs you and reviewing, Waits for Claude, Trying again, Quiet hours, Just approved, Paused and Problem](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/owl.jpg)
 
 When two are true at once, the owl shows the more pressing one: a problem, then a pause or the wait for Claude, then what
 needs you, then an approval, a review, trying again and quiet hours. Its spoken name, for VoiceOver, says the state in

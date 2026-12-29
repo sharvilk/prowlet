@@ -12,6 +12,28 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window has a new look. Home opens on Today: one table of what needs you, what is under review, what is in line and
+  what ended, each with how long it waited, how long it took and what it cost, and beside it the owl with the review
+  that runs. The open pull requests are in the side menu, a pull request's first tab is called Review, and everything
+  the window could do before it still does.
+- The owl in the window shows what PRowlet is doing: watching, reading, waiting for Claude, paused, stopped, or that
+  something needs you. With less motion switched on in your system nothing in the window moves.
+- Home's "Median wait" runs from a request being found to its review starting, not ending, as the column "Waited" does.
+- `prowlet inbox --json` is version 2: `home.kpis.wait` ends when the review starts, and `home.chart` has eleven hours
+  instead of seven. New beside them: `waitedMs`, `tookMs`, `costUsd` and `costPartial` on every row, and `approvedAt`.
+
+### Fixed
+
+- A list, a table or the side column no longer jumps back to its top when the window reads again, and opened parts of a
+  pull request stay open.
+- When PRowlet stops, the owl, Home and the status bar say so at the same moment.
+- The search in the window opens Memory and Backlog too.
+- "Without you" on Home no longer counts reviews that failed.
+
+## [0.1.0-beta.26] - 2026-12-29
+
+### Changed
+
 - A point already answered under one of PRowlet's comments gets no second comment when a later review repeats it word
   for word: the review lists it with a link to the thread, and `prowlet findings` and the window say "answered before".
   Other words, a new place, one more of it, one that was fixed and came back, one to fix before merging and one that

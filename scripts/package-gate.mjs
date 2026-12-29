@@ -22,7 +22,8 @@
 //               the image chunks, each chunk of bounded size, so no text chunk can carry metadata or a private string.
 //               The private needles are also searched in each allowed file's raw bytes. Known limit: the picture's
 //               compressed image data is not decompressed, so text hidden inside it would not be found by the needle scan
-//   leak        a planning id or a private pointer in any packed text file (patterns below); an email address or a
+//   leak        a planning id or a private pointer in any packed text file (patterns below; the README may show the
+//               repository's own pictures by their full address); an email address or a
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
 //               fields below (no contact line)
 //   needle      a private needle (see above) in any packed file; the report never repeats the needle
@@ -277,6 +278,19 @@ function withoutRepositoryFields(text, fields) {
   return out
 }
 
+/**
+ * README.md's text with the address of each of the repository's own pictures blanked. npm shows the README away from
+ * the repository and packs no picture, so a picture needs its full address, which names the owner. Only an image, only
+ * from this repository's `main`, only a plain `.jpg` in `docs/images/`: any other address stays and is judged.
+ */
+function withoutPictures(text, repo) {
+  const own = `https://raw\\.githubusercontent\\.com/${escapeRegExp(repo)}/main/docs/images/[a-z0-9-]+\\.jpg`
+  return text.replace(
+    new RegExp(`(!\\[[^\\]\\n]*\\]\\()(${own})(?=\\))`, 'g'),
+    (_, open, address) => open + ' '.repeat(address.length),
+  )
+}
+
 /** The text with whitespace runs collapsed to one space, and the line each collapsed character came from. */
 function collapse(text) {
   let s = ''
@@ -374,7 +388,12 @@ export function leakFindings(
   { omit = [], strip = [], identity = loadIdentity() } = {},
 ) {
   const messages = []
-  let text = path === 'package.json' ? withoutRepositoryFields(rawText, identity.fields) : rawText
+  let text =
+    path === 'package.json'
+      ? withoutRepositoryFields(rawText, identity.fields)
+      : path === 'README.md'
+        ? withoutPictures(rawText, identity.repo)
+        : rawText
   for (const pattern of strip) text = text.replace(pattern, (found) => found.replace(/[^\n]/g, ' '))
   if ((path === 'NOTICE' || path === 'package.json') && !omit.includes('contact')) {
     text.split('\n').forEach((line, index) => {
