@@ -8,13 +8,12 @@ import {
   agoWords,
   compact,
   h,
-  panel,
   removeNoteButton,
   charCount,
   countWords,
   NOTE_MAX,
 } from './render.js'
-import { title } from './screens.js'
+import { card, columns, pageHead, valueBar } from './parts.js'
 
 export const MEMORY_HREF = '#/memory'
 /** The address of one repository's notes. */
@@ -44,77 +43,147 @@ const EMPTY = [
 const EMPTY_HERE = ['No notes yet. Add one below; every review of this repository is then told it.']
 const REFRESH_WORDS = 'Your notes are read again about every ten seconds.'
 
-const intro = (onRepoPage) => [
-  h('p', { class: 'big' }, WHAT_A_NOTE_DOES),
-  h('p', { class: 'quiet' }, WHAT_A_NOTE_CANNOT),
-  h('p', { class: 'quiet' }, ...howTo(onRepoPage)),
-]
+const SAYS = 'What PRowlet should know about your repositories.'
 
-/** The list of repositories that have notes. */
-export function memoryIndexView(doc) {
-  const repos = doc.repositories
-  if (doc.problem !== null) {
-    return [
-      title('Memory'),
-      ...intro(false),
-      h('p', { class: 'quiet', role: 'alert' }, doc.problem),
-      h('p', { class: 'quiet' }, REFRESH_WORDS),
-    ]
-  }
-  return compact([
-    title('Memory'),
-    ...intro(false),
-    panel(
-      'mem-repos-h',
-      'Repositories',
-      repos.length,
-      repos.length === 0
-        ? h('p', { class: 'panel-text quiet' }, ...EMPTY)
-        : h(
-            'div',
-            { class: 'tw' },
+/** What a note does, and where notes are changed: the card beside the list and beside one repository's notes. */
+const aboutNotes = (onRepoPage) =>
+  card(
+    { id: 'mem-about-h', title: 'What a note does' },
+    h('p', { class: 'card-line strong' }, WHAT_A_NOTE_DOES),
+    h('p', { class: 'card-line' }, WHAT_A_NOTE_CANNOT),
+    h('p', { class: 'card-line' }, ...howTo(onRepoPage)),
+    h('p', { class: 'card-line' }, REFRESH_WORDS),
+  )
+
+const sideLabel = 'About notes'
+
+/** "6 notes in 3 repositories", counting the repositories whose notes can be read. */
+function totalsWords(repos) {
+  const read = repos.filter((r) => r.notes !== null)
+  const notes = read.reduce((sum, r) => sum + r.notes, 0)
+  const holding = read.filter((r) => r.notes > 0).length
+  return [
+    h('strong', {}, notes === 1 ? '1 note' : `${notes} notes`),
+    ` in ${holding === 1 ? '1 repository' : `${holding} repositories`}`,
+  ]
+}
+
+function reposCard(repos) {
+  const known = repos.some((r) => typeof r.setAside === 'number')
+  if (repos.length === 0)
+    return card(
+      { id: 'mem-repos-h', title: 'Repositories', extra: 'table-card scr' },
+      h('p', { class: 'card-line' }, ...EMPTY),
+    )
+  return h(
+    'section',
+    { class: 'card table-card scr', 'aria-label': 'Repositories' },
+    h('p', { class: 'card-line mem-totals' }, totalsWords(repos)),
+    h(
+      'div',
+      { class: 'table-scroll' },
+      h(
+        'table',
+        { class: 'grid mem-repos' },
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            h('th', { scope: 'col' }, 'Repository'),
+            h('th', { scope: 'col', class: 'num' }, 'Notes'),
+            known ? h('th', { scope: 'col', class: 'num' }, 'Findings set aside') : null,
+            h('th', {}, h('span', { class: 'sr' }, 'Open')),
+          ),
+        ),
+        h(
+          'tbody',
+          {},
+          repos.map((r) =>
             h(
-              'table',
+              'tr',
               {},
+              h('td', { class: 'mono' }, r.repository),
               h(
-                'thead',
-                {},
-                h(
-                  'tr',
-                  {},
-                  h('th', { scope: 'col' }, 'Repository'),
-                  h('th', { scope: 'col' }, 'Notes'),
-                ),
+                'td',
+                { class: 'num' },
+                r.notes === null
+                  ? 'Could not be read as notes'
+                  : r.notes === 0
+                    ? 'none yet'
+                    : String(r.notes),
               ),
+              known
+                ? h(
+                    'td',
+                    { class: 'num' },
+                    typeof r.setAside === 'number' ? String(r.setAside) : '',
+                  )
+                : null,
               h(
-                'tbody',
-                {},
-                repos.map((r) =>
-                  h(
-                    'tr',
-                    {},
-                    h(
-                      'td',
-                      {},
-                      h(
-                        'a',
-                        {
-                          class: 'mono',
-                          href: memoryHref(r.repository),
-                          'data-key': `mem-${r.repository}`,
-                        },
-                        r.repository,
-                      ),
-                    ),
-                    h('td', {}, r.notes === null ? 'Could not be read as notes' : String(r.notes)),
-                  ),
+                'td',
+                { class: 'num' },
+                h(
+                  'a',
+                  {
+                    class: 'pbtn',
+                    href: memoryHref(r.repository),
+                    'data-key': `mem-${r.repository}`,
+                    'aria-label': `${r.notes === 0 ? 'Add the first note' : 'Open the notes'} of ${r.repository}`,
+                  },
+                  r.notes === 0 ? 'Add the first' : 'Open the notes',
                 ),
               ),
             ),
           ),
+        ),
+      ),
     ),
-    h('p', { class: 'quiet' }, REFRESH_WORDS),
-  ])
+  )
+}
+
+/** What the notes kept now have set aside, one bar for each repository that has a figure. Null with none. */
+function setAsideCard(repos) {
+  const known = repos.filter((r) => typeof r.setAside === 'number')
+  if (known.length === 0) return null
+  const top = Math.max(0, ...known.map((r) => r.setAside))
+  return card(
+    { id: 'mem-aside-h', title: 'Findings set aside', aside: 'by the notes kept now' },
+    h(
+      'ul',
+      { class: 'sharebars' },
+      known.map((r) =>
+        h(
+          'li',
+          { class: 'sharebar' },
+          h('span', { class: 'cut', title: r.repository }, r.repository),
+          valueBar(r.setAside, top, 'grey'),
+          h('span', { class: 'pv' }, String(r.setAside)),
+        ),
+      ),
+    ),
+  )
+}
+
+/** The list of repositories that have notes. */
+export function memoryIndexView(doc) {
+  const repos = doc.repositories
+  const main =
+    doc.problem !== null
+      ? card(
+          { extra: 'table-card scr' },
+          h('p', { class: 'card-line', role: 'alert' }, doc.problem),
+        )
+      : reposCard(repos)
+  return [
+    pageHead('Memory', SAYS),
+    columns(
+      [main],
+      compact([aboutNotes(false), doc.problem !== null ? null : setAsideCard(repos)]),
+      sideLabel,
+    ),
+  ]
 }
 
 const APPLIES_TO_ANY = 'Any finding not about security'
@@ -160,87 +229,93 @@ function noteRow(note, limit, now, repo) {
   return h(
     'tr',
     {},
-    h('td', {}, h('span', { class: 'mono' }, note.id)),
     h(
       'td',
       { class: 'note-fact' },
-      h('span', {}, note.fact),
-      h('span', { class: 'note-meta' }, originWords(note)),
+      h('span', { class: 'note-text' }, note.fact),
+      h(
+        'span',
+        { class: 'note-meta' },
+        h('span', { class: 'mono' }, note.id),
+        `, ${originWords(note)}`,
+      ),
+      h('span', { class: 'note-meta' }, 'Written ', whenNode(note.written, now)),
+      h('span', { class: 'note-meta' }, 'Last given to a review: ', lastUsedNode(note, now)),
+      h('span', { class: 'note-meta note-scope' }, `May set aside: ${appliesTo(note)}`),
       note.reachesReview
         ? null
         : h(
             'span',
-            { class: 'note-meta' },
+            { class: 'note-meta warn' },
             `Not given to reviews: only the newest ${limit} notes are.`,
           ),
-      h('span', { class: 'note-actions' }, removeNoteButton(`remove-${note.id}`, repo, note.id)),
     ),
-    h('td', {}, whenNode(note.written, now)),
-    h('td', {}, lastUsedNode(note, now)),
-    h('td', {}, figure(note.reviews)),
-    h('td', {}, figure(note.setAside)),
-    h('td', { class: 'note-scope' }, appliesTo(note)),
+    h('td', { class: 'num' }, figure(note.reviews)),
+    h('td', { class: 'num' }, figure(note.setAside)),
+    h('td', { class: 'num note-actions' }, removeNoteButton(`remove-${note.id}`, repo, note.id)),
   )
 }
 
 const NOTE_COLUMNS = [
-  'Id',
-  'Note',
-  'Written',
-  'Last given to a review',
-  'Reviews',
-  'Findings set aside',
-  'May set aside',
+  ['Note'],
+  ['Reviews', 'num'],
+  ['Findings set aside', 'num'],
+  ['Remove', 'num'],
 ]
 
-function notesPanel(doc, now) {
-  const note = (text) => h('p', { class: 'panel-text quiet' }, text)
-  if (doc.unreadable !== null) return panel('mem-notes-h', 'Notes', null, note(doc.unreadable))
-  if (doc.notes.length === 0) {
-    return panel('mem-notes-h', 'Notes', 0, h('p', { class: 'panel-text quiet' }, ...EMPTY_HERE))
-  }
-  return panel(
-    'mem-notes-h',
-    'Notes',
-    doc.notes.length + doc.omitted,
+function notesPart(doc, now) {
+  const line = (text) => h('p', { class: 'card-line' }, text)
+  const head = (count) =>
     h(
       'div',
-      { class: 'tw' },
+      { class: 'card-head' },
+      h('h2', { id: 'mem-notes-h' }, 'Notes'),
+      count === null ? null : h('span', { class: 'card-aside' }, `${count}, newest first`),
+    )
+  if (doc.unreadable !== null) return [head(null), line(doc.unreadable)]
+  if (doc.notes.length === 0) return [head(0), h('p', { class: 'card-line' }, ...EMPTY_HERE)]
+  return [
+    head(doc.notes.length + doc.omitted),
+    h(
+      'table',
+      { class: 'grid note-table' },
       h(
-        'table',
-        { class: 'note-table' },
+        'thead',
+        {},
         h(
-          'thead',
+          'tr',
           {},
-          h(
-            'tr',
-            {},
-            NOTE_COLUMNS.map((c) => h('th', { scope: 'col' }, c)),
+          NOTE_COLUMNS.map(([words, extra]) =>
+            h(
+              'th',
+              { scope: 'col', class: extra ?? '' },
+              words === 'Remove' ? h('span', { class: 'sr' }, words) : words,
+            ),
           ),
         ),
-        h(
-          'tbody',
-          {},
-          doc.notes.map((n) => noteRow(n, doc.reviewLimit, now, doc.repository)),
-        ),
+      ),
+      h(
+        'tbody',
+        {},
+        doc.notes.map((n) => noteRow(n, doc.reviewLimit, now, doc.repository)),
       ),
     ),
     doc.usageKnown
       ? null
-      : note(
+      : line(
           'PRowlet could not read its record of reviews just now, so the use figures are unknown.',
         ),
     doc.omitted > 0
-      ? note(
+      ? line(
           `${doc.omitted} older ${doc.omitted === 1 ? 'note is' : 'notes are'} not shown here; the newest ${doc.notes.length} are.`,
         )
       : null,
     doc.capped
-      ? note(
+      ? line(
           `This repository holds more than ${doc.reviewLimit} notes; a review is given only the newest ${doc.reviewLimit}.`,
         )
       : null,
-  )
+  ]
 }
 
 const IGNORED_WHY = {
@@ -250,16 +325,18 @@ const IGNORED_WHY = {
   'names security': 'its categories: line names security, which a note may never set aside',
 }
 
-function ignoredPanel(doc) {
+function ignoredCard(doc) {
   if (doc.ignored.length === 0) return null
-  return panel(
-    'mem-ignored-h',
-    'Entries PRowlet does not use',
-    doc.ignored.length,
+  return card(
+    {
+      id: 'mem-ignored-h',
+      title: 'Entries PRowlet does not use',
+      aside: String(doc.ignored.length),
+    },
     doc.ignored.map((entry) =>
       h(
         'p',
-        { class: 'panel-text' },
+        { class: 'card-line' },
         `Line ${entry.line}: ${IGNORED_WHY[entry.why] ?? entry.why}. It stays in the file as it is.`,
       ),
     ),
@@ -269,64 +346,49 @@ function ignoredPanel(doc) {
 const FILES_WORDS =
   "These come from the repository's own files and inform reviews only. They never set a finding aside."
 
-function filesPanel(files) {
-  const heading = 'Files from the repository, last review'
+function filesCard(files) {
+  const head = { id: 'mem-files-h', title: 'Files from the repository, last review' }
   if (files === null || files.files.length === 0) {
-    return panel(
-      'mem-files-h',
-      heading,
-      null,
-      h('p', { class: 'panel-text quiet' }, FILES_WORDS),
+    return card(
+      head,
+      h('p', { class: 'card-line' }, FILES_WORDS),
       h(
         'p',
-        { class: 'panel-text quiet' },
+        { class: 'card-line' },
         'The last review of this repository read none of its own files, or none is recorded.',
       ),
     )
   }
-  return panel(
-    'mem-files-h',
-    heading,
-    null,
-    h('p', { class: 'panel-text quiet' }, FILES_WORDS),
+  return card(
+    head,
     h(
-      'p',
-      { class: 'panel-text quiet' },
-      `From the review of pull request #${files.number}, kept ${absoluteTime(files.at)}.`,
-    ),
-    h(
-      'div',
-      { class: 'tw' },
-      h(
-        'table',
-        {},
+      'ul',
+      { class: 'own-files' },
+      files.files.map((f) =>
         h(
-          'thead',
+          'li',
           {},
+          h('span', { class: 'mono file-name' }, f.name),
           h(
-            'tr',
-            {},
-            ['File', 'What happened', 'Characters used', 'Characters left out'].map((c) =>
-              h('th', { scope: 'col' }, c),
-            ),
-          ),
-        ),
-        h(
-          'tbody',
-          {},
-          files.files.map((f) =>
-            h(
-              'tr',
-              {},
-              h('td', {}, h('span', { class: 'mono' }, f.name)),
-              h('td', {}, f.words),
-              h('td', {}, f.chars === null ? '' : String(f.chars)),
-              h('td', {}, f.leftOut === null ? '' : String(f.leftOut)),
-            ),
+            'span',
+            { class: 'file-what' },
+            [
+              f.words,
+              f.chars === null ? null : `${f.chars} characters used`,
+              f.leftOut === null ? null : `${f.leftOut} characters left out`,
+            ]
+              .filter((part) => part !== null)
+              .join(' · '),
           ),
         ),
       ),
     ),
+    h(
+      'p',
+      { class: 'card-line' },
+      `From the review of pull request #${files.number}, kept ${absoluteTime(files.at)}.`,
+    ),
+    h('p', { class: 'card-line' }, FILES_WORDS),
   )
 }
 
@@ -343,50 +405,46 @@ export const noteCount = (text) => countWords(noteLength(text), NOTE_MAX)
  * The form that keeps a new note: one field with its limit shown, and the button. `draft` is what was typed so far; the
  * page's shell holds it, so a redraw of the screen does not lose it and a refusal leaves it for the owner to fix.
  */
-function addNotePanel(doc, draft) {
-  return panel(
-    'mem-add-h',
-    'Keep a note',
-    null,
+function noteForm(doc, draft) {
+  return h(
+    'div',
+    { class: 'note-form' },
+    h('h2', {}, 'Keep a note'),
+    h(
+      'label',
+      { for: 'note-text' },
+      `A fact about ${doc.repository}, up to ${NOTE_MAX} characters, on one line`,
+    ),
+    h(
+      'textarea',
+      {
+        id: 'note-text',
+        rows: '3',
+        'data-key': 'note-text',
+        'data-repo': doc.repository,
+        'aria-describedby': 'note-count',
+      },
+      draft === '' ? null : draft,
+    ),
     h(
       'div',
-      { class: 'dialog-field note-form panel-text' },
+      { class: 'note-form-foot' },
       h(
-        'label',
-        { for: 'note-text' },
-        `A fact about ${doc.repository}, up to ${NOTE_MAX} characters, on one line`,
-      ),
-      h(
-        'textarea',
+        'button',
         {
-          id: 'note-text',
-          rows: '3',
-          'data-key': 'note-text',
+          type: 'button',
+          class: 'pbtn primary',
+          'data-key': 'add-note',
+          'data-action': 'add-note',
           'data-repo': doc.repository,
-          'aria-describedby': 'note-count',
+          disabled: noteOver(draft) ? 'true' : null,
         },
-        draft === '' ? null : draft,
+        'Keep this note',
       ),
       h(
         'p',
         { class: noteOver(draft) ? 'field-note over' : 'field-note', id: 'note-count' },
         noteCount(draft),
-      ),
-      h(
-        'div',
-        { class: 'finding-actions' },
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'btn small pri',
-            'data-key': 'add-note',
-            'data-action': 'add-note',
-            'data-repo': doc.repository,
-            disabled: noteOver(draft) ? 'true' : null,
-          },
-          'Keep this note',
-        ),
       ),
     ),
   )
@@ -394,19 +452,27 @@ function addNotePanel(doc, draft) {
 
 /** One repository's notes, the entries set aside and what its own files gave the last review. `ui.noteDraft` is the text in the add field. */
 export function memoryRepoView(doc, now, ui = {}) {
-  return compact([
-    h(
-      'p',
-      { class: 'crumb' },
-      h('a', { href: MEMORY_HREF, 'data-key': 'mem-back' }, 'Memory'),
-      h('span', {}, doc.repository),
+  return [
+    pageHead(doc.repository, null, { back: { href: MEMORY_HREF, words: 'Memory' } }),
+    columns(
+      [
+        h(
+          'section',
+          { class: 'card table-card notes-card scr', 'aria-label': 'Notes of this repository' },
+          h(
+            'div',
+            { class: 'table-scroll' },
+            noteForm(doc, ui.noteDraft ?? ''),
+            notesPart(doc, now),
+          ),
+        ),
+      ],
+      compact([
+        doc.files === null && doc.notes.length === 0 ? null : filesCard(doc.files),
+        ignoredCard(doc),
+        aboutNotes(true),
+      ]),
+      'The repository files, and about notes',
     ),
-    title(doc.repository),
-    ...intro(true),
-    addNotePanel(doc, ui.noteDraft ?? ''),
-    notesPanel(doc, now),
-    ignoredPanel(doc),
-    doc.files === null && doc.notes.length === 0 ? null : filesPanel(doc.files),
-    h('p', { class: 'quiet' }, REFRESH_WORDS),
-  ])
+  ]
 }

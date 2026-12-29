@@ -17,6 +17,8 @@ type Fake = { name: string; attrs: Record<string, string>; kids: (Fake | string)
 type Doc = {
   createElement(tag: string): FakeElement
   createTextNode(text: string): string
+  createElementNS(namespace: string, tag: string): FakeElement
+  querySelector(selector: string): { namespaceURI: string }
 }
 type FakeElement = Fake & {
   style: { setProperty(name: string, value: string): void }
@@ -179,6 +181,9 @@ before(async () => {
 
 const doc: Doc = {
   createTextNode: (text) => text,
+  // the drawings (icons, the owl) take their namespace from a drawing already in the page
+  querySelector: () => ({ namespaceURI: 'svg' }),
+  createElementNS: (_namespace, name) => doc.createElement(name),
   createElement: (name) => {
     const element: FakeElement = {
       name,
@@ -903,7 +908,7 @@ describe('the screens', () => {
     for (const part of [
       'octo-owner',
       'acme/*',
-      'publish draft, approve on',
+      'draft|On|Default',
       '22:00 to 07:00',
       'Webhook',
       'Set',
@@ -1948,7 +1953,7 @@ describe('what an action asks and says', () => {
       html,
       /<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">/,
     )
-    assert.match(html, /id="confirm-no" class="btn" autofocus/)
+    assert.match(html, /id="confirm-no" class="pbtn" autofocus/)
     assert.match(html, /<p id="notice" class="notice" hidden><\/p>/)
     const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(app, /dialog\.showModal\(\)/)

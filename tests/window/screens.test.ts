@@ -117,7 +117,7 @@ describe('Activity', () => {
     const nodes = screens.activityView(activityDoc(), NOW)
     const text = said(nodes)
     for (let i = 1; i <= 8; i++) assert.ok(text.includes(`sentence ${i}`), `row ${i}`)
-    const chips = byClass(nodes, 'chip').map(textOf)
+    const chips = byClass(nodes, 'track-tab').map(textOf)
     assert.deepEqual(chips.slice(0, 7), [
       'All8',
       'Reviews2',
@@ -132,7 +132,7 @@ describe('Activity', () => {
 
   it('leaves out a kind chip with nothing behind it, unless it is the one chosen', () => {
     const doc = { ...activityDoc(), activity: history.filter((e) => e['kind'] !== 'approvals') }
-    const chips = byClass(screens.activityView(doc, NOW), 'chip').map(textOf)
+    const chips = byClass(screens.activityView(doc, NOW), 'track-tab').map(textOf)
     assert.equal(
       chips.some((c) => c.startsWith('Approvals')),
       false,
@@ -143,7 +143,7 @@ describe('Activity', () => {
       activityDoc(),
     )
     assert.equal(
-      byClass(screens.activityView(doc, NOW, chosen), 'chip').some((c) =>
+      byClass(screens.activityView(doc, NOW, chosen), 'track-tab').some((c) =>
         textOf(c).startsWith('Approvals'),
       ),
       true,
@@ -206,7 +206,7 @@ describe('Activity', () => {
       ),
     )
     assert.equal(
-      byClass(screens.activityView(activityDoc({ activity: [] }), NOW), 'chip').length,
+      byClass(screens.activityView(activityDoc({ activity: [] }), NOW), 'track-tab').length,
       0,
     )
     const none = screens.chooseActivityChip(
@@ -364,9 +364,10 @@ describe('Activity: checks and dropped reviews', () => {
   it('shows every check under the Checks chip without asking, and counts them in the chips', () => {
     const ui = screens.chooseActivityChip(screens.newActivityUi(), 'kind:checks', doc())
     assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [1, 2, 3, 4, 5])
-    const chips = byClass(screens.activityView(doc(), NOW, screens.newActivityUi()), 'chip').map(
-      textOf,
-    )
+    const chips = byClass(
+      screens.activityView(doc(), NOW, screens.newActivityUi()),
+      'track-tab',
+    ).map(textOf)
     assert.ok(chips.includes('All7'))
     assert.ok(chips.includes('Checks5'))
     assert.ok(chips.includes('Notices2'), 'the dropped row counts under Notices')
@@ -428,7 +429,7 @@ describe('Activity: checks and dropped reviews', () => {
     assert.equal((dropped ?? '').match(/Dropped/g)?.length, 1)
     const row = byClass(view, 'act-row').find((n) => textOf(n).includes('closed or merged'))
     assert.match(String(row?.attrs['class']), /hold/, 'the amber bar of an attention row')
-    const tag = byClass(view, 'act-tag').find((n) => textOf(n) === 'Dropped')
+    const tag = byClass(view, 'lbl').find((n) => textOf(n) === 'Dropped')
     assert.ok(tag, 'the tag says Dropped, not Review')
     const link = flat(view).find((n) => n.tag === 'a' && textOf(n).includes('acme/api#107'))
     assert.equal(link?.attrs['href'], '#/pull/acme/api/107')
@@ -699,12 +700,12 @@ describe('Settings columns', () => {
     )
     assert.equal(names.flat().length, 7)
     const order = [
-      'Account',
-      'What PRowlet watches',
-      'Schedule',
-      'Notifications',
-      'Other',
+      'When it reviews',
+      'What it watches',
       'Repositories',
+      'Notifications',
+      'Account',
+      'Other',
       'Also set in the file',
     ]
     for (const col of names) {
@@ -739,8 +740,8 @@ describe('Settings', () => {
       [...sections].sort(),
       [
         'Account',
-        'What PRowlet watches',
-        'Schedule',
+        'What it watches',
+        'When it reviews',
         'Notifications',
         'Other',
         'Repositories',
@@ -770,6 +771,17 @@ describe('Settings', () => {
     assert.equal(only.includes('Also set in the file'), false)
   })
 
+  it('lists no key twice, even when the file repeats every one of them', () => {
+    const keys = byClass(screens.settingsView(settingsDoc({ other: [] })), 'set-key').map(textOf)
+    const nodes = screens.settingsView(settingsDoc({ other: keys.map((key) => `${key} = 1`) }))
+    const listed = [
+      ...byClass(nodes, 'set-key').map(textOf),
+      ...byClass(nodes, 'set-name').map(textOf),
+    ].filter((word) => keys.includes(word))
+    assert.ok(keys.includes('github.account'))
+    assert.deepEqual(listed, keys)
+  })
+
   it('says for each setting whether it is the default, and what it means', () => {
     const rows = byClass(screens.settingsView(settingsDoc()), 'set-row').map(textOf)
     const cap = rows.find((r) => r.includes('Reviews per day')) ?? ''
@@ -787,7 +799,11 @@ describe('Settings', () => {
 
   it('shows the repositories listed and the other keys set in the file', () => {
     const text = said(screens.settingsView(settingsDoc()))
-    assert.ok(text.includes('acme/api') && text.includes('publish draft, approve on'))
+    const listed = flat(screens.settingsView(settingsDoc()))
+      .filter((n) => n.tag === 'tr')
+      .map((row) => row.children.map((cell) => textOf(cell as Node)))
+      .find((cells) => cells[0] === 'acme/api')
+    assert.deepEqual(listed?.slice(1, 3), ['draft', 'On'])
     assert.ok(text.includes('limits.pulls_per_pass') && text.includes('5'))
     assert.ok(
       !said(screens.settingsView(settingsDoc({ other: [] }))).includes('Also set in the file'),
@@ -907,7 +923,9 @@ describe('the palette results', () => {
   it('shows pull requests, then the views, with nothing typed', () => {
     const r = screens.paletteResults(ctx(), '')
     assert.deepEqual(titles(r), ['Pull requests', 'Go to'])
-    assert.equal(labels(r, 'Go to').length, 15)
+    assert.equal(labels(r, 'Go to').length, 17)
+    assert.ok(labels(r, 'Go to').includes('view:#/memory'))
+    assert.ok(labels(r, 'Go to').includes('view:#/backlog'))
     assert.deepEqual(labels(r, 'Pull requests').slice(0, 2), [
       'pull:acme/api#301',
       'pull:acme/web#302',
