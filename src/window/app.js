@@ -713,26 +713,69 @@ function drawFrame(inbox, now) {
     document.querySelector('#side nav[aria-label="Screens"] a'),
   )
   drawListsCount(inbox)
-  fitRepoNames()
 }
 
+/** The fewest letters of an owner worth drawing before the repository's name. */
+const OWNER_LETTERS = 3
+/** The least room, in pixels, in which a cut author still says who. */
+const AUTHOR_ROOM = 40
+
 /**
- * An ellipsis cuts between letters, which leaves up to a letter's width blank before the repository's own name. Each
- * shortened owner in the sidebar gets exactly the width of the letters that fit, so the name reads on without a gap.
+ * Every drawn repository name, after each change of the page. An ellipsis cuts between letters, which leaves up to a
+ * letter's width blank before the slash, so a shortened owner gets exactly the width of the letters that fit; with room
+ * for fewer than three it goes, and its slash with it. The names are measured together, then drawn, then the authors
+ * are, so a page is laid out twice however many rows it has.
  */
 function fitRepoNames() {
+  const names = [...document.querySelectorAll('.rname')]
+  const authors = [...document.querySelectorAll('.row-sub .who, .hm-who')]
+  for (const author of authors) author.classList.remove('bare')
+  for (const name of names) {
+    name.classList.remove('bare')
+    const head = name.querySelector('.rhead')
+    if (head !== null) head.style.flex = ''
+  }
   const pen = document.createElement('canvas').getContext('2d')
-  for (const head of sideLists.querySelectorAll('.rhead')) {
-    head.style.flex = ''
-    if (head.scrollWidth <= head.clientWidth) continue
+  const cuts = []
+  for (const name of names) {
+    const head = name.querySelector('.rhead')
+    if (head === null || head.offsetParent === null || head.scrollWidth <= head.clientWidth)
+      continue
     pen.font = window.getComputedStyle(head).font
     const room = head.getBoundingClientRect().width
-    const width = (letters) => pen.measureText(`${head.textContent.slice(0, letters)}…`).width
+    const width = (letters) => pen.measureText(`${head.textContent.slice(0, letters)}\u2026`).width
     let letters = head.textContent.length - 1
-    while (letters > 1 && width(letters) > room) letters -= 1
-    head.style.flex = `0 0 ${Math.ceil(width(letters))}px`
+    while (letters >= OWNER_LETTERS && width(letters) > room) letters -= 1
+    cuts.push({
+      name,
+      head,
+      width: letters < OWNER_LETTERS ? null : Math.min(room, Math.ceil(width(letters))),
+    })
   }
+  for (const cut of cuts) {
+    if (cut.width === null) cut.name.classList.add('bare')
+    else cut.head.style.flex = `0 0 ${cut.width}px`
+  }
+  // an author left with a letter or two goes too
+  const crushed = authors.filter(
+    (a) => a.offsetParent !== null && a.scrollWidth > a.clientWidth && a.clientWidth < AUTHOR_ROOM,
+  )
+  for (const author of crushed) author.classList.add('bare')
 }
+
+let namesDue = false
+/** One fit a frame, however much changed. */
+function fitNamesSoon() {
+  if (namesDue) return
+  namesDue = true
+  window.requestAnimationFrame(() => {
+    namesDue = false
+    fitRepoNames()
+  })
+}
+// the fit changes only classes and styles, which this does not watch, so it never calls itself
+new window.MutationObserver(fitNamesSoon).observe(document.body, { childList: true, subtree: true })
+document.addEventListener('toggle', fitNamesSoon, true)
 
 function say(sentences) {
   if (sentences.length > 0) live.textContent = sentences.join(' ')
@@ -1336,12 +1379,12 @@ tabbar.addEventListener('click', (event) => {
 })
 window.addEventListener('resize', fitTabBar)
 window.addEventListener('resize', fitStatusBar)
-window.addEventListener('resize', fitRepoNames)
+window.addEventListener('resize', fitNamesSoon)
 // the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
 document.fonts?.ready.then(() => {
   fitTabBar()
   fitStatusBar()
-  fitRepoNames()
+  fitNamesSoon()
 })
 
 const palette = document.getElementById('palette')

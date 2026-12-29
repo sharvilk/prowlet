@@ -208,10 +208,18 @@ flow('open', async ({ page }, step) => {
     )
     assert.equal(still, 'none')
     // what stands before and after an element moves on its own, and only this list has it
-    const all = await page.eval<string>(
-      `document.getAnimations().map((a) => (a.animationName ?? a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? '')).join(', ')`,
-    )
-    assert.equal(all, '', 'something still moves under reduced motion')
+    const moves = (): Promise<string[]> =>
+      page.eval<string[]>(
+        `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? ''))`,
+      )
+    // a transition that had begun before may end, for two seconds; a named animation may not run at all
+    let all = await moves()
+    for (let i = 0; i < 20 && all.length > 0; i++) {
+      if (!all.every((one) => one.startsWith('transition of '))) break
+      await sleep(100)
+      all = await moves()
+    }
+    assert.deepEqual(all, [], `still moves under reduced motion: ${all.join(', ')}`)
     await page.reducedMotion(false)
   })
 })
@@ -958,6 +966,91 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
     )
     assert.ok(keys.length > 10)
     assert.equal(new Set(keys).size, keys.length, `a setting is listed twice: ${keys.join(' ')}`)
+  })
+})
+
+flow('a long name in a narrow place', async ({ page }, step) => {
+  await step(
+    'the owner goes with its slash under three letters, the name is cut after it',
+    async () => {
+      await page.viewport(1280, 800)
+      await go(page, '#/', "!!document.querySelector('#screen .rname')")
+      const drawn = await page.eval<string[]>(`(async () => {
+      const box = document.createElement('div')
+      const { repoName, toDom } = await import('/render.js')
+      const probe = toDom(document, repoName('acmecorp/shop_server'))
+      probe.style.width = 'max-content'
+      document.querySelector('#screen').append(probe)
+      const whole = probe.getBoundingClientRect().width
+      const own = probe.children[1].getBoundingClientRect().width
+      probe.remove()
+      const widths = [whole + 20, whole - 12, own + 8]
+      for (const width of widths) {
+        const cell = document.createElement('div')
+        cell.style.width = width + 'px'
+        cell.append(toDom(document, repoName('acmecorp/shop_server')))
+        box.append(cell)
+      }
+      document.querySelector('#screen').append(box)
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const out = [...box.querySelectorAll('.rname')].map((n) => {
+        const [head, tail] = n.children
+        return [n.classList.contains('bare'), head.scrollWidth > head.clientWidth, tail.scrollWidth > tail.clientWidth].join()
+      })
+      box.remove()
+      return out
+    })()`)
+      assert.deepEqual(drawn, ['false,false,false', 'false,true,false', 'true,true,false'])
+    },
+  )
+  await step('an author with room for a letter or two goes, and one with more stays', async () => {
+    const drawn = await page.eval<boolean[]>(`(async () => {
+      const { repoName, toDom, h } = await import('/render.js')
+      const box = document.createElement('div')
+      const line = () => toDom(document, h('span', { class: 'row-sub' }, h('span', { class: 'repo' }, repoName('acmecorp/shop_server')), h('span', { class: 'who cut' }, 'riley-longname')))
+      const probe = line()
+      probe.style.width = 'max-content'
+      document.querySelector('#screen').append(probe)
+      const name = probe.querySelector('.repo').getBoundingClientRect().width
+      probe.remove()
+      for (const room of [30, 70]) {
+        const row = line()
+        row.style.width = name + room + 'px'
+        box.append(row)
+      }
+      document.querySelector('#screen').append(box)
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const out = [...box.querySelectorAll('.who')].map((w) => w.classList.contains('bare'))
+      box.remove()
+      return out
+    })()`)
+    assert.deepEqual(drawn, [true, false])
+  })
+  await step('a finished list gives its room to the pull request', async () => {
+    await go(page, '#/posted/approved', "!!document.querySelector('#screen .ltable .lrow')")
+    const wide = await page.eval<number[]>(
+      `['c-pr', 'c-took', 'c-cost', 'c-wait'].map((c) => document.querySelector('#screen .ltable th.' + c).getBoundingClientRect().width)`,
+    )
+    assert.ok((wide[0] ?? 0) >= 250, `the pull request has ${wide[0]}px`)
+    assert.ok(Math.max(...wide.slice(1)) <= 60, `the figures have ${wide.slice(1).join()}px`)
+  })
+  await step('what happened since stands on one line', async () => {
+    await go(page, '#/posted/approved', "!!document.querySelector('#screen .ltable .now')")
+    const lines = await page.eval<number[]>(
+      `[...document.querySelectorAll('#screen .ltable .now')]
+        .filter((e) => e.textContent.includes('no change'))
+        .map((e) => { const r = document.createRange(); r.selectNodeContents(e.lastChild); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size })`,
+    )
+    assert.ok(lines.length > 0)
+    assert.deepEqual([...new Set(lines)], [1])
+  })
+  await step("Usage's four figures stand level", async () => {
+    await go(page, '#/usage', "!!document.querySelector('#screen .usage-strip .average')")
+    const tops = await page.eval<number[]>(
+      `[...document.querySelectorAll('#screen .usage-strip .strip-label')].map((e) => Math.round(e.getBoundingClientRect().top))`,
+    )
+    assert.equal(tops.length, 4)
+    assert.equal(new Set(tops).size, 1, `the labels stand at ${tops.join()}`)
   })
 })
 

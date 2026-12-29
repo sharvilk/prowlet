@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { fingerprintOf, earlierFindingsOf, forFollowup } from '../../src/core/earlierFindings.js'
-import { holdingFindingsOf, findingsViewOf } from '../../src/core/findingDismissals.js'
+import {
+  holdingFindingsOf,
+  findingsViewOf,
+  shownFindings,
+} from '../../src/core/findingDismissals.js'
 import { LIMITS, validateFindings } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { parseDiff } from '../../src/core/diffParse.js'
@@ -291,5 +295,33 @@ describe('a fix decides nothing', () => {
     const holds = (fix: Partial<KeptFinding>) =>
       holdingFindingsOf(record([stored(fix), stored({ id: 'f2', line: 40 })]), {}, [])
     assert.deepEqual(stripped(holds({ fix: FIX })), stripped(holds({})))
+  })
+})
+
+describe('a title a page draws', () => {
+  const kept = record([stored({ text: 'The field canceled\\_at is never read\nBody.' })])
+  const view = findingsViewOf(kept, {}, [])
+  const drawn = shownFindings(view)
+
+  it('has no escaping backslash, and the record and the view keep theirs', () => {
+    assert.equal(drawn?.holding[0]?.title, 'The field canceled_at is never read')
+    assert.equal(view?.holding[0]?.title, 'The field canceled\\_at is never read')
+    assert.equal(kept.findings[0]?.text.split('\n')[0], 'The field canceled\\_at is never read')
+    assert.equal(
+      pullDetail({ record: kept, usage: [] })?.findings[0]?.title,
+      drawn?.holding[0]?.title,
+    )
+  })
+
+  it('leaves the key a dismissal and a follow-up find the finding by', () => {
+    const key = drawn?.holding[0]?.key ?? ''
+    assert.equal(
+      key,
+      fingerprintOf('src/a.ts', 'correctness', 'The field canceled\\_at is never read'),
+    )
+    const [held] = holdingFindingsOf(kept, {}, [])
+    assert.equal(held?.key, key)
+    assert.equal(holdingFindingsOf(kept, {}, [])[0]?.title, view?.holding[0]?.title)
+    assert.equal(earlierFindingsOf(kept).length, 1)
   })
 })
