@@ -7,8 +7,8 @@ import {
   BACKLOG_LATER_ORIGIN,
   BACKLOG_ORIGIN,
   compact,
-  mascot,
   absoluteTime,
+  dollars,
   FINISHED_ROUTES,
   findingWords,
   githubLink,
@@ -32,6 +32,8 @@ import {
   shownKind,
   holdWords,
 } from './render.js'
+import { icon } from './icons.js'
+import { banner, columns, findingsMark, pageHead, valueBar, emptyList } from './parts.js'
 import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
 
 const SEVERITY_WORDS = {
@@ -231,21 +233,21 @@ export function selectionWords(rows, selected) {
   return `${pullLabel(row.repo, row.number)}, ${titleOf(row)}, ${rows.indexOf(row) + 1} of ${rows.length}. Press Enter to open it.`
 }
 
-const heading = (text, count, tone) =>
-  h(
-    'h1',
-    { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' },
-    text,
-    ' ',
-    h('span', { class: `lh-n ${tone}` }, count),
-  )
+/** A screen's title with its count, and one sentence on what it holds. */
+const heading = (text, count, tone, says = null, back = null) =>
+  pageHead([text, ' ', h('span', { class: `lh-n ${tone}` }, count)], says, {
+    back,
+    extra: 'lists-head',
+  })
 
-function chip(label, count, value, on, kind = null) {
+function chip(label, count, value, on, kind = null, track = false) {
   return h(
     'button',
     {
       type: 'button',
-      class: ['chip', kind, on ? 'on' : null].filter((c) => c !== null).join(' '),
+      class: ['chip', track ? 'track-tab' : null, kind, on ? 'on' : null]
+        .filter((c) => c !== null)
+        .join(' '),
       title: kind === null ? null : label,
       'data-chip': value,
       'data-key': `chip-${value}`,
@@ -255,6 +257,10 @@ function chip(label, count, value, on, kind = null) {
     h('span', { class: 'chip-n' }, String(count)),
   )
 }
+
+/** A row of chips that wraps. */
+const chipRow = (label, ...chips) =>
+  h('div', { class: 'chips pills', role: 'group', 'aria-label': label }, ...chips)
 
 /** The repository chips, owner left out when every repository shares one. */
 function repoChips(doc, ui) {
@@ -286,63 +292,237 @@ const where = (finding) => {
     : `No such file at this commit: ${finding.file}`
 }
 
-/** The line under a title: the worst finding of a draft (severity, its title and where), or the reason the item needs you. */
+/** What a draft's worst finding is (severity, title and where), or the reason the item needs you. */
 function subLine(row) {
   if (row.top !== null)
     return h(
       'span',
-      { class: 'sub cut', title: `${row.top.title} ${where(row.top)}` },
+      { class: 'sub', title: `${row.top.title} ${where(row.top)}` },
       marker(severityMarker(row.top.severity)),
-      `${row.top.title} `,
-      h('span', { class: 'mono' }, where(row.top)),
+      h('span', { class: 'sub-l cut' }, `${row.top.title} `),
+      h('span', { class: 'mono sub-at cut' }, where(row.top)),
     )
   const text = row.why ?? findingWords(row.counts)
-  return text === null ? null : h('span', { class: 'sub cut', title: text }, text)
+  return text === null
+    ? null
+    : h('span', { class: 'sub', title: text }, h('span', { class: 'sub-l cut' }, text))
 }
 
-/** One waiting pull request; `byAuthor` leaves the author out of a row already listed under it. */
-function waitingRow(row, now, ui, byAuthor = false) {
-  const age = Date.parse(row.at)
-  return h(
-    'li',
-    { class: 'lrow' },
-    pullName(row.repo, row.number, `ref-${row.id}`),
+/** A cell's name for a screen reader, and on screen where the rows are stacked under no column heading. */
+const named = (words) => h('span', { class: 'sr' }, words)
+
+/** How long ago, with the whole time behind it. */
+const ageOf = (row, now, label, title = absoluteTime(row.at)) =>
+  h(
+    'time',
+    { class: 'when', datetime: row.at, title },
+    label === null ? null : named(label),
+    rowAge(now - Date.parse(row.at)),
+  )
+
+/** The title, and under it the pull request and who wrote it. */
+const nameColumn = ({ author = true } = {}) => ({
+  key: 'pr',
+  head: 'Pull request',
+  of: (row) => [
+    h('span', { class: 'ttl cut', title: titleOf(row) }, titleOf(row)),
     h(
       'span',
-      { class: 'lmain' },
-      h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
-      subLine(row),
-      againTag(row.review),
+      { class: 'row-sub' },
+      pullName(row.repo, row.number, `ref-${row.id}`),
+      author && typeof row.author === 'string'
+        ? h('span', { class: 'who cut' }, named('Author: '), row.author)
+        : null,
     ),
-    byAuthor ? null : h('span', { class: 'who cut' }, row.author ?? ''),
-    h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
-    rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
+  ],
+})
+
+/**
+ * The table every list is. `columns` are `{ key, head, of(row) }`; `bodies` are `{ rows, head, attrs }`, where `head`
+ * is what stands in a heading row over its rows. `rowAttrs(row)` adds to a row.
+ */
+function listTable(label, columns, bodies, { rowClass = '', rowAttrs = () => ({}) } = {}) {
+  return h(
+    'table',
+    { class: 'ltable', 'aria-label': label },
+    h(
+      'thead',
+      {},
+      h(
+        'tr',
+        { class: `lhead ${rowClass}`.trim() },
+        columns.map((c) =>
+          h(
+            'th',
+            { scope: 'col', class: `c-${c.key}` },
+            c.hidden === true ? named(c.head) : c.head,
+          ),
+        ),
+      ),
+    ),
+    bodies.map((body) =>
+      h(
+        'tbody',
+        body.attrs ?? {},
+        body.head === undefined
+          ? null
+          : h(
+              'tr',
+              { class: 'lgroup-h' },
+              h(
+                'th',
+                { colspan: String(columns.length), scope: 'colgroup' },
+                h('div', { class: 'lgroup-bar' }, body.head),
+              ),
+            ),
+        body.rows.map((row) => {
+          const extra = rowAttrs(row)
+          return h(
+            'tr',
+            { ...extra, class: `lrow ${rowClass} ${extra.class ?? ''}`.trim() },
+            columns.map((c) => h('td', { class: `c-${c.key}` }, c.of(row))),
+          )
+        }),
+      ),
+    ),
   )
 }
 
-const cutLine = (shown, total) =>
-  shown < total ? h('p', { class: 'panel-text quiet' }, `Showing ${shown} of ${total}.`) : null
+/**
+ * The card a list stands in: its tools, the rows (which scroll under their column headings) and the notes under them.
+ * `scroll` names the rows' scroller, so a redraw keeps its place.
+ */
+const listCard = (label, scroll, tools, body, notes = []) =>
+  h(
+    'section',
+    { class: 'card lcard', 'aria-label': label },
+    tools,
+    h('div', { class: 'lscroll', 'data-scroll': scroll }, body),
+    notes,
+  )
 
-function groupSection(key, rows, count, now, ui) {
+const note = (...words) => h('p', { class: 'lnote quiet' }, ...words)
+
+/** A card of the side column with words in it. */
+const wordsCard = (title, ...body) =>
+  h('section', { class: 'card lwords' }, h('h2', {}, title), ...body)
+
+/** A card of named amounts, each with its bar. Null with nothing to show. */
+function barsCard(title, aside, items, foot = null) {
+  if (items.length === 0) return null
+  const max = Math.max(...items.map((i) => i.value))
+  return h(
+    'section',
+    { class: 'card lbars' },
+    h('h2', {}, title, aside === null ? null : h('span', { class: 'card-aside' }, aside)),
+    h(
+      'ul',
+      {},
+      items.map((i) =>
+        h(
+          'li',
+          {},
+          h('span', { class: 'lbar-l cut', title: i.label }, i.label),
+          valueBar(i.value, max, i.tone ?? 'grey'),
+          h('span', { class: 'lbar-v' }, i.words ?? number(i.value)),
+        ),
+      ),
+    ),
+    foot === null ? null : note(foot),
+  )
+}
+
+/** The most lines a side card holds. */
+const SIDE_LINES = 7
+
+/** `[key, how many]` for the values `of` gives over the rows, the most first. */
+function tally(rows, of) {
+  const counts = new Map()
+  for (const row of rows) {
+    const key = of(row)
+    if (key === null || key === undefined) continue
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])
+}
+
+/** What a side card counted over, when the list holds fewer rows than there are. */
+const countedOver = (shown, total) =>
+  shown < total ? `Counted over the ${number(shown)} listed, of ${number(total)}.` : null
+
+/** The first lines of a count, saying how many more there are. */
+function topBars(title, entries, foot = null, tone = 'grey') {
+  const more = entries.length - SIDE_LINES
+  return barsCard(
+    title,
+    null,
+    entries.slice(0, SIDE_LINES).map(([label, value]) => ({ label, value, tone })),
+    [more > 0 ? `and ${number(more)} more.` : null, foot].filter((w) => w !== null).join(' ') ||
+      null,
+  )
+}
+
+const byRepository = (rows, total) =>
+  topBars(
+    'By repository',
+    tally(rows, (r) => r.repo),
+    countedOver(rows.length, total),
+  )
+
+/** The one link into a waiting pull request: its draft, or why it was left to the owner. */
+function openLink(row) {
+  const href = pullHref(row.repo, row.number)
+  if (href === null) return null
+  return h(
+    'a',
+    { class: 'pbtn', href, 'data-key': `go-${row.id}` },
+    row.part === 'draft' ? 'Read the draft' : 'See why',
+    named(`: ${pullLabel(row.repo, row.number)}`),
+  )
+}
+
+/** The columns of what waits on the owner; `author` is left out where the rows stand under their author. */
+const waitingColumns = (now, ui, { author = true } = {}) => [
+  nameColumn({ author }),
+  {
+    key: 'what',
+    head: 'The worst finding, or why',
+    of: (row) => h('span', { class: 'lmain' }, subLine(row), againTag(row.review)),
+  },
+  { key: 'wait', head: 'Waiting', of: (row) => ageOf(row, now, 'Waiting ') },
+  {
+    key: 'go',
+    head: 'Actions',
+    hidden: true,
+    of: (row) => [
+      openLink(row),
+      rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
+    ],
+  },
+]
+
+const cutLine = (shown, total) => (shown < total ? note(`Showing ${shown} of ${total}.`) : null)
+
+const OLDEST_LOOKED = 'Older items are not shown: only the newest 1000 are looked at.'
+
+/** One group of Needs you as a body of the table: its heading row, and its rows unless folded. */
+function groupBody(key, rows, count, now, ui) {
   const name = GROUP_TITLES[key]
   const folded = isFolded(ui, key)
   const first = rows[0]
   const oldest = first === undefined ? null : compactDuration(now - Date.parse(first.at))
-  return h(
-    'section',
-    { class: 'lgroup', 'aria-labelledby': `lg-${key}` },
-    h(
-      'div',
-      { class: 'lgroup-h' },
+  return {
+    attrs: { class: 'lgroup', 'aria-labelledby': `lg-${key}` },
+    head: [
       marker(GROUP_MARKER[key]),
-      h('h3', { id: `lg-${key}`, class: 'lgroup-name' }, name),
+      h('h2', { id: `lg-${key}`, class: 'lgroup-name' }, name),
       h('span', { class: 'grp-n' }, String(count)),
       oldest === null ? null : h('span', { class: 'grp-meta cut' }, `oldest ${oldest}`),
       h(
         'button',
         {
           type: 'button',
-          class: 'btn small',
+          class: 'lquiet',
           'data-fold': key,
           'data-key': `fold-${key}`,
           'aria-expanded': folded ? 'false' : 'true',
@@ -352,53 +532,31 @@ function groupSection(key, rows, count, now, ui) {
       ),
       h(
         'a',
-        { class: 'btn small', href: `#/needs-you/${key}`, 'data-key': `open-${key}` },
+        { class: 'lquiet', href: `#/needs-you/${key}`, 'data-key': `open-${key}` },
         'Open group',
         h('span', { class: 'sr' }, `: ${name}`),
       ),
-    ),
-    folded
-      ? null
-      : h(
-          'ul',
-          { class: 'lrows', 'aria-label': name },
-          rows.map((r) => waitingRow(r, now, ui)),
-        ),
-  )
+    ],
+    rows: folded ? [] : rows,
+  }
 }
 
-function partPanel(part, doc, rows, now, ui) {
-  const groups = HOME_GROUPS.filter((key) =>
-    doc.groups.some((g) => g.key === key && g.part === part),
-  )
-  const sections = groups.flatMap((key) => {
-    const mine = rows.filter((r) => r.group === key)
-    if (mine.length === 0) return []
-    // With a repository chosen the count is of that repository's rows, so it agrees with the rows under it; a plus
-    // says the page holds fewer rows than there are items.
-    const count =
-      ui.repo === null
-        ? doc.groups.find((g) => g.key === key).count
-        : `${number(mine.length)}${doc.rows.length < doc.total ? '+' : ''}`
-    return [groupSection(key, mine, count, now, ui)]
-  })
-  if (sections.length === 0) return null
-  const draft = part === 'draft'
-  return h(
-    'section',
-    { class: 'panel lpanel', 'aria-labelledby': `lp-${part}` },
-    h(
-      'h2',
-      { id: `lp-${part}`, class: 'ph' },
-      marker(draft ? 'green' : 'amber'),
-      draft ? 'Drafts ready' : 'Your call',
-      h(
-        'span',
-        { class: 'ph-n' },
-        draft ? 'a private draft is waiting for you to read' : 'no review was posted; you decide',
-      ),
+/** The groups of Needs you that have rows to show, the drafts before the calls. */
+function groupBodies(doc, rows, now, ui) {
+  return ['draft', 'call'].flatMap((part) =>
+    HOME_GROUPS.filter((key) => doc.groups.some((g) => g.key === key && g.part === part)).flatMap(
+      (key) => {
+        const mine = rows.filter((r) => r.group === key)
+        if (mine.length === 0) return []
+        // With a repository chosen the count is of that repository's rows, so it agrees with the rows under it; a plus
+        // says the page holds fewer rows than there are items.
+        const count =
+          ui.repo === null
+            ? doc.groups.find((g) => g.key === key).count
+            : `${number(mine.length)}${doc.rows.length < doc.total ? '+' : ''}`
+        return [groupBody(key, mine, count, now, ui)]
+      },
     ),
-    sections,
   )
 }
 
@@ -422,10 +580,8 @@ function filteredTotal(doc, ui, rows) {
   return `${number(rows.length)}${doc.rows.length < doc.total ? '+' : ''}`
 }
 
-/** The sentence under the heading; with a repository chosen its numbers are that repository's. */
+/** The sentence beside the title; with a repository chosen its numbers are that repository's. */
 function introWords(doc, ui) {
-  const whose =
-    ui.repo === null ? 'Everything waiting on you' : `Everything waiting on you in ${ui.repo}`
   let drafts = number(doc.drafts)
   let call = number(doc.yourCall)
   if (ui.repo !== null) {
@@ -436,10 +592,11 @@ function introWords(doc, ui) {
     drafts = `${number(part('draft'))}${cut}`
     call = `${number(part('call'))}${cut}`
   }
-  return `${whose}. PRowlet wrote a private draft for ${drafts} and left ${call} for you to review yourself. Nothing here was posted or approved.`
+  const where = ui.repo === null ? 'PRowlet' : `In ${ui.repo}, PRowlet`
+  return `${where} wrote a private draft for ${drafts} and left ${call} for you to decide.`
 }
 
-/** "Showing acme/api · Show all": said under the heading while one repository is chosen, with the way back. */
+/** "Showing acme/api · Show all": said over the rows while one repository is chosen, with the way back. */
 function showingLine(ui) {
   if (ui.repo === null) return null
   return h(
@@ -448,9 +605,44 @@ function showingLine(ui) {
     `Showing ${ui.repo} · `,
     h(
       'button',
-      { type: 'button', class: 'btn small', 'data-chip': 'repo:', 'data-key': 'show-all' },
+      { type: 'button', class: 'lquiet', 'data-chip': 'repo:', 'data-key': 'show-all' },
       'Show all',
     ),
+  )
+}
+
+/** The two kinds of thing that wait on the owner. */
+const twoKinds = () =>
+  wordsCard(
+    'Two kinds',
+    h(
+      'p',
+      {},
+      h('strong', {}, 'Draft ready. '),
+      'PRowlet wrote a review and kept it private. Read it, then post it or drop it.',
+    ),
+    h(
+      'p',
+      {},
+      h('strong', {}, 'Your call. '),
+      'PRowlet left this one to you, and posted no review.',
+    ),
+    h('p', { class: 'quiet' }, 'Nothing here was posted or approved.'),
+  )
+
+/** The longest waiting of the rows, each with a bar for how long. */
+function waitingCard(rows, total, now) {
+  const oldest = [...rows].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  return barsCard(
+    'Waiting',
+    'oldest first',
+    oldest.slice(0, SIDE_LINES).map((row) => ({
+      label: row.repo === null ? titleOf(row) : `${row.repo.split('/')[1]} #${row.number}`,
+      value: Math.max(1, now - Date.parse(row.at)),
+      words: rowAge(now - Date.parse(row.at)),
+      tone: 'amber',
+    })),
+    countedOver(rows.length, total),
   )
 }
 
@@ -486,72 +678,89 @@ function groupChipCounts(doc, ui) {
   }
 }
 
-/** The Needs you screen from `/api/lists/needs-you`: chips, then Drafts ready and Your call, each by group. */
+/** The Needs you screen from `/api/lists/needs-you`: chips, then the drafts and the calls, each by group. */
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
   const counts = groupChipCounts(doc, ui)
-  const chips = [
-    chip('All', counts.all, 'group:all', ui.group === 'all'),
-    chip('Drafts ready', counts.draft, 'group:draft', ui.group === 'draft'),
-    chip('Your call', counts.call, 'group:call', ui.group === 'call'),
-    ...doc.groups.map((g) =>
-      chip(GROUP_TITLES[g.key], counts.groups[g.key], `group:${g.key}`, ui.group === g.key),
-    ),
+  const title = heading(
+    'Needs you',
+    filteredTotal(doc, ui, rows),
+    'amber',
+    doc.total === 0 ? null : introWords(doc, ui),
+  )
+  if (doc.total === 0)
+    return compact([
+      title,
+      showingLine(ui),
+      h(
+        'section',
+        { class: 'card lcard' },
+        emptyList(
+          ui.repo === null
+            ? 'Nothing needs you right now.'
+            : `Nothing needs you in ${ui.repo} right now.`,
+          null,
+          'watching',
+        ),
+      ),
+    ])
+  const tabs = [
+    ['All', counts.all, 'all'],
+    ['Drafts ready', counts.draft, 'draft'],
+    ['Your call', counts.call, 'call'],
   ]
-  const empty = doc.total === 0
-  const parts = [
-    partPanel('draft', doc, rows, now, ui),
-    partPanel('call', doc, rows, now, ui),
-  ].filter((p) => p !== null)
-  return compact([
-    heading('Needs you', filteredTotal(doc, ui, rows), 'amber'),
-    showingLine(ui),
+  const tools = h(
+    'div',
+    { class: 'ltools' },
     h(
       'div',
-      { class: 'lists-screen' },
-      empty
-        ? [
-            mascot('watching'),
-            h(
-              'p',
-              { class: 'panel-text quiet' },
-              ui.repo === null
-                ? 'Nothing needs you right now.'
-                : `Nothing needs you in ${ui.repo} right now.`,
-            ),
-          ]
-        : [
-            h('p', { class: 'lintro' }, introWords(doc, ui)),
-            h(
-              'div',
-              { class: 'chips', role: 'group', 'aria-label': 'Filter by group and repository' },
-              chips,
-              doc.repos.length > 0 ? h('span', { class: 'chip-sep', 'aria-hidden': 'true' }) : null,
-              doc.repos.length > 0
-                ? chip('All repositories', doc.total, 'repo:', ui.repo === null)
-                : null,
-              repoChips(doc, ui),
-            ),
-            parts.length === 0
-              ? h(
-                  'p',
-                  { class: 'panel-text quiet' },
-                  ui.repo !== null && ui.group === 'all'
-                    ? `Nothing needs you in ${ui.repo} right now.`
-                    : 'Nothing matches these filters.',
-                )
-              : parts,
-            cutLine(doc.rows.length, doc.total),
-            doc.truncated
-              ? h(
-                  'p',
-                  { class: 'panel-text quiet' },
-                  'Older items are not shown: only the newest 1000 are looked at.',
-                )
-              : null,
-          ],
+      { class: 'track-tabs', role: 'group', 'aria-label': 'Filter by kind' },
+      tabs.map(([label, count, key]) =>
+        chip(label, count, `group:${key}`, ui.group === key, null, true),
+      ),
     ),
-  ])
+    chipRow(
+      'Filter by group',
+      doc.groups.map((g) =>
+        chip(GROUP_TITLES[g.key], counts.groups[g.key], `group:${g.key}`, ui.group === g.key),
+      ),
+    ),
+    chipRow(
+      'Filter by repository',
+      doc.repos.length > 0 ? chip('All repositories', doc.total, 'repo:', ui.repo === null) : null,
+      repoChips(doc, ui),
+    ),
+    showingLine(ui),
+  )
+  const body =
+    rows.length === 0
+      ? note(
+          ui.repo !== null && ui.group === 'all'
+            ? `Nothing needs you in ${ui.repo} right now.`
+            : 'Nothing matches these filters.',
+        )
+      : listTable('Waiting on you', waitingColumns(now, ui), groupBodies(doc, rows, now, ui))
+  return [
+    title,
+    columns(
+      listCard(
+        'Waiting on you',
+        'needs',
+        tools,
+        body,
+        compact([cutLine(doc.rows.length, doc.total), doc.truncated ? note(OLDEST_LOOKED) : null]),
+      ),
+      compact([
+        twoKinds(),
+        waitingCard(rows, ui.repo === null && ui.group === 'all' ? doc.total : rows.length, now),
+        topBars(
+          'By author',
+          (doc.authors ?? []).flatMap((a) => (a.author === null ? [] : [[a.author, a.count]])),
+          ui.repo === null && ui.group === 'all' ? null : 'Over every waiting pull request.',
+        ),
+      ]),
+    ),
+  ]
 }
 
 function findingBlock(finding) {
@@ -577,43 +786,51 @@ const PREVIEW_HEAD = {
 }
 
 /** The preview of one pull request: the findings of its newest review record (and whose review that is), the reason, and its links. */
-
-function previewPanel(row) {
+function previewPanel(row, now) {
   if (row === null) return null
   const name = row.repo === null ? 'PRowlet' : `${row.repo}#${row.number}`
   const p = row.preview
   return h(
     'aside',
-    { class: 'panel preview', 'aria-labelledby': 'pv-h' },
+    { class: 'card preview', 'aria-labelledby': 'pv-h' },
     h(
       'div',
-      { class: 'pv-top' },
-      h('span', { class: 'mono' }, name),
-      kindTag(
-        row.part === 'draft' ? 'draft_ready' : 'needs_you',
-        row.counts,
-        row.why,
-        row.headline,
+      { class: 'pv-body', 'data-scroll': 'preview' },
+      h(
+        'div',
+        { class: 'pv-top' },
+        kindTag(
+          row.part === 'draft' ? 'draft_ready' : 'needs_you',
+          row.counts,
+          row.why,
+          row.headline,
+        ),
+        h('span', { class: 'pv-name cut' }, name),
+        row.author === null ? null : h('span', { class: 'pv-meta cut' }, row.author),
+        h(
+          'span',
+          { class: 'pv-meta pv-age' },
+          `waiting ${compactDuration(now - Date.parse(row.at))}`,
+        ),
       ),
+      h('h2', { id: 'pv-h', class: 'pv-title' }, titleOf(row)),
+      row.why === null ? null : h('p', { class: 'pv-why' }, row.why),
+      p.from === 'none'
+        ? h('p', { class: 'quiet' }, 'No record kept of a review of this pull request.')
+        : [
+            h('p', { class: 'pv-meta' }, PREVIEW_HEAD[p.from]),
+            p.findings.length === 0
+              ? h('p', { class: 'quiet' }, 'That review recorded no findings.')
+              : h(
+                  'ul',
+                  { class: 'pfindings', 'aria-label': 'Findings' },
+                  p.findings.map(findingBlock),
+                ),
+          ],
+      p.more > 0
+        ? h('p', { class: 'quiet' }, `${plural(p.more, 'more finding', 'more findings')} not shown`)
+        : null,
     ),
-    h('h2', { id: 'pv-h', class: 'pv-title' }, titleOf(row)),
-    row.author === null ? null : h('p', { class: 'pv-meta' }, row.author),
-    row.why === null ? null : h('p', { class: 'pv-why' }, row.why),
-    p.from === 'none'
-      ? h('p', { class: 'quiet' }, 'No record kept of a review of this pull request.')
-      : [
-          h('p', { class: 'pv-meta' }, PREVIEW_HEAD[p.from]),
-          p.findings.length === 0
-            ? h('p', { class: 'quiet' }, 'That review recorded no findings.')
-            : h(
-                'ul',
-                { class: 'pfindings', 'aria-label': 'Findings' },
-                p.findings.map(findingBlock),
-              ),
-        ],
-    p.more > 0
-      ? h('p', { class: 'quiet' }, `${plural(p.more, 'more finding', 'more findings')} not shown`)
-      : null,
     h(
       'div',
       { class: 'pv-links' },
@@ -621,7 +838,7 @@ function previewPanel(row) {
         ? null
         : h(
             'a',
-            { class: 'btn small pri', href: pullHref(row.repo, row.number), 'data-key': 'pv-open' },
+            { class: 'pbtn primary', href: pullHref(row.repo, row.number), 'data-key': 'pv-open' },
             'Open pull request',
           ),
       row.repo === null ? null : githubLink(row.repo, row.number, 'pv-gh'),
@@ -637,8 +854,8 @@ function previewPanel(row) {
   )
 }
 
-function groupRow(row, now, selected, ui) {
-  const age = Date.parse(row.at)
+/** One pull request of a group's list: a card the keys and a click select. */
+function groupCard(row, now, selected, ui) {
   return h(
     'li',
     {
@@ -646,18 +863,21 @@ function groupRow(row, now, selected, ui) {
       'data-row': String(row.id),
       'aria-current': selected ? 'true' : null,
     },
-    pullName(row.repo, row.number, `ref-${row.id}`),
     h(
       'span',
-      { class: 'lmain' },
-      h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
-      subLine(row),
-      againTag(row.review),
+      { class: 'gtop' },
+      pullName(row.repo, row.number, `ref-${row.id}`),
+      ageOf(row, now, 'Waiting '),
     ),
-    h('span', { class: 'sevs' }, severityParts(row.counts)),
-    h('span', { class: 'who cut' }, row.author ?? ''),
-    h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
-    rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
+    h('span', { class: 'ttl cut', title: titleOf(row) }, titleOf(row)),
+    h('span', { class: 'sevs' }, findingsMark(row.counts)),
+    h('span', { class: 'lmain' }, subLine(row), againTag(row.review)),
+    h(
+      'span',
+      { class: 'gfoot' },
+      h('span', { class: 'who cut' }, row.author ?? ''),
+      rowMenu(row.repo, row.number, row.id, { dismiss: true, menu: ui.menu }),
+    ),
   )
 }
 
@@ -667,45 +887,56 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
   const rows = visibleRows(doc, ui)
   const on = selectedRow(rows, ui.selected)
   const cut = doc.truncated ? '+' : ''
+  const title = heading(name, `${number(doc.total)}${cut}`, GROUP_MARKER[doc.group], null, {
+    href: LIST_HREF.needs,
+    words: 'Needs you',
+  })
+  if (doc.total === 0)
+    return [
+      title,
+      h(
+        'section',
+        { class: 'card lcard' },
+        emptyList('Nothing in this group right now.', null, 'watching'),
+      ),
+    ]
   return [
-    h(
-      'p',
-      { class: 'crumb' },
-      h('a', { href: LIST_HREF.needs, 'data-key': 'back' }, 'Needs you'),
-      h('span', {}, name),
-    ),
-    heading(name, `${number(doc.total)}${cut}`, GROUP_MARKER[doc.group]),
+    title,
     h(
       'div',
-      { class: 'lists-screen' },
-      doc.total === 0
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing in this group right now.')
-        : [
-            h(
-              'div',
-              { class: 'chips', role: 'group', 'aria-label': 'Filter by repository' },
-              chip('All repositories', doc.total, 'repo:', ui.repo === null),
-              repoChips(doc, ui),
-            ),
-            h(
-              'div',
-              { class: 'split' },
-              h(
-                'section',
-                { class: 'panel lpanel', 'aria-label': name },
-                rows.length === 0
-                  ? h('p', { class: 'panel-text quiet' }, 'Nothing matches this filter.')
-                  : h(
-                      'ul',
-                      { class: 'lrows' },
-                      rows.map((r) => groupRow(r, now, on !== null && r.id === on.id, ui)),
-                    ),
-                cutLine(doc.rows.length, doc.total),
-                h('p', { class: 'panel-text quiet keys' }, GROUP_KEYS_HINT),
+      { class: 'ltools lbare' },
+      chipRow(
+        'Filter by repository',
+        chip('All repositories', doc.total, 'repo:', ui.repo === null),
+        repoChips(doc, ui),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'split' },
+      h(
+        'section',
+        { class: 'gcol', 'aria-label': name },
+        note(
+          doc.part === 'draft'
+            ? 'The worst finding decides the group. Oldest first.'
+            : 'Oldest first.',
+        ),
+        h(
+          'div',
+          { class: 'lscroll', 'data-scroll': 'group' },
+          rows.length === 0
+            ? note('Nothing matches this filter.')
+            : h(
+                'ul',
+                { class: 'gcards' },
+                rows.map((r) => groupCard(r, now, on !== null && r.id === on.id, ui)),
               ),
-              previewPanel(on),
-            ),
-          ],
+        ),
+        cutLine(doc.rows.length, doc.total),
+        h('p', { class: 'lnote quiet keys' }, GROUP_KEYS_HINT),
+      ),
+      previewPanel(on, now),
     ),
   ]
 }
@@ -713,7 +944,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
 function finishedTabs(current, outcomes) {
   return h(
     'nav',
-    { class: 'ftabs', 'aria-label': 'Lists of the last 24 hours' },
+    { class: 'ftabs track-tabs', 'aria-label': 'Lists of the last 24 hours' },
     Object.entries(FINISHED_ROUTES)
       .filter(
         ([name, list]) =>
@@ -723,7 +954,7 @@ function finishedTabs(current, outcomes) {
         h(
           'a',
           {
-            class: name === current ? 'ftab on' : 'ftab',
+            class: name === current ? 'ftab track-tab on' : 'ftab track-tab',
             href: `#/posted/${name}`,
             'data-key': `ftab-${name}`,
             'aria-current': name === current ? 'page' : null,
@@ -760,7 +991,7 @@ function postedCell(row) {
     { class: 'lmain' },
     h(
       'span',
-      { class: 'cut' },
+      { class: `did did-${row.kind.replace('_', '-')}` },
       lead,
       lead === null || severities.length === 0 ? null : ' ',
       severities.length === 0 ? null : h('span', { class: 'sevs' }, severities),
@@ -799,59 +1030,60 @@ function nowCell(row) {
   )
 }
 
-/** The column headings of a finished list, in the columns of its rows (not read aloud: each cell names itself). */
-function finishedHead(withAuthor, withNow) {
-  const cell = (text) => h('span', { class: 'cut' }, text)
+/** What a review cost; a plus and the words say that a run reported none, so it is at least this much. */
+function costCell(row) {
+  if (typeof row.costUsd !== 'number') return null
+  const partial = row.costPartial === true
   return h(
-    'li',
-    {
-      class: `lhead${withAuthor ? '' : ' plain'}${withNow ? ' with-now' : ''}`,
-      'aria-hidden': 'true',
-    },
-    cell('Pull request'),
-    cell('Title'),
-    cell('What PRowlet did'),
-    withNow ? cell('Now') : null,
-    withAuthor ? cell('Author') : null,
-    cell('When'),
-    h('span', {}),
+    'span',
+    { title: partial ? 'At least this much: a run reported no cost.' : null },
+    named('Cost '),
+    `${dollars(row.costUsd)}${partial ? '+' : ''}`,
   )
 }
 
-function finishedRow(row, now, ui, withAuthor, withNow) {
-  const age = Date.parse(row.at)
-  return h(
-    'li',
-    {
-      class: `lrow frow${withAuthor ? '' : ' plain'}${withNow ? ' with-now' : ''}`,
+/** The columns of a list of what ended; "Now", "Took" and "Cost" are there only when a row has one. */
+function finishedColumns(rows, now, ui) {
+  const has = (key) => rows.some((r) => typeof r[key] === 'number')
+  return compact([
+    nameColumn(),
+    { key: 'did', head: 'What PRowlet did', of: postedCell },
+    rows.some((r) => r.since !== undefined) && { key: 'now', head: 'Now', of: nowCell },
+    has('tookMs') && {
+      key: 'took',
+      head: 'Took',
+      of: (row) =>
+        typeof row.tookMs === 'number'
+          ? h('span', {}, named('Took '), compactDuration(row.tookMs))
+          : null,
     },
-    pullName(row.repo, row.number, `ref-${row.id}`),
-    h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
-    postedCell(row),
-    withNow ? nowCell(row) : null,
-    withAuthor
-      ? h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? '')
-      : null,
-    h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
-    rowMenu(row.repo, row.number, row.id, { dismiss: false, menu: ui.menu }),
-  )
+    has('costUsd') && { key: 'cost', head: 'Cost', of: costCell },
+    { key: 'wait', head: 'When', of: (row) => ageOf(row, now, null) },
+    {
+      key: 'go',
+      head: 'Actions',
+      hidden: true,
+      of: (row) => rowMenu(row.repo, row.number, row.id, { dismiss: false, menu: ui.menu }),
+    },
+  ])
 }
 
 /** What the Approved list says about pull requests that passed review and were not approved. */
 function heldPanel(held) {
   if (held === undefined || held.count === 0) return null
+  const max = Math.max(0, ...held.reasons.map((r) => r.count))
   return h(
     'section',
-    { class: 'panel lside', 'aria-labelledby': 'held-h' },
+    { class: 'card lbars lheld', 'aria-labelledby': 'held-h' },
     h(
       'h2',
-      { id: 'held-h', class: 'ph' },
+      { id: 'held-h' },
       'Kept from approval',
-      h('span', { class: 'ph-n' }, String(held.count)),
+      h('span', { class: 'card-aside' }, String(held.count)),
     ),
     h(
       'p',
-      { class: 'panel-text quiet' },
+      { class: 'quiet' },
       held.cut
         ? 'These got a Comment review but no approval, among the newest Comment reviews.'
         : 'These got a Comment review but no approval.',
@@ -872,13 +1104,14 @@ function heldPanel(held) {
               : null,
           ),
           h('span', { class: 'held-n' }, String(r.count)),
+          valueBar(r.count, max, 'amber'),
         ),
       ),
     ),
     held.reasonCount > held.reasons.length
       ? h(
           'p',
-          { class: 'panel-text quiet' },
+          { class: 'quiet' },
           `and ${plural(held.reasonCount - held.reasons.length, 'more reason', 'more reasons')}`,
         )
       : null,
@@ -895,23 +1128,24 @@ function asOfWords(iso, now) {
 function sinceTiles(doc, now) {
   if (doc.tiles === undefined) return null
   const kept = doc.held === undefined ? 0 : doc.held.count
-  const tile = (label, value, line) =>
+  const tile = (label, value, line, tone = '') =>
     h(
       'li',
-      { class: 'kpi', 'data-key': `tile-${label.toLowerCase()}` },
-      h('p', { class: 'kpi-l' }, label),
-      h('p', { class: 'kpi-row' }, h('span', { class: 'kpi-v' }, number(value))),
-      h('p', { class: 'kpi-s' }, line),
+      { class: 'strip-cell kpi', 'data-key': `tile-${label.toLowerCase()}` },
+      h('p', { class: 'strip-label kpi-l' }, label),
+      h('p', { class: `strip-value kpi-v ${tone}`.trim() }, number(value)),
+      h('p', { class: 'strip-note kpi-s' }, line),
     )
   return h(
     'ul',
-    { class: 'kpis since-tiles', 'aria-label': 'What became of these approvals' },
+    { class: 'card strip since-tiles', 'aria-label': 'What became of these approvals' },
     tile(
       'Standing',
       doc.tiles.standing,
       doc.tiles.standingAsOf === null
         ? 'approval still stands'
         : `approval still stands, ${asOfWords(doc.tiles.standingAsOf, now)}`,
+      'good',
     ),
     tile('Merged', doc.tiles.merged, 'merged since'),
     tile('Withdrawn', doc.tiles.withdrawn, 'approval taken back'),
@@ -919,136 +1153,247 @@ function sinceTiles(doc, now) {
   )
 }
 
+/** The words of the Now column, the tone of each. */
+const SINCE_TONE = {
+  merged: 'violet',
+  'approved after the fix': 'green',
+  'new commits since': 'amber',
+  'approval withdrawn': 'pink',
+}
+
+/** How far the ring of "What happened since" goes round: a circle of radius 40. */
+const RING = 2 * Math.PI * 40
+
+/** What the pull requests of the list did after PRowlet spoke, as a ring and its numbers. Null when no row says. */
+function sinceCard(rows, total) {
+  const entries = tally(rows, (r) => r.since?.word)
+  if (entries.length === 0) return null
+  const known = entries.reduce((sum, [, n]) => sum + n, 0)
+  let from = 0
+  const arcs = entries.map(([word, n]) => {
+    const length = (n / known) * RING
+    const arc = h('circle', {
+      class: `arc tone-${SINCE_TONE[word] ?? 'grey'}`,
+      cx: '50',
+      cy: '50',
+      r: '40',
+      'stroke-dasharray': `${length.toFixed(1)} ${(RING - length).toFixed(1)}`,
+      'stroke-dashoffset': (-from).toFixed(1),
+    })
+    from += length
+    return arc
+  })
+  const foot = [
+    known < rows.length ? `${number(rows.length - known)} not read since.` : null,
+    countedOver(rows.length, total),
+  ].filter((w) => w !== null)
+  return h(
+    'section',
+    { class: 'card lsince' },
+    h('h2', {}, 'What happened since'),
+    h(
+      'div',
+      { class: 'lsince-row' },
+      h(
+        'svg',
+        { class: 'ring', viewBox: '0 0 100 100', 'aria-hidden': 'true' },
+        arcs,
+        h('text', { x: '50', y: '57', 'text-anchor': 'middle' }, String(known)),
+      ),
+      h(
+        'ul',
+        {},
+        entries.map(([word, n]) =>
+          h(
+            'li',
+            {},
+            h('span', { class: `dot tone-${SINCE_TONE[word] ?? 'grey'}`, 'aria-hidden': 'true' }),
+            h('span', { class: 'lbar-l' }, word),
+            h('span', { class: 'lbar-v' }, number(n)),
+          ),
+        ),
+      ),
+    ),
+    foot.length === 0 ? null : note(foot.join(' ')),
+  )
+}
+
+const FOUND_TONE = { blocker: 'pink', major: 'amber' }
+
+/** The findings of the listed rows, counted by severity. */
+function foundCard(rows, total) {
+  const items = Object.keys(SEVERITY_WORDS).flatMap((severity) => {
+    const value = rows.reduce((sum, r) => sum + (r.counts?.[severity] ?? 0), 0)
+    return value > 0
+      ? [{ label: SEVERITY_WORDS[severity], value, tone: FOUND_TONE[severity] ?? 'grey' }]
+      : []
+  })
+  const all = items.reduce((sum, i) => sum + i.value, 0)
+  return barsCard(
+    'What they found',
+    plural(all, 'finding', 'findings'),
+    items,
+    countedOver(rows.length, total),
+  )
+}
+
+/** The sentence beside the title of each list of what ended. */
+const FINISHED_SAYS = {
+  approved: 'PRowlet approved these on GitHub. Nothing here waits on you.',
+  comments: 'Comment reviews of the last 24 hours. Nothing here waits on you.',
+  requested: 'PRowlet requested changes on these. Nothing here waits on you.',
+  'no-findings': 'Reviews that found nothing. Nothing here waits on you.',
+  failed: 'These reviews did not finish.',
+}
+
 /** One of the lists of what ended in the last 24 hours, from `/api/lists/<name>`; `route.list` says which. */
 export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'comments' }) {
   const { title, tone } = FINISHED_ROUTES[route.list]
-  return [
-    heading(title, number(doc.total), tone),
-    h(
-      'div',
-      { class: 'lists-screen' },
-      h('p', { class: 'lintro' }, FINISHED_INTRO[route.list]),
-      finishedTabs(route.list, doc.outcomes),
-      sinceTiles(doc, now),
-      h(
-        'div',
-        { class: doc.rows.some((x) => x.since !== undefined) ? 'fgrid stacked' : 'fgrid' },
-        h(
-          'section',
-          { class: 'panel lpanel', 'aria-label': title },
-          doc.rows.length === 0
-            ? h('p', { class: 'panel-text quiet' }, 'Nothing finished in the last 24 hours.')
-            : h(
-                'ul',
-                { class: 'lrows' },
-                finishedHead(
-                  doc.rows.some((x) => x.author !== null),
-                  doc.rows.some((x) => x.since !== undefined),
-                ),
-                doc.rows.map((r) =>
-                  finishedRow(
-                    r,
-                    now,
-                    ui,
-                    doc.rows.some((x) => x.author !== null),
-                    doc.rows.some((x) => x.since !== undefined),
-                  ),
-                ),
-              ),
+  const rows = doc.rows
+  const body =
+    rows.length === 0
+      ? emptyList('Nothing finished in the last 24 hours.', null, 'watching')
+      : listTable(title, finishedColumns(rows, now, ui), [{ rows }], { rowClass: 'frow' })
+  return compact([
+    heading(title, number(doc.total), tone, FINISHED_SAYS[route.list]),
+    sinceTiles(doc, now),
+    columns(
+      listCard(
+        title,
+        `finished-${route.list}`,
+        h('div', { class: 'ltools' }, finishedTabs(route.list, doc.outcomes)),
+        body,
+        compact([
           doc.truncated
-            ? h(
-                'p',
-                { class: 'panel-text quiet' },
-                `${OLDER_NOT_SHOWN} Showing the newest ${doc.rows.length} of ${doc.total}.`,
-              )
+            ? note(`${OLDER_NOT_SHOWN} Showing the newest ${rows.length} of ${doc.total}.`)
             : null,
-        ),
-        route.list === 'approved' ? heldPanel(doc.held) : null,
+          note(FINISHED_INTRO[route.list]),
+        ]),
       ),
+      compact([
+        route.list === 'approved' ? heldPanel(doc.held) : null,
+        sinceCard(rows, doc.total),
+        foundCard(rows, doc.total),
+        byRepository(rows, doc.total),
+      ]),
     ),
-  ]
+  ])
 }
 
 const BACKLOG_INTRO =
   'These pull requests were already waiting for your review when PRowlet first started. PRowlet does not review them on its own; Review now puts one in the queue.'
 
-function backlogHead() {
-  const cell = (text) => h('span', { class: 'cut' }, text)
-  return h(
-    'li',
-    { class: 'lhead brow', 'aria-hidden': 'true' },
-    cell('Pull request'),
-    cell('Title'),
-    cell('Why it is here'),
-    cell('Author'),
-    cell('Waiting'),
-    h('span', {}),
+/** How long the backlog's rows have waited, in weeks. */
+const WEEKS = [
+  ['Under a week', 7],
+  ['1 to 2 weeks', 14],
+  ['2 to 3 weeks', 21],
+  ['3 to 4 weeks', 28],
+  ['Older', Infinity],
+]
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function waitedCard(rows, total, now) {
+  const weekOf = (row) =>
+    WEEKS.find(([, days]) => now - Date.parse(row.at) < days * DAY_MS)?.[0] ?? 'Older'
+  const counts = new Map(tally(rows, weekOf))
+  return barsCard(
+    'How long they have waited',
+    null,
+    WEEKS.flatMap(([label]) =>
+      counts.has(label)
+        ? [{ label, value: counts.get(label), tone: label === 'Older' ? 'amber' : 'grey' }]
+        : [],
+    ),
+    countedOver(rows.length, total),
   )
 }
 
-function backlogRow(row, now, ui) {
+/** The square way to GitHub beside a row's own button. */
+function githubIcon(repo, num, key) {
+  const href = githubUrl(repo, num)
+  if (href === null) return null
+  const words = `Open in GitHub (${repo} number ${num}, opens in a new window)`
   return h(
-    'li',
-    { class: 'lrow brow' },
-    pullName(row.repo, row.number, `ref-${row.id}`),
-    h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
-    h(
-      'span',
-      { class: 'bwhy quiet', title: row.why },
-      h('span', { class: 'sr' }, 'Why: '),
-      row.why,
-    ),
-    h('span', { class: 'who cut' }, h('span', { class: 'sr' }, 'Author: '), row.author ?? ''),
-    h(
-      'time',
-      { class: 'when', datetime: row.at, title: `Held back ${absoluteTime(row.at)}` },
-      h('span', { class: 'sr' }, 'Waiting '),
-      rowAge(now - Date.parse(row.at)),
-    ),
-    rowMenu(row.repo, row.number, row.id, {
-      dismiss: false,
-      menu: ui.menu,
-      backlog: row.why.startsWith('Found later') ? BACKLOG_LATER_ORIGIN : BACKLOG_ORIGIN,
-    }),
+    'a',
+    {
+      class: 'pbtn icon-only',
+      href,
+      target: '_blank',
+      'aria-label': words,
+      title: words,
+      'data-key': key,
+    },
+    icon('external'),
   )
 }
+
+const backlogColumns = (now) => [
+  nameColumn(),
+  {
+    key: 'why',
+    head: 'Why it is here',
+    of: (row) => h('span', { class: 'bwhy quiet', title: row.why }, named('Why: '), row.why),
+  },
+  {
+    key: 'wait',
+    head: 'Waiting',
+    of: (row) => ageOf(row, now, 'Waiting ', `Held back ${absoluteTime(row.at)}`),
+  },
+  {
+    key: 'go',
+    head: 'Actions',
+    hidden: true,
+    of: (row) => [
+      pullActions(
+        row.repo,
+        row.number,
+        { review: `review-${row.id}` },
+        {
+          dismiss: false,
+          backlog: row.why.startsWith('Found later') ? BACKLOG_LATER_ORIGIN : BACKLOG_ORIGIN,
+        },
+      ),
+      githubIcon(row.repo, row.number, `gh-${row.id}`),
+    ],
+  },
+]
 
 /** The Backlog list, from `/api/lists/backlog`: what PRowlet held back at the first start, oldest first. */
-export function backlogView(doc, now, ui = newListsUi(null), health = null) {
+export function backlogView(doc, now, _ui = newListsUi(null), health = null) {
   const hold = health === null ? null : holdWords(health)
-  return [
-    heading('Backlog', number(doc.total), 'grey'),
-    h(
-      'div',
-      { class: 'lists-screen' },
-      h(
-        'p',
-        { class: 'lintro' },
-        hold === null
-          ? BACKLOG_INTRO
-          : `${BACKLOG_INTRO} ${hold} Nothing starts until that changes.`,
+  const rows = doc.rows
+  const title = heading(
+    'Backlog',
+    number(doc.total),
+    'grey',
+    'Not reviewed yet. PRowlet reviews one when you ask for it.',
+  )
+  const held =
+    hold === null ? null : banner({ title: hold, text: 'Nothing starts until that changes.' })
+  const about = wordsCard('What the backlog is', h('p', {}, BACKLOG_INTRO))
+  return compact([
+    title,
+    held,
+    columns(
+      listCard(
+        'Backlog',
+        'backlog',
+        null,
+        rows.length === 0
+          ? emptyList('Nothing is in the backlog.', null, 'watching')
+          : listTable('Backlog', backlogColumns(now), [{ rows }], { rowClass: 'brow' }),
+        compact([
+          doc.truncated
+            ? note(
+                `Showing the oldest ${number(rows.length)} of ${number(doc.total)}. Review the oldest ones to see the rest.`,
+              )
+            : null,
+        ]),
       ),
-      h(
-        'section',
-        { class: 'panel lpanel', 'aria-label': 'Backlog' },
-        doc.rows.length === 0
-          ? h('p', { class: 'panel-text quiet' }, 'Nothing is in the backlog.')
-          : h(
-              'ul',
-              { class: 'lrows' },
-              backlogHead(),
-              doc.rows.map((r) => backlogRow(r, now, ui)),
-            ),
-        doc.truncated
-          ? h(
-              'p',
-              { class: 'panel-text quiet' },
-              `Showing the oldest ${number(doc.rows.length)} of ${number(doc.total)}. Review the oldest ones to see the rest.`,
-            )
-          : null,
-      ),
+      compact([about, waitedCard(rows, doc.total, now), byRepository(rows, doc.total)]),
     ),
-  ]
+  ])
 }
 
 /** The most authors with a chip of their own; every author keeps a group below. */
@@ -1058,15 +1403,13 @@ const authorName = (author) => author ?? 'Author not recorded'
 
 const botsLink = () => h('a', { href: LIST_HREF.bots, 'data-key': 'to-bots' }, 'Bots')
 
-function authorSection(group, at, now, ui) {
+function authorBody(group, at, now) {
   const name = authorName(group.author)
   const oldest = group.rows[0]
-  return h(
-    'section',
-    { class: 'lgroup agroup', 'aria-labelledby': `la-${at}` },
-    h(
-      'div',
-      { class: 'lgroup-h' },
+  const rest = group.count - group.rows.length
+  return {
+    attrs: { class: 'lgroup agroup', 'aria-labelledby': `la-${at}` },
+    head: [
       h('h2', { id: `la-${at}`, class: 'lgroup-name cut', title: name }, name),
       h('span', { class: 'grp-n' }, number(group.count)),
       oldest === undefined
@@ -1076,20 +1419,16 @@ function authorSection(group, at, now, ui) {
             { class: 'grp-meta cut' },
             `oldest ${compactDuration(now - Date.parse(oldest.at))}`,
           ),
-    ),
-    h(
-      'ul',
-      { class: 'lrows', 'aria-label': name },
-      group.rows.map((r) => waitingRow(r, now, ui, true)),
-    ),
-    group.count > group.rows.length
-      ? h(
-          'p',
-          { class: 'panel-text quiet agroup-more' },
-          `${number(group.count - group.rows.length)} more, shown as the ones above are dealt with.`,
-        )
-      : null,
-  )
+      rest > 0
+        ? h(
+            'span',
+            { class: 'agroup-more quiet' },
+            `${number(rest)} more, shown as the ones above are dealt with.`,
+          )
+        : null,
+    ],
+    rows: group.rows,
+  }
 }
 
 function authorChips(doc, ui) {
@@ -1109,14 +1448,44 @@ function authorChips(doc, ui) {
   )
 }
 
+/** People and Bots are one screen in two parts. */
+const peopleTabs = (current, count) =>
+  h(
+    'nav',
+    { class: 'ftabs track-tabs', 'aria-label': 'People and bots' },
+    [
+      ['People', LIST_HREF.people, 'to-people'],
+      ['Bots', LIST_HREF.bots, 'to-bots'],
+    ].map(([label, href, key]) =>
+      h(
+        'a',
+        {
+          class: 'track-tab',
+          href,
+          'data-key': key,
+          'aria-current': label === current ? 'page' : null,
+        },
+        h('span', {}, label),
+        label === current ? h('span', { class: 'ltab-n' }, String(count)) : null,
+      ),
+    ),
+  )
+
+const PEOPLE_SAYS = 'The pull requests that need you, by who wrote them: the most waiting first.'
+
 /** The People screen from `/api/lists/people`: what needs you, a group per author. */
 export function peopleView(doc, now, ui = newListsUi(null)) {
   const chosen = doc.authors.find((a) => a.author !== null && a.author === ui.author)
   const groups = chosen === undefined ? doc.authors : [chosen]
   const total = chosen === undefined ? doc.total : chosen.count
   const listed = doc.authors.reduce((sum, a) => sum + a.rows.length, 0)
-  return compact([
-    heading('People', `${number(total)}${doc.truncated ? '+' : ''}`, 'amber'),
+  const title = heading(
+    'People',
+    `${number(total)}${doc.truncated ? '+' : ''}`,
+    'amber',
+    doc.total === 0 ? null : PEOPLE_SAYS,
+  )
+  const showing =
     chosen === undefined
       ? null
       : h(
@@ -1125,56 +1494,77 @@ export function peopleView(doc, now, ui = newListsUi(null)) {
           `Showing ${chosen.author} · `,
           h(
             'button',
-            { type: 'button', class: 'btn small', 'data-chip': 'author:', 'data-key': 'show-all' },
+            { type: 'button', class: 'lquiet', 'data-chip': 'author:', 'data-key': 'show-all' },
             'Show all',
           ),
+        )
+  if (doc.total === 0)
+    return [
+      title,
+      h(
+        'section',
+        { class: 'card lcard', 'aria-label': 'Pull requests by author' },
+        h('div', { class: 'ltools' }, peopleTabs('People', 0)),
+        emptyList('Nothing needs you right now.', null, 'watching'),
+        note(
+          'A pull request that needs you is listed here under its author. PRowlet does not review pull requests opened by bots: see ',
+          botsLink(),
+          '.',
         ),
-    h(
-      'div',
-      { class: 'lists-screen' },
-      doc.total === 0
-        ? [
-            mascot('watching'),
-            h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.'),
-            h(
-              'p',
-              { class: 'panel-text quiet' },
-              'A pull request that needs you is listed here under its author. PRowlet does not review pull requests opened by bots: see ',
-              botsLink(),
-              '.',
-            ),
-          ]
-        : [
-            h(
-              'p',
-              { class: 'lintro' },
-              'The pull requests that need you, by who wrote them: the most waiting first. Pull requests from bots are not reviewed, so none are here: see ',
-              botsLink(),
-              '.',
-            ),
-            authorChips(doc, ui),
-            listed < doc.total
-              ? h(
-                  'p',
-                  { class: 'panel-text quiet' },
-                  `Only the ${number(listed)} that have waited longest are listed. The counts are of all of them.`,
-                )
-              : null,
-            h(
-              'section',
-              { class: 'panel lpanel', 'aria-label': 'Pull requests by author' },
-              groups.map((group, at) => authorSection(group, at, now, ui)),
-            ),
-            doc.truncated
-              ? h(
-                  'p',
-                  { class: 'panel-text quiet' },
-                  'Older items are not shown: only the newest 1000 are looked at.',
-                )
-              : null,
-          ],
+      ),
+    ]
+  const named = doc.authors.filter((a) => a.author !== null)
+  return [
+    title,
+    columns(
+      listCard(
+        'Pull requests by author',
+        'people',
+        h(
+          'div',
+          { class: 'ltools' },
+          peopleTabs('People', doc.total),
+          authorChips(doc, ui),
+          showing,
+        ),
+        listTable(
+          'Pull requests by author',
+          waitingColumns(now, ui, { author: false }),
+          groups.map((group, at) => authorBody(group, at, now)),
+        ),
+        compact([
+          listed < doc.total
+            ? note(
+                `Only the ${number(listed)} that have waited longest are listed. The counts are of all of them.`,
+              )
+            : null,
+          doc.truncated ? note(OLDEST_LOOKED) : null,
+          note('Pull requests from bots are not reviewed, so none are here: see ', botsLink(), '.'),
+        ]),
+      ),
+      compact([
+        topBars(
+          'Waiting per author',
+          named.map((a) => [a.author, a.count]),
+          null,
+          'amber',
+        ),
+        barsCard(
+          'Oldest one of each',
+          null,
+          named
+            .filter((a) => a.rows.length > 0)
+            .slice(0, SIDE_LINES)
+            .map((a) => ({
+              label: a.author,
+              value: Math.max(1, now - Date.parse(a.rows[0].at)),
+              words: rowAge(now - Date.parse(a.rows[0].at)),
+            })),
+        ),
+        twoKinds(),
+      ]),
     ),
-  ])
+  ]
 }
 
 /** A pull request PRowlet has no page for, so its name goes to GitHub. */
@@ -1195,60 +1585,55 @@ function githubName(repo, num) {
   )
 }
 
-function botRow(row, now) {
-  return h(
-    'li',
-    { class: 'lrow botrow' },
-    githubName(row.repo, row.number),
-    h('span', { class: 'quiet bot-why' }, `Not reviewed: ${row.why}`),
-    h(
-      'time',
-      { class: 'when', datetime: row.at, title: `Last read ${absoluteTime(row.at)}` },
-      h('span', { class: 'sr' }, 'Last read '),
-      rowAge(now - Date.parse(row.at)),
-    ),
-  )
-}
+const botColumns = (now) => [
+  { key: 'pr', head: 'Pull request', of: (row) => githubName(row.repo, row.number) },
+  {
+    key: 'why',
+    head: 'Why it is left alone',
+    of: (row) => h('span', { class: 'quiet bot-why' }, `Not reviewed: ${row.why}`),
+  },
+  {
+    key: 'wait',
+    head: 'Last read',
+    of: (row) => ageOf(row, now, 'Last read ', `Last read ${absoluteTime(row.at)}`),
+  },
+]
 
 /** The Bots screen from `/api/lists/bots`: the pull requests from bots that asked for your review. */
 export function botsView(doc, now) {
   const days = `the past ${plural(doc.days, 'day', 'days')}`
+  const card = listCard(
+    'Bots',
+    'bots',
+    h('div', { class: 'ltools' }, peopleTabs('Bots', doc.total)),
+    doc.total === 0
+      ? emptyList(
+          `No pull request from a bot in the repositories PRowlet watches has asked for your review in ${days}. One that does is listed here; review it on GitHub.`,
+          null,
+          'watching',
+        )
+      : listTable('Bots', botColumns(now), [{ rows: doc.rows }], { rowClass: 'botrow' }),
+    compact([
+      doc.truncated
+        ? note(`Showing the newest ${number(doc.rows.length)} of ${number(doc.total)}.`)
+        : null,
+    ]),
+  )
   return [
-    heading('Bots', number(doc.total), 'grey'),
-    h(
-      'div',
-      { class: 'lists-screen' },
-      h(
-        'p',
-        { class: 'lintro' },
-        `Pull requests from bots that asked for your review and that PRowlet last read in ${days}. Some may be merged or closed by now. PRowlet does not review these.`,
-      ),
-      doc.total === 0
-        ? [
-            h(
-              'p',
-              { class: 'panel-text quiet' },
-              `No pull request from a bot in the repositories PRowlet watches has asked for your review in ${days}. One that does is listed here; review it on GitHub.`,
-            ),
-          ]
-        : [
-            h(
-              'section',
-              { class: 'panel lpanel', 'aria-label': 'Bots' },
-              h(
-                'ul',
-                { class: 'lrows' },
-                doc.rows.map((r) => botRow(r, now)),
-              ),
-              doc.truncated
-                ? h(
-                    'p',
-                    { class: 'panel-text quiet' },
-                    `Showing the newest ${number(doc.rows.length)} of ${number(doc.total)}.`,
-                  )
-                : null,
-            ),
-          ],
+    heading('Bots', number(doc.total), 'grey', 'PRowlet does not review these.'),
+    columns(
+      card,
+      compact([
+        wordsCard(
+          'What is listed',
+          h(
+            'p',
+            {},
+            `Pull requests from bots that asked for your review and that PRowlet last read in ${days}. Some may be merged or closed by now.`,
+          ),
+        ),
+        byRepository(doc.rows, doc.total),
+      ]),
     ),
   ]
 }

@@ -375,12 +375,24 @@ function placeField(element, place) {
   element.scrollLeft = place.left
 }
 
+/** How far each scroller of the screen (`data-scroll`) is scrolled: a redraw makes them anew. */
+const listPlaces = () =>
+  [...screen.querySelectorAll('[data-scroll]')].map((e) => [e.dataset.scroll, e.scrollTop])
+
+function placeListScrolls(places) {
+  for (const [name, top] of places) {
+    const found = screen.querySelector(`[data-scroll="${CSS.escape(name)}"]`)
+    if (found !== null) found.scrollTop = top
+  }
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
   const inside = focused instanceof HTMLElement && screen.contains(focused)
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
   const scrolled = askScroll()
+  const places = moveFocus ? [] : listPlaces()
   const elements = nodes.map((node) => toDom(document, node))
   if (!moveFocus && sameAskTab(elements)) {
     const wanted = document.createElement('div')
@@ -389,6 +401,7 @@ function show(nodes, { moveFocus }) {
     const input = screen.querySelector('#ask-input')
     if (input.value !== askState().draft) input.value = askState().draft
   } else screen.replaceChildren(...elements)
+  placeListScrolls(places)
   placeAskScroll(scrolled)
   markBusy()
   if (moveFocus) {
@@ -626,7 +639,7 @@ function showBanner() {
 
 /** The element that scrolls the screen: the screen or one holding it, else the page. It is found, whatever the width. */
 function scroller() {
-  const candidates = [screen, ...screen.children]
+  const candidates = [...screen.querySelectorAll('[data-scroll]'), screen, ...screen.children]
   for (let e = screen.parentElement; e !== null; e = e.parentElement) candidates.push(e)
   const found = candidates.find(
     (e) =>

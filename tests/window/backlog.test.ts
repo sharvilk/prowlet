@@ -92,7 +92,7 @@ describe('the Backlog list', () => {
       NOW,
     )
     const rows = byClass(view, 'brow').filter(
-      (n) => n.tag === 'li' && String(n.attrs['class']).includes('lrow'),
+      (n) => n.tag === 'tr' && String(n.attrs['class']).includes('lrow'),
     )
     assert.equal(rows.length, 2)
     const first = textOf(rows[0] ?? null)
@@ -149,7 +149,7 @@ describe('the Backlog list', () => {
       children: lists.backlogView(doc([], { total: 0 }), NOW),
     })
     assert.match(empty, /already waiting for your review when PRowlet first started/)
-    assert.match(empty, /Nothing is in the backlog\.$/m)
+    assert.match(empty, /Nothing is in the backlog\./)
   })
 })
 

@@ -16,6 +16,8 @@ export function safeHref(text) {
 const ATTRIBUTES = new Set([
   'type',
   'data-keep',
+  'data-scroll',
+  'colspan',
   'data-action',
   'data-repo',
   'data-number',
@@ -68,7 +70,7 @@ const ATTRIBUTES = new Set([
 ])
 
 /** The drawings the window builds: their elements belong to SVG, and take these attributes besides the ones above. */
-const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'line', 'rect'])
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'line', 'rect', 'text'])
 const SVG_ATTRIBUTES = new Set([
   'viewBox',
   'preserveAspectRatio',
@@ -85,6 +87,11 @@ const SVG_ATTRIBUTES = new Set([
   'cy',
   'r',
   'rx',
+  'x',
+  'y',
+  'text-anchor',
+  'stroke-dasharray',
+  'stroke-dashoffset',
 ])
 
 /** What a control of the Ask tab may carry: what it does, and which question and source it means. */
