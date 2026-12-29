@@ -40,6 +40,9 @@ function postedOf(doc) {
     doc.notifications.find((n) => n.commit === commit && !n.dry)?.kind
   if (kind === 'changes_requested') return 'requested'
   if (kind === 'approval' || kind === 'approved') return 'approved'
+  // nothing was written on GitHub, because there was nothing to say
+  if (doc.notifications.find((n) => n.commit === commit && !n.dry)?.kind === 'no_findings')
+    return 'none'
   if (kind !== 'comment' && kind !== 'posted') return null
   const counts = doc.detail?.counts
   return counts && Object.values(counts).every((n) => n === 0) ? 'none' : 'commented'

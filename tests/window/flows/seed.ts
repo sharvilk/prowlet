@@ -372,7 +372,8 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   const finished = (
     spec: Spec,
     kind: 'approved' | 'no_findings' | 'posted',
-    outcomeKind: 'approved' | 'posted',
+    /** What was written on GitHub; null when nothing was. */
+    outcomeKind: 'approved' | 'posted' | null,
     summary: string | null,
     findings: KeptFinding[] = [],
   ): void => {
@@ -385,20 +386,22 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       findings.length,
       false,
       notice(spec, id, { kind, summary, counts: findings.length > 0 ? counts(findings) : null }),
-      {
-        kind: outcomeKind,
-        reviewId: 7000 + spec.n,
-        postedHead: headOf(spec.n),
-        repositoryId: '5001',
-      },
+      outcomeKind === null
+        ? undefined
+        : {
+            kind: outcomeKind,
+            reviewId: 7000 + spec.n,
+            postedHead: headOf(spec.n),
+            repositoryId: '5001',
+          },
     )
     store.saveReviewRecord(
       record(
         spec,
         id,
         findings,
-        outcomeKind === 'approved' ? 'approval' : 'comment',
-        7000 + spec.n,
+        outcomeKind === null ? 'nothing' : outcomeKind === 'approved' ? 'approval' : 'comment',
+        outcomeKind === null ? null : 7000 + spec.n,
         0.21,
       ),
     )
@@ -482,7 +485,7 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   finished(
     { n: 123, title: 'Update a comment', author: 'lee-t', ageMin: 35 },
     'no_findings',
-    'approved',
+    null,
     null,
   )
   finished(

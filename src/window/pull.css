@@ -1104,6 +1104,7 @@ main:has(.ask) > .pull-screen,
 }
 .pull-screen .line-rows li {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 0;

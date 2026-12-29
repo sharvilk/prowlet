@@ -1828,6 +1828,8 @@ flow('a redraw keeps your place', async ({ page }, step) => {
       // few repositories have notes: only a low window makes that table scroll
       await page.viewport(1280, heading === 'Memory' ? 360 : 600)
       await go(page, hash, title(heading))
+      // the list the owner left open is not always this one
+      if (name === 'home-today') await page.click('button[data-list="today"]')
       const at = `document.querySelector('[data-scroll="${name}"]').scrollTop`
       await page.eval(`${at} = 90`)
       const before = await page.eval<number>(at)
@@ -1863,6 +1865,48 @@ flow('a redraw keeps your place', async ({ page }, step) => {
     },
   )
   await page.viewport(1440, 900)
+})
+
+flow('a pull request in each situation', async ({ page }, step) => {
+  /** What the header's chip and the line or block under it say. */
+  const says = (): Promise<string> =>
+    page.eval<string>(
+      `[document.querySelector('#screen .lbl'), document.querySelector('#screen .status-line') ?? document.querySelector('#screen .owl-block')].map((e) => e?.innerText ?? 'nothing').join(' / ')`,
+    )
+  for (const [list, chip, words] of [
+    ['approved', 'Approved', /Approved on GitHub/],
+    ['comments', 'Commented', /comment/i],
+    ['no-findings', 'No findings', /Nothing is waiting on you/],
+    ['failed', 'Failed', /Why it failed/],
+  ] as const) {
+    await step(`${chip}: opened from its list, the page says so and leads back there`, async () => {
+      await go(page, `#/posted/${list}`, title(chip))
+      await page.click('#screen .lrow a[href^="#/pull/"]')
+      await page.waitFor(
+        `document.querySelector('#screen .course, #screen .timeline') !== null`,
+        'the page',
+      )
+      const said = await says()
+      assert.ok(said.startsWith(`${chip} / `), said)
+      assert.match(said, words)
+      assert.equal(await page.text('.page-back'), chip)
+      await page.shot(`pull-${list}`)
+    })
+  }
+  await step('under review, and in line', async () => {
+    await go(page, '#/pull/acme/web/131', title('Add a dark theme'))
+    await page.waitFor(`document.querySelector('.owl-block.reading') !== null`, 'the reading owl')
+    assert.match(await says(), /^Reviewing \/ Reading it now/)
+    await has(page, 'In line')
+    await hasNot(page, 'has not reviewed it yet')
+    await page.shot('pull-reviewing')
+    await go(page, '#/pull/acme/api/132', title('Group the settings screen'))
+    await page.waitFor(
+      `document.querySelector('#screen .lbl')?.innerText === 'In line'`,
+      'the chip',
+    )
+    await page.shot('pull-in-line')
+  })
 })
 
 flow('memory', async ({ page, server }, step) => {
@@ -3535,7 +3579,7 @@ flow('window layout', async ({ page, server }, step) => {
       const every = [
         ...screens,
         LONG_PULL,
-        '#/posted/commented',
+        '#/posted/comments',
         '#/posted/requested',
         '#/posted/no-findings',
         '#/posted/failed',

@@ -1032,7 +1032,7 @@ const SAME_EVENT_MS = 90_000
 
 /**
  * The timeline as a strip at the foot of the card (arrived, review began, where it is now, each with its time), with
- * every record behind "Show all N", from the four records PRowlet keeps (its reviews, what it did, its notices and its history), newest
+ * every record behind "Everything recorded", from the four records PRowlet keeps (its reviews, what it did, its notices and its history), newest
  * first, rows of one event (one commit, within a minute and a half) merged into one. The reason a review failed or needed you is given once, on the review card and in "Why it
  * needs you", so the rows only name what happened.
  */
@@ -1147,7 +1147,7 @@ function timelinePanel(doc, now) {
       : fold(
           'timeline',
           'timeline-more',
-          `Show all ${rows.length}`,
+          `Everything recorded, ${rows.length}`,
           h('ul', { class: 'rows timeline' }, rows.map(li)),
         ),
     doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,

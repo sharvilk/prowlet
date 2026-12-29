@@ -517,7 +517,7 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
  | reading block, or the review: findings or "No        |  | Cost   | Output                     |
  |   findings"                                          |  | How it was read: passes, bars, gate |
  | Arrived ---- Review began ---- result (each a time)  |  | Files read: bar, counts, names      |
- | Show all N                                           |  |                                     |
+ | Everything recorded, N                               |  |                                     |
  +------------------------------------------------------+  +-------------------------------------+
 ```
 
@@ -539,7 +539,7 @@ A private draft nobody is waiting on is an amber line. Waiting items (other than
   headline); what the review found is in the summary line. "Merged (seen ...)" stands beside the chip where known.
 - The strip's times are `course` in the reply (`courseOf` in `core/rowFigures.ts`). "The last ten took" is
   `recentTookMs`: whole minutes of the newest finished attempts of the last 7 days, sent only while the job is being
-  reviewed; the card needs three. Every record is behind "Show all N". Under 640 px the strip stacks.
+  reviewed; the card needs three. Every record is behind "Everything recorded". Under 640 px the strip stacks.
 - The reference in the top bar is the name every list draws: a long owner is cut first, the number never.
 - The figures come from the job that wrote the review (`jobs[].waitedMs`, `tookMs`, `costUsd`, `costPartial`), and the
   output tokens and attempt from the review record. "Took" is the clock time of the job; the passes' own sum stays in

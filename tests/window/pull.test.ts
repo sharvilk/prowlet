@@ -21,6 +21,8 @@ type Pull = {
   totalWords(ms: number): string
 }
 type Render = {
+  setServiceRunning(running: boolean): boolean
+  setConnectionLost(lost: boolean): boolean
   confirmView(
     action: unknown,
     doc?: unknown,
@@ -738,7 +740,7 @@ describe('the page kept readable', () => {
     assert.equal(line.includes('1 m 25 s'), false, 'the sum of the passes is not the time it took')
   })
 
-  it('keeps every record in one timeline behind "Show all N", under the course of the review', () => {
+  it('keeps every record in one timeline behind "Everything recorded", under the course of the review', () => {
     const activity = Array.from({ length: 9 }, (_, i) => ({
       id: i + 1,
       at: new Date(NOW - (i + 1) * 60_000).toISOString(),
@@ -751,7 +753,7 @@ describe('the page kept readable', () => {
       nodes,
       (n) => n.tag === 'details' && n.attrs['class'] === 'timeline-more',
     )[0]
-    assert.ok(textOf(more as Node).startsWith('Show all 10'))
+    assert.ok(textOf(more as Node).startsWith('Everything recorded, 10'))
     assert.ok(allText(nodes).includes('history 9'), 'every record stays in the page')
   })
 
@@ -1899,6 +1901,44 @@ describe('the page in each situation', () => {
     assert.ok(said.includes('3 to 14 m'))
     const two = pull.pullView({ ...doc, recentTookMs: [1, 2] }, NOW, 'detail', undefined, inbox)
     assert.ok(!allText(two as Node[]).includes('took'))
+  })
+
+  it('cut off or last read a while ago: says so, with an owl at rest and no share of the time', () => {
+    const doc = {
+      repo: 'acme/api',
+      number: 7,
+      author: 'riley',
+      title: 'Sign the releases',
+      jobs: [{ ...job, state: 'reviewing' }],
+      outcomes: [],
+      notifications: [],
+      activity: [],
+      course: { ...course, endedAt: null },
+      story: { ...story, pending: 'No review has been kept for this commit yet.' },
+    }
+    const shown = (): { said: string; reading: number } => {
+      const nodes = pull.pullView(doc, NOW, 'detail', undefined, null) as Node[]
+      return { said: allText(nodes), reading: classed(nodes, 's-reviewing').length }
+    }
+    assert.equal(shown().reading, 1)
+    try {
+      render.setServiceRunning(false)
+      const stopped = shown()
+      assert.equal(stopped.reading, 0)
+      assert.match(stopped.said, /Interrupted/)
+      assert.match(stopped.said, /prowlet status/)
+      assert.doesNotMatch(stopped.said, /Reading it now|is reading it now|has not reviewed/)
+    } finally {
+      render.setServiceRunning(true)
+    }
+    try {
+      render.setConnectionLost(true)
+      const lost = shown()
+      assert.equal(lost.reading, 0)
+      assert.doesNotMatch(lost.said, /Reading it now|is reading it now|has not reviewed/)
+    } finally {
+      render.setConnectionLost(false)
+    }
   })
 
   it('failed: the reason and what helps in a pink line, and Review again first', () => {
