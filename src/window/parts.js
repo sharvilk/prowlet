@@ -149,3 +149,30 @@ export function valueBar(value, max, tone = 'green') {
 /** A list with nothing in it: the owl with its ring, one sentence, and at most one thing to do. */
 export const emptyList = (words, action = null, state = 'idle') =>
   h('div', { class: 'empty-list' }, owl(state, { size: 'empty' }), h('p', {}, words), action)
+
+/**
+ * A screen's title, always its first node: the frame shows it in the top bar, beside the search and Pause. `says` is one
+ * sentence on what the screen holds now. `back` is `{ href, words }`, the list the screen was opened from.
+ */
+export const pageHead = (title, says = null, { back = null, extra = '' } = {}) =>
+  h(
+    'div',
+    { class: `page-head ${extra}`.trim() },
+    back
+      ? h('a', { class: 'page-back', href: back.href, 'data-key': 'page-back' }, back.words)
+      : null,
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page-title cut' }, title),
+    says ? h('p', { class: 'page-says cut' }, says) : null,
+  )
+
+/**
+ * A screen in two columns: what it is about, and beside it what explains it. The main column fills the height and its
+ * table scrolls; the side column scrolls by itself in a low window and goes under the main one in a narrow window.
+ */
+export const columns = (main, side, label = 'More about this list') =>
+  h(
+    'div',
+    { class: 'columns' },
+    h('div', { class: 'column-main' }, main),
+    h('aside', { class: 'column-side', 'aria-label': label }, side),
+  )

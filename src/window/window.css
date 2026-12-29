@@ -1763,3 +1763,48 @@ a.strip-cell:focus-visible {
     transition: none !important;
   }
 }
+
+/* A screen's title and its two columns (parts.js: pageHead, columns) */
+.page-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.page-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  flex: none;
+  max-width: 100%;
+}
+.page-says {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.page-back {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 286px;
+  gap: 10px;
+  min-height: 0;
+}
+.column-main,
+.column-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+@media (max-width: 899px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
