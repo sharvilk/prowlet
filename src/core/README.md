@@ -3218,7 +3218,7 @@ table from naming the review calls.
 
 **What a posted review shows of a finding** (`[publishing] fold_nits`, `nit_detail` and `diagrams`; a private draft is not affected):
 
-```
+```text
  a posted Comment or approval, fold_nits = true (default)
 
    ...every other section: findings, questions...
@@ -3263,7 +3263,7 @@ the title, body, fix and diagram of every finding. A finding's `suggestion` (rep
 **A comment on a line** (`lineComment` in `reviewText.ts`; `standingOf` in `reviewTextInput.ts` says how the finding
 stands):
 
-```
+```text
  🔴 **A retried refund pays the customer twice**       sign and title
  This needs a fix before merging.                      how it stands
                                                        
@@ -3368,7 +3368,7 @@ Example: a revise verdict on a repository that posts, with one finding on `src/a
 merging and one nit becomes one comment on the line (`🔴 **<title>**`, `This needs a fix before merging.`, the body) plus
 the body below; the nit is in the closed section whether or not it could be anchored.
 
-```
+```text
 ### 🛠️ One fix and one question before this merges
 
 **🔴 Fix before merging**
