@@ -21,8 +21,8 @@ import type { TopUpTarget } from './prompts.js'
 export const TOPUP_BATCH_FILES = 8
 
 /**
- * The most passes the top-up of one review runs (of one part, in a large review): the first asks for 44 files, the
- * most seen left unread by a review not read in parts, take six, which leaves two for what they miss.
+ * The most passes the top-up of one review runs (of one part, in a large review): the longest list measured, 44 files,
+ * takes six, which leaves two for what they miss.
  */
 export const TOPUP_MAX_BATCHES = 8
 

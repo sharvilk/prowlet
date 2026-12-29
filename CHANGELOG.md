@@ -17,7 +17,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   or read in part is asked for once more, naming the changed lines. At most 8 such passes run in a review (in each part
   of a large one), within the same money limit and time limit per pass, and none once nothing could be approved. The
   reading pass for documents and tests gets the same second try. A review with many unread files now costs more and
-  takes longer.
+  takes longer. A large review no longer opens a part's unread files once a finding that holds, or a file that cannot
+  be opened, has ruled an approval out.
 
 ### Changed
 

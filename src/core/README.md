@@ -7923,7 +7923,7 @@ still shows unread is asked for once more.
 | Limit | Value | Why |
 | --- | --- | --- |
 | files in one pass (`TOPUP_BATCH_FILES`) | 8 | about the most a model reliably opens before it answers |
-| passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 8 | 44 unread files, the most seen in a review not read in parts, take six lists, which leaves two for what they miss |
+| passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 8 | the longest list measured, 44 files, takes six, which leaves two for what they miss |
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
 
