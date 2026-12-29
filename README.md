@@ -1146,7 +1146,7 @@ refused.
 | | `max_commits` | a pull request with more commits is not reviewed |
 | | `prompt_repo_memory_chars` | the repository's own instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING`, `.github/CONTRIBUTING.md`, `README`) are cut to this many characters in all in the finders' prompts; 24,000 until you set it, 0 for no limit |
 | | `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`, `prompt_review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
-| | `footer_files` | files named in a review's footer before "and N more" |
+| | `footer_files` | files named in a review's folded part, among those read only in the diff, before "and N more files". A folder of more than three is counted there, not named, and at most twelve folders are listed |
 | | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
 | | `history_rows_kept` (20,000), `notifications_kept` (5,000) | rows of `prowlet log` and handled notifications kept; `0` keeps them all. A closed pull request's history rows also go 30 days after it closes |
