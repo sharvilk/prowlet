@@ -12,7 +12,7 @@ import { FOLLOWS, finding } from '../findingFixtures.js'
 import { HEAD, WORKFLOW_DIFF, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import type { Finding } from '../../src/core/findings.js'
-import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
 const PENDING = clearState(HEAD, { checks: 'pending' })
@@ -20,6 +20,11 @@ const REQUESTED = clearState(HEAD, { changeRequestedBy: [standing('quinn-reviewe
 
 const minor = (id: string, over: Partial<Finding> = {}): Finding =>
   finding(id, { severity: 'minor', mustFix: FOLLOWS, ...over })
+
+/** How a Comment that lists one minor finding opens. */
+const ONE_CAN_WAIT = `${titleLine('🟡 Nothing has to be fixed first')}\n\nThere is one small comment on the code that can wait.\n\n`
+/** What only a review with nothing to list says. */
+const NOTHING_TO_CHANGE = /Nothing to fix|nothing in them has to change|Nothing in what was read/
 
 describe('an approval with comments', () => {
   it('is one approval request that carries the minors inline, the nit in the closed section, and says so under a neutral heading', async () => {
@@ -41,12 +46,16 @@ describe('an approval with comments', () => {
     const sent = t.w.approved()[0]
     assert.equal(sent?.commitId, HEAD)
     const body = sent?.body ?? ''
-    assert.ok(body.startsWith(`${WRITTEN_UP_TO_BETA_25.approvedWithComments}\n`), body)
+    assert.ok(
+      body.startsWith(
+        `${titleLine(APPROVED_TITLE)}\n\nLooks good. There are 2 small comments on the code, and none of them has to hold this up.\n\n`,
+      ),
+      body,
+    )
     assert.ok(isOwnApprovalBody(body), 'the head-move pass can tell it is PRowlet’s own approval')
-    assert.match(body, /2 minor findings and 1 nit; comments on the changed lines: 2/)
-    assert.match(body, /<details>\n<summary>1 nit<\/summary>\n\n- `src\/a.ts:\d+` title/)
+    assert.match(body, /<details>\n<summary>1 nit<\/summary>\n\n- \[`a\.ts:\d+`\]\([^)]*\) title/)
     assert.ok(body.trimEnd().endsWith(markerFor(HEAD) ?? '?'), 'the marker is last')
-    assert.doesNotMatch(body, /No blocking findings/)
+    assert.doesNotMatch(body, NOTHING_TO_CHANGE)
     assert.equal(
       sent?.comments.length,
       2,
@@ -78,8 +87,8 @@ describe('an approval with comments', () => {
     await t.step()
     const sent = t.w.approved()[0]
     assert.equal(sent?.comments.length, 0)
-    assert.match(sent?.body ?? '', /Findings, listed here/)
-    assert.match(sent?.body ?? '', /a general minor/)
+    assert.match(sent?.body ?? '', /There is one small comment below, and it does not have to/)
+    assert.match(sent?.body ?? '', /\*\*🟡 Can wait\*\*\n\n- a general minor: \[a\.ts\]\(/)
   })
 
   it('names the mode in the owner’s notice', async () => {
@@ -119,7 +128,9 @@ describe('an approval with comments', () => {
     const step = await over.step()
     assert.deepEqual(over.w.approved(), [])
     assert.equal(over.w.commented().length, 1)
-    assert.match(over.w.commented()[0]?.body ?? '', /PRowlet found 6 minor findings/)
+    const listed = over.w.commented()[0]?.body ?? ''
+    assert.ok(listed.startsWith(`${titleLine('🛠️ Six fixes before this merges')}\n`), listed)
+    assert.match(listed, /\n6\. title m6: /)
     assert.equal(step.notification?.kind, 'posted')
 
     const strict = build({
@@ -160,7 +171,7 @@ describe('an approval with comments', () => {
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
     const body = t.w.commented()[0]?.body ?? ''
-    assert.match(body, /PRowlet found 1 minor finding/)
+    assert.ok(body.startsWith(ONE_CAN_WAIT), body)
     assert.match(
       t.w
         .commented()[0]
@@ -168,7 +179,7 @@ describe('an approval with comments', () => {
         .join('\n') ?? '',
       /still listed/,
     )
-    assert.doesNotMatch(body, /No blocking findings/)
+    assert.doesNotMatch(body, NOTHING_TO_CHANGE)
     assert.equal(step.notification?.kind, 'posted')
   })
   it('leaves a hold that approves with the comments when the last look finds the checks running', async () => {
@@ -180,7 +191,7 @@ describe('an approval with comments', () => {
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.w.commented().length, 1)
-    assert.match(t.w.commented()[0]?.body ?? '', /PRowlet found 1 minor finding/)
+    assert.ok(t.w.commented()[0]?.body.startsWith(ONE_CAN_WAIT), t.w.commented()[0]?.body)
     assert.equal(step.outcome?.kind, 'posted')
     assert.equal(step.outcome?.holdsApproval, true)
     assert.equal(step.outcome?.heldMinors?.verdict.blockingMinors, 1)
@@ -213,7 +224,10 @@ describe('an approval with comments', () => {
     })
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
-    assert.match(t.w.commented()[0]?.body ?? '', /PRowlet found 2 minor findings/)
+    assert.match(
+      t.w.commented()[0]?.body ?? '',
+      /There are 2 small comments on the code that can wait\./,
+    )
     assert.equal(
       step.notification?.summary,
       'Not approved because: the checks are still running, and an approval with these comments waits for them to pass.',
@@ -336,7 +350,7 @@ describe('an approval with comments', () => {
     })
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
-    assert.match(t.w.commented()[0]?.body ?? '', /PRowlet found 1 minor finding/)
+    assert.ok(t.w.commented()[0]?.body.startsWith(ONE_CAN_WAIT), t.w.commented()[0]?.body)
     assert.match(step.notification?.summary ?? '', /Not approved because/)
     assert.equal(step.outcome?.holdsApproval, undefined)
   })

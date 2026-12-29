@@ -37,6 +37,7 @@ import {
   world,
 } from '../crashRig.js'
 import type { Boot, World } from '../crashRig.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
 
@@ -364,8 +365,8 @@ describe('a hard kill at each step of a review', () => {
     assert.ok(
       w.reviews
         .find((r) => r.state === 'APPROVED')
-        ?.body?.startsWith('Reviewed again at your request.'),
-      'and its body opens with the asked-again line',
+        ?.body?.startsWith(`${titleLine(APPROVED_TITLE)}\n\nReviewed again, as asked.`),
+      'and its lead opens with the asked-again sentence',
     )
     assert.deepEqual(jobStates(first.store), ['reviewing'])
     const second = await boot(w, { reviewer: () => panelReview({}) })

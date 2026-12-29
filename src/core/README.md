@@ -1462,8 +1462,8 @@ A pull request that is already merged when the publish step first reads it (the 
 passes) is decided on the commit that was read, so a later commit is never `head_moved`.
 
 **The last look on a merged pull request** (`publisher.ts`). Whatever was decided, only the Comment can be written, on
-the commit that was read, after the Comment's own last look. Under its first line it says
-`This pull request was merged while PRowlet was reading it.`, and, when the pull request's head is another commit,
+the commit that was read, after the Comment's own last look. It is titled `👀 Merged while it was being read`, its
+lead says what is worth a follow-up and, when the pull request's head is another commit,
 `The review read <sha7>; later commits were not read.` It says nothing about approving, a standing request or the
 state notes, and a scan match says only where the text is and that a person should look. The approval and request
 pieces are dropped before anything is asked of them, so no approval record and no request row is written, and no
@@ -1730,7 +1730,8 @@ did not run".
 | `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish (not a top-up list: `big_unopened` says what it left unread) | one of the checks did not finish |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
-`partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read,
+`partial` (files read, when something was not) makes a review with nothing to list say what was read instead of that
+nothing has to change,
 also when the safety scan matched and the summary gives no reason.
 The record keeps `coverage.big` (shape, groups, and at most 200 paths each of the files not reached, read in part and skimmed,
 with their counts) for `prowlet findings` and the window; a file is in one of the record's lists only.
@@ -2346,7 +2347,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`, `false` by default; absent or `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off or absent the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 24c | A note set a finding aside in this review (`heldByNote` above zero), the repository's `note_aside_holds_approval` is true (absent or any value but an explicit `false`; the default), nothing stands that decides the review another way (no blocker, no question, no dropped finding that holds, no lowered one that holds) and every approval gate of row 25 holds, so the note rule is the only thing between this review and an approval. Read the same for a repository that does not post, for a paused queue and for a dry run: the mode is not something else standing, so for a repository that does not post the switches, the opt-in and the gates the decision itself knows (the label, the intent lens, unread files, a sensitive file, unsearched deletions) are looked at, and the gates that need the pull request's state are not (it was never read). A REVISE with only minors that the repository's mode would approve with comments is told the same way when it does not post or the queue is paused (it is a draft only when the mode would not approve the minors anyway). Taken after the held dropped, question and lowered rows and before the rows that post a Comment for a clean PASS | needs-you | `note_set_aside` | with nits or refuted trace candidates left to show, a private draft is written for them (it says a note set a finding aside); otherwise the notice stands alone. Nothing is posted and nothing is approved, and a repository that posts gets no Comment, because one would read as clean while the owner has not looked. The review's own history line says how many findings the owner's notes set aside and the note ids, whatever the setting is; nothing written to GitHub names a note's text or id. Anything else that already keeps the review from approving (approving off in code or by the owner's switch, the repository not opted in, a gate on the pull request or its state, a standing finding, a question, a held dropped or lowered finding) decides as it would without a note, with its own reason, and what is written carries the count sentence. With the setting `false` this row does not apply: the review goes on through the rows below as if no note had set anything aside, and what it writes carries the count sentence |
 | 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one where `lowered_holds_approval` is `true`, no open question (a PASS whose only questions are plain minors is row 23a's), no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`; with the setting true the review is row 24c's needs-you instead), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, every required workflow passed, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
-| 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
+| 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says that only part was read (`N of M files were read in full, the other R only in the diff, so this is not approved.`); a draft repository gets the row 26 or 27 outcome | - | - |
 | 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
@@ -2595,8 +2596,8 @@ waits for them to pass".
  every gate holds                                        ─► approve with comments: `postHeldApproval(withComments)`
 ```
 
-The approval it writes opens with `Approved. A few things worth a look:`, says that what held the approval back has
-cleared (true whichever gate cleared last) and that the comments are in PRowlet's earlier review of the commit, carries
+The approval it writes is titled `✅ Approved`, says that what held the approval back has cleared (true whichever gate
+cleared last) and that the small comments are in the review of this commit above, carries
 no inline comments (they are already on the Comment) and has the head's marker, so a later push withdraws it like any
 other approval. Where the hold ends without an approval, the Comment that was already posted stands and nothing else is
 written to GitHub. The bound is checked first, on every look, right after the head and state: a hold older than it
@@ -2619,11 +2620,12 @@ settle, or `"hold"` (no pass), is counted like this and does not stop the review
 
 **What is posted.** The decision `approve` with reason `approved_with_comments` is one `createApprovalReview` request (the
 same call as a clean approval, event fixed in the writer) that carries the review's comments: the minors
-anchored on a changed line go inline, the rest are listed in the body under "Findings, listed here" with their place, and
-the nits are one line each in the closed section at the end of the body (with `fold_nits = false` they go inline and under
-"Nits, listed here" like the minors). The body opens "Approved. A few things worth a look:", then "N minor findings and M nits;
-comments on the changed lines: K, and the rest are listed below." The head-move pass and the claim of a lost approval
-recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings.", with or without the "Reviewed again at your request." line that opens an approval the owner asked for again (and nothing else, so a review written by hand is never claimed). If the last look refuses the
+anchored on a changed line go inline and are only counted in the body, the rest are listed under `🟡 Can wait` with their
+place and text, and the nits are one line each in the closed section at the end of the body (with `fold_nits = false` they
+go inline and are not listed there). The body is titled `✅ Approved` and its lead says `Looks good.` and how many small
+comments there are. The head-move pass and the claim of a lost approval recognise that title as PRowlet's own, and the
+first lines an approval had in versions up to 0.1.0-beta.25 (and nothing else, so a review written by hand is never
+claimed). If the last look refuses the
 approval, the same review is posted as the Comment that lists the findings. The owner's notice is `approved`, with the
 summary "Approved with N minor findings (balanced mode)." and, when a finding was split, the sentence above. `prowlet
 approvals status` and `prowlet doctor` show a mode that is not `balanced`.
@@ -2710,7 +2712,7 @@ On is not approving everywhere: the policy returns `approve` only when every oth
 has not opted in (or does not post) still gets a draft or the short Comment, whose reason names the gate that stood in
 the way. A draft keeps the exact reason; a posted Comment is read by the pull request's author, so a reason about the
 owner's settings is worded neutrally there (see the gate table). If the switch were false, the policy could not return
-`approve` for any input, and a clean opted-in PASS on a repository that posts would get the short Comment `approval is
+`approve` for any input, and a clean opted-in PASS on a repository that posts would get the Comment `Not approved: approval is
 held by the reviewer's settings` (the exact reason, `approving is not switched on in PRowlet`, goes to the owner's
 notification and the draft).
 A test pins the constant to true, and runs thousands of
@@ -2987,8 +2989,9 @@ the branch the review was made against (the job's `baseRef`); a hold whose base 
 **A hidden character in an added line is never approved.** The scan's `hidden` (see "The pre-trust scan") sets the approval gate
 `hidden_in_code` (9d, after `deletions_unsearched`, before `closed`), in every approval mode and whatever any setting says. It is
 about the change, so a posted Comment keeps its exact sentence, and it is not a lifting reason, so no hold is made for it. The
-review itself goes on as any other: a Comment, or a private draft where a draft is the rule, with one line in the body for each
-place (at most five, then `and N more`): "An invisible character (U+FEFF) is in `path` at line N; write it as an escape." The
+review itself goes on as any other: a Comment, or a private draft where a draft is the rule, titled
+`👀 This needs a person`, with one line under `👀 Where to look` for each place (at most five, then `and N more`):
+"An invisible character (U+FEFF) at <file:line, linked>; write it as an escape." The
 owner's notice says in one line that the change adds invisible characters to code, the review says where, and PRowlet never
 approves it. The publisher's last look reads the same fact again, so an approval is never written for such a change.
 
@@ -3013,7 +3016,10 @@ closed or a draft; a conflict that is `conflicting`, `computing` or `unknown`; c
 `not_reported`, `unreadable` or `unknown`; a required workflow that has not passed; a merge gate; and a branch that is behind (or whose position is unknown) on a base that needs
 an up-to-date branch (or whose rule is unknown). `behind` is a note only where the base does not need an up-to-date branch,
 and an unknown requirement matters only while the branch may be behind. Each blocking note carries a short clause
-(`because`) that a short Comment uses, so it names the real blocker: `Not approved because: the checks have not passed.`
+(`because`) that a short Comment's lead uses, so it names the real blocker: `Not approved: the checks have not passed.`
+(running checks alone: `Not approved yet: the checks are still running. If they pass and nothing else has changed, an
+approval follows.`). The note the lead has already said is not listed again, and where something has to be fixed first
+neither the reason nor any note about approving is written: the title is the reason.
 The stale-approval notes block only where the repository has not accepted the rule (`stateNotes(state, acknowledged)`);
 `stateBlocks(state)` is the state-only list the gate uses.
 
@@ -3026,18 +3032,18 @@ exact clause and text of the second kind. For the first kind it says `approving 
 else:
 
 ```text
- blocking notes                           "Not approved because:" (posted)   bullets (posted)                     notification summary
+ blocking notes                           "Not approved:" (posted lead)      notes (posted)                       notification summary
  only limits                              approving is left to the reviewer  none                                 every limit clause, in order
- only about the pull request              the first note's clause            those notes' texts                   the first note's clause
- both                                     the first pull-request clause      those texts, then "Approving is      every limit clause and the first
+ only about the pull request              the first note's clause            the other notes' texts               the first note's clause
+ both                                     the first pull-request clause      the other texts, then "Approving is  every limit clause and the first
                                                                              left to the reviewer." once          pull-request clause, in the
                                                                                                                   review's order
 ```
 
 `publicNotApprovedSentence` and `publicStateLines` (in `approvalGates.ts`) build the public text; `notApprovedSentence`
-builds the owner's, and a draft lists every note's exact text. When the line after "Not approved because:" is already
-neutral (a reason on the owner's side, such as the approvals switch being off), the bullet "Approving is left to the
-reviewer." is not added beside it. Nothing stores notes: they are rebuilt from the pull request's state at publish.
+builds the owner's, and a draft lists every note's exact text. When the reason in the lead is already neutral (one on
+the owner's side, such as the approvals switch being off), the note "Approving is left to the reviewer." is not added
+beside it. Nothing stores notes: they are rebuilt from the pull request's state at publish.
 Publish input with a note that lacks `ownLimit` or `ownerSide` is refused, so a new note must choose both.
 
 **What stops new approvals and what takes standing ones back.** The switch in code, `prowlet approvals off`, a pause and
@@ -3687,10 +3693,9 @@ decision for your own pull request
 - **Not applied:** "your own review stands", "asked again", being taken off the reviewers, the approval holds, the
   second reading before an approval, outside-contributor and fork rules.
 - **The words.** Nobody can approve it, so nothing posted or notified speaks of approving or asking for changes. The
-  footer begins "PRowlet read this for its author". With nothing above a nit the first line is "PRowlet read the changes
-  and found nothing." (with nits: "found nothing above a nit."), and for a change read in part it says so. No "Not
-  approved because", no pull request state notes (each is about approving), and the headings over earlier findings and
-  the scan's section drop their words about approval. The notice of a posted one is "PRowlet posted its review of your
+  footer begins "Read by PRowlet for its author". With nothing above a nit the title is `✅ Nothing to fix`, and for a
+  change read in part `👀 Nothing found in what was read`. No reason for not approving, no pull request state notes (each
+  is about approving), and the scan's lead drops its words about approval. The notice of a posted one is "PRowlet posted its review of your
   own pull request.", then what to fix first and what the safety rules met.
 - **Safety rules apply.** A scan match is said in the posted Comment as on any pull request. Text the scan could not read
   whole, and a steered tool call, post nothing.
@@ -3825,7 +3830,7 @@ they too follow a next link from a short page and stop at a full page that has n
 
 The owner's notification says it in one fixed sentence: `Not approved because: another reviewer's request for changes
 still stands (hold_for_others = false in this repository's entry of config.toml lets PRowlet approve over it).` The
-posted Comment says `approving is left to the reviewer`, names neither the setting nor the reviewer, and never speaks
+posted Comment says `Not approved: approving is left to the reviewer.`, names neither the setting nor the reviewer, and never speaks
 to the owner. The Comment leaves a hold, so a later pass approves once the reviewer approves or the request is
 dismissed.
 
@@ -3905,7 +3910,7 @@ Known limits:
 - One approval attempt per head: the record is never removed, so after a failure that surely made no review (a refusal, a rate limit) the head is not retried; the owner is told and approves it themselves if they want.
 - The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
-- The footer lists the lenses that ran (the trace and the top-up included, when they ran) and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
+- The footer says in plain words what was checked (`**Checked for** bugs, broken flows, ...`). With the `full` footer style, the closed `About this review` part above it says how many files were read in full, names the other passes that ran, and lists by folder the files read only in the diff (deleted files, exempt media and font files, and required files no Read opened in full): a folder's files by name when three or fewer, else their number. `all N files read in full` means the panel's coverage proof found every required file read in full, not that the text proves it: the list is capped and is not the coverage record. With `names` and `one_line` there is no such part: how many files were read, when not all, stays as a visible line. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
 - A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut it short but starts no new attempt. The step's attempt is its approval record (when it approves), its first write, the retry without inline comments or the draft that stands in for a failed approval, and the reads that confirm an ambiguous failure; the stop is looked at once, before the attempt's first step (`stopGate.ts`). A stop before that sends nothing, writes no approval record, puts the job back to `queued` with no attempt and the day given back (`the review was stopped: back in the queue`, the same history line as any stopped review; `<repo>#<n> was stopped and is back in the queue` on the screen), and the next start reviews it again and posts it once (it looks at the pull request's reviews before it writes, so a review sent earlier is found, never repeated). A stop after that lets the whole attempt finish, the job is recorded `done` and the run then exits; the reads that confirm an ambiguous failure can take longer than the service's `ExitTimeOut`, and an attempt killed there is recovered by the next start the same way. (The attempt the stop interrupted is still counted as a `done` attempt in the usage history, because the review's cost was real and is recorded before the publish step.) The head-move pass looks each time it takes a writer (once for each withdrawal and each held approval): after a stop it is handed none, so a held approval keeps its hold and a withdrawal waits for the next pass.
 - While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or the owner reviewed the pull request themselves; once someone removed the owner without a review of their own, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; a Review again ask is refused while that earlier draft is still pending on GitHub, because a new review would end with the same earlier-draft notice). Deleting PRowlet's own earlier draft is not built yet.
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
@@ -4023,14 +4028,13 @@ of one that may stand.
 
 ### What the author sees
 
-The body, in order: `PRowlet, an automated reviewer working for @<owner>, found N problem(s) it double-checked and requests
-changes.` (a count and the owner's login; nothing from the pull request or the model; this headline is what
-`isOwnRequestBody` tests, after at most the lines "Reviewed again at your request." and "PRowlet took back its earlier request
-for changes..." once each, in either order), the usual findings line, **What needs a fix** (every finding the request rests on:
-an inline one by its place and title, the rest in full, and the last to be shortened when the body is long), a closing
-paragraph that says what takes the request back ("This request goes away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @owner can also dismiss it."), then the sections every review has, the footer and the marker as the last
-line. A Comment that says a request still stands opens with "PRowlet's request for changes still stands: the problems below
-are in this commit." and lists what still asks under the same heading.
+The body, in order: the title `🔴 Changes requested` (the first line, which `isOwnRequestBody` tests), a lead with the
+count of problems and what takes the request back ("This request goes away by itself once a review of a new commit finds
+none of these problems and nothing new at this level; @owner can also dismiss it."), **🔴 Fix before merging** (every
+finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
+to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
+A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
+are still there and lists what still asks under the same heading.
 
 ### The command
 
@@ -4920,7 +4924,7 @@ What the new review does at a head PRowlet already wrote on:
 
 - The review posts its own Comment. The marker carries which review of the head it is (see "The hidden marker"): the
   `asked` count of the job. The first review of a head has no count (0); the first ask again writes `again=1`, the next
-  `again=2`. The Comment's first line is "Reviewed again at your request.", and its last look does not refuse it because
+  `again=2`. The lead under the Comment's title starts "Reviewed again, as asked.", and its last look does not refuse it because
   the owner is no longer a requested reviewer, as GitHub dropped them when they reviewed. The review is recorded as
   `posted` (or `approved`, when it approves) with its own review id and a fresh notice.
 - A crash after the Comment went out is safe per ask: the publisher looks for a submitted review of the viewer whose
