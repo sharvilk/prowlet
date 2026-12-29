@@ -3599,6 +3599,61 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 With the footer styles `names` and `one_line` there is no About fold, so how many files were read (when not all) and
 what was set aside become visible notes.
 
+## The author's answers (`threadReads.ts`, `authorAnswers.ts`)
+
+Finds which findings were already answered under PRowlet's own comments, so that an answered point need not be said
+again as a new comment. **Nothing uses it yet:** what is posted is the same as without it. An answer is for stopping a
+repeat only: no verdict, approval, request for changes, hold or count reads it, and no model is shown it.
+
+```text
+ GET pulls/{n}/comments, newest first ──threadReads──► first lines and who, never a reply's text
+                                                            │
+ the pull request's stored reviews, the account, the author │
+                                                            ▼
+                                  answeredPoints: an answered thread of PRowlet's ──► { key, severity, path, ids, by }
+                                                            │
+ a finding of this review ───────────► repeatsAnswered: same file, category and title, no more severe,
+                                       and not one to fix before merging
+```
+
+**The read** (`readReviewThreads`) asks for the newest comments first, 100 a page, at most `ANSWER_PAGES` (5), so one
+request on a pull request with up to 100 line comments and never more than five. It takes a stop signal, which is its
+time limit, through the port handed in, so the request reserve applies as to any read. Of a comment that starts a
+thread it keeps the first line, cut at 1,000 characters; of a reply, no text at all. With no review of PRowlet's on the
+pull request (`postedReviewIds` is empty) there is nothing to read.
+
+**A thread counts** when its first comment is by the account PRowlet posts as, in a review a stored record names, and a
+reply under it is by the pull request's author, or by somebody GitHub calls an owner, member or collaborator. A bot
+counts only as the author. So does the account PRowlet posts as: its owner's notes on somebody else's pull request are
+not answers. A deleted account never counts.
+
+**Which finding a thread is about** comes from that review's record: the same file and the same title, read from the
+first line of the comment in either shape (`**major: Title**`, or `🔴 **Title. This needs a fix before merging.**`,
+`🟡 **Title. This can wait.**`, `💬 **Title.**`; `titleOfComment` is the one place that knows them). No match, or two
+findings with that file and title, is not answered. The newest 100 answered threads are used; threads on one finding
+are one point at the highest severity it was answered at, with at most 5 ids.
+
+A worked example: the review of one commit comments `**minor: The limit counts refused refunds**` on `src/routes.ts`,
+and the author replies under it. A later review finds a `minor` of the same category and title there, which may wait:
+`repeatsAnswered` is true. Found as `major`, or as one to fix before merging, it is false.
+
+**When something fails.** `readReviewThreads` never throws for GitHub: it answers `{ known: false, why }`, and nothing
+counts as answered.
+
+| `why` | When |
+| --- | --- |
+| `auth`, `forbidden` | the token is refused, or may not see the comments (a 404 too) |
+| `token_unavailable`, `account_unavailable` | there is no token |
+| `rate_limited` | GitHub's limit, or the request reserve |
+| `server`, `network` | GitHub or the network failed, or the stop signal aborted |
+| `bad_request`, `bad_response` | GitHub refused the request, or sent something that is not a list |
+
+**Limits.** A point without a comment on a line cannot be answered: a question, a finding outside the diff, one folded
+into the review's text. A finding reported again under other words, another category or another file is not
+recognised; a renamed file is, through its former name. On a pull request with more than 500 line comments, older
+threads are not read, and a thread whose first comment is older than the newest 500 is not answered. A review whose
+record the store no longer holds answers nothing.
+
 ## Publishing a review (`publishStep.ts`)
 
 This is where `prowlet run --once` and `prowlet start` meet the publisher. After a review ends well,
