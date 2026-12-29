@@ -835,6 +835,3 @@ dialog.palette .palette-keys {
 .act .act-text a > span {
   display: inline;
 }
-.note-table th {
-  white-space: nowrap;
-}

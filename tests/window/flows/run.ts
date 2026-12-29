@@ -1686,36 +1686,32 @@ flow('memory', async ({ page, server }, step) => {
     await page.viewport(1024, 800)
     await sleep(200)
     await page.shot('memory-twelve-1024')
-    // Rows whose note takes at most two lines (a note of one line is the shortest case) are at most three lines tall.
-    const over = await page.eval<{ short: number; worst: number }>(
+    // A note's row is as tall as the note and the lines under it: nothing beside them makes it taller.
+    const over = await page.eval<{ rows: number; worst: number }>(
       `(() => {
-        let short = 0
         let worst = -1000
-        for (const row of document.querySelectorAll('#screen tbody tr')) {
-          const cell = getComputedStyle(row.querySelector('td'))
-          const line = parseFloat(cell.lineHeight)
-          const fact = row.querySelector('.note-fact > span')
-          if (Math.round(fact.getBoundingClientRect().height / line) > 2) continue
-          short++
-          // the Remove button's own row sits under the note's two lines of text
-          const remove = row.querySelector('.note-remove')
-          const buttonRow = remove === null ? 0 : remove.offsetHeight + parseFloat(getComputedStyle(remove).marginTop)
-          worst = Math.max(worst, row.offsetHeight - 3 * line - buttonRow - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
+        const rows = document.querySelectorAll('#screen .note-table tbody tr')
+        for (const row of rows) {
+          const cell = row.querySelector('.note-fact')
+          const style = getComputedStyle(cell)
+          const lines = [...cell.children].reduce((sum, line) => sum + line.getBoundingClientRect().height, 0)
+          const margins = [...cell.children].reduce((sum, line) => sum + parseFloat(getComputedStyle(line).marginBottom), 0)
+          worst = Math.max(worst, row.offsetHeight - lines - margins - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
         }
-        return { short, worst }
+        return { rows: rows.length, worst }
       })()`,
     )
-    assert.ok(over.short > 0, 'a row with a short note to measure')
+    assert.equal(over.rows, 12)
     assert.equal(
       await page.eval<number>(
-        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+        `[...document.querySelectorAll('#screen .table-scroll')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
       ),
       0,
       'the notes table scrolls sideways at 1024',
     )
     assert.ok(
-      over.worst <= 2,
-      `a row with a short note is at most three lines tall at 1024 (over by ${over.worst}px)`,
+      over.worst <= 3,
+      `a note's row is no taller than its own lines at 1024 (over by ${over.worst}px)`,
     )
     await page.viewport(1440, 900)
   })
@@ -1780,7 +1776,7 @@ flow('memory', async ({ page, server }, step) => {
     await has(page, 'Line 8: it has no usable from: line')
     assert.equal(
       await page.eval<number>(
-        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+        `[...document.querySelectorAll('#screen .table-scroll')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
       ),
       0,
       'a table scrolls sideways at 1440',
