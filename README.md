@@ -348,7 +348,8 @@ When every pass of every part that started ran out of money, nothing is posted a
 PRowlet tells you once, naming the setting that held the parts and about what to set it to. The same holds when
 nothing finished and only some of the passes ran out of money: it is never tried again by itself.
 
-**When passes fail.** A part that fails leaves the others standing. Three failed passes in a row that are not about
+**When passes fail.** A part that fails leaves the others standing, and so does a top-up list that fails, which is not
+counted below. Three failed passes in a row that are not about
 money (a sign-out, no network, the Mac asleep) mean Claude stopped answering. If nothing was read by then, or if no part
 finishes at all and money ran out in none of its passes, the review fails and is tried again, with nothing posted. If something was read, no more parts are
 started: the pass across and the checks still run, and what was read is posted, saying that Claude stopped answering

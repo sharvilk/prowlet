@@ -57,7 +57,7 @@ import {
   tracePrompt,
 } from './prompts.js'
 import type { IntentInput, PromptNote } from './prompts.js'
-import { inBatches, topUpTargets, unrepeated } from './topUp.js'
+import { inBatches, listAhead, topUpTargets, unrepeated } from './topUp.js'
 import type { ForApproval } from './topUp.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
@@ -494,7 +494,16 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         const ran = await finder(
           'top-up',
           topUpPrompt({ title: author.title, diff }, batch),
-          Array<PassName>(left).fill('top-up'),
+          listAhead(
+            left,
+            [],
+            big.scope === null
+              ? null
+              : {
+                  totalUsd: big.scope.totalUsd,
+                  spentUsd: ctx.spentUsd() - big.scope.startSpent,
+                },
+          ),
           { timeoutMs: ctx.timeouts.topupMs },
         )
         const overCap = partBroke

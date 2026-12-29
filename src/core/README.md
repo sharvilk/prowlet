@@ -7925,6 +7925,7 @@ still shows unread is asked for once more.
 | Limit | Value | Why |
 | --- | --- | --- |
 | files in one pass (`TOPUP_BATCH_FILES`) | 8 | about the most a model reliably opens before it answers |
+| least money for one list (`TOPUP_LEAST_USD`) | $0.25 | measured passes cost $0.07 to $0.22, and a list that runs out of money ends the reading |
 | passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 16 | 13 lists hold every file of the largest ordinary review (99, one under the default `big_min_files`), and 3 more ask again |
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
@@ -7947,7 +7948,8 @@ Worked example, 29 unread files and a model that opens the first 4 of each list:
 Each list is a pass of its own: it is paid for, timed out and recorded like any pass. The lens record, the footer and the
 pull request's page say "top-up" once, with the findings, cost and Reads of the lists that answered added up; `prowlet
 usage` counts every pass. With a money limit each list takes its share of what is left, which keeps the shares of the
-cross-examination and the verifier; no list starts once the limit is spent. A finding a second list reports again (the
+cross-examination and the verifier; no list starts once the limit is spent. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
+of what is left; the money limit itself does not move. A finding a second list reports again (the
 same file, category and title on the same lines, no more severe) is counted once.
 
 The caller (`claimAndReview`) passes the panel three options per job: `topup` (the repository's setting),

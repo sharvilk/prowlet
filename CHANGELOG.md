@@ -15,7 +15,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A review that could approve no longer ends as a Comment only because the extra reading pass answered before it had
   opened its files. The unread files now go out in lists of at most 8, one pass after another, and what is still unread
   or read in part is asked for once more, naming the changed lines. At most 16 such passes run in a review (in each part
-  of a large one), within the same money limit and time limit per pass, and none once nothing could be approved. The
+  of a large one), within the same money limit and time limit per pass (a list is given at least what one pass needs while the money allows), and none once nothing could be approved. The
   reading pass for documents and tests gets the same second try. A review with many unread files now costs more and
   takes longer. A large review no longer opens a part's unread files once a finding that holds, or a file that cannot
   be opened, has ruled an approval out. Reading lists that fail no

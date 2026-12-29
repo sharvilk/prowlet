@@ -385,6 +385,20 @@ describe('the top-up of a part of a big pull request', () => {
     assert.equal(asked.length, 1)
   })
 
+  it('gives a list of a part no less than what one pass needs', async () => {
+    const many = Array.from({ length: 60 }, (_, i): Sized => [`api/f${i + 10}.ts`, 20])
+    const plan = JSON.stringify({
+      shape: 'parts',
+      groups: [{ name: 'api', files: many.map(([path]) => path) }],
+    })
+    const { calls } = await review(many, { ...BIG_OPTIONS, totalBudgetUsd: 2.5 }, (pass) =>
+      pass === 'diagnosis' ? { text: plan } : { reads: [] },
+    )
+    const first = calls.find((call) => passOf(call.prompt) === 'top-up')
+    assert.ok(first, calls.map((call) => passOf(call.prompt)).join())
+    assert.ok(Number(first.args[first.args.indexOf('--max-budget-usd') + 1]) >= 0.25)
+  })
+
   it('counts a problem two lists report once', async () => {
     const { panel } = await run(() => ({ text: finding('minor') }))
     assert.equal(panel.blocking.filter((f) => f.lens === 'top-up').length, 1)

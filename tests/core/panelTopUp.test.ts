@@ -284,6 +284,16 @@ describe('the top-up stops when nothing more can be gained', () => {
     assert.equal(first, Math.round((9.7 / 6.5) * 100) / 100)
   })
 
+  it('gives a list no less than what one pass needs while the money allows', async () => {
+    const budgets = async (totalUsd: number) =>
+      (await review(namesOf(99), openingAll, { options: { totalBudgetUsd: totalUsd } })).seen
+        .budgets
+    // the lenses cost 0.30: 3.00 is left for 13 lists, the cross-examination (1.5) and the verifier (2)
+    assert.equal((await budgets(3.3))[0], Math.round((3 / 11.5) * 100) / 100)
+    // too little for that: one list's share of what is left, and the checks keep theirs
+    assert.equal((await budgets(1.2))[0], Math.round((0.9 / 4.5) * 100) / 100)
+  })
+
   it('ends the review on a usage limit, a stop or a tool that was not refused', async () => {
     for (const [fail, kind] of [
       ['usage', 'usage-limit'],

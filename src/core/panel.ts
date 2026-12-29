@@ -139,7 +139,7 @@ import {
   tracePrompt,
 } from './prompts.js'
 import type { TiebreakUnit } from './prompts.js'
-import { inBatches, TOPUP_MAX_ASKS, topUpTargets, unrepeated } from './topUp.js'
+import { inBatches, listAhead, TOPUP_MAX_ASKS, topUpTargets, unrepeated } from './topUp.js'
 import type { ForApproval } from './topUp.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import { isLighterEffort } from './usage.js'
@@ -1627,7 +1627,11 @@ async function runPasses(
           'top-up',
           topUpPrompt(input, batch),
           options.topupTimeoutMs,
-          [...Array<PassName>(left).fill('top-up'), ...fu, 'cross', 'verifier', ...tb],
+          listAhead(
+            left,
+            [...fu, 'cross', 'verifier', ...tb],
+            options.totalBudgetUsd === null ? null : { totalUsd: options.totalBudgetUsd, spentUsd },
+          ),
           (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
           undefined,
           undefined,

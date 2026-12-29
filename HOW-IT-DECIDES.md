@@ -154,7 +154,8 @@ files it opened nearly all, with more than 20 often a handful (1 of 44, 4 of 29 
 error). The review then ended as a comment although nothing else stood in the way.
 
 **Cost.** A review with many unread files now pays for several passes where it paid for one, and takes longer. With a
-money limit they share what is left, and stop when it is spent. A file skipped twice stays unread and the review says so.
+money limit they share what is left, each given at least what one pass needs while there is enough, and stop when it
+is spent. A file skipped twice stays unread and the review says so.
 
 **Considered:** counting a file as read because the model saw its diff. Turned down: an approval would then rest on the
 model's word, and on the changed lines without the code around them.

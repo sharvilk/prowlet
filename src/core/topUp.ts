@@ -9,6 +9,8 @@
 // reading is for an approval, a file asked for twice is still unread or the passes left cannot hold what is. What is read
 // is never taken from a model's answer: the caller's `unread` works it out from the Reads every time.
 
+import { passBudgetUsd } from './budget.js'
+import type { PassName } from './budget.js'
 import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
 import { isDocumentPath, isTestPath, READ_PASS_MAX_FILES } from './docsAndTests.js'
@@ -31,6 +33,9 @@ const TOPUP_SPARE_BATCHES = 3
  */
 export const TOPUP_MAX_BATCHES =
   Math.ceil((DEFAULT_BIG_MIN_FILES - 1) / TOPUP_BATCH_FILES) + TOPUP_SPARE_BATCHES
+/** The least one list should be given of a review's money: measured passes cost 0.07 to 0.22 dollars. */
+export const TOPUP_LEAST_USD = 0.25
+
 /** How often one file is asked for. A file still unread after that stays unread. */
 export const TOPUP_MAX_ASKS = 2
 
@@ -62,6 +67,31 @@ const unreadLines = (target: TopUpTarget): number =>
 /** By rank, then the most unread lines first; files that tie keep the diff's order. */
 function mostImportantFirst(targets: readonly TopUpTarget[]): TopUpTarget[] {
   return [...targets].sort((a, b) => rank(a.path) - rank(b.path) || unreadLines(b) - unreadLines(a))
+}
+
+/**
+ * The passes a list shares the money with: the `lists` still to run of its round and `after`. Where that would give it
+ * less than TOPUP_LEAST_USD, it shares as though fewer lists followed, down to itself alone, so the passes after the
+ * top-up keep their weight against it. `money` is null where the review has no limit.
+ */
+export function listAhead(
+  lists: number,
+  after: readonly PassName[],
+  money: { totalUsd: number; spentUsd: number } | null,
+): PassName[] {
+  const sharing = (count: number): PassName[] => [
+    ...Array<PassName>(count).fill('top-up'),
+    ...after,
+  ]
+  let count = lists
+  while (
+    money !== null &&
+    count > 1 &&
+    passBudgetUsd({ ...money, ahead: sharing(count) }) < TOPUP_LEAST_USD
+  ) {
+    count--
+  }
+  return sharing(count)
 }
 
 /** `stop` ends the top-up: the review is over, or no later pass could get more than this one did. */
