@@ -13,4 +13,4 @@ Read only in the diff:
 </details>
 
 Posted by [PRowlet](https://github.com/sharvilk/prowlet) for @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for bugs, broken flows, what the description promises and security: nothing found
+**Checked for** bugs, broken flows, what the description promises and security: nothing found

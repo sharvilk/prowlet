@@ -11,4 +11,4 @@ Looks good. There are 3 small comments on the code, and none of them has to hold
 </details>
 
 Posted by [PRowlet](https://github.com/sharvilk/prowlet) for @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for bugs (1 found), broken flows (2 found), what the description promises (nothing found), security (nothing found)
+**Checked for** bugs (1 found), broken flows (2 found), what the description promises (nothing found), security (nothing found)

@@ -442,7 +442,7 @@ describe('a review written from hostile findings', () => {
     for (const { text } of made) {
       const html = renderGfm(text).replace(/<pre>[\s\S]*?<\/pre>|<code>[\s\S]*?<\/code>/g, ' ')
       for (const [, tag = ''] of html.matchAll(/<\/?([A-Za-z!?][A-Za-z0-9-]*)/g)) {
-        assert.match(tag, /^(a|p|ul|li|h3|strong|em|br|details|summary)$/, text)
+        assert.match(tag, /^(a|p|ul|ol|li|h3|strong|em|br|details|summary)$/, text)
       }
       const words = html.replace(/<[^>]*>/g, ' ')
       assert.doesNotMatch(words, /@(?!riley\b)[A-Za-z0-9]|(^|\s)#\d|\bGH-\d/, text)

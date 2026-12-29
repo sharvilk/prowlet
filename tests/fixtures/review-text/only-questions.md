@@ -1,6 +1,6 @@
 ### ❓ Two questions
 
-Nothing has to be fixed as far as the code shows. These two could not be settled from it. Are they so?
+Nothing has to be fixed as far as the code shows. Could you check these two? They could not be settled from it.
 
 **❓ Questions**
 
@@ -17,4 +17,4 @@ Asked for: the engineering team. 7 passes in 3 minutes.
 </details>
 
 Posted by [PRowlet](https://github.com/sharvilk/prowlet) for @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for bugs (2 questions), broken flows, what the description promises and security (nothing found)
+**Checked for** bugs (2 questions), broken flows, what the description promises and security (nothing found)

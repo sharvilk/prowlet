@@ -362,7 +362,7 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
   if (q > 0) {
     return [
       'Nothing has to be fixed as far as the code shows.',
-      `${q === 1 ? 'This one' : `These ${inWords(q)}`} could not be settled from it. ${plural(q, 'Is it so?', 'Are they so?')}`,
+      `Could you check ${q === 1 ? 'this one' : `these ${inWords(q)}`}? ${plural(q, 'It', 'They')} could not be settled from it.`,
       lastTime(input.since),
       reason,
     ]
@@ -526,7 +526,7 @@ function sections(input: ReviewTextInput, at: Places): Block[] {
     items(input.questions),
     asked
       ? null
-      : `${q === 1 ? 'This could' : 'These could'} not be settled from the code. ${plural(q, 'Is it so?', 'Are they so?')}`,
+      : `Could you check ${plural(q, 'this one', 'these')}? ${plural(q, 'It', 'They')} could not be settled from the code.`,
   )
   // With nothing to fix first, a finding whose comment says it all is counted in the lead and not listed again.
   const listAll = input.fixFirst.length > 0 || requested
@@ -740,23 +740,25 @@ function said(check: Check, count: string): string {
   return inside === '' ? check.name : `${check.name} (${inside})`
 }
 
+const CHECKED = '**Checked for**'
+
 /** What was checked and what each check found; checks that found nothing are said together when three or more. */
 function checkedLine(checks: readonly Check[]): string | null {
   if (checks.length === 0) return null
   const hits = checks.filter((check) => check.said !== '')
   const clean = checks.filter((check) => check.said === '')
   const names = listed(clean.map((check) => said(check, '')))
-  if (hits.length === 0) return `Checked for ${names}: nothing found`
+  if (hits.length === 0) return `${CHECKED} ${names}: nothing found`
   const parts =
     clean.length >= 3
       ? [...hits.map((check) => said(check, check.said)), `${names} (nothing found)`]
       : checks.map((check) => said(check, check.said || 'nothing found'))
-  return `Checked for ${parts.join(', ')}`
+  return `${CHECKED} ${parts.join(', ')}`
 }
 
 /** A footer line as a reader sees it: a link by its words alone. */
 export const visibleText = (text: string): string =>
-  text.replace(/\]\([^)]*\)/g, '').replace(/\[/g, '')
+  text.replace(/\]\([^)]*\)/g, '').replace(/\[|\*\*/g, '')
 
 function footer(input: ReviewTextInput): Block {
   const prowlet = `[PRowlet](${PROWLET_ADDRESS})`
@@ -838,22 +840,27 @@ export function reviewBlocks(input: ReviewTextInput): Block[] {
   ]
 }
 
-const indent = (text: string): string =>
+const indent = (text: string, width: number): string =>
   text
     .split('\n')
-    .map((line) => (line === '' ? '' : `  ${line}`))
+    .map((line) => (line === '' ? '' : `${' '.repeat(width)}${line}`))
     .join('\n')
 
-function itemList(items: readonly Item[]): string {
+/** A list with dashes, or numbered from `first` so that a reader can name an item by its number. */
+function itemList(items: readonly Item[], first: number | null = null): string {
   const loose = items.some((item) => item.detail !== null)
   return items
-    .map((item) =>
-      item.detail === null ? `- ${item.line}` : `- ${item.line}\n${indent(item.detail)}`,
-    )
+    .map((item, index) => {
+      const mark = first === null ? '- ' : `${first + index}. `
+      const line = `${mark}${item.line}`
+      // what stands under an item is indented as far as its own text, so that it stays part of it
+      return item.detail === null ? line : `${line}\n${indent(item.detail, mark.length)}`
+    })
     .join(loose ? '\n\n' : '\n')
 }
 
-function written(block: Block): string {
+/** `first`: the number a fix list starts at, or null for a list with dashes. */
+function written(block: Block, first: number | null): string {
   switch (block.kind) {
     case 'title':
       return `### ${block.text}`
@@ -866,7 +873,7 @@ function written(block: Block): string {
       return [
         `**${block.heading}**`,
         ...(block.intro === null ? [] : [block.intro]),
-        itemList(block.items),
+        itemList(block.items, first),
       ].join('\n\n')
     case 'fold':
       return [
@@ -880,7 +887,15 @@ function written(block: Block): string {
 
 /** The review's text, without the hidden marker that the publisher puts last. */
 export function joinReview(blocks: readonly Block[]): string {
-  return blocks.map(written).join('\n\n').replace(/<!--/g, '&lt;!--')
+  // What has to be fixed is numbered through both of its lists.
+  let next = 1
+  const texts = blocks.map((block) => {
+    const fix = block.kind === 'section' && (block.id === 'fix_first' || block.id === 'also')
+    const first = fix ? next : null
+    if (fix) next += block.items.length
+    return written(block, first)
+  })
+  return texts.join('\n\n').replace(/<!--/g, '&lt;!--')
 }
 
 /** The one line of a review that takes an approval or a request for changes back. */

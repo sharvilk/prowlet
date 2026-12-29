@@ -11,4 +11,4 @@ Also ran: top-up (files were still unread); tie-break (two passes disagreed).
 </details>
 
 Posted by [PRowlet](https://github.com/sharvilk/prowlet) for @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for risky files (a migration and a repository settings file; 1 found), bugs, broken flows, what the description promises and security (nothing found)
+**Checked for** risky files (a migration and a repository settings file; 1 found), bugs, broken flows, what the description promises and security (nothing found)

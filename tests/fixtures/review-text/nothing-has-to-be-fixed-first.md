@@ -18,4 +18,4 @@ Asked for: the engineering team. 7 passes in 3 minutes.
 </details>
 
 Posted by [PRowlet](https://github.com/sharvilk/prowlet) for @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for bugs (1 found), broken flows (2 found), what the description promises (nothing found), security (nothing found)
+**Checked for** bugs (1 found), broken flows (2 found), what the description promises (nothing found), security (nothing found)

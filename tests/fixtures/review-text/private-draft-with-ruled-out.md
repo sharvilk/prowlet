@@ -19,4 +19,4 @@ Asked for: the engineering team. 7 passes in 3 minutes.
 </details>
 
 Drafted with [PRowlet](https://github.com/sharvilk/prowlet), checked and sent by @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for bugs, broken flows, what the description promises and security: nothing found
+**Checked for** bugs, broken flows, what the description promises and security: nothing found

@@ -11,4 +11,4 @@ Read 120 of 400 files in full, 80 lightly and 6 in part, past the reviewer's lim
 </details>
 
 Posted by [PRowlet](https://github.com/sharvilk/prowlet) for @riley · af2655dccccccccccccccccccccccccccccccccc
-Checked for bugs, broken flows, what the description promises and security: nothing found
+**Checked for** bugs, broken flows, what the description promises and security: nothing found
