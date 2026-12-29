@@ -124,6 +124,8 @@ const KEPT = [
   'src/Users/riley/index.ts',
   'src/app/private/riley.ts',
   '"user":"morgan"',
+  '/volumes/data: author: src/Users/riley/index.ts',
+  '/Volumes/Installer: src/Users/riley/index.ts',
 ]
 
 describe('what this computer is never leaves it', () => {

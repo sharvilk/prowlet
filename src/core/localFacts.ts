@@ -210,6 +210,13 @@ function inRelativePath(_found: string, offset: number, text: string): boolean {
   return !/^(?:[/~$%\\*_]|-{1,2}[A-Za-z])|%|\\[nrt]$/.test(before)
 }
 
+/**
+ * Whether the second word of a matched volume name starts small, as in `/volumes/data src/Users/name`: that is a
+ * volume followed by another path, not a volume called `data src`.
+ */
+const runsOn = (found: string): boolean =>
+  /volumes/i.test(found.split(' ')[0] ?? '') && /^[^ ]+ [a-z]/.test(found)
+
 /** A name as it can be written, in both Unicode forms. */
 function spelledName(text: string): string {
   const forms = [...new Set([text.normalize('NFC'), text.normalize('NFD')])]
@@ -229,7 +236,9 @@ function pathPatterns(path: string, kind: LocalKind): Shape[] {
     )
     return [{ kind, pattern }]
   }
-  const volume = String.raw`Volumes${SEP}[^\n/\\'"\x60]{1,100}?`
+  // a volume's name of one or two words, as in `Macintosh HD` (see `runsOn` for the second)
+  const volumeWord = String.raw`[^\s/\\'"\x60:]{1,60}`
+  const volume = String.raw`Volumes${SEP}${volumeWord}(?: ${volumeWord})?`
   const before = String.raw`(?:file://(?:localhost)?)?(?:(?:(?:${SEP})?System${SEP}Volumes${SEP}Data|(?:${SEP})?private|${SEP}${volume})(?=${SEP})|(?<![A-Za-z0-9])(?=System|private))?`
   const start = String.raw`(?:${SEP}{1,2}|(?<![A-Za-z0-9]))`
   return [
@@ -239,7 +248,7 @@ function pathPatterns(path: string, kind: LocalKind): Shape[] {
         `${before}${start}${list.map(spelledName).join(JOINT)}(?![A-Za-z0-9_-])${REST}`,
         'gi',
       ),
-      keep: inRelativePath,
+      keep: (found, offset, text) => runsOn(found) || inRelativePath(found, offset, text),
     },
     {
       // as Claude Code names its folders: every character that is not a letter or digit is a dash
@@ -268,7 +277,8 @@ const ownVolumes = (facts: LocalFacts): string[] => [
 function volumePatterns(facts: LocalFacts): Shape[] {
   const user = facts.user.length < 2 || ordinary(facts.user) ? null : facts.user
   const somebodys = (found: string): boolean => {
-    const name = found.slice(found.indexOf('/Volumes/') + '/Volumes/'.length).split('/')[0] ?? ''
+    // the first word says whose it is: the words after it may be the sentence going on
+    const name = found.slice(found.indexOf('/Volumes/') + '/Volumes/'.length).split(/[ /]/)[0] ?? ''
     if (/['’]s(?![A-Za-z])/.test(name)) return true
     return user !== null && new RegExp(`(?<![A-Za-z])${escape(user)}`, 'i').test(name)
   }
