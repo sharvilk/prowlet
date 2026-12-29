@@ -113,7 +113,8 @@ export function statusOf(doc, { waiting, gate, short, draft }) {
     bold = review.line === 'Approved' ? 'Approved on GitHub.' : sentence(review.line)
   } else if (state !== null) {
     bold = sentence(state.label)
-    parts.push(state.next, story.pending)
+    // that nothing was kept yet is what `happened` says too, a few words on
+    parts.push(state.next)
   } else {
     bold = story.pending ?? story.happened ?? 'Nothing is recorded yet.'
   }

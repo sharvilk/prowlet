@@ -1951,6 +1951,19 @@ describe('the page in each situation', () => {
     assert.equal(classed(nodes, 'newer').length, 1)
   })
 
+  it('in line: says once that it was not reviewed yet', () => {
+    const nodes = page(
+      { jobs: [{ ...job, state: 'queued' }], review: { state: 'queued', position: 1 } },
+      {
+        pending: 'No review has been kept for this commit yet.',
+        happened: 'PRowlet has not reviewed it yet.',
+      },
+    )
+    const said = allText(nodes)
+    assert.match(said, /PRowlet has not reviewed it yet\./)
+    assert.doesNotMatch(said, /No review has been kept/)
+  })
+
   it('in line and the own pull request have their chips', () => {
     assert.equal(first(page({ jobs: [{ ...job, state: 'queued' }] }), 'lbl'), 'In line')
     assert.equal(first(page({ own: {} }), 'lbl'), 'Your own')
