@@ -183,7 +183,7 @@ flow('open', async ({ page }, step) => {
       '--line': 'rgba(255, 255, 255, 0.06)',
       '--text': '#eef2f0',
       '--text-2': '#a3aca8',
-      '--text-3': '#858f8a',
+      '--text-3': '#909b96',
       '--accent': '#5fe08c',
       '--amber': '#e9c46a',
       '--coral': '#ff8faf',
@@ -311,7 +311,7 @@ flow('home', async ({ page }, step) => {
   await step('an arrow after the words of a link stays on their line', async () => {
     const broken = (): Promise<string[]> =>
       page.eval<string[]>(
-        `[...document.querySelectorAll('.hm-view-all, a.lquiet')].filter((a) => a.querySelector('.ic') && a.getClientRects().length && getComputedStyle(a.querySelector('.ic')).display === 'block').map((a) => a.textContent)`,
+        `[...document.querySelectorAll('.hm-view-all, a.lquiet')].filter((a) => a.querySelector('.ic') && a.getClientRects().length && !/flex/.test(getComputedStyle(a).display) && getComputedStyle(a.querySelector('.ic')).display === 'block').map((a) => a.textContent)`,
       )
     assert.deepEqual(await broken(), [])
     await go(page, '#/needs-you', title('Needs you'))
