@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 
 import { NOT_APPROVED_SENTENCES, NOT_APPROVED_VOICE } from '../../src/core/approvalGates.js'
 import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
-import { STATE_UNREAD_NOTE, stateBlocks } from '../../src/core/prState.js'
+import { CHECKS_RUNNING_CLAUSE, STATE_UNREAD_NOTE, stateBlocks } from '../../src/core/prState.js'
 import type { PrState, StateNote } from '../../src/core/prState.js'
 import { clearState } from '../approvalFixtures.js'
 import {
@@ -86,6 +86,12 @@ const LIMIT_TEXTS = [
 ]
 
 const OTHER_HEAD = 'd'.repeat(40)
+
+/** The reason a posted review's lead gives for not approving, without its full stop. */
+function reasonSaid(body: string): string | undefined {
+  if (body.includes(`Not approved yet: ${CHECKS_RUNNING_CLAUSE}.`)) return CHECKS_RUNNING_CLAUSE
+  return /Not approved: ([^\n]*)\./.exec(body)?.[1]
+}
 
 /** Whether a state allows an approval, restated field by field. */
 function stateAllows(state: PrState | 'throws' | undefined, accepted: boolean): boolean {
@@ -352,12 +358,12 @@ describe('property: an approval is written exactly when every gate holds, at bot
       // a Comment says what the last look saw, which only differs from the first when the decision went ahead
       const seen = decisionOk && stateLater !== undefined ? stateLater : state
       for (const sent of t.w.commented()) {
-        const reason = /Not approved because: [^\n]*/.exec(sent.body)?.[0] ?? ''
+        const reason = reasonSaid(sent.body) ?? ''
         for (const why of OWNER_SIDE) {
           assert.ok(!reason.includes(NOT_APPROVED_SENTENCES[why]), `${why} leaked: ${reason}`)
         }
         assert.ok(!/prowlet approvals|\byou\b/i.test(reason), reason)
-        // nothing about PRowlet's own reading limits reaches a posted body, headline or bullets
+        // nothing about PRowlet's own reading limits reaches a posted body, lead or notes
         for (const limit of [...LIMIT_CLAUSES, ...LIMIT_TEXTS]) {
           assert.ok(!sent.body.includes(limit), `a limit leaked into the body: ${limit}`)
         }
@@ -365,23 +371,22 @@ describe('property: an approval is written exactly when every gate holds, at bot
           const said = sent.body.toLowerCase().split(clause).length - 1
           assert.ok(said <= 1, `the neutral wording is said ${said} times`)
         }
-        // when the hold is the pull request's state, every blocking note about the pull request itself is a bullet
+        // when the hold is the pull request's state, every blocking note about the pull request itself is said
+        // once: the one the lead gives as the reason, the others each as a note of its own
         const aboutPull = blockingNotesOf(seen).filter((n) => !n.ownLimit && !n.ownerSide)
-        if (
-          aboutPull[0] !== undefined &&
-          reason === `Not approved because: ${aboutPull[0].because}.`
-        ) {
+        if (aboutPull[0] !== undefined && reason === aboutPull[0].because) {
           bulleted++
           for (const note of aboutPull) {
-            assert.ok(
-              sent.body.includes(`- ${note.text}`),
-              `a blocking note is missing: ${note.text}`,
+            assert.equal(
+              sent.body.includes(`\n\n${note.text}\n\n`),
+              note.because !== reason,
+              `a blocking note is missing or said twice: ${note.text}\n${sent.body}`,
             )
           }
         }
       }
       for (const sent of t.w.commented()) {
-        const said = /Not approved because: ([^\n]*)\./.exec(sent.body)?.[1]
+        const said = reasonSaid(sent.body)
         if (said === undefined) continue
         const summary = step.notification?.summary ?? ''
         const exact = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
