@@ -178,9 +178,7 @@ describe('two first reviews of one repository', () => {
       await settle()
       assert.equal(clones(), 2)
       open.shift()!(0)
-      assert.deepEqual(
-        (await Promise.all(all)).map((result) => result.ok),
-        [false, true],
-      )
+      // which of the two reached the folder first is not fixed
+      assert.deepEqual((await Promise.all(all)).map((result) => result.ok).sort(), [false, true])
     }))
 })
