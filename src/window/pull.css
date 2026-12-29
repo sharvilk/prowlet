@@ -131,17 +131,6 @@ main > .page-head:has(+ .pull-screen) .page-title {
   min-width: 0;
 }
 
-/* The chips under the title read as the table labels do */
-.pull-screen .meta .tag {
-  display: inline-flex;
-  align-items: center;
-  min-height: 21px;
-  padding: 0 var(--space-8);
-  border: 0;
-  border-radius: 6px;
-  font: 500 11.5px var(--font-sans);
-}
-
 /* Dismiss and Remember are quiet beside the finding they are about */
 .pull-screen .finding-actions {
   gap: 2px;
