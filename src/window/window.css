@@ -414,8 +414,10 @@ body[data-owl='paused'] :is(.side nav, #side-lists, main, .statusbar) {
 }
 .owl-count {
   position: absolute;
+  /* centred on the ring's top right, so a wider number never covers the name */
   top: -3px;
-  left: 37px;
+  left: 45px;
+  transform: translateX(-50%);
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
@@ -1542,7 +1544,7 @@ dialog p {
     height: 38px;
   }
   .owl-count {
-    left: 24px;
+    left: 34px;
   }
   .owl-word {
     max-width: 60px;
