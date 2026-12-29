@@ -1757,13 +1757,6 @@ a.strip-cell:focus-visible {
   margin: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 /* A screen's title and its two columns (parts.js: pageHead, columns) */
 .page-head {
   display: flex;
@@ -1806,5 +1799,12 @@ a.strip-cell:focus-visible {
 @media (max-width: 899px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
   }
 }

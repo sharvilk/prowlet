@@ -136,6 +136,7 @@ import {
   askAgainDraft,
   askApiPath,
   askPanel,
+  askSide,
   askRefusal,
   askRefused,
   askRequest,
@@ -375,12 +376,18 @@ function placeField(element, place) {
   element.scrollLeft = place.left
 }
 
+/** Where each card that scrolls by itself stands. */
+const scrollPlaces = () =>
+  [...screen.querySelectorAll('[data-scroll]')].map((box) => [box.dataset.scroll, box.scrollTop])
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
   const inside = focused instanceof HTMLElement && screen.contains(focused)
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
   const scrolled = askScroll()
+  // a card that scrolls by itself keeps its place when the same screen is drawn again
+  const places = moveFocus ? [] : scrollPlaces()
   const elements = nodes.map((node) => toDom(document, node))
   if (!moveFocus && sameAskTab(elements)) {
     const wanted = document.createElement('div')
@@ -390,6 +397,10 @@ function show(nodes, { moveFocus }) {
     if (input.value !== askState().draft) input.value = askState().draft
   } else screen.replaceChildren(...elements)
   placeAskScroll(scrolled)
+  for (const [name, top] of places) {
+    const box = screen.querySelector(`[data-scroll="${name}"]`)
+    if (box !== null) box.scrollTop = top
+  }
   markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
@@ -626,7 +637,9 @@ function showBanner() {
 
 /** The element that scrolls the screen: the screen or one holding it, else the page. It is found, whatever the width. */
 function scroller() {
+  const main = screen.querySelector('[data-scroll="main"]')
   const candidates = [screen, ...screen.children]
+  if (main !== null) candidates.unshift(main)
   for (let e = screen.parentElement; e !== null; e = e.parentElement) candidates.push(e)
   const found = candidates.find(
     (e) =>
@@ -1552,6 +1565,9 @@ function paintAsk({ fromBottom = null } = {}) {
     const want = next.querySelector(part)
     if (have !== null && want !== null) morph(have, want)
   }
+  const side = screen.querySelector('.ask-side')
+  const nextSide = askSide(last.data, state)
+  if (side !== null && nextSide !== null) morph(side, toDom(document, nextSide))
   if (input !== null) {
     if (input.value !== state.draft) input.value = state.draft
     panelNow

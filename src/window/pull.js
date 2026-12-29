@@ -1,7 +1,10 @@
 // The pull request screen: why it needs you, the review PRowlet kept (its findings as cards, with the one button that
 // posts a draft), the pass-by-pass panel, and PRowlet's own records of the pull request. Pure functions from the
 // `/api/pull/...` document to nodes, like the other screens; every text from outside is only ever a text node.
-import { askPanel } from './ask.js'
+import { askPanel, askSide } from './ask.js'
+import { icon } from './icons.js'
+import { owl } from './owl.js'
+import { card, columns, pageHead, strip, valueBar } from './parts.js'
 import {
   TABS,
   TAB_WORDS,
@@ -165,6 +168,12 @@ export function firstSentence(text) {
   return match === null ? line : match[1]
 }
 
+/** What the reviewer said would fix the finding, when the record kept it. */
+const fixNote = (finding) =>
+  typeof finding.fix === 'string' && finding.fix !== ''
+    ? h('p', { class: 'finding-note finding-fix' }, `What would fix it: ${finding.fix}`)
+    : null
+
 /**
  * One finding as a card: the severity square and word, where it is, who found it and what the verifier said, then its
  * title and the first sentence of its explanation, the rest behind "Show explanation" (kept in the page, so the
@@ -198,20 +207,6 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
       }${dismissed || isDismissed(finding) || isSetAside(finding) ? ' dismissed' : ''}`,
       ...attrs,
     },
-    h(
-      'div',
-      { class: 'finding-head' },
-      h('span', { class: `sq sev-${severity}`, 'aria-hidden': 'true' }),
-      h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
-      (pathAbove ? lineOnly(finding) : lineText(finding)) === null
-        ? null
-        : h('code', { class: 'where' }, pathAbove ? lineOnly(finding) : lineText(finding)),
-      h(
-        'span',
-        { class: 'found-by' },
-        `${finding.foundBy.map(passWord).join(', ')} · ${verdictWords(finding)}`,
-      ),
-    ),
     h('h3', { class: 'finding-title' }, finding.title),
     preview === '' ? null : h('p', { class: 'finding-body' }, preview),
     finding.body === '' || finding.body === preview
@@ -222,6 +217,20 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           h('summary', {}, 'Show explanation'),
           h('p', { class: 'finding-body full' }, finding.body),
         ),
+    fixNote(finding),
+    h(
+      'div',
+      { class: 'finding-head' },
+      h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
+      (pathAbove ? lineOnly(finding) : lineText(finding)) === null
+        ? null
+        : h('code', { class: 'where' }, pathAbove ? lineOnly(finding) : lineText(finding)),
+      h(
+        'span',
+        { class: 'found-by' },
+        `${finding.foundBy.map(passWord).join(', ')} · ${verdictWords(finding)}`,
+      ),
+    ),
     finding.tiebreak === null
       ? null
       : h(
@@ -349,15 +358,14 @@ function holdingCard(f, doc, head, now) {
       'data-ref': f.ref,
       'data-dismissed': dismissed ? 'yes' : 'no',
     },
+    h('h3', { class: 'finding-title' }, f.title),
     h(
       'div',
       { class: 'finding-head' },
-      h('span', { class: `sq sev-${severity}`, 'aria-hidden': 'true' }),
       h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
       h('code', { class: 'where' }, f.path),
       h('span', { class: 'found-by' }, f.security ? `${f.id} · security` : f.id),
     ),
-    h('h3', { class: 'finding-title' }, f.title),
     holdNotes({ f, doc, head, now }, dismissed),
   )
 }
@@ -435,14 +443,7 @@ function holdingBlock(doc, now, shown) {
   )
 }
 
-/** Minutes and seconds, "0:37"; a dash when the time was not recorded. */
-export function clock(ms) {
-  if (!Number.isFinite(ms) || ms === null) return '–'
-  const total = Math.round(ms / 1000)
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-}
-
-/** A whole time for the header of the panel: "4 m 7 s". */
+/** A whole time: "37 s" or "4 m 7 s". */
 export function totalWords(ms) {
   const total = Math.round(ms / 1000)
   return total < 60 ? `${total} s` : `${Math.floor(total / 60)} m ${total % 60} s`
@@ -474,7 +475,7 @@ const DECISION_WORDS = {
   nothing: 'Wrote nothing on GitHub.',
 }
 
-/** The pass-by-pass panel: one row per recorded pass with its result, time and cost, then the gate and the decision. */
+/** How it was read: one row per recorded pass with its result, time, cost and a bar as long as its time, then the gate. */
 export function passPanel(detail) {
   // The reason every REVISE has is already in the gate sentence; the others say what else mattered.
   const gate = detail.reasons
@@ -482,44 +483,41 @@ export function passPanel(detail) {
     .map((r) => REASON_WORDS[r])
     .filter((w) => w !== undefined)
     .join('; ')
-  return h(
-    'details',
-    { class: 'panel passes fold' },
-    h(
-      'summary',
-      { id: 'passes-h' },
-      h('span', { class: 'fold-title' }, 'The review panel'),
-      detail.passes.length === 0
-        ? null
-        : h(
-            'span',
-            { class: 'count' },
-            `${plural(detail.passes.length, 'pass', 'passes')}${
+  const longest = Math.max(0, ...detail.passes.map((p) => p.durationMs ?? 0))
+  return card(
+    {
+      id: 'passes-h',
+      title: 'How it was read',
+      aside:
+        detail.passes.length === 0
+          ? null
+          : `${plural(detail.passes.length, 'pass', 'passes')}${
               detail.totalMs === null ? '' : ` · ${totalWords(detail.totalMs)}`
             }`,
-          ),
-      h('span', { class: 'count' }, SHORT_GATE[detail.gate] ?? detail.gate),
-    ),
+      extra: 'passes',
+    },
     detail.passes.length === 0
       ? h('p', { class: 'panel-text quiet' }, 'No pass of this review was recorded.')
       : h(
           'ol',
           { class: 'pass-rows' },
-          detail.passes.map((p, i) =>
-            h(
+          detail.passes.map((p, i) => {
+            const found = /[1-9]\d* found/.test(p.result ?? '')
+            return h(
               'li',
               { class: p.ran ? 'pass' : 'pass skipped' },
               h('span', { class: 'n' }, String(i + 1)),
               h('span', { class: 'pname' }, passWord(p.pass)),
-              h('span', { class: 'presult' }, p.result ?? ''),
+              h('span', { class: found ? 'presult found' : 'presult' }, p.result ?? ''),
               h(
                 'span',
                 { class: 'ptime' },
-                clock(p.durationMs),
+                Number.isFinite(p.durationMs) ? totalWords(p.durationMs) : '–',
                 p.costUsd === null ? null : h('span', { class: 'pcost' }, dollars(p.costUsd)),
               ),
-            ),
-          ),
+              valueBar(p.durationMs ?? 0, longest, found ? 'amber' : 'grey'),
+            )
+          }),
         ),
     h(
       'div',
@@ -534,38 +532,90 @@ export function passPanel(detail) {
   )
 }
 
-/** "This review": what the review used, from what was stored, as chips on a card headed like the other two; a figure that was not stored is left out. */
-function usagePanel(detail) {
-  const chips = compact([
-    detail.outputTokens === null
+/**
+ * The review's figures: how long it waited and took (from its job), what it cost and wrote, and the attempt. A figure
+ * that was not stored is left out, and with none there is no card.
+ */
+function figures(doc) {
+  const detail = doc.detail ?? null
+  const job = doc.jobs.find((j) => j.id === detail?.jobId) ?? doc.jobs[0]
+  const cost = job?.costUsd ?? detail?.costUsd ?? null
+  const partial = typeof job?.costUsd === 'number' ? job.costPartial : detail?.costPartial
+  const tokens = detail?.outputTokens ?? null
+  const attempt = detail?.attempt ?? null
+  const cells = compact([
+    typeof job?.waitedMs === 'number'
+      ? { label: 'Waited', value: durationWords(job.waitedMs), note: 'request to start' }
+      : null,
+    typeof job?.tookMs === 'number'
+      ? { label: 'Took', value: durationWords(job.tookMs), note: 'start to end' }
+      : null,
+    cost === null
       ? null
-      : h('span', { class: 'count' }, `${number(detail.outputTokens)} output tokens`),
-    detail.costUsd === null
+      : { label: 'Cost', value: `${dollars(cost)}${partial ? '+' : ''}`, note: 'API-equivalent' },
+    tokens === null
       ? null
-      : h(
-          'span',
-          { class: 'count' },
-          `${dollars(detail.costUsd)}${detail.costPartial ? '+' : ''} API-equivalent`,
-        ),
-    detail.attempt === null ? null : h('span', { class: 'count' }, `attempt ${detail.attempt}`),
+      : {
+          label: 'Output',
+          value: number(tokens),
+          note: attempt === null ? 'output tokens' : `output tokens, attempt ${attempt}`,
+        },
+    tokens === null && attempt !== null ? { label: 'Attempt', value: String(attempt) } : null,
   ])
-  return chips.length === 0
-    ? null
-    : h(
-        'section',
-        { class: 'panel side-card', 'aria-labelledby': 'usage-h' },
-        h('h2', { id: 'usage-h' }, h('span', { class: 'fold-title' }, 'This review'), chips),
-      )
+  if (cells.length === 0) return null
+  const node = strip(cells)
+  return h(
+    'section',
+    { ...node.attrs, class: 'card strip figures', 'aria-label': 'This review' },
+    node.children,
+  )
 }
 
-/** "Files read": which changed files the review read in full and which it knew from the diff alone; folded to one line. */
+/** The kinds of reading a changed file got, in the order of the bar: how many, the word and the tone. */
+function fileShares(detail) {
+  const big = detail.big ?? null
+  return [
+    ['full', 'In full', detail.filesInFull.length],
+    ['diff', 'From the diff alone', detail.filesDiffOnly.length],
+    ['part', 'Read in part', big?.inPartCount ?? 0],
+    ['skimmed', 'Only skimmed', big?.skimmedCount ?? 0],
+    ['left', 'Not reached', big?.notReachedCount ?? 0],
+  ].filter(([, , n]) => n > 0)
+}
+
+/** The shares as one bar; the legend under it says the same in words. */
+function shareBar(shares, total) {
+  let at = 0
+  return h(
+    'svg',
+    {
+      class: 'share-bar',
+      viewBox: '0 0 100 6',
+      preserveAspectRatio: 'none',
+      'aria-hidden': 'true',
+    },
+    shares.map(([tone, , n]) => {
+      const width = (n / total) * 100
+      const x = at
+      at += width
+      return h('rect', {
+        class: `share-${tone}`,
+        x: String(x),
+        width: String(Math.max(0, width - 0.8)),
+        height: '6',
+      })
+    }),
+  )
+}
+
+/** "Files read": which changed files the review read in full and which it knew from the diff alone, then each by name. */
 function filesPanel(detail) {
   const big = detail.big ?? null
-  const total = detail.filesInFull.length + detail.filesDiffOnly.length
   const inPart = big?.inPart ?? []
   const inPartCount = big?.inPartCount ?? 0
-  const leftOut = big === null ? 0 : big.notReachedCount + big.skimmedCount + inPartCount
-  if (total + leftOut === 0) return null
+  const shares = fileShares(detail)
+  const total = shares.reduce((sum, [, , n]) => sum + n, 0)
+  if (total === 0) return null
   const out = (paths, what) =>
     paths.map((f) => h('li', {}, h('code', {}, f), h('span', { class: 'quiet' }, ` ${what}`)))
   const rows = [
@@ -592,24 +642,22 @@ function filesPanel(detail) {
       (big.notReachedCount > big.notReached.length ||
         inPartCount > inPart.length ||
         big.skimmedCount > big.skimmed.length))
-  return h(
-    'details',
-    { class: 'panel files-fold fold' },
+  return card(
+    { id: 'files-h', title: 'Files read', aside: `${total} changed`, extra: 'files-fold' },
+    shareBar(shares, total),
     h(
-      'summary',
-      { id: 'files-h' },
-      h('span', { class: 'fold-title' }, 'Files read'),
-      h(
-        'span',
-        { class: 'count' },
-        `${detail.filesInFull.length} in full, ${detail.filesDiffOnly.length} from the diff alone${
-          big === null
-            ? ''
-            : `${inPartCount > 0 ? `, ${inPartCount} read in part` : ''}, ${big.notReachedCount} not reached, ${big.skimmedCount} only skimmed`
-        }`,
+      'ul',
+      { class: 'legend' },
+      shares.map(([tone, words, n]) =>
+        h(
+          'li',
+          {},
+          h('span', { class: `swatch share-${tone}`, 'aria-hidden': 'true' }),
+          h('span', {}, words),
+          h('b', {}, String(n)),
+        ),
       ),
     ),
-    h('ul', { class: 'files' }, rows),
     big === null
       ? null
       : h(
@@ -623,7 +671,13 @@ function filesPanel(detail) {
               : ''
           }`,
         ),
-    cut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
+    h(
+      'details',
+      { class: 'file-list' },
+      h('summary', {}, 'List the files'),
+      h('ul', { class: 'files' }, rows),
+      cut ? h('p', { class: 'quiet' }, 'More files are not listed.') : null,
+    ),
   )
 }
 
@@ -666,6 +720,40 @@ function fileGroups(findings, card) {
   return out
 }
 
+/** One group under a heading that says what to do with it. */
+const answeredGroup = (title, findings, card) =>
+  findings.length === 0
+    ? null
+    : h(
+        'section',
+        { class: 'sev-group answered' },
+        h(
+          'h3',
+          { class: 'group-head' },
+          `${title} `,
+          h('span', { class: 'count' }, String(findings.length)),
+        ),
+        fileGroups(findings, card),
+      )
+
+/**
+ * The findings that stood. When the review said of one that it must be fixed before merging, those lead, then the ones
+ * that can follow later, and the rest by severity; with no such answer, all by severity.
+ */
+function standingGroups(kept, holds, card) {
+  const holdOf = (f) =>
+    f.holdId === null || f.holdId === undefined ? undefined : holds.get(f.holdId)
+  const first = kept.filter((f) => typeof holdOf(f)?.fixFirst === 'object' && holdOf(f).fixFirst)
+  if (first.length === 0) return severityGroups(kept, card)
+  const later = kept.filter((f) => !first.includes(f) && holdOf(f)?.canFollow === true)
+  const rest = kept.filter((f) => !first.includes(f) && !later.includes(f))
+  return compact([
+    answeredGroup('Fix before merging', first, card),
+    answeredGroup('Can follow later', later, card),
+    ...severityGroups(rest, card),
+  ])
+}
+
 /** The findings that stood, grouped by severity: blockers and majors open, the rest folded with their count. */
 function severityGroups(kept, card) {
   const known = Object.keys(GROUP_WORDS)
@@ -702,11 +790,7 @@ export function summaryLine(detail) {
     files === 0 ? null : plural(files, 'file read', 'files read'),
     SHORT_GATE[detail.gate] ?? null,
     posted ?? null,
-    detail.passes.length === 0
-      ? null
-      : `${plural(detail.passes.length, 'pass', 'passes')}${
-          detail.totalMs === null ? '' : ` in ${totalWords(detail.totalMs)}`
-        }`,
+    detail.passes.length === 0 ? null : plural(detail.passes.length, 'pass', 'passes'),
   ]
     .filter((x) => x !== null)
     .join(' · ')
@@ -751,9 +835,6 @@ function reviewBlock(doc, detail, now, shown) {
       { class: 'review-title' },
       h('h2', { id: 'review-h' }, title),
       note === '' ? null : h('span', { class: 'note' }, note),
-      draft === null || githubUrl(doc.repo, doc.number) === null
-        ? null
-        : actionButton('post-draft', 'post-draft', { repo: doc.repo, number: doc.number }),
     ),
     story === null
       ? null
@@ -791,7 +872,7 @@ function reviewBlock(doc, detail, now, shown) {
             ? 'A finding was set aside by one of your notes, so none stands.'
             : 'No finding stood after the verifier.',
         )
-      : severityGroups(kept, card),
+      : standingGroups(kept, holds, card),
     dismissed.length === 0
       ? null
       : h(
@@ -830,20 +911,30 @@ function reviewBlock(doc, detail, now, shown) {
   )
 }
 
+/** The one button that sends a waiting draft to GitHub. */
+function postButton(doc) {
+  return (doc.draft ?? null) === null ||
+    (doc.detail ?? null) === null ||
+    githubUrl(doc.repo, doc.number) === null
+    ? null
+    : actionButton('post-draft', 'post-draft', { repo: doc.repo, number: doc.number })
+}
+
 function copyButton(repo, num) {
   if (githubUrl(repo, num) === null) return null
   return h(
     'button',
     {
       type: 'button',
-      class: 'btn small',
+      class: 'btn small icon-only',
+      title: 'Copy link',
       'data-key': 'copy-pull',
       'data-copy': 'link',
       'data-repo': repo,
       'data-number': String(num),
     },
-    'Copy link',
-    h('span', { class: 'sr' }, ` (${repo} number ${num})`),
+    icon('copy'),
+    h('span', { class: 'sr' }, `Copy link (${repo} number ${num})`),
   )
 }
 
@@ -1017,7 +1108,14 @@ function timelinePanel(doc, now) {
 function pendingPanel(doc) {
   const words = doc.story?.pending ?? null
   if (words === null) return null
-  return panel('review-h', 'The review', null, h('p', { class: 'panel-text' }, words))
+  const running = (doc.review?.state ?? doc.jobs[0]?.state) === 'reviewing'
+  return h(
+    'section',
+    { class: running ? 'panel pending reading' : 'panel pending', 'aria-labelledby': 'review-h' },
+    running ? owl('reviewing', { size: 'empty' }) : null,
+    h('h2', { id: 'review-h' }, 'The review'),
+    h('p', { class: 'panel-text' }, words),
+  )
 }
 
 /** What an item says when PRowlet stored no sentence for it. */
@@ -1094,9 +1192,8 @@ function stopItem(doc, n, stop, now, many) {
       n.commit
         ? `On commit ${short(n.commit)}${
             doc.story?.head && doc.story.head !== n.commit ? ' (an earlier commit)' : ''
-          }. `
+          }.`
         : null,
-      waitNode(n.at, now),
     ),
     stop.copy && typeof doc.detail?.forAuthor === 'string'
       ? h(
@@ -1146,92 +1243,87 @@ function quietWhy(doc) {
 }
 
 /**
- * The Detail tab: a one-line summary, why it needs you and the review in the left column, the folded panel and the
- * review's figures on the right, then one timeline.
+ * The Detail tab: why it needs you, the review and the timeline in the main card, which scrolls; the review's figures,
+ * how it was read and the files beside it.
  */
 function detailPanels(doc, now, empty, waiting) {
   const detail = doc.detail ?? null
   if (empty)
     return [
-      h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.'),
       h(
-        'p',
-        { class: 'quiet' },
-        'It shows up here once PRowlet finds it as a request for you, or reviews it.',
+        'section',
+        { class: 'card pr-main' },
+        h('p', { class: 'panel-text quiet' }, 'PRowlet has no record of this pull request.'),
+        h(
+          'p',
+          { class: 'panel-text quiet' },
+          'It shows up here once PRowlet finds it as a request for you, or reviews it.',
+        ),
       ),
     ]
   const shown = new Set()
   const zeroDraft = emptyDraft(doc)
   const review = detail === null ? pendingPanel(doc) : reviewBlock(doc, detail, now, shown)
-  return [
-    detail === null ? null : h('p', { class: 'summary-line' }, summaryLine(detail)),
-    h(
-      'div',
-      { class: detail === null ? 'pull-grid no-side' : 'pull-grid' },
-      h(
-        'div',
-        { class: 'pull-main' },
-        panel(
-          'why-h',
-          waiting.length === 0 ? 'Status' : 'Why it needs you',
-          null,
-          waiting.length === 0
-            ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
-            : waiting.map((n) =>
-                stopOf(doc, n) !== null
-                  ? stopItem(doc, n, stopOf(doc, n), now, waiting.length > 1)
-                  : h(
-                      'div',
-                      { class: 'why' },
-                      waiting.length > 1
-                        ? [kindTag(n.kind, n.counts, n.why, n.headline), ' ']
-                        : null,
-                      h(
-                        'span',
-                        {},
-                        n.why ??
-                          (zeroDraft && n.kind === 'draft_ready'
-                            ? EMPTY_DRAFT_WHY
-                            : (DEFAULT_WHY[n.kind] ?? '')),
-                      ),
-                      n.commit
-                        ? h(
-                            'span',
-                            { class: 'quiet' },
-                            ` On commit ${short(n.commit)}${
-                              doc.story?.head && doc.story.head !== n.commit
-                                ? ' (an earlier commit)'
-                                : ''
-                            }.`,
-                          )
-                        : null,
-                      nextStep(n, zeroDraft, doc.own !== undefined)
-                        ? h(
-                            'span',
-                            { class: 'quiet' },
-                            ` ${nextStep(n, zeroDraft, doc.own !== undefined)}`,
-                          )
-                        : null,
-                      ' ',
-                      waitNode(n.at, now),
-                    ),
+  const main = h(
+    'div',
+    { class: 'card pr-main', 'data-scroll': 'main', tabindex: '0', 'data-key': 'pr-main' },
+    whyPanel(doc, now, zeroDraft, waiting),
+    review,
+    holdingBlock(doc, now, shown),
+    timelinePanel(doc, now),
+  )
+  const side = compact([
+    figures(doc),
+    detail === null ? null : passPanel(detail),
+    detail === null ? null : filesPanel(detail),
+  ])
+  return [side.length === 0 ? main : columns([main], side, 'About this review')]
+}
+
+/** Why it needs you: a waiting item's reason and what to do, else where it stands. */
+function whyPanel(doc, now, zeroDraft, waiting) {
+  const why = panel(
+    'why-h',
+    waiting.length === 0 ? 'Status' : 'Why it needs you',
+    null,
+    waiting.length === 0
+      ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
+      : waiting.map((n) =>
+          stopOf(doc, n) !== null
+            ? stopItem(doc, n, stopOf(doc, n), now, waiting.length > 1)
+            : h(
+                'div',
+                { class: 'why' },
+                waiting.length > 1 ? [kindTag(n.kind, n.counts, n.why, n.headline), ' '] : null,
+                h(
+                  'span',
+                  {},
+                  n.why ??
+                    (zeroDraft && n.kind === 'draft_ready'
+                      ? EMPTY_DRAFT_WHY
+                      : (DEFAULT_WHY[n.kind] ?? '')),
+                ),
+                n.commit
+                  ? h(
+                      'span',
+                      { class: 'quiet' },
+                      ` On commit ${short(n.commit)}${
+                        doc.story?.head && doc.story.head !== n.commit ? ' (an earlier commit)' : ''
+                      }.`,
+                    )
+                  : null,
+                nextStep(n, zeroDraft, doc.own !== undefined)
+                  ? h(
+                      'p',
+                      { class: 'why-next' },
+                      h('b', {}, 'What to do: '),
+                      nextStep(n, zeroDraft, doc.own !== undefined),
+                    )
+                  : null,
               ),
         ),
-        review,
-        holdingBlock(doc, now, shown),
-        timelinePanel(doc, now),
-      ),
-      detail === null
-        ? null
-        : h(
-            'aside',
-            { class: 'pull-side' },
-            usagePanel(detail),
-            passPanel(detail),
-            filesPanel(detail),
-          ),
-    ),
-  ]
+  )
+  return waiting.length === 0 ? why : { ...why, attrs: { ...why.attrs, class: 'panel waits' } }
 }
 
 /** The pull request's end, when the head-move pass saw one ("Merged 2 hours ago"), else the newest job's state. */
@@ -1277,12 +1369,11 @@ function stateTag(doc) {
 }
 
 /**
- * The pull request screen from `/api/pull/<owner>/<name>/<number>`: the title and the buttons (Open in GitHub, Copy
- * link, Review again, Dismiss), the facts line, then the tab row, then the tab that is `tab`.
+ * The pull request screen from `/api/pull/<owner>/<name>/<number>`: its reference as the screen's title, then the pull
+ * request's own title with its facts and buttons, the tab row, then the tab that is `tab`.
  */
 export function pullView(doc, now, tab = 'detail', ask = undefined) {
   const name = `${doc.repo} #${doc.number}`
-  const title = doc.title || name
   const empty =
     doc.jobs.length === 0 &&
     doc.outcomes.length === 0 &&
@@ -1290,12 +1381,6 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
     doc.activity.length === 0
   const waiting = doc.notifications.filter((n) => n.waiting)
   const selected = parseTab(tab)
-  const head = doc.story?.head ?? doc.detail?.headSha ?? doc.jobs[0]?.headSha
-  const facts = compact([
-    typeof doc.author === 'string' && doc.author !== '' ? doc.author : null,
-    head === undefined || head === '' ? null : `head ${short(head)}`,
-    doc.jobs.length === 0 || doc.story?.state ? null : headerWord(doc, now),
-  ])
   // an item that waits and a review state are two messages: the chip says what waits, the sentence where the review stands
   const split = (doc.story?.state ?? null) !== null && waiting.length > 0
   const tags = compact([
@@ -1316,50 +1401,82 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
           `${state.label}. ${state.next}`,
           ...(state.stopped === true ? [' ', commandButton('status')] : []),
         ]
+  const back =
+    waiting.length > 0 ? { href: '#/needs-you', words: 'Needs you' } : { href: '#/', words: 'Home' }
   return [
+    pageHead(name, null, { back }),
     h(
       'div',
       { class: 'pull-screen' },
-      ...pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine, ask),
+      compact([
+        headRow(doc, now, empty, waiting, tags),
+        stateLine === null ? null : h('p', { class: 'meta state-line' }, stateLine),
+        h(
+          'div',
+          { class: 'pr-tabrow' },
+          tabRow(selected),
+          (doc.detail ?? null) === null
+            ? null
+            : h('p', { class: 'summary-line' }, summaryLine(doc.detail)),
+        ),
+        h(
+          'div',
+          { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
+          selected === 'ask' ? askTab(doc, now, ask) : detailPanels(doc, now, empty, waiting),
+        ),
+      ]),
     ),
   ]
 }
 
-function pullNodes(doc, now, selected, name, title, empty, waiting, facts, tags, stateLine, ask) {
-  return compact([
-    h(
-      'p',
-      { class: 'crumb' },
-      h('a', { href: '#/', 'data-key': 'back' }, 'Home'),
-      h('span', {}, name),
-    ),
-    h(
-      'div',
-      { class: 'pull-top' },
-      h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'wrap', title }, title),
-      h(
-        'div',
-        { class: 'acts' },
-        githubLink(doc.repo, doc.number, 'gh-pull', true),
-        copyButton(doc.repo, doc.number),
-        empty
-          ? null
-          : pullActions(
-              doc.repo,
-              doc.number,
-              { review: 'review-pull', dismiss: 'dismiss-pull' },
-              { dismiss: waiting.length > 0, review: doc.story?.canReview !== false },
-            ),
-      ),
-    ),
-    tags.length === 0 ? null : h('p', { class: 'meta' }, tags),
-    stateLine === null ? null : h('p', { class: 'meta state-line' }, stateLine),
-    facts.length === 0 ? null : h('p', { class: 'meta facts' }, facts.join(' · ')),
-    tabRow(selected),
-    h(
-      'div',
-      { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
-      selected === 'ask' ? askPanel(doc, now, ask) : detailPanels(doc, now, empty, waiting),
-    ),
+/** The pull request's title, the facts under it and its buttons. */
+function headRow(doc, now, empty, waiting, tags) {
+  const head = doc.story?.head ?? doc.detail?.headSha ?? doc.jobs[0]?.headSha
+  const facts = compact([
+    typeof doc.author === 'string' && doc.author !== '' ? h('span', {}, doc.author) : null,
+    head === undefined || head === ''
+      ? null
+      : h('code', {}, h('span', { class: 'sr' }, 'head '), short(head)),
+    doc.jobs.length === 0 || doc.story?.state ? null : h('span', {}, headerWord(doc, now)),
+    waiting.length === 0 ? null : waitNode(waiting[0].at, now),
   ])
+  const post = postButton(doc)
+  // with a newer commit and nothing to post, reviewing it is what there is to do
+  const newer = post === null && doc.story?.review?.moved === true
+  return h(
+    'div',
+    { class: 'pull-top' },
+    h(
+      'div',
+      { class: 'pr-id' },
+      h(
+        'h2',
+        { class: 'pr-title wrap', title: doc.title || `${doc.repo} #${doc.number}` },
+        doc.title || `${doc.repo} #${doc.number}`,
+      ),
+      tags.length + facts.length === 0 ? null : h('p', { class: 'meta facts' }, tags, facts),
+    ),
+    h(
+      'div',
+      { class: newer ? 'acts newer' : 'acts' },
+      post,
+      githubLink(doc.repo, doc.number, 'gh-pull'),
+      copyButton(doc.repo, doc.number),
+      empty
+        ? null
+        : pullActions(
+            doc.repo,
+            doc.number,
+            { review: 'review-pull', dismiss: 'dismiss-pull' },
+            { dismiss: waiting.length > 0, review: doc.story?.canReview !== false },
+          ),
+    ),
+  )
+}
+
+/** The Ask tab: the conversation, and beside it what it is about once there is a review. */
+function askTab(doc, now, ask) {
+  const side = askSide(doc, ask)
+  const panel = askPanel(doc, now, ask)
+  return side === null ? panel : columns([panel], [side], 'What it is about')
 }
