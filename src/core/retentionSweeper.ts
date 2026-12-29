@@ -1,5 +1,7 @@
-// Runs the store's retention sweep from the watch loop. It is called between turns, never inside a review, and it
-// never throws: a failed sweep is told once (and again only after a sweep has worked in between), and the service and
+// Runs the store's retention sweep from the watch loop. It is called by the loop's own turn, never by a review, and
+// with several reviews at once it runs while they read: it is one synchronous transaction taken at the desk, and it
+// removes nothing of a pull request that has a job under review except a kept finder pass past its two days, which is
+// only a cache. It never throws: a failed sweep is told once (and again only after a sweep has worked in between), and the service and
 // every review go on.
 //
 // A sweep runs only on fresh trusted time: a skew between GitHub's `date` header and the clock that this process read

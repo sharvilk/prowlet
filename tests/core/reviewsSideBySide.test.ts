@@ -66,6 +66,22 @@ describe('reviews side by side', () => {
     assert.equal(s.states(), '#1 done, #2 done, #3 done, #4 done')
   })
 
+  it('sweeps old rows while a review is under way, however long the queue lasts', async () => {
+    const sweeps: number[] = []
+    w.gh.date = () => w.clock.now()
+    const setup = (): void => {
+      queue(1, 2)()
+      const store = w.opened.at(-1)!
+      const sweep = store.sweepRetention.bind(store)
+      store.sweepRetention = (at, days) => {
+        sweeps.push(s.running.length)
+        return sweep(at, days)
+      }
+    }
+    await s.start(placesConfig(2), setup, [nothing, nothing, nothing], { every: 61 * MIN })
+    assert.ok(sweeps.filter((running) => running === 2).length >= 2, sweeps.join())
+  })
+
   it('runs one at a time with one place', async () => {
     const service = s.start(placesConfig(1), queue(1, 2), [], { stopAt: 1 })
     for (const n of [1, 2]) {

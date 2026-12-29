@@ -1104,7 +1104,10 @@ With one place nothing of this is used. With more:
 - The loop claims one job per `run` from the scheduler, then takes another turn or sleeps. A sleep also ends when a
   review finishes.
 - While a review is under way, the watcher pass and the head-move pass leave the pull requests under review alone, so
-  what a review ends with is seen by the next pass. The retention sweep waits until none runs.
+  what a review ends with is seen by the next pass.
+- The retention sweep runs while reviews do, so a queue that keeps every place busy cannot hold it off. It is one
+  synchronous transaction taken at the desk; a pull request with a job under review keeps all its rows but a kept finder
+  pass past its two days, which is only a cache.
 - A changed `config.toml` is not applied under a running review: polling goes on, nothing new starts, and it is applied
   once all have ended. So an account is never swapped under a review. While it names another account, no head-move pass
   writes anything. A file that does not read is treated as with one place; a change read before it stopped reading still

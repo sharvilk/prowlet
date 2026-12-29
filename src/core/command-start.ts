@@ -16,7 +16,7 @@
 // the watcher's back-off.
 // With `reviews_at_once` above 1, reviews run side by side (reviewPool.ts). While one is under way, every pass leaves
 // the pull requests under review alone, a changed config.toml is not applied and nothing new starts until the reviews
-// have ended, and the retention sweep waits.
+// have ended. The retention sweep runs all the same.
 //
 // config.toml is read again at the start of every turn, so a repository taken off the allow-list
 // stops being reviewed within one poll. A file that no longer reads keeps the last good settings
@@ -530,7 +530,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     rest: () => look.rest(),
     async watch() {
       // between turns, once GitHub has answered and agrees with the clock; never in a dry run
-      if (!dry && underWay === 0) sweeper.run()
+      // beside reviews under way too: a long queue must not hold it off (retentionSweeper.ts)
+      if (!dry) sweeper.run()
       await turn()
       await boundLog()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
@@ -544,7 +545,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
       // the responses of this pass may be what made the skew fresh, so a sweep follows them whatever the poll interval
-      if (!dry && underWay === 0) sweeper.run()
+      if (!dry) sweeper.run()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
       // Nothing is written under the old pin once config.toml names another account.

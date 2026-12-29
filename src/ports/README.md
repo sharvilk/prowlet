@@ -524,7 +524,7 @@ file does not shrink.
 
 The state database is bounded: no table grows without a limit. `sweepRetention(now, keepReviewDays)` does all the
 removing, in one transaction. The service calls it (`core/retentionSweeper.ts`) once when it starts and then at most
-once an hour from the watch loop, between turns and never inside a review; a failure rolls the whole sweep back, is
+once an hour from the watch loop's own turn, never by a review (with several reviews at once, while they read); a failure rolls the whole sweep back, is
 printed once (`the retention sweep failed and removed nothing: ...`), and stops nothing. The first sweep after a start
 that removes anything prints one line with the rows removed per table (an upgraded database loses everything past its
 windows at once); later sweeps are silent. The service never sweeps in a `--dry` run, and runs the first sweep before
