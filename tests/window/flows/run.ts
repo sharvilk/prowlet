@@ -4375,7 +4375,7 @@ flow(
       )
     })
     await step('the signed-out screen comes back once the browser is signed in again', async () => {
-      await has(page, "owl's menu")
+      await has(page, 'From the menu bar')
       await page.eval('window.__same = true')
       const focused =
         'window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus"))'

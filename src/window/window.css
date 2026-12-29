@@ -859,24 +859,67 @@ main:has(> .message-mark) h1 {
   letter-spacing: -0.026em;
 }
 main:has(> .message-mark) .big {
-  font-size: 13px;
+  max-width: 420px;
+  font-size: 13.5px;
   color: var(--text-2);
 }
 .reconnect {
+  width: min(440px, 100%);
+  margin: var(--space-12) 0 var(--space-4);
+  padding: var(--space-4) var(--space-18);
+  list-style: none;
+  text-align: left;
+}
+.reconnect li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-18);
-  width: 100%;
-  padding: var(--space-14) var(--space-18);
+  gap: var(--space-14);
+  padding: var(--space-14) 0;
+}
+.reconnect li + li {
+  border-top: 1px solid var(--line);
+}
+.way-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-code);
+  background: var(--control);
+  color: var(--text-2);
+}
+.reconnect li:first-child .way-mark {
+  background: var(--accent-tonal-bg);
+  color: var(--accent);
+}
+.reconnect li div {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.reconnect h2 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
 }
 .reconnect p {
   margin: 0;
+  color: var(--text-2);
 }
 .reconnect code {
   font: 12.5px var(--font-mono);
   color: var(--brand-pale);
+}
+.reconnect .pbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.reconnect-after {
+  margin: 0;
+  color: var(--text-2);
 }
 
 /* Buttons */

@@ -295,8 +295,9 @@ The page says nothing it cannot back up, and no click leads nowhere.
 
 ### When the session is refused
 
-A `403` turns the whole window into "Open PRowlet again", which says the two ways back: **Open PRowlet** in the owl's
-menu, or `prowlet open` (with a button that copies it). The poll stops. Either way opens a window that signs in, and a
+A `403` turns the whole window into "Open PRowlet again": the sleeping owl, that reviews go on without the window, and
+a card with the two ways back, **From the menu bar** (click the owl, then Open PRowlet) and **From a terminal**
+(`prowlet open`, with a button that copies it). The poll stops. Either way opens a window that signs in, and a
 window of the same browser shares its cookie, so the old one can recover:
 
 ```

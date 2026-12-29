@@ -290,10 +290,10 @@ describe('the signed-out screen', () => {
     assert.equal(find(view, (n) => n.attrs['data-copy'] === 'command').length, 1)
   })
 
-  it('says the easy way back first: the owl menu, or the command', () => {
+  it('says the easy way back first: the menu bar, then the command', () => {
     assert.match(
       words(render.signedOutView()),
-      /Choose "Open PRowlet" in the owl's menu, or run this in a terminal:/,
+      /From the menu bar.*Click the owl, then Open PRowlet\..*From a terminal.*prowlet open/s,
     )
   })
 
