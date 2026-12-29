@@ -8,7 +8,6 @@ import {
   answeredPoints,
   postedReviewIds,
   repeatsAnswered,
-  titleOfComment,
 } from '../../src/core/authorAnswers.js'
 import type { AnsweredPoint, PresentFinding } from '../../src/core/authorAnswers.js'
 import { SEVERITIES } from '../../src/core/findings.js'
@@ -84,52 +83,13 @@ const present = (extra: Partial<PresentFinding> = {}): PresentFinding => ({
   ...extra,
 })
 
-describe('the title of a comment', () => {
-  it('is read from the present heading', () => {
-    for (const label of [
-      'nit',
-      'major',
-      'major, fix before merging',
-      'blocker, fix first',
-      'Question (minor)',
-      'Refuted (major)',
-    ]) {
-      assert.equal(titleOfComment(`**${label}: Ratio: a**b**`), 'Ratio: a**b', label)
-    }
-  })
-
-  it('is read from the heading with a sign', () => {
-    const lines = [
-      `🔴 **${TITLE}. This needs a fix before merging.**`,
-      `🟡 **${TITLE}. This can wait.**`,
-      `💬 **${TITLE}.**`,
-    ]
-    for (const line of lines) assert.equal(titleOfComment(line)?.replace(/\.$/, ''), TITLE)
-  })
-
-  it('is nothing for any other line', () => {
-    const lines = [
-      '',
-      TITLE,
-      `**${TITLE}**`,
-      `**serious: ${TITLE}**`,
-      `**major: ${TITLE}`,
-      `> **major: ${TITLE}**`,
-      `🔴 **${TITLE}.**`,
-      `🟡 **${TITLE}. This needs a fix before merging.**`,
-      '💬 ****',
-      '**major: **',
-      `✅ **${TITLE}. This can wait.**`,
-    ]
-    for (const line of lines) assert.equal(titleOfComment(line), null, line)
-  })
-})
-
 describe('which points were answered', () => {
   it('matches an answered thread to the stored finding, in both shapes of the heading', () => {
     for (const firstLine of [
       `**major: ${TITLE}**`,
-      `🔴 **${TITLE}. This needs a fix before merging.**`,
+      `🔴 **${TITLE}**`,
+      `🟡 **${TITLE}**`,
+      `💬 **${TITLE}**`,
     ]) {
       assert.deepEqual(points([root(1, { firstLine }), reply(2, 1)]), [
         {

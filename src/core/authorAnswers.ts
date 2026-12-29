@@ -5,14 +5,16 @@
 //   line comments (threadReads.ts) + stored reviews + the account + the pull request's author
 //        │
 //        ▼  answeredPoints: PRowlet's own comment, with a reply that counts, matched to the finding it was written for
-//   AnsweredPoint[] ──► repeatsAnswered(finding): the same file, category and title, no more severe than it was
-//                       answered at, and not one to fix before merging
+//   AnsweredPoint[] ──► repeatsAnswered(finding): the same file, category and title (its own, or those of a finding
+//                       linked to it as the same problem), one point only, no more severe than it was answered at,
+//                       and not one to fix before merging
 //
 // Everything that is not clear counts as not answered: the review then says it as it always did.
 
 import { keyOfKept } from './earlierFindings.js'
 import { SEVERITIES } from './findings.js'
 import type { Severity } from './findings.js'
+import { titleInComment } from './reviewText.js'
 import type { ThreadComment } from './threadReads.js'
 import type { StoredReviewRecord } from './watch-ports.js'
 
@@ -29,15 +31,23 @@ export type AnsweredPoint = {
   threadUrlIds: number[]
   /** Who gave the newest answer. */
   by: AnswerRole
+  /** The fingerprints a stored review links to this one as the same problem; absent when none does. */
+  linkedKeys?: string[]
 }
 
-/** A finding of the present review, as much of it as deciding takes. */
-export type PresentFinding = {
+/** A finding as far as its fingerprint needs: where it is and what it is called. */
+export type FindingName = {
   path: string
   /** The name the file had before, when this change renames it. */
   previousPath?: string
   category: string
   title: string
+}
+
+/** A finding of the present review, as much of it as deciding takes. */
+export type PresentFinding = FindingName & {
+  /** The findings this review links to it as the same problem (the follow-up check's or the cross-examiner's). */
+  linked?: readonly FindingName[]
   severity: Severity
   /** It must be fixed before merging, or a request for changes rests on it. */
   fixFirst: boolean
@@ -57,32 +67,6 @@ const ASSOCIATIONS: Readonly<Record<string, AnswerRole>> = {
 }
 /** GitHub's stand-in for a deleted account. */
 const DELETED = 'ghost'
-
-const LEVELS = SEVERITIES.join('|')
-const LABELLED = new RegExp(
-  `^\\*\\*(?:(?:${LEVELS})(?:, fix before merging|, fix first)?|(?:Question|Refuted) \\((?:${LEVELS})\\)): (.*)\\*\\*$`,
-)
-const SIGNED = [
-  { sign: '🔴', ending: ' This needs a fix before merging.' },
-  { sign: '🟡', ending: ' This can wait.' },
-  { sign: '💬', ending: '' },
-]
-
-/**
- * The title in the first line of a comment PRowlet wrote, or null when the line is not a heading of either shape:
- * `**major: Title**` (also `, fix before merging`), or `🔴 **Title. This needs a fix before merging.**`, `🟡
- * **Title. This can wait.**`, `💬 **Title.**`.
- */
-export function titleOfComment(firstLine: string): string | null {
-  const labelled = LABELLED.exec(firstLine)
-  if (labelled !== null) return labelled[1] || null
-  for (const { sign, ending } of SIGNED) {
-    const open = `${sign} **`
-    if (!firstLine.startsWith(open) || !firstLine.endsWith(`${ending}**`)) continue
-    return firstLine.slice(open.length, -`${ending}**`.length) || null
-  }
-  return null
-}
 
 /** The ids of the reviews PRowlet wrote on the pull request. With none there is nothing to read. */
 export function postedReviewIds(reviews: Reviews): Set<number> {
@@ -148,7 +132,7 @@ function findingOf(
   root: ThreadComment,
   places: Map<string, Kept[]>,
 ): { key: string; severity: Severity; path: string } | null {
-  const title = titleOfComment(root.firstLine)
+  const title = titleInComment(root.firstLine)
   if (root.path === null || title === null) return null
   const [kept, second] = places.get(placeOf(root.path, title)) ?? []
   if (kept === undefined || second !== undefined) return null
@@ -202,22 +186,53 @@ export function answeredPoints(input: {
     if (rank(found.severity) > rank(point.severity)) point.severity = found.severity
     if (point.threadUrlIds.length < MAX_LINKS) point.threadUrlIds.push(root.id)
   }
-  return [...points.values()]
+  return [...points.values()].map((point) => {
+    const linkedKeys = linkedInRecords(point.key, input.reviews)
+    return linkedKeys.length === 0 ? point : { ...point, linkedKeys }
+  })
 }
 
-/** The answered point a finding says again, or null when the finding gets its comment as ever. */
+/** The fingerprints of the findings a stored review links, either way, to one with the fingerprint `key`. */
+function linkedInRecords(key: string, reviews: Reviews): string[] {
+  const found = new Set<string>()
+  for (const review of reviews) {
+    const byId = new Map(review.findings.map((kept) => [kept.id, kept]))
+    for (const kept of review.findings) {
+      const other = kept.sameAs === undefined ? undefined : byId.get(kept.sameAs)
+      if (other === undefined) continue
+      const [from, to] = [keyOfKept(kept), keyOfKept(other)]
+      if (from === key) found.add(to)
+      if (to === key) found.add(from)
+    }
+  }
+  found.delete(key)
+  return [...found]
+}
+
+/** Every fingerprint a finding goes by, under the name its file has now and the one it had. */
+const keysOf = (finding: FindingName): string[] =>
+  [finding.path, finding.previousPath].flatMap((file) =>
+    file === undefined
+      ? []
+      : [keyOfKept({ file, category: finding.category, text: finding.title })],
+  )
+
+/**
+ * The answered point a finding says again, or null when the finding gets its comment as ever. A finding that fits more
+ * than one answered point fits none: it is not clear which was answered.
+ */
 export function answeredFor(
   finding: PresentFinding,
   answered: readonly AnsweredPoint[],
 ): AnsweredPoint | null {
   const level = rank(finding.severity)
   if (finding.fixFirst !== false || level < 0) return null
-  const keys = [finding.path, finding.previousPath].flatMap((file) =>
-    file === undefined
-      ? []
-      : [keyOfKept({ file, category: finding.category, text: finding.title })],
+  const keys = new Set([finding, ...(finding.linked ?? [])].flatMap(keysOf))
+  const fitting = answered.filter(
+    (point) => keys.has(point.key) || point.linkedKeys?.some((key) => keys.has(key)) === true,
   )
-  return answered.find((point) => keys.includes(point.key) && level <= rank(point.severity)) ?? null
+  const [point, second] = fitting
+  return point !== undefined && second === undefined && level <= rank(point.severity) ? point : null
 }
 
 /** Whether a finding only repeats a point that was answered. */

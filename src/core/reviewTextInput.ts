@@ -48,6 +48,8 @@ export type Headline =
 /** The part of a checked publish input that a review's words are made of. */
 export type TextSource = {
   job: { repo: string }
+  /** The findings that get no comment because their point was answered, each with the thread's address. */
+  answeredAt?: ReadonlyMap<CleanedFinding, string>
   reviewedHead: string
   again?: number
   tookBack?: true
@@ -222,7 +224,9 @@ export function textFinding(
   const diagram = !compact && full && input.diagrams ? (finding.diagram ?? null) : null
   const fix = !compact && full ? (finding.fix ?? null) : null
   const also = compact || full ? otherPlaces(finding, input.findings.folded) : []
+  const answered = input.answeredAt?.get(finding)
   return {
+    ...(answered === undefined ? {} : { answered }),
     title: finding.title,
     path: finding.path,
     line: finding.line,

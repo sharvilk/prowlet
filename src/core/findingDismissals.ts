@@ -92,6 +92,8 @@ export type HoldingFinding = {
   raised: 'severity' | 'security' | null
   /** The id of the owner's note that set this finding aside in the newest review, or null. The finding is listed because it holds again once the note is removed. */
   setAsideByNote: string | null
+  /** Set when the newest review posted no comment for it because it was already answered in the pull request. */
+  answered?: true
   /** The ids the review record stored for the finding or findings this one stands for (`F5`, `F6`, ... in the order they were made). */
   storedIds: readonly string[]
   /** The ids of the other holding findings a dismissal of this one would also reach: the same title in the same file and category, rated the same or lower, with another body. */
@@ -221,6 +223,11 @@ export function holdingFindingsOf(
     return {
       id: `F${index + 1}`,
       storedIds: finding.storedIds ?? [],
+      ...(record.findings.some(
+        (kept) => kept.answered === true && finding.storedIds?.includes(kept.id) === true,
+      )
+        ? { answered: true as const }
+        : {}),
       key: finding.key,
       severity: finding.severity,
       category: finding.category,

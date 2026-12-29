@@ -202,7 +202,7 @@ export async function findingsCommand(context: CommandContext): Promise<number> 
     ]
     for (const finding of view.holding) {
       lines.push(
-        `  ${finding.id}  ${finding.severity}  ${placeWords(finding.path, finding.outside)}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}`,
+        `  ${finding.id}  ${finding.severity}  ${placeWords(finding.path, finding.outside)}  ${plainTitle(finding.title)}${finding.sameProblemAs === null ? '' : `    same problem as ${finding.sameProblemAs}`}${finding.answered === true ? '    answered before' : ''}`,
       )
       if (finding.fix !== undefined) lines.push(`      What would fix it: ${finding.fix}`)
       if (finding.fixFirst !== null) {

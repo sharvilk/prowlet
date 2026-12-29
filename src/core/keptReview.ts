@@ -109,10 +109,14 @@ function keptFinding(
   }
 }
 
-function findingsOf(panel: PanelResult): KeptFinding[] {
+function findingsOf(panel: PanelResult, answered: ReadonlySet<string>): KeptFinding[] {
+  const standing = (f: PanelFinding): KeptFinding => ({
+    ...keptFinding(panel, f, true),
+    ...(answered.has(f.id) ? { answered: true as const } : {}),
+  })
   return [
-    ...panel.blocking.map((f) => keptFinding(panel, f, true)),
-    ...panel.nits.map((f) => keptFinding(panel, f, true)),
+    ...panel.blocking.map(standing),
+    ...panel.nits.map(standing),
     ...panel.dropped.map((f) => keptFinding(panel, f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
     ...(panel.dismissed ?? []).map((d) =>
@@ -291,6 +295,8 @@ export type BuildRecordInput = {
     outcome?: NewOutcome
     draftText?: string
     scan?: ScanStops
+    /** The findings the review left without a comment because their points were answered. */
+    answered?: readonly { id: string }[]
     /** The pre-trust scan matched this commit's text. */
     scanHeld?: true
     notification?: Pick<NewNotification, 'kind'>
@@ -304,7 +310,7 @@ export type BuildRecordInput = {
 
 export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
   const { job, panel, step } = input
-  const findings = findingsOf(panel)
+  const findings = findingsOf(panel, new Set((step.answered ?? []).map((mark) => mark.id)))
   const totals = sumUsage(input.passUsage.map((p) => p.usage))
   return {
     jobId: job.jobId,

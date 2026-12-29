@@ -52,6 +52,9 @@ import {
   textFinding,
 } from './reviewTextInput.js'
 import type { Fit, Headline } from './reviewTextInput.js'
+import { answeredThreads, mayBeAnswered, threadAddress } from './answeredComments.js'
+import type { AnsweredMark, Answers } from './answeredComments.js'
+import type { ThreadRead } from './threadReads.js'
 import { inert, shown } from './shownText.js'
 import { DEFAULT_FOOTER_STYLE, FOOTER_STYLES } from './publishingSettings.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
@@ -331,6 +334,8 @@ type Shared = {
   ownerLogin: string
   /** The signed-in account. */
   viewerLogin: string
+  /** The points already answered in the pull request's threads: a comment that only repeats one is left out. Absent posts every comment. */
+  answers?: Answers
   /** The pull request's state, read at publish time; empty when there is nothing to say. */
   stateNotes: readonly StateNote[]
   /** How the earlier findings stand; absent when the pull request had none. */
@@ -463,6 +468,8 @@ export type PublishOutcome =
       sentence: string
       /** The body that was sent; when the answer was lost and the review was found, the body of the last attempt (absent if none was built). */
       body?: string
+      /** The comments left off the lines because their points were answered; absent when none was. */
+      answered?: readonly AnsweredMark[]
       /** Set on a short Comment, and why it is not an approval: the exact reason, which the Comment itself words for its author. */
       notApproved?: NotApprovedWhy
       /** The exact sentence for `notApproved` (for `state`, the first blocking note's clause), for the owner's notification. */
@@ -482,6 +489,8 @@ export type PublishOutcome =
       reviewId: number
       inline: number | null
       inBody: number | null
+      /** The comments left off the lines because their points were answered; absent when none was. */
+      answered?: readonly AnsweredMark[]
       sentence: string
       /** The body that was sent; when the answer was lost and the review was found, the body of the last attempt (absent if none was built). */
       body?: string
@@ -493,6 +502,8 @@ export type PublishOutcome =
       /** Null when the request was found by the lookup: its own layout is not known. */
       inline: number | null
       inBody: number | null
+      /** The comments left off the lines because their points were answered; absent when none was. */
+      answered?: readonly AnsweredMark[]
       sentence: string
       /** The body that was sent; when the answer was lost and the review was found, the body of the last attempt (absent if none was built). */
       body?: string
@@ -841,8 +852,12 @@ function plan(input: ReadInput, allInBody: boolean): Plan {
     : [...input.findings.blocking, ...input.findings.nits]
   const inline: CleanedFinding[] = []
   const rest: CleanedFinding[] = []
+  let places = 0
   for (const finding of wanted) {
-    if (!allInBody && anchored(finding) && inline.length < MAX_COMMENTS) inline.push(finding)
+    // an answered point takes its place among the comments and leaves it empty: no other finding moves up into it
+    const commented = !allInBody && anchored(finding) && places < MAX_COMMENTS
+    if (commented) places += 1
+    if (commented && input.answeredAt?.has(finding) !== true) inline.push(finding)
     else rest.push(finding)
   }
   const comments = inline.map((finding) => asComment(input, finding))
@@ -909,6 +924,9 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold' | 'run' | 'prow
   listsMinors: boolean
   /** Set by the last look when the pull request was merged meanwhile; see `onMerged`. */
   merged: Merged | null
+  /** Set on the review that is written when some of its comments are left out because they were answered. */
+  answeredAt?: ReadonlyMap<CleanedFinding, string>
+  answeredMarks?: readonly AnsweredMark[]
 }
 
 const DECISION_KINDS: readonly string[] = [
@@ -1153,6 +1171,7 @@ function readInput(given: PublishInput): ReadInput | null {
       waitRetry,
       adoptOrphan,
       requestWriter,
+      answers,
       own,
       ownerLogin,
       viewerLogin,
@@ -1377,6 +1396,9 @@ function readInput(given: PublishInput): ReadInput | null {
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,
       viewerLogin,
+      ...(isRecord(answers) && typeof answers['read'] === 'function'
+        ? { answers: answers as unknown as Answers }
+        : {}),
       readPull: readPull as PullReader,
       create: (create as DraftWriter['createPendingReview']).bind(writer),
       own: own === true,
@@ -1431,6 +1453,60 @@ function readInput(given: PublishInput): ReadInput | null {
   } catch {
     return null
   }
+}
+
+/**
+ * The threads, when they can matter: this review is to be posted and at least one of its comments could be left out.
+ * A read that fails leaves every comment as it is.
+ */
+async function readThreads(input: ReadInput): Promise<ThreadRead | null> {
+  if (input.answers === undefined || input.comment === null) return null
+  if (!mayBeAnswered(input.findings, plan(input, false).onLine)) return null
+  try {
+    return await input.answers.read()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The posted review with the answered points left off the lines. When its text would then not fit, it is posted as if
+ * nothing had been answered.
+ */
+function withAnswers(
+  view: ReadInput,
+  threads: ThreadRead | null,
+  author: string,
+  marker: string,
+): ReadInput {
+  const { answers, job } = view
+  if (answers === undefined || threads === null) return view
+  let found: Map<CleanedFinding, number>
+  try {
+    found = answeredThreads({
+      answers,
+      threads,
+      repo: job.repo,
+      viewer: view.viewerLogin,
+      author,
+      findings: view.findings,
+      commented: plan(view, false).onLine,
+    })
+  } catch {
+    return view
+  }
+  if (found.size === 0) return view
+  const answered: ReadInput = {
+    ...view,
+    answeredAt: new Map(
+      [...found].map(([finding, id]) => [finding, threadAddress(job.repo, job.number, id)]),
+    ),
+    answeredMarks: [...found].map(([finding, thread]) => ({ id: finding.id, thread })),
+  }
+  const fits = [false, true].every(
+    (allInBody) => bodyFor(answered, plan(answered, allInBody), marker, true) !== null,
+  )
+  return fits ? answered : view
 }
 
 /** The input for a private draft: the owner reads and edits it, so nits stay inline with their body and diagrams stay. */
@@ -1598,6 +1674,8 @@ export async function publish(
   const marker = markerFor(input.reviewedHead, input.again ?? 0)
   if (marker === null) return outcome('bad_input')
 
+  // Before the last looks, so nothing comes between them and the write.
+  const threads = await readThreads(input)
   const read = await readAgain(input)
   if (typeof read === 'string') return outcome(read)
   let live = read
@@ -1743,7 +1821,14 @@ export async function publish(
     stateNotes: input.merged === null ? (notesNow ?? input.stateNotes) : [],
   }
   const view: ReadInput =
-    post === null ? whole(shown) : { ...shown, findings: { ...shown.findings, dropped: [] } }
+    post === null
+      ? whole(shown)
+      : withAnswers(
+          { ...shown, findings: { ...shown.findings, dropped: [] } },
+          threads,
+          live.author.login,
+          marker,
+        )
   const why = keptWhy === null ? {} : { why: keptWhy }
   // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
   // A review that lists findings was never approved at all when its decision already carried the gate that stopped it.
@@ -1779,13 +1864,17 @@ export async function publish(
       inBody: attempt.inBody,
       body: result.body,
     }
+    const answered = view.answeredMarks === undefined ? {} : { answered: view.answeredMarks }
     if (post !== null) {
-      if (requesting) return { kind: 'requested', ...done, sentence: SENTENCES.requested }
+      if (requesting) {
+        return { kind: 'requested', ...done, ...answered, sentence: SENTENCES.requested }
+      }
       return approving
-        ? { kind: 'approved', ...done, sentence: SENTENCES.approved }
+        ? { kind: 'approved', ...done, ...answered, sentence: SENTENCES.approved }
         : {
             kind: 'posted',
             ...done,
+            ...answered,
             sentence: SENTENCES.posted,
             ...notApprovedOutcome,
             ...notRequestedNow,
@@ -1833,6 +1922,7 @@ export async function publish(
         reviewId: found,
         inline: null,
         inBody: null,
+        ...(view.answeredMarks === undefined ? {} : { answered: view.answeredMarks }),
         ...(result.sent === undefined ? {} : { body: result.sent }),
         sentence: SENTENCES.requested,
       }
@@ -1873,6 +1963,7 @@ export async function publish(
         reviewId: found,
         inline: null,
         inBody: null,
+        ...(view.answeredMarks === undefined ? {} : { answered: view.answeredMarks }),
         ...(result.sent === undefined ? {} : { body: result.sent }),
       }
       return approving

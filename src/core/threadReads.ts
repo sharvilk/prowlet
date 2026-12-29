@@ -7,6 +7,7 @@
 // The reads are optional. Any failure, a rate limit and the caller's stop signal included, gives "not known" with
 // the kind of failure, never an error.
 
+import { forwardAbort } from './forwardAbort.js'
 import { eachPage } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { arr, splitRepoKey } from './github-parse.js'
@@ -73,6 +74,40 @@ function parseComment(raw: unknown): ThreadComment | null {
     path: typeof path === 'string' && path.length <= MAX_PATH ? path : null,
     firstLine: replyTo === null ? firstLineOf(raw['body']) : '',
     at: Number.isNaN(at) ? null : at,
+  }
+}
+
+/** The most one read of the threads may take; after it the review is posted as if nothing had been answered. */
+export const THREAD_READ_LIMIT_MS = 15_000
+
+/**
+ * `readReviewThreads` under that time limit and the review's own stop signal. The limit's timer and the listener on
+ * the stop signal are given back when the read ends.
+ */
+export async function timedThreadRead(
+  http: GithubHttp,
+  repo: string,
+  number: number,
+  limit: {
+    /** The `deadlines` port's sleep: it resolves at once when its signal aborts, which ends its timer. */
+    sleep: (ms: number, signal: AbortSignal) => Promise<void>
+    stop: AbortSignal
+  },
+): Promise<ThreadRead> {
+  const request = new AbortController()
+  const release = forwardAbort(limit.stop, request)
+  try {
+    const over = limit.sleep(THREAD_READ_LIMIT_MS, request.signal).then((): ThreadRead => {
+      request.abort()
+      return { known: false, why: 'network' }
+    })
+    const read = readReviewThreads(http, repo, number, request.signal)
+    // a read that loses the race and fails later must not become an unhandled rejection
+    read.catch(() => undefined)
+    return await Promise.race([read, over])
+  } finally {
+    request.abort()
+    release()
   }
 }
 
