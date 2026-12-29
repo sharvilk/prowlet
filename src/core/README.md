@@ -7738,10 +7738,10 @@ a failed trace.
 ### Cost
 
 The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
-review runs the trace, three lenses (four with a risky file), at most eight top-up passes, the cross-examination and the
+review runs the trace, three lenses (four with a risky file), at most sixteen top-up passes, the cross-examination and the
 refuter, and a tie-break when the lenses disagree. With the follow-up check, the reading pass twice, and the second
-try of the follow-up check and of the refuter, the first reading is at most 21 passes; a second reading adds at most 5. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
-A review's time limit for the service's liveness check is the trace plus four lenses plus eight top-up limits, the cross
+try of the follow-up check and of the refuter, the first reading is at most 29 passes; a second reading adds at most 5. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
+A review's time limit for the service's liveness check is the trace plus four lenses plus sixteen top-up limits, the cross
 and tie-break limits, the verify limit four times (the follow-up check and the refuter, each with a second try) and the
 reading pass's two tries, plus the trace, cross, twice verify and tie-break limits again for a second reading.
 
@@ -7917,18 +7917,23 @@ still shows unread is asked for once more.
        │   findings join the panel         (out of its money, or the second in a row ─► stop)
        └────────────┴───────────────┬───────────────────┘
                           next list; after the last one, the same again for what is still unread
-                          or read in part (no file is asked for a third time; 8 passes at most)
+                          or read in part (no file is asked for a third time; 16 passes at most)
 ```
 
 | Limit | Value | Why |
 | --- | --- | --- |
 | files in one pass (`TOPUP_BATCH_FILES`) | 8 | about the most a model reliably opens before it answers |
-| passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 8 | the longest list measured, 44 files, takes six, which leaves two for what they miss |
+| passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 16 | 13 lists hold every file of the largest ordinary review (99, one under the default `big_min_files`), and 3 more ask again |
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
 
-With 8 passes and 8 files each, a review with more than 64 unread files leaves some unread: the footer and the reason
-for not approving name them, as for any unread file.
+With 16 passes and 8 files each, a review with more than 128 unread files cannot have them all read: that takes a
+`big_min_files` raised above its default, or a part of a large review that holds that many.
+
+The longer limit reaches two other places. The longest a claimed review can take, which the service and `prowlet
+doctor` use to tell a review under way from a leftover of a crash, counts 16 top-up time limits, so a leftover row is
+taken for a live review for that much longer. A stop is not slower: it ends the pass that is running, and no other
+pass starts.
 
 Worked example, 29 unread files and a model that opens the first 4 of each list: four passes ask for 8, 8, 8 and 5 files
 (16 are opened), then two more ask again for 8 and 5 of the 13 left (8 are opened), and 5 stay unread.

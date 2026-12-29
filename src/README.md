@@ -979,9 +979,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (334 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (374 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up's eight passes of 5 (40), the follow-up check and the verifier with a second try each (10 each, 40), the cross-examination 10, the tie-break 10, the two passes asked again (15 each) and the reading pass's two tries of 2, then a second reading before an approval (the trace 20 again, with its cross-examination and tie-break, 10 each, and its verifier twice), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up's sixteen passes of 5 (80), the follow-up check and the verifier with a second try each (10 each, 40), the cross-examination 10, the tie-break 10, the two passes asked again (15 each) and the reading pass's two tries of 2, then a second reading before an approval (the trace 20 again, with its cross-examination and tie-break, 10 each, and its verifier twice), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1759,7 +1759,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │     no ─► skip [3b]
    ▼ yes
  [3b] top-up            extra passes that only Read the unread files and hunks (named exactly), at most 8
-   │                    files each, then once more for what is still unread; at most 8 passes. Their Reads join the
+   │                    files each, then once more for what is still unread; at most 16 passes. Their Reads join the
    │                    coverage and their findings, in the lenses' shape, join the panel (lens name `top-up`)
    ▼
  code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model

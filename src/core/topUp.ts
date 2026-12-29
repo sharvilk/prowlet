@@ -16,16 +16,20 @@ import { classifyPath } from './fileKinds.js'
 import { overlap, SEVERITIES } from './findings.js'
 import type { Finding } from './findings.js'
 import type { TopUpTarget } from './prompts.js'
+import { DEFAULT_BIG_MIN_FILES } from './reviewSettings.js'
 
 /** The most files one pass is asked to open: with up to about this many it opens nearly all, with 20 or more few. */
 export const TOPUP_BATCH_FILES = 8
 
-/**
- * The most passes the top-up of one review runs (of one part, in a large review): the longest list measured, 44 files,
- * takes six, which leaves two for what they miss.
- */
-export const TOPUP_MAX_BATCHES = 8
+/** Passes beyond one for every file, for asking again. */
+const TOPUP_SPARE_BATCHES = 3
 
+/**
+ * The most passes the top-up of one review runs (of one part, in a large review): every file of the largest
+ * ordinary review, one under the bar a large one starts at, is asked for once, with a few passes left to ask again.
+ */
+export const TOPUP_MAX_BATCHES =
+  Math.ceil((DEFAULT_BIG_MIN_FILES - 1) / TOPUP_BATCH_FILES) + TOPUP_SPARE_BATCHES
 /** How often one file is asked for. A file still unread after that stays unread. */
 export const TOPUP_MAX_ASKS = 2
 

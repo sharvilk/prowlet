@@ -1014,7 +1014,7 @@ describe('a long review is still life', () => {
       assert.ok(reviewLimitMs(timeouts) > needed)
       assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
     }
-    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 334 * 60_000)
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 374 * 60_000)
   })
 
   const claimedMinutesAgo = async (minutes: number, config: string | null) => {
@@ -1032,13 +1032,13 @@ describe('a long review is still life', () => {
     return r.prowlet('service', 'install')
   }
 
-  it('a review claimed 350 minutes ago counts only when [timeouts] allow a review that long', async () => {
+  it('a review claimed 390 minutes ago counts only when [timeouts] allow a review that long', async () => {
     const raised = `${PIN}[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n`
-    const kept = await claimedMinutesAgo(350, raised)
+    const kept = await claimedMinutesAgo(390, raised)
     assert.equal(kept.code, 0)
     assert.ok(kept.out.includes('busy with a review'), kept.out)
     for (const config of [`${PIN}[watch]\nallow = "all"\n`, null, 'not toml [[[']) {
-      const dead = await claimedMinutesAgo(350, config)
+      const dead = await claimedMinutesAgo(390, config)
       assert.equal(dead.code, 1, String(config))
       assert.ok(dead.err.includes('no recent successful pass'), dead.err)
     }
@@ -1054,7 +1054,7 @@ describe('a stale review row is not life', () => {
       startedWith: 'current',
     })
     r.store.saveCheck(CHECK, JOB)
-    r.store.claimNext(r.clock.now() - 6 * 3_600_000)
+    r.store.claimNext(r.clock.now() - 7 * 3_600_000)
     const { code, err } = await r.prowlet('service', 'install')
     assert.equal(code, 1)
     assert.ok(err.includes('no recent successful pass'), err)

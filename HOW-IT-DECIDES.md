@@ -145,8 +145,8 @@ between its parts instead, so the small ones do not wait for all of it (0.1.0-be
 
 **Decided.** An approval is given only when every changed file that can be opened was read, proven from what the reading
 tool was asked for, never from what the model says. Where the passes left files unread, further short passes open them,
-at most 8 files each, and ask once more for what is still unread or read in part; at most 8 such passes in a review, or
-in a part of a big one. They run only while an approval could follow.
+at most 8 files each, and ask once more for what is still unread or read in part; at most 16 such passes in a review, or
+in a part of a big one, which is enough for every file of the largest review that is not read in parts. They run only while an approval could follow.
 
 **Why.** One pass used to be handed the whole list and told to open every file first. It answered early: with up to 10
 files it opened nearly all, with more than 20 often a handful (1 of 44, 4 of 29 in a day's 22 such passes, none with an

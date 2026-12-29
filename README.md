@@ -1048,7 +1048,7 @@ the lenses; they join the lenses' findings afterwards. Every pass decides for it
 what matters: the callers, the code a changed line calls, the models and the sibling code. The trace is the biggest
 pass; `[review] trace = false` leaves it out and `trace_model` picks its model. If some files or changed lines are still
 unopened after the lenses, short top-up passes open just those, at most 8 files each, and ask once more for what is
-still unread or read in part (at most 8 passes in a review, or in a part of a large one), so a review with many unread
+still unread or read in part (at most 16 passes in a review, or in a part of a large one: enough for every file of the largest ordinary review), so a review with many unread
 files costs more and takes longer. What the
 reviewer opened never sends a review to you: the footer says which files were reviewed from the diff only, and only an
 approval needs every required file read in full (`approve_requires_full_read`, default `true`; otherwise the review

@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 
 import { inconsistencies } from '../../src/core/panelResult.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
+import { DEFAULT_BIG_MIN_FILES } from '../../src/core/reviewSettings.js'
+import { TOPUP_MAX_BATCHES } from '../../src/core/topUp.js'
 import { lcg } from '../memoryRig.js'
 import {
   diffOf,
@@ -41,12 +43,25 @@ describe('the top-up reads in batches until the files are read', () => {
     assert.equal(unread(panelOf(result)), 0)
   })
 
+  it('has passes for every file of the largest ordinary review, with some left to ask again', async () => {
+    const files = DEFAULT_BIG_MIN_FILES - 1
+    const { result, seen } = await review(namesOf(files), openingAll)
+    assert.equal(seen.asked.length, 13)
+    assert.equal(unread(panelOf(result)), 0)
+    assert.equal(TOPUP_MAX_BATCHES, 16)
+  })
+
   it('asks a second time for what a batch left unread, and no third time (1 of 44)', async () => {
     const { result, seen } = await review(namesOf(44), opening(1))
-    assert.equal(seen.asked.length, 8, 'the fixed number of passes')
+    assert.equal(seen.asked.length, 11)
     assert.ok([...timesAsked(seen.asked).values()].every((times) => times <= 2))
-    assert.equal(panelOf(result).coverage.filesCovered.length, 8)
-    assert.equal(unread(panelOf(result)), 36)
+    assert.equal(panelOf(result).coverage.filesCovered.length, 11)
+    assert.equal(unread(panelOf(result)), 33)
+  })
+
+  it('runs no more than its fixed number of passes', async () => {
+    const { seen } = await review(namesOf(99), opening(1), { options: { topup: 'always' } })
+    assert.equal(seen.asked.length, TOPUP_MAX_BATCHES)
   })
 
   it('gets further with a model that opens 4 of each list (29 files)', async () => {
@@ -279,7 +294,7 @@ describe('the top-up, whatever the model does', () => {
       const { result, seen } = await review(paths, model, { request: requestFor(paths, diff) })
       const panel = panelOf(result)
       const label = `run ${run}, ${paths.length} files`
-      assert.ok(seen.asked.length <= 8, label)
+      assert.ok(seen.asked.length <= TOPUP_MAX_BATCHES, label)
       assert.ok(
         seen.asked.every((batch) => batch.length >= 1 && batch.length <= 8),
         label,
