@@ -53,6 +53,8 @@ export type Server = {
   token: string
   /** `[limits] asks_per_day` as the next question finds it; null takes the limit away. */
   askLimit(perDay: number | null): void
+  /** `reviews_at_once` as the running service has it; 1 takes it back. */
+  atOnce(places: number): void
   /** Makes the API answer every `/api/*` read with this status until `null`. */
   failWith(status: number | null): void
   /** Makes the service's lock read as free: the service stopped, and the page is still answered by a server that says so. */
@@ -224,6 +226,9 @@ async function startIn(folder: string): Promise<Server> {
     github,
     profile,
     token,
+    atOnce: (places) => {
+      resolved.config.schedule.reviewsAtOnce = places
+    },
     askLimit: (perDay) => {
       limits = perDay === null ? '' : `[limits]\nasks_per_day = ${perDay}\n`
     },

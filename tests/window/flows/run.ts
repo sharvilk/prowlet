@@ -3760,6 +3760,41 @@ flow('people', async ({ page, server }, step) => {
   })
 })
 
+flow('several reviews at once', async ({ page, server }, step) => {
+  const now = Date.now()
+  const long = 'Keep the retry budget of the upload client across restarts of the whole worker'
+  server.atOnce(2)
+  for (const n of [901, 902, 903])
+    server.store.saveCheck(checkFor(n, now), jobFor(n, 'queued', long))
+  await step('at the narrowest width, what runs and why the next one waits', async () => {
+    while (server.store.listJobs(['reviewing']).length < 2) server.store.claimNext(now)
+    await page.viewport(700)
+    await go(page, '#/', title('Home'))
+    await page.click('#refresh')
+    await page.waitFor(
+      "document.getElementById('screen').innerText.includes('waits for a free place')",
+      'the reason a queued review waits',
+    )
+    await has(page, 'the passes in progress are not shown')
+    await has(page, 'up to 2 reviews at once')
+    await fits(page)
+    await page.shot('at-once-home-700')
+    // a narrow status bar drops the queue, so the count is read at full width
+    await page.viewport(1280)
+    await page.waitFor(
+      "document.getElementById('statusbar').innerText.includes('2 of 2 reviewing')",
+      'the count of the places',
+    )
+    await page.viewport(700)
+  })
+  await step('Settings has the number', async () => {
+    await go(page, '#/settings', title('Settings'))
+    await has(page, 'Reviews at once')
+    await fits(page)
+  })
+  server.atOnce(1)
+})
+
 /** A check and a job for a pull request a flow adds by itself. */
 const checkFor = (n: number, now: number): Parameters<WatchStore['saveCheck']>[0] => ({
   repo: 'acme/api',
