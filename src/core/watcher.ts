@@ -993,10 +993,13 @@ async function claimNextJob(
     const skip = [...waits, ...passedOver(deps.store), ...resting, ...own()]
     const job = deps.store.claimNext(now, skip)
     if (job !== undefined) {
-      const ready = (await prepareClaimed(deps, job, dry, login)) ?? undefined
-      // only large ones are left to this claim
-      if (ready !== undefined && atOnce !== undefined) atOnce.id = job.id
-      return ready
+      let large = false
+      const ready = await prepareClaimed(deps, job, dry, login, (body) => {
+        large = deps.big !== undefined && isLarge(body, deps.big)
+      })
+      // what is claimed here need not be large: it is noted as the big one only when this read says so
+      if (ready !== null && large && atOnce !== undefined) atOnce.id = job.id
+      return ready ?? undefined
     }
   }
   return undefined
