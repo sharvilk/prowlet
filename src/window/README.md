@@ -502,8 +502,8 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
 
 ```
  Home > owner/repo #n                                   (the screen's title; "Needs you" when something waits)
- The request's title                                    [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
- chip  author  commit  state  Waiting 24 minutes
+ The request's title
+ chip  author  commit  state  waiting 24 m               [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
  [Detail | Ask]  one summary line
  +-- main card, scrolls --------------------------------+  +-- side, scrolls by itself ----------+
  | Why it needs you (amber) / Status, and what to do    |  | Waited | Took                       |
@@ -513,6 +513,9 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
  +------------------------------------------------------+  +-------------------------------------+
 ```
 
+- The chip says only what waits ("Draft ready", "Your call", "Commented" or the notice's own headline); what the review
+  found is in the summary line. The state beside the commit is left out once the job is simply finished.
+- The reference in the top bar is the name every list draws: a long owner is cut first, the number never.
 - The figures come from the job that wrote the review (`jobs[].waitedMs`, `tookMs`, `costUsd`, `costPartial`), and the
   output tokens and attempt from the review record. "Took" is the clock time of the job; the passes' own sum stays in
   "How it was read". A figure that was not stored has no cell.
@@ -527,10 +530,10 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
 
 Eight screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
 screens"). Every figure is from PRowlet's own records; a column the records cannot fill is not drawn. The first node of
-each is `pageHead`: the focusable title with the true count (the one the frame moves focus to) and one sentence.
+each is `pageHead`: the focusable title (the one the frame moves focus to) and one sentence.
 
 ```text
- title, count, one sentence
+ title, one sentence
  (Approved: a strip of four tiles)
  columns ─┬─ card: tools (filters or tabs) ─ one table, scrolling under its column headings ─ notes
           └─ side column: what explains the list, counted from the rows sent
@@ -565,7 +568,7 @@ themselves. Under 900 px the side column goes under the list and the page's own 
 | Screen | Shows | From | Keys | Empty |
 | --- | --- | --- | --- | --- |
 | Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; tabs All, Drafts ready and Your call, and a chip for each repository, all with true counts (a group has no button of its own: it is a heading in the table with "Open the group", the side menu has the main ones, and a link that names a group still filters to it); no count beside the title, here or on any other list; each group has a heading row (count, oldest age, Hide or Show, Open group); each row links to its pull request (Read the draft or See why) and has Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
-| A group's page | the pull requests of one group as cards (reference, age, title, findings, worst finding or reason, author, the same Actions menu), with a way back to Needs you beside the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
+| A group's page | the pull requests of one group as cards (reference, age, title, findings, worst finding or reason, author, the same row menu), with a way back to Needs you beside the title, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
 | Backlog | the pull requests the first start held back, oldest first: title, reference (number always whole) and author, **Why it is here** ("Open at the first start" when the first search listed it, "Found later, but already open before the first start" when a notification brought it), how long it has waited, and a **Review now** button beside a square link to GitHub. Review now is the existing review-again action (`POST /api/review-again/...`, the same as `prowlet review`; its confirmation says the pull request was never reviewed, in the words of the row's own reason: held back at the first start, or found later when it was already open before it; the button carries which, as `data-from` `backlog` or `backlog-later`). While PRowlet cannot review, a banner over the list says why and that nothing starts until that changes. "Showing the oldest N of M" when cut at 200. Linked from the Queue figure on Home ("N in the backlog") and from the sidebar's "Not reviewed yet" group | `/api/lists/backlog` | none | what the backlog is and that nothing waits there |
 | People | what needs you, a group per author: the most waiting first, then the oldest item first; the pull requests with no recorded author are last, under "Author not recorded". Each author has a heading row with the count and the oldest age; the rows are Needs you's rows without the author's name, oldest first. A pair of tabs leads to Bots and back. A chip per author for the first 30 (and the chosen one) shows that author alone. At most the 500 longest waiting rows are carried, so the reply stays under its size limit: each author keeps the true count, a group with rows left out says "N more, shown as the ones above are dealt with." (no list in the window holds them all), and the page says so once; "Older items are not shown" when the inbox cut its waiting list | `/api/lists/people` | none, as on Needs you | "Nothing needs you right now.", and a link to Bots |
 | Bots | the pull requests from bots that asked for your review and were last read in the past 14 days (`BOT_DAYS`), newest read first: reference (a link to GitHub, because PRowlet has no review to show), "Not reviewed: a bot opened it" and when PRowlet last read it. "Asked" means the review-requested search found it or a notification said your review was requested. PRowlet keeps only the repository, number and time of a pull request it leaves alone, so there is no title or author, and one may be merged or closed since. "Showing the newest N of M" past 200 | `/api/lists/bots` | none | says that no bot in the watched repositories has asked in the past 14 days, and to review one on GitHub |
