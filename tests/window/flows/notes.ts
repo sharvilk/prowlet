@@ -6,7 +6,7 @@ import type { ProfilePort } from '../../../src/core/ports.js'
 import type { WatchStore } from '../../../src/core/watch-ports.js'
 
 const added = (day: number): string => `2026-12-${String(day).padStart(2, '0')}T10:00:00Z`
-const entry = (id: string, fact: string, day: number, extra = ''): string =>
+export const entry = (id: string, fact: string, day: number, extra = ''): string =>
   `## ${id}\nfact: ${fact}\nfrom: remember\nadded: ${added(day)}\n${extra}`
 
 const API_FACTS = [

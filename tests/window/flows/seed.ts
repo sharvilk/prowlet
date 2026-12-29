@@ -4,18 +4,16 @@
 import { keyOfKept } from '../../../src/core/earlierFindings.js'
 import { droppedSentence, engineReason, failureSentence } from '../../../src/core/history.js'
 import { REASON_PREFIX, REQUEST_PREFIX } from '../../../src/core/notifications.js'
-import type { NewNotification } from '../../../src/core/notifications.js'
 import { NEEDS_YOU_SUMMARIES } from '../../../src/core/publication-policy.js'
 import { NO_USAGE } from '../../../src/core/usage.js'
 import { localDay, startOfLocalDay } from '../../../src/core/zonedTime.js'
 import type { PassUsage } from '../../../src/core/usage.js'
-import type { KeptFinding, NewReviewRecord, WatchStore } from '../../../src/core/watch-ports.js'
+import type { KeptFinding, WatchStore } from '../../../src/core/watch-ports.js'
 import { sha } from '../../fixtures/github.js'
+import { HOUR, MIN, DAY, ME, draftIdOf, headOf, seedSteps } from './seedSteps.js'
+import type { Spec } from './seedSteps.js'
 
-export const ME = 'octo-owner'
-export const MIN = 60_000
-export const HOUR = 60 * MIN
-export const DAY = 24 * HOUR
+export { DAY, HOUR, ME, MIN, draftIdOf, headOf } from './seedSteps.js'
 
 type Severity = 'blocker' | 'major' | 'minor' | 'nit' | 'question'
 
@@ -80,11 +78,6 @@ export const NUMBERS: Seeded = {
   backlog: 133,
   drafts: [101, 102, 103, 104, 105, 106],
 }
-
-/** The head each pull request is at, as the review recorded it. */
-export const headOf = (n: number): string => (0x3c5e7a00 + n).toString(16).padEnd(40, '0')
-/** The id of the pending review PRowlet left on a draft. */
-export const draftIdOf = (n: number): number => 9000 + n
 
 const finding = (
   id: string,
@@ -162,16 +155,6 @@ const FINDINGS: Record<number, KeptFinding[]> = {
   ],
 }
 
-type Spec = {
-  n: number
-  repo?: string
-  title: string
-  author: string
-  ageMin: number
-  /** How the job was found; a notification when absent. */
-  source?: 'notification' | 'search'
-}
-
 /**
  * The zone the harness runs the service in: a fixed-offset zone chosen so that it is about noon there when the store is
  * seeded, so the seeded "today" (reviews 3 to 45 minutes old) never crosses the owner's midnight, whatever the hour the
@@ -185,244 +168,77 @@ export function harnessZone(now: number): string {
 }
 
 export async function seed(store: WatchStore, now: number): Promise<void> {
-  const checkOf = (spec: Spec) => ({
-    repo: spec.repo ?? 'acme/api',
-    number: spec.n,
-    seenUpdatedAt: null,
-    verdict: 'accepted' as const,
-    reason: null,
-    baseline: false,
-    checkedAt: now - spec.ageMin * MIN - 5 * MIN,
-    fingerprint: null,
-    detail: null,
-  })
-  const jobOf = (spec: Spec, state: 'queued' | 'backlog') => ({
-    repo: spec.repo ?? 'acme/api',
-    number: spec.n,
-    headSha: headOf(spec.n),
-    baseSha: sha(0x9001),
-    baseRef: 'main',
-    title: spec.title,
-    author: spec.author,
-    via: 'user' as const,
-    state,
-    source: spec.source ?? ('notification' as const),
-  })
-  const enqueue = (spec: Spec, state: 'queued' | 'backlog' = 'queued'): void => {
-    store.saveCheck(checkOf(spec), jobOf(spec, state))
-  }
-  const claim = (spec: Spec): number => {
-    const claimed = store.claimNext(now - spec.ageMin * MIN - 4 * MIN)
-    if (claimed === undefined || claimed.number !== spec.n)
-      throw new Error(`seed: claimed the wrong job for ${spec.n}`)
-    // What a row's wait, length and cost are read from: the start in the history and the passes of the run. A start
-    // that would fall among the routine checks of 50 to 80 minutes ago is left out, so Activity still lists them as
-    // one run; those rows show the unknown wait and length.
-    const startedAgo = spec.ageMin + 4
-    if (startedAgo < 50 || startedAgo > 80) {
-      store.addEvent(
-        {
-          kind: 'review_started',
-          repo: claimed.repo,
-          number: claimed.number,
-          headSha: claimed.headSha,
-          detail: 'review started',
-        },
-        now - startedAgo * MIN,
-      )
-    }
-    // the big one records its own passes
-    if (spec.n !== 101) {
-      store.recordUsage(
-        { jobId: claimed.id, repo: claimed.repo, number: claimed.number, outcome: 'done' },
-        [{ pass: 'correctness', usage: { ...NO_USAGE, costUsd: 0.3, durationMs: 61_000 } }],
-        now - spec.ageMin * MIN,
-      )
-    }
-    return claimed.id
-  }
-  const record = (
-    spec: Spec,
-    jobId: number,
-    findings: KeptFinding[],
-    posted: NewReviewRecord['postedKind'],
-    reviewId: number | null,
-    cost: number,
-  ): NewReviewRecord => ({
-    jobId,
-    repo: spec.repo ?? 'acme/api',
-    number: spec.n,
-    headSha: headOf(spec.n),
-    baseSha: sha(0x9001),
-    gate: findings.some((f) => f.severity === 'blocker' || f.severity === 'major')
-      ? 'REVISE'
-      : 'PASS',
-    reasons: [],
-    findingsText: findings.map((f) => f.text).join('\n\n'),
-    findings,
-    draftText: posted === 'nothing' ? null : `Findings for ${spec.title}.`,
-    coverage: {
-      readInFull: ['src/a.ts', 'src/b.ts'],
-      diffOnly: ['src/c.ts'],
-      deleted: [],
-      binary: [],
-      // One pull request was large enough to be reviewed in parts.
-      ...(spec.n === 101
-        ? {
-            big: {
-              shape: 'mostly_data',
-              byFolder: false,
-              groups: 2,
-              notReached: ['src/export/totals.ts'],
-              notReachedCount: 1,
-              inPart: ['src/export/rows.ts'],
-              inPartCount: 1,
-              skimmed: ['tests/fixtures/orders.json'],
-              skimmedCount: 1,
-            },
-          }
-        : {}),
-    },
-    lenses: [
-      { lens: 'trace', ran: true, findings: findings.length, why: null },
-      { lens: 'security', ran: true, findings: 0, why: null },
-      { lens: 'intent', ran: false, findings: null, why: 'the pull request has no description' },
-    ],
-    postedKind: posted,
-    reviewId,
-    model: 'synthetic-model',
-    costUsd: cost,
-    costPartial: false,
-    inputTokens: 1830,
-    outputTokens: 640,
-    cacheReadTokens: 4100,
-    cacheWriteTokens: 270,
-    createdAt: now - spec.ageMin * MIN,
-  })
-  const notice = (spec: Spec, jobId: number, over: Partial<NewNotification>): NewNotification => ({
-    kind: 'draft_ready',
-    jobId,
-    repo: spec.repo ?? 'acme/api',
-    number: spec.n,
-    headSha: headOf(spec.n),
-    title: spec.title,
-    summary: null,
-    counts: null,
-    reviewId: null,
-    condition: null,
-    episode: null,
-    dry: false,
-    createdAt: now - spec.ageMin * MIN,
-    ...over,
-  })
-  const counts = (findings: KeptFinding[]): Record<string, number> => {
-    const out: Record<string, number> = {}
-    for (const f of findings) out[f.severity] = (out[f.severity] ?? 0) + 1
-    return out
-  }
+  // A start that would fall among the routine checks of 50 to 80 minutes ago is left out, so Activity still lists them
+  // as one run; those rows show the unknown wait and length.
+  const { checkOf, jobOf, enqueue, claim, record, notice, draft, needsYou, finished } = seedSteps(
+    store,
+    now,
+    { listStart: (ago) => ago < 50 || ago > 80 },
+  )
 
-  const draft = (spec: Spec): void => {
-    enqueue(spec)
-    const id = claim(spec)
-    const findings = FINDINGS[spec.n] ?? []
-    store.finish(
-      id,
-      'done',
-      now - spec.ageMin * MIN,
-      findings.length,
-      false,
-      notice(spec, id, {
-        kind: 'draft_ready',
-        counts: counts(findings),
-        reviewId: String(draftIdOf(spec.n)),
-      }),
-      {
-        kind: 'draft',
-        reviewId: draftIdOf(spec.n),
-        postedHead: headOf(spec.n),
-        repositoryId: '5001',
+  // Waiting on the owner: drafts with each worst severity (the older first within a group).
+  // The big one: reviewed in parts, and it records its own passes.
+  {
+    const spec: Spec = {
+      n: 101,
+      title: 'Add retry to the uploader',
+      author: 'sam-r',
+      ageMin: 300,
+      passes: [],
+      coverage: {
+        readInFull: ['src/a.ts', 'src/b.ts'],
+        diffOnly: ['src/c.ts'],
+        deleted: [],
+        binary: [],
+        big: {
+          shape: 'mostly_data',
+          byFolder: false,
+          groups: 2,
+          notReached: ['src/export/totals.ts'],
+          notReachedCount: 1,
+          inPart: ['src/export/rows.ts'],
+          inPartCount: 1,
+          skimmed: ['tests/fixtures/orders.json'],
+          skimmedCount: 1,
+        },
       },
-    )
-    store.saveReviewRecord(record(spec, id, findings, 'draft', draftIdOf(spec.n), 0.37))
-    if (spec.n !== 101) return
+    }
+    const jobId = draft(spec, FINDINGS[101])
     const passes: PassUsage[] = (
       ['diagnosis', 'trace', 'correctness', 'lighter', 'skimmed', 'across'] as const
     ).map((pass) => ({ pass, usage: { ...NO_USAGE, costUsd: 0.05, durationMs: 41_000 } }))
     store.recordUsage(
-      { jobId: id, repo: 'acme/api', number: spec.n, outcome: 'done' },
+      { jobId, repo: 'acme/api', number: spec.n, outcome: 'done' },
       passes,
       now - spec.ageMin * MIN,
     )
   }
-  const needsYou = (spec: Spec, summary: string, findings: KeptFinding[] = []): void => {
-    enqueue(spec)
-    const id = claim(spec)
-    store.finish(
-      id,
-      'done',
-      now - spec.ageMin * MIN,
-      0,
-      false,
-      notice(spec, id, { kind: 'needs_you', summary }),
-      { kind: 'needs_you', reviewId: null, postedHead: headOf(spec.n), repositoryId: '5001' },
-    )
-    if (findings.length > 0)
-      store.saveReviewRecord(record(spec, id, findings, 'nothing', null, 0.3))
-  }
-  const finished = (
-    spec: Spec,
-    kind: 'approved' | 'no_findings' | 'posted',
-    outcomeKind: 'approved' | 'posted',
-    summary: string | null,
-    findings: KeptFinding[] = [],
-  ): void => {
-    enqueue(spec)
-    const id = claim(spec)
-    store.finish(
-      id,
-      'done',
-      now - spec.ageMin * MIN,
-      findings.length,
-      false,
-      notice(spec, id, { kind, summary, counts: findings.length > 0 ? counts(findings) : null }),
-      {
-        kind: outcomeKind,
-        reviewId: 7000 + spec.n,
-        postedHead: headOf(spec.n),
-        repositoryId: '5001',
-      },
-    )
-    store.saveReviewRecord(
-      record(
-        spec,
-        id,
-        findings,
-        outcomeKind === 'approved' ? 'approval' : 'comment',
-        7000 + spec.n,
-        0.21,
-      ),
-    )
-  }
-
-  // Waiting on the owner: drafts with each worst severity (the older first within a group).
-  draft({ n: 101, title: 'Add retry to the uploader', author: 'sam-r', ageMin: 300 })
-  draft({ n: 102, title: 'Move the job runner to a pool', author: 'kai-m', ageMin: 190 })
-  draft({
-    n: 103,
-    repo: 'acme/web',
-    title: 'Cache the settings page',
-    author: 'sam-r',
-    ageMin: 140,
-  })
-  draft({ n: 104, title: 'Format the audit log lines', author: 'lee-t', ageMin: 95 })
-  draft({ n: 105, title: 'Tidy the list helpers', author: 'lee-t', ageMin: 80 })
-  draft({
-    n: 106,
-    repo: 'acme/web',
-    title: 'Rename the settings keys',
-    author: 'kai-m',
-    ageMin: 70,
-  })
+  draft(
+    { n: 102, title: 'Move the job runner to a pool', author: 'kai-m', ageMin: 190 },
+    FINDINGS[102],
+  )
+  draft(
+    {
+      n: 103,
+      repo: 'acme/web',
+      title: 'Cache the settings page',
+      author: 'sam-r',
+      ageMin: 140,
+    },
+    FINDINGS[103],
+  )
+  draft({ n: 104, title: 'Format the audit log lines', author: 'lee-t', ageMin: 95 }, FINDINGS[104])
+  draft({ n: 105, title: 'Tidy the list helpers', author: 'lee-t', ageMin: 80 }, FINDINGS[105])
+  draft(
+    {
+      n: 106,
+      repo: 'acme/web',
+      title: 'Rename the settings keys',
+      author: 'kai-m',
+      ageMin: 70,
+    },
+    FINDINGS[106],
+  )
   // Waiting on the owner: every reason PRowlet gives for not drafting.
   needsYou(
     { n: 111, title: 'Update the deploy workflow', author: 'ash-w', ageMin: 260 },

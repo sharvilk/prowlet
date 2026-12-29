@@ -18,6 +18,32 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 `PROWLET_WINDOW_FOLDER` names another copy of `src/window/` for the server to serve, to compare two versions of the page.
 
 
+## The pictures in the documents
+
+`README.md` and `src/window/README.md` show the window from `docs/images/`. They are made, never taken by hand:
+
+```
+pnpm window:pictures              writes them into docs/images/
+pnpm window:pictures <folder>     writes them into another folder, to look at first
+```
+
+Run it after every change of the window's look, look at each picture, and commit them with the change.
+
+```
+  pictures.ts ──► server.ts, seeded by picturesSeed.ts (one invented good day) ──► chrome.ts / page.ts ──► *.jpg
+```
+
+`picturesSeed.ts` builds the day from the same store calls as the flows' seed (`seedSteps.ts`): three invented
+repositories, pull requests that wait, one running, two in line, every kind of outcome, 20 days of usage with quiet
+weekends, two answered questions and four notes. Times are relative to the start, in the zone that makes it about noon.
+The pictures are JPEG at twice the size, 1280 by 800 except `home` (990 high, so its side column is whole), `usage` (815
+high, so its last row is whole), `narrow` (420 wide) and `owl` (1280 by 220, the window's own `owl.js` and style sheets
+in one row). The run fails, naming the picture, when a screen shows a banner, a notice, a dialog, a screen still loading
+or a console warning or error, or when a picture is over 450 KB. It stops Chrome and the server when it ends or fails.
+The package does not carry `docs/`, so the README that npm shows loads the pictures from GitHub by their full address.
+
+## How the flows are built
+
 ```
   run.ts ──► server.ts ── nodeWindow listener (127.0.0.1, port 0) ── createLocalApi ── store (seed.ts)
      │              │                                                      └─ windowActions ── FakeGithub + fake review writer

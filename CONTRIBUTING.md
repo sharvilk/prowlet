@@ -69,6 +69,8 @@ Contributors need nothing for the pre-push hook: it does nothing unless a clone 
 
 ## Commits, branches and pull requests
 
+- A change to how the window looks makes its pictures again (`pnpm window:pictures`, see
+  [the flows' README](tests/window/flows/README.md#the-pictures-in-the-documents)) and commits them with it.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`,
   `refactor:`, `chore:`, with an optional scope, such as `fix(publisher): ...`.
 - Branch off `main` with `feature/`, `fix/` or `chore/` and a short name for the change.
