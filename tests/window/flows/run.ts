@@ -280,15 +280,9 @@ flow('home', async ({ page }, step) => {
   await step('a group opens and folds', async () => {
     await page.click('button[data-key="list-needs"]')
     await page.click('button[data-key="group-majors"]')
-    await page.waitFor(
-      '/acme\\/web\\s*#103/.test(document.body.innerText.replace(/\\n/g, ""))',
-      'the group to open',
-    )
+    await page.waitFor('document.body.textContent.includes("acme/web#103")', 'the group to open')
     await page.click('button[data-key="group-majors"]')
-    await page.waitFor(
-      '!/acme\\/web\\s*#103/.test(document.body.innerText.replace(/\\n/g, ""))',
-      'the group to fold',
-    )
+    await page.waitFor('!document.body.textContent.includes("acme/web#103")', 'the group to fold')
   })
   await step(
     'a 39-character author gives way before the owner of the repository does',
@@ -378,10 +372,12 @@ flow('lists', async ({ page }, step) => {
     const all = await page.count('#screen a.repo')
     assert.equal(all, 13)
     await page.click('button[data-key="chip-group:draft"]')
-    const drafts = await page.count('#screen a.repo')
-    assert.ok(drafts > 0 && drafts < 13, `drafts ${drafts}`)
+    assert.equal(await page.count('#screen a.repo'), 6)
     await page.click('button[data-key="chip-group:call"]')
-    assert.equal(await page.count('#screen a.repo'), 13 - drafts)
+    assert.equal(await page.count('#screen a.repo'), 7)
+    await page.click('button[data-key="chip-repo:acme/infra"]')
+    assert.equal(await page.count('#screen a.repo'), 2)
+    await page.click('button[data-key="chip-repo:"]')
     await page.click('button[data-key="chip-group:all"]')
     await page.click('button[data-key="chip-repo:acme/web"]')
     assert.ok((await page.count('#screen a.repo')) >= 2)
@@ -395,14 +391,14 @@ flow('lists', async ({ page }, step) => {
       await has(page, 'The retry loop never stops')
       await page.press('j')
       await page.waitFor(
-        'document.querySelector("[data-row][aria-current=true]")?.innerText.replace(/\\n(?=[/#])/g, "").includes("acme/api#102")',
+        'document.querySelector("[data-row][aria-current=true]")?.textContent.includes("acme/api#102")',
         'the second row',
       )
       await has(page, 'A missing await drops the error')
       assert.ok((await page.text('#live')).length > 0, 'the move was not announced')
       await page.press('k')
       await page.waitFor(
-        'document.querySelector("[data-row][aria-current=true]")?.innerText.replace(/\\n(?=[/#])/g, "").includes("acme/api#101")',
+        'document.querySelector("[data-row][aria-current=true]")?.textContent.includes("acme/api#101")',
         'the first row',
       )
       await page.press('Enter')
@@ -1740,7 +1736,7 @@ flow('memory', async ({ page, server }, step) => {
       ])
         await has(page, words)
       const rows = await page.eval<string[]>(
-        `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').replace(/ \\//g, '/').trim())`,
+        `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').replace(/ (?=\\/)/g, '').trim())`,
       )
       assert.deepEqual(rows, [
         'acme-payments-platform/settlement-api 0 0 Add the first',
@@ -2398,7 +2394,7 @@ flow(
         await go(page, '#/memory', title('Memory'))
         const row = (): Promise<string[]> =>
           page.eval<string[]>(
-            `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').replace(/ \\//g, '/').trim())`,
+            `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').replace(/ (?=\\/)/g, '').trim())`,
           )
         assert.ok(
           (await row()).includes('acme/infra 0 0 Add the first'),
@@ -2623,7 +2619,7 @@ flow(
 flow('backlog', async ({ page, server }, step) => {
   const rows = (): Promise<string[]> =>
     page.eval<string[]>(
-      `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText.replace(/\\n(?=[/#])/g, ''))`,
+      `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText.replace(/\\n(?=\\/|#\\d)/g, ''))`,
     )
   await step(
     "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
@@ -3102,7 +3098,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
     )
   }
   await step(
-    'in a repository view the kind chips count that repository, as the heading does',
+    'in a repository view the kind chips count that repository, as the All chip does',
     async () => {
       await page.viewport(1024, 900)
       await go(page, '#/needs-you/repo/acme/api', title('Needs you'))
@@ -4458,7 +4454,7 @@ flow(
       )
     })
     await step('the signed-out screen comes back once the browser is signed in again', async () => {
-      await has(page, "owl's menu")
+      await has(page, 'From the menu bar')
       await page.eval('window.__same = true')
       const focused =
         'window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus"))'

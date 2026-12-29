@@ -1262,6 +1262,9 @@ export async function claimAndReview(
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       ...facts,
       footerFiles: config.limits.footerFiles,
+      ...(context.ports.setup.prowletAddress === undefined
+        ? {}
+        : { prowletAddress: context.ports.setup.prowletAddress }),
       foldNits: config.publishing.foldNits,
       fixFirst: config.publishing.fixFirst,
       nitDetail: config.publishing.nitDetail,

@@ -32,9 +32,20 @@ import type {
 } from './watch-ports.js'
 import type { ReviewJob } from './watch-types.js'
 
-/** Text as it may be stored: invisible characters removed, then secrets, then paths into a home folder. */
+// The two signs of a review's title that are written with an invisible selector after them, where PRowlet writes one.
+const TITLE_SIGN = /^((?:### )?(?:\u{1F6E0}|\u{21A9})\u{FE0F}(?= ))/gmu
+
+/**
+ * Text as it may be stored: invisible characters removed, then secrets, then paths into a home folder. A review's own
+ * sign at the start of a title line keeps the selector that draws it.
+ */
 export function cleanForRecord(text: string): string {
-  return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
+  // split keeps each sign between the pieces, at the odd places
+  const stripped = text
+    .split(TITLE_SIGN)
+    .map((part, at) => (at % 2 === 1 ? part : stripHidden(part).text))
+    .join('')
+  return redactHomePaths(redactSecrets(stripped).text).text
 }
 
 /** The finding this one is linked to: by the follow-up check, else by the cross-examiner. */
@@ -62,6 +73,7 @@ function keptFinding(
     text: cleanForRecord(
       `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
     ),
+    ...(finding.fix === undefined ? {} : { fix: cleanForRecord(finding.fix) }),
     ...(finding.diagram == null ? {} : { diagram: cleanForRecord(finding.diagram) }),
     kept,
     ...(dismissed ? { dismissed: true as const } : {}),
@@ -123,7 +135,8 @@ function textOf(findings: readonly KeptFinding[]): string {
         f.tiebreak === undefined
           ? ''
           : ` (the tie-break settled this issue as ${f.tiebreak.severity}: ${f.tiebreak.reason})`
-      return `[${f.severity}] ${where}${note}${settled}\n${f.text}`
+      const fix = f.fix === undefined ? '' : `\nWhat would fix it: ${f.fix}`
+      return `[${f.severity}] ${where}${note}${settled}\n${f.text}${fix}`
     })
     .join('\n\n')
 }

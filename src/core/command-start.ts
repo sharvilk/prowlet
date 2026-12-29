@@ -453,6 +453,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           return owned.ok ? new Set(owned.notes.map((note) => note.id)) : null
         },
         sleep: (ms) => sleeper.sleep(ms, stop),
+        ...(setup.prowletAddress === undefined ? {} : { prowletAddress: setup.prowletAddress }),
       },
       ...(context.ports.approvalSwitchOverride === undefined
         ? {}

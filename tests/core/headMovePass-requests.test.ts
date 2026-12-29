@@ -23,7 +23,6 @@ import { markerFor } from '../../src/core/marker.js'
 import type { PrState } from '../../src/core/prState.js'
 import { createReserve } from '../../src/core/reserve.js'
 import { needsYouNotification } from '../../src/core/notifications.js'
-import { REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import type {
   KeptFinding,
@@ -38,6 +37,7 @@ import { fakeWriter } from '../fakeWriter.js'
 import { fixedClock } from '../fakes.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, pullJson, sha } from '../fixtures/github.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const T0 = Date.parse('2026-12-16T20:00:00Z')
 const OLD = sha(0xa1)
@@ -223,7 +223,7 @@ function finished(
 }
 
 const requestBody = (head: string): string =>
-  `${REQUEST_HEADLINE_PREFIX}${OWNER} found 1 problem it double-checked and requests changes.\n\n- a thing\n\n${markerFor(head) ?? ''}`
+  `${WRITTEN_UP_TO_BETA_25.requestPrefix}${OWNER} found 1 problem it double-checked and requests changes.\n\n- a thing\n\n${markerFor(head) ?? ''}`
 
 const requestReview = (head = OLD, state = 'CHANGES_REQUESTED', id = REVIEW, login = OWNER) => ({
   id,

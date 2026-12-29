@@ -134,6 +134,10 @@ h1.lh {
   color: var(--text-2);
 }
 .lquiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
   padding: 2px 6px;
   border: 0;
   border-radius: 6px;
@@ -144,11 +148,6 @@ h1.lh {
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-}
-a.lquiet .ic {
-  display: inline-block;
-  vertical-align: -2px;
-  margin-left: 3px;
 }
 .lquiet:hover {
   color: var(--text);

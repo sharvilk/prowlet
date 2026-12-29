@@ -225,12 +225,13 @@ export const OUTSIDE_CHECKOUT_REFUTER =
 export const RESTS_ON_RULE =
   'For every finding also give "rests_on". Answer "code" when the checkout alone proves it: the code, its own configuration, its tests or the diff. What a file in the checkout defines (a policy, role, grant, setting or schema written in the repository) is "code", whatever it governs. Answer "outside" when it is true only if something the checkout does not show is so: a live database or its schema, a cloud account, role, policy or bucket, a deployed setting or secret, another repository or service, or a document\'s description of any of these (a planning document, a guide or a comment that says something exists is not proof that it exists). For example, "this role can read that data" is outside when it holds only if two environments share an account and a policy lets the role in; "this query reads a column the table lacks" is outside when the only evidence is a document listing the table\'s columns. A finding you confirm with "outside" is put to the author as a question, so say in the reason what you could not see.'
 
-export const FINDING_SHAPE = `Each finding has these fields. id, severity, category, path, title and body are required; line, endLine, evidence, suggestion, diagram and claim are optional.
+export const FINDING_SHAPE = `Each finding has these fields. id, severity, category, path, title and body are required; line, endLine, evidence, suggestion, fix, diagram and claim are optional.
 - severity: one of ${SEVERITIES.map((s) => `"${s}"`).join(', ')}, as defined above.
 - category: one of ${CATEGORIES.map((c) => `"${c}"`).join(', ')}.
 - path: the file exactly as the diff names it (no leading "./", "a/" or "b/"). Name the changed file that causes the problem. Name a file the diff does not change only when what the title, the description or a commit message claims was done there is not there. A caller or other code that was not updated is not this case. Such a finding has no line, and an answer with more than ${MAX_OUTSIDE_DIFF} of them is unusable.
 - line: a line number in the NEW version of the file, and it should be a line the diff shows (an added or context line). endLine, if given, is the last line of a range in the same hunk. Leave both out for a finding about the file as a whole.
-- title states the problem in one line, at most about 90 characters. body is at most three short sentences: what breaks, the concrete case that triggers it, and what to do about it. Do not restate the pull request or the code the reader can see in the diff. A nit's body is one sentence at most. evidence is the code you quote. suggestion is replacement code, only when you are sure of it.
+- title states the problem in one line, at most about 90 characters. body is at most three short sentences: what breaks and the concrete case that triggers it. What to do about it goes into fix. Do not restate the pull request or the code the reader can see in the diff. A nit's body is one sentence at most. evidence is the code you quote. suggestion is replacement code, only when you are sure of it.
+- fix (optional): one plain sentence, at most about 200 characters, that says what to change, not code. Leave it out when the fix is not clear or the title already says it.
 - diagram (optional, and most findings have none): a small plain-text picture, at most ${LIMITS.diagramLines} lines of at most ${LIMITS.diagramWidth} characters, only when a flow, an ordering, a race or a state change is clearer as a picture than in words. ASCII characters only, no tabs, no Markdown. A diagram never replaces the body. For example, for a race, the "diagram" value is these four lines:
     A: read count (5)
             B: read count (5)
@@ -474,6 +475,7 @@ function forPrompt(findings: readonly Finding[]) {
     endLine: f.endLine,
     title: f.title,
     body: f.body,
+    ...(f.fix === undefined ? {} : { fix: f.fix }),
     evidence: f.evidence,
     ...(f.outside === undefined ? {} : { file: outsideFileNote(f.outside) }),
   }))
@@ -519,11 +521,13 @@ export function disprovePrompt(
 /** One earlier finding as the follow-up check sees it; `file` says what a file the diff does not change is now. */
 export type EarlierForPrompt = Pick<
   EarlierFinding,
-  'id' | 'severity' | 'category' | 'path' | 'title' | 'body'
+  'id' | 'severity' | 'category' | 'path' | 'title' | 'body' | 'fix'
 > & {
   file?: string
   /** The other findings of the same problem. */
-  also?: (Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body'> & { file?: string })[]
+  also?: (Pick<EarlierFinding, 'severity' | 'path' | 'title' | 'body' | 'fix'> & {
+    file?: string
+  })[]
 }
 
 /** The most characters of finding bodies the follow-up prompt shows beside the first body of each earlier finding. */
@@ -556,7 +560,7 @@ export function followupPrompt(
   earlier: readonly EarlierForPrompt[],
   options: {
     /** This review's findings above a nit, so an earlier one can be named as the same problem. */
-    found?: readonly Pick<Finding, 'id' | 'severity' | 'path' | 'title' | 'body'>[]
+    found?: readonly Pick<Finding, 'id' | 'severity' | 'path' | 'title' | 'body' | 'fix'>[]
     /** Given on a second try only: the files to open before anything is answered fixed. */
     mustOpen?: readonly string[]
   } = {},
@@ -565,8 +569,11 @@ export function followupPrompt(
   const mustOpen = options.mustOpen
   const added = [...earlier.flatMap((one) => one.also ?? []), ...found]
   const whole = bodiesThatFit(added)
-  const withBody = <T extends { body: string }>(one: object, from: T): object =>
-    whole.has(from) ? { ...one, body: from.body } : one
+  // A fix is shown only beside its body. It is short and bounded, so it takes nothing from the bodies' limit.
+  const withBody = <T extends { body: string; fix?: string }>(one: object, from: T): object =>
+    whole.has(from)
+      ? { ...one, body: from.body, ...(from.fix === undefined ? {} : { fix: from.fix }) }
+      : one
   return [
     'Below are numbered findings that an earlier review of this pull request reported. The pull request may have changed since. For each finding, decide with code whether it is fixed or still holds at the commit that is checked out now.',
     UNTRUSTED,
@@ -663,6 +670,7 @@ export type TiebreakMember = {
   endLine: number | null
   title: string
   body: string
+  fix?: string
 }
 
 /** Findings the lenses rated on both sides of the nit line: one severity is wanted for the whole unit. */

@@ -118,9 +118,7 @@ describe('hold_for_others at the decision', () => {
     assert.ok(NOT_APPROVED_SENTENCES.others_changes_requested.includes('hold_for_others'))
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
-      body.includes(
-        `Not approved because: ${publicNotApprovedSentence('others_changes_requested', [])}.`,
-      ),
+      body.includes(`Not approved: ${publicNotApprovedSentence('others_changes_requested', [])}.`),
       body,
     )
     assert.equal(NOT_APPROVED_VOICE.others_changes_requested, 'left_to_reviewer')

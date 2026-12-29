@@ -2,6 +2,7 @@
 // draft, no approval hold and no request row is left. Through the real entry point, a scripted GitHub and a
 // recording writer.
 
+import { titleLine } from '../../src/core/reviewText.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -134,7 +135,9 @@ describe('a pull request already merged when the publish step first reads it', (
         assert.deepEqual(writes(t), ['createCommentReview'])
         assert.equal(step.notification?.summary, POSTED)
         assert.equal(step.outcome?.holdsApproval, undefined)
-        assert.match(t.w.commented()[0]?.body ?? '', /merged while PRowlet was reading it/)
+        const body = t.w.commented()[0]?.body ?? ''
+        assert.ok(body.startsWith(`${titleLine('👀 Merged while it was being read')}\n`), body)
+        assert.equal(body.includes('later commits were not read.'), how === LATER, body)
       }
     })
 

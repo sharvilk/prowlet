@@ -291,6 +291,16 @@ describe('the page from a stored review', () => {
 })
 
 describe('a finding card', () => {
+  it('says what would fix it after the explanation, as text and never as markup', () => {
+    const hostile = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) @someone'
+    const card = pull.findingCard(finding({ fix: hostile }))
+    assert.ok(textOf(card).includes(`What would fix it: ${hostile}`))
+    assert.equal(nodesOf([card], (n) => n.tag === 'img' || n.tag === 'a').length, 0)
+    for (const fix of [undefined, '', 7]) {
+      assert.ok(!textOf(pull.findingCard(finding({ fix }))).includes('What would fix it'))
+    }
+  })
+
   it('shows the severity word, where it is, who found it, what the verifier said, the title and the explanation', () => {
     const card = pull.findingCard(finding())
     const text = textOf(card)

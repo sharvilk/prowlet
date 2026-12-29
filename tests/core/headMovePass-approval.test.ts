@@ -3,13 +3,11 @@
 // the pull request's state alone, or by another reviewer's request, once every gate holds over facts read fresh. A real in-memory state
 // database, a scripted GitHub and a recording writer; the switch in code is the real constant, on; a test overrides it off.
 
-import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
-import { APPROVED_HEADLINE, APPROVED_WITH_COMMENTS_HEADLINE } from '../../src/core/approvalGates.js'
 import { CHECKS_HOLD_MAX_MS } from '../../src/core/approvalHolds.js'
 import type { ReviewVerdict } from '../../src/core/publication-types.js'
 import type { HeldMinors } from '../../src/core/watch-ports.js'
@@ -21,7 +19,6 @@ import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import type { PrState } from '../../src/core/prState.js'
 import { readPrState } from '../../src/core/prStateReader.js'
-import { noteAsideLine } from '../../src/core/publisher.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import type {
@@ -49,6 +46,8 @@ import {
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { FOLLOWS, finding } from '../findingFixtures.js'
 import { JOB, build, outcomeOf } from '../publishStepRig.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
@@ -172,6 +171,10 @@ const plainRecord = (jobId: number, n: number): NewReviewRecord => ({
   cacheWriteTokens: null,
   createdAt: T0 - 40_000,
 })
+
+/** How an approval given once its hold lifted opens, and what it adds when the review holds comments. */
+const CLEARED = `${titleLine(APPROVED_TITLE)}\n\nWhat held the approval back has cleared.`
+const SEE_ABOVE = 'The small comments are in the review of this commit above.'
 
 /** PRowlet spoke on the pull request at `head`; a held Comment carries its hold. */
 function speak(
@@ -592,7 +595,8 @@ describe('re-deciding a review held back by the state alone', () => {
     const sent = r.w.approved()[0]
     assert.equal(sent?.commitId, OLD)
     assert.deepEqual(sent?.comments, [])
-    assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'), sent?.body)
+    assert.ok(sent?.body.startsWith(`${CLEARED}\n\n`), sent?.body)
+    assert.doesNotMatch(sent?.body ?? '', /small comments/)
     assert.ok(sent?.body.trimEnd().endsWith(markerFor(OLD) ?? '?'))
     assert.deepEqual(
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.reviewId, o.jobId]),
@@ -614,7 +618,7 @@ describe('re-deciding a review held back by the state alone', () => {
       const r = rig()
       hold()
       r.mutable.state = clearState(OLD)
-      const said = `No blocking findings.\n\n${SCAN_LINE}\n\n${markerFor(OLD)}`
+      const said = `No blocking findings.\n\n${WRITTEN_UP_TO_BETA_25.scan}\n\n${markerFor(OLD)}`
       r.reviews.set(2, [
         { id: 3131, state: 'COMMENTED', user: { login: OWNER }, body: `ok\n\n${markerFor(OLD)}` },
         { id: 3132, state, user: { login: OWNER }, body: said },
@@ -854,7 +858,7 @@ describe('re-deciding a review held back by the state alone', () => {
       const done = await headMovePass(r.deps)
       assert.equal(done.approved, 1)
       const body = r.w.approved()[0]?.body ?? ''
-      assert.ok(body.includes(noteAsideLine(1)))
+      assert.ok(body.includes('Set aside by a note of this repository: 1'))
       assert.ok(!body.includes(NOTE))
       assert.ok(!body.includes('The loop skips the last row'))
     })
@@ -864,7 +868,7 @@ describe('re-deciding a review held back by the state alone', () => {
       r.mutable.settings = OFF
       hold()
       await headMovePass(r.deps)
-      assert.ok(!(r.w.approved()[0]?.body ?? '').includes('set aside'))
+      assert.doesNotMatch(r.w.approved()[0]?.body ?? '', /set aside/i)
     })
 
     it('ends when the note is removed: no approval, the hold is settled and the line says why', async () => {
@@ -1103,7 +1107,7 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(r.w.approved().length, 1)
     // the public body is true for a hold that came from another reviewer: it names neither the reviewer nor a state cause
     const body = r.w.approved()[0]?.body ?? ''
-    assert.ok(body.includes('Whatever held the approval back no longer does.'), body)
+    assert.ok(body.startsWith(`${CLEARED}\n\n`), body)
     assert.ok(!/quinn|checks|merge conflict|behind/i.test(body), body)
   })
 
@@ -1705,7 +1709,7 @@ describe('an approval whose write was not confirmed', () => {
         id: 3131,
         state: 'APPROVED',
         user: { login: OWNER },
-        body: `${APPROVED_HEADLINE}\n\n${markerFor(OLD)}`,
+        body: `${WRITTEN_UP_TO_BETA_25.approved}\n\n${markerFor(OLD)}`,
       },
     ])
     const report = await headMovePass(r.deps)
@@ -2425,7 +2429,7 @@ describe('a hold that waits for running checks and approves with the comments th
     const sent = later.w.approved()[0]
     assert.equal(sent?.commitId, OLD)
     assert.deepEqual(sent?.comments, [], 'the comments are in the review that is already there')
-    assert.ok(sent?.body.startsWith(`${APPROVED_WITH_COMMENTS_HEADLINE}\n`), sent?.body)
+    assert.ok(sent?.body.startsWith(`${CLEARED} ${SEE_ABOVE}\n\n`), sent?.body)
     assert.ok(sent?.body.trimEnd().endsWith(markerFor(OLD) ?? '?'))
     assert.deepEqual(
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.jobId]),
@@ -2526,7 +2530,7 @@ describe('a hold that waits for running checks and approves with the comments th
     r.mutable.state = clearState(OLD)
     await headMovePass(r.deps)
     const body = r.w.approved()[0]?.body ?? ''
-    assert.match(body, /What held the approval back has cleared since PRowlet reviewed this commit/)
+    assert.ok(body.startsWith(`${CLEARED} ${SEE_ABOVE}\n\n`), body)
     assert.doesNotMatch(body, /checks have passed/)
   })
 
@@ -2805,8 +2809,7 @@ describe('the hold a review with only minor questions leaves, at the later look'
     assert.equal((await headMovePass(later.deps)).approved, 1)
     const sent = later.w.approved()[0]
     assert.equal(sent?.commitId, OLD)
-    assert.ok(sent?.body.startsWith(`${APPROVED_WITH_COMMENTS_HEADLINE}\n`), sent?.body)
-    assert.match(sent?.body ?? '', /the comments are in that review/)
+    assert.ok(sent?.body.startsWith(`${CLEARED} ${SEE_ABOVE}\n\n`), sent?.body)
     assert.deepEqual(
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.jobId]),
       [['approved', job]],

@@ -32,6 +32,7 @@ async function posted(
   files: readonly Sized[],
   reply?: (pass: string, prompt: string) => Answer,
   options: PanelOptions = UNCAPPED,
+  over: Parameters<typeof build>[0] = {},
 ) {
   const run = await review(files, options, reply)
   const panel = panelOf(run.result)
@@ -40,6 +41,7 @@ async function posted(
     publish: 'post',
     approve: true,
     outcome: { panel: { ...panel, head: HEAD }, diff: run.result.diff },
+    ...over,
   })
   const step = await t.step()
   const body = (t.w.commented()[0] ?? t.w.approved()[0])?.body ?? ''
@@ -53,7 +55,7 @@ describe('a data file the diagnosis raised', () => {
     )
     assert.equal(panel.big?.hold, 'big_unopened')
     assert.equal(t.w.approved().length, 0)
-    assert.match(body, /1 changed file was reviewed from the diff only/)
+    assert.match(body, /^2 of 3 files were read in full, so this is not approved\.$/m)
   })
 
   it('is read in full when it was opened whole', async () => {
@@ -164,7 +166,7 @@ describe('which data is skimmed', () => {
     assert.deepEqual(panel.big?.skimmed, [installed[0]])
     assert.equal(panel.big?.hold, 'big_installed')
     assert.equal(t.w.approved().length, 0)
-    assert.match(body, /Not approved because: it changes installed packages \(`node_modules`\)/)
+    assert.match(body, /Not approved: it changes installed packages \(`node_modules`\)/)
     assert.match(NOT_APPROVED_SENTENCES.big_installed, /node_modules/)
   })
 })
@@ -172,13 +174,13 @@ describe('which data is skimmed', () => {
 describe('what the posted review says was not read', () => {
   it('uses the ordinary sentence for files that were shown and not opened', async () => {
     const { body } = await posted(TWO, () => ({ reads: ['src/api/a.ts'] }))
-    assert.match(body, /Not approved because: 1 changed file was reviewed from the diff only\./)
+    assert.match(body, /^1 of 2 files was read in full, so this is not approved\.$/m)
     assert.doesNotMatch(body, /was not read|too large to read/)
   })
 
   it('says a check did not finish when every file was read', async () => {
     const { body } = await posted(TWO, (pass) => (pass === 'intent' ? late : {}))
-    assert.match(body, /Not approved because: one of the checks did not finish\./)
+    assert.match(body, /Not approved: one of the checks did not finish\./)
     assert.doesNotMatch(body, /was not read|could not be read/)
   })
 
@@ -186,7 +188,7 @@ describe('what the posted review says was not read', () => {
   const costly = (pass: string): Answer => (pass === 'trace' ? { cost: 6 } : {})
 
   it('gives one line of counts and folders, and names no setting', async () => {
-    const { body, t } = await posted(many, costly, UNCAPPED)
+    const { body, t } = await posted(many, costly, UNCAPPED, { footerStyle: 'full' })
     assert.match(
       body,
       /^A large pull request, reviewed in parts: .*\b17 not reached, past the reviewer's limit for one review: `area\d+\/` 1 of 1, .*and 5 more folders\.$/m,
@@ -198,7 +200,7 @@ describe('what the posted review says was not read', () => {
 
 describe('the public reason of a large pull request not read whole', () => {
   const TOO_LARGE = /too large to read whole within the reviewer's limits/
-  const PART = /Not approved because: a part of this large pull request could not be read\./
+  const PART = /Not approved: a part of this large pull request could not be read\./
   const isB = (prompt: string): boolean => prompt.includes('+++ b/src/api/b.ts')
 
   it('is that a part could not be read, when a part failed', async () => {

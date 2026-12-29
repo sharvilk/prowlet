@@ -1240,7 +1240,7 @@ The reviewer's answer is untrusted text from a model that has read hostile files
 
 A finding: `id`, `severity` (`nit`, `minor`, `major`, `blocker`), `category` (`correctness`, `security`, `reliability`,
 `performance`, `concurrency`, `compatibility`, `tests`, `maintainability`, `other`), `path`, `line` and `endLine` (new
-side of the diff, optional), `title`, `body`, `evidence` and `suggestion` (optional code), `diagram` (optional, below), and the fields PRowlet sets
+side of the diff, optional), `title`, `body`, `evidence` and `suggestion` (optional code), `fix` and `diagram` (optional, below), and the fields PRowlet sets
 itself: `anchor` (`inline` or `general`), `source` (`{ pass, lens }`) and `signals` (what was removed from this finding).
 The model cannot set those three: anything it sends under those names is ignored, as is any other unknown field.
 Severity is by consequence: `blocker` breaks production, loses or exposes data, or is a security hole; `major` is wrong
@@ -1250,11 +1250,35 @@ style, naming and tidiness with no visible effect, and a missing or weak test un
 A finding's `suggestion` (replacement code) is kept in the record and shown in a private draft, and is never posted.
 
 Findings are asked to be short: a title of one line (about 90 characters), a body of at most three short sentences (what
-breaks, the concrete case, what to do) and, for a nit, one sentence. `diagram` is for the few findings where a flow, an
+breaks and the concrete case that triggers it) and, for a nit, one sentence. What to do about it goes into `fix`.
+`diagram` is for the few findings where a flow, an
 ordering, a race or a state change reads better as a picture: at most 12 lines of at most 100 characters, printable
 ASCII only. It is cleaned like code; one that is too long or too wide, is not plain ASCII, or holds a secret or a home
 path is left out (as is one holding an HTML comment opening or closing, which could pass for PRowlet's own marker, or
 longer than 4,000 characters before cleaning), the finding is kept, and `signals.diagramsDropped` counts it.
+
+**What would fix it.** `fix` is one plain sentence that says what to change, apart from the body; a finder leaves it out
+when the fix is not clear or the title already says it, and a nit may have one. `suggestion` stays what it is,
+replacement code.
+
+```text
+ "fix" in an answer ─► one line of prose, cleaned as the body is ─► at most 300 characters, before and after cleaning
+                          │ not text, too long, empty once cleaned, or not safe or stable: left out, the finding stays
+                          ▼
+   Finding.fix ─► cross-examiner, verifier, tie-break, follow-up check (beside the body, in the same untrusted block)
+              ├─► kept pass ─► review record (KeptFinding.fix, apart from `text`) ─► the next review's earlier findings
+              └─► the owner: the window's pull request page, `prowlet findings`, the terminal, the copy for the author
+```
+
+- It decides nothing: it is in no fingerprint, no comparison of two findings, and no rule about severity or approval.
+- Unlike the body, a fix that cannot be kept never costs the answer. What cleaning removed from it (a secret, a home
+  path, an address, a hidden character) counts in the finding's `signals`, also when the cleaned sentence is then too
+  long to keep; a value over 300 characters as written is not read. There is no counter of fixes left out.
+- A fix that quotes one of the owner's notes has the quote taken out, as the other texts do.
+- When two records of one problem are joined, only the kept finding's own fix stays.
+- A record written before this field reads as before, and an older version ignores the field.
+- The owner reads it as "What would fix it: ...", as text, with the escaping of the body undone once for a screen; the
+  copy for the author cleans it again. A finding without one shows no such line.
 
 Worked example. The diff shows `src/a.ts` new lines 10 to 15 and 40 to 42. The model answers:
 

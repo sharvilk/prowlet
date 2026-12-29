@@ -51,6 +51,12 @@ function diagramOf(diagram: string): string {
     : DIAGRAM_WITHHELD
 }
 
+/** What would fix it, cleaned again like the explanation; nothing when there is none or it cannot be made safe. */
+function fixOf(fix: string | undefined): string | null {
+  const done = fix === undefined ? null : cleaned(fix, 'line')
+  return done === null || done === '' ? null : `What would fix it: ${inert(done)}`
+}
+
 function block(f: DetailFinding, repo: string, headSha: string): string {
   const question = f.posted === 'question'
   const label = question
@@ -70,6 +76,7 @@ function block(f: DetailFinding, repo: string, headSha: string): string {
     question ? QUESTION_LEAD : null,
     body === null ? null : inert(body),
     f.diagram === null ? null : diagramOf(f.diagram),
+    fixOf(f.fix),
     f.outside === undefined && !f.alsoAt.some((a) => a.outside !== undefined)
       ? null
       : OUTSIDE_CLEARS,

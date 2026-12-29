@@ -56,6 +56,27 @@ const KILL: Answer = { over: { aborted: true } }
 const answers = (_pass: string, prompt: string): Answer =>
   label(prompt) === 'correctness a' ? { text: finding('a/f.ts') } : {}
 
+describe('a kept pass and a fix', () => {
+  let kept: Kept
+  beforeEach(async () => (kept = await keptStore()))
+  afterEach(() => kept.close())
+
+  const fixesOf = async (fix: string) => {
+    const reply = (_pass: string, prompt: string): Answer =>
+      label(prompt) === 'correctness a' ? { text: finding('a/f.ts', { fix }) } : {}
+    await turn(kept, { reply })
+    await kept.reopen()
+    const second = await turn(kept)
+    return { passes: second.passes, fixes: panelOf(second.result).blocking.map((f) => f.fix) }
+  }
+
+  it('gives the fix back with the finding it took', async () => {
+    const { passes, fixes } = await fixesOf('Guard the empty list.')
+    assert.ok(!passes.includes('correctness a'))
+    assert.deepEqual(fixes, ['Guard the empty list.'])
+  })
+})
+
 describe('a big review stopped part way', () => {
   let kept: Kept
   beforeEach(async () => (kept = await keptStore()))

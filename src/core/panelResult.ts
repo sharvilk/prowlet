@@ -258,6 +258,8 @@ export type BigRead = {
   byFolder: boolean
   /** The plain lines the posted review says about how it was read. */
   lines: string[]
+  /** How many files were read in full, lightly (tests and documents) and only in part. */
+  read?: { full: number; lightly: number; inPart: number }
   /** The first reason, in order of weight, that it may not be approved; null when none. */
   hold: BigHold | null
   /** When a part of it was not read: the number of files that were; null when every part was. */

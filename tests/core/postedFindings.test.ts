@@ -65,6 +65,15 @@ const recordOf = (made: PanelResult, kind: 'comment' | 'draft') =>
     now: 1,
   })
 
+/** The titles a posted review numbers as what to do before merging, in order, and the findings its comments on lines are about. */
+function written(call: { body: string; comments: readonly { body: string }[] }) {
+  return {
+    title: call.body.split('\n')[0],
+    toFix: [...call.body.matchAll(/^\d+\. (title \w+): /gm)].map((m) => m[1]),
+    onLines: call.comments.map((c) => /title (F\d+)/.exec(c.body)?.[1]).sort(),
+  }
+}
+
 describe('the write-up of a review', () => {
   it("gives the page, the owner's notice and the posted Comment the same numbers", async () => {
     const made = panel()
@@ -72,8 +81,6 @@ describe('the write-up of a review', () => {
     const step = await t.step()
     const call = t.w.created()[0] ?? t.w.commented()[0]
     assert.ok(call)
-    const comment = [call.body, ...call.comments.map((c) => c.body)].join('\n')
-    const said = /PRowlet found ([^;\n]+);/.exec(comment)?.[1] ?? ''
 
     const notified = step.notification?.counts ?? {}
     const detail = pullDetail({ record: recordOf(made, 'comment'), usage: [] })
@@ -82,7 +89,15 @@ describe('the write-up of a review', () => {
     // the notice: one major (the linked pair), one minor, one nit, one question
     assert.deepEqual(notified, { major: 1, minor: 1, nit: 1, question: 1 })
     assert.deepEqual(detail.counts, notified)
-    assert.equal(said, '1 major finding, 1 minor finding, 1 question and 1 nit')
+    // the major pair once and the minor to fix, the unsure one to answer first (it has no comment), the nit on its
+    // line alone
+    assert.deepEqual(written(call), {
+      title: '### 🛠️ Two fixes and one question before this merges',
+      toFix: ['title F1', 'title F3', 'title F5'],
+      onLines: ['F1', 'F3', 'F4'],
+    })
+    assert.match(call.body, /\*\*❓ To answer before merging\*\*[^]*\n3\. title F5: /)
+    assert.doesNotMatch(call.body, /title F2/)
     assert.equal(reviewLine(detail, false, null).includes('Posted a Comment with 4 findings'), true)
   })
 
@@ -190,11 +205,12 @@ describe('the write-up of a review', () => {
       const step = await t.step()
       const call = t.w.created()[0] ?? t.w.commented()[0]
       assert.ok(call)
-      const comment = [call.body, ...call.comments.map((c) => c.body)].join('\n')
-      assert.equal(
-        /PRowlet found ([^;\n]+);/.exec(comment)?.[1],
-        '1 major finding and 1 minor finding',
-      )
+      assert.deepEqual(written(call), {
+        title: '### 🛠️ Two fixes before this merges',
+        toFix: ['title F1', 'title F3'],
+        onLines: ['F1', 'F3'],
+      })
+      assert.match(call.body, /^Set aside by you: 1\.$/m)
       assert.deepEqual(step.notification?.counts, { major: 1, minor: 1 })
 
       const detail = pullDetail({ record: recordOf(made, 'comment'), usage: [] })

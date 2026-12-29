@@ -55,7 +55,7 @@
   --text-strong: #ffffff; /* Link hover */
   --text-sidebar: #a3aca8; /* Sidebar items, secondary rows */
   --text-2: #a3aca8; /* Secondary text, refs */
-  --text-3: #858f8a; /* Meta, labels, counts */
+  --text-3: #909b96; /* Meta, labels, counts */
   --brand-black: #0b0e14; /* The owl's ink and the favicon tile */
   --brand-green: #5cf25c; /* The owl: phosphor green */
   --brand-mid: #2fb84a;
@@ -71,8 +71,8 @@
   --blue: #8db8f0; /* Commented, minors, from people */
   --purple: #b9a7ff; /* Questions */
   --nit: #98a39e; /* Nits */
-  --bot: #8c9792; /* From bots, no findings */
-  --bar-neutral: #44504a; /* Arrived bars, skipped passes */
+  --bot: #909b96; /* From bots, no findings */
+  --bar-neutral: #677169; /* Arrived bars, skipped passes */
   --track: #1e2321; /* Progress track */
   --track-2: #181c1a; /* Outcome bar track */ /* The one alert */ /* Alert edge */ /* Alert text */ /* Alert buttons */
   --status-bg: #0c2616; /* Status bar */ /* Status bar text */ /* Amber tag */ /* Coral tag, highlighted code line */ /* Blue tag */ /* Grey tag */ /* Purple tag */ /* Added line */ /* Removed line */
@@ -145,7 +145,7 @@
   --light: #e6ece9;
   --grey: var(--bot);
   --minor: var(--nit);
-  --nit-bar: #4c5551;
+  --nit-bar: #677169;
   --owl-grey: #8d96a3;
   --owl-problem: #ff3d77;
   --owl-track: #262c29;
@@ -486,10 +486,15 @@ a.side-row[aria-current='page'] {
   color: var(--text-2);
 }
 
+.side-row.l1 {
+  padding-left: 36px;
+  min-height: 23px;
+}
 .side-row.l2 {
   padding-left: 51px;
   min-height: 23px;
 }
+.side-row.l1,
 .side-row.l2 {
   gap: var(--space-8);
 }
@@ -854,24 +859,67 @@ main:has(> .message-mark) h1 {
   letter-spacing: -0.026em;
 }
 main:has(> .message-mark) .big {
-  font-size: 13px;
+  max-width: 420px;
+  font-size: 13.5px;
   color: var(--text-2);
 }
 .reconnect {
+  width: min(440px, 100%);
+  margin: var(--space-12) 0 var(--space-4);
+  padding: var(--space-4) var(--space-18);
+  list-style: none;
+  text-align: left;
+}
+.reconnect li {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-18);
-  width: 100%;
-  padding: var(--space-14) var(--space-18);
+  gap: var(--space-14);
+  padding: var(--space-14) 0;
+}
+.reconnect li + li {
+  border-top: 1px solid var(--line);
+}
+.way-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-code);
+  background: var(--control);
+  color: var(--text-2);
+}
+.reconnect li:first-child .way-mark {
+  background: var(--accent-tonal-bg);
+  color: var(--accent);
+}
+.reconnect li div {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.reconnect h2 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
 }
 .reconnect p {
   margin: 0;
+  color: var(--text-2);
 }
 .reconnect code {
   font: 12.5px var(--font-mono);
   color: var(--brand-pale);
+}
+.reconnect .pbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.reconnect-after {
+  margin: 0;
+  color: var(--text-2);
 }
 
 /* Buttons */

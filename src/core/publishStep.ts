@@ -69,6 +69,7 @@ import {
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
+import type { PassUsage } from './usage.js'
 import { locateSignals, scanPreTrust } from './pretrust.js'
 import type { HiddenInCode, PreTrustResult, ScanStops } from './pretrust.js'
 import {
@@ -247,7 +248,8 @@ export type RequestStepInput = {
 export type PublishStepInput = {
   job: ReviewJob
   /** What the review panel concluded. */
-  panel: PanelResult
+  /** The panel's result, with what each pass it ran used. */
+  panel: PanelResult & { passUsage?: PassUsage[] }
   /** The unified diff the panel read: the changed files and the pre-trust scan are made from it. */
   diff: string
   /** Where the scan hit in an earlier review of this commit, as its stored record keeps it; null or absent when none did. */
@@ -256,6 +258,8 @@ export type PublishStepInput = {
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
   footerFiles: number | null
+  /** PRowlet's own page as the package states it, which the review's footer links to. */
+  prowletAddress?: string
   /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, in one file or several, as one entry. */
   foldDuplicates: boolean
   /** `[publishing] fold_nits`: a posted review lists every nit in one closed section at its end, never inline. */
@@ -533,6 +537,20 @@ export const COMMENT_ONLY_NOTICES: Readonly<Record<CommentOnlyWhy, string>> = {
     'You or your team were taken off the reviewers by hand, so PRowlet only comments until you are asked again.',
   unread:
     'PRowlet could not read whether you were taken off the reviewers by hand, so it only comments on this commit.',
+}
+
+/**
+ * How many passes this review ran and the minutes they took, one after another; nothing when a pass has no time on
+ * record. Passes taken from an earlier review ran nothing here and have no record.
+ */
+function runFigures(usage: PassUsage[] | undefined): { run?: { passes: number; minutes: number } } {
+  let ms = 0
+  for (const { usage: figures } of usage ?? []) {
+    if (figures.durationMs === null) return {}
+    ms += figures.durationMs
+  }
+  const passes = usage?.length ?? 0
+  return passes === 0 ? {} : { run: { passes, minutes: Math.ceil(ms / 60_000) } }
 }
 
 /** True when the change adds hidden characters to code and the summary does not already say so. */
@@ -1860,22 +1878,13 @@ function minorsHeldByChecks(
   return JSON.stringify(held).length > HELD_MINORS_MAX_CHARS ? null : held
 }
 
-export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
-
-/** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
-const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
-
-/** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
-function posted(
+/** The hold a posted Comment leaves for the head-move pass, if any, and the minors it keeps. */
+function keptHold(
   input: PublishStepInput,
   p: Plan,
-  reviewId: number,
-  note = 'posted a Comment review',
-  notApprovedWhy?: NotApprovedWhy,
-  notApprovedText?: string,
-  notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
-  checksRunningOnly = false,
-): PublishStepResult {
+  notApprovedWhy: NotApprovedWhy | undefined,
+  checksRunningOnly: boolean,
+): { holds: boolean; heldMinors: HeldMinors | null } {
   // A clean Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
@@ -1900,6 +1909,38 @@ function posted(
       (!listsMinors &&
         (liftsByItself(notApprovedWhy) ||
           (decision.kind === 'comment' && liftsByItself(decision.notApproved)))))
+  return { holds: holds && p.repositoryId !== null, heldMinors }
+}
+
+/**
+ * Whether checks that are all that holds the approval back will be followed by one: a hold is kept for it, and the
+ * head-move pass would not end that hold for a finding a note set aside (the repository's setting holds those).
+ */
+function approvalFollows(input: PublishStepInput, p: Plan): boolean {
+  const noteHolds =
+    (input.panel.noteAside ?? []).length > 0 &&
+    noteAsideHolds(input.approval.noteAsideHoldsApproval)
+  return !noteHolds && keptHold(input, p, 'state', true).holds
+}
+
+export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
+
+/** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
+const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
+
+/** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
+function posted(
+  input: PublishStepInput,
+  p: Plan,
+  reviewId: number,
+  note = 'posted a Comment review',
+  notApprovedWhy?: NotApprovedWhy,
+  notApprovedText?: string,
+  notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
+  checksRunningOnly = false,
+): PublishStepResult {
+  const decision = p.decision
+  const { holds, heldMinors } = keptHold(input, p, notApprovedWhy, checksRunningOnly)
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
   // A second reading that stopped at the budget names the setting here, to the owner alone.
@@ -1925,7 +1966,7 @@ function posted(
                     notApprovedWhy === 'taken_off' ||
                     notRequested === 'taken_off'
                   ? undefined
-                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
+                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds && approvalFollows(input, p) ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
     p,
   )
   // said on its own where the summary is about something else
@@ -2232,11 +2273,15 @@ async function liveEffect(
 
   const shared = {
     reviewedHead: job.headSha,
+    ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
     again: job.asked,
     ...(tookBack ? { tookBack: true as const } : {}),
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
+    changedFiles: changedFilesOf(input.diff).length,
+    ...runFigures(input.panel.passUsage),
+    ...(input.prowletAddress === undefined ? {} : { prowletAddress: input.prowletAddress }),
     ...(p.unfinishedLists === undefined ? {} : { unfinishedLists: p.unfinishedLists }),
     // A file named as not reached is not also listed as read from the diff.
     notOpened:

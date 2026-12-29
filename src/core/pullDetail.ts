@@ -28,7 +28,8 @@ import type { ScanStops } from './pretrust.js'
 import { postedView, postedViewOfRecord } from './postedFindings.js'
 import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
 import { readScan } from './stopCard.js'
-import { splitFirstLine } from './views.js'
+import { cleanText, splitFirstLine, unescapeMarkdown } from './views.js'
+import { LIMITS } from './findings.js'
 import type { StoredPassUsage } from './watch-types.js'
 
 /** The most findings, and the longest explanation, the page is sent. */
@@ -74,6 +75,8 @@ export type DetailFinding = {
   explanation: string
   /** The diagram as it was kept; null when the finding has none. */
   diagram: string | null
+  /** The one sentence that says what to change, as text; absent when the finding has none. */
+  fix?: string
   /** Whether it stood after the verifier; a refuted finding is kept in the record and marked. */
   kept: boolean
   /** The lens that reported it, then the lenses of findings the cross-examiner linked to it as the same problem. */
@@ -239,6 +242,9 @@ function findingsOf(
         body: cut(body, DETAIL_BODY_CHARS),
         explanation: cut(explanation, DETAIL_BODY_CHARS),
         diagram,
+        ...(typeof f.fix === 'string'
+          ? { fix: cleanText(unescapeMarkdown(f.fix), LIMITS.fix) }
+          : {}),
         kept: f.kept,
         foundBy: lenses,
         verdict: f.verdict,

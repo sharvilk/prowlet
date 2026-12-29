@@ -384,6 +384,10 @@ const LINKED = {
   files: ['src/b.ts'],
 }
 
+const GONE_AND_STILL =
+  /One of the problems from last time is gone, thanks for fixing it\. One from last time is still there\./
+const SAID_OF_LAST_TIME = /from last time|Fixed since last time/
+
 describe('earlierFindingsOf: what the newest review record hands the next review', () => {
   it('takes the findings above a nit that stood, the questions and the refuted findings that hold; never a plain nit or a refuted trace candidate', () => {
     const list = earlierFindingsOf({
@@ -1052,13 +1056,18 @@ describe('what is posted about the earlier findings', () => {
     const t = build({
       publish: 'post',
       outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
+      footerStyle: 'full',
     })
     t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.match(body, /Since the last review: fixed 1, still open 1\./)
-    assert.match(body, /- Fixed: `The loop skips the last row`, `src\/a\.ts:12 checks the count`/)
-    assert.match(body, /- Still open: `The retry charges twice`/)
+    assert.match(body, GONE_AND_STILL)
+    assert.match(
+      body,
+      /^Fixed since last time:\n- `The loop skips the last row`, `src\/a\.ts:12 checks the count`$/m,
+    )
+    // what is still open is listed among what to fix, once
+    assert.equal(body.split('The retry charges twice').length - 1, 1, body)
     assert.equal(step.notification?.kind, 'posted')
     assert.match(step.notification?.summary ?? '', /Since the last review: fixed 1, still open 1\./)
   })
@@ -1067,7 +1076,7 @@ describe('what is posted about the earlier findings', () => {
     const t = build({ publish: 'post', outcome: outcomeOf({ kept: [stillOpen] }) })
     t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
     await t.step()
-    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /Since the last review/)
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', SAID_OF_LAST_TIME)
   })
 
   it('a review the owner asked for again approves when every earlier blocking finding is cited as fixed and nothing new blocks, though GitHub no longer lists them as requested', async () => {
@@ -1083,8 +1092,9 @@ describe('what is posted about the earlier findings', () => {
     assert.equal(t.w.approved().length, 1, 'one approval')
     assert.deepEqual(t.w.commented(), [])
     const body = t.w.approved()[0]?.body ?? ''
-    assert.ok(body.includes('Reviewed again at your request.'))
-    assert.match(body, /Since the last review: fixed 1, still open 0\./)
+    assert.match(body, /Reviewed again, as asked\. Looks good\./)
+    assert.match(body, /The problem from last time is gone, thanks for fixing it\./)
+    assert.doesNotMatch(body, /still there/)
     assert.equal(step.notification?.kind, 'approved')
     assert.match(step.notification?.summary ?? '', /Since the last review: fixed 1, still open 0\./)
     assert.equal(step.outcome?.kind, 'approved')
@@ -1772,12 +1782,16 @@ describe('the text about earlier findings is cleaned', () => {
     const t = build({
       publish: 'post',
       outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
+      footerStyle: 'full',
     })
     t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    const lines = body.split('\n').filter((l) => /^- (Fixed|Still open|Not settled)/.test(l))
-    assert.equal(lines.length, 2, 'one line per entry')
+    // only what is fixed is listed again; what is still open stands among the findings
+    const after = body.split('Fixed since last time:\n')[1] ?? ''
+    const lines = (after.split('\n\n')[0] ?? '').split('\n')
+    assert.equal(lines.length, 1, 'one line per entry')
+    assert.ok(lines[0]?.startsWith('- `Evil '), lines[0])
     for (const text of lines) {
       const outside = text.replace(/`[^`]*`/g, '')
       assert.ok(!outside.includes('`'), `a raw backtick: ${text}`)
@@ -2341,7 +2355,7 @@ describe('what is posted about a dismissed finding', () => {
     ...(lens === undefined ? {} : { lens }),
   })
 
-  it('a Comment lists it under "Dismissed by" the owner with its date, and the owner notice says so', async () => {
+  it('a Comment counts it as set aside by the owner, and the owner notice says so', async () => {
     const t = build({
       publish: 'post',
       outcome: outcomeOf({ dismissed: [dismissedFinding('major')] }),
@@ -2349,9 +2363,9 @@ describe('what is posted about a dismissed finding', () => {
     t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? t.w.approved()[0]?.body ?? ''
-    assert.match(body, /\*\*Dismissed by @[A-Za-z0-9-]+\*\*, so they do not hold the approval:/)
-    assert.match(body, /- major, `src\/a\.ts`: `The retry charges twice` \(dismissed 2026-12-09\)/)
-    assert.doesNotMatch(body, /Since the last review/)
+    assert.match(body, /^Set aside by @[A-Za-z0-9-]+: 1\.$/m)
+    assert.doesNotMatch(body, /The retry charges twice/)
+    assert.doesNotMatch(body, SAID_OF_LAST_TIME)
     assert.match(
       step.notification?.summary ?? '',
       /A finding you dismissed is listed; it does not hold the approval\./,
@@ -2373,7 +2387,7 @@ describe('what is posted about a dismissed finding', () => {
     )
   })
 
-  it('a draft lists it under "Dismissed by you", the heading of a draft', async () => {
+  it('a draft says it was set aside by you', async () => {
     const t = build({
       outcome: outcomeOf({
         kept: [finding('F9', { severity: 'major', title: 'Another problem', path: 'src/b.ts' })],
@@ -2382,12 +2396,12 @@ describe('what is posted about a dismissed finding', () => {
     })
     await t.step()
     const body = t.w.created()[0]?.body ?? ''
-    assert.match(body, /\*\*Dismissed by you\*\*, so they do not hold the approval:/)
-    assert.match(body, /- major, `src\/a\.ts`: `The retry charges twice` \(dismissed 2026-12-09\)/)
-    assert.doesNotMatch(body, /Dismissed by @/)
+    assert.match(body, /^Set aside by you: 1\.$/m)
+    assert.doesNotMatch(body, /The retry charges twice/)
+    assert.doesNotMatch(body, /Set aside by @/)
   })
 
-  it('past the listing cap the rest are counted: "- and N more"', async () => {
+  it('past the listing cap the count still has every one of them', async () => {
     const many = Array.from({ length: MAX_DISMISSED_LISTED + 3 }, (_, i) => ({
       finding: finding(`F${i + 1}`, {
         severity: 'major',
@@ -2400,8 +2414,11 @@ describe('what is posted about a dismissed finding', () => {
     t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.equal((body.match(/\(dismissed 2026-12-09\)/g) ?? []).length, MAX_DISMISSED_LISTED)
-    assert.match(body, /- and 3 more/)
+    assert.match(
+      body,
+      new RegExp(`^Set aside by @[A-Za-z0-9-]+: ${MAX_DISMISSED_LISTED + 3}\\.$`, 'm'),
+    )
+    assert.doesNotMatch(body, /Problem number/)
     assert.match(
       step.notification?.summary ?? '',
       new RegExp(`${MAX_DISMISSED_LISTED + 3} findings you dismissed are listed`),
@@ -2430,7 +2447,7 @@ describe('what is posted about a dismissed finding', () => {
     )
   })
 
-  it('a dismissal the finding has outgrown is listed as holding, with the severity it was dismissed at, and the owner is told', async () => {
+  it('a dismissal the finding has outgrown is listed as back, with why, and the owner is told', async () => {
     const t = build({
       publish: 'post',
       outcome: outcomeOf({
@@ -2463,17 +2480,10 @@ describe('what is posted about a dismissed finding', () => {
     const body = t.w.commented()[0]?.body ?? ''
     assert.match(
       body,
-      /\*\*Dismissed by @[A-Za-z0-9-]+, but not any more\*\*, so they hold the approval:/,
+      /^Set aside before, and back:\n- `The retry charges twice`, rated major now\n- `A weak check`, a security finding now$/m,
     )
-    assert.match(
-      body,
-      /- major, `src\/a\.ts`: `The retry charges twice` \(dismissed 2026-12-09 as a minor; rated major now\)/,
-    )
-    assert.match(
-      body,
-      /- minor, `src\/b\.ts`: `A weak check` \(dismissed 2026-12-09; a security finding now\)/,
-    )
-    assert.doesNotMatch(body, /so they do not hold the approval/)
+    assert.doesNotMatch(body, /Set aside by/)
+    assert.match(body, /^1\. The retry charges twice: /m)
     assert.match(
       step.notification?.summary ?? '',
       /You dismissed 2 findings earlier that this review met again \(1 rated higher now and 1 now a security finding\); the dismissal does not reach them, so they hold the approval\./,

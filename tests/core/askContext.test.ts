@@ -823,6 +823,15 @@ describe('hostile text in every part of the record stays in its block', () => {
   })
 })
 
+describe('a finding’s fix in the chat context', () => {
+  it('stands under the finding’s text, inside the record’s block', async () => {
+    const rec = record({ findings: [{ ...record().findings[0]!, fix: 'Guard the empty list.' }] })
+    const { outside, blocks } = split(renderAskContext(await build(github(), {}, rec)))
+    assert.ok(!outside.includes('Guard the empty list.'))
+    assert.ok(blocks.some((b) => b.text.includes('\nWhat would fix it: Guard the empty list.')))
+  })
+})
+
 describe('what PRowlet itself recorded about the request', () => {
   it('still says the owner was asked, from the record, after GitHub dropped the owner from its list', async () => {
     const context = await build(github({ users: [] }))

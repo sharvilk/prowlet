@@ -32,13 +32,7 @@
 // the pull request is open at the same head and the owner is asked. With `holds_per_pass` set, at most that many holds are
 // looked at per pass, in due order, so every hold gets its turn; with none set, every due hold is looked at.
 
-import {
-  APPROVED_HEADLINE,
-  APPROVED_WITH_COMMENTS_HEADLINE,
-  approvalBlock,
-  approvalFactsNow,
-  localApprovalBlock,
-} from './approvalGates.js'
+import { approvalBlock, approvalFactsNow, localApprovalBlock } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { approvalsOn, codeSwitch } from './approvalSwitch.js'
 import { holdAgainReason, holdingFindingsOf } from './findingDismissals.js'
@@ -50,7 +44,9 @@ import { needsYouNotification, publisherNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PrState } from './prState.js'
-import { footerFirstLine, noteAsideCount, noteAsideLine } from './publisher.js'
+import { noteAsideCount } from './publisher.js'
+import { joinReview, reviewBlocks } from './reviewText.js'
+import type { ReviewTextInput } from './reviewText.js'
 import {
   NEEDS_YOU_SUMMARIES,
   TRUSTED_ASSOCIATIONS,
@@ -146,6 +142,8 @@ export type ApprovalPassDeps = {
   readNoteIds: (repo: string) => Promise<ReadonlySet<string> | null>
   /** Waits before the one look-again after a lost answer; absent means no wait. */
   sleep?: (ms: number) => Promise<void>
+  /** PRowlet's own page, for the approval's footer. */
+  prowletAddress?: string
 }
 
 /** What the hold logic needs of the pass. */
@@ -189,11 +187,51 @@ export type HeldApproval = {
   /** The commit the review read: 40 lower-case hex digits. */
   head: string
   ownerLogin: string
+  /** PRowlet's own page as the package states it; absent writes the name alone. */
+  prowletAddress?: string
   writer: Pick<PassWriter, 'createApprovalReview'>
 }
 
 export type HeldApprovalResult =
   { ok: true; reviewId: number } | { ok: false; kind: WriteFailureKind | 'bad_input' }
+
+/** What the later approval's text is written from: it says only that what held it back has cleared. */
+function laterApproval(input: HeldApproval, prowletAddress: string | null): ReviewTextInput {
+  return {
+    result: 'approved_later',
+    audience: 'posted',
+    ownerLogin: input.ownerLogin,
+    repo: input.repo,
+    head: input.head,
+    commentsAbove: input.withComments === true,
+    merged: null,
+    askedAgain: false,
+    tookBack: false,
+    fixFirst: [],
+    alsoFixFirst: [],
+    toAnswer: [],
+    questions: [],
+    canWait: [],
+    nits: [],
+    ruledOut: [],
+    since: null,
+    setAside: { byOwner: 0, byNote: input.noteAside ?? 0, cameBack: [] },
+    notApproved: null,
+    scan: null,
+    hidden: null,
+    read: { total: 0, inFull: 0, diffOnly: [] },
+    passes: [],
+    riskKinds: [],
+    run: null,
+    team: null,
+    footerStyle: 'full',
+    footerFiles: null,
+    notes: [],
+    titlesOnly: 0,
+    redacted: false,
+    prowletAddress,
+  }
+}
 
 /**
  * The approval of a review whose approval the head-move pass is giving after what held it back lifted: one
@@ -203,21 +241,8 @@ export type HeldApprovalResult =
 export async function postHeldApproval(input: HeldApproval): Promise<HeldApprovalResult> {
   const marker = markerFor(input.head)
   if (marker === null || !USER_LOGIN.test(input.ownerLogin)) return { ok: false, kind: 'bad_input' }
-  const noteAside = input.noteAside ?? 0
-  const body = [
-    ...(input.withComments === true
-      ? [
-          APPROVED_WITH_COMMENTS_HEADLINE,
-          '',
-          'What held the approval back has cleared since PRowlet reviewed this commit; the comments are in that review.',
-        ]
-      : [APPROVED_HEADLINE, '', 'Whatever held the approval back no longer does.']),
-    ...(noteAside > 0 ? ['', noteAsideLine(noteAside)] : []),
-    '',
-    footerFirstLine(input.ownerLogin, input.head, true),
-    '',
-    marker,
-  ].join('\n')
+  const text = joinReview(reviewBlocks(laterApproval(input, input.prowletAddress ?? null)))
+  const body = `${text}\n\n${marker}`
   try {
     const res = await input.writer.createApprovalReview({
       repo: input.repo,
@@ -848,6 +873,9 @@ async function approve(
     noteAside,
     withComments,
     writer,
+    ...(env.approval.prowletAddress === undefined
+      ? {}
+      : { prowletAddress: env.approval.prowletAddress }),
   })
   if (posted.ok) {
     recordApproval(

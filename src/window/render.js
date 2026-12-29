@@ -536,7 +536,8 @@ export function pullName(repo, num, key) {
         : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
     ? h('span', { class: 'repo', title: label }, parts)
-    : h('a', { class: 'repo', href, title: label, 'data-key': key }, parts)
+    : // drawn in parts, so a screen reader is given the name whole
+      h('a', { class: 'repo', href, title: label, 'aria-label': label, 'data-key': key }, parts)
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -2069,8 +2070,8 @@ export const START_SERVICE = `If it does not come back, run ${STATUS_COMMAND} in
 /** The commands a button can copy, by the value of its `data-copy`. */
 export const COMMANDS = { command: OPEN_COMMAND, status: STATUS_COMMAND }
 
-/** A button that copies one of `COMMANDS`. */
-export const commandButton = (kind) =>
+/** A button that copies one of `COMMANDS`; `attrs` and `children` are for a place that draws it another way. */
+export const commandButton = (kind, attrs = {}, ...children) =>
   h(
     'button',
     {
@@ -2078,23 +2079,44 @@ export const commandButton = (kind) =>
       class: 'pbtn',
       'data-key': kind === 'command' ? 'copy-command' : `copy-${kind}`,
       'data-copy': kind,
+      ...attrs,
     },
-    'Copy command',
+    ...(children.length > 0 ? children : ['Copy command']),
   )
 
-/** The screen of a window whose session ended: what to do, with the command to copy. */
+/** One of the two ways back to a signed-in window: its mark, its name, and what to do. */
+const wayBack = (mark, name, what, button = null) =>
+  h(
+    'li',
+    {},
+    h('span', { class: 'way-mark' }, icon(mark, 16)),
+    h('div', {}, h('h2', {}, name), h('p', {}, what)),
+    button,
+  )
+
+/** The screen of a window whose session ended: the two ways back, with the terminal's command to copy. */
 export function signedOutView() {
   return [
     ...messageView(
       'Open PRowlet again',
-      'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run this in a terminal:',
+      'This window needs a new link. Reviews go on without it: nothing stopped, and nothing you typed is lost.',
       'idle',
     ),
     h(
-      'div',
+      'ul',
       { class: 'card reconnect' },
-      h('p', {}, h('code', {}, OPEN_COMMAND)),
-      commandButton('command'),
+      wayBack('home', 'From the menu bar', 'Click the owl, then Open PRowlet.'),
+      wayBack(
+        'activity',
+        'From a terminal',
+        h('code', {}, OPEN_COMMAND),
+        commandButton('command', { 'aria-label': 'Copy command' }, icon('copy', 14), 'Copy'),
+      ),
+    ),
+    h(
+      'p',
+      { class: 'reconnect-after' },
+      'When you come back to this window after that, it carries on where it was.',
     ),
   ]
 }
