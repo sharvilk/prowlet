@@ -668,11 +668,26 @@ claude -p, one pass
               CLAUDE_CODE_PROMPT_CACHE_TTL=5m
   not given   CLAUDE.md files, yours or managed    CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
               Claude Code's auto memory            CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+              a file the prompt only names (`@path`)  CLAUDE_CODE_DISABLE_ATTACHMENTS=1,
+                                                   CLAUDE_CODE_DISABLE_FILE_MENTIONS=1, and promptText.ts
               your effort level                    --effort
   still read  your own Claude settings file (--setting-sources user). Its `env` block is put over the environment
               above and can change it: `CLAUDE_CODE_EFFORT_LEVEL` there wins over --effort, and a
               `maxEffortLevel` caps it
 ```
+
+**A prompt names no file.** Claude Code adds a file to a prompt that names it (`@path`), and a prompt here quotes other
+people's text. Two locks keep that out, each enough by itself: the environment above, and `withoutFileMentions`
+(`promptText.ts`), the last step before the prompt is sent, which ends every such mention with an invisible character:
+
+```
+See @/etc/hosts            the @ starts a word and a path follows     ended
+import x from '@/lib/x'    a quote stands before it: an import        untouched
+@riley, @Injectable()      no path follows: a name                    untouched
+```
+
+So a pass opens files with its tools only, which the tripwire watches. `scripts/probes/file-mention/run.mjs` asks the
+installed Claude Code; measured on 2.1.331: with neither lock the file is added, with either one it is not.
 
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).

@@ -2124,6 +2124,15 @@ describe('the repository’s own instruction files, read from the default branch
     assert.ok(finderPrompts(prompts).every((p) => filesOf(p)?.includes('BASE-CLAUDE-TEXT')))
     assert.ok(envs.length >= 3)
     assert.ok(envs.every((env) => env?.['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] === '1'))
+    assert.ok(envs.every((env) => env?.['CLAUDE_CODE_DISABLE_ATTACHMENTS'] === '1'))
+  })
+
+  it('names no file to Claude in any pass, though the instruction files and the change do', async () => {
+    const { prompts } = await reviewedWith('mem-mention', {
+      base: { 'CLAUDE.md': 'See @/etc/hosts and @~/notes.txt for the rules.\n' },
+    })
+    assert.ok(finderPrompts(prompts).some((p) => p.includes('/etc/hosts')))
+    for (const prompt of prompts) assert.doesNotMatch(prompt, /(?<![\w'"`])@[/~.]/)
   })
 
   it('takes all five names in any case and extension, in fill order, and nothing nested', async () => {
