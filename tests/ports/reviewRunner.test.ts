@@ -37,7 +37,7 @@ import { pullJson } from '../fixtures/github.js'
 import { publishStep } from '../../src/core/publishStep.js'
 import { HEAD, PULL, build } from '../publishStepRig.js'
 import type { Setup as PublishSetup } from '../publishStepRig.js'
-import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { SCAN_HELD_SENTENCE } from '../../src/core/reviewText.js'
 
 let dir = ''
 before(async () => {
@@ -2451,6 +2451,7 @@ describe('a pull request shaped like a large recording of tests', () => {
     const t = build({
       publish: 'post',
       outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
     })
     const step = await t.step()
     assert.equal(step.outcome?.kind, 'posted', JSON.stringify(step))
@@ -2504,7 +2505,7 @@ describe('from the real git clone and the stand-in claude to what GitHub is aske
     })
     assert.equal(t.w.approved().length, 0)
     const posted = t.w.commented()[0]?.body ?? ''
-    assert.ok(posted.includes(WRITTEN_UP_TO_BETA_25.scan), t.step.note)
+    assert.ok(posted.includes(SCAN_HELD_SENTENCE), t.step.note)
     assert.ok(posted.includes('- the description, line 2'), posted)
   })
 })
