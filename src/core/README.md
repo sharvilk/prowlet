@@ -8247,7 +8247,11 @@ earlier finding by title, the fixed ones with the cited place, and the owner's n
 (`Plan.since`, `sinceClause` in `publishStep.ts`; `sinceLines` in `publisher.ts`, which validates every string again). A
 verdict is not trusted when an entry is not one of the three statuses, has an empty title, a `fixed` cites nothing, or
 the number of open entries is not the number of findings carried into the review's lists (the check compares counts, not the entries; `panelVerdict` returns no verdict, so the
-policy sends it to the owner). A follow-up pass record never counts toward the two passes a PASS needs
+policy sends it to the owner).
+
+A title and a citation are kept escaped for Markdown (`amount\_cents`), and a code span shows such a backslash, so
+`sinceLines` reads each as it renders before it puts it in a span: a name reads as the code writes it, a backtick becomes
+`'`, and nothing in the span notifies or links. A follow-up pass record never counts toward the two passes a PASS needs
 (`inconsistencies`). And the policy treats a verdict without the three counts, or with one
 that is not a whole number, as malformed.
 

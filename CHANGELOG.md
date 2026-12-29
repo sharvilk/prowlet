@@ -12,6 +12,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A posted review's "since the last review" and dismissed lists no longer show a stray backslash in a finding's title or
+  citation, as in `amount\_cents`.
 - A review whose only open points are minor questions, posted while the pull request's checks still run, now waits for
   them: the notice says so, and PRowlet approves the commit once they pass and every gate holds. Before, it stayed a
   Comment for ever. It waits at most 6 hours, as a review with minor findings does.

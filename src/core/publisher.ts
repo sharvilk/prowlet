@@ -62,6 +62,7 @@ import {
   scrubText,
 } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
+import { decodeProse, unwrapGenerated } from './markup.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
@@ -662,6 +663,13 @@ export function shown(text: string): string {
 export function inert(text: string): string {
   return text.replace(/<!--/g, '&lt;!--')
 }
+
+/**
+ * A stored title or citation in a code span, as its words are written. Both are kept escaped for Markdown, and a code
+ * span would show each escape's backslash, so the text is read as it renders first; what that reads is inert inside the
+ * span.
+ */
+const shownKept = (title: string): string => shown(decodeProse(unwrapGenerated(title)))
 
 /** The commit a review's links point at. */
 type Reviewed = { repo: string; head: string }
@@ -1348,10 +1356,12 @@ export function sinceLines(
       ? []
       : [
           `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`,
-          ...since.fixed.map((entry) => `- Fixed: ${shown(entry.title)}, ${shown(entry.cited)}`),
+          ...since.fixed.map(
+            (entry) => `- Fixed: ${shownKept(entry.title)}, ${shownKept(entry.cited)}`,
+          ),
           ...since.open.map(
             (entry) =>
-              `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shown(entry.title)}`,
+              `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shownKept(entry.title)}`,
           ),
           ...(more > 0 ? [`- and ${more} more`] : []),
         ]
@@ -1360,7 +1370,7 @@ export function sinceLines(
   const reached = dismissed.filter((entry) => entry.raised === undefined)
   const raised = dismissed.filter((entry) => entry.raised !== undefined)
   const listing = (entry: DismissedNote): string =>
-    `- ${entry.severity}, ${shown(placeWords(entry.path, entry.outside))}: ${shown(entry.title)}`
+    `- ${entry.severity}, ${shown(placeWords(entry.path, entry.outside))}: ${shownKept(entry.title)}`
   if (raised.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(
