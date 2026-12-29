@@ -42,25 +42,44 @@ export const isUnreadWhy = (why: string): boolean =>
 /** The passes a review goes on without, as a review and the history name them. */
 const READINGS = { trace: 'first', 'deep-trace': 'second', 'top-up': 'extra' } as const
 
-/** A reading whose answer was not read whole; `count` is absent when none of it could be used. */
-export type UnreadAnswer = { reading: 'first' | 'second' | 'extra'; count?: number }
+/**
+ * A reading whose answer was not read whole; `count` is absent when none of it could be used. `readAgain`: a deeper
+ * reading of the whole change finished and was read whole after it.
+ */
+export type UnreadAnswer = {
+  reading: 'first' | 'second' | 'extra'
+  count?: number
+  readAgain?: true
+}
 
 export function unreadAnswers(lenses: readonly LensRecord[]): UnreadAnswer[] {
+  const again = lenses.some((record) => record.lens === 'deep-trace' && record.ran)
+    ? { readAgain: true as const }
+    : {}
   return Object.entries(READINGS).flatMap(([lens, reading]) =>
     lenses
       .filter((record) => record.lens === lens)
       .flatMap((record): UnreadAnswer[] => {
-        if (record.leftOut !== undefined) return [{ reading, count: record.leftOut.count }]
-        return !record.ran && record.unusable !== undefined ? [{ reading }] : []
+        if (record.leftOut !== undefined) {
+          return [{ reading, count: record.leftOut.count, ...again }]
+        }
+        return !record.ran && record.unusable !== undefined ? [{ reading, ...again }] : []
       }),
   )
 }
 
-/** Why an approval is held when the second reading finished and a finding of it was lost. */
-export const SECOND_LOST = 'a finding of the second, deeper reading could not be read'
+/** Whether a finding is known to be lost and no clean reading of the whole change followed. */
+export const findingLost = (answers: readonly UnreadAnswer[]): boolean =>
+  answers.some(({ count, readAgain }) => count !== undefined && readAgain !== true)
 
-export const lostInSecondReading = (answers: readonly UnreadAnswer[]): boolean =>
-  answers.some(({ reading, count }) => reading === 'second' && count !== undefined)
+/** Why an approval is held when the second reading finished and was not read whole; null when that is not why. */
+export function secondUnread(answers: readonly UnreadAnswer[]): string | null {
+  const second = answers.find(({ reading }) => reading === 'second')
+  if (second === undefined) return null
+  return second.count === undefined
+    ? `the second, deeper reading's ${UNUSABLE}`
+    : `a finding of the second, deeper reading ${UNREADABLE}`
+}
 
 /** One sentence for each reading not read whole; readings with no usable answer at all share one. */
 export function unreadSentences(answers: readonly UnreadAnswer[]): string[] {

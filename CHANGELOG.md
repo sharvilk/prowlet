@@ -28,10 +28,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the
   diff, and no longer says an approval waits for the checks when none will follow.
 - One finding that cannot be read no longer throws away everything the trace or the extra reading found: the others are
-  kept, the review says how many were lost, and it is not approved until the change has been traced again in full.
-- A change is no longer approved when one of the short passes that open unread files lost a finding, unless the change
-  is traced again in full first; a large pull request is then not approved.
-- "Checked for" no longer reads "nothing found" for a check that found something which could not be read.
+  kept and the review says how many were lost. No approval rests on a trace or an extra reading that lost one unless the
+  whole change is traced again first, and a large pull request is then not approved.
+- A review that lost a finding no longer reads as if it found nothing, in its title, under "Checked for" or in your
+  notice, and a pass that finished but could not be read is no longer said not to have finished.
 - The window reads better with a full day in it: long repository names give up the owner first, finished lists give
   the pull request more room, a finding's title has no stray backslash, and a posted Comment, an approval with small
   findings, a review dropped by a merge and a pass that did not finish each say what happened.

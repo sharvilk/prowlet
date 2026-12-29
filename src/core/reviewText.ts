@@ -11,6 +11,7 @@ import {
   KIND_WORDS,
   PART_LABELS,
   TRIGGERED,
+  findingLost,
   listed,
   unfinishedLists,
   unreadCount,
@@ -460,9 +461,9 @@ function title(input: ReviewTextInput): string {
     return `❓ ${capital(inWords(n))} ${plural(n, 'question', 'questions')}`
   }
   if (!readAll(read)) {
-    return `👀 Nothing ${anySetAside(input) ? 'else ' : ''}found in what was read`
+    return `👀 Nothing ${moreThanListed(input) ? 'else ' : ''}found in what was read`
   }
-  return '✅ Nothing to fix'
+  return lostAny(input) ? '✅ Nothing else to fix' : '✅ Nothing to fix'
 }
 
 /** `There are 3 small comments on the code`. */
@@ -476,6 +477,11 @@ function smallComments(findings: readonly TextFinding[]): string {
 /** Whether findings of this review were set aside, by its owner or by a note: found, and not listed. */
 const anySetAside = ({ setAside }: ReviewTextInput): boolean =>
   setAside.byOwner + setAside.byNote > 0
+
+const lostAny = ({ unreadAnswers }: ReviewTextInput): boolean => findingLost(unreadAnswers ?? [])
+
+/** Whether the review may not say that it found nothing: something was found and set aside, or lost. */
+const moreThanListed = (input: ReviewTextInput): boolean => anySetAside(input) || lostAny(input)
 
 function lastTime(since: ReviewTextInput['since']): string | null {
   if (since === null) return null
@@ -589,7 +595,7 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     }
     return [`${readInPart(read)}.`, lastTime(input.since), reason]
   }
-  return [allRead(read), lastTime(input.since), reason]
+  return [allRead(input), lastTime(input.since), reason]
 }
 
 /** How many files were read in full when not all were, without the full stop. */
@@ -601,16 +607,19 @@ function readInPart(read: ReadAmount): string {
   return `${inFull} of ${total} files ${plural(inFull, 'was', 'were')} read in full${other}`
 }
 
-function allRead(read: ReadAmount): string {
+function allRead(input: ReviewTextInput): string {
+  const { read } = input
   const { total } = read
+  const lost = lostAny(input)
+  if (total === 0 && lost) return 'Nothing else here has to change.'
   if (total === 0) {
     return read.nothingToOpen?.length
       ? 'The change only deletes files or changes binary ones, so there was nothing to open.'
       : 'Nothing here has to change.'
   }
-  return total === 1
-    ? 'The one file was read, and nothing in it has to change.'
-    : `All ${total} files read, and nothing in them has to change.`
+  const said = total === 1 ? 'The one file was read' : `All ${total} files read`
+  if (lost) return `${said}, and nothing else in what was read has to change.`
+  return `${said}, and nothing in ${total === 1 ? 'it' : 'them'} has to change.`
 }
 
 function approvedLead(input: ReviewTextInput): (string | null)[] {
@@ -625,7 +634,7 @@ function approvedLead(input: ReviewTextInput): (string | null)[] {
     const all = readAll(input.read)
     return [
       'Looks good.',
-      all ? allRead(input.read) : 'Nothing in what was read has to change.',
+      all ? allRead(input) : 'Nothing in what was read has to change.',
       lastTime(input.since),
     ]
   }
@@ -689,9 +698,9 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
   const nothing = !whole
     ? read.big?.nothingLooked
       ? null
-      : `Nothing ${anySetAside(input) ? 'else ' : ''}was found in what was read.`
+      : `Nothing ${moreThanListed(input) ? 'else ' : ''}was found in what was read.`
     : scan === null && hidden === null
-      ? 'Nothing needs a follow-up.'
+      ? `Nothing ${lostAny(input) ? 'else ' : ''}needs a follow-up.`
       : null
   const quiet =
     small + (input.nitsLeftOut ?? 0) + (input.nitsOnLines ?? 0) > 0
@@ -1105,7 +1114,12 @@ function footer(input: ReviewTextInput): Block {
   }
   // of a pull request nothing of which was read, no check has anything to say
   if (input.read.big?.nothingLooked) return { kind: 'footer', lines: [first] }
-  const aside = anySetAside(input)
+  // the extra reading is no check of its own, and the other readings have one only where their pass is listed: a loss
+  // that no check names leaves none of them to say it found nothing
+  const named = input.passes.some((pass) => pass.lens === READINGS_CHECK)
+  const aside =
+    anySetAside(input) ||
+    (input.unreadAnswers ?? []).some((one) => one.reading === 'extra' || !named)
   let checked = checkedLine(checksOf(input, false), aside)
   if (checked !== null && visibleText(`${first}\n${checked}`).length >= MAX_VISIBLE_FOOTER) {
     checked = checkedLine(checksOf(input, true), aside)

@@ -381,7 +381,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let broke = false
   /** The same of the part that is running. */
   let partBroke = false
-  /** A part's top-up left unread what an approval needs: no later part's could change anything. */
+  /** A list left unread what an approval needs, or lost a finding: no later list could change anything. */
   let approvalLost = false
 
   const tally = (lens: LensName): Tally => {
@@ -472,7 +472,10 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const notWhole = (failure: EngineFailure): false => {
       last = { failure, stage: pass }
       // a list's files may be opened later, so only this holds an approval that would rest on what it lost
-      if (pass === 'top-up') unfinished = true
+      if (pass === 'top-up') {
+        unfinished = true
+        approvalLost ||= ctx.forApproval !== undefined
+      }
       missed()
       return false
     }
@@ -1073,9 +1076,11 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
       ? ['Some changed lines of it were not shown to any pass.']
       : []),
     ...(done.unfinished || (files.size > 0 && !done.acrossDone)
-      ? ['Some passes did not finish, so parts of it are less reviewed than others.']
+      ? [
+          'Some passes did not finish or could not be read whole, so parts of it are less reviewed than others.',
+        ]
       : []),
-    ...(unchecked ? ['The checks of its findings did not finish.'] : []),
+    ...(unchecked ? ['The checks of its findings did not finish or could not be read whole.'] : []),
   ]
   const nothingClose = files.size === 0
   const nothingLooked = nothingClose && !done.skimmedSeen

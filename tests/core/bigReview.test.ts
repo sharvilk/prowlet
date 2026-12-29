@@ -418,11 +418,13 @@ describe('the top-up of a part of a big pull request', () => {
     ['lost a finding', lossy],
     ['could not be used', 'not json'],
   ] as const) {
-    it(`is not approved when one list ${name} and the rest are clean`, async () => {
-      const { panel } = await run((_listed, at) => (at === 0 ? { text } : {}))
+    it(`is not approved, and asks no further list, when the first one ${name}`, async () => {
+      const { panel, asked } = await run((_listed, at) => (at === 0 ? { text } : {}))
+      assert.equal(asked.length, 1)
       const verdict = panelVerdict(panel)
       assert.ok(verdict.ok)
-      assert.equal(verdict.verdict.bigHold, 'big_pass_failed')
+      // the files the other lists were to open stay unopened, which is the hold named
+      assert.equal(verdict.verdict.bigHold, 'big_unopened')
     })
   }
 

@@ -145,7 +145,7 @@ export type LensRecord =
       readCalls: number
       /** How many of the top-up's lists did not finish while others answered; absent when all did. */
       unfinished?: number
-      /** Findings of this pass that could not be read and are not in the review. No approval rests on a trace with any. */
+      /** Findings of this pass that could not be read and are not in the review. No approval rests on a trace or a top-up with any. */
       leftOut?: LeftOut
     }
   | {

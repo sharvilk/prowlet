@@ -88,7 +88,7 @@ import {
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
-import { SECOND_LOST, lostInSecondReading, unreadAnswers } from './lensLine.js'
+import { secondUnread, unreadAnswers } from './lensLine.js'
 import type { UnreadAnswer } from './lensLine.js'
 import {
   FORBIDDEN_TOOL_REASON,
@@ -653,8 +653,10 @@ export async function wouldApprove(input: DecisionInput): Promise<boolean> {
   if (mode !== 'post' || !approval.approve || !approval.ownerSwitch) return false
   if (!codeSwitch(approval.switchOverride)) return false
   if (input.job.commentOnly !== undefined) return false
-  const first = await plan(input)
-  if (mayApprove(first, approval)) return !(await neverApproved(input, first))
+  // The question is about this review once read deeply: what a light reading lost is what the reading is for.
+  const read = { ...input, panel: { ...input.panel, deepTrace: 'done' as const } }
+  const first = await plan(read)
+  if (mayApprove(first, approval)) return !(await neverApproved(read, first))
   // The step takes PRowlet's own request back once nothing in the review asks for changes, and then decides again, so
   // the question is asked without that request too. Saying yes here only pays for a reading; the step still decides.
   const { requests } = input
@@ -666,8 +668,8 @@ export async function wouldApprove(input: DecisionInput): Promise<boolean> {
   ) {
     return false
   }
-  const without = await plan({ ...input, requests: { ...requests, live: () => null } })
-  return mayApprove(without, approval) && !(await neverApproved(input, without))
+  const without = await plan({ ...read, requests: { ...requests, live: () => null } })
+  return mayApprove(without, approval) && !(await neverApproved(read, without))
 }
 
 /**
@@ -1131,7 +1133,7 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
       return decision.noFindingsDue
         ? {
             ...done,
-            notification: noFindingsNotification(notified, now, true),
+            notification: nothingToTell(input, true),
             note: `would tell you there were no findings (${decision.reason})`,
           }
         : { ...done, note: `would stay silent (${decision.reason})` }
@@ -1284,6 +1286,24 @@ const mergedNeedsNobody = (p: Plan): boolean =>
   p.decision.kind !== 'needs-you' &&
   !warns(p)
 
+/** What a notice that would read "no findings" says when some could not be read; null when all were. */
+function notReadSaid(panel: PanelResult): string | null {
+  const unread = unreadAnswers(panel.lenses)
+  if (unread.length === 0) return null
+  const lost = unread.reduce((total, { count }) => total + (count ?? 0), 0)
+  if (lost === 0) return "A reading's answer could not be used."
+  return `${lost} ${lost === 1 ? 'finding' : 'findings'} could not be read.`
+}
+
+/** The notice for a review with nothing to tell, which never hides that something was not read. */
+function nothingToTell(input: PublishStepInput, dry: boolean): NewNotification {
+  const summary = notReadSaid(input.panel)
+  return {
+    ...noFindingsNotification(input.notified, input.now, dry),
+    ...(summary === null ? {} : { summary }),
+  }
+}
+
 /** Such a review is told once, with its nits counted, and does not wait for the owner. */
 const mergedNothingFound = (
   input: PublishStepInput,
@@ -1293,7 +1313,12 @@ const mergedNothingFound = (
 ): NewNotification => ({
   ...noFindingsNotification(input.notified, input.now, dry),
   counts: countsOf({ ...p.findings, dropped: [] }),
-  summary: `${MERGED_SUMMARY}, so no draft ${made}. It found nothing above a nit.`,
+  summary: [
+    `${MERGED_SUMMARY}, so no draft ${made}. It found nothing above a nit.`,
+    notReadSaid(input.panel),
+  ]
+    .filter((part) => part !== null)
+    .join(' '),
 })
 
 /** A merged pull request gets no draft: the owner is told how many findings it had; a refuted one is not counted. */
@@ -2006,9 +2031,8 @@ function posted(
   const decision = p.decision
   const { holds, heldMinors } = keptHold(input, p, notApprovedWhy, checksRunningOnly)
   const reasonText =
-    notApprovedWhy === 'light_read' && lostInSecondReading(unreadAnswers(input.panel.lenses))
-      ? SECOND_LOST
-      : notApprovedText
+    (notApprovedWhy === 'light_read' ? secondUnread(unreadAnswers(input.panel.lenses)) : null) ??
+    notApprovedText
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
   // A second reading that stopped at the budget names the setting here, to the owner alone.
@@ -2327,7 +2351,7 @@ async function liveEffect(
   trace: Trace,
   tookBack: boolean,
 ): Promise<PublishStepResult> {
-  const { job, http, notified, now } = input
+  const { job, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
   // What the owner already has on the pull request for this head: asked before writing and after a lost answer.
   const viewerName = planned.viewer
@@ -2349,7 +2373,7 @@ async function liveEffect(
     case 'silent':
       return decision.noFindingsDue
         ? {
-            notification: noFindingsNotification(notified, now, false),
+            notification: nothingToTell(input, false),
             note: '',
             events: [],
             reviewId: null,

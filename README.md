@@ -1190,7 +1190,7 @@ whole review back in the queue, as when an earlier pass meets one, and nothing o
 the same. If approval becomes possible only while a review is running (you switch approvals on, say), that review did
 not run the second reading: it says so, and asking again runs it. No second trace runs where nothing could be approved
 (no `approve = true`, `publish` not `"post"`, `prowlet approvals off`), or where `trace_effort` is already at or above
-`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`, unless a finding was lost. Nor does it run where the commit can
+`approval_trace_effort`, so `trace_effort = "xhigh"` reads once, at `xhigh`, unless a finding was lost or an answer could not be used. Nor does it run where the commit can
 only get a Comment whatever it finds: the safety scan matched (in this review or an earlier one of the commit), a
 review of your own stands on the pull request, or the review may only comment because you were taken off. An approval always rests on a trace that
 finished, and never on an answer that lost a finding. Where the trace, or a top-up pass, gave a finding that could not be

@@ -123,7 +123,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     'some of this large pull request was not reached or shown (`[review] big_review_budget_usd` sets what one may spend)',
   big_unopened: 'some files of this large pull request were not opened, or only in part',
   big_installed: 'this large pull request changes installed packages (`node_modules`)',
-  big_pass_failed: 'a check of this large pull request did not finish',
+  big_pass_failed: 'a check of this large pull request did not finish or could not be read whole',
   big_trace_off: 'this is a large pull request and the trace pass is turned off (`[review] trace`)',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
@@ -501,7 +501,7 @@ const PUBLIC_BIG: Partial<Record<NotApprovedWhy, string>> = {
   big_unopened: PART_UNREAD,
   big_installed:
     'it changes installed packages (`node_modules`), so approving is left to the reviewer',
-  big_pass_failed: 'one of the checks did not finish',
+  big_pass_failed: 'one of the checks did not finish or could not be read whole',
 }
 
 export function publicNotApprovedSentence(

@@ -1146,8 +1146,9 @@ function readUnread(value: unknown): { unreadAnswers?: UnreadAnswer[] } {
     if (!isRecord(entry) || !READINGS_UNREAD.includes(entry['reading'])) return []
     const reading = entry['reading'] as UnreadAnswer['reading']
     const count = entry['count']
-    if (count === undefined) return [{ reading }]
-    return isCount(count) ? [{ reading, count }] : []
+    const again = entry['readAgain'] === true ? { readAgain: true as const } : {}
+    if (count === undefined) return [{ reading, ...again }]
+    return isCount(count) ? [{ reading, count, ...again }] : []
   })
   return read.length === 0 ? {} : { unreadAnswers: read }
 }

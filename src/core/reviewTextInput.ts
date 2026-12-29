@@ -29,7 +29,7 @@ import type {
   Since,
 } from './publisher.js'
 import type { FileKind } from './fileKinds.js'
-import { SECOND_LOST, lostInSecondReading } from './lensLine.js'
+import { secondUnread } from './lensLine.js'
 import type { UnreadAnswer } from './lensLine.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import type {
@@ -344,13 +344,14 @@ function readOf(input: TextSource): ReadAmount {
   }
 }
 
-/** The second reading that an approval needs is missing: it did not finish, lost a finding or was never run. */
+/** The second reading that an approval needs is missing: it did not finish, was not read whole or was never run. */
 function secondReading(input: TextSource): NotApproved | null {
   const why = input.notApproved
   if (why === 'light_read') {
-    return lostInSecondReading(input.unreadAnswers ?? [])
-      ? { kind: 'because', reason: `${SECOND_LOST}. Ask for the review again to run it` }
-      : { kind: 'second_reading' }
+    const unread = secondUnread(input.unreadAnswers ?? [])
+    return unread === null
+      ? { kind: 'second_reading' }
+      : { kind: 'because', reason: `${unread}. Ask for the review again to run it` }
   }
   if (why !== 'not_reread') return null
   const reason = `${NOT_APPROVED_SENTENCES.not_reread}. Ask for the review again to run it`

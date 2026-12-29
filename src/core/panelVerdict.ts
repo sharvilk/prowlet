@@ -374,6 +374,22 @@ function samePairs(panel: PanelResult): SamePair[] {
   return pairs
 }
 
+/**
+ * Whether the review rests on a light reading: a deeper one was due and did not finish, or a trace or a list of the
+ * top-up was not read whole and no deeper reading followed, whoever asked for this verdict.
+ */
+function readLightly({ deepTrace, lenses }: PanelResult): boolean {
+  if (deepTrace === 'done') return false
+  return (
+    deepTrace !== undefined ||
+    lenses.some(
+      (record) =>
+        (record.lens === 'trace' || record.lens === 'top-up') &&
+        (record.leftOut !== undefined || (!record.ran && record.unusable !== undefined)),
+    )
+  )
+}
+
 /** The top-up's lists that did not finish beside others that answered, for the footer. */
 function unfinishedListsOf(panel: PanelResult): { unfinishedLists?: number } {
   const record = panel.lenses.find((lens) => lens.lens === 'top-up')
@@ -494,7 +510,7 @@ export function panelVerdict(
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       ...unfinishedListsOf(panel),
-      ...(panel.deepTrace === undefined || panel.deepTrace === 'done' ? {} : { lightRead: true }),
+      ...(readLightly(panel) ? { lightRead: true } : {}),
       ...(panel.deepTrace === 'failed' ? { unfinishedRead: true } : {}),
       redactions: secrets + homePaths,
       redactionKinds: panel.signals.redactionKinds,

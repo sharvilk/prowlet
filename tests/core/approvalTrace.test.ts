@@ -54,6 +54,10 @@ const FILES = ['src/a.ts', 'src/b.ts']
 const WHY = 'the final, more thorough check of this commit did not finish'
 const SAID =
   'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
+/** The same where the second reading finished and nothing of its answer could be used. */
+const UNUSABLE_SAID =
+  "Not approved: the second, deeper reading's answer could not be used. Ask for the review again to run it."
+const UNUSABLE_WHY = "the second, deeper reading's answer could not be used"
 const SECOND_READING_SAID = /more thorough check|second, deeper reading|Ask for the review again/
 const NOT_RUN = 'this review did not run the final, more thorough check that an approval needs'
 
@@ -439,7 +443,8 @@ describe('a light trace, and a deep one before an approval', () => {
         why: 'did not finish',
         ...unusable,
       })
-      assertHeld(t)
+      if (name === 'answers badly') assertHeld(t, UNUSABLE_SAID, UNUSABLE_WHY)
+      else assertHeld(t)
     })
   }
 
@@ -544,7 +549,8 @@ describe('a light trace, and a deep one before an approval', () => {
       assert.equal(t.rig.w.approved().length, 1)
       const both = await published({ first, second: first, options })
       assert.equal(both.panel.deepTrace, 'failed')
-      assertHeld(both)
+      if (name === 'ran out of time') assertHeld(both)
+      else assertHeld(both, UNUSABLE_SAID, UNUSABLE_WHY)
     })
   }
 

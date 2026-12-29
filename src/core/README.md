@@ -1729,7 +1729,7 @@ did not run".
 | `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
 | `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
 | `big_installed` | a changed path under `node_modules` | it changes installed packages |
-| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish (not a top-up list: `big_unopened` says what it left unread) | one of the checks did not finish |
+| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish or was not read whole (a top-up list that lost a finding or answered unusably too; one that only failed is not: `big_unopened` says what it left unread) | one of the checks did not finish or could not be read whole |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
 `partial` (files read, when something was not) makes a review with nothing to list say what was read instead of that
@@ -3643,6 +3643,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `Not approved because: ....` | lead `Not approved: ....`; not said when something has to be fixed |
 | second reading did not finish | lead `Not approved: the second, deeper reading did not finish. ...` |
 | second reading lost a finding | lead `Not approved: a finding of the second, deeper reading could not be read. Ask for the review again to run it.` |
+| second reading answered unusably | lead `Not approved: the second, deeper reading's answer could not be used. Ask for the review again to run it.` |
 | second reading never run | lead keeps its own sentence, `... did not run the final, more thorough check ...` |
 | `N changed files were reviewed from the diff only` | lead `N of M files were read in full, ...` |
 | `N nits; listed in the closed section at the end.` | the `N nits` fold |
@@ -8079,14 +8080,24 @@ Where the second reading is due and nothing is left of the budget, it does not r
 In the posted review a check that counts for these readings ("broken flows") never reads as "nothing found" when one of
 their findings was lost: `broken flows (1 could not be read)`, `broken flows (2 nits, 1 could not be read)`. Without the
 folded part (`footer_style = "names"` or `"one_line"`) a loss that no check line says is said in a note, once. When the
-second reading lost a finding, the sentence under the title and the owner's notice say `a finding of the second, deeper
-reading could not be read`, not that it did not finish.
+second reading finished and was not read whole, the sentence under the title and the owner's notice say what happened,
+`a finding of the second, deeper reading could not be read` or `the second, deeper reading's answer could not be used`,
+not that it did not finish. A loss that no check line names (the extra reading's, or any where no trace pass is listed)
+leaves no check reading as "nothing found": each says `nothing else found`.
+
+Where a finding is lost and no second reading of the whole change followed, the title and the sentence under it claim no
+more than what was read: `✅ Nothing else to fix`, `..., and nothing else in what was read has to change.` The notice of a
+review with nothing to tell (a repository that leaves drafts) says `1 finding could not be read` or `A reading's answer
+could not be used.` instead of standing bare.
+
+The lock does not depend on who asks: the verdict of a review whose trace or top-up record lost a finding or has an
+unusable answer counts as a light reading (`lightRead`) unless the second reading finished (`panelVerdict`).
 
 | Where it is said | Lost entries | Whole answer unused |
 | --- | --- | --- |
 | the stored record's `why` (`lensWhy`), and the pull request's page | `2 findings could not be read (bad-line)` | `its answer could not be used (not-an-object)` |
 | the history line (`unreadNotes`) | `; 2 findings of the trace pass could not be read (bad-line)` | `; the trace pass's answer could not be used (not-an-object), so this review went on without it` |
-| the posted review, under "About this review" (`unreadSentence`) | `2 of the first reading's findings could not be read.` | `The first reading's answer could not be used, so this review rests on the other passes.` |
+| the posted review, under "About this review" (`unreadSentences`) | `2 of the first reading's findings could not be read.` | `The first reading's answer could not be used, so this review rests on the other passes.` |
 
 The posted review never shows the reason word, and no place shows a word of the model's. The second trace is "the second
 reading" (and `; the deeper second reading's answer ..., so this review does not approve` in the history), the top-up
@@ -8165,7 +8176,7 @@ fixed is kept on its row for the next one.
 
 | What happens | `deepTrace` | What a person sees |
 | --- | --- | --- |
-| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out, exceeds the budget or answers unusably | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out or exceeds the budget (an answer of the trace itself that was not read whole is said as such instead, as above) | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
 | the head moved before or during it | `failed` | nothing is posted; the notice says the pull request changed after the review read it, as for any review of an older head |
 | the review became approvable only after `wouldApprove` answered (approvals switched on, a pause lifted) | `not_run` | "Not approved: this review did not run the final, more thorough check that an approval needs. Ask for the review again to run it." |
 | a stop, a read outside the checkout, a forbidden tool that was not refused, a usage limit, a throttle, an administrator's pause | none: the review ends | as from any pass: nothing is posted, and the job goes back to the queue where the pass before would put it |
