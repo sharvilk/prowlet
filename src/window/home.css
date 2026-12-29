@@ -322,6 +322,7 @@ main > .home {
 .home .hm-sec-h strong {
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .home .hm-sec-w {
   color: var(--text-3);

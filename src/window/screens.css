@@ -204,18 +204,34 @@ a.pbtn {
 .attempts .when .abs {
   display: none;
 }
+.cost-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-8);
+  margin: var(--space-6) 15px var(--space-4);
+}
+.cost-plot .y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin: -0.5em 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1;
+}
 .cost-card .bars {
   display: flex;
   align-items: flex-end;
   gap: 3px;
   height: clamp(96px, 22vh, 190px);
-  margin: var(--space-6) 15px var(--space-6);
+  margin: 0;
   padding: 0;
   list-style: none;
   background:
     linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat,
-    linear-gradient(var(--line), var(--line)) 0 33% / 100% 1px no-repeat,
-    linear-gradient(var(--line), var(--line)) 0 66% / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 33.333% / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 66.667% / 100% 1px no-repeat,
     linear-gradient(var(--line), var(--line)) 0 100% / 100% 1px no-repeat;
 }
 .cost-card .bars .day {
@@ -238,12 +254,35 @@ a.pbtn {
   background: var(--primary-fill);
   opacity: 0.85;
 }
-.axis {
+/* one cell under each bar, so a date stands under its own day; the words run past their cell */
+.cost-plot .axis {
+  grid-column: 2;
   display: flex;
-  justify-content: space-between;
-  margin: 0 15px var(--space-4);
+  gap: 3px;
+  margin: var(--space-6) 0 0;
   color: var(--text-2);
   font-size: 11.5px;
+  white-space: nowrap;
+}
+.cost-plot .axis span {
+  flex: 1;
+  min-width: 0;
+}
+.cost-plot .axis span:last-child {
+  display: flex;
+  justify-content: flex-end;
+}
+.attempts .att-pull {
+  white-space: nowrap;
+}
+.attempts .att-title {
+  display: inline-block;
+  max-width: min(34ch, 24vw);
+  margin-left: var(--space-8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--text-2);
 }
 .passbar .track {
   display: block;
@@ -829,4 +868,13 @@ dialog.palette .palette-keys {
 .act .act-text a,
 .act .act-text a > span {
   display: inline;
+}
+
+/* one line a row: the name, then as much of the title as the column has room for */
+.attempts .att-pull .repo {
+  display: inline-block;
+  vertical-align: bottom;
+}
+.table-card[aria-label='Repositories'] td :is(a, button) {
+  white-space: nowrap;
 }

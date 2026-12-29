@@ -1942,6 +1942,51 @@ a.strip-cell:focus-visible {
   }
 }
 
+/* A figure's words wrap inside their cell: at 200% zoom a cell is narrower than the longest of them. */
+.strip-cell .strip-label {
+  white-space: normal;
+}
+
+/* A long repository's name in a title gives way at the smallest widths, so the page never scrolls sideways. */
+@media (max-width: 560px) {
+  .page-title {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  /* the sentence beside it gives way first */
+  .page-says {
+    flex: 1 1 0;
+  }
+}
+
+/*
+ * A low window, as at 200% zoom: the frame takes as little height as it can. The title and the controls share a row
+ * while there is room for both, and the status bar says only what is news, on one row.
+ */
+@media (max-height: 480px) {
+  .statusbar > .sb-seg.q,
+  .statusbar > .sb-zone,
+  .statusbar > .sb-clear {
+    display: none;
+  }
+}
+@media (max-height: 480px) and (min-width: 561px) {
+  .topbar {
+    flex-wrap: nowrap;
+  }
+  .page-slot,
+  .page-slot:empty {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+/* the way back stays on one line beside a long title */
+.page-back {
+  flex: none;
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

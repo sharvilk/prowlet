@@ -23,7 +23,7 @@ function inboxFor(facts: IconFacts) {
     generatedAt: new Date(NOW).toISOString(),
     needsYou: Array.from({ length: needs }, () => ({})),
     counts: { needsYou: needs },
-    recent: approved ? [{ kind: 'approved', at: NOW - 1000 }] : [],
+    recent: approved ? [{ kind: 'approved', at: NOW - 1000, approvedAt: NOW - 1000 }] : [],
     health: {
       service: { running: true },
       adminSwitchedOff: false,

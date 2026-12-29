@@ -22,7 +22,7 @@ import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, inlineHeadline, quoteTitle } from './notifyEvent.js'
 import { firstReviewWaits } from './firstReviewWait.js'
-import { INBOX_CANDIDATE_LIMIT, inboxDocument, readInbox } from './views.js'
+import { INBOX_CANDIDATE_LIMIT, inboxDocument, readInbox, standingApprovals } from './views.js'
 import type { HealthView, InboxItem, InboxView } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
@@ -50,7 +50,8 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
       ownPostsOf(config.watch),
       config.schedule.reviewsAtOnce,
     )
-    context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
+    const approvals = standingApprovals(view, (jobId) => store.isApprovalSettled(jobId))
+    context.io.out(json ? `${JSON.stringify(inboxDocument(view, approvals))}\n` : screen(view))
     return EXIT_OK
   })
 }
