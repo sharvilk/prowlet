@@ -65,7 +65,7 @@ const recordOf = (made: PanelResult, kind: 'comment' | 'draft') =>
     now: 1,
   })
 
-/** The titles a posted review lists to fix, in order, and the findings its comments on lines are about. */
+/** The titles a posted review numbers as what to do before merging, in order, and the findings its comments on lines are about. */
 function written(call: { body: string; comments: readonly { body: string }[] }) {
   return {
     title: call.body.split('\n')[0],
@@ -89,13 +89,14 @@ describe('the write-up of a review', () => {
     // the notice: one major (the linked pair), one minor, one nit, one question
     assert.deepEqual(notified, { major: 1, minor: 1, nit: 1, question: 1 })
     assert.deepEqual(detail.counts, notified)
-    // the major pair once, the minor and the unsure one to fix (that one has no comment), the nit on its line alone
+    // the major pair once and the minor to fix, the unsure one to answer first (it has no comment), the nit on its
+    // line alone
     assert.deepEqual(written(call), {
-      title: '### 🛠️ Three fixes before this merges',
-      toFix: ['title F1', 'title F5', 'title F3'],
+      title: '### 🛠️ Two fixes and one question before this merges',
+      toFix: ['title F1', 'title F3', 'title F5'],
       onLines: ['F1', 'F3', 'F4'],
     })
-    assert.match(call.body, /title F5: [^\n]*\n {3}This one could not be settled from the code\./)
+    assert.match(call.body, /\*\*❓ To answer before merging\*\*[^]*\n3\. title F5: /)
     assert.doesNotMatch(call.body, /title F2/)
     assert.equal(reviewLine(detail, false, null).includes('Posted a Comment with 4 findings'), true)
   })

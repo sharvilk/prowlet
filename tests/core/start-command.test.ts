@@ -439,9 +439,6 @@ const endedWait = (number: number) => {
 /** How the lead of a review the owner asked for again opens; the lead is the line under the title. */
 const ASKED_AGAIN = 'Reviewed again, as asked.'
 const leadOf = (body: string | undefined): string => body?.split('\n')[2] ?? ''
-/** A posted text as the record keeps it: the emoji's presentation selector is an invisible character, so it goes. */
-const asKept = (body: string | undefined): string | undefined =>
-  body?.replaceAll(String.fromCharCode(0xfe0f), '')
 
 describe('prowlet start', () => {
   it('rejects arguments it does not know with the usage line', async () => {
@@ -6292,7 +6289,7 @@ describe('the record kept of a finished review', () => {
       ],
     )
     // the body that went to GitHub is the one kept
-    assert.equal(rec?.draftText, asKept(r.writerDouble.created()[0]?.body))
+    assert.equal(rec?.draftText, r.writerDouble.created()[0]?.body)
     assert.deepEqual(store.listPullRetention(), [
       { repo: 'acme/api', number: 1, closedAt: null, checkedAt: null },
     ])
@@ -6412,7 +6409,7 @@ describe('the record kept of a finished review', () => {
     await r.run('run', '--once')
     const [rec] = recordsOf()
     assert.ok(rec !== undefined)
-    assert.equal(rec.draftText, asKept(r.writerDouble.created()[0]?.body))
+    assert.equal(rec.draftText, r.writerDouble.created()[0]?.body)
     assert.ok((rec.draftText ?? '') !== '')
     assert.equal(rec.postedKind, 'nothing')
   })
