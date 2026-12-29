@@ -1,0 +1,496 @@
+// What a review found and decided, as the plain data `reviewText.ts` writes it from. Pure: nothing here decides what
+// a review does, only which finding is listed where and which of PRowlet's own sentences go with it.
+//
+//   publish input + which findings have a comment on their line ──► reviewTextInput ──► ReviewTextInput
+//
+// A finding is listed once: among what to fix first, among the questions, among the rest, or among the nits.
+
+import {
+  notApprovedSentence,
+  onlyChecksRunning,
+  publicNotApprovedSentence,
+  publicStateLines,
+} from './approvalGates.js'
+import type { NotApprovedWhy } from './approvalGates.js'
+import { SEVERITIES, isAboveNit, isIntentOrClaimFinding } from './findings.js'
+import { codePointLabel } from './pretrust.js'
+import type { ScanStop, ScanStops } from './pretrust.js'
+import { CHECKS_RUNNING_CLAUSE } from './prState.js'
+import type { StateNote } from './prState.js'
+import type {
+  CleanedFinding,
+  DismissedNote,
+  HowRead,
+  Merged,
+  PublishFindings,
+  Since,
+} from './publisher.js'
+import type { FileKind } from './fileKinds.js'
+import type { FooterStyle, NitDetail } from './publishingSettings.js'
+import type {
+  DiffOnlyFile,
+  NotApproved,
+  ReadAmount,
+  ReviewResult,
+  ReviewTextInput,
+  ScanPlaceText,
+  TextFinding,
+} from './reviewText.js'
+
+/** What the first line of a review is about: an approval, a short Comment, the findings, or a request. */
+export type Headline =
+  'approved' | 'approved_with_comments' | 'short' | 'findings' | 'requested' | 'request_stands'
+
+/** The part of a checked publish input that a review's words are made of. */
+export type TextSource = {
+  job: { repo: string }
+  reviewedHead: string
+  again?: number
+  tookBack?: true
+  own: boolean
+  ownerLogin: string
+  merged: Merged | null
+  headline: Headline
+  notApproved: NotApprovedWhy | 'unspecified'
+  findings: PublishFindings
+  fixFirst: boolean
+  foldNits: boolean
+  nitDetail: NitDetail
+  diagrams: boolean
+  lensesRan: readonly string[]
+  unfinishedLists?: number
+  changedFiles: number
+  notOpened: readonly string[]
+  deleted: readonly string[]
+  binary: readonly string[]
+  openedOnly?: readonly string[]
+  howRead?: HowRead
+  riskKinds?: readonly FileKind[]
+  footerStyle?: FooterStyle
+  footerFiles?: number | null
+  stateNotes: readonly StateNote[]
+  since?: Since
+  team?: { slug: string | null }
+  hidden: { places: readonly { path: string; line: number; cp: number }[]; more: number } | null
+  scanHold: { places: ScanStops | null } | null
+  run: { passes: number; minutes: number } | null
+  prowletAddress: string | null
+}
+
+/** What the size limit leaves of the review. */
+export type Fit = {
+  /** The findings shown with their text; every other one is listed by its title. */
+  full: ReadonlySet<CleanedFinding>
+  titlesOnly: number
+  /** The most file names listed, and the most nits. */
+  files: number
+  nits: number
+  redacted: boolean
+}
+
+/** The entries to fix before merging: none on an approval or with the setting off. */
+export function fixFirstIds(
+  input: Pick<TextSource, 'fixFirst' | 'headline' | 'findings'>,
+): ReadonlySet<string> {
+  return new Set(
+    input.fixFirst && input.headline !== 'approved_with_comments'
+      ? (input.findings.fixFirst ?? [])
+      : [],
+  )
+}
+
+/** The ids a request for changes rests on, in a review that asks for changes or says its request still stands. */
+export function requestingIds(
+  input: Pick<TextSource, 'headline' | 'findings'>,
+): ReadonlySet<string> {
+  return new Set(
+    input.headline === 'requested' || input.headline === 'request_stands'
+      ? (input.findings.requesting ?? [])
+      : [],
+  )
+}
+
+const STRICT_WHY = 'PRowlet approves nothing above a nit here.'
+const QUESTION_WHY = 'This one could not be settled from the code.'
+
+/**
+ * Why an entry has to be fixed first: the sentence its answer gave, else what holds it whatever was answered. A major
+ * or a blocker needs none. A minor answered "it can follow" with nothing else to hold it is listed only where nothing
+ * above a nit is approved.
+ */
+function whyFirst(input: TextSource, finding: CleanedFinding, question: boolean): string {
+  const { mustFix } = finding
+  if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
+  if (finding.severity !== 'minor') return ''
+  const members = [finding, ...(input.findings.folded?.[finding.id] ?? [])]
+  if (members.some((one) => one.source.lens === 'security')) return 'From the security check.'
+  if (question && members.some((one) => isIntentOrClaimFinding(one.source.lens, one.claim))) {
+    return 'It is about what the pull request says it does.'
+  }
+  // nothing approves a merged pull request, and nobody their own
+  const strict = input.merged === null && !input.own ? STRICT_WHY : ''
+  if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : strict
+  if (mustFix === undefined) return 'PRowlet did not settle whether it can follow.'
+  return mustFix.must ? '' : strict
+}
+
+const lastLine = (finding: CleanedFinding): number | null =>
+  finding.line === null ? null : (finding.endLine ?? finding.line)
+
+/** Whether `other` lies wholly inside the lines `kept` points at. */
+function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
+  const keptLast = lastLine(kept)
+  const otherLast = lastLine(other)
+  if (kept.path !== other.path) return false
+  // two findings about one file as a whole point at one place
+  if (kept.outside !== undefined && other.outside !== undefined) return true
+  if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
+    return false
+  }
+  return other.line >= kept.line && otherLast <= keptLast
+}
+
+/** Where the findings folded into `kept` point outside its own lines, ordered by path then line. */
+export function otherPlaces(
+  kept: CleanedFinding,
+  folded: PublishFindings['folded'],
+): CleanedFinding[] {
+  const members =
+    folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
+  return members
+    .filter((member) => !insideKept(kept, member))
+    .sort(
+      (a, b) =>
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        (lastLine(a) ?? 0) - (lastLine(b) ?? 0),
+    )
+}
+
+/** A word that ends in a full stop without ending the sentence: `e.g.`, `i.e.`, `etc.`, `vs.`. */
+const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs)\.$/i
+
+/** The longest a nit's first sentence runs before it is cut. */
+const MAX_FIRST_SENTENCE = 200
+
+/**
+ * The body up to its first sentence end (a full stop, `!` or `?` followed by a space or the end, outside a code
+ * span, and not the stop of `e.g.`, `i.e.`, `etc.` or `vs.`; a dot inside `config.ts` or `v1.2` is never followed by a space), or its first 200 characters followed by an ellipsis when that comes first. A cut never leaves a code span
+ * or an escape half open.
+ */
+export function firstSentence(body: string): string {
+  const flat = body.replace(/\s+/g, ' ').trim()
+  const chars = [...flat]
+  let inCode = false
+  let end = chars.length
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '`') inCode = !inCode
+    else if (
+      !inCode &&
+      '.!?'.includes(chars[i] as string) &&
+      (i + 1 === chars.length || chars[i + 1] === ' ') &&
+      !ABBREVIATION.test(chars.slice(Math.max(0, i - 5), i + 1).join(''))
+    ) {
+      end = i + 1
+      break
+    }
+  }
+  if (end <= MAX_FIRST_SENTENCE) return chars.slice(0, end).join('')
+  let kept = chars.slice(0, MAX_FIRST_SENTENCE)
+  if (kept.filter((c) => c === '`').length % 2 === 1) kept = kept.slice(0, kept.lastIndexOf('`'))
+  while (kept.at(-1) === '\\' && kept.filter((c) => c === '\\').length % 2 === 1) kept.pop()
+  return `${kept.join('').trimEnd()}\u2026`
+}
+
+/**
+ * A finding as the review lists it. With `full` its text stands under it, unless a comment on its line says it; a nit
+ * shown short keeps its first sentence (`short`) and the places folded into it.
+ */
+export function textFinding(
+  input: TextSource,
+  finding: CleanedFinding,
+  { full, onLine, why }: { full: boolean; onLine: boolean; why?: string },
+): TextFinding {
+  const compact = !isAboveNit(finding.severity) && input.nitDetail !== 'full'
+  const text = compact
+    ? input.nitDetail === 'short'
+      ? firstSentence(finding.body) || null
+      : null
+    : full
+      ? finding.body
+      : null
+  const diagram = !compact && full && input.diagrams ? (finding.diagram ?? null) : null
+  const also = compact || full ? otherPlaces(finding, input.findings.folded) : []
+  return {
+    title: finding.title,
+    path: finding.path,
+    line: finding.line,
+    endLine: finding.endLine,
+    text,
+    fix: null,
+    onLine,
+    ...(why ? { why } : {}),
+    ...(also.length === 0
+      ? {}
+      : {
+          also: also.map((place) => ({
+            path: place.path,
+            line: place.line,
+            endLine: place.endLine,
+            ...(place.outside === undefined ? {} : { outside: place.outside }),
+          })),
+        }),
+    ...(diagram === null ? {} : { diagram }),
+    ...(finding.outside === undefined ? {} : { outside: finding.outside }),
+  }
+}
+
+/** A path that can be named as it is: nothing in it reads as markup, a mention or a reference. */
+const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/
+
+/**
+ * Where one signal stands, in PRowlet's words. A line number and a plain path are all that is taken from the pull
+ * request: never the text that matched, and no file name the scan flagged or that could read as markup.
+ */
+function scanPlace(stop: ScanStop, all: readonly ScanStop[]): ScanPlaceText {
+  const line = stop.line === undefined ? '' : `, line ${stop.line}`
+  switch (stop.source) {
+    case 'title':
+      return { words: 'the title' }
+    case 'body':
+      return { words: `the description${line}` }
+    case 'commit':
+      return {
+        words: `${stop.commit === undefined ? 'a commit message' : `the message of commit ${stop.commit}`}${line}`,
+      }
+    case 'file-name':
+      return { words: 'the name of a changed file' }
+    case 'added-line': {
+      const { path } = stop
+      const named =
+        path !== undefined &&
+        PLAIN_PATH.test(path) &&
+        !all.some((other) => other.source === 'file-name' && other.path === path)
+      return { path: named ? path : null, line: stop.line ?? null }
+    }
+    default:
+      return { words: 'the pull request' }
+  }
+}
+
+function scanOf(hold: TextSource['scanHold']): ReviewTextInput['scan'] {
+  if (hold === null) return null
+  const { places } = hold
+  if (places === null) return { places: null, more: 0 }
+  return {
+    places: places.signals.map((stop) => scanPlace(stop, places.signals)),
+    more: places.total - places.signals.length,
+  }
+}
+
+/** Every file read only in the diff, once, with what is to be said of it. */
+function diffOnly(input: TextSource): DiffOnlyFile[] {
+  const files = new Map<string, DiffOnlyFile>()
+  const add = (paths: readonly string[], mark?: DiffOnlyFile['mark']): void => {
+    for (const path of paths) files.set(path, mark === undefined ? { path } : { path, mark })
+  }
+  add(input.notOpened)
+  add(input.openedOnly ?? [], 'opened')
+  add(input.binary, 'binary')
+  add(input.deleted, 'deleted')
+  return [...files.values()]
+}
+
+function readOf(input: TextSource): ReadAmount {
+  const files = diffOnly(input)
+  const big = input.howRead
+  const total = Math.max(input.changedFiles, files.length)
+  const unread = new Set([...files.map((file) => file.path), ...(big?.notReached ?? [])])
+  return {
+    total,
+    inFull: big?.read?.full ?? Math.max(0, total - unread.size),
+    ...(big?.read === undefined ? {} : { lightly: big.read.lightly, inPart: big.read.inPart }),
+    diffOnly: files,
+    ...(big === undefined
+      ? {}
+      : {
+          big: {
+            lines: big.lines,
+            unread: big.unread,
+            outOfMoney: big.outOfMoney,
+            nothingLooked: big.nothingLooked,
+          },
+        }),
+  }
+}
+
+/** Why a Comment is not an approval, in the words its reader may be told; null when it is not to be said. */
+function notApprovedOf(input: TextSource, posted: boolean): NotApproved | null {
+  const why = input.notApproved
+  if (input.merged !== null || input.own) return null
+  const second = why === 'light_read' || why === 'not_reread'
+  if (input.headline === 'findings') return second ? { kind: 'second_reading' } : null
+  if (input.headline !== 'short') return null
+  // with a scan match the reason is said on its own; the owner's own review, or their being taken off the reviewers,
+  // is between the owner and PRowlet
+  if (input.scanHold !== null || why === 'own_review' || why === 'taken_off') return null
+  if (second) return { kind: 'second_reading' }
+  if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
+    return { kind: 'unread' }
+  }
+  if (posted && why === 'state' && onlyChecksRunning(input.stateNotes)) {
+    return { kind: 'checks_running' }
+  }
+  return {
+    kind: 'because',
+    reason: posted
+      ? publicNotApprovedSentence(why, input.stateNotes, input.howRead?.outOfMoney)
+      : notApprovedSentence(why, input.stateNotes),
+  }
+}
+
+/**
+ * The state notes a review lists: a posted one only those that stop an approval and are about the pull request. What
+ * the lead already says is left out, and where something has to be fixed first nothing speaks of an approval.
+ */
+function notesOf(
+  input: TextSource,
+  posted: boolean,
+  lead: NotApproved | null,
+  fixing: boolean,
+): string[] {
+  // every state note is about approving, which nobody can do to their own pull request
+  if (input.own) return []
+  const said = lead?.kind === 'because' ? lead.reason : ''
+  const kept = input.stateNotes.filter((note) => {
+    if (fixing) return !/approv/i.test(note.text)
+    if (lead?.kind === 'checks_running') return note.because !== CHECKS_RUNNING_CLAUSE
+    return note.because === undefined || !said.split('; ').includes(note.because)
+  })
+  if (!posted) return kept.map((note) => note.text)
+  const lines = publicStateLines(kept, said)
+  return fixing ? lines.filter((line) => !/approv/i.test(line)) : lines
+}
+
+function resultOf(headline: Headline): ReviewResult {
+  if (headline === 'requested') return 'changes_requested'
+  if (headline === 'short' || headline === 'findings') return 'comment'
+  return headline
+}
+
+const bySeverity = (a: CleanedFinding, b: CleanedFinding): number =>
+  SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity)
+
+export function reviewTextInput(
+  input: TextSource,
+  onLine: ReadonlySet<CleanedFinding>,
+  posted: boolean,
+  fit: Fit,
+): ReviewTextInput {
+  const result = resultOf(input.headline)
+  const { blocking, questions, dropped, nits } = input.findings
+  const first = fixFirstIds(input)
+  const asks = requestingIds(input)
+  const requesting = blocking.filter((finding) => asks.has(finding.id))
+  const marked = [...blocking, ...questions]
+    .filter((finding) => first.has(finding.id) && !asks.has(finding.id))
+    .sort(bySeverity)
+  const asked = new Set(questions)
+  const listed = (finding: CleanedFinding, why?: string): TextFinding =>
+    textFinding(input, finding, {
+      full: fit.full.has(finding),
+      onLine: onLine.has(finding),
+      ...(why === undefined ? {} : { why }),
+    })
+  const urgent = (finding: CleanedFinding): TextFinding => {
+    const question = asked.has(finding)
+    const why = [question ? QUESTION_WHY : '', whyFirst(input, finding, question)]
+    return listed(finding, why.filter((part) => part !== '').join(' '))
+  }
+  const approving = result === 'approved' || result === 'approved_with_comments'
+  const rest = blocking.filter((finding) => !asks.has(finding.id) && !first.has(finding.id))
+  // Nothing can be said to wait when the owner does not have PRowlet say what to fix first, or a serious finding
+  // stands and none was named.
+  const unranked =
+    !approving &&
+    (!input.fixFirst ||
+      (first.size === 0 && rest.some((f) => f.severity === 'major' || f.severity === 'blocker')))
+  const fixFirst = requesting.length > 0 ? requesting : marked
+  const lead = notApprovedOf(input, posted)
+  const fixing = fixFirst.length > 0
+  const read = readOf(input)
+  // the lead says the reason only where nothing else takes its place
+  const spoken =
+    !fixing && input.scanHold === null && input.hidden === null && !read.big?.nothingLooked
+  const since = input.since
+  const dismissed: readonly DismissedNote[] = since?.dismissed ?? []
+  const lenses = [...new Set(input.lensesRan)]
+  if ((input.openedOnly ?? []).length > 0) lenses.push('reading')
+  const from = (list: readonly CleanedFinding[], lens: string): number =>
+    list.filter((finding) => finding.source.lens === lens).length
+  const limit = Math.min(input.footerFiles ?? Infinity, fit.files)
+  const shownNits = nits.filter((nit) => input.foldNits || !onLine.has(nit))
+  return {
+    result,
+    audience: input.own ? 'own' : posted ? 'posted' : 'private_draft',
+    ownerLogin: input.ownerLogin,
+    repo: input.job.repo,
+    head: input.reviewedHead,
+    merged: input.merged,
+    askedAgain: (input.again ?? 0) > 0,
+    tookBack: input.tookBack === true,
+    fixFirst: requesting.length > 0 ? requesting.map((f) => listed(f)) : marked.map(urgent),
+    alsoFixFirst: requesting.length > 0 ? marked.map(urgent) : [],
+    questions: questions.filter((f) => !first.has(f.id)).map((f) => listed(f)),
+    canWait: (unranked ? [...rest].sort(bySeverity) : rest).map((f) => listed(f)),
+    unranked,
+    nits: shownNits.slice(0, fit.nits).map((f) => listed(f)),
+    nitsLeftOut: Math.max(0, shownNits.length - fit.nits),
+    ruledOut: dropped.map((f) => listed(f)),
+    since:
+      since === undefined
+        ? null
+        : {
+            fixed: since.fixed,
+            fixedCount: since.fixed.length + since.moreFixed,
+            openCount: since.open.length + since.moreOpen,
+          },
+    setAside: {
+      byOwner:
+        dismissed.filter((entry) => entry.raised === undefined).length +
+        (since?.moreDismissed ?? 0),
+      byNote: since?.noteAside ?? 0,
+      cameBack: dismissed.filter((entry) => entry.raised !== undefined),
+    },
+    notApproved: lead,
+    scan: scanOf(input.scanHold),
+    hidden:
+      input.hidden === null || input.hidden.places.length === 0
+        ? null
+        : {
+            places: input.hidden.places.map((place) => ({
+              character: codePointLabel(place.cp),
+              path: place.path,
+              line: place.line,
+            })),
+            more: input.hidden.more,
+          },
+    read,
+    passes: lenses.map((lens) => ({
+      lens,
+      found: from(blocking, lens),
+      questions: from(questions, lens),
+      nits: from(nits, lens),
+    })),
+    ...(input.unfinishedLists === undefined ? {} : { unfinishedLists: input.unfinishedLists }),
+    riskKinds: input.riskKinds ?? [],
+    run: input.run,
+    team: input.team ?? null,
+    footerStyle: input.footerStyle ?? 'full',
+    footerFiles: limit === Infinity ? null : limit,
+    notes: notesOf(input, posted, spoken ? lead : null, fixing),
+    titlesOnly: fit.titlesOnly,
+    redacted: fit.redacted,
+    prowletAddress: input.prowletAddress,
+  }
+}

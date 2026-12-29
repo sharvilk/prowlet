@@ -48,7 +48,11 @@ export type TextFinding = TextPlace & {
 
 export type NotApproved =
   /** A clause of PRowlet's own, for example `there is a merge conflict`. */
-  { kind: 'because'; reason: string } | { kind: 'checks_running' } | { kind: 'second_reading' }
+  | { kind: 'because'; reason: string }
+  /** Changed files were not opened, which is what a short count of files read is put down to. */
+  | { kind: 'unread' }
+  | { kind: 'checks_running' }
+  | { kind: 'second_reading' }
 
 export type DiffOnlyFile = { path: string; mark?: 'deleted' | 'binary' | 'opened' }
 
@@ -99,6 +103,10 @@ export type ReviewTextInput = {
    */
   unranked?: boolean
   nits: readonly TextFinding[]
+  /** Nits the size limit leaves no room to list; they are counted. */
+  nitsLeftOut?: number
+  /** For `approved_later`: the review of this commit holds small comments. */
+  commentsAbove?: boolean
   /** Findings the double check ruled out, shown in a private draft so that none is lost. */
   ruledOut: readonly TextFinding[]
   since: {
@@ -338,6 +346,9 @@ function notApprovedSentences(input: ReviewTextInput): string | null {
   if (why.kind === 'second_reading') {
     return 'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
   }
+  if (why.kind === 'unread') {
+    return 'Not approved: some changed files were reviewed from the diff only.'
+  }
   return `Not approved: ${why.reason}.`
 }
 
@@ -401,8 +412,10 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
         : `${read.inFull} of ${read.total} files ${plural(read.inFull, 'was', 'were')} read in full`
     const other =
       read.big === undefined && read.inFull > 0 ? `, the other ${rest} only in the diff` : ''
-    const tail = input.audience === 'own' || reason === null ? '.' : ', so this is not approved.'
-    return [`${counts}${other}${tail}`, lastTime(input.since)]
+    if (reason !== null && input.notApproved?.kind === 'unread') {
+      return [`${counts}${other}, so this is not approved.`, lastTime(input.since)]
+    }
+    return [`${counts}${other}.`, lastTime(input.since), reason]
   }
   return [allRead(read.total), lastTime(input.since), reason]
 }
@@ -416,12 +429,9 @@ function allRead(total: number): string {
 
 function approvedLead(input: ReviewTextInput): (string | null)[] {
   if (input.result === 'approved_later') {
-    const n = input.canWait.length
     return [
       'What held the approval back has cleared.',
-      n === 0
-        ? null
-        : `The ${n === 1 ? 'small comment is' : `${n} small comments are`} in the review of this commit above.`,
+      input.commentsAbove ? 'The small comments are in the review of this commit above.' : null,
     ]
   }
   const { canWait } = input
@@ -453,7 +463,10 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
         : `${capital(inDigits(n))} of its problems ${plural(n, 'is', 'are')} still there.`,
     ]
   }
+  // a later look at the same commit knows by this sentence that the scan matched it
+  const scanned = input.scan !== null && input.audience !== 'own' && input.merged === null
   return [
+    scanned ? SCAN_HELD_SENTENCE : null,
     `${n === 1 ? 'One problem has' : `${n === 0 ? 'The' : n} problems have`} to be fixed before this merges.`,
     `This request goes away by itself once a review of a new commit finds none of these problems and nothing new at this level; @${input.ownerLogin} can also dismiss it.`,
   ]
@@ -576,10 +589,15 @@ function foldOfFindings(
   findings: readonly TextFinding[],
   at: Places,
   summary: (n: number) => string,
+  leftOut = 0,
 ): Block[] {
-  if (findings.length === 0) return []
+  if (findings.length + leftOut === 0) return []
   const items = findings.map((finding) => itemOf(finding, at, id === 'nits'))
-  return [{ kind: 'fold', id, summary: summary(findings.length), lines: [], items }]
+  if (leftOut > 0) {
+    const what = plural(leftOut, 'more nit', 'more nits')
+    items.push({ line: `and ${leftOut} ${what}`, detail: null })
+  }
+  return [{ kind: 'fold', id, summary: summary(findings.length + leftOut), lines: [], items }]
 }
 
 function readWords(read: ReadAmount): string {
@@ -612,7 +630,7 @@ function diffOnlyLines(input: ReviewTextInput): string[] {
     if (held === undefined) folders.set(folder, [file])
     else held.push(file)
   }
-  if (folders.size === 0 || input.footerFiles === 0) return []
+  if (folders.size === 0) return []
   let room = input.footerFiles ?? Infinity
   const lines: string[] = []
   let cut = 0
@@ -842,6 +860,13 @@ function notes(input: ReviewTextInput): Block[] {
 
 // ── The review ───────────────────────────────────────────────────────────────────────────────────
 
+/** How many characters a finding's text adds under its line, at most: every file is named by its whole path. */
+export function detailLength(finding: TextFinding, input: Places['input']): number {
+  const detail = detailOf(finding, { input, name: (path) => path }, false)
+  // the item's indent is at most four characters a line, and a blank line stands before and after it
+  return detail === null ? 0 : indent(detail, 4).length + 3
+}
+
 export function reviewBlocks(input: ReviewTextInput): Block[] {
   const findings = [
     ...input.fixFirst,
@@ -870,7 +895,13 @@ export function reviewBlocks(input: ReviewTextInput): Block[] {
     ...(said === '' ? [] : [{ kind: 'lead', text: said } as const]),
     ...sections(input, at),
     ...notes(input),
-    ...foldOfFindings('nits', input.nits, at, (n) => `${n} ${plural(n, 'nit', 'nits')}`),
+    ...foldOfFindings(
+      'nits',
+      input.nits,
+      at,
+      (n) => `${n} ${plural(n, 'nit', 'nits')}`,
+      input.nitsLeftOut,
+    ),
     ...foldOfFindings('ruled_out', input.ruledOut, at, (n) => `${n} looked at and ruled out`),
     ...aboutFold(input),
     footer(input),

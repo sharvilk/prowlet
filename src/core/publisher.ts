@@ -275,7 +275,7 @@ export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
 /** What the posted review says of how a big pull request was read, and what it left out. */
 export type HowRead = Pick<
   BigRead,
-  'lines' | 'notReached' | 'outOfMoney' | 'partial' | 'nothingLooked' | 'unread'
+  'lines' | 'notReached' | 'outOfMoney' | 'partial' | 'nothingLooked' | 'unread' | 'read'
 >
 
 const NOTHING_LOOKED = 'Nothing of this large pull request was looked at.'

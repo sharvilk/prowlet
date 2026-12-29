@@ -156,7 +156,7 @@ const BIG: ReviewTextInput['read'] = {
 const CASES: Readonly<Record<string, string>> = {
   'approved-with-small-comments': review(APPROVED_COMMENTS),
   'approved-nothing-to-say': review({ result: 'approved' }),
-  'approved-later': review({ result: 'approved_later', canWait: [NEGATIVE, LIMIT] }),
+  'approved-later': review({ result: 'approved_later', commentsAbove: true }),
   'something-to-fix-second-review': review(SECOND),
   'only-questions': review({
     questions: [TABLE, AMOUNT],
@@ -177,7 +177,7 @@ const CASES: Readonly<Record<string, string>> = {
   }),
   'not-everything-read': review({
     read: SOME_UNREAD,
-    notApproved: { kind: 'because', reason: 'some changed files were reviewed from the diff only' },
+    notApproved: { kind: 'unread' },
   }),
   'something-to-fix-while-checks-run': review({
     fixFirst: [TWICE],
