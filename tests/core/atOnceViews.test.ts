@@ -64,6 +64,9 @@ describe('why a queued review waits', () => {
     const state = line(3, { bigWait: { behind: 1, ids: [9] } })
     assert.equal(waitingFacts(next, [reading(1), next], state).waits, 'big')
     assert.equal(waitingFacts(next, [reading(2), next], state).waits, undefined)
+    // ended: the job is there, and no longer under review
+    const ended = job(1, { state: 'done' })
+    assert.equal(waitingFacts(next, [ended, next], state).waits, undefined)
     assert.equal(waitingFacts(job(8), [reading(1), job(8)], state).waits, undefined)
   })
 

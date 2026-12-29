@@ -152,6 +152,13 @@ describe('the count and the spoken name', () => {
     }
   })
 
+  it('names how many are under review only with several places', () => {
+    const queue = { reviewing: 2, queued: 0, backlog: 0, failed: 0 }
+    assert.equal(spoken({ health: { places: 3, queue } }), 'PRowlet, reviewing 2 pull requests')
+    // one place: a big review standing aside makes two, in today's words
+    assert.equal(spoken({ health: { queue } }), 'PRowlet, reviewing a pull request')
+  })
+
   it('names the icon in words, the count included', () => {
     assert.equal(spoken({}), 'PRowlet, all clear')
     assert.equal(spoken({ needsYou: waiting(1) }), 'PRowlet, 1 pull request needs you')

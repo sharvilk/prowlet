@@ -3915,6 +3915,13 @@ describe('several reviews at once in the terminal', () => {
     assert.match((await h.run('inbox')).out, /the service stopped while reviews were running/)
   })
 
+  it('one review cut off is said in the singular, whatever the places', async () => {
+    const h = running(3, 1, 0)
+    h.setLock({ held: false })
+    assert.match((await h.run('status')).out, /interrupted {2}a review was cut off; it goes back/)
+    assert.match((await h.run('inbox')).out, /the service stopped while a review was running/)
+  })
+
   it('inbox counts them of the places', async () => {
     assert.match((await running(3, 2, 1).run('inbox')).out, /2 of 3 reviewing · 1 queued/)
   })
