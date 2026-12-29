@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A review that could approve no longer ends as a Comment only because the extra reading pass answered before it had
+  opened its files. The unread files now go out in lists of at most 8, one pass after another, and what is still unread
+  or read in part is asked for once more, naming the changed lines. At most 8 such passes run in a review (in each part
+  of a large one), within the same money limit and time limit per pass, and none once nothing could be approved. The
+  reading pass for documents and tests gets the same second try. A review with many unread files now costs more and
+  takes longer.
+
 ### Changed
 
 - The menu bar shows the owl alone, with no number beside it. A tilted head says that pull requests need you; how many

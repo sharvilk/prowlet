@@ -55,7 +55,8 @@ import {
   topUpPrompt,
   tracePrompt,
 } from './prompts.js'
-import type { IntentInput, PromptNote, TopUpTarget } from './prompts.js'
+import type { IntentInput, PromptNote } from './prompts.js'
+import { inBatches, topUpTargets, unrepeated } from './topUp.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import type { Effort } from './usage.js'
@@ -218,8 +219,8 @@ export type BigContext = {
   timeouts: { traceMs: number; lensMs: number; topupMs: number }
   trace: boolean
   topUp: boolean
-  /** Asked before a part's top-up: true when it would open files for an approval nothing can give any more. */
-  topUpMoot(): Promise<boolean>
+  /** Asked before every pass of a part's top-up: true when what it opened could change nothing. */
+  readingGainsNothing(): Promise<boolean>
   keep(findings: readonly Finding[]): Finding[]
   addSignals(signals: TextSignals): void
   reads(calls: readonly ToolCall[]): void
@@ -427,7 +428,14 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (ran.kept?.taken === false) ran.kept.save(read)
     ctx.addSignals(read.signals)
     ctx.reads(ran.value.toolCalls)
-    const findings = ctx.keep(read.findings)
+    const kept = ctx.keep(read.findings)
+    const findings =
+      pass === 'top-up'
+        ? unrepeated(
+            kept,
+            ctx.found.flatMap((one) => (one.lens === 'top-up' ? one.findings : [])),
+          )
+        : kept
     ctx.found.push({ lens, findings })
     entry.ran++
     entry.findings += findings.length
@@ -464,27 +472,34 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   const partSpent = (): boolean =>
     big.scope !== null && ctx.spentUsd() - big.scope.startSpent >= big.scope.totalUsd - SPENT_USD
 
-  /** Opens what the part's passes left unread of its files, as the ordinary review's top-up does. */
+  /** Opens what the part's passes left unread of its files, as the ordinary review's top-up does (topUp.ts). */
   async function topUp(files: readonly BigFile[], diff: string): Promise<BigStop | null> {
-    if (!ctx.topUp || stopped || partSpent()) return null
+    if (!ctx.topUp) return null
     const own = new Set(files.map((f) => comparablePath(f.path)))
-    const targets: TopUpTarget[] = ctx
-      .coverage()
-      .required.filter(
-        (f) => !f.covered && f.unreadable === undefined && own.has(comparablePath(f.path)),
-      )
-      .map((f) => ({
-        path: f.path,
-        hunks: f.hunks.filter((h) => !h.covered).map(({ start, end }) => ({ start, end })),
-      }))
-    if (targets.length === 0 || (await ctx.topUpMoot())) return null
-    const ran = await finder(
-      'top-up',
-      topUpPrompt({ title: author.title, diff }, targets),
-      ['top-up'],
-      { timeoutMs: ctx.timeouts.topupMs },
-    )
-    return typeof ran === 'object' ? ran : null
+    let ended: BigStop | null = null
+    await inBatches({
+      unread: () => topUpTargets(ctx.coverage()).filter((t) => own.has(comparablePath(t.path))),
+      gainless: async () => stopped || partSpent() || (await ctx.readingGainsNothing()),
+      ask: async (batch, left) => {
+        const before = partBroke
+        partBroke = false
+        const ran = await finder(
+          'top-up',
+          topUpPrompt({ title: author.title, diff }, batch),
+          Array<PassName>(left).fill('top-up'),
+          { timeoutMs: ctx.timeouts.topupMs },
+        )
+        const overCap = partBroke
+        partBroke ||= before
+        if (typeof ran === 'object') {
+          ended = ran
+          return 'stop'
+        }
+        if (ran) return 'read'
+        return overCap ? 'stop' : 'failed'
+      },
+    })
+    return ended
   }
 
   /** The glance: what is left for the parts, or its least from what is kept aside. It costs little. */

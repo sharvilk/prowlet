@@ -62,6 +62,12 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number]
 
 /** True for minor, major and blocker: the findings that stop an approval. */
+/** Whether two findings' line ranges touch; a finding without a line overlaps nothing. */
+export function overlap(a: Finding, b: Finding): boolean {
+  if (a.line === null || b.line === null) return false
+  return a.line <= (b.endLine ?? b.line) && b.line <= (a.endLine ?? a.line)
+}
+
 export function isAboveNit(severity: Severity): boolean {
   return severity !== 'nit'
 }

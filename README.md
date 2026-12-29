@@ -219,7 +219,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  1 correctness ─► 2 intent ─► 3 security ─► (scrutiny, only for risky files)
    │               each reads what its question needs, outside the diff too: callers, models, configuration
    ▼
- top-up            only when an approval could follow and a changed file is still unread
+ top-up            only when an approval could follow and a changed file is still unread: a few files a pass: a few files a pass
    ▼
  follow-up         only when an earlier review of this pull request left findings: each problem is checked at
    │               this commit and is fixed (with the code that fixes it quoted) or still there
@@ -1047,14 +1047,16 @@ lenses_disagree = "hold"` skips the pass, and every split then counts at its hig
 the lenses; they join the lenses' findings afterwards. Every pass decides for itself what to read, and is driven to read
 what matters: the callers, the code a changed line calls, the models and the sibling code. The trace is the biggest
 pass; `[review] trace = false` leaves it out and `trace_model` picks its model. If some files or changed lines are still
-unopened after the lenses, one extra short top-up pass opens just those (never more than one per review). What the
+unopened after the lenses, short top-up passes open just those, at most 8 files each, and ask once more for what is
+still unread or read in part (at most 8 passes in a review, or in a part of a large one), so a review with many unread
+files costs more and takes longer. What the
 reviewer opened never sends a review to you: the footer says which files were reviewed from the diff only, and only an
 approval needs every required file read in full (`approve_requires_full_read`, default `true`; otherwise the review
 posts as a Comment with one line saying why it was not approved). The top-up pass runs only where an approval could
 follow (`topup = "for_approval"`, the default; `"always"` and `"never"` are the other values); since it decides before
 the verifier, only a lens's major or blocker stops it under the default `balanced` mode, because a minor can still be
 approved with comments (under `strict`, a minor stops it too while `lowered_holds_approval` is on, since a minor may be
-lowered to a nit that holds). If an approval is still held only because ordinary documentation or test files were not opened in full (at most 8 files, none a sensitive file, an agent instruction file or a workflow, and no other file in the change unread or sensitive), one more small pass, the reading pass, opens just those files before the guard decides: it adds no finding, it counts a file only when the Reads prove it was read in full, and it is one short extra pass, counted in `prowlet usage` with the review's other passes and listed as "Reading", with its cost, on the pull request's page in the window (`read_docs_and_tests = false` in the repository's entry turns it off, and `approve_requires_full_read = false` makes it moot). A top-up that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; a top-up
+lowered to a nit that holds). If an approval is still held only because ordinary documentation or test files were not opened in full (at most 8 files, none a sensitive file, an agent instruction file or a workflow, and no other file in the change unread or sensitive), one more small pass, the reading pass, opens just those files before the guard decides: it adds no finding, it counts a file only when the Reads prove it was read in full, and it is one short extra pass (two when the first leaves a file unread), counted in `prowlet usage` with the review's other passes and listed as "Reading", with its cost, on the pull request's page in the window (`read_docs_and_tests = false` in the repository's entry turns it off, and `approve_requires_full_read = false` makes it moot). A top-up pass that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; one
 that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
 throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's
 switch-off and a tool the sandbox does not allow count an attempt and go through the circuit breaker; a read outside the

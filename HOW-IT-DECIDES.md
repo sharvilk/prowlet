@@ -141,6 +141,25 @@ between its parts instead, so the small ones do not wait for all of it (0.1.0-be
 **Settings:** `big_min_lines`, `big_min_files` and `big_review_budget_usd` in `[review]`, `max_reviews_per_day` in
 `[schedule]`.
 
+### An approval needs every file read, so what was skipped is asked for again
+
+**Decided.** An approval is given only when every changed file that can be opened was read, proven from what the reading
+tool was asked for, never from what the model says. Where the passes left files unread, further short passes open them,
+at most 8 files each, and ask once more for what is still unread or read in part; at most 8 such passes in a review, or
+in a part of a big one. They run only while an approval could follow.
+
+**Why.** One pass used to be handed the whole list and told to open every file first. It answered early: with up to 10
+files it opened nearly all, with more than 20 often a handful (1 of 44, 4 of 29 in a day's 22 such passes, none with an
+error). The review then ended as a comment although nothing else stood in the way.
+
+**Cost.** A review with many unread files now pays for several passes where it paid for one, and takes longer. With a
+money limit they share what is left, and stop when it is spent. A file skipped twice stays unread and the review says so.
+
+**Considered:** counting a file as read because the model saw its diff. Turned down: an approval would then rest on the
+model's word, and on the changed lines without the code around them.
+
+**Settings:** `topup` and `approve_requires_full_read` in the repository's entry, `[timeouts] topup_minutes`.
+
 ### A big review keeps the parts it has finished
 
 **Released in 0.1.0-beta.23.** After a new commit, a usage limit or a restart in the middle, a part nothing touched is not

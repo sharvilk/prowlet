@@ -8,11 +8,11 @@
 //   1 correctness lens ─► 2 intent lens ─► 3 security lens ─► 4 scrutiny lens (only if a changed file is on the risk list)
 //        │                      each answer ─► findings (validated), each pass's Reads recorded
 //        ▼   every lens decides for itself what to read; coverage is then worked out from the Reads
-//   files or hunks still unread? yes ─► top-up: one extra pass that only opens them (at most one per
-//        │                              review; under the default `balanced` mode only a lens's major or blocker
-//        │                              stops it: a minor can be approved with comments, and the verifier may
-//        │                              refute a trace candidate; under `strict` a minor stops it too);
-//        │                              its findings join the panel like a lens's
+//   files or hunks still unread? yes ─► top-up: extra passes that only open them, a few files each, and once
+//        │                              more for what is still unread (topUp.ts; under the default `balanced` mode
+//        │                              only a lens's major or blocker stops them: a minor can be approved with
+//        │                              comments, and the verifier may refute a trace candidate; under `strict` a
+//        │                              minor stops them too); their findings join the panel like a lens's
 //        ▼
 //   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
 //        │   any finding above a nit?  no ─► skip 4 and 5
@@ -97,6 +97,7 @@ import {
   SEVERITIES,
   addSignals,
   isAboveNit,
+  overlap,
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
@@ -136,7 +137,8 @@ import {
   topUpPrompt,
   tracePrompt,
 } from './prompts.js'
-import type { TiebreakUnit, TopUpTarget } from './prompts.js'
+import type { TiebreakUnit } from './prompts.js'
+import { inBatches, TOPUP_MAX_ASKS, topUpTargets, unrepeated } from './topUp.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import { isLighterEffort } from './usage.js'
 import type { Effort } from './usage.js'
@@ -409,19 +411,6 @@ const HARD_OPTIONAL_FAILURES: ReadonlySet<FailureKind> = new Set([
 ])
 
 /**
- * What the top-up must still open: each required file no Read covered in full, with the changed hunks no Read
- * covered. A file with no hunks at all (a rename or a mode change) gets an empty list, which means "all of it".
- */
-function topUpTargets(coverage: Coverage): TopUpTarget[] {
-  return coverage.required
-    .filter((file) => !file.covered && file.unreadable === undefined)
-    .map((file) => ({
-      path: file.path,
-      hunks: file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end })),
-    }))
-}
-
-/**
  * Whether the findings that stand would still let a review approve, as far as what the read pass could change: under
  * `strict` any finding above a nit holds, otherwise only a major, a blocker or a finding of
  * the security lens does.
@@ -482,11 +471,6 @@ function splitCanForm(findings: readonly PanelFinding[]): boolean {
         isAboveNit(b.lensSeverity),
     ),
   )
-}
-
-function overlap(a: Finding, b: Finding): boolean {
-  if (a.line === null || b.line === null) return false
-  return a.line <= (b.endLine ?? b.line) && b.line <= (a.endLine ?? a.line)
 }
 
 /** One work item per finding. Nothing is merged: two findings that look alike are still verified one by one. */
@@ -960,10 +944,6 @@ async function runPasses(
     return ended
   }
   const mergedNow = async (): Promise<boolean> => (await endedNow()) === 'merged'
-  /** A top-up that runs only for an approval opens nothing on a merged pull request. */
-  const topUpMoot = async (): Promise<boolean> =>
-    (options.topup ?? 'for_approval') === 'for_approval' && (await mergedNow())
-
   const keeper: PassKeeper | null =
     big === null || options.keptPasses === undefined || deps.hash === undefined
       ? null
@@ -1493,6 +1473,44 @@ async function runPasses(
   }
   if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
 
+  const topUpFindings = (): Finding[] =>
+    found.flatMap((one) => (one.lens === 'top-up' ? one.findings : []))
+
+  // Reading only decides whether an approval is allowed, so by default the top-up runs only while the review could
+  // approve: no finding that will surely hold, nothing that can never be opened, no refused forbidden tool, the
+  // settings allow an approval and the pull request is not merged. The decision comes before the verifier, so it
+  // counts only what the verifier cannot take off the table: a lens's major or blocker (a minor may be lowered to a
+  // nit, which holds nothing unless the repository sets `lowered_holds_approval = true`; with it on, a minor counts
+  // only under `strict`, since the other modes can approve a confirmed minor with comments), and a trace candidate
+  // only under `refuted_holds_approval = "all"` (otherwise the verifier can refute it, and a refuted one holds
+  // nothing). A finding that does hold blocks later, at the cost of that extra reading.
+  const mode = options.topup ?? 'for_approval'
+  const traceHolds = options.refutedHoldsApproval === 'all'
+  // A lens minor surely holds only where nothing can approve it: under `strict` (or a mode this version does not
+  // know) a minor that stays a minor blocks, and one lowered to a nit holds too. Under `balanced` and `lenient` a
+  // confirmed minor is approved with comments, so the top-up still runs for it.
+  const approvalMode: unknown = options.approvalMode
+  const minorHolds =
+    options.loweredHoldsApproval === true &&
+    approvalMode !== undefined &&
+    approvalMode !== 'balanced' &&
+    approvalMode !== 'lenient'
+  const surelyHolds = (lens: LensName, severity: Severity): boolean => {
+    if (lens === 'trace') return traceHolds && isAboveNit(severity)
+    return minorHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'
+  }
+  const couldApprove = (): boolean =>
+    options.approvalPossible !== false &&
+    !found.some(({ lens, findings }) =>
+      findings.some((finding) => surelyHolds(lens, finding.severity)),
+    ) &&
+    !coverageOf(coverageCalls).required.some((file) => file.unreadable !== undefined)
+  /** Asked before every pass of the top-up: what it opened could change nothing. */
+  const readingGainsNothing = async (): Promise<boolean> =>
+    mode === 'never' ||
+    forbiddenRefused > 0 ||
+    (mode === 'for_approval' && (!couldApprove() || (await mergedNow())))
+
   let bigDone: BigDone | null = null
   if (big !== null) {
     const done = await runBigFinders({
@@ -1528,7 +1546,7 @@ async function runPasses(
       },
       trace: options.trace !== false,
       topUp: options.topup !== 'never' && options.approvalPossible !== false,
-      topUpMoot,
+      readingGainsNothing,
       keep: keepNotesPrivate,
       addSignals: (added) => {
         signals = addSignals(signals, added)
@@ -1572,67 +1590,56 @@ async function runPasses(
     return true
   }
 
-  // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
-  // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
-  // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
-  // could approve: no finding that will surely hold, nothing that can never be opened, no refused forbidden tool, and
-  // the settings allow an approval. The decision comes before the verifier, so it counts only what the verifier cannot
-  // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing unless the
-  // repository sets `lowered_holds_approval = true`; with it on, a minor counts only under `strict`, since the other
-  // modes can approve a confirmed minor with comments), and a trace candidate
-  // only under `refuted_holds_approval = "all"` (otherwise the verifier can refute it, and a refuted one holds
-  // nothing). A finding that does hold blocks later, at the cost of this one extra read-only pass.
-  const afterLenses = coverageOf(coverageCalls)
-  const targets = topUpTargets(afterLenses)
-  const mode = options.topup ?? 'for_approval'
-  const traceHolds = options.refutedHoldsApproval === 'all'
-  // A lens minor surely holds only where nothing can approve it: under `strict` (or a mode this version does not
-  // know) a minor that stays a minor blocks, and one lowered to a nit holds too. Under `balanced` and `lenient` a
-  // confirmed minor is approved with comments, so the top-up still runs for it.
-  const approvalMode: unknown = options.approvalMode
-  const minorHolds =
-    options.loweredHoldsApproval === true &&
-    approvalMode !== undefined &&
-    approvalMode !== 'balanced' &&
-    approvalMode !== 'lenient'
-  const surelyHolds = (lens: LensName, severity: Severity): boolean => {
-    if (lens === 'trace') return traceHolds && isAboveNit(severity)
-    return minorHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'
-  }
-  const couldApprove =
-    options.approvalPossible !== false &&
-    forbiddenRefused === 0 &&
-    !found.some(({ lens, findings }) =>
-      findings.some((finding) => surelyHolds(lens, finding.severity)),
-    ) &&
-    !afterLenses.required.some((file) => file.unreadable !== undefined)
-  const cannotHelp =
-    mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
-  if (targets.length > 0 && !cannotHelp && big === null && !(await topUpMoot())) {
-    // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are dropped,
-    // the files stay reported as unread, and the lenses' findings stand.
-    const topUp = await optionalPass(
-      'top-up',
-      topUpPrompt(input, targets),
-      options.topupTimeoutMs,
-      ['top-up', ...fu, 'cross', 'verifier', ...tb],
-      (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
-    )
-    if (topUp !== null && 'stop' in topUp) return topUp.stop
-    if (topUp !== null) {
-      signals = addSignals(signals, topUp.answer.signals)
-      coverageCalls.push(...topUp.ran.value.toolCalls)
-      // The top-up is not given the notes, so whatever it cites is not a note this pass was shown.
-      const uncited = topUp.answer.findings.map((finding) => withoutNote(finding) as Finding)
-      found.push({ lens: 'top-up', findings: uncited })
-      lensRecords.push({
-        lens: 'top-up',
-        ran: true,
-        findings: topUp.answer.findings.length,
-        costUsd: topUp.ran.chargedUsd,
-        readCalls: readCount(topUp.ran.value.toolCalls),
-      })
-    }
+  // The top-up opens what the passes before it left unread, in short lists (topUp.ts). What it reads counts like a
+  // lens's Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
+  if (big === null) {
+    let asked = 0
+    let answered = 0
+    const total = { findings: 0, costUsd: 0, readCalls: 0 }
+    let ended: PanelReviewResult | null = null
+    await inBatches({
+      unread: () => topUpTargets(coverageOf(coverageCalls)),
+      gainless: async () =>
+        (asked > 0 &&
+          options.totalBudgetUsd !== null &&
+          options.totalBudgetUsd - spentUsd < MIN_PASS_BUDGET_USD) ||
+        (await readingGainsNothing()),
+      ask: async (batch, left) => {
+        asked++
+        // A list's failure costs coverage, not the review: its findings and Reads are dropped, its files stay
+        // reported as unread, and the findings before it stand.
+        const topUp = await optionalPass(
+          'top-up',
+          topUpPrompt(input, batch),
+          options.topupTimeoutMs,
+          [...Array<PassName>(left).fill('top-up'), ...fu, 'cross', 'verifier', ...tb],
+          (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
+          undefined,
+          undefined,
+          false,
+        )
+        if (topUp !== null && 'stop' in topUp) {
+          ended = topUp.stop
+          return 'stop'
+        }
+        // nothing before this set it: a list with no money of its own gets no more the next time
+        if (topUp === null) return overBudget ? 'stop' : 'failed'
+        signals = addSignals(signals, topUp.answer.signals)
+        coverageCalls.push(...topUp.ran.value.toolCalls)
+        // The top-up is not given the notes, so whatever it cites is not a note this pass was shown.
+        const uncited = topUp.answer.findings.map((finding) => withoutNote(finding) as Finding)
+        const fresh = unrepeated(uncited, topUpFindings())
+        found.push({ lens: 'top-up', findings: fresh })
+        answered++
+        total.findings += fresh.length
+        total.costUsd += topUp.ran.chargedUsd
+        total.readCalls += readCount(topUp.ran.value.toolCalls)
+        return 'read'
+      },
+    })
+    if (ended !== null) return ended
+    if (answered > 0) lensRecords.push({ lens: 'top-up', ran: true, ...total })
+    else if (asked > 0) lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
   }
 
   // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
@@ -2348,10 +2355,13 @@ async function runPasses(
           changedFilesOf(request.diff),
           await documentTexts(coverageOf(coverageCalls)),
         )
-  if (reading !== null && !(await mergedNow())) {
+  // What the first try leaves unread is asked for once more.
+  let toRead: string[] = reading ?? []
+  for (let ask = 0; ask < TOPUP_MAX_ASKS && toRead.length > 0; ask++) {
+    if (await mergedNow()) break
     const ran = await run(
       'reading',
-      readPrompt(reading),
+      readPrompt(toRead),
       options.readTimeoutMs ?? READ_PASS_TIMEOUT_MS,
       ['reading'],
     )
@@ -2362,7 +2372,12 @@ async function runPasses(
       spentUsd += ran.chargedUsd
       forbiddenRefused += ran.forbiddenRefused
       passRecords.push(ran.record)
+      if (ran.failure.kind === 'budget') break
     }
+    const spent = options.totalBudgetUsd !== null && spentUsd >= options.totalBudgetUsd
+    if (spent || forbiddenRefused > 0) break
+    const opened = new Set(coverageOf(coverageCalls).filesCovered)
+    toRead = toRead.filter((path) => !opened.has(path))
   }
   const coverage = coverageOf(coverageCalls)
   const covered = new Set(coverage.filesCovered)

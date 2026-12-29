@@ -979,9 +979,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (267 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (334 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up 5, the follow-up check and the verifier with a second try each (10 each, 40), the cross-examination 10, the tie-break 10 and the reading pass 2, then a second reading before an approval (the trace 20 again, with its cross-examination and tie-break, 10 each, and its verifier twice), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up's eight passes of 5 (40), the follow-up check and the verifier with a second try each (10 each, 40), the cross-examination 10, the tie-break 10, the two passes asked again (15 each) and the reading pass's two tries of 2, then a second reading before an approval (the trace 20 again, with its cross-examination and tie-break, 10 each, and its verifier twice), plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1758,9 +1758,9 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │     forbidden tool skips it in every mode
    │     no ─► skip [3b]
    ▼ yes
- [3b] top-up            one extra pass, at most one per review, that only Reads the unread files and hunks
-   │                    (named exactly) and reports findings in the lenses' shape; its Reads join the coverage and
-   │                    its findings join the panel like a lens's (lens name `top-up`)
+ [3b] top-up            extra passes that only Read the unread files and hunks (named exactly), at most 8
+   │                    files each, then once more for what is still unread; at most 8 passes. Their Reads join the
+   │                    coverage and their findings, in the lenses' shape, join the panel (lens name `top-up`)
    ▼
  code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model
    │     the follow-up check, when an earlier review left findings, runs here: it is shown the earlier findings and
@@ -1894,8 +1894,9 @@ share, so the pool only shrinks) times the pass's weight over the summed weights
 cent and never below one cent. Weights: trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2. Scrutiny
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
 The tie-break counts while `[needs_you] lenses_disagree` is "tiebreak": in the split of the trace, every lens, the top-up and the cross-examination, and in the refuter's only when a unit can already form (a finding whose lens and examiner are on both sides of the nit line, or overlapping findings of different lenses whose own severities are); otherwise the refuter takes what is left, as before. With "hold" it never counts and every share is as before.
-The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: it takes its weight's
-share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
+The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: each of its passes takes
+its weight's share of whatever is left when it starts, counting the lists still to run, and none starts once the money is
+spent. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on
 shrinks by it and it appears in the review's cost and its pass count.
 A second try (the follow-up check's, the refuter's) has no share reserved: it takes its pass's share of what is left when it
