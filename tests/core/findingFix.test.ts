@@ -264,7 +264,13 @@ describe('a fix decides nothing', () => {
       fingerprintOf(fixed.path, fixed.category, fixed.title),
       fingerprintOf(plain.path, plain.category, plain.title),
     )
-    const other = finding('f2', { title: 'title f1', fix: 'Something else.', body: 'body f1' })
+    // other lines that only overlap, so the two are told apart by their words
+    const other = finding('f2', {
+      title: 'title f1',
+      body: 'body f1',
+      endLine: 12,
+      fix: 'Something else.',
+    })
     assert.deepEqual(unrepeated([other], [fixed]), [])
     assert.deepEqual(unrepeated([plain], [fixed]), [])
   })
