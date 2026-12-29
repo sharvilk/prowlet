@@ -21,6 +21,7 @@ import { CHECKS_RUNNING_CLAUSE, stateBlocks } from './prState.js'
 import { othersRequestChanges } from './prStateReviews.js'
 import type { PrState, StateNote } from './prState.js'
 import type { SensitiveKind } from './publication-types.js'
+import { APPROVED_TITLE, SCAN_HELD_SENTENCE, titleLine } from './reviewText.js'
 import { TOOK_BACK_LINE } from './reviewLines.js'
 import type { PostSettings } from './watch-scope.js'
 
@@ -37,11 +38,12 @@ export const APPROVED_WITH_COMMENTS_HEADLINE = 'Approved. A few things worth a l
 export const AGAIN_LINE = 'Reviewed again at your request.'
 
 /**
- * Whether a review's body opens PRowlet's own approval, with or without comments, with or without the lines PRowlet can
- * put before the headline: that the owner asked for it again, and that it took back its earlier request in the same breath. Anything else, a review the owner wrote by hand included, is not.
+ * Whether a review's body opens PRowlet's own approval: its title as the first line, or the headline as versions up to
+ * 0.1.0-beta.25 wrote it, with or without comments, with or without the lines they could put before the headline: that the owner asked for it again, and that it took back its earlier request in the same breath. Anything else, a review the owner wrote by hand included, is not.
  */
 export const isOwnApprovalBody = (body: string): boolean => {
   let headline = body.trimStart()
+  if (headline.split('\n', 1)[0]?.trimEnd() === titleLine(APPROVED_TITLE)) return true
   // Each first line PRowlet can put before the headline, once, in either order.
   const lines = [TOOK_BACK_LINE, AGAIN_LINE]
   for (let step = 0; step < 2; step++) {
@@ -116,7 +118,9 @@ export const SCAN_REASON =
  */
 export const SCAN_LINE = `PRowlet does not approve this commit: ${SCAN_REASON}.`
 
-export const isScanHeldBody = (body: string): boolean => body.includes(SCAN_LINE)
+/** The new sentence, or the one versions up to 0.1.0-beta.25 wrote (`SCAN_LINE`). */
+export const isScanHeldBody = (body: string): boolean =>
+  body.includes(SCAN_HELD_SENTENCE) || body.includes(SCAN_LINE)
 
 /** The short Comment's reason for each; `state` is worded from the state notes (see `stateReason`). */
 export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = {

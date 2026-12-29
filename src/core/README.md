@@ -2218,7 +2218,8 @@ A matched commit is never approved and never has changes requested on it. Each p
 | a follow-up of a new commit | a new scan of that commit |
 
 A commit is held when either the stored record or GitHub says so. The record survives a deleted draft, a review that
-wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_LINE`, with the head's marker) survives
+wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_HELD_SENTENCE`, or `SCAN_LINE` as versions up to
+0.1.0-beta.25 wrote it, with the head's marker) survives
 `prowlet reset`, which loses the record. Only a commit whose record is gone and whose draft was deleted is read afresh,
 and a review past the 500 that are read is not seen on GitHub. A record that only says the text was not read whole (a
 `limit` code) is not a match. The owner's notification names the scan also where a matched review stays a private draft
@@ -3529,6 +3530,19 @@ publisher does not use it yet: what is posted today is written by `publisher.ts`
   written, shared with the publisher.
 - It raises no error. The golden files in `tests/fixtures/review-text/` hold one text for each case
   (`UPDATE_GOLDEN=1` writes them again).
+
+### How PRowlet knows its own review
+
+The marker says which commit and account; the words say what kind of review it was. Both forms are read, so reviews
+already on pull requests are still known.
+
+| Kind | As `reviewText.ts` writes it | As versions up to 0.1.0-beta.25 wrote it |
+| --- | --- | --- |
+| approval (`isOwnApprovalBody`) | first line `### ✅ Approved` (`APPROVED_TITLE`) | `APPROVED_HEADLINE` or `APPROVED_WITH_COMMENTS_HEADLINE`, after at most the taken-back and asked-again lines |
+| request for changes (`isOwnRequestBody`) | first line `### 🔴 Changes requested` (`REQUESTED_TITLE`) | the headline starting `REQUEST_HEADLINE_PREFIX`, after the same lines |
+| safety scan match (`isScanHeldBody`) | holds `SCAN_HELD_SENTENCE` | holds `SCAN_LINE` |
+
+`publisher.ts` still writes the older form.
 
 ### Where each sentence of today's review goes
 

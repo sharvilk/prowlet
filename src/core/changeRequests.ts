@@ -28,6 +28,7 @@ import { listReviews } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
 import { AGAIN_LINE } from './approvalGates.js'
 import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
+import { REQUESTED_TITLE, titleLine } from './reviewText.js'
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
 import type {
   ChangeRequestSettled,
@@ -46,12 +47,13 @@ export const REQUEST_GIVE_UP_MS = 24 * 60 * 60_000
 export const REQUEST_UNREADABLE_GIVE_UP_MS = 72 * 60 * 60_000
 
 /**
- * Whether a review body opens PRowlet's own request: its headline, after at most each line PRowlet can put before a
- * headline, once and in either order: that the owner asked for the review again, and that it took back an earlier
+ * Whether a review body opens PRowlet's own request: its title as the first line, or the headline as versions up to
+ * 0.1.0-beta.25 wrote it, after at most each line they could put before a headline, once and in either order: that the owner asked for the review again, and that it took back an earlier
  * request in the same breath. Anything else before it, a review the owner wrote by hand included, is not.
  */
 export function isOwnRequestBody(body: string): boolean {
   const lines = body.replace(/^(?:[ \t]*\r?\n)+/, '').split(/\r?\n/)
+  if (lines[0]?.trimEnd() === titleLine(REQUESTED_TITLE)) return true
   const before = [AGAIN_LINE, TOOK_BACK_LINE]
   let at = 0
   for (let step = 0; step < 2; step++) {
