@@ -13,7 +13,7 @@ import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
 import { fenceFor } from './prompts.js'
 import type { FooterStyle } from './publishingSettings.js'
-import { held, inert, posted, shown, shownKept } from './shownText.js'
+import { held, inert, listless, posted, shown, shownKept } from './shownText.js'
 
 export type ReviewResult =
   | 'approved'
@@ -53,7 +53,8 @@ export type NotApproved =
   | { kind: 'because'; reason: string }
   /** Changed files were not opened, which is what a short count of files read is put down to. */
   | { kind: 'unread' }
-  | { kind: 'checks_running' }
+  /** `follows`: an approval is held for when they pass. */
+  | { kind: 'checks_running'; follows?: true }
   | { kind: 'second_reading' }
 
 export type DiffOnlyFile = { path: string; mark?: 'opened' }
@@ -81,7 +82,14 @@ export type ReadAmount = {
   }
 }
 
-export type PassCount = { lens: string; found: number; questions: number; nits: number }
+/** `same`: findings of this pass that were folded into another pass's finding of the same problem. */
+export type PassCount = {
+  lens: string
+  found: number
+  questions: number
+  nits: number
+  same?: number
+}
 
 export type ScanPlaceText =
   | { words: string }
@@ -122,6 +130,8 @@ export type ReviewTextInput = {
   since: {
     fixed: readonly { title: string; cited: string }[]
     fixedCount: number
+    /** Every earlier finding was found fixed: none is open or set aside. */
+    allGone: boolean
     /** Those the review found still there; one it could not settle is asked as a question and not counted here. */
     openCount: number
   } | null
@@ -155,6 +165,8 @@ export type ReviewTextInput = {
   notes: readonly string[]
   /** How many findings were cut to their titles to fit the size limit. */
   titlesOnly: number
+  /** Places are named without links, to fit the size limit. */
+  unlinked?: true
   redacted: boolean
   /** PRowlet's own page, as the package states it, which its name links to; null writes the name alone. */
   prowletAddress: string | null
@@ -195,8 +207,10 @@ export const SCAN_HELD_SENTENCE = `${SCAN_MATCHED}, so it is not approved.`
 
 export const REDACTED_NOTE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
+const UNLINKED_NOTE = 'This review is long, so its places are not linked.'
 /** The words with which the sentences under the title count what was read. */
 const IN_FULL = 'read in full'
+const COUNTS_READ = /read in full|nothing of it was read/
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
 const MAX_NAMED_PLACES = 2
@@ -240,7 +254,7 @@ function shortNames(paths: Iterable<string>): (path: string) => string {
 
 type Places = {
   name: (path: string) => string
-  input: Pick<ReviewTextInput, 'repo' | 'head' | 'read'>
+  input: Pick<ReviewTextInput, 'repo' | 'head' | 'read' | 'unlinked'>
 }
 
 /** A file and its lines, linked to them at the commit that was read when there is such a file there. */
@@ -257,8 +271,9 @@ function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string 
       : !(outside.exists && isPlainPath(path))
   const label = outside === undefined ? '' : `${outsideLabel(outside)} `
   // With no link to carry it, a place outside the diff needs its whole path: what is said is about that path alone.
-  if (gone || !WELL_FORMED.test(path)) {
-    return `${label}${outside === undefined ? text : named(`${path}${lines}`)}`
+  if (gone || at.input.unlinked || !WELL_FORMED.test(path)) {
+    const unlinked = outside === undefined ? `${at.name(path)}${lines}` : `${path}${lines}`
+    return `${label}${shown(unlinked)}`
   }
   const anchor = line === null ? '' : `#L${line}${end === null ? '' : `-L${end}`}`
   return `${label}[${text}](${fileAddress(at.input.repo, at.input.head, path)}${anchor})`
@@ -322,7 +337,7 @@ function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): str
 
 /** A title as a line of its own writes it: on one line, without the full stop that ends it. */
 const titled = (title: string): string =>
-  posted(title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, '')
+  listless(posted(title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, ''))
 
 /** `Title: file.ts:12`. */
 function itemOf(finding: TextFinding, at: Places, nit = false): Item {
@@ -412,7 +427,11 @@ function title(input: ReviewTextInput): string {
   const before = beforeMerging(input)
   if (before !== null) return before
   if (canWait.length > 0) {
-    if (!input.unranked) return '🟡 Nothing has to be fixed first'
+    if (!input.unranked) {
+      return readAll(read)
+        ? '🟡 Nothing has to be fixed first'
+        : '🟡 Nothing found that has to be fixed first'
+    }
     const n = canWait.length
     return `💬 ${capital(inWords(n))} ${plural(n, 'comment', 'comments')}`
   }
@@ -434,15 +453,20 @@ function smallComments(findings: readonly TextFinding[]): string {
 
 function lastTime(since: ReviewTextInput['since']): string | null {
   if (since === null) return null
-  const { fixedCount: fixed, openCount: open } = since
-  const still = `${capital(inDigits(open))} from last time ${plural(open, 'is', 'are')} still there.`
-  if (fixed === 0) return open === 0 ? null : still
-  const gone =
-    fixed === 1
-      ? 'The problem from last time is gone, thanks for fixing it.'
-      : `The ${fixed} problems from last time are gone, thanks for fixing them.`
-  if (open === 0) return gone
-  return `Thanks for fixing ${inDigits(fixed)} of the problems from last time. ${still}`
+  const { fixedCount: fixed, openCount: open, allGone } = since
+  const still =
+    open === 0
+      ? null
+      : `${capital(inDigits(open))} from last time ${plural(open, 'is', 'are')} still there.`
+  if (fixed === 0) return still
+  const one = fixed === 1
+  const what = allGone
+    ? one
+      ? 'The problem from last time is'
+      : `The ${fixed} problems from last time are`
+    : `${capital(inDigits(fixed))} of the problems from last time ${plural(fixed, 'is', 'are')}`
+  const gone = `${what} gone, thanks for fixing ${one ? 'it' : 'them'}.`
+  return still === null ? gone : `${gone} ${still}`
 }
 
 function notApprovedSentences(input: ReviewTextInput): string | null {
@@ -450,7 +474,9 @@ function notApprovedSentences(input: ReviewTextInput): string | null {
   // nobody can approve their own pull request, and a merged or approved one has nothing left to say of it
   if (why === null || input.audience === 'own' || input.merged !== null) return null
   if (why.kind === 'checks_running') {
-    return 'Not approved yet: the checks are still running. If they pass and nothing else has changed, an approval follows.'
+    return why.follows
+      ? 'Not approved yet: the checks are still running. If they pass and nothing else has changed, an approval follows.'
+      : 'Not approved: the checks are still running.'
   }
   if (why.kind === 'second_reading') {
     return 'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
@@ -501,13 +527,16 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
   if (canWait.length > 0) {
     const asked = q === 0 ? '' : ` and ${inDigits(q)} ${plural(q, 'question', 'questions')}`
     const comments = smallComments(canWait)
+    const where = readAll(read) ? '' : ' in what was read'
     const said =
-      q === 0 ? `${comments} that can wait.` : `${comments}${asked}, and nothing has to be fixed.`
+      q === 0
+        ? `${comments} that can wait.`
+        : `${comments}${asked}, and nothing has to be fixed${where}.`
     return [said, lastTime(input.since), reason]
   }
   if (q > 0) {
     return [
-      'Nothing has to be fixed as far as the code shows.',
+      `Nothing has to be fixed as far as ${readAll(read) ? 'the code' : 'what was read'} shows.`,
       `Could you check ${q === 1 ? 'this one' : `these ${inWords(q)}`}? ${plural(q, 'It', 'They')} could not be settled from it.`,
       lastTime(input.since),
       reason,
@@ -575,11 +604,14 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
   // a later look at the same commit knows by this sentence that the scan matched it
   const scanned = input.scan !== null && input.audience !== 'own' && input.merged === null
   if (input.result === 'request_stands') {
+    const standing = n + input.alsoFixFirst.length
     return [
       scanned ? SCAN_HELD_SENTENCE : null,
-      n === 0
+      standing === 0
         ? 'Its problems are still in this commit.'
-        : `${capital(inDigits(n))} of its problems ${plural(n, 'is', 'are')} still there.`,
+        : standing === 1
+          ? 'The problem below is in this commit.'
+          : `The ${standing} problems below are in this commit.`,
     ]
   }
   // the request rests on the first of what is listed; what follows it has to be fixed as well
@@ -650,12 +682,19 @@ function lead(input: ReviewTextInput): string {
         : input.merged !== null
           ? mergedLead(input)
           : commentLead(input)
+  // wherever not everything was read, the sentences say how much was
+  const counted = sentences.some((said) => said !== null && COUNTS_READ.test(said))
+  const amount =
+    readAll(input.read) || counted || input.result === 'approved_later'
+      ? null
+      : `${readInPart(input.read)}.`
   return [
     input.askedAgain ? 'Reviewed again, as asked.' : null,
     input.tookBack
       ? 'The earlier request for changes is taken back: the problems it listed are not in this commit.'
       : null,
     ...sentences,
+    amount,
   ]
     .filter((sentence) => sentence !== null)
     .join(' ')
@@ -802,7 +841,7 @@ function diffOnlyLines(input: ReviewTextInput): string[] {
       ? files
           .map(
             (file) =>
-              `${named(file.path.slice(folder.length))}${file.mark === undefined ? '' : MARKS[file.mark]}`,
+              `${shown(file.path.slice(folder.length))}${file.mark === undefined ? '' : MARKS[file.mark]}`,
           )
           .join(', ')
       : `${files.length} files`
@@ -943,6 +982,7 @@ function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
     const sum = (of: (pass: PassCount) => number): number =>
       passes.reduce((total, pass) => total + of(pass), 0)
     const [a, b, c] = [sum((p) => p.found), sum((p) => p.questions), sum((p) => p.nits)]
+    const same = sum((p) => p.same ?? 0)
     const counts = compact
       ? a + b + c > 0
         ? [`${a + b + c} found`]
@@ -952,6 +992,9 @@ function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
           b > 0 ? `${b} ${plural(b, 'question', 'questions')}` : '',
           c > 0 ? `${c} ${plural(c, 'nit', 'nits')}` : '',
         ].filter((part) => part !== '')
+    if (counts.length === 0 && same > 0) {
+      counts.push(`the same ${plural(same, 'one', 'ones')}`)
+    }
     const kinds =
       lens !== 'scrutiny' || compact
         ? []
@@ -1001,6 +1044,8 @@ function footer(input: ReviewTextInput): Block {
   if (input.footerStyle === 'one_line' || input.result === 'approved_later') {
     return { kind: 'footer', lines: [first] }
   }
+  // of a pull request nothing of which was read, no check has anything to say
+  if (input.read.big?.nothingLooked) return { kind: 'footer', lines: [first] }
   let checked = checkedLine(checksOf(input, false))
   if (checked !== null && visibleText(`${first}\n${checked}`).length >= MAX_VISIBLE_FOOTER) {
     checked = checkedLine(checksOf(input, true))
@@ -1055,6 +1100,7 @@ function notes(input: ReviewTextInput, said: string, at: Places): Block[] {
           `This review is long, so ${n} ${plural(n, 'finding is', 'findings are')} shown by title only.`,
         ]
       : []),
+    ...(input.unlinked ? [UNLINKED_NOTE] : []),
     ...(input.redacted ? [REDACTED_NOTE] : []),
   ].map((text) => ({ kind: 'note', text }))
 }

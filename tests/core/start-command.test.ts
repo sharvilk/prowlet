@@ -4536,7 +4536,7 @@ describe('the review panel in the run loop', () => {
     )
     assert.ok(
       (r.writerDouble.created()[0]?.body ?? '').includes(
-        'Read only in the diff:\n- `src/`: b.ts\n',
+        'Read only in the diff:\n- `src/`: `b.ts`\n',
       ),
       'the files no lens opened reach the draft',
     )

@@ -680,7 +680,7 @@ describe('a Comment that says the request still stands', () => {
     assert.deepEqual(w.changed(), [])
     const body = bodyOf(w.commented()[0])
     assert.ok(body.startsWith('### 🔴 The request for changes stands\n\n'), body)
-    assert.ok(body.includes(' of its problems '), body)
+    assert.ok(/The (\d+ )?problems? below (is|are) in this commit\./.test(body), body)
     assert.ok(body.includes('**🔴 Fix before merging**'))
     assert.equal(isOwnRequestBody(body), false, 'it is not PRowlet’s request')
   })

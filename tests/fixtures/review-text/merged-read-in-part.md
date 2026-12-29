@@ -9,7 +9,7 @@ Asked for: the engineering team. 7 passes in 3 minutes.
 Nothing to open: `src/billing/types.ts` (deleted)
 Read only in the diff:
 - `tests/billing/`: 5 files
-- `src/billing/`: README.md, index.ts
+- `src/billing/`: `README.md`, `index.ts`
 
 </details>
 

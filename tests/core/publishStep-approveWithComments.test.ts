@@ -260,6 +260,30 @@ describe('an approval with comments', () => {
     assert.doesNotMatch(body, /approval waits/)
   })
 
+  it('promises an approval after running checks only where the held approval can end in one', async () => {
+    const run = outcomeOf({ kept: [] })
+    const noteAside = [
+      { finding: nit('x'), noteId: 'n1', held: false, carried: false },
+    ] as unknown as NonNullable<typeof run.panel.noteAside>
+    const outcome = { ...run, panel: { ...run.panel, noteAside } }
+    const bodyOf = async (over: Setup): Promise<string> => {
+      const t = build({ ...APPROVE, prState: PENDING, ...over })
+      const step = await t.step()
+      assert.equal(step.outcome?.holdsApproval, true)
+      return t.w.commented()[0]?.body ?? ''
+    }
+    for (const body of [
+      await bodyOf({ outcome: run }),
+      await bodyOf({ outcome, noteAsideHoldsApproval: false }),
+    ]) {
+      assert.match(body, /Not approved yet: .* an approval follows\./)
+    }
+    // the repository holds an approval for a finding a note set aside: the pass ends this hold with the owner
+    const body = await bodyOf({ outcome })
+    assert.match(body, /Not approved: the checks are still running\./)
+    assert.doesNotMatch(body, /approval follows/)
+  })
+
   it('does not store the file lists, so a review with many risky files is still held', async () => {
     const riskFiles = Array.from({ length: 200 }, (_, i) => ({
       path: `deploy/environments/very/long/path/to/file-number-${i}.yml`,

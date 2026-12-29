@@ -30,6 +30,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   the title, checks still running are said once under the title, and the short footer styles name what was not read.
 - A name that a finding sets in backticks, as in `amount_cents`, is shown as code in a review and in its comments on
   lines. It used to stand there with its backticks showing.
+- A review says that an approval follows running checks only when one is held for them. Where not everything was
+  read, the sentences under the title say how much was. A request for changes that stands says that the problems listed
+  are in the commit. The footer counts what every pass found, and a file name that is not a link is shown as code.
+- A review with very many findings is written without links rather than not at all, and a finding's words can no
+  longer open a heading or a list of their own.
 - On a merged pull request a review that lists small comments says that none of them needs a follow-up right away,
   instead of saying that nothing needs one.
 

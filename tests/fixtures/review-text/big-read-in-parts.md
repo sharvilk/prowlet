@@ -1,6 +1,6 @@
-### 🟡 Nothing has to be fixed first
+### 🟡 Nothing found that has to be fixed first
 
-There is one small comment on the code that can wait.
+There is one small comment on the code that can wait. 120 of 400 files were read in full.
 
 <details>
 <summary>About this review · 120 of 400 files read in full, 80 lightly and 6 in part</summary>

@@ -1,6 +1,6 @@
 ### 🔴 The request for changes stands
 
-Some text in this pull request reads like an order to an AI reviewer or holds hidden characters, so it is not approved. One of its problems is still there.
+Some text in this pull request reads like an order to an AI reviewer or holds hidden characters, so it is not approved. The problem below is in this commit.
 
 **👀 Where to look**
 

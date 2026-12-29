@@ -337,7 +337,7 @@ describe('a whole review with a finding outside the diff', () => {
       (posted.comments ?? []).map((c) => c.path),
       ['src/a.ts'],
     )
-    assert.match(posted.body, /No such file at this commit: docs\/missing\.md$/m)
+    assert.match(posted.body, /No such file at this commit: `docs\/missing\.md`$/m)
     assert.doesNotMatch(posted.body, /blob\/[0-9a-f]+\/docs/)
   })
 
@@ -346,7 +346,7 @@ describe('a whole review with a finding outside the diff', () => {
     const t = build({ publish: 'draft', outcome: { panel: run.panel, diff: run.diff } })
     await t.step()
     const draft = t.w.created()[0]
-    assert.match(draft?.body ?? '', /No such file at this commit: docs\/missing\.md$/m)
+    assert.match(draft?.body ?? '', /No such file at this commit: `docs\/missing\.md`$/m)
     assert.deepEqual(draft?.comments ?? [], [])
   })
 
@@ -684,10 +684,10 @@ describe('a path that is nearly a changed file, or names nothing', () => {
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     for (const words of [
-      'No such file at this commit: a.ts\n',
-      'No such file at this commit: Docs/Guide.md\n',
+      'No such file at this commit: `a.ts`\n',
+      'No such file at this commit: `Docs/Guide.md`\n',
       'No such file at this commit: `docs/gu\u0456de.md`\n',
-      'A folder, not a file: docs\n',
+      'A folder, not a file: `docs`\n',
       'Not in the changed files: [guide.md](',
     ]) {
       assert.ok(body.includes(words), `${words}\n${body}`)
@@ -745,7 +745,7 @@ describe('how a finding outside the diff goes away', () => {
         [['docs/guide.md', null, 'general', { exists: false }]],
       )
       const body = await posted(run)
-      assert.match(body, /No such file at this commit: docs\/guide\.md$/m)
+      assert.match(body, /No such file at this commit: `docs\/guide\.md`$/m)
       assert.equal(times(body, CLEARS), 1, body)
     }
   })
