@@ -356,16 +356,32 @@ export const SEVERITY_MARKER = {
   question: 'purple',
 }
 
+/** "1 nit", "4 nits", "2 major": a count of one severity in the words every screen uses. */
+export const severityCount = (severity, count) =>
+  `${count} ${count > 1 && (severity === 'nit' || severity === 'question') ? `${severity}s` : severity}`
+
+/** A length of time as a table's figure: "<1 m" where the words would not fit, read out as "under 1 minute". */
+export const shortFigure = (words) =>
+  words === 'under 1 m'
+    ? [
+        h('span', { 'aria-hidden': 'true' }, '<1 m'),
+        h('span', { class: 'sr said' }, 'under 1 minute'),
+      ]
+    : words
+
+const NOT_APPROVED = 'Not approved because: '
+
+/** A held approval's sentence for a narrow column: the reason first, without the words before it. */
+export const shortWhy = (why) =>
+  typeof why === 'string' && why.startsWith(NOT_APPROVED)
+    ? why.slice(NOT_APPROVED.length).replace(/^./, (c) => c.toUpperCase())
+    : why
+
 /** The severities of a review's counts as coloured squares and words: "1 blocker  2 major". */
 export function severityParts(counts) {
   if (counts === null || typeof counts !== 'object') return []
   return SEVERITY_ORDER.filter((s) => Number.isInteger(counts[s]) && counts[s] > 0).map((s) =>
-    h(
-      'span',
-      { class: 'sev' },
-      marker(SEVERITY_MARKER[s]),
-      `${counts[s]} ${s === 'question' && counts[s] > 1 ? 'questions' : s}`,
-    ),
+    h('span', { class: 'sev' }, marker(SEVERITY_MARKER[s]), severityCount(s, counts[s])),
   )
 }
 
@@ -503,24 +519,31 @@ export function againTag(review) {
 
 export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
-/** The most of a repository's end that is kept when its name is cut: its own name and the slash before it, up to this many characters. */
-const REPO_TAIL_MAX = 22
-
 /**
- * A repository's name in two parts for a row that may have no room for all of it: the start (the owner's, cut with an
- * ellipsis when it must be) and the end (the repository's own name with its slash, kept). The two read as the full name
- * in one line; the full name is also in the title of whatever holds it.
+ * A repository's name in parts for a place that may have no room for all of it: the owner, the slash and the
+ * repository's own name. The owner gives way first (and, under three letters, goes with its slash: the page measures
+ * that), the repository's name only after it. The parts read as the full name in one line.
  */
 export function repoName(repo) {
   const slash = repo.indexOf('/')
-  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
-  const at = repo.length - keep
   return h(
     'span',
     { class: 'rname' },
-    h('span', { class: 'rhead' }, repo.slice(0, at)),
-    h('span', { class: 'rtail' }, repo.slice(at)),
+    slash < 0 ? null : h('span', { class: 'rhead' }, repo.slice(0, slash)),
+    slash < 0 ? null : h('span', { class: 'rslash' }, '/'),
+    h('span', { class: 'rtail' }, repo.slice(slash + 1)),
   )
+}
+
+/**
+ * The words for each repository in a list at the side: without the owner when every one of them has the same. The full
+ * name stays in the tooltip and the link of whatever holds it.
+ */
+export function ownerless(repos) {
+  const owners = new Set(repos.map((r) => r.split('/')[0]))
+  const [owner] = owners
+  return (repo) =>
+    owners.size === 1 && repo.startsWith(`${owner}/`) ? repo.slice(owner.length + 1) : repo
 }
 
 const oneLine = (text) => text.replace(/\s*\n\s*/g, '')
@@ -1678,6 +1701,7 @@ export function sidebarView(inbox, hash = '') {
     h('ul', { class: 'side-list', 'aria-labelledby': id }, ...rows),
   ]
   const shown = c.repos.slice(0, MAX_SIDE_REPOS)
+  const sideName = ownerless(shown.map((r) => r.repo))
   const more = c.repos.length - shown.length + c.reposMore
   return [
     ...group(
@@ -1765,7 +1789,7 @@ export function sidebarView(inbox, hash = '') {
             row(
               `side-repo-${r.repo}`,
               `#/needs-you/repo/${r.repo}`,
-              r.repo,
+              sideName(r.repo),
               h(
                 'span',
                 {},

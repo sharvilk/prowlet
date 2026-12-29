@@ -525,7 +525,8 @@ export function pullStory(
             ),
           ),
         )}.${newest.attempts > 0 ? ` It was tried ${count(newest.attempts, 'time', 'times')}.` : ''}`
-      : newest?.state === 'dropped'
+      : // dropped because the pull request ended, with an earlier review kept: the end is said already
+        newest?.state === 'dropped' && !(ended !== null && detail !== null)
         ? `Why it was dropped: ${lowerFirst(reasonOf(newest.failure ?? 'PRowlet gave up on it'))}.`
         : null
   // an approval that ended with the merge did what it was for

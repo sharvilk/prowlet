@@ -74,7 +74,7 @@ import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
 import { attemptsOf } from './usageReport.js'
 import { courseOf, figuresFrom } from './rowFigures.js'
-import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
+import { findingsViewOf, holdSettingsOf, isFindingId, shownFindings } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
 import { NOTE_ID_PATTERN, repoKey } from './memory.js'
@@ -1326,13 +1326,15 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       own: ownModeOf(store, config.watch, key, number),
       places: reviewPlaces(config.schedule),
       figuresOf: figuresFrom(runs, now),
-      findings: findingsViewOf(
-        store.getLatestReviewRecord(key, number),
-        holdSettingsOf(config, key),
-        store.listDismissals(key, number),
-        config.publishing.foldDuplicates,
-        store.liveChangeRequest(key, number)?.findingKeys ?? [],
-        isOwnPullOf(store, key, number),
+      findings: shownFindings(
+        findingsViewOf(
+          store.getLatestReviewRecord(key, number),
+          holdSettingsOf(config, key),
+          store.listDismissals(key, number),
+          config.publishing.foldDuplicates,
+          store.liveChangeRequest(key, number)?.findingKeys ?? [],
+          isOwnPullOf(store, key, number),
+        ),
       ),
     })
     const record = store.getLatestReviewRecord(key, number)

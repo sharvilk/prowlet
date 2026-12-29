@@ -708,7 +708,7 @@ describe('the lists of the last 24 hours', () => {
         'comments',
         fin(1, { counts: null, why: 'Not approved because: another reviewer asked for changes.' }),
       ),
-      /Comment posted.*Not approved because: another reviewer asked for changes\./,
+      /Comment posted.*Another reviewer asked for changes\./,
     )
     assert.match(at('approved', fin(1, { kind: 'approved', counts: null })), /Approved/)
     assert.match(
@@ -811,7 +811,7 @@ describe('the lists of the last 24 hours', () => {
 describe('the severity words', () => {
   it('name each severity once, in order, and nothing for no findings', () => {
     const parts = lists.severityParts({ nit: 2, blocker: 1, question: 2 })
-    assert.deepEqual(parts.map(textOf), ['1 blocker', '2 nit', '2 questions'])
+    assert.deepEqual(parts.map(textOf), ['1 blocker', '2 nits', '2 questions'])
     assert.deepEqual(lists.severityParts(null), [])
     assert.deepEqual(lists.severityParts({}), [])
   })

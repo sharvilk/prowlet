@@ -13,6 +13,7 @@ import {
   charCount,
   countWords,
   NOTE_MAX,
+  ownerless,
 } from './render.js'
 import { card, columns, pageHead, valueBar } from './parts.js'
 
@@ -145,6 +146,7 @@ function setAsideCard(repos) {
   const known = repos.filter((r) => typeof r.setAside === 'number')
   if (known.length === 0) return null
   const top = Math.max(0, ...known.map((r) => r.setAside))
+  const short = ownerless(known.map((r) => r.repository))
   return card(
     { id: 'mem-aside-h', title: 'Findings set aside', aside: 'by the notes kept now' },
     h(
@@ -154,7 +156,7 @@ function setAsideCard(repos) {
         h(
           'li',
           { class: 'sharebar' },
-          h('span', { class: 'cut', title: r.repository }, r.repository),
+          h('span', { class: 'cut', title: r.repository }, short(r.repository)),
           valueBar(r.setAside, top, 'grey'),
           h('span', { class: 'pv' }, String(r.setAside)),
         ),

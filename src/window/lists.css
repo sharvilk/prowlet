@@ -195,7 +195,25 @@ h1.lh {
 }
 .ltable .frow .c-go,
 .ltable .lhead.frow .c-go {
-  width: 90px;
+  width: 42px;
+}
+/* what ended: the figures as wide as Home's, so the room goes to the pull request and what PRowlet did */
+@container (min-width: 641px) {
+  .ltable .frow .c-did {
+    width: 26%;
+  }
+  .ltable .frow .c-now {
+    width: 76px;
+  }
+  .ltable .frow .c-took {
+    width: 52px;
+  }
+  .ltable .frow .c-cost {
+    width: 56px;
+  }
+  .ltable .frow .c-wait {
+    width: 52px;
+  }
 }
 .ltable .lhead.botrow .c-why,
 .ltable .botrow .c-why {
@@ -299,10 +317,14 @@ h1.lh {
 .lrow a.repo:hover {
   color: var(--text-strong);
 }
-/* a name keeps its room, so it is never crushed to its first letters by a long repository name before it */
-.row-sub .who {
+/* the author, last on the line, gives way before the repository's name */
+.row-sub .repo {
   flex: 0 0 auto;
-  max-width: 45%;
+  max-width: 100%;
+}
+.row-sub .who {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .lmain {
   display: flex;
@@ -845,7 +867,7 @@ p.pv-meta {
   .ltable .lrow > .c-cost {
     font-size: 12px;
   }
-  .lrow .sr:is(.c-took *, .c-cost *, .c-wait *, .now *, .bwhy *) {
+  .lrow .sr:is(.c-took *, .c-cost *, .c-wait *, .now *, .bwhy *):not(.said) {
     position: static;
     width: auto;
     height: auto;

@@ -861,6 +861,21 @@ a.repo:focus-visible {
   flex: 0 1 auto;
   font-weight: 600;
 }
+.rslash {
+  flex: none;
+  color: var(--text-3);
+  font-weight: 400;
+}
+/* too little room for three letters of the owner: it goes with its slash, and stays in what is copied and read */
+.rname.bare {
+  position: relative;
+}
+.rname.bare > :is(.rhead, .rslash) {
+  position: absolute;
+  width: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .rname + .rnum {
   flex: none;
   margin-left: 0.35em;

@@ -961,6 +961,52 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
   })
 })
 
+flow('a long name in a narrow place', async ({ page }, step) => {
+  await step(
+    'the owner goes with its slash under three letters, the name is cut after it',
+    async () => {
+      await page.viewport(1280, 800)
+      await go(page, '#/', "!!document.querySelector('#screen .rname')")
+      const drawn = await page.eval<string[]>(`(async () => {
+      const box = document.createElement('div')
+      const { repoName, toDom } = await import('/render.js')
+      const widths = [400, 150, 100]
+      for (const width of widths) {
+        const cell = document.createElement('div')
+        cell.style.width = width + 'px'
+        cell.append(toDom(document, repoName('acmecorp/shop_server')))
+        box.append(cell)
+      }
+      document.querySelector('#screen').append(box)
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      const out = [...box.querySelectorAll('.rname')].map((n) => {
+        const [head, , tail] = n.children
+        return [n.classList.contains('bare'), head.scrollWidth > head.clientWidth, tail.scrollWidth > tail.clientWidth].join()
+      })
+      box.remove()
+      return out
+    })()`)
+      assert.deepEqual(drawn, ['false,false,false', 'false,true,false', 'true,true,false'])
+    },
+  )
+  await step('a finished list gives its room to the pull request', async () => {
+    await go(page, '#/posted/approved', "!!document.querySelector('#screen .ltable .lrow')")
+    const wide = await page.eval<number[]>(
+      `['c-pr', 'c-took', 'c-cost', 'c-wait'].map((c) => document.querySelector('#screen .ltable th.' + c).getBoundingClientRect().width)`,
+    )
+    assert.ok((wide[0] ?? 0) >= 250, `the pull request has ${wide[0]}px`)
+    assert.ok(Math.max(...wide.slice(1)) <= 60, `the figures have ${wide.slice(1).join()}px`)
+  })
+  await step("Usage's four figures stand level", async () => {
+    await go(page, '#/usage', "!!document.querySelector('#screen .usage-strip .average')")
+    const tops = await page.eval<number[]>(
+      `[...document.querySelectorAll('#screen .usage-strip .strip-label')].map((e) => Math.round(e.getBoundingClientRect().top))`,
+    )
+    assert.equal(tops.length, 4)
+    assert.equal(new Set(tops).size, 1, `the labels stand at ${tops.join()}`)
+  })
+})
+
 flow('screens at each width', async ({ page }, step) => {
   const screens = [
     ['activity', '#/activity', 'Activity'],

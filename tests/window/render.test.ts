@@ -815,7 +815,7 @@ describe('the screens', () => {
     )
     const all = texts.join('|')
     for (const part of [
-      'acme|/api| |#412',
+      'acme|/|api| |#412',
       'Why it needs you',
       'The change touches the billing code.',
       'Finished · commit abcdef0',
@@ -2386,13 +2386,14 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.ok(legendAt >= 0 && legendAt < firstRepoAt, 'the legend comes before the rows')
       assert.equal(texts.filter((t) => t.includes('finished in the last 24 hours')).length, 1)
-      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow')
-      assert.equal(label.length, 2, 'both repository names are cut in two parts')
-      assert.equal(
-        label.find((n) => n.attrs['title'] === long)?.attrs['title'],
-        long,
-        'the full name is in the title',
-      )
+      const shown = nodes
+        .filter((n) => n.attrs['class'] === 'cut grow')
+        .map((n) => n.children.join(''))
+      for (const name of ['a-very-long-repository-name-api', 'api'])
+        assert.ok(shown.includes(name), `${name} is named without the owner they share`)
+      const row = nodes.find((n) => n.attrs['data-key'] === `side-repo-${long}`)
+      assert.ok(String(row?.attrs['title']).startsWith(`${long}:`), 'the full name is in the title')
+      assert.equal(row?.attrs['href'], `#/needs-you/repo/${long}`)
     })
 
     it('links every list row to its own screen, the repositories to what waits in them and the author rows to the plain page, and gives the author rows no count', () => {
@@ -3468,7 +3469,7 @@ describe('the frame as built', () => {
       )
     assert.equal(
       repoWords?.attrs['class'],
-      'rlabel grow',
+      'cut grow',
       'repository names are in the interface font',
     )
   })

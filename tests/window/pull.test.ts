@@ -1879,7 +1879,7 @@ describe('the page in each situation', () => {
     assert.equal(first(asked, 'lbl'), 'Changes asked')
     assert.equal(classed(asked, 'tone-violet').length, 1)
     const none = done('comment')
-    assert.equal(first(none, 'lbl'), 'No findings')
+    assert.equal(first(none, 'lbl'), 'Commented', 'a posted Comment is in the Commented list')
     assert.ok(first(none, 'no-finding').includes('No findings'))
     assert.equal(classed(none, 's-approved').length, 0)
   })

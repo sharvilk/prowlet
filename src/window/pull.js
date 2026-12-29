@@ -488,6 +488,13 @@ const DECISION_WORDS = {
   nothing: 'Wrote nothing on GitHub.',
 }
 
+const FOLLOWS = 'What was found can follow later.'
+/** An approval can stand over small findings: the gate's sentence would then contradict it. */
+const followsLater = (detail) => detail?.postedKind === 'approval' && detail.gate === 'REVISE'
+const gateWords = (detail) => (followsLater(detail) ? FOLLOWS : GATE_WORDS[detail?.gate])
+const shortGate = (detail) =>
+  followsLater(detail) ? 'what was found can follow later' : SHORT_GATE[detail.gate]
+
 /** How it was read: one row per recorded pass with its result, time, cost and a bar as long as its time, then the gate. */
 export function passPanel(detail) {
   // The reason every REVISE has is already in the gate sentence; the others say what else mattered.
@@ -544,7 +551,7 @@ export function passPanel(detail) {
       h(
         'span',
         { class: 'gate-text' },
-        `${GATE_WORDS[detail.gate] ?? ''}${gate === '' ? '' : ` Also: ${gate}.`} ${DECISION_WORDS[detail.postedKind] ?? ''}`.trim(),
+        `${gateWords(detail) ?? ''}${gate === '' ? '' : ` Also: ${gate}.`} ${DECISION_WORDS[detail.postedKind] ?? ''}`.trim(),
       ),
     ),
   )
@@ -826,7 +833,7 @@ export function summaryLine(detail) {
   return [
     countsLine(detail.counts) || 'No finding stood',
     files === 0 ? null : plural(files, 'file read', 'files read'),
-    SHORT_GATE[detail.gate] ?? null,
+    shortGate(detail) ?? null,
     posted ?? null,
     detail.passes.length === 0 ? null : plural(detail.passes.length, 'pass', 'passes'),
   ]
@@ -1344,7 +1351,7 @@ function detailPanels(doc, now, empty, waiting, inbox) {
         : statusLine(
             statusOf(doc, {
               waiting,
-              gate: GATE_WORDS[detail?.gate] ?? null,
+              gate: gateWords(detail) ?? null,
               short,
               draft: draftWords(doc),
             }),
