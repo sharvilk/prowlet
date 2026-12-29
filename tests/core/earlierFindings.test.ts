@@ -385,7 +385,7 @@ const LINKED = {
 }
 
 const GONE_AND_STILL =
-  /Thanks for fixing one of the problems from last time\. One from last time is still there\./
+  /One of the problems from last time is gone, thanks for fixing it\. One from last time is still there\./
 const SAID_OF_LAST_TIME = /from last time|Fixed since last time/
 
 describe('earlierFindingsOf: what the newest review record hands the next review', () => {
