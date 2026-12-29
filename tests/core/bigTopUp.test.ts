@@ -62,6 +62,46 @@ describe('the lists of a large review run after every part', () => {
     assert.ok(listsIn(always.calls).length > 0)
   })
 
+  it('runs none for an approval that a pass that did not finish already rules out', async () => {
+    const two = folders(2, 40, 80)
+    for (const failing of ['security', 'across']) {
+      const lists = async (topup: 'for_approval' | 'always'): Promise<number> => {
+        let failed = false
+        const { calls } = await review(two, { ...withBudget(30), topup }, (pass) => {
+          if (pass === 'diagnosis') return { text: planOf(two) }
+          if (pass === failing && !failed) {
+            failed = true
+            return { text: 'not json' }
+          }
+          return pass === 'top-up' ? {} : { reads: [] }
+        })
+        assert.ok(failed, failing)
+        return listsIn(calls).length
+      }
+      assert.equal(await lists('for_approval'), 0, failing)
+      assert.ok((await lists('always')) > 0, failing)
+    }
+  })
+
+  it('starts no other part once one stays unread, unless it is set to always run', async () => {
+    const two = folders(2, 40, 80)
+    const asked = async (topup: 'for_approval' | 'always'): Promise<Set<string | undefined>> => {
+      const { calls } = await review(two, { ...withBudget(30), topup }, (pass, prompt) => {
+        if (pass === 'diagnosis') return { text: planOf(two) }
+        if (pass !== 'top-up') return { reads: [] }
+        // the first part's lists fail, twice in a row
+        return listedFiles(prompt)[0]?.startsWith('g0/') === true ? { text: 'not json' } : {}
+      })
+      return new Set(
+        listsIn(calls)
+          .flat()
+          .map((path) => path.split('/')[0]),
+      )
+    }
+    assert.deepEqual([...(await asked('for_approval'))], ['g0'])
+    assert.deepEqual([...(await asked('always'))], ['g0', 'g1'])
+  })
+
   it('gives each part its share of what the parts left, within the limit of one review', async () => {
     const two: Sized[] = [
       ['g0/a.ts', 1600, WIDE],

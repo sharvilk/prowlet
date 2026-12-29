@@ -7934,8 +7934,8 @@ still shows unread is asked for once more.
 | Limit | Value | Why |
 | --- | --- | --- |
 | files in one pass (`TOPUP_BATCH_FILES`) | 8 | about the most a model reliably opens before it answers |
-| least money for one list (`TOPUP_LEAST_USD`) | $0.25 | measured passes cost $0.07 to $0.22, and a list that runs out of money ends the reading |
-| money a list after the first leaves (`CHECKS_LEAST_USD`) | $1.80 | the checks after the lists, at the dearest each was measured |
+| least money for one list (`TOPUP_LEAST_USD`) | $0.25 | 7 in 10 of 100 measured passes cost less (the median is $0.16), and a list that runs out of money ends the reading |
+| money a list after the first leaves (`CHECKS_LEAST_USD`) | $2.50 | in 97 of 100 measured reviews everything after the last list cost less, and each check's share of it covers what 9 in 10 such checks cost |
 | passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 16 | 13 lists hold every file of the largest ordinary review (99, one under the default `big_min_files`), and 3 more ask again |
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
@@ -7945,8 +7945,9 @@ runs afterwards, may yet lower or drop it: the review then ends with the files i
 approved.
 
 Under `for_approval` every pass first asks whether an approval can still come of it. It cannot once a file that has
-been asked for twice is still unread, or once the passes left cannot hold what is unread, and then no pass starts; in a
-large review no other part's lists start either. Documents and tests that the reading pass could still open (at most
+been asked for twice is still unread, or once the passes left cannot hold what is unread, and then no pass starts. In a
+large review no list runs at all when a pass did not finish or some of the change was never shown, and none for a later
+part once one stays unread. Documents and tests that the reading pass could still open (at most
 8, in an ordinary review) do not count. With more than 128 other unread files, which takes a `big_min_files` raised
 above its default, not one pass runs. Under `always` the passes run until every file was asked for twice or the limit
 of passes is reached.
@@ -7967,9 +7968,8 @@ usage` counts every pass. Where one list
 did not finish and others answered, the record carries how many (`unfinished`), its cost includes theirs, the footer
 reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. With a money limit each list takes its share of what is left, which keeps the shares of the
 cross-examination and the verifier. The first list of a review runs whenever a pass can; no later one starts where it
-could leave less than $1.80 (`CHECKS_LEAST_USD`) of the review's money, the sum of the dearest cross-examination (0.18),
-verifier (0.37), tie-break (0.28) and second trace (0.97) measured: a check that runs out of money loses the whole
-review, a list not run costs only an approval. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
+could leave less than $2.50 (`CHECKS_LEAST_USD`) of the review's money: a cross-examination or a verifier that runs out of money loses the whole review, a follow-up
+check that does leaves every earlier finding open, and a list not run costs only an approval. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
 of what is left; the money limit itself does not move. A finding a second list reports again (the
 same file, category and title on the same lines, or on overlapping lines in the same words, no more severe) is
 counted once.

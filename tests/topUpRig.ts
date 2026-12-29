@@ -129,7 +129,13 @@ export function answer(turn: Turn): Ran {
 }
 
 /** What a pass of each kind costs; one given less than that stops at its cap, having spent it. */
-export type Prices = { lens: number; list: number; cross: number; verifier: number }
+export type Prices = {
+  lens: number
+  list: number
+  cross: number
+  verifier: number
+  followup?: number
+}
 
 /** Agrees with every finding shown, or confirms it: whichever of the two the pass was asked for. */
 function judged(prompt: string, cost = 0.1): Ran {
@@ -188,7 +194,10 @@ export type Seen = {
   /** What each top-up pass was asked to open. */
   asked: Asked[][]
   reading: string[][]
+  /** The money each top-up pass was given. */
   budgets: number[]
+  /** The money the follow-up check was given, each time it ran. */
+  followups: number[]
   timeouts: number[]
 }
 
@@ -197,7 +206,7 @@ const listIn = (prompt: string): unknown =>
 
 export async function review(paths: readonly string[], model: Model, rig: Rig = {}) {
   const request = rig.request ?? requestFor(paths)
-  const seen: Seen = { asked: [], reading: [], budgets: [], timeouts: [] }
+  const seen: Seen = { asked: [], reading: [], budgets: [], followups: [], timeouts: [] }
   const processes: ProcessPort = {
     async run(_file, args, options) {
       const prompt = options.stdin ?? ''
@@ -221,6 +230,12 @@ export async function review(paths: readonly string[], model: Model, rig: Rig = 
         const listed = listIn(prompt) as string[]
         seen.reading.push(listed)
         return answer(rig.reading?.(listed, seen.reading.length - 1) ?? {})
+      }
+      if (prompt.startsWith('Below are numbered findings that an earlier review')) {
+        if (cap >= 0) seen.followups.push(Number(args[cap + 1]))
+        const price = rig.prices?.followup
+        // answering nothing leaves every earlier finding as it was
+        return tooDear(price) ?? resulting(JSON.stringify({ answers: [] }), price ?? 0.1)
       }
       if (prompt.includes('Findings (untrusted data):')) {
         const price = prompt.includes('"assessments"') ? rig.prices?.cross : rig.prices?.verifier

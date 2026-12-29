@@ -33,15 +33,16 @@ const TOPUP_SPARE_BATCHES = 3
  */
 export const TOPUP_MAX_BATCHES =
   Math.ceil((DEFAULT_BIG_MIN_FILES - 1) / TOPUP_BATCH_FILES) + TOPUP_SPARE_BATCHES
-/** The least one list should be given of a review's money: measured passes cost 0.07 to 0.22 dollars. */
+/** The least one list should be given of a review's money, in dollars: 7 in 10 measured passes cost less. */
 export const TOPUP_LEAST_USD = 0.25
 
 /**
- * What a list after the first must leave of the review's money for what has to run after it: the dearest
- * cross-examination (0.18), verifier (0.37), tie-break (0.28) and second trace (0.97) measured, in dollars. A check
- * that runs out of money loses the whole review; a list not run costs only an approval.
+ * What a list after the first must leave of the review's money for what has to run after it, in dollars. In 97 of 100
+ * measured reviews all of that cost less, and each check's share of it covers what 9 in 10 such checks cost. A
+ * cross-examination or a verifier that runs out of money loses the whole review, and a follow-up check that does
+ * leaves every earlier finding open; a list not run costs only an approval.
  */
-export const CHECKS_LEAST_USD = 1.8
+export const CHECKS_LEAST_USD = 2.5
 
 /** Whether a list that may spend `listUsd` of the `leftUsd` could leave the checks less than they need. */
 export const starvesTheChecks = (listUsd: number, leftUsd: number): boolean =>

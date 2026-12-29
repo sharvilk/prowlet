@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { DEFAULT_BIG_MIN_FILES } from '../../src/core/reviewSettings.js'
+import type { EarlierFinding } from '../../src/core/earlierFindings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { TOPUP_BATCH_FILES, TOPUP_MAX_BATCHES, unrepeated } from '../../src/core/topUp.js'
 import { lcg } from '../memoryRig.js'
@@ -475,13 +476,13 @@ describe('the lists leave the checks their money', () => {
           totalBudgetUsd,
           topup: rng.next() < 0.5 ? ('always' as const) : ('for_approval' as const),
         },
-        // the dearest cross-examination and verifier measured
+        // 19 of 20 cross-examinations and verifiers measured cost no more than the most of these
         prices: {
           // a lens fits its share of the budget up to about this
           lens: between(0.05, Math.max(0.05, totalBudgetUsd * 0.17)),
           list: between(0.02, 0.6),
-          cross: between(0.05, 0.18),
-          verifier: between(0.1, 0.37),
+          cross: between(0.05, 0.56),
+          verifier: between(0.1, 0.51),
         },
       }
       // one list that opens every file, as a single top-up pass would
@@ -495,5 +496,46 @@ describe('the lists leave the checks their money', () => {
       )
     }
     assert.ok(compared > 200, String(compared))
+  })
+
+  it('leaves the check of earlier findings what one list would have, or what it needs', async () => {
+    const earlier: EarlierFinding[] = [
+      {
+        id: 'E1',
+        key: 'k',
+        severity: 'major',
+        category: 'correctness',
+        path: nameOf(1),
+        title: 'the total is wrong',
+        body: 'it skips a row',
+        lens: 'correctness',
+        claim: false,
+        verified: true,
+        kind: 'blocking',
+        deletedBefore: false,
+      },
+    ]
+    const paths = namesOf(99)
+    let several = 0
+    for (let totalBudgetUsd = 2; totalBudgetUsd <= 10; totalBudgetUsd += 0.5) {
+      const rig = {
+        lensFindings: minor,
+        options: {
+          totalBudgetUsd,
+          earlier,
+          topup: 'always' as const,
+          lensesDisagree: 'tiebreak' as const,
+        },
+        prices: { lens: totalBudgetUsd / 10, list: 0.2, cross: 0.14, verifier: 0.18 },
+      }
+      const one = await review(paths, () => ({ reads: paths.map((path) => ({ path })) }), rig)
+      const many = await review(paths, openingAll, rig)
+      several += many.seen.asked.length > 1 ? 1 : 0
+      // 9 in 10 follow-up checks measured cost no more than 0.50
+      const least = Math.min(one.seen.followups[0] ?? 0, 0.5)
+      const given = many.seen.followups[0] ?? 0
+      assert.ok(given >= least, `budget ${totalBudgetUsd}: given ${given}, not ${least}`)
+    }
+    assert.ok(several > 5, String(several))
   })
 })

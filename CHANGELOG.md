@@ -15,14 +15,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A list of the extra reading pass that did not finish, beside others that answered, is now named in the footer and on
   the pull request's page, and the pass's cost includes it.
 - A review that could approve no longer ends as a Comment only because the extra reading pass answered before it had
-  opened its files. The unread files now go out in lists of at most 8, one pass after another, and what is still unread
-  or read in part is asked for once more, naming the changed lines. At most 16 such passes run in a review (in each part
-  of a large one, whose lists now run after all its parts, from the money they left), within the same money limit and time limit per pass (a list is given at least what one pass needs while the money allows, and no list after the first takes what the checks after it may need, $1.80), and, where the reading is for an approval, none once a finding that holds, a file that cannot be opened or a file that stayed unread has ruled one out. The
-  reading pass for documents and tests gets the same second try. A review with many unread files now costs more and
-  takes longer. A large review no longer opens a part's unread files once a finding that holds, or a file that cannot
-  be opened, has ruled an approval out. Reading lists that fail no
-  longer count toward the three failed passes in a row that stop a large review's later parts and its pass across, and
-  no longer hold the approval of a large review whose files were all read in the end.
+  opened its files. The unread files now go out at most 8 at a time, one pass after another, and what is still unread
+  or read in part is asked for once more, naming the changed lines. The reading pass for documents and tests gets the
+  same second try.
+  - At most 16 such passes run in a review, or in each part of a large one, where they now run after all the parts.
+  - They stay inside the review's money limit, and none after the first starts where it could leave less than $2.50
+    for the checks that follow. A review with many unread files costs more and takes longer than before.
+  - Where the reading is for an approval, it ends as soon as none can follow: after a finding that holds, a file that
+    cannot be opened or stayed unread, or, in a large review, a pass that did not finish.
+- Extra reading passes that fail no longer end a large review early, and no longer hold its approval when every file was
+  read in the end.
 - A review whose only open points are minor questions, posted while the pull request's checks still run, now waits for
   them: the notice says so, and PRowlet approves the commit once they pass and every gate holds. Before, it stayed a
   Comment for ever. It waits at most 6 hours, as a review with minor findings does.

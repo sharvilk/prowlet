@@ -155,16 +155,17 @@ between its parts instead, so the small ones do not wait for all of it (0.1.0-be
 **Decided.** An approval is given only when every changed file that can be opened was read, proven from what the reading
 tool was asked for, never from what the model says. Where the passes left files unread, further short passes open them,
 at most 8 files each, and ask once more for what is still unread or read in part; at most 16 such passes in a review, or
-in a part of a big one, which is enough for every file of the largest review that is not read in parts. They run only while an approval could follow: none starts once a file asked for twice is still unread, or once more is
-unread than the passes left can hold.
+in a part of a big one, which is enough for every file of the largest review that is not read in parts. They run only while an approval could follow: none starts once a file asked for twice is still unread, once more is
+unread than the passes left can hold, or, in a big review, once a pass did not finish or a part stayed unread.
 
 **Why.** One pass used to be handed the whole list and told to open every file first. It answered early: with up to 10
 files it opened nearly all, with more than 20 often a handful (1 of 44, 4 of 29 in a day's 22 such passes, none with an
 error). The review then ended as a comment although nothing else stood in the way.
 
 **Cost.** A review with many unread files now pays for several passes where it paid for one, and takes longer. With a
-money limit they share what is left, each given at least what one pass needs while there is enough, and stop when it
-is spent. A file skipped twice stays unread and the review says so.
+money limit they share what is left, each given at least what one pass needs while there is enough, and none after the
+first starts where it could leave less than $2.50 for the checks that follow: those can lose the whole review, a file
+left unread costs only the approval. A file skipped twice stays unread and the review says so.
 
 **Considered:** counting a file as read because the model saw its diff. Turned down: an approval would then rest on the
 model's word, and on the changed lines without the code around them.
