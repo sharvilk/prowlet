@@ -10,7 +10,7 @@ import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { resolvePublishing } from '../../src/core/publishingSettings.js'
 import { finding } from '../findingFixtures.js'
 import { JOB, build, outcomeOf } from '../publishStepRig.js'
-import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
 const YES: MustFix = { must: true, why: 'Anyone with an old message can sign in.' }
 const NO: MustFix = { must: false, why: 'A retry undoes it.' }
@@ -34,15 +34,43 @@ const commentOf = async (kept: Finding[], over: Parameters<typeof build>[0] = {}
   return { step, body: sent.body, comments: sent.comments }
 }
 
+const FIX = '**🔴 Fix before merging**'
+const LATER = '**🔴 Fix in a follow-up**'
+const WAIT = '**🟡 Can wait**'
+const RANKED_TO_WAIT = /Can wait|can wait/
+const RANKED = /Fix before merging|Fix in a follow-up|Can wait|can wait/
+
+/** The titles listed under a heading, in order; none when the review has no such section. */
+const listed = (body: string, heading: string): string[] => {
+  const start = body.indexOf(`${heading}\n`)
+  if (start < 0) return []
+  const rest = body.slice(start + heading.length)
+  const end = rest.search(/\n(\*\*[^\n]+\*\*\n|<details>|Posted by )/)
+  const items = rest.slice(0, end < 0 ? undefined : end).matchAll(/^(?:\d+\.|-) (.+?): \[/gm)
+  return [...items].map((match) => match[1] ?? '')
+}
+
+/** What stands under the item of this title. */
+const under = (body: string, title: string): string =>
+  new RegExp(`^(?:\\d+\\.|-) ${title}: .*\n((?: +.*\n)*)`, 'm').exec(body)?.[1]?.trim() ?? ''
+
 describe('the list at the top of a Comment', () => {
   it('names what to fix first, then counts what can follow', async () => {
     const { body, comments } = await commentOf(MIXED)
-    assert.match(body, /\*\*Fix before merging \(3\)\*\*/)
-    assert.match(body, /- `src\/a\.ts:11` major: Pager drops the last page\n/)
-    assert.match(body, /minor: The reset link stays valid\. Why now: Anyone with an old message/)
-    assert.match(body, /minor: Nobody answered this\. PRowlet did not settle whether it can follow/)
-    assert.match(body, /\*\*Can follow later \(2\)\*\*/)
-    assert.ok(body.indexOf('Fix before merging') < body.indexOf('Can follow later'))
+    assert.ok(body.startsWith('### 🛠️ Three fixes before this merges\n'), body)
+    assert.deepEqual(listed(body, FIX), [
+      'Pager drops the last page',
+      'The reset link stays valid',
+      'Nobody answered this',
+    ])
+    assert.equal(under(body, 'Pager drops the last page'), '')
+    assert.match(under(body, 'The reset link stays valid'), /^Why now: Anyone with an old message/)
+    assert.equal(
+      under(body, 'Nobody answered this'),
+      'PRowlet did not settle whether it can follow.',
+    )
+    assert.deepEqual(listed(body, WAIT), ['A name that hides', 'A comment that lies'])
+    assert.ok(body.indexOf(FIX) < body.indexOf(WAIT))
     const inline = comments.map((c) => c.body)
     assert.ok(inline.some((b) => b.startsWith('**major, fix before merging: Pager')))
     assert.ok(inline.some((b) => b.startsWith('**minor: A name that hides**')))
@@ -51,26 +79,27 @@ describe('the list at the top of a Comment', () => {
   it('says "Fix first" on a pull request merged meanwhile, after the line that says so', async () => {
     const pull = { state: 'closed', merged: true } as const
     const { body, comments } = await commentOf(MIXED, { pull })
-    assert.match(body, /\*\*Fix first \(3\)\*\*/)
-    assert.match(body, /\*\*Can follow later \(2\)\*\*/)
+    assert.equal(listed(body, LATER).length, 3)
+    assert.equal(listed(body, WAIT).length, 2)
     assert.doesNotMatch(body, /before merging/)
-    assert.ok(body.indexOf('was merged while') < body.indexOf('Fix first'))
+    assert.ok(body.indexOf('Merged while it was being read') < body.indexOf(LATER))
+    assert.match(body, /^3 things are worth fixing in a follow-up\.$/m)
     const inline = comments.map((c) => c.body)
     assert.ok(inline.some((b) => b.startsWith('**major, fix first: Pager')))
 
     const strict = await commentOf(MIXED, { pull, approve: true, approvalMode: 'strict' })
-    assert.match(strict.body, /\*\*Fix first \(5\)\*\*/)
+    assert.equal(listed(strict.body, LATER).length, 5)
     assert.doesNotMatch(strict.body, /approves/)
   })
 
-  it('shows at most twenty lines, then how many more', async () => {
+  it('lists every one to fix first, and counts them in the title', async () => {
     const many = Array.from({ length: 23 }, (_, i) =>
       of(`F${i}`, `Thing ${i}`, { path: `src/f${i}.ts`, mustFix: YES }),
     )
     const { body } = await commentOf(many)
-    assert.match(body, /Fix before merging \(23\)/)
-    assert.match(body, /\n- and 3 more\n/)
-    assert.doesNotMatch(body, /Can follow later/)
+    assert.ok(body.startsWith('### 🛠️ 23 fixes before this merges\n'), body)
+    assert.equal(listed(body, FIX).length, 23)
+    assert.doesNotMatch(body, /and \d+ more|Can wait/)
   })
 
   it('lists one entry for folded findings, and a question that holds', async () => {
@@ -83,8 +112,9 @@ describe('the list at the top of a Comment', () => {
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.match(body, /Fix before merging \(1\)/)
-    assert.match(body, /Question \(minor\): Is this locked/)
+    assert.deepEqual(listed(body, FIX), ['Is this locked'])
+    assert.match(under(body, 'Is this locked'), /^This one could not be settled from the code\./)
+    assert.doesNotMatch(body, /❓/, 'asked for once, among what to fix first')
   })
 
   it('is not there when nothing holds, on an approval with comments, or with fix_first off', async () => {
@@ -95,11 +125,13 @@ describe('the list at the top of a Comment', () => {
     })
     await approved.step()
     const body = approved.w.approved()[0]?.body ?? ''
-    assert.ok(body.startsWith(WRITTEN_UP_TO_BETA_25.approvedWithComments), body)
-    assert.doesNotMatch(body, /Fix before merging|Can follow later/)
+    assert.ok(body.startsWith(`${titleLine(APPROVED_TITLE)}\n`), body)
+    assert.match(body, /There is one small comment on the code, and it does not have to hold/)
+    assert.doesNotMatch(body, RANKED)
 
     const off = await commentOf(MIXED, { fixFirst: false })
-    assert.doesNotMatch(off.body, /Fix before merging|Can follow later/)
+    assert.doesNotMatch(off.body, RANKED)
+    assert.equal(listed(off.body, '**💬 Comments**').length, 5)
     assert.ok(off.comments.every((c) => !c.body.includes('fix before merging')))
   })
 })
@@ -113,15 +145,15 @@ describe('the list under each mode', () => {
 
   it('names every finding under strict, and says nothing can follow', async () => {
     const { body, comments } = await commentOf(ANSWERED_NO, strict)
-    assert.match(body, /\*\*Fix before merging \(2\)\*\*/)
-    assert.match(body, /A name that hides\. PRowlet approves nothing above a nit here\./)
-    assert.doesNotMatch(body, /can follow later/i)
+    assert.deepEqual(listed(body, FIX), ['A name that hides', 'A comment that lies'])
+    assert.equal(under(body, 'A name that hides'), 'PRowlet approves nothing above a nit here.')
+    assert.doesNotMatch(body, RANKED_TO_WAIT)
     assert.ok(comments.every((c) => c.body.startsWith('**minor, fix before merging: ')))
   })
 
   it('says strict’s sentence for a minor nobody answered for', async () => {
     const { body } = await commentOf([of('F3', 'Nobody answered this', { line: 30 })], strict)
-    assert.match(body, /Nobody answered this\. PRowlet approves nothing above a nit here\./)
+    assert.equal(under(body, 'Nobody answered this'), 'PRowlet approves nothing above a nit here.')
     assert.doesNotMatch(body, /did not settle/)
   })
 
@@ -131,8 +163,8 @@ describe('the list under each mode', () => {
       approve: true,
       approvalSwitch: true,
     })
-    assert.match(body, /Fix before merging \(3\)/)
-    assert.match(body, /Can follow later \(2\)/)
+    assert.equal(listed(body, FIX).length, 3)
+    assert.equal(listed(body, WAIT).length, 2)
   })
 
   it('marks every standing finding in the views under strict, and says none can follow', () => {
@@ -229,10 +261,13 @@ describe('a request for changes', () => {
       assert.ok(found >= 0, `${text}\n${body}`)
       return found
     }
-    assert.ok(at('**What needs a fix**') < at('**Also fix before merging (3)**'))
-    assert.ok(at('**Also fix before merging (3)**') < at('Can follow later (2'))
+    const also = '**🔴 Also fix before merging**'
+    assert.ok(at(FIX) < at(also))
+    assert.ok(at(also) < at(WAIT))
+    assert.deepEqual(listed(body, FIX), ['Every order is lost'])
+    assert.equal(listed(body, also).length, 3)
+    assert.equal(listed(body, WAIT).length, 2)
     assert.equal(body.split('Every order is lost').length - 1, 1, body)
-    assert.doesNotMatch(body, /\*\*Fix before merging/)
   })
 })
 
@@ -245,8 +280,8 @@ describe('why a listed finding is there', () => {
         source: { pass: 'reviewer', lens: 'security' },
       },
     ])
-    assert.match(body, /minor: A key that is loose\. From the security check\.\n/)
-    assert.match(body, /major: Pager drops the last page\n/)
+    assert.equal(under(body, 'A key that is loose'), 'From the security check.')
+    assert.equal(under(body, 'Pager drops the last page'), '')
   })
 })
 
