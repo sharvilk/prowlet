@@ -161,6 +161,9 @@ async function running(w: World, during: () => Promise<void>): Promise<Boot> {
   return b
 }
 
+/** What a review says when an earlier request for changes still stands. */
+const STANDS_SAID = /request for changes stands|of its problems|still stands/
+
 describe('a request the owner dismissed by hand on GitHub', () => {
   it('no review follows: the pass settles the row, so nothing lists it as standing, and posts nothing', async () => {
     const { w } = await requestedThenDismissed(REQUESTS)
@@ -191,7 +194,7 @@ describe('a request the owner dismissed by hand on GitHub', () => {
     assert.equal(w.writes.createChangesReview, 1, 'no second request by itself')
     const [comment] = comments(w)
     assert.ok(comment, 'the review went out as a Comment')
-    assert.ok(!comment.body.includes('still stands'), comment.body)
+    assert.doesNotMatch(comment.body, STANDS_SAID)
     assert.ok(
       w.sent.some((e) => e.summary === REQUEST_DISMISSED_SENTENCE),
       JSON.stringify(w.sent.map((e) => e.summary)),
@@ -221,7 +224,7 @@ describe('a request the owner dismissed by hand on GitHub', () => {
     const second = await boot(w, { reviewer: clean, advance: () => 6 * MIN })
     await second.start(APPROVES, 8)
     assert.equal(w.writes.createApprovalReview, 1)
-    assert.ok(!w.reviews.some((r) => r.body.includes('still stands')))
+    assert.ok(!w.reviews.some((r) => STANDS_SAID.test(r.body)))
     assert.equal(row(second), null)
   })
 
@@ -234,7 +237,7 @@ describe('a request the owner dismissed by hand on GitHub', () => {
     await second.start(APPROVES, 8)
     assert.equal(w.writes.createApprovalReview, 1)
     assert.equal(w.writes.dismissReview, 0, 'nothing left to dismiss')
-    assert.ok(!w.reviews.some((r) => r.body.includes('still stands')))
+    assert.ok(!w.reviews.some((r) => STANDS_SAID.test(r.body)))
     assert.ok(!w.sent.some((e) => e.summary?.includes('still stands')))
     assert.equal(row(second), null)
   })

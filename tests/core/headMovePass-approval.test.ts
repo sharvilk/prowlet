@@ -868,7 +868,7 @@ describe('re-deciding a review held back by the state alone', () => {
       r.mutable.settings = OFF
       hold()
       await headMovePass(r.deps)
-      assert.ok(!(r.w.approved()[0]?.body ?? '').includes('set aside'))
+      assert.doesNotMatch(r.w.approved()[0]?.body ?? '', /set aside/i)
     })
 
     it('ends when the note is removed: no approval, the hold is settled and the line says why', async () => {
