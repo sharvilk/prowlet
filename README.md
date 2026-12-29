@@ -1052,7 +1052,7 @@ still unread or read in part (at most 8 passes in a review, or in a part of a la
 files costs more and takes longer. What the
 reviewer opened never sends a review to you: the footer says which files were reviewed from the diff only, and only an
 approval needs every required file read in full (`approve_requires_full_read`, default `true`; otherwise the review
-posts as a Comment with one line saying why it was not approved). The top-up pass runs only where an approval could
+posts as a Comment with one line saying why it was not approved). The top-up runs only where an approval could
 follow (`topup = "for_approval"`, the default; `"always"` and `"never"` are the other values); since it decides before
 the verifier, only a lens's major or blocker stops it under the default `balanced` mode, because a minor can still be
 approved with comments (under `strict`, a minor stops it too while `lowered_holds_approval` is on, since a minor may be

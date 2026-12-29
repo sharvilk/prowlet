@@ -1221,8 +1221,8 @@ describe('what the panel is given besides the diff', () => {
     assert.ok(result.ok, JSON.stringify(result))
     assert.equal(
       result.panel.passes,
-      5,
-      'the trace and three lenses, then the top-up, which reads nothing either',
+      6,
+      'the trace and three lenses, then the top-up twice, which reads nothing either',
     )
     assert.equal(result.panel.gate, 'PASS')
     assert.equal(result.panel.coverage.noRead, true)
