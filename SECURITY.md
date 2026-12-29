@@ -4,6 +4,7 @@ How to report a vulnerability in PRowlet, what is in scope, and which versions g
 
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 - [What is in scope](#what-is-in-scope)
+- [What is taken out of everything that leaves](#what-is-taken-out-of-everything-that-leaves)
 - [The local API](#the-local-api)
 - [Supported versions](#supported-versions)
 - [What to expect](#what-to-expect)
@@ -81,12 +82,33 @@ Comment review. A report is in scope when it concerns:
 - **The local API**: any way for a web page, another user or another program on the network to read what the API serves
   without the token, to write through it, to reach it from outside 127.0.0.1, to make it send the GitHub token, or to hold
   the service's review loop up (see [The local API](#the-local-api)).
+- **What leaves your Mac**: a way to make anything PRowlet posts or sends carry a secret or one of the facts listed in
+  [What is taken out of everything that leaves](#what-is-taken-out-of-everything-that-leaves).
 - **The published package**: a file in the npm tarball that holds a secret or a private path, or a release that does not
   match its source.
 
 Out of scope: a flaw in `claude`, `gh`, GitHub or npm themselves (report it to them); an attack that needs control of
 the owner's machine or account already; the quality of a review's findings; denial of service by a very large pull
 request that PRowlet refuses with a clear message.
+
+## What is taken out of everything that leaves
+
+A review is written by a model that reads files on your Mac, so what it writes can name your Mac. PRowlet replaces the
+following with `REDACTED-<kind>` in every finding, again in every string it is about to write to GitHub, and in webhooks,
+notifications, kept failure output, `prowlet log`, `prowlet status` and `prowlet doctor --share`:
+
+- secrets in the shapes it knows (keys and tokens of common services, private keys, passwords in `name = value` form);
+- home-folder, temporary-folder and volume paths, and PRowlet's state and config folders;
+- your computer's name, your account name where it is plainly the account (a path, `uid=`, `USER=`, before `@host`),
+  and the folder names Claude Code makes from paths.
+
+A file of a review's checkout is named by its path in the repository. A file name that holds one of these is not kept, and
+a write whose comment would name such a file is refused.
+
+The limit: these are lists of this Mac's own facts and of known shapes, not a proof. A fact of another machine, or a
+secret, in a shape that is not listed passes. A short or ordinary computer or account name (`mac`, `server`, `home`,
+`admin`) is not searched for by itself. Posting a draft you edited on GitHub checks its body, not its line comments.
+A way to get any of the listed things out of PRowlet is in scope.
 
 ## The local API
 

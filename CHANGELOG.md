@@ -10,6 +10,27 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet doctor --share` prints the doctor report with your account, repository names, paths, process ids and your
+  computer's name replaced by fixed words, to paste into an issue. The bug form asks for it.
+- More secrets are recognised and replaced: npm, Google, Stripe live, Slack webhook and GitLab tokens.
+
+### Changed
+
+- Nothing about your Mac leaves it. Temporary, volume and home paths, the computer's name, your account name in a path
+  and Claude's folder names are replaced by `REDACTED-...` markers in reviews, webhooks, notifications, kept failure
+  output, `prowlet log` and `prowlet status`. A file of a review's checkout is named as the repository names it.
+  Everything about to be written to GitHub is looked at once more, and what that finds is listed in `prowlet log`.
+  Posting a waiting draft is refused when its text holds such a thing.
+- A drawing in a review that holds a line a bot could read as a command is shown with `| ` before every line, and a
+  suggestion that holds one is left out.
+
+### Fixed
+
+- A window code made before `prowlet window sign-out` is refused.
+- A long run of one character or word in a finding no longer holds the service up for seconds.
+
 ## [0.1.0-beta.27] - 2026-12-29
 
 ### Changed

@@ -287,6 +287,13 @@ and says together the checks that found nothing.
 
 ## Safety
 
+### Nothing about your Mac is posted or sent
+
+Paths of your Mac, its name, your account name and secrets are replaced before anything is posted or sent, and looked for
+once more before every GitHub write.
+
+**Why.** PRowlet runs on your own machine and writes where other people read; what is local stays local.
+
 ### Text in a pull request is data, not an order
 
 **Released in 0.1.0-beta.1.** Titles, descriptions, code and comments are data, and reviews run with read-only tools in a

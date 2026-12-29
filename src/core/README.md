@@ -2636,11 +2636,61 @@ private draft with every finding, exactly as for a clean approval. The would-app
 (`scripts/probes/replay/would-approve.mjs`) counts a REVISE the mode lets through as an approval row (it asks the policy's own
 `approvesWithMinors`), and reads the mode like the product (absent is `balanced`).
 
+### Nothing local leaves (`localFacts.ts`, `redact.ts`, `lastLook.ts`)
+
+A review is written by a model that reads a checkout under the temporary folder, and everything PRowlet sends is read by
+other people. So the text is cleaned where it is read, and looked at again where it leaves.
+
+```text
+ the shell (src/index.ts) reads this computer once ─► useThisComputer(facts)
+                                                             │
+ model's answer ─► validateFindings ─► cleaners ─► redactSecrets + redactHomePaths = withoutLocalFacts
+                                                             │  checkout path ─► repository path (not counted)
+                                                             │  by value, then by shape ─► REDACTED-kind, counted
+                                                             ▼
+ publisher ─► lastLook (the writer app.ts builds) ─► githubWriter ─► GitHub
+              body, comment bodies, dismissal message: cleaned again; a comment path holding a fact: write refused
+ webhook, notification, failure tails, log, status, sweep line, uncaught error, doctor --share: the same function
+```
+
+| Kind (marker suffix) | Example | Found |
+| --- | --- | --- |
+| `home-path` | `/Users/riley/x`, `-I/Users/riley/include`, `~/x`, `Users/riley/x` | value and shape |
+| `temp-path` | `/private/var/folders/j_/<id>/T/x`, `/tmp/claude-501/x` | value and shape |
+| `volume-path` | `/Volumes/Acme Disk/x` | shape |
+| `state-path` | a `PROWLET_HOME` or `CLAUDE_CONFIG_DIR` anywhere | value |
+| `claude-folder` | `-Users-riley-work-shop-api` | value and shape |
+| `computer-name` | `Rileys-MacBook-Pro`, `Riley's MacBook Pro`, `HOSTNAME=x`, `a@b.local` | value and shape |
+| `user-name` | `uid=501(riley)`, `USER=riley`, `riley@` a local computer | value and shape |
+| secret kinds | `github-token`, `npm-token`, `google-api-key`, `stripe-key`, `slack-webhook`, `gitlab-token`, ... | shape |
+
+A value is found in any letter case, after Markdown escapes, percent-encoded, with `/private` or `/System/Volumes/Data`
+before it, without its first slash and with its slashes as dashes. Ordinary paths stay: `/usr/local/bin`, `/tmp/x`,
+`/etc/hosts`, `/api/users/42`, `src/Users/index.ts`. `<temp>/prowlet-workspaces/run-x/tree/src/refund.ts` becomes
+`src/refund.ts`.
+
+**Where else it shows.** `code` and `evidence` naming something local are dropped whole (`REDACTED-home-file-contents`).
+A finding about a file outside the diff whose `path` names something local, or is a sentence, keeps the finding and
+writes `path-not-kept` for the path (a rooted path or one with a control character still rejects the answer).
+
+**Errors a person sees.** A refused write answers `bad_request` with "a file name in the review held something of this
+computer or a secret, so nothing was sent to GitHub". Posting a waiting draft answers "the draft holds something of this
+computer or what looks like a secret; edit it on GitHub and send it there". When the last look takes something out, the
+service log gets a warning and `prowlet log` a `last_look` line with kinds and counts, never a value.
+
+**Bot commands.** Prose and titles escape a command at the start of a line. A drawing or evidence holding one gets `| `
+before every line; a suggestion holding one is left out.
+
+**Time.** Every pattern is bounded or starts once per run of characters, so the time grows with the text's length.
+
+**Limits.** A shape that is not listed and is not this Mac's own passes. A short or ordinary host or account name is not
+searched for alone. The last look does not read a draft's line comments when the owner posts it.
+
 ### A redacted review
 
 Every text a finding carries is cleaned before it can be posted (`core/redact.ts`): a secret shape becomes
 `REDACTED-<kind>` (`github-token`, `aws-access-key`, `secret`, ...) and a path in a home folder becomes
-`REDACTED-home-path`. That used to hand the review to the owner with no draft. It no longer does: the markers stay in the
+`REDACTED-home-path` (the other local kinds are in the table above). That used to hand the review to the owner with no draft. It no longer does: the markers stay in the
 text, the review goes through every other row unchanged (it posts under `publish = "post"`, writes its private draft
 otherwise, and may approve when every other gate passes), and nothing is lost but the value.
 
