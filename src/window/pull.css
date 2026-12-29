@@ -300,13 +300,12 @@ main > .page-head:has(+ .pull-screen) .page-title {
 .pull-screen .sev-group > .group-head,
 .pull-screen .sev-group > summary {
   margin: 0;
-  padding: var(--space-10) var(--space-20) 0;
+  padding: var(--space-10) var(--space-20);
   font: 600 12.5px var(--font-sans);
   color: var(--text);
 }
 .pull-screen .sev-group > summary,
 .refuted-list > summary {
-  padding-bottom: var(--space-6);
   cursor: pointer;
 }
 .group-head .count {

@@ -410,8 +410,8 @@ flow(
         'Major',
         'Nit',
         'src/queue/retry.ts:41',
-        'The review panel',
-        'This review',
+        'How it was read',
+        'API-equivalent',
         'Files read',
         'Why it needs you',
         'The draft review',
@@ -420,14 +420,15 @@ flow(
     })
     await step('a large review names its passes and what it left out', async () => {
       await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
-      await page.click('#passes-h')
-      await page.click('#files-h')
+      await page.click('.file-list > summary')
       for (const text of [
         'Diagnosis',
         'Tests and documents',
         'Skimmed files',
         'Across the groups',
-        '1 read in part, 1 not reached, 1 only skimmed',
+        'Read in part',
+        'Not reached',
+        'Only skimmed',
         'src/export/rows.ts',
         'src/export/totals.ts',
         'reviewed in parts: 2 groups of code ran. It was planned as mostly recorded data.',
