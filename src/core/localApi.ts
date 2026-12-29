@@ -1369,6 +1369,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           store.pullSince(key, number, record?.jobId ?? null),
           newestOutcome,
           config.rereview.onNewCommits,
+          record !== null && store.isApprovalSettled(record.jobId),
         ),
       ),
       draft:

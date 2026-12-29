@@ -2,6 +2,7 @@
 // session cookie, token), every endpoint's shape against the views, that the GitHub token is in no body, and the
 // once-a-minute refusal log.
 
+import { WITHDRAWN_LINES } from '../../src/core/history.js'
 import { figuresFrom } from '../../src/core/rowFigures.js'
 import assert from 'node:assert/strict'
 import { pullStory } from '../../src/core/pullStory.js'
@@ -3741,6 +3742,55 @@ describe('the figures, authors and failed days of the lists', () => {
       costUsd: null,
       costPartial: false,
     })
+  })
+
+  it('says that an approval is gone once the pull request was closed without merging', async () => {
+    const id = reviewed(8)
+    const headSha = store.listPullJobs('acme/api', 8, 1)[0]?.headSha ?? ''
+    store.saveReviewRecord({
+      jobId: id,
+      repo: 'acme/api',
+      number: 8,
+      headSha,
+      baseSha: 'b'.repeat(40),
+      gate: 'PASS',
+      reasons: [],
+      findingsText: '',
+      findings: [],
+      draftText: null,
+      coverage: { readInFull: ['src/uploader.ts'], diffOnly: [], deleted: [], binary: [] },
+      lenses: [{ lens: 'correctness', ran: true, findings: 0, why: null }],
+      postedKind: 'approval',
+      reviewId: 7,
+      model: null,
+      costUsd: 0.5,
+      costPartial: false,
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      createdAt: T0 - 2 * MIN,
+    })
+    const story = async () =>
+      (await get('/api/pull/acme/api/8'))['story'] as { takenBack: string | null }
+    assert.equal((await story()).takenBack, null)
+    // what the head-move pass does with a closed pull request: the approval ends and its outcome is forgotten
+    store.markApprovalSettled(id, T0 - MIN)
+    store.addEvent(
+      {
+        kind: 'head_move',
+        repo: 'acme/api',
+        number: 8,
+        headSha: null,
+        detail: WITHDRAWN_LINES.closed_approval_proven,
+      },
+      T0 - MIN,
+    )
+    store.forgetOutcomes('acme/api', 8, T0 - MIN)
+    assert.equal(
+      (await story()).takenBack,
+      'The pull request was closed without merging: PRowlet dismissed its approval.',
+    )
   })
 
   it('puts them on a finished row and on each job of the pull request', async () => {

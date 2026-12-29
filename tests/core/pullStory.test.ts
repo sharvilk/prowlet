@@ -238,18 +238,25 @@ describe('an earlier review with something after it', () => {
   })
 
   it('says that an approval no longer stands, and why when the history has it', () => {
-    const story = (withdrawn: boolean, detail: string | null, merged = false) => {
+    const story = (
+      withdrawn: boolean,
+      detail: string | null,
+      over: { ended?: 'merged' | 'closed'; forgotten?: boolean; at?: number } = {},
+    ) => {
       const view = moved({ state: 'done' })
       const approved: PullView = {
         ...view,
-        outcomes: [{ kind: 'approved', headSha: A, at: NOW - MIN, withdrawn }],
+        // the outcome is forgotten once the pull request is closed
+        outcomes: over.forgotten
+          ? []
+          : [{ kind: 'approved', headSha: A, at: NOW - MIN, withdrawn }],
         activity:
           detail === null
             ? []
             : [
                 {
                   id: 1,
-                  at: NOW,
+                  at: over.at ?? NOW,
                   kind: 'other' as never,
                   repo: 'acme/api',
                   number: 412,
@@ -259,9 +266,10 @@ describe('an earlier review with something after it', () => {
               ],
       }
       const seen = {
-        since: merged ? { word: 'merged' as const, asOf: null } : null,
+        since: over.ended === undefined ? null : { word: over.ended, asOf: null },
         head: null,
         onNewCommits: false,
+        approvalOver: withdrawn,
       }
       return pullStory(approved, detailOf({ postedKind: 'approval' }), seen).takenBack
     }
@@ -273,9 +281,18 @@ describe('an earlier review with something after it', () => {
     assert.equal(story(true, null), 'It no longer stands on GitHub.')
     assert.equal(story(false, line), null)
     assert.equal(
-      story(true, line, true),
+      story(true, line, { ended: 'merged' }),
       null,
       'an approval that ended with the merge did its work',
+    )
+    assert.equal(
+      story(true, WITHDRAWN_LINES.closed_approval_proven, { ended: 'closed', forgotten: true }),
+      'The pull request was closed without merging: PRowlet dismissed its approval.',
+    )
+    assert.equal(
+      story(true, line, { at: Date.parse(detailOf().reviewedAt) - MIN }),
+      'It no longer stands on GitHub.',
+      'the reason of an approval before this one is not this one’s',
     )
   })
 })
