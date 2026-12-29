@@ -6,6 +6,7 @@
 // A finding is listed once: among what to fix first, among the questions, among the rest, or among the nits.
 
 import {
+  NOT_APPROVED_SENTENCES,
   notApprovedSentence,
   onlyChecksRunning,
   publicNotApprovedSentence,
@@ -331,17 +332,25 @@ function readOf(input: TextSource): ReadAmount {
   }
 }
 
+/** The second reading that an approval needs is missing: it either did not finish or was never run. */
+function secondReading(why: TextSource['notApproved']): NotApproved | null {
+  if (why === 'light_read') return { kind: 'second_reading' }
+  if (why !== 'not_reread') return null
+  const reason = `${NOT_APPROVED_SENTENCES.not_reread}. Ask for the review again to run it`
+  return { kind: 'because', reason }
+}
+
 /** Why a Comment is not an approval, in the words its reader may be told; null when it is not to be said. */
 function notApprovedOf(input: TextSource, posted: boolean): NotApproved | null {
   const why = input.notApproved
   if (input.merged !== null || input.own) return null
-  const second = why === 'light_read' || why === 'not_reread'
-  if (input.headline === 'findings') return second ? { kind: 'second_reading' } : null
+  const second = secondReading(why)
+  if (input.headline === 'findings') return second
   if (input.headline !== 'short') return null
   // with a scan match the reason is said on its own; the owner's own review, or their being taken off the reviewers,
   // is between the owner and PRowlet
   if (input.scanHold !== null || why === 'own_review' || why === 'taken_off') return null
-  if (second) return { kind: 'second_reading' }
+  if (second !== null) return second
   if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
     return { kind: 'unread' }
   }
