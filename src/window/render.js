@@ -2,6 +2,8 @@
 // touches the page. `toDom` is the only place a node becomes an element, and it sets text with text nodes only, so a
 // pull request title or a repository name from outside can never be read as markup. Links are only ever the ones this
 // file builds (a screen of this page, or a pull request on GitHub made from a repository name and a number).
+import { icon } from './icons.js'
+import { OWL_STATES, owl, owlState } from './owl.js'
 
 const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/
@@ -1392,8 +1394,7 @@ export const MAX_TABS = 8
 /** The most repositories the sidebar lists; the rest are named in one line. */
 export const MAX_SIDE_REPOS = 12
 /** What the two figures after a repository name are; shown once, at the top of the sidebar, where the sidebar's own fold never cuts it. */
-const REPO_LEGEND =
-  'Repositories, further down, show: waiting on you now · finished in the last 24 hours'
+const REPO_LEGEND = 'Repositories show: waiting on you now · finished in the last 24 hours'
 
 /** The pull request a route names as a tab entry, `{ repo, number }`; null for any other screen. */
 export function tabRef(route) {
@@ -1450,22 +1451,11 @@ export function fitTabs(widths, room, active, moreRoom) {
   return shown
 }
 
-/** The top bar's tabs: Home, then one closable tab for each pull request opened, the one on screen marked. */
+/** The pull requests open as tabs, listed in the side menu under "Open"; the one on screen is marked. Nothing with none open. */
 export function tabBarView(hash, tabs = []) {
-  const route = parseRoute(hash)
-  const active = tabRef(route)
-  return [
-    h(
-      'a',
-      {
-        class: 'tab start',
-        href: '#/',
-        'data-key': 'tab-home',
-        'aria-current': route.name === 'home' ? 'page' : null,
-      },
-      'Home',
-    ),
-    ...tabs.map((t) => {
+  const active = tabRef(parseRoute(hash))
+  const open = tabs
+    .map((t) => {
       const href = pullHref(t.repo, t.number)
       if (href === null) return null
       const full = `${t.repo} #${t.number}`
@@ -1481,7 +1471,10 @@ export function tabBarView(hash, tabs = []) {
             'data-key': `tab-${t.repo}#${t.number}`,
             'aria-current': on ? 'page' : null,
           },
-          pullTag(t.repo, t.number),
+          icon('pull', 14),
+          h('span', { class: 'sr' }, `${t.repo.slice(0, t.repo.indexOf('/') + 1)}`),
+          h('span', { class: 'tab-repo cut' }, t.repo.slice(t.repo.indexOf('/') + 1)),
+          h('span', { class: 'rnum' }, `#${t.number}`),
         ),
         h(
           'button',
@@ -1494,11 +1487,12 @@ export function tabBarView(hash, tabs = []) {
             'aria-label': `Close ${full}`,
             title: `Close ${full}`,
           },
-          '×',
+          icon('close', 12),
         ),
       )
-    }),
-  ].filter((n) => n !== null)
+    })
+    .filter((n) => n !== null)
+  return open.length === 0 ? [] : [h('h2', { class: 'sh' }, 'Open'), ...open]
 }
 
 /** The pull request a tab's close button stands for, from its data attributes; null for anything that is not one. */
@@ -1513,11 +1507,11 @@ export function parseClose(data) {
 /** The top bar's right side: Pause or Resume (through the same confirmation as before), from the health reply. */
 export function topActionsView(health) {
   if (health === null) return []
-  return [
-    health.paused === null
-      ? actionButton('pause', TOP_BUTTON_KEY)
-      : actionButton('resume', TOP_BUTTON_KEY),
-  ]
+  const kind = health.paused === null ? 'pause' : 'resume'
+  const button = actionButton(kind, TOP_BUTTON_KEY)
+  button.attrs.class = 'pbtn'
+  button.children.unshift(icon(kind === 'pause' ? 'pause' : 'play', 14))
+  return [button]
 }
 export const TOP_BUTTON_KEY = 'action-top'
 
@@ -1551,34 +1545,32 @@ function isMac() {
 }
 
 /**
- * The owl's state, from the inbox reply: `problem` when reviewing cannot run (the service is stopped, reviews are held
- * after failing in a row, the usage limit is on, or an administrator switched Claude off), `paused`, `reviewing`,
- * `needs` when something waits on you, else `idle`. `unknown` when the inbox could not be read. The status bar always
- * says the same in words.
- */
-export function owlState(inbox) {
-  if (inbox === null) return 'unknown'
-  const health = inbox.health
-  if (
-    !health.service.running ||
-    health.breaker !== null ||
-    health.usageLimit !== null ||
-    health.adminSwitchedOff
-  )
-    return 'problem'
-  if (health.paused !== null) return 'paused'
-  if (health.queue.reviewing > 0) return 'reviewing'
-  return inbox.needsYou.length > 0 ? 'needs' : 'idle'
-}
-
-/**
- * The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause,
- * "Checking" before the first answer, "PRowlet cannot be reached" when a read that was tried failed; empty otherwise.
+ * The word beside the owl: the state the owl shows (owl.js decides it, as the menu bar does), "Checking" before the
+ * first answer and "PRowlet cannot be reached" when a read that was tried failed.
  */
 export function owlWords(inbox, unreachable = false) {
   const state = owlState(inbox)
   if (state === 'unknown') return unreachable ? 'PRowlet cannot be reached' : 'Checking'
-  return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
+  return OWL_STATES[state][0]
+}
+
+/** What the owl's button opens: the ten states, each with its owl and what it means, the one shown now marked. */
+export function owlMenuView(current) {
+  return [
+    h('h2', { class: 'owl-menu-title' }, 'What the owl means'),
+    h(
+      'ul',
+      {},
+      Object.entries(OWL_STATES).map(([state, [word, meaning]]) =>
+        h(
+          'li',
+          { 'aria-current': state === current ? 'true' : null },
+          owl(state, { size: 'small' }),
+          h('p', {}, h('strong', {}, word), h('span', {}, meaning)),
+        ),
+      ),
+    ),
+  ]
 }
 
 /** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, the true counts of the last day's outcomes, and each repository's two counts. */
@@ -1612,7 +1604,7 @@ function sideRow(
   words,
   count,
   level,
-  { marker = null, mono = false, hash = '', title = null } = {},
+  { marker = null, mono = false, hash = '', title = null, glyph = null } = {},
 ) {
   return h(
     'li',
@@ -1626,7 +1618,11 @@ function sideRow(
         'aria-current': href !== '#/' && href === hash ? 'page' : null,
         title,
       },
-      marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
+      glyph === null
+        ? marker === null
+          ? null
+          : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' })
+        : h('span', { class: `si ${marker}`, 'aria-hidden': 'true' }, icon(glyph)),
       mono && typeof words === 'string' && words.includes('/')
         ? h(
             'span',
@@ -1682,12 +1678,12 @@ export function sidebarView(inbox, hash = '') {
   const shown = c.repos.slice(0, MAX_SIDE_REPOS)
   const more = c.repos.length - shown.length + c.reposMore
   return [
-    shown.length > 0 ? h('p', { class: 'side-legend' }, REPO_LEGEND) : null,
     ...group(
       'side-wait-h',
       'Waiting on you',
       row('side-needs', LIST_HREF.needs, 'Needs you', `${c.needsYou}${waitCut}`, 0, {
         marker: 'amber',
+        glyph: 'needs',
       }),
       row('side-drafts', LIST_HREF.drafts, 'Drafts ready', `${c.drafts}${waitCut}`, 1, {
         marker: 'green',
@@ -1698,51 +1694,66 @@ export function sidebarView(inbox, hash = '') {
       row('side-call', LIST_HREF.call, 'Your call', `${c.yourCall}${waitCut}`, 1, {
         marker: 'amber',
       }),
+      row('side-people', LIST_HREF.people, 'People', `${c.needsYou}${waitCut}`, 0, {
+        marker: 'blue',
+        glyph: 'people',
+        title: 'The pull requests that need you, grouped by who wrote them.',
+      }),
     ),
     ...group(
       'side-held-h',
-      'Not reviewed yet',
-      row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, { marker: 'grey' }),
-    ),
-    ...group(
-      'side-posted-h',
-      'Finished, last 24 hours',
-      row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
-        marker: 'green',
-      }),
-      row('side-changes', LIST_HREF.changes, 'Commented', String(c.commented), 0, {
-        marker: 'blue',
-      }),
-      ...(c.requested > 0
-        ? [
-            row(
-              'side-requested',
-              LIST_HREF.requested,
-              'Requested changes',
-              String(c.requested),
-              0,
-              {
-                marker: 'purple',
-              },
-            ),
-          ]
-        : []),
-      row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
-      row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, { marker: 'coral' }),
-    ),
-    ...group(
-      'side-author-h',
-      'By author',
-      row('side-people', LIST_HREF.people, 'People', `${c.needsYou}${waitCut}`, 0, {
-        marker: 'blue',
-        title: 'The pull requests that need you, grouped by who wrote them.',
+      'Not reviewed',
+      row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, {
+        marker: 'clay',
+        glyph: 'backlog',
       }),
       row('side-bots', LIST_HREF.bots, 'Bots', null, 0, {
         marker: 'grey',
+        glyph: 'bots',
         title: 'Pull requests from bots that asked for your review. PRowlet does not review them.',
       }),
     ),
-    h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
+    ...group(
+      'side-posted-h',
+      'Last 24 hours',
+      row('side-changes', LIST_HREF.changes, 'Commented', String(c.commented), 0, {
+        marker: 'light',
+        glyph: 'commented',
+      }),
+      row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
+        marker: 'green',
+        glyph: 'approved',
+      }),
+      ...(c.requested > 0
+        ? [
+            row('side-requested', LIST_HREF.requested, 'Changes asked', String(c.requested), 0, {
+              marker: 'purple',
+              glyph: 'changes',
+            }),
+          ]
+        : []),
+      row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, {
+        marker: 'grey',
+        glyph: 'none',
+      }),
+      row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, {
+        marker: 'coral',
+        glyph: 'failed',
+      }),
+    ),
+    h(
+      'div',
+      { class: 'side-repos' },
+      h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
+      shown.length > 0
+        ? h(
+            'p',
+            { class: 'side-legend', title: REPO_LEGEND },
+            h('span', { 'aria-hidden': 'true' }, 'waiting \u00b7 done'),
+            h('span', { class: 'sr' }, REPO_LEGEND),
+          )
+        : null,
+    ),
     shown.length === 0
       ? h('p', { class: 'side-none' }, 'No repository has anything yet.')
       : h(
@@ -1884,7 +1895,7 @@ export function statusBarView(health, fresh = null) {
     seg(`${q.backlog} backlog`, 'sb-seg q'),
     seg(
       `${q.failed} failed ${q.failed === 1 ? 'job' : 'jobs'}`,
-      'sb-seg q',
+      q.failed > 0 ? 'sb-seg q sb-bad' : 'sb-seg q',
       'Jobs that failed and are not being retried. The Failed list counts reviews that ended in failure in the last 24 hours, so the two can differ.',
     ),
     health.interrupted
@@ -2085,7 +2096,7 @@ export const commandButton = (kind) =>
     'button',
     {
       type: 'button',
-      class: 'btn small',
+      class: 'pbtn',
       'data-key': kind === 'command' ? 'copy-command' : `copy-${kind}`,
       'data-copy': kind,
     },
@@ -2098,9 +2109,14 @@ export function signedOutView() {
     ...messageView(
       'Open PRowlet again',
       'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run this in a terminal:',
+      'idle',
     ),
-    h('p', { class: 'big' }, h('code', {}, OPEN_COMMAND)),
-    h('p', {}, commandButton('command')),
+    h(
+      'div',
+      { class: 'card reconnect' },
+      h('p', {}, h('code', {}, OPEN_COMMAND)),
+      commandButton('command'),
+    ),
   ]
 }
 
@@ -2138,7 +2154,11 @@ export function cannotReadView(title, answered) {
     h(
       'p',
       {},
-      h('button', { type: 'button', class: 'btn', 'data-key': 'retry', 'data-retry': '' }, 'Retry'),
+      h(
+        'button',
+        { type: 'button', class: 'pbtn primary', 'data-key': 'retry', 'data-retry': '' },
+        'Retry',
+      ),
     ),
   ]
 }
@@ -2159,10 +2179,10 @@ export function newScrollMemory() {
 /** What the page writes on a history entry it has shown. */
 export const SEEN_ENTRY = Object.freeze({ seen: true })
 
-/** A one-paragraph screen: a title and a sentence, with the problem mascot above them. */
-export function messageView(title, text) {
+/** A one-paragraph screen: a title and a sentence, with the owl above them in the state that fits. */
+export function messageView(title, text, state = 'problem') {
   return [
-    mascot('problem'),
+    h('div', { class: 'message-mark' }, owl(state, { size: 'review' })),
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' }, title),
     h('p', { class: 'big' }, text),
   ]
@@ -2327,7 +2347,18 @@ export function bannerText(state, zone) {
 }
 
 /** The banner's words and the button that copies the command they name. */
-export const bannerView = (text) => [h('span', {}, `${text} `), commandButton('status')]
+export function bannerView(text) {
+  const end = text.indexOf('. ') + 1 || text.length
+  return [
+    h(
+      'div',
+      { class: 'callout' },
+      icon('warning', 17),
+      h('p', {}, h('strong', {}, text.slice(0, end)), `${text.slice(end)} `),
+      commandButton('status'),
+    ),
+  ]
+}
 
 /** What a reply of Home says about the service itself: Running, Paused or Stopped. */
 const serviceWord = (inbox) => stateLine(inbox.health).word

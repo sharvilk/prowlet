@@ -63,7 +63,7 @@ import {
   setServiceRunning,
   signedOutView,
   openTab,
-  owlState,
+  owlMenuView,
   owlWords,
   noticeLifetime,
   parseAction,
@@ -93,6 +93,8 @@ import {
   toDom,
   topActionsView,
 } from './render.js'
+import { icon } from './icons.js'
+import { owl as owlDrawing, owlState } from './owl.js'
 import { pullView } from './pull.js'
 import {
   activityView,
@@ -188,6 +190,17 @@ const statusbar = document.getElementById('statusbar')
 const copyField = document.getElementById('copy-field')
 const topActions = document.getElementById('top-actions')
 const owl = document.getElementById('owl')
+const owlStage = owl.querySelector('.owl-slot')
+const owlButton = owl.querySelector('summary')
+const owlPanel = owl.querySelector('.owl-panel')
+const owlCount = document.getElementById('owl-count')
+const pageSlot = document.getElementById('page-slot')
+const refreshButton = document.getElementById('refresh')
+// the drawings in the frame that never change
+refreshButton.append(toDom(document, icon('refresh', 16)))
+document.getElementById('search').prepend(toDom(document, icon('search', 15)))
+for (const link of document.querySelectorAll('#side nav[aria-label="Screens"] a'))
+  link.prepend(toDom(document, icon(link.dataset.screen)))
 const owlWord = document.getElementById('owl-word')
 const searchButton = document.getElementById('search')
 const gate = newActionGate()
@@ -377,11 +390,15 @@ function placeField(element, place) {
 
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
-  const inside = focused instanceof HTMLElement && screen.contains(focused)
+  const inside =
+    focused instanceof HTMLElement && (screen.contains(focused) || pageSlot.contains(focused))
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
   const scrolled = askScroll()
   const elements = nodes.map((node) => toDom(document, node))
+  // a screen's title is its first node: the top bar shows it, beside the search and Pause
+  const head = elements[0]?.classList?.contains('page-head') ? elements.shift() : null
+  pageSlot.replaceChildren(...(head === null ? [] : [head]))
   if (!moveFocus && sameAskTab(elements)) {
     const wanted = document.createElement('div')
     wanted.append(...elements)
@@ -394,7 +411,8 @@ function show(nodes, { moveFocus }) {
   if (moveFocus) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined && !(focused.isConnected && document.activeElement === focused)) {
-    const again = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    const selector = `[data-key="${CSS.escape(key)}"]`
+    const again = screen.querySelector(selector) ?? pageSlot.querySelector(selector)
     // a button that redraws itself away (Show all) hands focus to the heading, not to the page's body
     ;(again ?? document.getElementById('title'))?.focus()
     placeField(again, place)
@@ -414,30 +432,35 @@ function redraw(container, nodes, fallback) {
   placeField(target, place)
 }
 
-/** Room the "more" button takes at the end of the tab strip. */
-const MORE_ROOM = 92
+/** Room the "more" button takes: across the narrow window's row, and down the side menu. */
+const MORE_WIDE = 92
+const MORE_TALL = 24
+/** The height the open pull requests may take in the side menu: more in a tall window, a few rows in a low one. */
+const tabRoom = () => Math.max(100, Math.min(260, Math.round(window.innerHeight * 0.26)))
 
 /**
- * Shows only whole tabs: when the open tabs do not fit the strip, the ones that do (Home, the selected one, then the
- * rest in order) stay and a "more" button says how many are not shown; it opens the palette, which lists them.
+ * Shows only whole tabs: when the open ones do not fit (down the side menu, or across it in a narrow window), the ones
+ * that do (the selected one, then the rest in order) stay and a "more" button says how many are not shown; it opens the
+ * palette, which lists them.
  */
 function fitTabBar() {
   tabbar.querySelector('.tab-more')?.remove()
-  const topbar = tabbar.parentElement
-  topbar.classList.remove('tight')
   const items = [...tabbar.querySelectorAll('.tab')]
   for (const item of items) {
     item.hidden = false
     item.classList.remove('shrink')
   }
   if (items.length < 2) return
-  const widths = items.map((item) => item.getBoundingClientRect().width)
+  const across = narrow.matches
+  const sizes = items.map((item) => item.getBoundingClientRect()[across ? 'width' : 'height'])
   const active = items.findIndex((item) => item.classList.contains('on'))
-  // a strip too narrow for Home, the open tab and the "more" button takes the search button's words first
-  const needed = widths[0] + (active > 0 ? widths[active] : 0) + MORE_ROOM
-  const total = widths.reduce((sum, width) => sum + width, 0)
-  if (total > tabbar.clientWidth && needed > tabbar.clientWidth) topbar.classList.add('tight')
-  const fits = fitTabs(widths, tabbar.clientWidth, active, MORE_ROOM)
+  // the empty first entry stands for what `fitTabs` always keeps
+  const fits = fitTabs(
+    [0, ...sizes],
+    across ? tabbar.clientWidth : tabRoom(),
+    active + 1,
+    across ? MORE_WIDE : MORE_TALL,
+  ).slice(1)
   const hidden = fits.filter((f) => !f).length
   if (hidden === 0) return
   items.forEach((item, i) => {
@@ -450,7 +473,7 @@ function fitTabBar() {
   more.title = 'More open pages: the command palette lists them'
   more.textContent = `${hidden} more`
   tabbar.append(more)
-  // Home, the open tab and the button may still be wider than the strip: the open tab gives way, keeping its number
+  // the open tab and the button may still be wider than the row: the open tab gives way, keeping its number
   items[active]?.classList.add('shrink')
 }
 
@@ -477,6 +500,8 @@ function drawListsCount(inbox) {
   const verb = words === '1' ? 'needs' : 'need'
   document.getElementById('lists-count-words').textContent =
     words === '' ? '' : `, ${words} ${verb} you`
+  owlCount.textContent = words
+  owlCount.hidden = words === ''
 }
 
 listsToggle.addEventListener('click', () => {
@@ -524,11 +549,46 @@ narrow.addEventListener('change', () => {
   if (narrow.matches && lost && sideLists.contains(lastFocused)) listsToggle.focus()
 })
 
-/** The owl's state and, for a state that holds reviewing back, its words beside it. */
+let owlDrawn = ''
+
+/** How much of the ring is lit while a review runs: its minutes so far, out of an hour. */
+function ringValue(state, inbox) {
+  const since = inbox?.health.reviewingSince
+  if ((state !== 'reviewing' && state !== 'needs-reviewing') || !since) return null
+  return (Date.now() - Date.parse(since)) / 3_600_000
+}
+
+/** The owl in the corner, the word beside it, its menu and the line on top; the face is drawn again only when it changed. */
 function drawOwl(inbox, unreachable = false) {
   owl.dataset.state = owlState(inbox)
   owlWord.textContent = owlWords(inbox, unreachable)
+  const state = owl.dataset.state
+  document.body.dataset.owl = state
+  owlButton.setAttribute('aria-label', `PRowlet: ${owlWord.textContent}. What the owl means`)
+  const value = ringValue(state, inbox)
+  const key = `${state} ${value === null ? '' : Math.floor(value * 60)}`
+  if (key === owlDrawn) return
+  owlDrawn = key
+  owlStage.replaceChildren(toDom(document, owlDrawing(state, { value })))
+  owlPanel.replaceChildren(...owlMenuView(state).map((node) => toDom(document, node)))
 }
+
+/** Closes the owl's menu; focus that was in it goes back to the owl. */
+function closeOwlMenu() {
+  if (!owl.open) return
+  const held = owl.contains(document.activeElement)
+  owl.open = false
+  if (held) owlButton.focus()
+}
+owl.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !owl.open) return
+  event.preventDefault()
+  closeOwlMenu()
+})
+document.addEventListener('click', (event) => {
+  if (owl.open && !owl.contains(event.target)) owl.open = false
+})
+window.addEventListener('hashchange', closeOwlMenu)
 
 /** The status bar, drawn from the latest health (the poll's or the last full read's) and how fresh it is; again only when its words changed. */
 function drawStatus(now) {
@@ -679,6 +739,7 @@ function stop(message) {
   // the state of the service can no longer be read, so the top bar says nothing about it
   drawOwl(null)
   owlWord.textContent = ''
+  owlCount.hidden = true
   document.title = 'Open PRowlet again - PRowlet'
   show(signedOutView(), { moveFocus: true })
   live.textContent = message

@@ -17,6 +17,8 @@ type Fake = { name: string; attrs: Record<string, string>; kids: (Fake | string)
 type Doc = {
   createElement(tag: string): FakeElement
   createTextNode(text: string): string
+  createElementNS(namespace: string, tag: string): FakeElement
+  querySelector(selector: string): { namespaceURI: string }
 }
 type FakeElement = Fake & {
   style: { setProperty(name: string, value: string): void }
@@ -174,11 +176,15 @@ before(async () => {
   const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
   const pull = await import(pathToFileURL(join(FOLDER, 'pull.js')).href)
   const screens = await import(pathToFileURL(join(FOLDER, 'screens.js')).href)
-  render = { ...shared, ...home, ...pull, ...screens } as Render
+  const owlFile = await import(pathToFileURL(join(FOLDER, 'owl.js')).href)
+  render = { ...shared, ...owlFile, ...home, ...pull, ...screens } as Render
 })
 
 const doc: Doc = {
   createTextNode: (text) => text,
+  // the drawings (icons, the owl) take their namespace from a drawing already in the page
+  querySelector: () => ({ namespaceURI: 'svg' }),
+  createElementNS: (_namespace, name) => doc.createElement(name),
   createElement: (name) => {
     const element: FakeElement = {
       name,
@@ -986,7 +992,7 @@ describe('the page file', () => {
   })
 
   it('has a banner element that starts hidden, outside the screen that is redrawn', () => {
-    assert.match(html, /<p id="banner" class="banner" hidden><\/p>/)
+    assert.match(html, /<div id="banner" class="banner" hidden><\/div>/)
     assert.ok(html.indexOf('id="banner"') < html.indexOf('<main id="screen"'))
   })
 
@@ -994,7 +1000,7 @@ describe('the page file', () => {
     const css = pageCss(FOLDER)
     assert.match(
       css,
-      /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] #refresh[^{]*\{\s*display: none;/,
+      /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] \.topbar,[^{]*\{\s*display: none;/,
     )
     for (const id of [
       'tabbar',
@@ -2325,13 +2331,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       assert.deepEqual(
         elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
-        [
-          'Waiting on you',
-          'Not reviewed yet',
-          'Finished, last 24 hours',
-          'By author',
-          'Repositories',
-        ],
+        ['Waiting on you', 'Not reviewed', 'Last 24 hours', 'Repositories'],
       )
       const rows = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
@@ -2341,16 +2341,14 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           'side-row l1',
           'side-row l2',
           'side-row l1',
-          ...Array.from({ length: 5 }, () => 'side-row l0'),
-          'side-row l0',
-          'side-row l0',
+          ...Array.from({ length: 7 }, () => 'side-row l0'),
           ...Array.from({ length: 3 }, () => 'side-row l0'),
         ],
       )
       const counts = elements
         .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
-      assert.deepEqual(counts.slice(0, 9), ['4', '3', '2', '1', '0', '42', '17', '8', '3'])
+      assert.deepEqual(counts.slice(0, 10), ['4', '3', '2', '1', '4', '0', '17', '42', '8', '3'])
       // a repository says what waits there now and what finished there in the last day, in words for a screen reader too
       for (const both of ['2 · 1', '2 · 0', '0 · 1']) assert.ok(texts.includes(both), both)
       assert.ok(texts.includes('2 waiting, 1 finished'))
@@ -2371,6 +2369,8 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       const heads = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
       assert.equal(heads[heads.length - 1], 'Repositories')
+      // the short words are seen beside the heading; the whole sentence is its title and what a screen reader hears
+      assert.ok(texts.includes('waiting \u00b7 done'))
       const nodes = flat(view)
       const legendAt = nodes.findIndex((n) => n.attrs['class'] === 'side-legend')
       const firstRepoAt = nodes.findIndex((n) =>
@@ -2547,14 +2547,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.deepEqual(render.fitTabs([60, 300, 50, 50], 400, 0, 90), [true, false, false, false])
     })
 
-    it('draws Home first and a tab with its reference in mono and a close button for each, the open one marked', () => {
+    it('draws one row for each open pull request with its number and a close button, the open one marked, and nothing with none', () => {
       const view = render.tabBarView('#/pull/acme/api/2', [ref(1), ref(2)])
       const { elements, texts } = build(view)
       const links = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
         links.map((e) => [e.attrs['href'], e.attrs['aria-current'] ?? null]),
         [
-          ['#/', null],
           ['#/pull/acme/api/1', null],
           ['#/pull/acme/api/2', 'page'],
         ],
@@ -2573,8 +2572,9 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.equal(elements.filter((e) => e.attrs['class'] === 'tab pr on').length, 1)
       assert.deepEqual(render.unkeyedFocusables(view), [])
-      const home = build(render.tabBarView('#/', [ref(1)])).elements.find((e) => e.name === 'a')
-      assert.equal(home?.attrs['aria-current'], 'page')
+      assert.ok(texts.includes('Open'))
+      assert.ok(texts.includes('api'), 'the repository by its own name')
+      assert.deepEqual(render.tabBarView('#/', []), [])
     })
 
     it('reads a close button only when its data names a pull request', () => {
@@ -2610,10 +2610,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('has a search button that opens the palette, and a palette dialog in the page', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-      assert.match(
-        html,
-        /id="search"[^>]*>\s*<span>Jump to a pull request or run a command<\/span>\s*<kbd>/,
-      )
+      assert.match(html, /id="search"[^>]*>\s*<span>Jump to a pull request<\/span>\s*<kbd>/)
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /function openPalette\(\) \{/)
       assert.match(app, /searchButton\.addEventListener\('click', openPalette\)/)
@@ -2736,7 +2733,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   describe('the owl', () => {
     const state = (over: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
       render.owlState(inbox({ ...extra, health: { ...health, ...over } }))
-    const quiet = { needsYou: [] }
+    const quiet = { needsYou: [], counts: { needsYou: 0, superseded: 0, replaced: 0 } }
 
     it('names a state for each health state, the most serious first', () => {
       assert.equal(
@@ -2745,9 +2742,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.equal(state({}, quiet), 'reviewing')
       assert.equal(state({ queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 } }), 'needs')
+      assert.equal(state({}), 'needs-reviewing')
       assert.equal(state({ paused: { by: 'you', since: null } }), 'paused')
       assert.equal(state({ breaker: { until: null } }), 'problem')
-      assert.equal(state({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } }), 'problem')
+      assert.equal(state({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } }), 'waiting')
       assert.equal(state({ adminSwitchedOff: true }), 'problem')
       assert.equal(state({ service: { running: false, pid: null } }), 'problem')
       assert.equal(
@@ -2757,33 +2755,28 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.equal(render.owlState(null), 'unknown')
     })
 
-    it('says the state in words beside the owl for a problem or a pause, and nothing otherwise', () => {
-      assert.equal(
-        render.owlWords(inbox({ health: { ...health, paused: { by: 'you', since: null } } })),
-        'Paused',
-      )
-      assert.equal(
-        render.owlWords(inbox({ health: { ...health, breaker: { until: null } } })),
-        'Failing in a row',
-      )
-      assert.equal(render.owlWords(inbox()), '')
+    it('says the state in words beside the owl, and why nothing is known before an answer', () => {
+      const paused = inbox({ health: { ...health, paused: { by: 'you', since: null } } })
+      assert.equal(render.owlWords(paused), 'Paused')
+      const held = inbox({ health: { ...health, breaker: { until: null } } })
+      assert.equal(render.owlWords(held), 'Problem')
+      assert.equal(render.owlWords(inbox()), 'Needs you, reviewing')
       assert.equal(render.owlWords(null), 'Checking')
       assert.equal(render.owlWords(null, true), 'PRowlet cannot be reached')
-      assert.equal(render.owlWords(inbox(), true), '')
     })
 
-    it('is drawn inline in the top bar, and the app sets its state from the inbox', () => {
+    it('stands in the corner with its menu, and the app sets its state from the inbox', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-      assert.match(html, /<svg\s+id="owl"/)
+      assert.match(html, /<details id="owl" class="owl-menu" data-state="unknown">\s*<summary/)
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /owl\.dataset\.state = owlState\(inbox\)/)
     })
   })
 
-  it('puts the problem mascot above the signed-out message, hidden from assistive technology', () => {
+  it('puts the owl above a full-page message, hidden from assistive technology', () => {
     const { elements, texts } = build(render.messageView('Open PRowlet again', 'Run prowlet open.'))
-    const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
-    assert.equal(mascot?.attrs['aria-hidden'], 'true')
+    const stage = elements.find((e) => String(e.attrs['class'] ?? '').startsWith('owl-stage'))
+    assert.equal(stage?.attrs['aria-hidden'], 'true')
     assert.ok(texts.includes('Open PRowlet again'))
     assert.equal(elements.find((e) => e.name === 'h1')?.attrs['class'], 'lh')
   })
@@ -3392,7 +3385,7 @@ describe('the frame as built', () => {
     const rows = elements.filter((e) => e.name === 'a')
     const marker = (row: Fake): string | null => {
       const mk = row.kids.find(
-        (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.startsWith('mk ') === true,
+        (k): k is Fake => typeof k !== 'string' && /^(mk|si) /.test(k.attrs['class'] ?? ''),
       )
       return mk === undefined ? null : `${mk.attrs['class']}|${mk.attrs['aria-hidden']}`
     }
@@ -3416,16 +3409,18 @@ describe('the frame as built', () => {
         'green',
         'coral',
         'amber',
-        'grey',
+        'clay',
         'green',
-        'blue',
+        'light',
         'grey',
         'coral',
         'blue',
         'grey',
       ],
     )
-    assert.equal(marker(byKey('side-needs')), 'mk amber|true')
+    // a top row shows its icon, a nested row a small square: both in the list's colour and hidden from readers
+    assert.equal(marker(byKey('side-needs')), 'si amber|true')
+    assert.equal(marker(byKey('side-drafts')), 'mk green|true')
     assert.equal(
       marker(rows.find((r) => String(r.attrs['data-key']).startsWith('side-repo-')) as Fake),
       null,
@@ -3446,8 +3441,8 @@ describe('the frame as built', () => {
     const media = /@media \(max-width: 899px\) \{([^]*?)\n\}\n/.exec(css)?.[1] ?? ''
 
     it('defines the tokens the frame is laid out with', () => {
-      assert.equal(token('--topbar-height'), '42px')
-      assert.equal(token('--sidebar-width'), '232px')
+      assert.equal(token('--topbar-height'), '52px')
+      assert.equal(token('--sidebar-width'), '190px')
       assert.equal(token('--accent'), '#5fe08c')
       assert.match(token('--font-sans') ?? '', /^'Inter',/)
       assert.match(token('--font-mono') ?? '', /^'JetBrains Mono',/)
@@ -3523,7 +3518,7 @@ describe('the frame as built', () => {
         css,
         /\.tab a:focus-visible,\s*a\.tab:focus-visible,\s*\.tab-x:focus-visible \{\s*outline-offset: -2px;/,
       )
-      assert.match(media, /\.tabbar \{\s*overflow-x: auto;/)
+      assert.match(media, /\.tabbar \{[^}]*overflow-x: auto;/)
     })
 
     it('gives a row menu button (a summary), like every other control, the focus ring, and keeps the tabs whole while the bar scrolls', () => {
@@ -3537,17 +3532,14 @@ describe('the frame as built', () => {
       assert.equal(/h1:focus\s*\{/.test(css), false)
     })
 
-    it('draws the active sidebar item as an inset pill and the brand as wide as the sidebar', () => {
+    it('draws the active sidebar item as an inset pill and the side menu at its width', () => {
       assert.match(
         css,
-        /\.side nav a\[aria-current='page'\] \{[^}]*background: var\(--panel-active\);/,
+        /\.side nav\[aria-label='Screens'\] a\[aria-current='page'\],\s*a\.side-row\[aria-current='page'\] \{\s*box-shadow:/,
       )
       assert.equal(/inset 2px 0 0/.test(css), false, 'no left bar')
-      assert.match(css, /\.side-row \{[^}]*margin: 0 var\(--space-8\);[^}]*border-radius/)
-      assert.match(
-        css,
-        /\.brand \{[^}]*width: var\(--sidebar-width\);[^}]*border-right: 1px solid var\(--line\);/,
-      )
+      assert.match(css, /\.side-row \{[^}]*border-radius/)
+      assert.match(css, /\.side \{[^}]*width: var\(--sidebar-width\);/)
     })
 
     it('has a reduced-motion rule that no other rule can outrank, so nothing can move', () => {

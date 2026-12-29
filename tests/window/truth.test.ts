@@ -272,7 +272,12 @@ describe('the signed-out screen', () => {
       setAttribute: (name: string, value: string) => drawn.push(`${name}=${value}`),
       appendChild: () => undefined,
     })
-    const doc = { createElement: element, createTextNode: element }
+    const doc = {
+      createElement: element,
+      createTextNode: element,
+      createElementNS: element,
+      querySelector: () => ({ namespaceURI: 'svg' }),
+    }
     for (const node of [...render.signedOutView(), ...render.cannotReadView('Home', false)])
       render.toDom(doc, node)
     assert.ok(drawn.includes('data-copy=command'))

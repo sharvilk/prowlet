@@ -1176,11 +1176,8 @@ describe('the Actions menu of a row', () => {
 })
 
 describe('the Home tab and the Home screen do not share a class', () => {
-  it('names the tab link start, never home', () => {
-    const [first] = render.tabBarView('#/', [])
-    const link = flat([first ?? null]).find((n) => n.tag === 'a')
-    assert.equal(link?.attrs['class'], 'tab start')
-    assert.doesNotMatch(String(link?.attrs['class']), /\bhome\b/)
+  it('lists only open pull requests in the side menu: Home has no tab of its own', () => {
+    assert.deepEqual(render.tabBarView('#/', []), [])
   })
 
   it('scopes the screen rule to the main element, with no rule for a bare .home', () => {

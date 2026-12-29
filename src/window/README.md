@@ -59,46 +59,45 @@ owl and every screen are still drawn by `render.js`, `home.js` and the other vie
 ## The frame
 
 Every screen sits in the same frame, drawn from one `/api/inbox` reply (the screen's own data comes from its own
-request; on Home they are the same reply). The frame is OLED black only (`color-scheme: dark`): its colour, type,
-spacing and radius tokens are CSS custom properties at the top of `window.css`, and the older names the screens use
-are aliases of them. Every control has a 2 px accent focus ring offset by 2 px (inside the edge for a tab and its close
-button, so the tab bar does not clip it), and focus moved by a script, to the page or its heading, shows it too; code and
-references turn ligatures off.
+request; on Home they are the same reply). The frame is dark only (`color-scheme: dark`): its colour, type, spacing and
+radius tokens are CSS custom properties at the top of `window.css`. Every control has a 2 px accent focus ring (inside
+the edge in the side menu, so nothing clips it), and focus moved by a script, to the page or its heading, shows it too.
 
 ```
-+---------------------------------------------------------------------------------------------+
-| owl PRowlet [word] | Home | acme/api#412 x | acme/web#7 x |  [Jump to ... ⌘K]  [Pause] [Refresh] |  42 px
-+--------------+------------------------------------------------------------------------------+
-| Home         |                                                                              |
-| Activity     |                                                                              |
-| Usage        |   the screen (main): scrolls on its own                                      |
-| Settings     |                                                                              |
-| Waiting on   |                                                                              |
-|  you ...     |                                                                              |
-| Posted ...   |                                                                              |
-| By author    |                                                                              |
-| Repositories |                                                                              |
-+--------------+------------------------------------------------------------------------------+
-| Running  1 reviewing  2 queued  0 backlog  0 failed  Usage limit: clear           $1.50 today |
-+---------------------------------------------------------------------------------------------+
-  232 px sidebar. The five screen links stay put; only the lists under them scroll.
++--------------+----------------------------------------------------------------------+
+| (owl) PRowlet| #page-slot: the screen's title      [Jump to ... K] (refresh) [Pause]|  52 px
+| state word   +----------------------------------------------------------------------+
+| Home         | banner, only while PRowlet cannot be reached                         |
+| Activity ... +----------------------------------------------------------------------+
+| Open         |                                                                      |
+|  api #412  x |   main#screen: the screen, scrolls on its own                        |
+| Waiting on   |                                                                      |
+| Not reviewed |                                          (an action's answer)        |
+| Last 24 hours+----------------------------------------------------------------------+
+| Repositories | status bar                                                           |  28 px
++--------------+----------------------------------------------------------------------+
+  190 px. A 2 px line in the owl's colour lies along the top of the window.
 ```
 
 ```
-  below 900 px                                        below 720 px the tabs get their own row
-+---------------------------------------------+     +---------------------------+
-| owl PRowlet | tabs          | ⌘K  Refresh   |     | owl PRowlet    ⌘K Refresh |
-+---------------------------------------------+     | Home | acme/api#412 x     |
-| Home Activity Usage Memory Settings [Lists 3]|     +---------------------------+
-+-------------------------------+-------------+
-|   the screen                  | the lists,  |   open over the page from the
-|                               | when open   |   "Lists" button
-+-------------------------------+-------------+
+  below 900 px                                        below 720 px
++---------------------------------------------+     +-----------------------------+
+| owl  Home Activity Usage ...      [Lists 3] |     | the screen's title          |
+| api #412 x   web #7 x   (open pulls)        |     |          (K) (refresh) Pause|
+| title                 (K) (refresh) [Pause] |     +-----------------------------+
++------------------------------+--------------+
+|   the screen                 |  the lists,  |   open over the page from the
+|                              |  when open   |   "Lists" button
++------------------------------+--------------+
 | status bar                                  |
 +---------------------------------------------+
 ```
 
-The page itself never scrolls: `main` and the sidebar's lists scroll inside the frame at every width. Both are
+A screen's first node is `pageHead(...)` (`parts.js`); `show` in `app.js` moves it into `#page-slot` in the top bar, where
+the heading keeps `id="title"` and the focus rules. A screen without one keeps its own heading in the content. A screen
+made of `columns(...)` fills the height of `main`, and its table and side column scroll inside it.
+
+The page itself never scrolls: `main` and the side menu's lists scroll inside the frame at every width. Both are
 positioned, so the text kept for screen readers inside them (`.sr`, placed absolutely) scrolls with them instead of
 stretching the document.
 
@@ -121,31 +120,34 @@ button, since the link is then hidden. `setLists` and the listeners beside it ar
 | The other lists' rows | window below 1200 px | stacked the same way; a finished row's last line holds its counts, "Now" and the author |
 | Home's list tabs | the list panel is 720 px or narrower (window 900 px or wider) | tabs drawn closer and "View all 14" shows as "All 14" (a screen reader still reads "View all"); six tabs ("Requested changes" is there only when one finished) take two lines, the link at the end of the first |
 | The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
-| The search button | Home, the open tab and "N more" do not fit the tab strip, or the window is below 900 px | only its shortcut shows (its name for a screen reader stays "Jump to a pull request or run a command") |
+| The search button | the window is below 720 px | only its icon and shortcut show (its name for a screen reader stays "Jump to a pull request or run a command") |
 | A setting's row | window 560 px or narrower | the value and its key go under the name, and a long key wraps |
 | The open tab | still wider than the strip | it shrinks, cutting the repository's name, never the number |
-| Tabs | window below 720 px | a row of their own under the controls |
+| The open pull requests | they do not fit: down the side menu (a quarter of the window's height, at most 260 px), or across the row below 900 px | the rest are behind "N more" |
 | The palette's pull requests | window 560 px or narrower | reference, then title, then tag, each on its own lines |
-| The owl's state word | always | wraps beside the wordmark, never cut; at 560 px or narrower it takes the wordmark's place (which a screen reader still reads) |
+| The owl's state word | window below 900 px | shown only where the owl does not say that all is in order (paused, waiting, trying again, a problem, unknown), wrapping, never cut; the wordmark is then read, not shown |
 
-**Top bar.** The owl and "PRowlet" link to Home. Then the tabs: Home, and one closable tab for each pull request
-opened (its reference in mono, a × to close, a 2 px accent line on top of the one on screen). The brand cell is as wide
-as the sidebar, with a divider on its right, so the Home tab starts where the main column does. Tabs live in the page
-only (stored for the moment of a reload after an upgrade, below) and are capped at 8: opening a ninth closes the one opened longest ago. The strip shows whole tabs only: when the open tabs do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in
-`app.js`, again on every resize) keeps Home, the tab on screen and then the others in order while they fit, and a
-"N more" button after them says how many are not shown; it opens the palette with the open tabs first. Closing the tab on screen goes to its neighbour, or Home when none is left; closing another tab changes nothing
-on screen. The search button ("Jump to a pull request or run a command", ⌘K on macOS, Ctrl+K elsewhere) opens the
-command palette (below): `openPalette()` in `app.js`. `isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else
-held (not Alt or Shift), no confirmation dialog or palette open, and the key not typed into an input, a textarea, a select or
-editable text. Pause or Resume (from `health.paused`) uses the same confirmation dialog and action as the one on Home.
-Refresh stays.
+**Top bar.** The screen's title and its one sentence on the left (above), then the search button ("Jump to a pull
+request", ⌘K on macOS, Ctrl+K elsewhere), which opens the command palette (`openPalette()` in `app.js`), Refresh (an icon,
+named), and Pause or Resume (from `health.paused`), with the same confirmation dialog and action as the one on Home.
+`isPaletteKey` in `render.js` decides the shortcut: the platform's key with K, nothing else held (not Alt or Shift), no
+confirmation dialog or palette open, and the key not typed into an input, a textarea, a select or editable text.
 
-**Sidebar.** The five screens (Home, Activity, Usage, Memory and Settings; the one on screen is an inset rounded pill in the active-panel colour), then lists whose
-counts all come from the one inbox reply (`sideCounts` in `render.js`). Each list row has a small coloured square before
-its words, aria-hidden because the words carry the meaning: amber Needs you and Your call, green Drafts ready and
-Approved, coral Blockers and Failed, blue Commented and People, grey No findings and Bots; a repository has none and
-is written in mono. Counts are tabular figures. When the inbox cut its waiting list (`truncated`) every waiting count and
-every repository count shows a plus; the outcome counts are true counts and never do:
+**Side menu.** From the top: the owl with the name and the state word; the five screens with their icons (the current one
+is raised); **Open**, one row for each pull request opened (the repository's own name and `#number`, the full name in its
+title, and a button to close it); then the lists, which scroll. Open pull requests live in the page only (stored for the
+moment of a reload after an upgrade, below) and are capped at 8: opening a ninth closes the one opened longest ago. Only
+whole rows show: when they do not fit, `fitTabs` (in `render.js`, applied by `fitTabBar` in `app.js`, again on every
+resize) keeps the one on screen and then the others in order while they fit, and an "N more" button after them opens the
+palette with the open pull requests first. Closing the one on screen goes to its neighbour, or Home when none is left;
+closing another changes nothing on screen.
+
+The lists are **Waiting on you** (Needs you, with Drafts ready, Blockers and Your call under it, and People), **Not
+reviewed** (Backlog, Bots), **Last 24 hours** (Commented, Approved, Changes asked only above zero, No findings, Failed) and
+**Repositories**. A top row has an icon and a nested one a small square, in the list's colour and hidden from screen
+readers because the words carry the meaning. The counts all come from the one inbox reply (`sideCounts` in `render.js`)
+and are tabular figures. When the inbox cut its waiting list (`truncated`) every waiting count and every repository count
+shows a plus; the outcome counts are true counts and never do:
 
 | Row | Count is | Opens |
 | --- | --- | --- |
@@ -154,17 +156,16 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | Blockers | the drafts whose `counts.blocker` is above zero | the Blockers page (`#/needs-you/blockers`) |
 | Your call | `needsYou` items of kind `needs_you` | Needs you, with the Your call chip chosen (`#/needs-you/your-call`) |
 | Approved, Commented, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
-| Requested changes (a tab, a sidebar row and an "Ended today" row, each only when it is above zero) | `home.outcomes24h.requested`, `home.endedToday.requested`: the posted reviews that are requests for changes, counted apart from Commented, never in it and never as approvals | `#/posted/requested` |
-| People (under "By author") | the items in `needsYou`, the same number as Needs you, because it is the same pull requests grouped another way | People (`#/people`; `#/next/people` still opens it) |
-| Bots (under "By author") | no count: nothing from a bot ever waits on you | Bots (`#/bots`; `#/next/bots` still opens it) |
+| Changes asked (a tab, a sidebar row and an "Ended today" row, each only when it is above zero) | `home.outcomes24h.requested`, `home.endedToday.requested`: the posted reviews that are requests for changes, counted apart from Commented, never in it and never as approvals | `#/posted/requested` |
+| People | the items in `needsYou`, the same number as Needs you, because it is the same pull requests grouped another way | People (`#/people`; `#/next/people` still opens it) |
+| Bots | no count: nothing from a bot ever waits on you | Bots (`#/bots`; `#/next/bots` still opens it) |
 | Each repository | "waiting · finished": its items waiting now and its reviews finished in the last 24 hours; a repository with only finished items shows 0 waiting; at most 12 are listed, the rest in one line | the repository's Needs you list (`#/needs-you/repo/<owner>/<name>`) |
 
-The sidebar's repository legend ("Repositories, further down, show: waiting on you now · finished in the last 24 hours") is one line at the
-top of the sidebar, above the groups, so the sidebar's own fold never cuts it in half. A repository name is one name drawn in two parts
-by `repoName` (the start with an ellipsis, the end of the repository's name and its slash kept), with the full name in the row's title.
-
-The row of the list on screen is the current page (`aria-current`). No count is ever
-made up: when the inbox cannot be read the lists say "Could not read the lists."
+Beside the "Repositories" heading stand the words "waiting · done"; the whole sentence ("Repositories show: waiting on
+you now · finished in the last 24 hours") is its title and what a screen reader hears. A repository name is one name drawn
+in two parts by `repoName` (the start with an ellipsis, the end of the repository's name and its slash kept), with the
+full name in the row's title. The row of the list on screen is the current page (`aria-current`). No count is ever made
+up: when the inbox cannot be read the lists say "Could not read the lists."
 
 **Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (regular weight), then
 reviewing (with "since 3:05 PM" while one runs: the service keeps no per-pass progress, so nothing more is said), queued,
@@ -180,58 +181,36 @@ requests left (only while PRowlet holds background checks back for them: it reco
 out otherwise), the usage-limit state ("Usage limit: clear", or "until Dec 26, 12:02 AM zone" followed by
 "· next check 10:37 AM zone" or "· checking now" from the health block's `nextCheckAt` and `checking`, with the date on
 the check when it is another day than the end; with neither, "or sooner" while PRowlet keeps checking, so not while it is
-paused or stopped), and today's cost in mono at API
+paused or stopped), and today's cost at API
 prices ("(partial)" when a figure is missing). The state word is the first of: **Stopped** (no service holds the lock), **Failing in a row** (the breaker),
 **Usage limit until Dec 26, 12:02 AM zone** (with its day: a weekly limit ends days from now), **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, a usage limit that holds and the
 cost stay. At 560 px and under the time zone and "Usage limit: clear" are hidden too, so the bar takes two rows, not three.
 
-**The brand.** The top bar's lockup is the owl's face beside the wordmark "PRowlet" in bold JetBrains Mono. The palette is
-tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green `#5CF25C` (the
-face), mid `#2FB84A`, deep `#17702F` and pale `#D8FFD8` (the wordmark). The face is drawn inline in `index.html` so the
-stylesheet can reach its parts, and it is the same face the menu bar's pictures use (`src/menubar-tiles`, which are
-built outside this repository, so the window keeps its own copy of the outline: `index.html` for the header,
-`favicon.svg` for the tab, and a test checks both draw the same head). `favicon.svg` is the green face on a black
-rounded tile.
+**The brand.** The lockup at the top of the side menu is the owl beside the wordmark "PRowlet" in bold JetBrains Mono.
+The palette is tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green
+`#5CF25C` (the face), mid `#2FB84A`, deep `#17702F` and pale `#D8FFD8` (the wordmark). The face is drawn by `owl.js` with
+the same ears, beak and ringed eyes as `favicon.svg` and the menu bar's pictures (`src/menubar-tiles`).
 
-```
- <svg id="owl" data-state="...">
-   .owl-head  .owl-beak
-   .owl-eye-left / .owl-eye-right, each holding one set of eyes per state:
-       .owl-open    ringed eye: dark socket, green pupil        idle, needs
-       .owl-narrow  half-closed socket with a low pupil         reviewing
-       .owl-closed  a closed-eye arc                            paused
-       .owl-x       an X                                        problem
-   .owl-dot     a dot beside the ear                            needs
- </svg>
-```
+**The owl.** `owlState` (`owl.js`) picks one of ten states from the inbox, in the menu bar's order, and `app.js` writes it
+to `#owl[data-state]` and to `body[data-owl]` (which colours the line on top and the status dot; paused also drains the
+colour from the side menu and content). `drawOwl` draws the face in its ring of sixty marks (`owl(...)`), the amber badge
+with the number that needs you, and the word beside it; while a review runs the ring lights one mark for each minute so
+far, out of an hour. The owl is a button (a `details`): it opens the list of the ten states with what each means, the one
+shown marked, and closes on Escape (focus back on the owl), a click outside or a change of screen. It only explains; it
+switches nothing. A usage limit is "Waits for Claude"; before the first answer and after a failed read the owl is grey and
+the word is "Checking" or "PRowlet cannot be reached". Every state has its own eyes or pose, so none rests on colour or
+movement alone, and the status bar says the service's state in words. The movement is CSS only (`owl.css`); under
+`prefers-reduced-motion: reduce` a rule at the end of `window.css` stops all of it.
 
-**The owl's states.** `owlState` picks the state from the inbox, and `app.js` writes it to `data-state`; the stylesheet
-does the rest. Every state has its own shape, so none rests on colour or movement alone, and every state is also said in
-words: beside the owl for a problem or a pause, and always in the status bar. The stylesheet hides every part but the
-open eyes by default and each state switches its own parts on.
+**The messages.** The banner (under the top bar) is shown only while PRowlet cannot be reached or answers with errors,
+with the button that copies `prowlet status`. The answer to an action appears at the foot of the window, above the status
+bar, with the read-only box for a link the clipboard refused right under it. The signed-out screen and a screen that
+could not be read stand in the middle of the window under the owl.
 
-| State | When | Shape | Motion |
-| --- | --- | --- | --- |
-| `idle` | running, nothing reviewing, nothing waiting | plain eyes | a blink about every 6 seconds |
-| `needs` | running and something waits on you | plain eyes and a dot | the dot pulses softly |
-| `reviewing` | a review is running | narrowed eyes | the pupils scan side to side |
-| `paused` | reviewing is paused | closed eyes | none |
-| `problem` | stopped, breaker, usage limit or switched off by an administrator | X eyes | none |
-| `unknown` | the inbox could not be read | plain eyes, grey | none |
-
-Animations are CSS only (no inline script or style is needed, which the page's Content-Security-Policy forbids) and each
-is one rule on a named part, so a livelier owl later is a change in `window.css` alone. Under
-`prefers-reduced-motion: reduce` a rule at the end of `window.css` sets `animation: none` for everything, so the owl does
-not move at all; a pause's closed eyes are a still pose, not an animation.
-
-**The mascot.** A small, quiet illustration from PRowlet's mascot set, drawn by the stylesheet (`.mascot-watching`,
-`.mascot-problem`; `mascot-watching.svg` and `mascot-problem.svg`, served like `favicon.svg`) and hidden from assistive
-technology because the words beside it say everything. The watching mascot sits above "Nothing needs you right now." on
-Home and on the Needs you list; the problem mascot sits above the full-page "Open PRowlet again" message shown when the
-session is signed out, whose heading is the size of a list screen's title. It is not used where it would crowd the screen: the banner that says PRowlet cannot be reached
-stays a banner over the last screen, and the sidebar, tables and the pull request page have no mascot.
+**The mascot.** `mascot-watching.svg`, drawn by the stylesheet and hidden from assistive technology, sits above "Nothing
+needs you right now." on Home and on the Needs you list.
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
 Open Font License 1.1: Inter, copyright The Inter Project Authors (`LICENSE-Inter.txt`), and JetBrains Mono, copyright
