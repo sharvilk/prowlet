@@ -2051,14 +2051,6 @@ export async function copyFindings(text, writeText) {
   return { copied: false, say: COPY_FINDINGS_FAILED }
 }
 
-/** The mascot's illustrations the window ships, by the word the stylesheet names them with. */
-export const MASCOTS = ['watching', 'problem']
-
-/** A small decorative illustration (the stylesheet draws it); the words beside it say everything it does. */
-export function mascot(name) {
-  return h('div', { class: `mascot mascot-${name}`, 'aria-hidden': 'true' })
-}
-
 /** The command that gives a signed-out window a new link. */
 export const OPEN_COMMAND = 'prowlet open'
 
@@ -2216,11 +2208,11 @@ export const GROUP_TITLES = {
  * and the key of its true count in the document's `outcomes`.
  */
 export const FINISHED_ROUTES = {
-  approved: { api: 'approved', title: 'Approved', tone: 'green', outcome: 'approved' },
-  comments: { api: 'changes', title: 'Commented', tone: 'blue', outcome: 'commented' },
-  requested: { api: 'requested', title: 'Changes asked', tone: 'purple', outcome: 'requested' },
-  'no-findings': { api: 'no-findings', title: 'No findings', tone: 'grey', outcome: 'noFindings' },
-  failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
+  approved: { api: 'approved', title: 'Approved', outcome: 'approved' },
+  comments: { api: 'changes', title: 'Commented', outcome: 'commented' },
+  requested: { api: 'requested', title: 'Changes asked', outcome: 'requested' },
+  'no-findings': { api: 'no-findings', title: 'No findings', outcome: 'noFindings' },
+  failed: { api: 'failed', title: 'Failed', outcome: 'failed' },
 }
 
 const BACKLOG_HASH = '#/backlog'

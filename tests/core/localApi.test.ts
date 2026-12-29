@@ -1065,8 +1065,6 @@ describe('the page', () => {
       ['/screens.js', 'screens.js', 'text/javascript; charset=utf-8'],
       ['/memory.js', 'memory.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
-      ['/mascot-watching.svg', 'mascot-watching.svg', 'image/svg+xml'],
-      ['/mascot-problem.svg', 'mascot-problem.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [
         `/${f}`,

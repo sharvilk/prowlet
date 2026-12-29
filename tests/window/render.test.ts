@@ -951,15 +951,13 @@ describe('the page file', () => {
 
   it('asks for nothing outside this origin, in the page or its stylesheet and scripts', () => {
     const own = ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']
-    for (const name of [...own, 'mascot-watching.svg', 'mascot-problem.svg']) {
+    for (const name of own) {
       const text = readFileSync(join(FOLDER, name), 'utf8').replace(
         /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g,
         '',
       )
       assert.equal(
-        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/|\/mascot-(?:watching|problem)\.svg))/.test(
-          text,
-        ),
+        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/))/.test(text),
         false,
         name,
       )
@@ -3502,13 +3500,12 @@ describe('the frame as built', () => {
         assert.ok(served.has(u.url ?? ''), `${u.url} is served`)
         assert.equal(existsSync(join(FOLDER, (u.url ?? '').slice(1))), true, `${u.url} exists`)
       }
-      const mascots = [...css.matchAll(/url\('\/mascot-(?:watching|problem)\.svg'\)/g)].length
       // a reference to a shape in the page itself (the owl's mask) loads nothing
       const inPage = [...css.matchAll(/url\(#/g)].length
       assert.equal(
         [...css.matchAll(/url\(/g)].length,
-        used.length + mascots + inPage,
-        'no other url() than the fonts, the mascot pictures and the owl mask',
+        used.length + inPage,
+        'no other url() than the fonts and the owl mask',
       )
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })

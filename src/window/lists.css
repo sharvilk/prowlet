@@ -470,13 +470,6 @@ h1.lh {
 .since-tiles .strip-note {
   white-space: normal;
 }
-.kpi-link {
-  color: inherit;
-  text-decoration: underline;
-}
-.kpi-link:hover {
-  color: var(--text-strong);
-}
 
 /* The side cards. */
 .lwords,

@@ -1480,8 +1480,8 @@ flow('brand', async ({ page }, step) => {
       'the idle owl blinks when motion is allowed',
     )
   })
-  await step('the favicon and the mascot pictures are served and drawn', async () => {
-    for (const name of ['favicon', 'mascot-watching', 'mascot-problem']) {
+  await step('the favicon is served and drawn', async () => {
+    for (const name of ['favicon']) {
       const status = await page.eval<number>(`fetch('/${name}.svg').then((r) => r.status)`)
       assert.equal(status, 200, name)
       await page.eval(`(() => {

@@ -921,7 +921,6 @@ function finishedTabs(current, outcomes) {
             'data-key': `ftab-${name}`,
             'aria-current': name === current ? 'page' : null,
           },
-          marker(list.tone),
           h('span', { class: 'ltab-name' }, list.title),
           h('span', { class: 'ltab-n' }, String(outcomes[list.outcome])),
         ),

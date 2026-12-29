@@ -121,10 +121,6 @@ export function banner({ iconName = 'warning', title, text, buttons = [], extra 
   )
 }
 
-/** The message at the foot of the window after an action. */
-export const footMessage = (words, kind = 'done') =>
-  h('div', { class: `foot-message ${kind === 'done' ? '' : kind}`.trim() }, words)
-
 /** A dark button, or the one light button of a screen. */
 export const button = (words, attrs = {}, primary = false) =>
   h('button', { type: 'button', ...attrs, class: primary ? 'pbtn primary' : 'pbtn' }, words)

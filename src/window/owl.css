@@ -192,8 +192,7 @@
   opacity: 1;
   transform: none;
 }
-.o-look,
-.o-gz {
+.o-look {
   transition: transform 0.18s ease-out;
 }
 .s-retrying .o-look {
@@ -264,9 +263,7 @@
 .s-retrying .o-wave {
   animation: owlWave 1.6s ease-out infinite;
 }
-.s-retrying .w2 {
-  animation-delay: 0.22s;
-}
+
 @keyframes owlBlinkA {
   0%,
   2.6%,

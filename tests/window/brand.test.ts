@@ -1,5 +1,5 @@
 // The window's brand: the owl face at the top of the side menu beside the wordmark, the favicon, one shape per owl state, the
-// animations living in the stylesheet and switching off for people who ask for less motion, and the mascot pictures.
+// animations living in the stylesheet and switching off for people who ask for less motion.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -114,16 +114,5 @@ describe('the owl animations', () => {
     // The sheets after this one add movement of their own; only an !important there could outrank the switch-off.
     const block = /@media \(prefers-reduced-motion: reduce\) \{\s*\*[^}]*\}\s*\}/g
     assert.equal(css.replace(block, '').match(/(animation|transition)[^;{}]*!important/g), null)
-  })
-})
-
-describe('the mascot', () => {
-  it('ships two pictures without a background tile, drawn by the stylesheet', () => {
-    for (const name of ['watching', 'problem']) {
-      const svg = read(`mascot-${name}.svg`)
-      assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="480" height="480"/)
-      assert.equal(svg.includes('<rect width="480" height="480"'), false)
-      assert.ok(css.includes(`.mascot-${name} {\n  background-image: url('/mascot-${name}.svg');`))
-    }
   })
 })

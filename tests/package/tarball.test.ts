@@ -902,8 +902,6 @@ describe('the staged package', () => {
       'screens.js',
       'memory.js',
       'favicon.svg',
-      'mascot-watching.svg',
-      'mascot-problem.svg',
       ...FONT_FILES,
       ...FONT_LICENCES,
     ]) {

@@ -209,8 +209,7 @@ with the button that copies `prowlet status`. The answer to an action appears at
 bar, with the read-only box for a link the clipboard refused right under it. The signed-out screen and a screen that
 could not be read stand in the middle of the window under the owl.
 
-**The mascot.** `mascot-watching.svg`, drawn by the stylesheet and hidden from assistive technology, sits above "Nothing
-needs you right now." on Home; a list with nothing in it shows the owl and its ring instead (`emptyList` in `parts.js`).
+**The owl where there is nothing.** A list with nothing in it shows the owl and its ring (`emptyList` in `parts.js`).
 
 **Fonts.** Inter (400, 500, 600, 700) and JetBrains Mono (400, 500, 700) are bundled in `fonts/` as woff2, both under the SIL
 Open Font License 1.1: Inter, copyright The Inter Project Authors (`LICENSE-Inter.txt`), and JetBrains Mono, copyright

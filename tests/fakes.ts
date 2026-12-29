@@ -238,8 +238,6 @@ export const FAKE_PAGES = {
   'screens.js': '',
   'memory.js': '',
   'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
-  'mascot-watching.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
-  'mascot-problem.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
   ...Object.fromEntries([...FONT_FILES, ...FONT_LICENCES].map((file) => [file, `fake ${file}`])),
 } as PageFiles
 

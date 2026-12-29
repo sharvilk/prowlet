@@ -80,17 +80,6 @@ const LIST_ROWS = {
 }
 /** A group's name on Home: its page's title, the same words the sidebar and the list use. */
 const GROUP_WORDS = GROUP_TITLES
-export const GROUP_MARKER = {
-  blockers: 'coral',
-  majors: 'amber',
-  minors: 'green',
-  unrated: 'grey',
-  sensitive: 'amber',
-  too_big: 'amber2',
-  disagreed: 'amber3',
-  forks: 'coral',
-  other: 'grey',
-}
 /** What a group holds when its name does not say it. */
 const GROUP_HINT = {
   unrated:
