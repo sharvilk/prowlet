@@ -49,6 +49,10 @@ export const GROWTH_MIN_ARRIVED = 6
 export const GROWTH_RATIO = 2
 /** The most rows a group lists; the rest are counted. */
 export const GROUP_ROWS = 4
+/** Up to so many waiting items Home lists them one by one instead of folded, so then every one of them has a row. */
+export const UNFOLDED_ITEMS = 10
+const rowsPerGroup = (waiting: number): number =>
+  waiting <= UNFOLDED_ITEMS ? UNFOLDED_ITEMS : GROUP_ROWS
 /** The most repositories a group's meta line names. */
 export const GROUP_REPOS = 3
 /** The most queued jobs "next" lists. */
@@ -186,7 +190,7 @@ export type HomeGroup = {
   /** The repositories with the most items, at most `GROUP_REPOS`. */
   repos: { repo: string; count: number }[]
   oldestAt: number
-  /** The oldest items first, at most `GROUP_ROWS`. */
+  /** The oldest items first, at most `GROUP_ROWS`, or all of them while Home lists them one by one. */
   rows: HomeRow[]
   more: number
 }
@@ -200,7 +204,7 @@ export function listedJobIds(items: readonly HomeItem[]): number[] {
   for (const item of items) by.set(groupOf(item), [...(by.get(groupOf(item)) ?? []), item])
   return [...by.values()].flatMap((members) =>
     oldestOf(members)
-      .slice(0, GROUP_ROWS)
+      .slice(0, rowsPerGroup(items.length))
       .flatMap((m) => (m.jobId === null ? [] : [m.jobId])),
   )
 }
@@ -234,7 +238,7 @@ export function groupNeedsYou(
         .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1))
         .slice(0, GROUP_REPOS),
       oldestAt: (oldest[0] as HomeItem).at,
-      rows: oldest.slice(0, GROUP_ROWS).map((m) => ({
+      rows: oldest.slice(0, rowsPerGroup(items.length)).map((m) => ({
         id: m.id,
         repo: m.repo,
         number: m.number,
@@ -244,7 +248,7 @@ export function groupNeedsYou(
         url: m.url,
         ...figuresOf(m.jobId, m.raisedAt),
       })),
-      more: Math.max(0, members.length - GROUP_ROWS),
+      more: Math.max(0, members.length - rowsPerGroup(items.length)),
     })
   }
   return groups

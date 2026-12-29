@@ -904,6 +904,45 @@ describe('Needs you, grouped by reason', () => {
   })
 })
 
+describe('a few pull requests that wait, one row each', () => {
+  const waiting = (id: number, over: Record<string, unknown> = {}) => ({
+    id,
+    kind: 'needs_you',
+    repo: 'acme/api',
+    number: 100 + id,
+    title: `Change ${id}`,
+    why: 'A long sentence with the reason in full.',
+    counts: null,
+    at: ago(id * MIN),
+    ageMs: id * MIN,
+    url: null,
+    review: null,
+    ...over,
+  })
+  const figures = { waitedMs: 3 * MIN, tookMs: 9 * MIN, costUsd: 4.27, costPartial: false }
+  const shown = (key: string, over: Record<string, unknown> = {}): Node[] =>
+    tableRows(
+      render.homeView(
+        inbox({ needsYou: [waiting(1, over)] }, { groups: [group(key, 1, [row(1, figures)])] }),
+        NOW,
+      ),
+    )
+
+  it('has its wait, its length and its cost', () => {
+    const [first] = shown('blockers', { kind: 'draft_ready', counts: { blocker: 1 } })
+    assert.match(textOf(first ?? null), /1 blocker.*3 m.*9 m.*\$4\.27/)
+  })
+
+  it('says the reason in the few words of its group, with the whole sentence under the pointer', () => {
+    const [first] = shown('sensitive')
+    assert.match(textOf(first ?? null), /Your call.*Sensitive or workflow files/)
+    const why = flat([first ?? null]).find((n) => String(n.attrs['class']).startsWith('hm-reason'))
+    assert.equal(why?.attrs['title'], 'A long sentence with the reason in full.')
+    // "Other" says nothing, so there the sentence itself stands
+    assert.match(textOf(shown('other')[0] ?? null), /A long sentence with the reason/)
+  })
+})
+
 describe('what is being reviewed', () => {
   const job = (n: number, at: string) => ({
     repo: 'acme/api',

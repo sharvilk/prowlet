@@ -415,10 +415,11 @@ function tableRow(view) {
 const ageCell = (iso, now) =>
   h('time', { datetime: iso, title: absoluteTime(iso) }, rowAge(now - Date.parse(iso)))
 
-const reason = (words, tone = '') =>
+/** Why a row is there, cut to its column; `full` is what the pointer shows. */
+const reason = (words, tone = '', full = words) =>
   words === null || words === undefined || words === ''
     ? null
-    : h('span', { class: `hm-reason cut ${tone}`.trim(), title: words }, words)
+    : h('span', { class: `hm-reason cut ${tone}`.trim(), title: full ?? words }, words)
 
 /** The findings as bars and words, else why. */
 const findingsOr = (counts, why, tone) =>
@@ -680,12 +681,21 @@ function foldedNeeds(inbox, now, ui) {
   )
 }
 
-/** The rows of everything that waits, one each. */
+/** The rows of everything that waits, one each: who wrote it, its figures and its group are on the group's row. */
 function flatNeeds(inbox, now, menu) {
-  const authors = new Map(inbox.home.groups.flatMap((g) => g.rows.map((r) => [r.id, r.author])))
-  return [...inbox.needsYou]
-    .sort(byUrgency)
-    .map((i) => tableRow(needsView(i, authors.get(i.id) ?? null, now, menu)))
+  const rows = new Map(
+    inbox.home.groups.flatMap((g) =>
+      g.rows.map((r) => [r.id, { ...r, group: g.key, part: g.part }]),
+    ),
+  )
+  return [...inbox.needsYou].sort(byUrgency).map((item) => {
+    const row = rows.get(item.id)
+    const view = needsView({ ...row, ...item }, row?.author ?? null, now, menu)
+    // the group's name is the reason in few words, except "Other"
+    const short = row?.part === 'call' && row.group !== 'other' ? GROUP_WORDS[row.group] : null
+    if (findingWords(item.counts) === null && short) view.why = reason(short, 'waits', item.why)
+    return tableRow(view)
+  })
 }
 
 const body = (rows, extra = {}) => h('tbody', { role: 'rowgroup', ...extra }, rows)

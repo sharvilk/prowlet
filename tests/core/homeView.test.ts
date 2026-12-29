@@ -9,6 +9,7 @@ import { engineReason, failureSentence } from '../../src/core/history.js'
 import {
   CHART_HOURS,
   GROUP_ROWS,
+  listedJobIds,
   GROWTH_MIN_ARRIVED,
   groupNeedsYou,
   groupOf,
@@ -198,8 +199,29 @@ describe('the groups', () => {
     )
   })
 
+  it('has a row for every item while so few wait that Home lists them one by one', () => {
+    const items = (count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        item({ kind: 'draft_ready', counts: { major: 1 }, number: i + 1, jobId: i + 1 }),
+      )
+    const rows = (count: number) =>
+      groupNeedsYou(
+        items(count),
+        () => null,
+        () => NO_FIGURES,
+      )[0]
+    assert.deepEqual([rows(10)?.rows.length, rows(10)?.more], [10, 0])
+    assert.deepEqual([rows(11)?.rows.length, rows(11)?.more], [GROUP_ROWS, 7])
+    // their figures are read for the same rows
+    assert.deepEqual([listedJobIds(items(10)).length, listedJobIds(items(11)).length], [10, 4])
+  })
+
   it('shows the oldest rows first, at most four, and says how many more; the author is asked for the shown rows only', () => {
     const asked: string[] = []
+    // more than Home lists one by one
+    const others = Array.from({ length: 4 }, () =>
+      item({ kind: 'draft_ready', counts: { nit: 1 } }),
+    )
     const items = Array.from({ length: 7 }, (_, i) =>
       item({
         kind: 'draft_ready',
@@ -210,9 +232,9 @@ describe('the groups', () => {
       }),
     )
     const [group] = groupNeedsYou(
-      items,
+      [...items, ...others],
       (repo, number) => {
-        asked.push(`${repo}#${number}`)
+        if (number !== null && number >= 100) asked.push(`${repo}#${number}`)
         return 'sam'
       },
       () => NO_FIGURES,
