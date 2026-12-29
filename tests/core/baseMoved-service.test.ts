@@ -215,4 +215,23 @@ describe('an approval that ended because the base moved', () => {
     assert.equal(standing(), 1)
     assert.ok(process.store.reviewsOn(DAY) >= 1)
   })
+
+  it('cannot be asked for while GitHub still shows it, so two never stand', async () => {
+    await approvedOnMain()
+    const dismiss = w.writer.dismissReview.bind(w.writer)
+    w.writer.dismissReview = () =>
+      Promise.resolve({ ok: false, kind: 'server', message: 'try again' })
+    retarget('release')
+    await run(5)
+    const process = await boot(w, options)
+    const asked = await process.ask(config(0))
+    assert.match(asked.out, /already reviewed at its current head/)
+    await run(20)
+    assert.deepEqual([read.length, standing()], [1, 1])
+
+    w.writer.dismissReview = dismiss
+    await run(40)
+    assert.deepEqual(read, ['main', 'release'])
+    assert.deepEqual([approvals(), standing()], [2, 1])
+  })
 })

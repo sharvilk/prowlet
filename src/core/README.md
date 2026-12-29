@@ -4552,18 +4552,19 @@ the review read against) with the pull request's now.
 | Changed and changed back before the pass looked | Nothing |
 | Changed, approval dismissed, changed back before the review was queued | The approval stays dismissed; the head is reviewed against the base it has once the quiet period ends |
 | Changed and dismissed, then you run `prowlet review` | Queued at once, against the base the pull request has when the review starts |
-| Changed while the review was running | A Comment says why it is not approved. The new base is **not** queued by itself: a re-request, `prowlet review` or a new commit does that |
+| Changed while the review was running | A Comment says why it is not approved. The new base is **not** queued by itself, and a re-request does not queue it either: `prowlet review` or a new commit does |
 | Changed, and merged meanwhile | As any merge: the outcome is forgotten |
 | Changed, and closed without merging | As any close: the approval is dismissed, nothing is queued |
-| Changed under a held approval | The hold ends; the new base waits for a re-request or a new commit |
+| Changed under a held approval | The hold ends; the new base waits for `prowlet review` or a new commit |
 | Changed while the job waited in the queue | The review reads against the new base |
 | Changed under a request for changes of PRowlet's own | Nothing, as for new commits: only a later review takes it back |
-| Changed after a Comment or a draft | Nothing, until a re-request or a new commit |
+| Changed after a Comment or a draft | Nothing, until `prowlet review` or a new commit |
 
 Once an approval is found over because of the base, the job says so (`jobs.failure = 'approval:base-moved'`, written
 before the dismissal is sent). From then on it stays over wherever the pull request points: a failed dismissal is still
 tried after a move back, and the head can be reviewed again. A dismissal by GitHub's own branch rule, followed by a move
-back before any pass looked, is not seen at all, and that head waits for a new commit.
+back before any pass looked, is not seen at all: that head waits for a new commit, and `prowlet review` says that it was
+reviewed and approved.
 
 The newest review's record is the one everything reads (the window, `prowlet findings`, the chat, a held approval, the
 next follow-up): a job queued again replaces its own record.
