@@ -1180,6 +1180,21 @@ describe('workspace: a tree too large to check out', () => {
     })
   }
 
+  it('a size listing too long to read whole is a tree too large', async () => {
+    const { repo, head } = await thirty()
+    const cut = {
+      ...nodeProcesses,
+      run: async (...args: Parameters<typeof nodeProcesses.run>) => {
+        const ran = await nodeProcesses.run(...args)
+        return args[1].includes('ls-tree') && args[1].includes('-l')
+          ? { ...ran, truncated: true }
+          : ran
+      },
+    }
+    const ws = nodeWorkspace(cut, env, join(dir, 'temp-large-cut'))
+    assert.equal(kindOf(await ws.checkout(join(repo, '.git'), head)), 'files-too-large')
+  })
+
   it('a partial checkout counts only its own files', async () => {
     const { repo, head } = await thirty()
     const ws = nodeWorkspace(nodeProcesses, env, join(dir, 'temp-large-only'), {

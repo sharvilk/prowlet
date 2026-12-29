@@ -1852,6 +1852,16 @@ describe('the circuit breaker', () => {
     assert.ok(store.getState().breaker.until !== null, 'tripped')
   })
 
+  it('a tree too large to check out never reaches the breaker', async () => {
+    const r = rig()
+    for (const n of [1, 2, 3]) enqueue(n)
+    r.state.reviewer = () =>
+      Promise.resolve(fail('files-too-large', 'the files were not checked out'))
+    for (let n = 0; n < 3; n++) await r.run('run', '--once')
+    assert.equal(store.listJobs(['failed']).length, 3)
+    assert.equal(store.getState().breaker.until, null)
+  })
+
   it('too little free disk space is tried again like any other failure, and said in its own words', async () => {
     const r = rig()
     enqueue(1)

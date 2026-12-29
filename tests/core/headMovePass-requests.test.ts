@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { SCAN_HELD_SENTENCE } from '../../src/core/reviewText.js'
 import {
   REQUEST_GIVE_UP_MS,
   REQUEST_NOTICES,
@@ -748,6 +749,80 @@ describe('what the newest stored review shows', () => {
       assert.equal(dismissals(r).length, clears ? 1 : 0)
     })
   }
+})
+
+describe('what holds a request between reviews', () => {
+  /** A later review of NEW, not handed over, that answered the request's finding fixed. */
+  const laterFixed = (n: number, over: Partial<NewReviewRecord['coverage']> = {}, at = 20_000) => {
+    const later = finished(n, NEW, T0 - at)
+    store.saveReviewRecord(
+      recordOf(later, n, NEW, [], {
+        createdAt: T0 - at / 2,
+        lenses: FOLLOWUP,
+        coverage: { ...answeredFixed([keyOf(kept('F1'))]), ...over },
+      }),
+    )
+  }
+  const moved = (): Rig => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [requestReview(OLD)])
+    request(1, { head: OLD })
+    return r
+  }
+
+  it('a safety-scan match a stored review of this commit kept, though a later one is clean', async () => {
+    const r = moved()
+    laterFixed(1, { scan: { signals: [{ source: 'title', code: 'bidi-control' }], total: 1 } })
+    store.requestReview(REPO, 1, T0 - 15_000, { head: NEW, answer: 'gone' })
+    const again = store.claimNext(T0 - 14_000)
+    assert.ok(again)
+    store.finish(again.id, 'done', T0 - 13_000)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+    assert.notEqual(rowOf(1), null)
+  })
+
+  it('the scan sentence on a review of this commit on GitHub', async () => {
+    const r = moved()
+    laterFixed(1)
+    r.reviews.set(1, [
+      requestReview(OLD),
+      {
+        ...requestReview(NEW, 'COMMENTED', REVIEW + 1),
+        body: `${SCAN_HELD_SENTENCE}\n\n${markerFor(NEW)}`,
+      },
+    ])
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), report.cleared], [[], 0])
+    assert.notEqual(rowOf(1), null)
+  })
+
+  it('not an unfinished deeper reading of the request’s own review: the owner’s dismissal lifts it', async () => {
+    const r = rig()
+    const f = kept('F1')
+    const jobId = request(1, { findings: [f], record: false })
+    store.saveReviewRecord(
+      recordOf(jobId, 1, OLD, [f], {
+        lenses: [{ lens: 'deep-trace', ran: false, findings: null, why: 'did not finish' }],
+      }),
+    )
+    store.dismissFinding({ ...dismissalOf(f), number: 1 })
+    r.reviews.set(1, [requestReview()])
+    await headMovePass(r.deps)
+    assert.equal(dismissals(r).length, 1)
+  })
+
+  it('a closed pull request is not written to when requests are turned off', async () => {
+    const r = rig()
+    stopRequesting(r)
+    r.pulls.set(1, { state: 'closed' })
+    r.reviews.set(1, [requestReview()])
+    request(1)
+    await headMovePass(r.deps)
+    assert.deepEqual([dismissals(r), r.mutable.writerBuilds], [[], 0])
+    assert.notEqual(rowOf(1), null)
+  })
 })
 
 describe('a request that is gone from GitHub', () => {
