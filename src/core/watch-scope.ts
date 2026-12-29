@@ -32,7 +32,7 @@ export type ApprovalMode = 'strict' | 'balanced' | 'lenient'
 /** What a pull request that changes sensitive files, or files that are neither source nor docs, gets: a posted review (the default) or a hand-over to the owner. */
 export type FilesHandling = 'post' | 'hold'
 
-/** When the one top-up pass (which opens the changed files the lenses left unread) runs. */
+/** When the top-up passes (which open the changed files the lenses left unread) run. */
 export type TopupMode = 'for_approval' | 'always' | 'never'
 
 /** Per-repository settings. Approval stays off until a repository's own entry turns it on; posting too. */
@@ -88,7 +88,7 @@ export type RepoSettings = {
    */
   unusualFiles: FilesHandling
   /**
-   * `for_approval` runs the top-up pass only when the review could otherwise approve; `always` runs it whenever
+   * `for_approval` runs the top-up passes only when the review could otherwise approve; `always` runs it whenever
    * a file is unread; `never` skips it.
    */
   topup: TopupMode

@@ -220,7 +220,7 @@ refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding
 approval_mode = "balanced"           # "balanced" (default): a review whose only findings above a nit are minors that need not be fixed before merging may approve, and the approval lists them; "strict": only nits may remain; "lenient": any number of minors; never with a major, a finding of the security lens, an open question that is rated above minor, comes from the security lens or is about the description, or a holding dropped finding (a minor question counts as one of the minors; an owner/* entry accepts only "strict"; an exact entry does not inherit it)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure, access policies or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
-topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
+topup = "for_approval"               # when the top-up passes run: "for_approval" (default, only when an approval could follow: under the default `balanced` mode only a lens major or blocker stops it; under `strict` with `lowered_holds_approval` on a lens minor does too), "always", "never"
 read_docs_and_tests = true           # true (default): when the full-read guard would hold an approval and every unread file is an ordinary documentation or test file, one small pass opens just those; false: off (allowed on owner/*)
 first_review_wait_minutes = 5        # whole minutes, 0 to 30 (default 5): a first review waits until its head has stood still this long; 0 starts at once (allowed on owner/*; see the first-review wait below)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
@@ -1627,10 +1627,11 @@ cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same
     │                     small groups joined; risk groups first; large generated files last;
     │                     data the change names, then skimmed files it asks for (one group at most), go last
     │                     (bigSplit: a diff longer than a pass is cut into pieces, over several groups)
-    ├─ each group: trace, correctness, intent, security, scrutiny (risk files), then top-up
-    ├─ lighter batches: the lighter pass (with trace and intent when there is no code), top-up
+    ├─ each group: trace, correctness, intent, security, scrutiny (risk files)
+    ├─ lighter batches: the lighter pass (with trace and intent when there is no code)
     ├─ skimmed: one pass with no tools: names, sizes, samples
-    └─ across: the judge model; the findings, and the names each group changes (no diff)
+    ├─ across: the judge model; the findings, and the names each group changes (no diff)
+    └─ top-up: each part's lists, for what no pass opened of its files
     │
  the shared tail: the passes that judge are given only the diff of the files their findings name
 ```
@@ -1664,6 +1665,12 @@ checks. `least` is `min($6, review_budget_usd)` (`PART_LEAST_USD`: about one rea
 `min(review_budget_usd, max(least, left for parts / parts still to run))`, never more than what is left; after the first
 part, none starts with less than `least`. So $30 runs about three parts of code. The glance is the exception: it takes
 what is left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`) while the whole review still has that.
+The top-up's lists come after every part and the pass across, so that they take no money from a part's passes and ask
+for nothing any pass opened. They share what the parts left of their money, the quarter kept aside not counted: each
+part with something unread gets an equal share of what remains, and never more than `review_budget_usd` leaves after
+that part's passes. Within it each list takes one list's share, the last of a round too, so a list that times out (and
+is charged all it was given) leaves money to ask again. Under `for_approval` none runs when a file was not reached or a changed line was shown to no pass,
+because nothing can then approve the change.
 Inside a part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends
 when its cap is spent, and a pass with no reported cost is charged its share. Coverage leaves the skimmed files out, so they are not
 "unread".
@@ -1720,7 +1727,7 @@ did not run".
 | `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
 | `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
 | `big_installed` | a changed path under `node_modules` | it changes installed packages |
-| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish | one of the checks did not finish |
+| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish (not a top-up list: `big_unopened` says what it left unread) | one of the checks did not finish |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
 `partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read,
@@ -1733,6 +1740,7 @@ with their counts) for `prowlet findings` and the window; a file is in one of th
 | The diagnosis fails or answers nonsense | grouped by folder |
 | A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
 | Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
+| A list of a part's top-up fails | not counted in that row: the top-up stops by its own count. It holds no approval by itself: once every required file is read, the review can be approved |
 | The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
 | No part finished, and no pass ran out of money | a failed review, tried again |
 | No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |
@@ -1896,8 +1904,8 @@ nothing here can stop a review or change what it decides.
 
 With one place reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
 waits for the part that is running and not for the rest, the loop hands the review it starts a hook, and a big review
-calls it in three places: between two parts (the glance over skimmed files counts as a part), before the pass across,
-and before each deep reading an approval needs. An ordinary review never calls it.
+calls it in four places: between two parts (the glance over skimmed files counts as a part), before the pass across,
+before the top-up lists of each part, and before each deep reading an approval needs. An ordinary review never calls it.
 
 ```text
  big review:  diagnosis ─► part 1 ─► gap ─► part 2 ─► gap ─► pass across ─► checks ─► gap ─► deep reading ─► ...
@@ -7831,12 +7839,12 @@ a failed trace.
 ### Cost
 
 The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
-review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
-refuter, and a tie-break when the lenses disagree. With the follow-up check and the reading pass, and the second
-try of the follow-up check and of the refuter, the first reading is at most 13 passes; a second reading adds at most 5. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
-A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross and
-tie-break limits, the verify limit four times (the follow-up check and the refuter, each with a second try) and the
-reading pass, plus the trace, cross, twice verify and tie-break limits again for a second reading.
+review runs the trace, three lenses (four with a risky file), at most sixteen top-up passes, the cross-examination and the
+refuter, and a tie-break when the lenses disagree. With the follow-up check, the reading pass twice, and the second
+try of the follow-up check and of the refuter, the first reading is at most 29 passes; a second reading adds at most 5. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
+A review's time limit for the service's liveness check is the trace plus four lenses plus sixteen top-up limits, the cross
+and tie-break limits, the verify limit four times (the follow-up check and the refuter, each with a second try) and the
+reading pass's two tries, plus the trace, cross, twice verify and tie-break limits again for a second reading.
 
 ### The second trace before an approval
 
@@ -7972,14 +7980,18 @@ failures end the review as for the trace (`stage` is `tiebreak`): a stop you ask
 tool that was not refused, a prompt too large, a usage limit, a throttle and an administrator's pause. The posted
 footer's "Lenses that ran" lists `tiebreak` when it ran.
 
-## The top-up pass (`panel.ts`)
+## The top-up pass (`topUp.ts`, `panel.ts`)
 
 Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
 where an approval could follow. It decides before the verifier, so it counts only findings the verifier cannot take off
 the table: a lens minor may still be lowered to a nit (which holds nothing unless `lowered_holds_approval = true`),
 or, in `balanced` and `lenient` mode, be confirmed and approved with comments, so a lens minor counts only under `strict`
 (or a mode PRowlet does not know) while `lowered_holds_approval` is on; and a trace candidate may still be refuted (which holds nothing under the default `refuted_holds_approval`). A finding
-that does hold in the end blocks the approval anyway, at the cost of this one read-only pass.
+that does hold in the end blocks the approval anyway, at the cost of the extra reading.
+
+A model asked to open a long list opens part of it and answers. With up to about 8 files it opens nearly all; with 20 or
+more it often opens a handful. So the unread files go out in short lists, one pass each, and what the coverage proof
+still shows unread is asked for once more.
 
 ```text
  lenses done ─► coverage so far ─► required file or hunk unread? ─ no ─► cross-examination
@@ -7995,12 +8007,63 @@ that does hold in the end blocks the approval anyway, at the cost of this one re
               a refused forbidden tool (a STOP of its own) ─ yes ─► skip, whatever `topup` says
                                           │ no
                                           ▼
-                           ONE top-up pass (topup_minutes, default 5)
-                    ┌─────────┴───────────────────────┐
-                 answered                    failed or unusable answer
-        Reads join the coverage,          recorded (lens record `top-up`, ran false;
-        findings join the panel           the pass's usage), findings and Reads dropped
+       unread files ─► risk files, then other code, then tests and documents; most unread lines first
+                                          ▼
+       ┌──► nothing more to gain? (the skip tests above, a merged pull request, money spent,
+       │    for_approval: a file unread after two asks, or too many left) ─ yes ─► stop
+       │                                  │ no
+       │                   one pass for the next 8 files (topup_minutes, default 5)
+       │            ┌───────────────┴───────────────────┐
+       │         answered                    failed or unusable answer
+       │   Reads join the coverage,        usage and cost recorded; findings and Reads dropped
+       │   findings join the panel         (out of its money, or the second in a row ─► stop)
+       └────────────┴───────────────┬───────────────────┘
+                          next list; after the last one, the same again for what is still unread
+                          or read in part (no file is asked for a third time; 16 passes at most)
 ```
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| files in one pass (`TOPUP_BATCH_FILES`) | 8 | about the most a model reliably opens before it answers |
+| least money for one list (`TOPUP_LEAST_USD`) | $0.25 | 7 in 10 of 100 measured passes cost less (the median is $0.16), and a list that runs out of money ends the reading |
+| money a list after the first leaves (`CHECKS_LEAST_USD`) | $2.50 | in 97 of 100 measured reviews everything after the last list cost less, and each check's share of it covers what 9 in 10 such checks cost |
+| passes in a review, or in a part of a large one (`TOPUP_MAX_BATCHES`) | 16 | 13 lists hold every file of the largest ordinary review (99, one under the default `big_min_files`), and 3 more ask again |
+| asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
+| failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
+
+Under `for_approval` a major or a blocker that a list itself reports ends the reading too, although the verifier, which
+runs afterwards, may yet lower or drop it: the review then ends with the files it had not opened named, and is not
+approved.
+
+Under `for_approval` every pass first asks whether an approval can still come of it. It cannot once a file that has
+been asked for twice is still unread, or once the passes left cannot hold what is unread, and then no pass starts. In a
+large review no list runs at all when a pass did not finish, the trace is off or some of the change was never shown, and none for a
+later part once a file stays unread that no later part holds a piece of. Documents and tests that the reading pass could still open (at most
+8, in an ordinary review) do not count. With more than 128 other unread files, which takes a `big_min_files` raised
+above its default, not one pass runs. Under `always` the passes run until every file was asked for twice or the limit
+of passes is reached.
+
+The longer limit reaches two other places. The longest a claimed review can take, which the service and `prowlet
+doctor` use to tell a review under way from a leftover of a crash, counts 16 top-up time limits, so a leftover row is
+taken for a live review for that much longer. A stop is not slower: it ends the pass that is running, and no other
+pass starts.
+
+Worked example, 29 unread files and a model that opens the first 4 of each list: four passes ask for 8, 8, 8 and 5 files
+(16 are opened), and a fifth asks again for 8 of the 13 left (4 are opened). The other 4 of that list were asked for
+twice, so no approval can come of more reading: under `for_approval` it ends with 9 unread. Under `always` a sixth pass
+asks for the remaining 5, and 5 stay unread.
+
+Each list is a pass of its own: it is paid for, timed out and recorded like any pass. The lens record, the footer and the
+pull request's page say "top-up" once, with the findings, cost and Reads of the lists that answered added up; `prowlet
+usage` counts every pass. Where one list
+did not finish and others answered, the record carries how many (`unfinished`), its cost includes theirs, the footer
+reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. With a money limit each list takes its share of what is left, which keeps the shares of the
+cross-examination and the verifier. The first list of a review runs whenever a pass can; no later one starts where it
+could leave less than $2.50 (`CHECKS_LEAST_USD`) of the review's money: a cross-examination or a verifier that runs out of money loses the whole review, a follow-up
+check that does leaves every earlier finding open, and a list not run costs only an approval. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
+of what is left; the money limit itself does not move. A finding a second list reports again (the
+same file, category and title on the same lines, or on overlapping lines in the same words, no more severe) is
+counted once.
 
 The caller (`claimAndReview`) passes the panel three options per job: `topup` (the repository's setting),
 `approvalPossible` (the repository's `approve = true`, `publish = "post"`, `approve_requires_full_read` and the owner's
@@ -8013,13 +8076,16 @@ counts. A review whose only concern is a trace candidate therefore still gets it
 file. If the verifier then confirms the candidate the review is blocked as before, and the cost was one extra read-only
 pass. Under `all` the trace's candidates count, as every refuted finding holds there.
 
-- It is told every unread file and its unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
+- Each pass is told its files and their unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
   list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
-- A failed top-up costs coverage, not the review: the files stay reported as read from the diff only and the lenses'
-  findings stand, as for a review with no top-up. The job is not retried, so the lenses are not paid for twice. The failed pass is still
-  charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole share; with no
-  budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
-  still counts toward `forbidden_tool_attempt`.
+- What counts as read comes from the Reads alone. A file a pass opened without being asked counts too, and is dropped
+  from the lists still to run.
+- A failed pass costs coverage, not the review: its files are asked for again if the top-up gets to its second set of
+  lists (it does not after two failed lists in a row, a list that ran out of money, or once no approval or no money is
+  left for more), else they stay reported as read from the diff only. The job is not retried, so the lenses are not paid for twice. The failed
+  pass is still charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole
+  share; with no budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
+  still counts toward `forbidden_tool_attempt` and ends the top-up.
 - These still end the review, as for any pass, and what happens to the job differs by kind:
   - an abort or cancel, a usage limit with a reset time PRowlet can read, and a throttle (the first three in a
     row) put the job back in the queue without counting an attempt; a usage limit with no readable reset, and a fourth
@@ -8030,12 +8096,15 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
     way: a time-out, a cut stream, a kill) counts an attempt and goes to the circuit breaker, so it is retried;
   - the outside-read tripwire and `prompt-too-large` end the job and notify the owner: they are never retried (a
     `prompt_as_file` stream that also holds an unrefused forbidden call ends as `forbidden-tool` instead).
-- Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
+- Its budget is not reserved ahead of the lenses: each pass takes its weight's share of what is left when it starts.
+- A large review runs the same lists for the files of each part, after all the parts and the pass across, from what the
+  parts left of their money ("Money" under large pull requests).
 
 ## The read pass (`docsAndTests.ts`, `panel.ts`)
 
 The top-up decides before the verifier, on a guess at what an approval could carry, and a model told to open a file
-sometimes does not. What is left after every pass is often a documentation file or a test file that nobody opened, and
+sometimes does not. It is still needed beside the top-up's lists: it runs for a finding the verifier has since refuted
+or lowered, which had stopped the top-up, and under `topup = "never"`. What is left after every pass is often a documentation file or a test file that nobody opened, and
 that alone holds an approval (`approve_requires_full_read`). The read pass is the last chance for exactly that case.
 It runs after the tie-break and the owner's dismissals and notes, when the findings that stand are known, and before the
 final coverage is worked out.
@@ -8054,7 +8123,8 @@ final coverage is worked out.
    readTargets(coverage, every changed file) ─ null ─► skip      (the guard holds as today)
                                       │ the files to open
                                       ▼
-                    ONE pass `reading` (fixed 2 minutes, its own process group)
+              one pass `reading` (fixed 2 minutes, its own process group), and once more for what
+              it left unread (not after it ran out of money or made a refused call)
                     ┌─────────┴───────────────────────┐
                  answered                    failed (time-out, unusable stream, cannot start)
         its Reads join the coverage       charged, recorded as a pass, its Reads dropped:
@@ -8116,7 +8186,7 @@ What the pass cannot do:
   and a call outside the sandbox's tools or a Read outside the checkout ends the review through the same tripwires as
   any pass.
 
-Cost and limits: one extra short `claude -p` run where it runs (it Reads at most 8 small files and answers one
+Cost and limits: one extra short `claude -p` run where it runs, two when the first leaves a file unread (it Reads at most 8 small files and answers one
 word); `prowlet usage` counts it with the review's other passes and the pull request's page in the window lists it as
 "Reading" with its cost. It is charged like any pass: its cost is added to the review's spend, it is recorded as a pass
 (`reading`, with its usage, and the pass panel names it "Reading"), its budget is the pool left (`--max-budget-usd`
@@ -8451,9 +8521,10 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
+| `topUp.ts` | How the top-up gets every unread file opened: `topUpTargets` (what the coverage proof says is unread), `inBatches` (the lists, the second ask and every way it ends) and `unrepeated`, with `TOPUP_BATCH_FILES`, `TOPUP_MAX_BATCHES`, `TOPUP_MAX_ASKS` and `TOPUP_FAILURES_IN_A_ROW` |
 | `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
 | `keptPasses.ts` | Which finder passes of a big review are kept and when one may be taken again (see "A big review keeps the passes it finished"): the hash that tells a pass apart, the row's content, the check of the opened and searched places against what git says changed, and the fixed limits. Pure: the hash function, the clock and the store are passed in. |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason, asking once more about those lost only because the file was not opened (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, the top-up's passes (`topUp.ts`), then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason, asking once more about those lost only because the file was not opened (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget; `halfSpent`, the test behind the head check's half-budget guard |

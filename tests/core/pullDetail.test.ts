@@ -151,6 +151,12 @@ describe('pullDetail', () => {
     assert.equal(detail?.totalMs, 41_000 + 52_000 + 41_000)
   })
 
+  it('says beside what a lens found that one of its lists did not finish', () => {
+    const lenses = [{ lens: 'top-up', ran: true, findings: 2, why: '1 list did not finish' }]
+    const detail = pullDetail({ record: record({ lenses }), usage: [pass('top-up')] })
+    assert.equal(detail?.passes[0]?.result, '2 found; 1 list did not finish')
+  })
+
   it('takes only the newest attempt of the job', () => {
     const detail = pullDetail({
       record: record(),

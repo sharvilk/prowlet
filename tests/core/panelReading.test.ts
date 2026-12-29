@@ -307,13 +307,13 @@ describe('the read pass: when it runs and what it does', () => {
       { topup: 'for_approval' },
     )
     const panel = panelOf(result)
-    assert.equal(calls.length, 5)
+    assert.equal(calls.length, 6)
     assert.equal(reading().length, 1)
     assert.doesNotMatch(reading()[0]?.prompt ?? '', /docs\/guide\.md/)
     assert.match(reading()[0]?.prompt ?? '', /tests\/a\.test\.ts/)
     assert.deepEqual(
       panel.passRecords.map((record) => record.pass),
-      ['correctness', 'intent', 'security', 'top-up', 'reading'],
+      ['correctness', 'intent', 'security', 'top-up', 'top-up', 'reading'],
     )
     assert.equal(unread(panel), 0)
   })

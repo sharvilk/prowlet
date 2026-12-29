@@ -374,6 +374,14 @@ function samePairs(panel: PanelResult): SamePair[] {
   return pairs
 }
 
+/** The top-up's lists that did not finish beside others that answered, for the footer. */
+function unfinishedListsOf(panel: PanelResult): { unfinishedLists?: number } {
+  const record = panel.lenses.find((lens) => lens.lens === 'top-up')
+  return record?.ran === true && record.unfinished !== undefined
+    ? { unfinishedLists: record.unfinished }
+    : {}
+}
+
 /**
  * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, in one
  * file or several, as one entry: only the lists in `findings` get shorter. `questions`, `dropped` and `nits` in
@@ -485,6 +493,7 @@ export function panelVerdict(
         panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
+      ...unfinishedListsOf(panel),
       ...(panel.deepTrace === undefined || panel.deepTrace === 'done' ? {} : { lightRead: true }),
       ...(panel.deepTrace === 'failed' ? { unfinishedRead: true } : {}),
       redactions: secrets + homePaths,
