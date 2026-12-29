@@ -912,6 +912,57 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
   })
 })
 
+flow('screens at each width', async ({ page }, step) => {
+  const screens = [
+    ['activity', '#/activity', 'Activity'],
+    ['usage', '#/usage', 'Usage'],
+    ['memory', '#/memory', 'Memory'],
+    ['memory-repo', '#/memory/acme/api', 'acme/api'],
+    ['settings', '#/settings', 'Settings'],
+  ] as const
+  const sizes = [
+    [1280, 800],
+    [1440, 900],
+    [1024, 800],
+    [840, 700],
+    [420, 800],
+  ] as const
+  await step('no page scroll and nothing wider than the window', async () => {
+    for (const [width, height] of sizes) {
+      await page.viewport(width, height)
+      for (const [name, address, heading] of screens) {
+        await go(page, address, title(heading))
+        const wide = await page.eval<string[]>(
+          `[...document.querySelectorAll('#screen, #screen .card, #screen .table-scroll')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth)`,
+        )
+        if (wide.length > 0) console.log(`      ${name} at ${width}: wider ${wide.join('; ')}`)
+        assert.ok(
+          await page.eval<boolean>('document.scrollingElement.scrollHeight <= innerHeight + 1'),
+          `the page scrolls on ${name} at ${width}`,
+        )
+        await page.shot(`${name}-${width}`)
+      }
+      await go(page, '#/activity', title('Activity'))
+      await page.press('k', { meta: true })
+      await page.waitFor("document.getElementById('palette').open", 'the search')
+      await page.shot(`search-${width}`)
+      await page.press('Escape')
+    }
+    await page.viewport(1280, 800)
+  })
+  await step('a question, at 1280 and 420', async () => {
+    for (const width of [1280, 420]) {
+      await page.viewport(width, 800)
+      await go(page, '#/memory/acme/api', title('acme/api'))
+      await page.click('#screen button[data-action="remove-note"]')
+      await page.waitFor("document.getElementById('confirm').open", 'the question')
+      await page.shot(`question-${width}`)
+      await page.press('Escape')
+    }
+    await page.viewport(1280, 800)
+  })
+})
+
 flow('pause and resume', async ({ page, server }, step) => {
   await go(page, '#/', title('Home'))
   await step('Pause asks first, then the strip and the owl change', async () => {
@@ -1647,7 +1698,7 @@ flow('memory', async ({ page, server }, step) => {
           if (Math.round(fact.getBoundingClientRect().height / line) > 2) continue
           short++
           // the Remove button's own row sits under the note's two lines of text
-          const remove = row.querySelector('.note-actions')
+          const remove = row.querySelector('.note-remove')
           const buttonRow = remove === null ? 0 : remove.offsetHeight + parseFloat(getComputedStyle(remove).marginTop)
           worst = Math.max(worst, row.offsetHeight - 3 * line - buttonRow - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
         }

@@ -2,7 +2,9 @@
 // does). Pure functions: data from the local API in, nodes out. The page's own wiring (the dialog, focus, the keys) is
 // in app.js. The shared helpers and the frame are in render.js.
 import {
+  absoluteDate,
   absoluteTime,
+  agoWords,
   ATTEMPT_WORDS,
   limitEndWords,
   clockWords,
@@ -158,6 +160,21 @@ function repeatWords(group, zone) {
   return `${group.count} times, ${at(from)} to ${at(to)}`
 }
 
+/** When a row happened: the clock (with the date once it is not today), then how long ago; the full time is the title. */
+function activityTime(iso, now, zone) {
+  const ago = agoWords(iso, now)
+  if (ago === '') return null
+  const options = zone === undefined ? {} : { zone }
+  const full = absoluteTime(iso, options)
+  const today = absoluteDate(iso, options) === absoluteDate(new Date(now).toISOString(), options)
+  return h(
+    'time',
+    { datetime: iso, title: full },
+    ago,
+    h('span', { class: 'abs' }, today ? clockWords(Date.parse(iso), zone) : full),
+  )
+}
+
 /** A filter as `tabTrack` and `pills` take it: `value` is what `chooseActivityChip` reads. */
 const filterItem = (label, count, value, on) => ({
   key: `chip-${value}`,
@@ -209,7 +226,7 @@ function activityTable(doc, now, groups) {
         return h(
           'tr',
           { class: `act-row${tone}` },
-          h('td', { class: 'act-time' }, timeNode(a.at, now, true)),
+          h('td', { class: 'act-time' }, activityTime(a.at, now, doc.zone)),
           h('td', {}, chip(tagTone(a, chipName), KIND_TAG[a.kind] ?? 'Notice')),
           h(
             'td',
@@ -420,7 +437,9 @@ function averagePart(totals, reviews, days) {
 }
 
 const compactCount = (n) =>
-  new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+  new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(
+    Math.round(n),
+  )
 
 const dayName = (day) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', {

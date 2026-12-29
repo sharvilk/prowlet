@@ -69,7 +69,7 @@ dialog#confirm .dialog-error {
 }
 .grid th,
 .grid td {
-  padding: 7px 8px;
+  padding: 7px 6px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
@@ -95,6 +95,9 @@ dialog#confirm .dialog-error {
 .grid tbody tr:last-child td {
   border-bottom: 0;
 }
+.grid td.num {
+  white-space: nowrap;
+}
 .grid .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -111,6 +114,16 @@ dialog#confirm .dialog-error {
 }
 .card-head + .card-line {
   padding-top: 0;
+}
+.card-filters .count {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+}
+a.pbtn {
+  text-decoration: none;
 }
 .card-filters {
   display: flex;
@@ -137,6 +150,9 @@ dialog#confirm .dialog-error {
 }
 
 /* Activity: the time, the label and what happened; a hold and a failure carry a bar at their edge */
+.act .act-row {
+  display: table-row;
+}
 .act .act-time {
   white-space: nowrap;
 }
@@ -431,12 +447,12 @@ dialog.palette {
   padding: var(--space-8);
 }
 dialog.palette h3 {
-  margin: var(--space-8) var(--space-8) var(--space-4);
-  color: var(--text-3);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  margin: var(--space-10) var(--space-10) var(--space-4);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .palette-item {
   display: flex;
@@ -479,6 +495,8 @@ dialog.palette .palette-keys {
 }
 .palette-item .tag {
   flex: none;
+  border: 0;
+  font: 12px var(--font-sans);
 }
 @media (max-width: 560px) {
   .palette-item {
@@ -568,11 +586,16 @@ dialog.palette .palette-keys {
   color: var(--text-2);
   font-size: 11.5px;
 }
-.note-meta .abs,
-.note-meta time {
+.note-meta time,
+.note-meta .abs {
   display: inline;
-  margin-right: var(--space-4);
   font-size: inherit;
+}
+.note-meta .abs {
+  margin-left: var(--space-4);
+}
+.note-remove {
+  white-space: nowrap;
 }
 .note-meta.warn {
   color: var(--amber);
@@ -598,7 +621,50 @@ dialog.palette .palette-keys {
     grid-template-rows: auto;
   }
 }
+/* The narrowest widths: a history row is its time and label on one line and the sentence under them. */
+@media (max-width: 640px) {
+  .act thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .act tbody,
+  .act {
+    display: block;
+  }
+  .act .act-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+  }
+  .act .act-row td {
+    border: 0;
+    padding-bottom: 0;
+  }
+  .act .act-row td.act-text {
+    flex-basis: 100%;
+    padding-left: 15px;
+    padding-bottom: 8px;
+  }
+  .act .act-time time {
+    flex-wrap: wrap;
+  }
+  .mem-repos a.pbtn {
+    height: auto;
+    min-height: 30px;
+    white-space: normal;
+  }
+  .grid.mem-repos th,
+  .grid.mem-repos td {
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+}
 @media (max-width: 1099px) {
+  main > .columns:has(.act),
   main > .columns:has(.attempts) {
     flex: none;
     grid-template-columns: minmax(0, 1fr);
@@ -606,6 +672,10 @@ dialog.palette .palette-keys {
   }
   .attempts {
     max-height: 420px;
+  }
+  main > .columns:has(.act) .table-card {
+    max-height: 100%;
+    flex: none;
   }
   .set-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -758,4 +828,13 @@ dialog.palette .palette-keys {
 }
 .fill.pct-20 {
   width: 100%;
+}
+
+/* A history row's reference stands on the line of its sentence, and a column heading stays on one line. */
+.act .act-text a {
+  display: inline-flex;
+  margin-right: var(--space-6);
+}
+.note-table th {
+  white-space: nowrap;
 }

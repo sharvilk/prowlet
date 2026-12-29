@@ -252,7 +252,7 @@ function noteRow(note, limit, now, repo) {
     ),
     h('td', { class: 'num' }, figure(note.reviews)),
     h('td', { class: 'num' }, figure(note.setAside)),
-    h('td', { class: 'num note-actions' }, removeNoteButton(`remove-${note.id}`, repo, note.id)),
+    h('td', { class: 'num note-remove' }, removeNoteButton(`remove-${note.id}`, repo, note.id)),
   )
 }
 
