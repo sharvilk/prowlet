@@ -191,7 +191,16 @@ describe('an approval with comments', () => {
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.w.commented().length, 1)
-    assert.ok(t.w.commented()[0]?.body.startsWith(ONE_CAN_WAIT), t.w.commented()[0]?.body)
+    // the reason stands under the title, once, and not as a note at the end
+    assert.ok(
+      t.w
+        .commented()[0]
+        ?.body.startsWith(
+          `${ONE_CAN_WAIT.trimEnd()} Not approved yet: the checks are still running. If they pass and nothing else has changed, an approval follows.\n\n`,
+        ),
+      t.w.commented()[0]?.body,
+    )
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /approval waits for them/)
     assert.equal(step.outcome?.kind, 'posted')
     assert.equal(step.outcome?.holdsApproval, true)
     assert.equal(step.outcome?.heldMinors?.verdict.blockingMinors, 1)
@@ -234,6 +243,20 @@ describe('an approval with comments', () => {
     )
     assert.equal(step.outcome?.holdsApproval, true)
     assert.equal(step.outcome?.heldMinors?.verdict.blockingMinors, 2)
+  })
+
+  it('promises no approval for a review that was asked for again, which leaves no hold', async () => {
+    const t = build({
+      ...APPROVE,
+      asked: 1,
+      prState: PENDING,
+      outcome: outcomeOf({ kept: [minor('m1')] }),
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.holdsApproval, undefined)
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.doesNotMatch(body, /an approval follows/)
+    assert.match(body, /Checks are still running; approval waits for them\./)
   })
 
   it('does not store the file lists, so a review with many risky files is still held', async () => {

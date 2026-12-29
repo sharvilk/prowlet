@@ -1601,7 +1601,8 @@ describe('[publishing] footer_style', () => {
     assert.ok(one.endsWith(`${first}${end}`), one)
     assert.doesNotMatch(one, /Checked for|<details>/)
     // what was not read is said in every style
-    for (const body of [names, one]) assert.match(body, /^1 of 3 files read in full\.$/m)
+    for (const body of [names, one])
+      assert.match(body, /^1 of 3 files read in full, not `logo\.png` and `pnpm-lock\.yaml`\.$/m)
   })
 
   it('names the reading pass when it opened something', async () => {

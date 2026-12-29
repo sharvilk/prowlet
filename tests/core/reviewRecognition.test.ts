@@ -35,7 +35,10 @@ describe('a review as it is written now', () => {
   })
 
   it('is a request for changes only when it asks for them', () => {
-    assert.deepEqual(recognised(isOwnRequestBody), ['changes-requested'])
+    assert.deepEqual(recognised(isOwnRequestBody), [
+      'changes-requested',
+      'changes-requested-with-more-to-fix',
+    ])
   })
 
   it('holds the approval only when the safety scan matched', () => {

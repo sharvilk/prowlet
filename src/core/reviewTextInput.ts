@@ -3,7 +3,8 @@
 //
 //   publish input + which findings have a comment on their line ──► reviewTextInput ──► ReviewTextInput
 //
-// A finding is listed once: among what to fix first, among the questions, among the rest, or among the nits.
+// A finding is listed once: among what to fix first, among the questions to answer before merging, among the other
+// questions, among the rest, or among the nits.
 
 import {
   NOT_APPROVED_SENTENCES,
@@ -13,7 +14,7 @@ import {
   publicStateLines,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
-import { SEVERITIES, isAboveNit, isIntentOrClaimFinding } from './findings.js'
+import { SEVERITIES, isAboveNit } from './findings.js'
 import { codePointLabel } from './pretrust.js'
 import type { ScanStop, ScanStops } from './pretrust.js'
 import { CHECKS_RUNNING_CLAUSE } from './prState.js'
@@ -113,22 +114,18 @@ export function requestingIds(
 }
 
 const STRICT_WHY = 'PRowlet approves nothing above a nit here.'
-const QUESTION_WHY = 'This one could not be settled from the code.'
 
 /**
  * Why an entry has to be fixed first: the sentence its answer gave, else what holds it whatever was answered. A major
  * or a blocker needs none. A minor answered "it can follow" with nothing else to hold it is listed only where nothing
  * above a nit is approved.
  */
-function whyFirst(input: TextSource, finding: CleanedFinding, question: boolean): string {
+function whyFirst(input: TextSource, finding: CleanedFinding): string {
   const { mustFix } = finding
   if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
   if (finding.severity !== 'minor') return ''
   const members = [finding, ...(input.findings.folded?.[finding.id] ?? [])]
   if (members.some((one) => one.source.lens === 'security')) return 'From the security check.'
-  if (question && members.some((one) => isIntentOrClaimFinding(one.source.lens, one.claim))) {
-    return 'It is about what the pull request says it does.'
-  }
   // nothing approves a merged pull request, and nobody their own
   const strict = input.merged === null && !input.own ? STRICT_WHY : ''
   if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : strict
@@ -340,12 +337,24 @@ function secondReading(why: TextSource['notApproved']): NotApproved | null {
   return { kind: 'because', reason }
 }
 
+/**
+ * Whether checks still running are all that holds the approval of a posted review, so that one follows. None is held
+ * for a review the owner asked for again.
+ */
+const waitsForChecks = (input: TextSource, posted: boolean): boolean =>
+  posted &&
+  input.notApproved === 'state' &&
+  onlyChecksRunning(input.stateNotes) &&
+  (input.again ?? 0) === 0
+
 /** Why a Comment is not an approval, in the words its reader may be told; null when it is not to be said. */
-function notApprovedOf(input: TextSource, posted: boolean): NotApproved | null {
+function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): NotApproved | null {
   const why = input.notApproved
   if (input.merged !== null || input.own) return null
   const second = secondReading(why)
-  if (input.headline === 'findings') return second
+  if (input.headline === 'findings') {
+    return second ?? (waitsForChecks(input, posted) && !fixing ? { kind: 'checks_running' } : null)
+  }
   if (input.headline !== 'short') return null
   // with a scan match the reason is said on its own; the owner's own review, or their being taken off the reviewers,
   // is between the owner and PRowlet
@@ -354,9 +363,7 @@ function notApprovedOf(input: TextSource, posted: boolean): NotApproved | null {
   if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
     return { kind: 'unread' }
   }
-  if (posted && why === 'state' && onlyChecksRunning(input.stateNotes)) {
-    return { kind: 'checks_running' }
-  }
+  if (waitsForChecks(input, posted)) return { kind: 'checks_running' }
   return {
     kind: 'because',
     reason: posted
@@ -408,21 +415,18 @@ export function reviewTextInput(
   const first = fixFirstIds(input)
   const asks = requestingIds(input)
   const requesting = blocking.filter((finding) => asks.has(finding.id))
-  const marked = [...blocking, ...questions]
+  const marked = blocking
     .filter((finding) => first.has(finding.id) && !asks.has(finding.id))
     .sort(bySeverity)
-  const asked = new Set(questions)
+  // a question that decides whether this can merge is asked, not listed as a fix
+  const answer = questions.filter((finding) => first.has(finding.id)).sort(bySeverity)
   const listed = (finding: CleanedFinding, why?: string): TextFinding =>
     textFinding(input, finding, {
       full: fit.full.has(finding),
       onLine: onLine.has(finding),
       ...(why === undefined ? {} : { why }),
     })
-  const urgent = (finding: CleanedFinding): TextFinding => {
-    const question = asked.has(finding)
-    const why = [question ? QUESTION_WHY : '', whyFirst(input, finding, question)]
-    return listed(finding, why.filter((part) => part !== '').join(' '))
-  }
+  const urgent = (finding: CleanedFinding): TextFinding => listed(finding, whyFirst(input, finding))
   const approving = result === 'approved' || result === 'approved_with_comments'
   const rest = blocking.filter((finding) => !asks.has(finding.id) && !first.has(finding.id))
   // Nothing can be said to wait when the owner does not have PRowlet say what to fix first, or a serious finding
@@ -432,8 +436,8 @@ export function reviewTextInput(
     (!input.fixFirst ||
       (first.size === 0 && rest.some((f) => f.severity === 'major' || f.severity === 'blocker')))
   const fixFirst = requesting.length > 0 ? requesting : marked
-  const lead = notApprovedOf(input, posted)
-  const fixing = fixFirst.length > 0
+  const fixing = fixFirst.length + answer.length > 0
+  const lead = notApprovedOf(input, posted, fixing)
   const read = readOf(input)
   // the lead says the reason only where nothing else takes its place
   const spoken = !fixing && input.scanHold === null && input.hidden === null
@@ -456,6 +460,7 @@ export function reviewTextInput(
     tookBack: input.tookBack === true,
     fixFirst: requesting.length > 0 ? requesting.map((f) => listed(f)) : marked.map(urgent),
     alsoFixFirst: requesting.length > 0 ? marked.map(urgent) : [],
+    toAnswer: answer.map((f) => listed(f)),
     questions: questions.filter((f) => !first.has(f.id)).map((f) => listed(f)),
     canWait: (unranked ? [...rest].sort(bySeverity) : rest).map((f) => listed(f)),
     unranked,

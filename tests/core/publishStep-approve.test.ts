@@ -40,7 +40,7 @@ const reasonLine = (because: string): string =>
 
 /** What the lead says when one of the two changed files was read only in the diff. */
 const UNREAD_LEAD =
-  '1 of 2 files was read in full, the other 1 only in the diff, so this is not approved.'
+  '1 of 2 files was read in full, the other one only in the diff, so this is not approved.'
 
 /** Nothing was approved: the review went out as a Comment, and the Comment says why. */
 async function assertCommentInstead(

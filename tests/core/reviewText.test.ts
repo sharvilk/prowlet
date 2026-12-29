@@ -78,6 +78,7 @@ const base: ReviewTextInput = {
   tookBack: false,
   fixFirst: [],
   alsoFixFirst: [],
+  toAnswer: [],
   questions: [],
   canWait: [],
   nits: [],
@@ -281,6 +282,37 @@ const CASES: Readonly<Record<string, string>> = {
     fixFirst: [TWICE],
     setAside: { byOwner: 2, byNote: 0, cameBack: [] },
   }),
+  'questions-to-answer-before-merging': review({
+    toAnswer: [TABLE, AMOUNT],
+    canWait: [LIMIT],
+  }),
+  'a-fix-and-questions-to-answer': review({
+    fixFirst: [TWICE],
+    toAnswer: [TABLE, AMOUNT],
+    canWait: [NEGATIVE],
+    passes: passes(1),
+  }),
+  'changes-requested-with-more-to-fix': review({
+    result: 'changes_requested',
+    fixFirst: [TWICE],
+    alsoFixFirst: [NEGATIVE, LIMIT],
+    toAnswer: [TABLE],
+    passes: passes(3),
+  }),
+  'merged-with-a-question-to-answer': review({
+    merged: { laterHead: false },
+    fixFirst: [TWICE],
+    toAnswer: [TABLE],
+  }),
+  'footer-names-some-unread': review({
+    footerStyle: 'names',
+    read: {
+      total: 12,
+      inFull: 11,
+      diffOnly: [{ path: 'src/big.ts' }],
+    },
+    canWait: [LIMIT],
+  }),
   'two-files-of-one-name': review({
     fixFirst: [
       finding('The total is rounded twice', 'src/billing/index.ts', 5),
@@ -406,6 +438,7 @@ function hostile(seed: number): ReviewTextInput {
     footerStyle: pick(['full', 'names', 'one_line']),
     fixFirst: many(),
     alsoFixFirst: many(),
+    toAnswer: many(),
     questions: many(),
     canWait: many(),
     nits: many(),

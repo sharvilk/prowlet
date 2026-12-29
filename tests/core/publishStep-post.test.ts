@@ -51,9 +51,11 @@ const withoutFileLinks = (markdown: string): string =>
     'a file',
   )
 
-/** A finding that could not be settled and is rated high enough to fix first: listed there, saying so. */
+/** A finding that could not be settled and is rated high enough to be answered first: asked, not listed as a fix. */
 const UNSETTLED = (title: string): RegExp =>
-  new RegExp(`\\n\\d\\. title ${title}: .*\\n +This one could not be settled from the code\\.\\n`)
+  new RegExp(
+    `\\*\\*❓ To answer before merging\\*\\*\\n\\nTh(?:is one|ese) could not be settled[\\s\\S]*\\n\\d\\. title ${title}: `,
+  )
 
 /** A ruled-out finding in its closed part. */
 const RULED_OUT = (title: string): RegExp =>
@@ -106,7 +108,7 @@ describe('a repository that posts', () => {
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
       body.startsWith(
-        `${titleLine('🛠️ Two fixes before this merges')}\n\n**🔴 Fix before merging**\n\n1. title b1: `,
+        `${titleLine('🛠️ One fix and one question before this merges')}\n\n**🔴 Fix before merging**\n\n1. title b1: `,
       ),
       body,
     )
@@ -135,7 +137,7 @@ describe('a repository that posts', () => {
     for (const title of ['refuted', 'refagreed', 'refdisputed']) {
       assert.ok(!body.includes(`title ${title}`), body)
     }
-    assert.ok(body.startsWith(`${titleLine('🛠️ Three fixes before this merges')}\n`), body)
+    assert.ok(body.startsWith(`${titleLine('❓ Three questions before this merges')}\n`), body)
     assert.doesNotMatch(body, /Can wait/)
     assert.deepEqual(step.notification?.counts, { question: 3 })
   })

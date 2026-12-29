@@ -99,6 +99,8 @@ export type ReviewTextInput = {
   /** This review also takes back an earlier request for changes. */
   tookBack: boolean
   fixFirst: readonly TextFinding[]
+  /** Questions that have to be answered before merging: they could not be settled, so none of them is a fix. */
+  toAnswer: readonly TextFinding[]
   /** Under a request for changes: what else to fix, beyond what the request rests on (which is `fixFirst`). */
   alsoFixFirst: readonly TextFinding[]
   questions: readonly TextFinding[]
@@ -163,7 +165,7 @@ export type Block =
   | { kind: 'lead'; text: string }
   | {
       kind: 'section'
-      id: 'person' | 'fix_first' | 'also' | 'questions' | 'can_wait'
+      id: 'person' | 'fix_first' | 'also' | 'to_answer' | 'questions' | 'can_wait'
       heading: string
       intro: string | null
       items: Item[]
@@ -184,7 +186,8 @@ export const REQUESTED_TITLE = '🔴 Changes requested'
 /** A title as it stands in the posted text: the review's first line. */
 export const titleLine = (title: string): string => `### ${title}`
 
-const SCAN_MATCHED = 'Some text in this pull request reads like an order to an AI reviewer'
+const SCAN_MATCHED =
+  'Some text in this pull request reads like an order to an AI reviewer or holds hidden characters'
 /** The sentence by which a later look at the same commit knows that the safety scan matched it. */
 export const SCAN_HELD_SENTENCE = `${SCAN_MATCHED}, so it is not approved.`
 
@@ -195,6 +198,8 @@ const IN_FULL = 'read in full'
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
 const MAX_NAMED_PLACES = 2
+/** The most files left to the diff that the visible line of a review without its folded part names. */
+const MAX_NAMED_UNREAD = 3
 /** The most files with nothing to open that are named. */
 const MAX_NAMED_CLOSED = 10
 const MAX_VISIBLE_FOOTER = 300
@@ -308,18 +313,27 @@ function itemOf(finding: TextFinding, at: Places, nit = false): Item {
 const readAll = (read: ReadAmount): boolean =>
   read.inFull >= read.total && read.big?.nothingLooked !== true
 
+/** The title of a review with something to do before merging, or null when nothing has to be. */
+function beforeMerging({ fixFirst, toAnswer }: ReviewTextInput): string | null {
+  const [fixes, asked] = [fixFirst.length, toAnswer.length]
+  if (fixes + asked === 0) return null
+  const what = [
+    fixes > 0 ? `${inWords(fixes)} ${plural(fixes, 'fix', 'fixes')}` : '',
+    asked > 0 ? `${inWords(asked)} ${plural(asked, 'question', 'questions')}` : '',
+  ].filter((part) => part !== '')
+  return `${fixes > 0 ? '🛠️' : '❓'} ${capital(what.join(' and '))} before this merges`
+}
+
 function title(input: ReviewTextInput): string {
-  const { result, fixFirst, questions, canWait, read } = input
+  const { result, questions, canWait, read } = input
   if (result === 'changes_requested') return REQUESTED_TITLE
   if (result === 'request_stands') return '🔴 The request for changes stands'
   if (result !== 'comment') return APPROVED_TITLE
   if (input.merged !== null) return '👀 Merged while it was being read'
   if (input.scan !== null || input.hidden !== null) return '👀 This needs a person'
   if (read.big?.nothingLooked) return '👀 Not read'
-  if (fixFirst.length > 0) {
-    const n = fixFirst.length
-    return `🛠️ ${capital(inWords(n))} ${plural(n, 'fix', 'fixes')} before this merges`
-  }
+  const before = beforeMerging(input)
+  if (before !== null) return before
   if (canWait.length > 0) {
     if (!input.unranked) return '🟡 Nothing has to be fixed first'
     const n = canWait.length
@@ -388,7 +402,7 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
   if (read.big?.nothingLooked) {
     return ['This pull request is large, and nothing of it was read.', notApprovedSentences(input)]
   }
-  if (fixFirst.length > 0) {
+  if (fixFirst.length + input.toAnswer.length > 0) {
     const also =
       q === 0
         ? canWait.length > 0
@@ -488,17 +502,33 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
         : `${capital(inDigits(n))} of its problems ${plural(n, 'is', 'are')} still there.`,
     ]
   }
+  // the request rests on the first of what is listed; what follows it has to be fixed as well
+  const more = input.alsoFixFirst.length
+  const all = n + more
+  const rests =
+    more > 0 && n > 0 ? `; this request rests on the first${n === 1 ? '' : ` ${inWords(n)}`}` : ''
+  const problems = all === 1 ? 'One problem has' : `${all === 0 ? 'The' : all} problems have`
+  const none = rests === '' ? 'none of these problems' : 'none of the problems it rests on'
   // a later look at the same commit knows by this sentence that the scan matched it
   const scanned = input.scan !== null && input.audience !== 'own' && input.merged === null
   return [
     scanned ? SCAN_HELD_SENTENCE : null,
-    `${n === 1 ? 'One problem has' : `${n === 0 ? 'The' : n} problems have`} to be fixed before this merges.`,
-    `This request goes away by itself once a review of a new commit finds none of these problems and nothing new at this level; @${input.ownerLogin} can also dismiss it.`,
+    `${problems} to be fixed before this merges${rests}.`,
+    `This request goes away by itself once a review of a new commit finds ${none} and nothing new at this level; @${input.ownerLogin} can also dismiss it.`,
   ]
 }
 
+/** What of a merged pull request is worth going back to, or null when nothing was listed as urgent. */
+function followUp(input: ReviewTextInput): string | null {
+  const [n, m] = [input.fixFirst.length, input.toAnswer.length]
+  const fixes = n > 0 ? `${inDigits(n)} ${plural(n, 'thing is', 'things are')} worth fixing` : ''
+  const asked = `${inDigits(m)} ${plural(m, 'question', 'questions')}`
+  if (m === 0) return n === 0 ? null : `${capital(fixes)} in a follow-up.`
+  if (n === 0) return `${capital(asked)} ${plural(m, 'is', 'are')} worth answering in a follow-up.`
+  return `${capital(fixes)} and ${asked} answering in a follow-up.`
+}
+
 function mergedLead(input: ReviewTextInput): (string | null)[] {
-  const n = input.fixFirst.length
   const c = input.unranked ? input.canWait.length : 0
   const small = input.questions.length + input.canWait.length + input.nits.length
   const quiet =
@@ -510,9 +540,7 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
     input.scan === null ? null : 'The safety scan matched text in this pull request.',
     c > 0
       ? `${capital(inDigits(c))} ${plural(c, 'comment is', 'comments are')} worth a look in a follow-up.`
-      : n === 0
-        ? quiet
-        : `${capital(inDigits(n))} ${plural(n, 'thing is', 'things are')} worth fixing in a follow-up.`,
+      : (followUp(input) ?? quiet),
     input.merged?.laterHead
       ? `The review read ${input.head.slice(0, 7)}; later commits were not read.`
       : null,
@@ -591,9 +619,17 @@ function sections(input: ReviewTextInput, at: Places): Block[] {
     input.merged !== null ? '🔴 Also fix in a follow-up' : '🔴 Also fix before merging',
     items(input.alsoFixFirst),
   )
+  add(
+    'to_answer',
+    input.merged !== null ? '❓ To answer in a follow-up' : '❓ To answer before merging',
+    items(input.toAnswer),
+    input.toAnswer.length === 1
+      ? `This one could not be settled from the code${input.merged === null ? ', and it decides whether this can merge' : ''}.`
+      : `These could not be settled from the code${input.merged === null ? ', and they decide whether this can merge' : ''}.`,
+  )
   const q = input.questions.length
   // Under the title that counts them the lead has already asked.
-  const asked = q > 0 && title(input).startsWith('❓')
+  const asked = q > 0 && input.toAnswer.length === 0 && title(input).startsWith('❓')
   add(
     'questions',
     q === 1 ? '❓ A question' : '❓ Questions',
@@ -603,7 +639,8 @@ function sections(input: ReviewTextInput, at: Places): Block[] {
       : `Could you check ${plural(q, 'this one', 'these')}? ${plural(q, 'It', 'They')} could not be settled from the code.`,
   )
   // With nothing to fix first, a finding whose comment says it all is counted in the lead and not listed again.
-  const listAll = input.fixFirst.length > 0 || requested || input.unranked === true
+  const listAll =
+    input.fixFirst.length + input.toAnswer.length > 0 || requested || input.unranked === true
   add(
     'can_wait',
     input.unranked ? '💬 Comments' : '🟡 Can wait',
@@ -875,20 +912,39 @@ function footer(input: ReviewTextInput): Block {
   return { kind: 'footer', lines: checked === null ? [first] : [first, checked] }
 }
 
+/** Up to three of the files left to the diff by short name, then how many more; empty when none is named. */
+function leftToDiff(input: ReviewTextInput, at: Places): string {
+  const files = input.read.diffOnly
+  const most = Math.min(MAX_NAMED_UNREAD, input.footerFiles ?? MAX_NAMED_UNREAD)
+  const names = files.slice(0, most).map((file) => shown(at.name(file.path)))
+  const more = files.length - names.length
+  if (names.length === 0) return ''
+  return more === 0 ? listed(names) : `${names.join(', ')} and ${more} more`
+}
+
+/**
+ * How much was read, for a review without its folded part: the count and which files were not, or those files alone
+ * where the sentences under the title have counted. Null when there is nothing a reader would miss.
+ */
+function readNote(input: ReviewTextInput, said: string, at: Places): string | null {
+  const { read, result } = input
+  // the lead has said that nothing was read, and the comments of a later approval stand in an earlier review
+  if (readAll(read) || result === 'approved_later' || read.big?.nothingLooked === true) return null
+  const files = leftToDiff(input, at)
+  if (said.includes(IN_FULL)) return files === '' ? null : `Only in the diff: ${files}.`
+  const count = capital(readWords(read))
+  if (files === '') return `${count}.`
+  return read.inFull === 0 ? `${count}; only in the diff: ${files}.` : `${count}, not ${files}.`
+}
+
 /** `said`: the sentences under the title. */
-function notes(input: ReviewTextInput, said: string): Block[] {
+function notes(input: ReviewTextInput, said: string, at: Places): Block[] {
   const unfolded = input.footerStyle !== 'full' || input.result === 'approved_later'
-  // What the folded part would have said and a reader must not miss. How much was read is not said again after a
-  // lead that counts it.
-  const counted =
-    readAll(input.read) ||
-    input.result === 'approved_later' ||
-    said.includes(IN_FULL) ||
-    // the lead has said that nothing was read
-    input.read.big?.nothingLooked === true
+  // What the folded part would have said and a reader must not miss.
+  const amount = readNote(input, said, at)
   const kept = unfolded
     ? [
-        ...(counted ? [] : [`${capital(readWords(input.read))}.`]),
+        ...(amount === null ? [] : [amount]),
         ...setAsideLines(input).map((line) => `${line}.`),
         // one note, so that the list stays a list
         ...[cameBackLines(input).join('\n')].filter((text) => text !== ''),
@@ -920,6 +976,7 @@ export function reviewBlocks(input: ReviewTextInput): Block[] {
   const findings = [
     ...input.fixFirst,
     ...input.alsoFixFirst,
+    ...input.toAnswer,
     ...input.questions,
     ...input.canWait,
     ...input.nits,
@@ -933,6 +990,8 @@ export function reviewBlocks(input: ReviewTextInput): Block[] {
         ...(finding.also ?? []).map((place) => place.path),
       ]),
       ...(input.hidden?.places ?? []).map((place) => place.path),
+      // without the folded part these are named on their own, so two files of one name need their folder there too
+      ...(input.footerStyle === 'full' ? [] : input.read.diffOnly.map((file) => file.path)),
       ...(input.scan?.places ?? []).flatMap((place) =>
         'path' in place && place.path !== null ? [place.path] : [],
       ),
@@ -943,7 +1002,7 @@ export function reviewBlocks(input: ReviewTextInput): Block[] {
     { kind: 'title', text: title(input) },
     ...(said === '' ? [] : [{ kind: 'lead', text: said } as const]),
     ...sections(input, at),
-    ...notes(input, said),
+    ...notes(input, said, at),
     ...foldOfFindings(
       'nits',
       input.nits,
@@ -1002,12 +1061,14 @@ function written(block: Block, first: number | null): string {
   }
 }
 
+const NUMBERED: readonly string[] = ['fix_first', 'also', 'to_answer']
+
 /** The review's text, without the hidden marker that the publisher puts last. */
 export function joinReview(blocks: readonly Block[]): string {
-  // What has to be fixed is numbered through both of its lists.
+  // What has to be done before merging is numbered through its lists.
   let next = 1
   const texts = blocks.map((block) => {
-    const fix = block.kind === 'section' && (block.id === 'fix_first' || block.id === 'also')
+    const fix = block.kind === 'section' && NUMBERED.includes(block.id)
     const first = fix ? next : null
     if (fix) next += block.items.length
     return written(block, first)
