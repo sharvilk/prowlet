@@ -31,7 +31,7 @@ const diffOf = (line: string): string =>
 const HIDDEN_DIFF = diffOf(`const BOM = '${BOM}'`)
 /** The place as the review lists it: the file's short name, linked to the line at the commit read. */
 const PLACE = new RegExp(
-  `\\n- An invisible character \\(U\\+FEFF\\) at \\[bom\\.test\\.ts:5\\]\\(https://github\\.com/[^)]*/blob/${HEAD}/tests/bom\\.test\\.ts#L5\\); write it as an escape\\.\\n`,
+  `\\n- An invisible character \\(U\\+FEFF\\) at \\[\`bom\\.test\\.ts:5\`\\]\\(https://github\\.com/[^)]*/blob/${HEAD}/tests/bom\\.test\\.ts#L5\\); write it as an escape\\.\\n`,
 )
 /** The title and the lead of a posted review of a change that adds an invisible character. */
 const SAID = `${titleLine('👀 This needs a person')}\n\nThe change adds invisible characters to code, so it is not approved.\n`

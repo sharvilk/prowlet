@@ -220,6 +220,7 @@ describe('the publisher and an own pull request', () => {
       job: { repo: 'acme/api', number: 1, head: HEAD },
       findings: { blocking: [], questions: [], dropped: [], nits: [] },
       lensesRan: ['bugs'],
+      changedFiles: 3,
       notOpened: [],
       deleted: [],
       binary: [],
