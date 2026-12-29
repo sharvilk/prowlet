@@ -3481,6 +3481,94 @@ folded lists are all empty only when the unfolded ones are. The footer counts no
 
 A draft folds the same way as a Comment.
 
+## The text of a review (`reviewText.ts`, `shownText.ts`)
+
+`reviewText.ts` writes a review from plain data. It decides nothing about what is approved, requested or posted. The
+publisher does not use it yet: what is posted today is written by `publisher.ts`, described above.
+
+```text
+ ReviewTextInput ──► reviewBlocks ──► [title, lead, sections, notes, folds, footer] ──► joinReview ──► Markdown
+   (what was found      (words)          a long review can be shortened block by block       (shape)
+    and decided)
+```
+
+```text
+ ### 🛠️ One fix before this merges                       title: the result, with one sign
+ There is also one question, and the rest can wait.      lead
+ **🔴 Fix before merging**        1. Title: file.ts:42   numbered, so an item can be named by its number
+ **❓ A question**                - Title: file.sql:3    asked once, above the list
+ **🟡 Can wait**                  - Title: routes.ts:18
+ (notes)                                                 visible in every footer style
+ <details> 2 nits </details>
+ <details> About this review · all 12 files read in full </details>
+ Posted by PRowlet for @owner · <commit>
+ **Checked for** bugs (1 found), broken flows, ... (nothing found)
+```
+
+- A finding with a comment on its line is its title and a link; without one, its text, fix, other places and diagram
+  stand under it. With nothing to fix first, a finding that can wait and has its comment is only counted in the lead.
+- The only links are a file at the commit that was read (path encoded) and PRowlet's repository. A name is written as
+  it is when nothing in it can read as Markdown or as an address, else in a code span. A file is named by its last part,
+  with folders when two paths of the review end alike. A deleted file, and a place outside the diff that is no plain
+  file of the commit, are not linked.
+- Titles, texts and fixes must arrive cleaned for Markdown; paths arrive as the diff names them; reasons, notes and
+  scan words are PRowlet's own sentences. `shownText.ts` (`shown`, `shownKept`, `inert`) is how outside text is
+  written, shared with the publisher.
+- It raises no error. The golden files in `tests/fixtures/review-text/` hold one text for each case
+  (`UPDATE_GOLDEN=1` writes them again).
+
+### Where each sentence of today's review goes
+
+| Today | In `reviewText.ts` |
+| --- | --- |
+| `Approved by PRowlet: no blocking findings.` | title `✅ Approved`, lead `Looks good. ...` |
+| `Approved. A few things worth a look:` and the counts | `✅ Approved`; lead counts the small comments |
+| `PRowlet found 2 minor findings and 1 question` (`countLine`) | the title, the lead and the section headings |
+| `comments on the changed lines: N, and the rest are listed below.` | left out; an item without a comment carries its text |
+| `No blocking findings.` / `PRowlet found no findings.` | `✅ Nothing to fix` and `All N files read, ...` |
+| `Nothing blocking was found in the N files read; ...` | `👀 Nothing found in what was read`; counts on the folded line |
+| `Nothing of this large pull request was looked at.` | `👀 Not read` |
+| `PRowlet read the changes and found nothing.` (own pull request) | `✅ Nothing to fix`, `All N files read, ...` |
+| `Not approved because: ....` | lead `Not approved: ....`; not said when something has to be fixed |
+| second reading did not finish | lead `Not approved: the second, deeper reading did not finish. ...` |
+| `N changed files were reviewed from the diff only` | lead `N of M files were read in full, ...` |
+| `N nits; listed in the closed section at the end.` | the `N nits` fold |
+| `PRowlet, an automated reviewer working for @owner, found N problems ...` | `🔴 Changes requested`, lead `One problem has to be fixed ...` |
+| `PRowlet's request for changes still stands: ...` | `🔴 The request for changes stands`, how many are still there |
+| `This request goes away once ... dismiss it.` | second sentence of the lead |
+| `PRowlet took back its earlier request for changes: ...` | lead `The earlier request for changes is taken back: ...` |
+| `Reviewed again at your request.` | lead starts `Reviewed again, as asked.` |
+| `This pull request was merged while PRowlet was reading it.` (+ commit) | `👀 Merged while it was being read`, `The review read ...` |
+| `Fix before merging (N)`, `Fix first (N)`, `Also fix before merging`, `What needs a fix` | numbered `🔴 Fix before merging` (`in a follow-up`), `🔴 Also fix ...` |
+| `Why now: ...` and the other reasons a finding is listed first | `why`, under the item |
+| `PRowlet approves nothing above a nit here.` | `why`, under the item |
+| `Can follow later (N)` (`groups`) | `🟡 Can wait` |
+| `Questions, listed here`, `PRowlet could not rule this out. ...` | `❓ A question` / `❓ Questions`, asked once |
+| `Findings, listed here`, `Nits, listed here` | `🟡 Can wait`; the nits fold |
+| `Refuted by the verifier, shown so none is lost` | fold `N looked at and ruled out` |
+| severity words before a title | left out; the section says how urgent |
+| `The same problem also shows at ....` | `The same goes for ....`, two places by name |
+| `It clears when the file is changed ...` | under the item, as before |
+| `nitFold` (`<summary>N nits</summary>`) | the same fold |
+| `Since the last review: fixed N, still open M.` (`sinceLines`) | lead `thanks for fixing ...` / `still there`; fixed ones named in About |
+| the lines of open earlier findings | left out: each is already among this review's findings |
+| `Dismissed by ...` with its list | About: `Set aside by @owner: N` (a count, no list) |
+| `Dismissed by ..., but not any more` | About: `Set aside before, and back:` |
+| findings set aside by the owner's note | About: `Set aside by a note of this repository: N` |
+| the scan section (`scanLines`) | `👀 This needs a person`, `👀 Where to look` |
+| hidden characters (`hiddenLines`) | the same section |
+| `N findings are shown by title only ...` | note `This review is long, ...` |
+| `Reviewed because the team team was asked for review.` (`teamLine`) | About: `Asked for: the team team.` |
+| how a big pull request was read (`howReadLines`) | the folded line, and its sentences in About |
+| state notes | notes, visible |
+| `Some text that looked like a secret ...` | note, the same words |
+| `Posted by PRowlet ... reviewed at <sha>` (`footerLines`) | footer line 1, PRowlet linked, no `reviewed at` |
+| `Lenses: ...` / `Lenses that ran: ...` | `**Checked for** ...`; other passes as `Also ran: ...` in About |
+| `Reviewed from the diff only: ...` | About: `Read only in the diff:` by folder |
+
+With the footer styles `names` and `one_line` there is no About fold, so how many files were read (when not all) and
+what was set aside become visible notes.
+
 ## Publishing a review (`publishStep.ts`)
 
 This is where `prowlet run --once` and `prowlet start` meet the publisher. After a review ends well,
@@ -4820,6 +4908,8 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`; a pull request the owner opened is marked `(your own)` there (`own` in `--json`) and in `prowlet log`, by the author its job stored, so a closed one whose job the retention sweep has removed loses the mark while its usage rows stay. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`), `fix_first` (`true` by default; the same message with `publishing.fix_first`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other five to `publish`. |
 | `lensLine.ts` | The footer's line about the passes. `whyLine` puts the passes that always run under one "(always)" and gives each other pass its reason from the review's own facts: the kinds of risk-listed files changed (scrutiny), and which passes and records it has (top-up, follow-up, reading, tie-break, second trace, the parts of a big pull request). Never a file name or a word of the pull request. `namesLine` is the names alone. |
+| `reviewText.ts` | The words and shape of a review, as blocks and then Markdown; [described above](#the-text-of-a-review-reviewtextts-showntextts). Not used by the publisher yet. |
+| `shownText.ts` | How a name, a path or a finding's words are written into anything posted. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
