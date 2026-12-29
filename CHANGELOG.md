@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.27] - 2026-12-29
+
 ### Changed
 
 - The window has a new look. Home opens on Today: one table of what needs you, what is under review, what is in line and
@@ -34,7 +36,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   notice, and a pass that finished but could not be read is no longer said not to have finished.
 - The window reads better with a full day in it: long repository names give up the owner first, finished lists give
   the pull request more room, a finding's title has no stray backslash, and a posted Comment, an approval with small
-  findings, a review dropped by a merge and a pass that did not finish each say what happened.
+  findings, a review dropped by a merge, an approval that was taken back before one and a pass that did not finish
+  each say what happened.
 - A list, a table or the side column no longer jumps back to its top when the window reads again, and opened parts of a
   pull request stay open.
 - When PRowlet stops, the owl, Home and the status bar say so at the same moment.
