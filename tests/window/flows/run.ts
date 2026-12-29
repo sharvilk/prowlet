@@ -84,8 +84,9 @@ const go = async (page: Page, to: string, until: string): Promise<void> => {
   await page.waitFor(until, `${to} to draw`)
   await sleep(150)
 }
+/** The screen's title, or on a pull request's page the request's own title under it, holds `text`. */
 const title = (text: string): string =>
-  `document.getElementById('title')?.innerText.includes(${JSON.stringify(text)})`
+  `[...document.querySelectorAll('#title, .pr-title')].some((n) => n.innerText.includes(${JSON.stringify(text)}))`
 /** A pull request's own page is drawn, whichever one: a list's first rows depend on what earlier flows left in it. */
 const ON_A_PULL = "!!document.querySelector('#screen [role=tablist]')"
 /** Nothing on the screen is wider than the window or runs out of its row. */

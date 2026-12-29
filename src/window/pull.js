@@ -733,7 +733,8 @@ const answeredGroup = (title, findings, card) =>
           `${title} `,
           h('span', { class: 'count' }, String(findings.length)),
         ),
-        fileGroups(findings, card),
+        // each card says its whole path: these groups cut across files
+        findings.map((f) => card(f)),
       )
 
 /**
