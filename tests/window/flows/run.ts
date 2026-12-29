@@ -1003,6 +1003,16 @@ flow('a long name in a narrow place', async ({ page }, step) => {
     assert.ok((wide[0] ?? 0) >= 250, `the pull request has ${wide[0]}px`)
     assert.ok(Math.max(...wide.slice(1)) <= 60, `the figures have ${wide.slice(1).join()}px`)
   })
+  await step('what happened since stands on one line', async () => {
+    await go(page, '#/posted/approved', "!!document.querySelector('#screen .ltable .now')")
+    const lines = await page.eval<number[]>(
+      `[...document.querySelectorAll('#screen .ltable .now')]
+        .filter((e) => e.textContent.includes('no change'))
+        .map((e) => { const r = document.createRange(); r.selectNodeContents(e.lastChild); return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size })`,
+    )
+    assert.ok(lines.length > 0)
+    assert.deepEqual([...new Set(lines)], [1])
+  })
   await step("Usage's four figures stand level", async () => {
     await go(page, '#/usage', "!!document.querySelector('#screen .usage-strip .average')")
     const tops = await page.eval<number[]>(

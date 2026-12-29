@@ -157,6 +157,21 @@ describe('pullDetail', () => {
     assert.equal(detail?.passes[0]?.result, '2 found; 1 list did not finish')
   })
 
+  it('does not call a pass that began and brought nothing usable "not run"', () => {
+    const lenses = [
+      { lens: 'trace', ran: false, findings: null, why: 'did not finish' },
+      { lens: 'scrutiny', ran: false, findings: null, why: 'no risk files' },
+    ]
+    const detail = pullDetail({ record: record({ lenses }), usage: [pass('trace')] })
+    assert.deepEqual(
+      detail?.passes.map((p) => [p.pass, p.result]),
+      [
+        ['trace', 'did not finish'],
+        ['scrutiny', 'not run: no risk files'],
+      ],
+    )
+  })
+
   it('takes only the newest attempt of the job', () => {
     const detail = pullDetail({
       record: record(),
