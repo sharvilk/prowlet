@@ -22,6 +22,7 @@ import type { CommentInput, DraftInput, LivePull, NotPostedWhy } from '../../src
 import type { FetchLike } from '../../src/ports/github-http.js'
 import { githubWriter } from '../../src/ports/githubWriter.js'
 import { finding } from '../findingFixtures.js'
+import { fileLink } from '../helpers/reviewBody.js'
 import { clearState } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 
@@ -120,6 +121,12 @@ function draft(over: Partial<DraftInput> = {}, w: Fake = fakeWriter()) {
 }
 
 const bodyOf = (call: { body: string } | undefined): string => call?.body ?? ''
+const at = (path: string, line?: number): string => fileLink(REPO, HEAD, path, line)
+/** How a Comment opens whose one finding has its comment on the line, up to the reason. */
+const ONE_COMMENT = '### 💬 One comment\n\n'
+/** How a Comment with nothing above a nit opens, up to the reason it is not an approval. */
+const NOTHING_TO_FIX =
+  '### ✅ Nothing to fix\n\nAll 3 files read, and nothing in them has to change. '
 
 const findings = () => ({
   blocking: [
@@ -140,6 +147,7 @@ describe('the body and footer of a posted review', () => {
       deleted: ['old.txt'],
       binary: ['pic.png'],
       stateNotes: [note('Checks are still running; approval waits for them.')],
+      footerStyle: 'full',
     })
     const result = await publish(input)
     assert.equal(result.kind, 'posted')
@@ -147,34 +155,43 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        'PRowlet found 1 major finding, 1 minor finding, 1 question and 1 nit; comments on the changed lines: 1, and the rest are listed below.',
+        '### 💬 Two comments',
         '',
-        '- Checks are still running; approval waits for them.',
+        'There is also one question.',
         '',
-        '**Questions, listed here**',
+        '**❓ A question**',
         '',
-        '- `src/a.ts:14` **Question (major): title d**',
+        'Could you check this one? It could not be settled from the code.',
         '',
-        '  PRowlet could not rule this out. Could you confirm whether it is a problem?',
-        '',
+        `- title d: ${at('src/a.ts', 14)}`,
         '  body d',
         '',
-        '**Findings, listed here**',
+        '**💬 Comments**',
         '',
-        '- `src/a.ts` **minor: title g**',
+        `- title a: ${at('src/a.ts', 11)}`,
         '',
+        `- title g: ${at('src/a.ts')}`,
         '  body g',
+        '',
+        'Checks are still running; approval waits for them.',
         '',
         '<details>',
         '<summary>1 nit</summary>',
         '',
-        '- `src/a.ts:20` title n',
+        `- ${at('src/a.ts', 20)} title n`,
         '',
         '</details>',
         '',
-        `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
-        'Lenses that ran: `correctness`, `security`.',
-        'Reviewed from the diff only: `logo.png`, `old.txt` (deleted), `pic.png` (binary, not opened).',
+        '<details>',
+        '<summary>About this review · no file read in full</summary>',
+        '',
+        'Read only in the diff:',
+        '- the top folder: logo.png, pic.png (binary, not opened), old.txt (deleted)',
+        '',
+        '</details>',
+        '',
+        `Posted by PRowlet for @${OWNER} · ${HEAD}`,
+        '**Checked for** bugs (2 found, 1 question, 1 nit), security (nothing found)',
         '',
         MARKER,
       ].join('\n'),
@@ -201,21 +218,21 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        "No blocking findings. Not approved because: approval is held by the reviewer's settings.",
-        '1 nit; listed in the closed section at the end.',
+        '### ✅ Nothing to fix',
         '',
-        '- Not approvable until the checks pass.',
+        "All 3 files read, and nothing in them has to change. Not approved: approval is held by the reviewer's settings.",
+        '',
+        'Not approvable until the checks pass.',
         '',
         '<details>',
         '<summary>1 nit</summary>',
         '',
-        '- `src/a.ts:20` title n',
+        `- ${at('src/a.ts', 20)} title n`,
         '',
         '</details>',
         '',
-        `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
-        'Lenses that ran: `correctness`, `security`.',
-        'Reviewed from the diff only: none.',
+        `Posted by PRowlet for @${OWNER} · ${HEAD}`,
+        '**Checked for** bugs (1 nit), security (nothing found)',
         '',
         MARKER,
       ].join('\n'),
@@ -230,8 +247,9 @@ describe('the body and footer of a posted review', () => {
     assert.equal((await publish(input)).kind, 'posted')
     assert.ok(
       bodyOf(w.commented()[0]).startsWith(
-        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
+        `${NOTHING_TO_FIX}Not approved: approval is held by the reviewer's settings.\n`,
       ),
+      bodyOf(w.commented()[0]),
     )
   })
 
@@ -243,9 +261,8 @@ describe('the body and footer of a posted review', () => {
     assert.equal((await publish(input)).kind, 'posted')
     const body = bodyOf(w.commented()[0])
     assert.ok(
-      body.startsWith(
-        'No blocking findings. Not approved because: approving is left to the reviewer.\n',
-      ),
+      body.startsWith(`${NOTHING_TO_FIX}Not approved: approving is left to the reviewer.\n`),
+      body,
     )
     assert.ok(!body.includes(NOT_APPROVED_SENTENCES.switch_off))
   })
@@ -259,25 +276,27 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.created()[0]),
       [
-        'PRowlet found 1 major finding, 1 minor finding, 1 refuted finding and 1 nit; comments on the changed lines: 2, and the rest are listed below.',
+        '### 💬 Two comments',
         '',
-        '- Whether the branch is behind its base could not be read.',
+        '**💬 Comments**',
         '',
-        '**Findings, listed here**',
+        `- title a: ${at('src/a.ts', 11)}`,
         '',
-        '- `src/a.ts` **minor: title g**',
-        '',
+        `- title g: ${at('src/a.ts')}`,
         '  body g',
         '',
-        '**Refuted by the verifier, shown so none is lost**',
+        'Whether the branch is behind its base could not be read.',
         '',
-        '- `src/a.ts:15` **Refuted (minor): title r**',
+        '<details>',
+        '<summary>1 looked at and ruled out</summary>',
         '',
+        `- title r: ${at('src/a.ts', 15)}`,
         '  body r',
         '',
-        `Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`,
-        'Lenses that ran: `correctness`, `security`.',
-        'Reviewed from the diff only: none.',
+        '</details>',
+        '',
+        `Drafted with PRowlet, checked and sent by @${OWNER} · ${HEAD}`,
+        '**Checked for** bugs (2 found, 1 nit), security (nothing found)',
         '',
         MARKER,
       ].join('\n'),
@@ -290,41 +309,41 @@ describe('the body and footer of a posted review', () => {
     const c = comment({ stateNotes })
     await publish(c.input)
     const posted = bodyOf(c.w.commented()[0])
-    assert.ok(posted.includes('- Not approvable until the checks pass.'))
+    assert.match(posted, /^Not approvable until the checks pass\.$/m)
     assert.ok(!posted.includes('does not dismiss approvals'), posted)
     const d = draft({ stateNotes })
     await publish(d.input)
-    assert.ok(bodyOf(d.w.created()[0]).includes('- The base branch does not dismiss approvals.'))
+    assert.match(bodyOf(d.w.created()[0]), /^The base branch does not dismiss approvals\.$/m)
   })
 
   it('names a team request in one line, by its slug, or falls back', async () => {
     for (const [team, line] of [
-      [
-        { slug: 'platform-reviewers' },
-        'Reviewed because the `platform-reviewers` team was asked for review.',
-      ],
-      [{ slug: null }, 'Reviewed because a team the reviewer is on was asked for review.'],
+      [{ slug: 'platform-reviewers' }, 'Asked for: the platform-reviewers team.'],
+      [{ slug: null }, `Asked for: a team @${OWNER} is on.`],
     ] as const) {
-      const c = comment({ team })
+      const c = comment({ team, footerStyle: 'full' })
       await publish(c.input)
       assert.ok(bodyOf(c.w.commented()[0]).includes(`\n${line}\n`), line)
-      const d = draft({ team })
+      const d = draft({ team, footerStyle: 'full' })
       await publish(d.input)
       assert.ok(bodyOf(d.w.created()[0]).includes(`\n${line}\n`), line)
     }
     const direct = comment()
     await publish(direct.input)
-    assert.ok(!bodyOf(direct.w.commented()[0]).includes('Reviewed because'))
+    assert.doesNotMatch(bodyOf(direct.w.commented()[0]), /Asked for:/)
   })
 
   it('shows a slug it is handed as one inert code span', async () => {
-    const { input, w } = comment({ team: { slug: 'a`b\n<!-- x -->@everyone' } })
+    const { input, w } = comment({
+      team: { slug: 'a`b\n<!-- x -->@everyone' },
+      footerStyle: 'full',
+    })
     await publish(input)
     const line =
       bodyOf(w.commented()[0])
         .split('\n')
-        .find((l) => l.startsWith('Reviewed because')) ?? ''
-    assert.ok(!line.includes('<!--') && !/`[^`]*`[^`]*`/.test(line), line)
+        .find((l) => l.startsWith('Asked for:')) ?? ''
+    assert.ok(line !== '' && !line.includes('<!--') && !/`[^`]*`[^`]*`/.test(line), line)
   })
 })
 
@@ -402,9 +421,7 @@ describe('the last look before the Comment is posted', () => {
     })
     await publish(turned.input)
     assert.ok(
-      bodyOf(turned.w.created()[0]).includes(
-        `Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.`,
-      ),
+      bodyOf(turned.w.created()[0]).includes(`Not approved: ${NOT_APPROVED_SENTENCES.switch_off}.`),
     )
     const sent = comment({ decision: NO_BLOCKING, findings: quiet })
     await publish(sent.input)
@@ -416,33 +433,33 @@ describe('the last look before the Comment is posted', () => {
     const { input, w } = comment({
       decision: { kind: 'comment', reason: 'no_blocking', notApproved: 'unread' },
       findings: quiet,
-      changedFiles: 3,
+      changedFiles: 5,
+      footerStyle: 'full',
       notOpened: ['src/b.ts', 'src/link.ts'],
       deleted: ['old.txt'],
       binary: ['assets/logo.png'],
     })
     await publish(input)
     const body = bodyOf(w.commented()[0])
+    assert.match(body, /^- the top folder: old\.txt \(deleted\)$/m)
+    assert.match(body, /^- `?assets\/`?: logo\.png \(binary, not opened\)$/m)
     assert.ok(
       body.includes(
-        'No blocking findings. Not approved because: 2 changed files were reviewed from the diff only.',
+        '3 of 5 files were read in full, the other 2 only in the diff, so this is not approved.',
       ),
       body,
     )
-    assert.ok(body.includes('old.txt` (deleted)'), body)
-    assert.ok(body.includes('assets/logo.png` (binary, not opened)'), body)
   })
 
   it('a Comment turned into a draft keeps the refuted findings, a posted one drops them', async () => {
     const turned = comment({ findings: findings(), beforeSubmit: () => Promise.resolve('paused') })
     await publish(turned.input)
     const draftBody = bodyOf(turned.w.created()[0])
-    assert.ok(draftBody.includes('**Refuted (minor): title r**'), draftBody)
-    assert.ok(draftBody.includes('1 refuted finding'), draftBody)
+    assert.match(draftBody, /<summary>1 looked at and ruled out<\/summary>\n\n- title r: /)
     const sent = comment({ findings: findings() })
     await publish(sent.input)
     const postedBody = bodyOf(sent.w.commented()[0])
-    assert.ok(!postedBody.includes('title r') && !postedBody.includes('refuted'), postedBody)
+    assert.ok(!postedBody.includes('title r') && !postedBody.includes('ruled out'), postedBody)
   })
 
   it('a check that throws leaves a draft too', async () => {
@@ -751,7 +768,7 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
   for (const [name, state, clause] of limits) {
     it(`${name}: public body is neutral, the notification keeps the exact clause`, async () => {
       const { body, owner } = await post(state)
-      assert.ok(body.startsWith(`No blocking findings. Not approved because: ${NEUTRAL}.\n`))
+      assert.ok(body.startsWith(`${ONE_COMMENT}Not approved: ${NEUTRAL}.\n`), body)
       assert.ok(!body.includes(clause))
       assert.ok(!body.includes('could not be read'))
       assert.ok(!body.includes('recognises'))
@@ -763,17 +780,18 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
 
   it('a clause about the pull request itself stays exact in public', async () => {
     const { body, owner } = await post({ checks: 'failing' })
-    assert.ok(body.includes('Not approved because: the checks have not passed.'))
-    assert.ok(body.includes('- Not approvable until the checks pass.'))
+    assert.ok(body.includes('Not approved: the checks have not passed.'))
+    // the reason is said once: the note that says it again is left out
+    assert.doesNotMatch(body, /Not approvable until the checks pass/)
     assert.ok(!body.includes(NEUTRAL))
     assert.equal(owner, 'the checks have not passed')
   })
 
-  it('with both kinds, lists the clauses about the pull request and the neutral sentence once; the owner gets all', async () => {
+  it('with both kinds, says the clause about the pull request and the neutral sentence once; the owner gets all', async () => {
     const { body, owner } = await post({ conflicts: 'conflicting', checks: 'unreadable' })
-    assert.ok(body.includes('Not approved because: the pull request has a merge conflict.'))
-    assert.ok(body.includes('- Not approvable until the merge conflict is fixed.'))
-    assert.ok(body.includes('- Approving is left to the reviewer.'))
+    assert.ok(body.includes('Not approved: the pull request has a merge conflict.'))
+    assert.doesNotMatch(body, /Not approvable until the merge conflict is fixed/)
+    assert.match(body, /^Approving is left to the reviewer\.$/m)
     assert.ok(!body.includes('the checks could not be read'))
     assert.equal(body.toLowerCase().split(NEUTRAL).length, 2)
     assert.equal(owner, 'the pull request has a merge conflict; the checks could not be read')
@@ -785,7 +803,7 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
     })
     assert.equal((await publish(input)).kind, 'posted')
     const body = bodyOf(w.commented()[0])
-    assert.ok(body.includes('- Approving is left to the reviewer.'))
+    assert.match(body, /^Approving is left to the reviewer\.$/m)
     assert.ok(!body.includes('could not be read'))
   })
 
@@ -796,20 +814,20 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
     })
     const result = await publish(input)
     const body = bodyOf(w.commented()[0])
-    assert.ok(body.startsWith(`No blocking findings. Not approved because: ${NEUTRAL}.\n`))
+    assert.ok(body.startsWith(`${ONE_COMMENT}Not approved: ${NEUTRAL}.\n`), body)
     assert.ok(!body.includes('could not be read'))
     assert.equal(result.kind === 'posted' && result.notApprovedSentence, STATE_UNREAD_NOTE.because)
   })
 
-  it('a limit first and a note about the pull request second: the headline is the pull request clause, the neutral bullet once, the owner has both', async () => {
+  it('a limit first and a note about the pull request second: the headline is the pull request clause, the neutral note once, the owner has both', async () => {
     const { body, owner } = await post({
       checks: 'unreadable',
       behind: true,
       requiresUpToDate: 'yes',
     })
-    assert.ok(body.includes('Not approved because: the branch is behind its base.'))
-    assert.ok(body.includes('- The branch is behind its base.'))
-    assert.equal(body.split('- Approving is left to the reviewer.').length, 2)
+    assert.ok(body.includes('Not approved: the branch is behind its base.'))
+    assert.doesNotMatch(body, /^The branch is behind its base\.$/m)
+    assert.equal(body.split(/^Approving is left to the reviewer\.$/m).length, 2)
     assert.ok(!body.includes('the checks could not be read'))
     assert.ok(owner.startsWith('the checks could not be read'), owner)
     assert.ok(owner.includes('the branch is behind its base'), owner)
@@ -832,7 +850,7 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
     })
     const result = await publish(input)
     const body = bodyOf(w.commented()[0])
-    assert.ok(body.includes("Not approved because: approval is held by the reviewer's settings."))
+    assert.ok(body.includes("Not approved: approval is held by the reviewer's settings."))
     assert.ok(!body.toLowerCase().includes('left to the reviewer'), body)
     assert.ok(!body.includes('could not be read'))
     assert.equal(
@@ -846,6 +864,6 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
       stateNotes: stateNotes(clearState(HEAD, { checks: 'unreadable' })),
     })
     assert.equal((await publish(input)).kind, 'drafted')
-    assert.ok(bodyOf(w.created()[0]).includes('- Not approvable: the checks could not be read.'))
+    assert.match(bodyOf(w.created()[0]), /^Not approvable: the checks could not be read\.$/m)
   })
 })

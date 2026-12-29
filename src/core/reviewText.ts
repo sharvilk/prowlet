@@ -183,6 +183,8 @@ export const SCAN_HELD_SENTENCE = `${SCAN_MATCHED}, so it is not approved.`
 
 export const REDACTED_NOTE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
+/** The words with which the sentences under the title count what was read. */
+const IN_FULL = 'read in full'
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
 const MAX_NAMED_PLACES = 2
@@ -836,14 +838,15 @@ function footer(input: ReviewTextInput): Block {
   return { kind: 'footer', lines: checked === null ? [first] : [first, checked] }
 }
 
-function notes(input: ReviewTextInput): Block[] {
+/** `said`: the sentences under the title. */
+function notes(input: ReviewTextInput, said: string): Block[] {
   const unfolded = input.footerStyle !== 'full' || input.result === 'approved_later'
-  // What the folded part would have said and a reader must not miss.
+  // What the folded part would have said and a reader must not miss. How much was read is not said again after a
+  // lead that counts it.
+  const counted = readAll(input.read) || input.result === 'approved_later' || said.includes(IN_FULL)
   const kept = unfolded
     ? [
-        ...(readAll(input.read) || input.result === 'approved_later'
-          ? []
-          : [`${capital(readWords(input.read))}.`]),
+        ...(counted ? [] : [`${capital(readWords(input.read))}.`]),
         ...setAsideLines(input).map((line) => `${line}.`),
         // one note, so that the list stays a list
         ...[cameBackLines(input).join('\n')].filter((text) => text !== ''),
@@ -898,7 +901,7 @@ export function reviewBlocks(input: ReviewTextInput): Block[] {
     { kind: 'title', text: title(input) },
     ...(said === '' ? [] : [{ kind: 'lead', text: said } as const]),
     ...sections(input, at),
-    ...notes(input),
+    ...notes(input, said),
     ...foldOfFindings(
       'nits',
       input.nits,
