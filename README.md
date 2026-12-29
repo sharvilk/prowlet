@@ -389,10 +389,11 @@ of the pull request, or that it was grouped by folder instead.
 **The queue.** A big pull request waits while an ordinary one is waiting, for at most 6 hours. One you asked for
 yourself (`prowlet review`) does not wait.
 
-**Ordinary ones pass it.** While `prowlet start` reviews a big pull request, an ordinary one that arrives waits for the
+**Ordinary ones pass it.** With one review at a time (with [`reviews_at_once`](#several-reviews-at-once) higher they
+use the other places instead): while `prowlet start` reviews a big pull request, an ordinary one that arrives waits for the
 part that is being reviewed, not for the rest. Between parts, before the pass across and between the readings before an
 approval, the big review stands aside for up to 3 ordinary reviews, asked-for ones first, which run to their end and
-are posted. Claude still runs one pass at a time. Your pause, quiet hours, daily cap and the usage limit hold them as
+are posted. Claude still runs one pass at a time then. Your pause, quiet hours, daily cap and the usage limit hold them as
 they would hold any review, and a second big one never starts beside the first. A new pull request still waits
 `first_review_wait_minutes` first. If you change `config.toml` while the big one is reviewed, nothing more starts
 beside it: the change applies once it is over. Meanwhile `prowlet status` shows 2 reviewing, and `prowlet log` says when the big
@@ -408,6 +409,37 @@ request, its review waits for a pause and nothing is posted about an old commit.
 
 **Limits.** `max_diff_chars` and `max_commits`, when you set them, still stop it, and so do the commit-message sizes under
 [What stays fixed](#what-stays-fixed).
+
+### Several reviews at once
+
+PRowlet reviews one pull request at a time unless you say otherwise. To have up to four read side by side, set the
+number in `config.toml`:
+
+```toml
+[schedule]
+# reviews_at_once = 1          # 1 to 4
+```
+
+```text
+  watch GitHub ─► claim one ─► decide ─► post      one at a time, always
+                      │           ▲
+                      └─► Claude reads it ─┘        up to `reviews_at_once` of these side by side
+```
+
+- Only Claude's reading runs side by side. Watching GitHub, claiming, deciding and posting stay one at a time, so two
+  reviews never write over each other. One pull request is never read twice at once.
+- One [big pull request](#big-pull-requests) at a time. With 2 or more a big one does not stand aside: it keeps its
+  place, and ordinary ones use the others.
+- Your own pull requests leave one place free for a colleague's: with 3, at most 2 of yours are read at once. One you
+  asked for by hand does not wait for that.
+- A change to `config.toml` waits for the reviews under way: nothing new starts until they have ended, then it applies.
+- Your Claude seat reaches its limit sooner. The day's cap, quiet hours, your pause and the usage limit hold as before.
+- Each review beyond the first takes about 0.5 GB more memory. That figure is for 2; 3 and 4 were not measured.
+
+With 2 or more, `prowlet status` says `next  2 of 3 reviews are running`, and the window and `prowlet queue` say why a
+queued one waits: `waits for a free place`, `waits for its review now running`, `waits for the big review now running`
+or `your own, leaving one place free`. The menu's top line says `Reviewing 2 pull requests`. `prowlet run --once`
+reviews one.
 
 ### What gets posted
 
@@ -1112,6 +1144,7 @@ refused.
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | | `asks_per_day`, `ask_diff_chars`, `ask_conversation_entries`, `ask_comment_chars` | bounds for chat questions about a pull request: questions a day, diff characters in the prompt, conversation entries read, characters of one comment. `asks_per_day` counts every question asked in a local day, from `prowlet ask` and the window alike, cancelled and failed ones too; past it a question is refused until the next day starts. It is 50 until you set it; `asks_per_day = 0` is no limit |
 | | `ask_scope` (`"changed_files"`) | the files a chat answer may read: `"changed_files"` or `"whole_tree"`. Nothing reads `"whole_tree"` yet |
+| `[schedule]` | `reviews_at_once` (1) | how many pull requests may be read side by side, 1 to 4; see [Several reviews at once](#several-reviews-at-once) |
 | `[schedule]` | `ask_stream` (true), `ask_model`, `ask_budget_usd` | for chat questions: whether an answer is written as it arrives, the model it runs on (the review model when unset), and what one answer may spend. `prowlet ask` uses `ask_model` and `ask_budget_usd` (no budget unless set); `ask_stream` changes nothing yet |
 | `[repos."owner/name"]` | `approve_requires_full_read` (`true`), `lowered_holds_approval` (`false`), `note_aside_holds_approval` (`true`), `refuted_holds_approval` (`"lens"`), `approval_mode` (`"balanced"`), `sensitive_files` (`"post"`), `unusual_files` (`"post"`), `topup` (`"for_approval"`), `read_docs_and_tests` (`true`) | the guard that an approval needs every required changed file read in full (`false` approves whatever was opened, including a changed link, submodule or binary no Read could open: those are posted now (the old hand-over backstop is gone under the default `unusual_files = "post"`; `unusual_files = "hold"` restores it); refused on `owner/*`), whether a finding that the verifier or the tie-break lowered to a nit holds an approval back (`false`, the default: it is listed as a nit and the review can approve; `true`: it keeps the approval from being given and the review posts a Comment; set it in the entry that says `approve = true`, since an exact entry does not take it from `owner/*`), whether a review in which one of your notes set a finding aside may approve (`true`: it never approves, and says so in a Comment or a notice; `false`: it may approve when every other gate passes, and the approval says a finding was set aside by your note; refused on `owner/*`, since `true` is the stricter value), which refuted findings hold an approval back (`"lens"`: only those a lens reported, so a trace candidate the verifier refuted is still listed as refuted in a draft but does not stop an approval; `"all"`: every refuted finding holds, the old rule; a finding the verifier was unsure of always holds; allowed on `owner/*`, since `"all"` is the stricter value), how much an approval may carry (`"strict"`: nothing above a nit; `"balanced"`: it also approves with comments when the only findings above a nit are minors that each were answered "this can follow the merge", with no major, no blocker, no finding from the security lens (a minor about security from another pass counts as one minor), no major or blocker that the pull request does not do what it says (a minor of that kind counts as one minor), no open question and no dropped finding that holds; `"lenient"`: the same with any number of minors; every mode still needs every other gate; a value PRowlet does not know acts as `"strict"`; on an `owner/*` entry only `"strict"` is allowed, since a looser mode is a choice for one named repository, and an exact repository entry decides the mode for that repository: it does not inherit one from an `owner/*` entry; the approval lists the minors, see [What an approval needs](#what-an-approval-needs)), whether a pull request that changes sensitive files, or a file that is neither source nor docs, is posted (`"post"`; a sensitive one is never approved) or handed to you (`"hold"`; allowed on `owner/*`, since it is the stricter value), when the top-up pass runs (`"for_approval"`, `"always"`, `"never"`), and whether one small pass may open the documentation and test files that are the only thing keeping the full-read guard from letting an approval through (`true`; `false` turns it off; allowed on `owner/*` in both values) |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
@@ -1714,8 +1747,9 @@ or come from a fork or carry text the safety scan could not read; any other reas
 disagreed" is not a group: a split between the review's passes is settled inside the review and never makes an item
 that needs you, so no record carries it. Every group starts open (the board this screen follows starts them folded; that
 difference is deliberate), a group that appears after a refresh opens, and one that empties and comes back opens again. `d`,
-`R`, `c` and `o` on a group header only say "choose a pull request first". Under it, `reviewing now` lists the reviews under way (one pull request at a time,
-and a [big one](#big-pull-requests) that stands aside together with the one it let pass), then the results of the last 24 hours.
+`R`, `c` and `o` on a group header only say "choose a pull request first". Under it, `reviewing now` lists the reviews under way (one pull request at a time
+unless [`reviews_at_once`](#several-reviews-at-once) is higher, and a [big one](#big-pull-requests) that stands aside
+together with the one it let pass), then the results of the last 24 hours.
 
 `t` switches to a dashboard of boxes made from the same records, `t` again goes back:
 

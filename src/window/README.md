@@ -363,9 +363,16 @@ data: a figure the records cannot give is not drawn.
 | --- | --- | --- | --- |
 | Needs you | the waiting items (a plus when the list was cut at 1000), "N drafts · M your call", and "N new in the last hour" only when above zero | the waiting items; the new ones are those whose notice is under an hour old (resolved items are not subtracted, so it is not a net change) | |
 | Queue | queued jobs, the backlog as a note, and the age of the oldest queued job; the age counts from when a job was found, or for a job you asked for or promoted from the backlog, from when it was last asked for (its last update), not from its original creation | the jobs table | the headline is the queued jobs and not queued plus backlog: backlog entries are pull requests found at the first start that never review on their own, so counting them (and their age) would drown the real queue |
-| Reviews run in the last hour | jobs that ended `done` in the last 60 minutes (a review that left a draft or the call to you is one; it is not a "finished" review) (dry runs left out), the jobs found in that time (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one review at a time" (the service reviews one job at a time) | `listFinishedReviews`, `listArrivals` | |
+| Reviews run in the last hour | jobs that ended `done` in the last 60 minutes (a review that left a draft or the call to you is one; it is not a "finished" review) (dry runs left out), the jobs found in that time (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one review at a time", or "up to N reviews at once" with `reviews_at_once` above 1 | `listFinishedReviews`, `listArrivals` | |
 | Median wait | the median from a request being found to its review ending, over the last 24 hours (rolling, said in the cell) | `updated_at - created_at` of the jobs finished `done`, dry runs left out | the whole cell when no finished review has a wait: none finished, or each was asked for again or promoted from the backlog (those are left out of the median, because their creation is not the request) |
 | Started today | the reviews started today against the daily cap, with today's cost at API prices under it ("some figures missing" when partial); with no cost it says why: no pass has recorded a cost yet today, or Claude Code did not report a cost for the passes that ran | `health.today`, `schedule.daily_cap` | the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
+
+With `[schedule] reviews_at_once` above 1 the health block carries `places`, and the window says more. The status bar
+reads `2 of 3 reviewing`; "Reviewing now" says "passes in progress" when several run; each "Next in line" row and a
+queued pull request's line add why it cannot start beside them (`waits for a free place`, `waits for its review now
+running`, `waits for the big review now running`, `your own, leaving one place free`), and "your own, after your
+colleagues' ones" is said only while a colleague's is queued. A stopped service drops the reasons. Settings shows the
+number in a "Reviews at once" row under Schedule, 1 included.
 
 **The one alert.** `homeAlert` picks the first that applies: PRowlet not running, an administrator's switch-off, reviews
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
@@ -924,7 +931,7 @@ cannot give is left out, not guessed.
 | Action | Facts |
 | --- | --- |
 | Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
-| Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
+| Review again | Latest commit (and when it was reviewed), Starts ("after the reviews ahead of it": one review runs at a time unless `reviews_at_once` is higher), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
 | Dismiss | On this Mac, On GitHub |
 | Remember this | Finding (id and file), Dismissal ("on this Mac, for this pull request only; you can undo it"), Note ("kept for <repository>; ..."); a reason field with its 300-character count; for a security finding the text says the dismissal works as usual, the note is told to later reviews and a note never sets a security finding aside |
 | Remove note | Note (its text), On this Mac ("Its text stays in PRowlet's notes log on this Mac") |
