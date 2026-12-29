@@ -1733,6 +1733,7 @@ with their counts) for `prowlet findings` and the window; a file is in one of th
 | The diagnosis fails or answers nonsense | grouped by folder |
 | A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
 | Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
+| A list of a part's top-up fails | not counted in that row: the top-up stops by its own count, and the later parts and the pass across still run |
 | The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
 | No part finished, and no pass ran out of money | a failed review, tried again |
 | No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |

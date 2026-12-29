@@ -21,7 +21,8 @@
 // Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
 // which no finder of any part finished. When any pass of such a run ran out of money the failure is `budget`, which
 // is not retried and names the setting to raise. Three failed passes in a row that are not about money also end it while
-// nothing has been read; after that, no more parts start, and what was read is posted and never approved.
+// nothing has been read; after that, no more parts start, and what was read is posted and never approved. A failed pass
+// of a part's top-up is not counted among them.
 
 import { bigFacts, isBig } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
@@ -412,7 +413,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       broke ||= ran.failure.kind === 'budget'
       partBroke ||= ran.failure.kind === 'budget'
       missed()
-      inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
+      // the lists of a top-up stop by their own count, and end no later part
+      if (pass !== 'top-up') inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
       if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') {
         if (finished === 0) return nothingRead()
         stopped = true

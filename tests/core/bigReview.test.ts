@@ -389,4 +389,24 @@ describe('the top-up of a part of a big pull request', () => {
     const { panel } = await run(() => ({ text: finding('minor') }))
     assert.equal(panel.blocking.filter((f) => f.lens === 'top-up').length, 1)
   })
+
+  it('runs the later parts and the pass across after a failed pass and two failed lists', async () => {
+    let security = 0
+    const ran: string[] = []
+    // no money limit: a pass that timed out would otherwise be charged the part's whole share
+    const options = {
+      ...BIG_OPTIONS,
+      totalBudgetUsd: null,
+      big: { ...BIG_OPTIONS.big!, budgetUsd: null },
+    }
+    const { result } = await review(TWO_GROUPS, options, (pass) => {
+      ran.push(pass)
+      if (pass === 'diagnosis') return { text: plan }
+      const fails = pass === 'top-up' || (pass === 'security' && security++ === 0)
+      return fails ? { over: { timedOut: true } } : { reads: [] }
+    })
+    assert.equal(ran.filter((pass) => pass === 'correctness').length, 2, ran.join())
+    assert.ok(ran.includes('lighter'), ran.join())
+    assert.ok(panelOf(result).lenses.some((lens) => lens.lens === 'across' && lens.ran))
+  })
 })
