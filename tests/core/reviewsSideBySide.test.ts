@@ -380,7 +380,7 @@ describe('reviews side by side', () => {
     assert.equal(s.states(), '#1 reviewing, #2 reviewing, #3 queued')
   })
 
-  it('puts three reviews a crash left back in the queue at the next start', async () => {
+  it('puts three reviews a crash left back in the queue at the next start and reads them one at a time', async () => {
     const run = await s.start(
       placesConfig(3),
       () => {
@@ -389,7 +389,7 @@ describe('reviews side by side', () => {
         for (let n = 0; n < 3; n++) assert.ok(store.claimNext(w.clock.now()))
         assert.equal(s.states(), '#1 reviewing, #2 reviewing, #3 reviewing')
       },
-      [() => assert.deepEqual(s.numbers(), [1, 2, 3])],
+      [() => assert.deepEqual(s.numbers(), [1])],
     )
     assert.equal(run.code, 143)
     assert.equal(s.states(), '#1 queued, #2 queued, #3 queued')

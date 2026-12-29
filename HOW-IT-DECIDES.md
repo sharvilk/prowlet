@@ -96,7 +96,9 @@ changes stands, and no file is of a sensitive kind (workflows, dependencies, mig
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
 confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed
-and nothing new at that level. **Decided**, for the next release: closing the pull request without merging does not take it back: a closed pull request cannot
+and nothing new at that level. **Decided**, for the next release: a second, deeper reading that did not finish takes
+nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Decided**, for
+the next release: closing the pull request without merging does not take it back: a closed pull request cannot
 merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
 `keep_review_days`, PRowlet stops watching and leaves the request there for you to dismiss.
 

@@ -69,7 +69,6 @@ import { readPrState } from './prStateReader.js'
 import {
   APPROVAL_RESTART_SUMMARY,
   REQUEST_RESTART_SUMMARY,
-  REQUEST_TOO_MANY_REVIEWS_SENTENCE,
   publishStep,
   stepEvents,
   wouldApprove,
@@ -1341,10 +1340,10 @@ export async function claimAndReview(
         ownerSwitchNow: () => requestChangesOn(store.getState()),
         stuck: () => store.hasStuckChangeRequest(target.repo),
         dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
-        reviewsCutToldBefore: () =>
+        toldBefore: (sentence) =>
           store
             .listPullNotifications(target.repo, job.number, 200)
-            .some((n) => n.summary?.includes(REQUEST_TOO_MANY_REVIEWS_SENTENCE) === true),
+            .some((n) => n.summary?.includes(sentence) === true),
         refresh: async () => {
           const viewer = store.getState().login
           const row = store.liveChangeRequest(target.repo, job.number)

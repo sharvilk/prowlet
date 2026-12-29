@@ -4218,7 +4218,7 @@ of one that may stand.
 
 The body, in order: the title `🔴 Changes requested` (the first line, which `isOwnRequestBody` tests), a lead with the
 count of problems and what takes the request back ("This request goes away by itself once a review of a new commit finds
-none of these problems and nothing new at this level; @owner can also dismiss it."), **🔴 Fix before merging** (every
+none of these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @owner can also dismiss it."), **🔴 Fix before merging** (every
 finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
 to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
 A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
@@ -4294,6 +4294,12 @@ review's deeper reading was not started and left unfinished, and the safety scan
 records, and the scan sentence on a review of that commit). The publish step fills it from the review it is writing up,
 the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
 and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
+
+A request left standing only because the second reading did not finish is said where it can be missed: the request's own
+lead names that condition, the Comment adds "The request for changes still stands until a review finishes the second,
+deeper reading and finds none of its problems and nothing new at its level; @owner can also dismiss it.", and the
+owner's notice starts with "Your request for changes from abc1234 still stands: ...". Where the reading stopped at the
+budget, the notice names the setting to raise and says it once per pull request.
 
 ```text
  live row ──► row `writing`                          reconcile: read the reviews (no write): the marked review is the request (`standing`);

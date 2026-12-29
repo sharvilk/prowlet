@@ -285,6 +285,46 @@ describe('what a review that goes out on its findings keeps of the fixed problem
   })
 })
 
+describe('a request that stands because the second reading did not finish', () => {
+  const failed = { ...FIXED.panel, deepTrace: 'failed' as const }
+  const setup: Setup = { publish: 'post', approve: true, requestChanges: true, requestRow: ROW }
+  const budget = { setting: 'review_budget_usd' as const, leftUsd: 1, totalUsd: 5 }
+  const STILL =
+    'The request for changes still stands until a review finishes the second, deeper reading and finds none of its problems and nothing new at its level'
+
+  it('is said on the Comment and in the notice, with what ends it', async () => {
+    const t = build({ ...setup, outcome: { ...FIXED, panel: failed } })
+    const result = await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(STILL), body)
+    assert.match(body, /can also dismiss it\./)
+    assert.match(
+      result.notification?.summary ?? '',
+      /Your request for changes from [0-9a-f]{7} still stands: a review that finishes the second reading and finds nothing takes it back, or dismiss it on GitHub\./,
+    )
+  })
+
+  it('is not said where the reading finished', async () => {
+    const t = build({ ...setup, outcome: FIXED })
+    const result = await t.step()
+    assert.doesNotMatch(
+      `${result.notification?.summary} ${t.w.approved()[0]?.body}`,
+      /still stands/,
+    )
+  })
+
+  it('that stopped at the budget is said to the owner once, not at every push', async () => {
+    const panel = { ...failed, deepTraceBudget: budget }
+    const first = await build({ ...setup, outcome: { ...FIXED, panel } }).step()
+    assert.match(
+      first.notification?.summary ?? '',
+      /still stands: no review can take it back while the second reading stops at the budget\. Raise `review_budget_usd` \(now \$5/,
+    )
+    const later = await build({ ...setup, toldBefore: true, outcome: { ...FIXED, panel } }).step()
+    assert.doesNotMatch(later.notification?.summary ?? '', /still stands|at the budget/)
+  })
+})
+
 describe('a review that shows the problems gone takes the request back first', () => {
   it('an approval goes out in the same review, its body opening with the line that says so', async () => {
     const t = build({ ...APPROVE, requestRow: ROW, outcome: FIXED })

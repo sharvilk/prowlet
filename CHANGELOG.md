@@ -30,6 +30,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Installed packages hold an approval of a large pull request whatever the case of `node_modules`.
 - A review is given up, with a notice, after the service has stopped three times while that review ran alone. An
   interruption never uses one of its tries.
+- A request for changes that stays because the second, deeper reading did not finish is said to stay, with what ends
+  it, on the request, in the Comment and in your notice.
 - Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
   settled and nothing else at that level is there.
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the

@@ -847,7 +847,7 @@ not approve, and a review that takes it back can approve in the same breath.
 What the author sees is one review that requests changes, titled "🔴 Changes requested". Its first sentence says how
 many problems have to be fixed (and, when more are listed to fix than the request rests on, which ones it rests on),
 the next what takes the request back: "This request goes away by itself once a review of a new commit finds none of
-these problems and nothing new at this level; @you can also dismiss it." The problems come under **🔴 Fix before
+these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @you can also dismiss it." The problems come under **🔴 Fix before
 merging**, those it rests on first.
 
 
