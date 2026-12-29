@@ -219,7 +219,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  1 correctness ─► 2 intent ─► 3 security ─► (scrutiny, only for risky files)
    │               each reads what its question needs, outside the diff too: callers, models, configuration
    ▼
- top-up            only when an approval could follow and a changed file is still unread: a few files a pass: a few files a pass
+ top-up            only when an approval could follow and a changed file is still unread: a few files a pass
    ▼
  follow-up         only when an earlier review of this pull request left findings: each problem is checked at
    │               this commit and is fixed (with the code that fixes it quoted) or still there
