@@ -355,7 +355,11 @@ function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): Not
   if (input.merged !== null || input.own) return null
   const second = secondReading(why)
   if (input.headline === 'findings') {
-    return second ?? (waitsForChecks(input, posted) && !fixing ? { kind: 'checks_running' } : null)
+    if (second !== null || fixing) return second
+    if (waitsForChecks(input, posted)) return { kind: 'checks_running' }
+    // asked for again, nothing waits: the checks are the reason and no approval is promised
+    const onlyChecks = posted && why === 'state' && onlyChecksRunning(input.stateNotes)
+    return onlyChecks ? { kind: 'because', reason: CHECKS_RUNNING_CLAUSE } : null
   }
   if (input.headline !== 'short') return null
   // with a scan match the reason is said on its own; the owner's own review, or their being taken off the reviewers,

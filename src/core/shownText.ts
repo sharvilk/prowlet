@@ -1,7 +1,7 @@
 // How text that is not PRowlet's own is written into anything it posts: a name or a path in a code span that nothing
 // can leave, and a finding's words with any HTML comment opening made inert.
 
-import { decodeProse, unwrapGenerated } from './markup.js'
+import { decodeProse, escapeProse, generatedSpans, unwrapGenerated } from './markup.js'
 
 const MAX_SHOWN_CHARS = 200
 
@@ -37,3 +37,82 @@ export function inert(text: string): string {
  * span.
  */
 export const shownKept = (title: string): string => shown(decodeProse(unwrapGenerated(title)))
+
+// What may stand in a code span made from a finding's own words: printable ASCII on one line. No backtick, which would
+// end it, and no `<!`, so that no HTML comment can be read out of the text.
+const CODE_WORDS = /^(?! )(?:(?!<!)[ -_a-~])+(?<! )$/
+const MAX_CODE_CHARS = 120
+const ESCAPED_TICK = '\\`'
+
+/**
+ * The end of the escaped text that starts at `from` and runs to the next escaped backtick, or -1 when a line break or a
+ * code span of the cleaner comes first.
+ */
+function closingTick(text: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    if (text.startsWith(ESCAPED_TICK, i)) return i
+    const char = text[i]
+    if (char === '`' || char === '\n') return -1
+    if (char === '\\') i++
+  }
+  return -1
+}
+
+/**
+ * A cleaned finding's words with the names they set in backticks shown as code. The cleaner escapes every character that
+ * could build Markdown, so GitHub shows such a name between two plain backticks. Here a pair of escaped backticks
+ * becomes a code span when what is between them is plain (`CODE_WORDS`); inside a code span nothing is read as Markdown,
+ * a mention, a reference or HTML. The span may not touch another backtick, which would lengthen it, or a `$`, which
+ * GitHub reads together with a code span as a formula. Everything else stays as the cleaner wrote it.
+ */
+export function withCode(text: string): string {
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    const end = text.startsWith(ESCAPED_TICK, i) ? closingTick(text, i + 2) : -1
+    if (end >= 0) {
+      const inside = decodeProse(text.slice(i + 2, end))
+      if (
+        inside.length <= MAX_CODE_CHARS &&
+        CODE_WORDS.test(inside) &&
+        !/[`$]$/.test(out) &&
+        !/^(?:`|\$|\\[`$])/.test(text.slice(end + 2, end + 4))
+      ) {
+        out += `\`${inside}\``
+        i = end + 2
+        continue
+      }
+    }
+    // an escape is one character of the text: its second half starts nothing
+    const step = text[i] === '\\' ? 2 : 1
+    out += text.slice(i, i + step)
+    i += step
+  }
+  return out
+}
+
+/** `withCode` undone: the words as the cleaner wrote them. */
+export function withoutCode(text: string): string {
+  const cleaners = new Map(generatedSpans(text))
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    const end = text[i] === '`' ? text.indexOf('`', i + 1) + 1 : 0
+    const kept = cleaners.get(i)
+    if (kept !== undefined) {
+      out += text.slice(i, kept)
+      i = kept
+    } else if (end > 0) {
+      out += `${ESCAPED_TICK}${escapeProse(text.slice(i + 1, end - 1))}${ESCAPED_TICK}`
+      i = end
+    } else {
+      const step = text[i] === '\\' ? 2 : 1
+      out += text.slice(i, i + step)
+      i += step
+    }
+  }
+  return out
+}
+
+/** A cleaned finding's words as they are posted: names as code, and no HTML comment. */
+export const posted = (text: string): string => inert(withCode(text))

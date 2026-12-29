@@ -24,6 +24,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A comment on a line says the finding, whether it has to be fixed before merging or can wait, what happens and what
   would fix it; the severity word is gone. A question that decides the merge is asked in a list of its own and counted in
   the title, checks still running are said once under the title, and the short footer styles name what was not read.
+- A name that a finding sets in backticks, as in `amount_cents`, is shown as code in a review and in its comments on
+  lines. It used to stand there with its backticks showing.
 - On a merged pull request a review that lists small comments says that none of them needs a follow-up right away,
   instead of saying that nothing needs one.
 

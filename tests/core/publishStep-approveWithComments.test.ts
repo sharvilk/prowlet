@@ -256,7 +256,8 @@ describe('an approval with comments', () => {
     assert.equal(step.outcome?.holdsApproval, undefined)
     const body = t.w.commented()[0]?.body ?? ''
     assert.doesNotMatch(body, /an approval follows/)
-    assert.match(body, /Checks are still running; approval waits for them\./)
+    assert.match(body, /Not approved: the checks are still running\./)
+    assert.doesNotMatch(body, /approval waits/)
   })
 
   it('does not store the file lists, so a review with many risky files is still held', async () => {

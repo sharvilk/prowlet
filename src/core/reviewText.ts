@@ -13,7 +13,7 @@ import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
 import { fenceFor } from './prompts.js'
 import type { FooterStyle } from './publishingSettings.js'
-import { inert, shown, shownKept } from './shownText.js'
+import { inert, posted, shown, shownKept, withoutCode } from './shownText.js'
 
 export type ReviewResult =
   | 'approved'
@@ -290,8 +290,8 @@ export function diagramBlock(diagram: string): string {
 /** What happens, what would fix it, the diagram and the other places: the same words wherever a finding is written. */
 function explanation(finding: TextFinding, at: Places): (string | null)[] {
   return [
-    finding.text ? inert(finding.text) : null,
-    finding.fix ? `**What would fix it:** ${inert(finding.fix)}` : null,
+    finding.text ? posted(finding.text) : null,
+    finding.fix ? `**What would fix it:** ${posted(finding.fix)}` : null,
     finding.diagram ? diagramBlock(finding.diagram) : null,
     alsoSentence(finding, at),
   ]
@@ -299,7 +299,7 @@ function explanation(finding: TextFinding, at: Places): (string | null)[] {
 
 /** What a finding says under its line: nothing when a comment on the changed line says it. */
 function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): string | null {
-  const parts: (string | null)[] = [finding.why ? inert(finding.why) : null]
+  const parts: (string | null)[] = [finding.why ? posted(finding.why) : null]
   if (!finding.onLine) {
     parts.push(
       ...explanation(finding, at),
@@ -312,7 +312,7 @@ function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): str
 
 /** A title as a line of its own writes it: on one line, without the full stop that ends it. */
 const titled = (title: string): string =>
-  inert(title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, '')
+  posted(title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, '')
 
 /** `Title: file.ts:12`. */
 function itemOf(finding: TextFinding, at: Places, nit = false): Item {
@@ -365,13 +365,14 @@ const COMMENT_TITLE_UP_TO_BETA_25 =
   /^\*\*(?:blocker|major|minor|nit)(?:, (?:fix before merging|fix first))?: (.+)\*\*$/
 
 /**
- * The title of a comment on a line that PRowlet wrote, as the comment writes it (Markdown, escapes and all), or null
- * for any other text. Whose comment it is stays the caller's to check.
+ * The title of a comment on a line that PRowlet wrote, as the finding holds it (cleaned, escapes and all), or null for
+ * any other text. Whose comment it is stays the caller's to check.
  */
 export function titleInComment(body: unknown): string | null {
   if (typeof body !== 'string') return null
   const first = body.split(/\r?\n/, 1)[0] ?? ''
-  return (COMMENT_TITLE.exec(first) ?? COMMENT_TITLE_UP_TO_BETA_25.exec(first))?.[1] ?? null
+  const title = (COMMENT_TITLE.exec(first) ?? COMMENT_TITLE_UP_TO_BETA_25.exec(first))?.[1]
+  return title === undefined ? null : withoutCode(title)
 }
 
 // ── Title and lead ───────────────────────────────────────────────────────────────────────────────

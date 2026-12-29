@@ -26,7 +26,8 @@ const finding = (
   line: number | null,
   more: Partial<TextFinding> = {},
 ): TextFinding => ({
-  title,
+  // as a finding arrives: cleaned, with its backticks and underscores escaped
+  title: scrubText(title, 'line')?.text ?? title,
   path,
   line,
   endLine: null,

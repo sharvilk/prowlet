@@ -8477,6 +8477,12 @@ verdict is not trusted when an entry is not one of the three statuses, has an em
 the number of open entries is not the number of findings carried into the review's lists (the check compares counts, not the entries; `panelVerdict` returns no verdict, so the
 policy sends it to the owner).
 
+A finding's own words are posted through `posted` (`shownText.ts`): the cleaner has escaped every character that could
+build Markdown, and `withCode` turns a pair of escaped backticks back into a code span when what is between them is
+plain ASCII on one line, at most 120 characters, with no `<!`, and the span touches neither another backtick nor a `$`.
+Inside a code span nothing is read as Markdown, a mention, a reference or HTML. `titleInComment` undoes it
+(`withoutCode`), so a title read back out of a comment is the one the finding holds.
+
 A title and a citation are kept escaped for Markdown (`amount\_cents`), and a code span shows such a backslash, so
 `shownKept` reads each as it renders before it is put in a span: a name reads as the code writes it, a backtick becomes
 `'`, and nothing in the span notifies or links. A follow-up pass record never counts toward the two passes a PASS needs
