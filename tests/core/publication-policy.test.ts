@@ -3667,3 +3667,83 @@ describe('a document in an infrastructure folder', () => {
     })
   })
 })
+
+describe('a PASS whose questions are all minor ones, on a pull request whose checks are still running', () => {
+  const asked = { questions: 1, questionMinors: 1, minorsCleared: 1 }
+  const at = (
+    state: Parameters<typeof clearState>[1],
+    over: Partial<PolicyInput['verdict']> = {},
+    approval: Partial<PolicyInput['approval']> = {},
+    rest: Partial<PolicyInput> = {},
+  ): Decision =>
+    approving(
+      withVerdict(
+        { ...asked, ...over },
+        {
+          approval: { ...openApproval(HEAD), state: clearState(HEAD, state), ...approval },
+          ...rest,
+        },
+      ),
+    )
+  const PLAIN: Decision = { kind: 'comment', reason: 'findings' }
+
+  it('is a Comment that carries the checks as its reason', () => {
+    assert.deepEqual(at({ checks: 'pending' }), {
+      kind: 'comment',
+      reason: 'findings',
+      notApproved: 'state',
+    })
+    assert.deepEqual(at({ checks: 'passing' }), {
+      kind: 'approve',
+      reason: 'approved_with_comments',
+    })
+  })
+
+  it('carries no reason when anything beside running checks stops it, or instead of them', () => {
+    const states: Parameters<typeof clearState>[1][] = [
+      { checks: 'failing' },
+      { checks: 'not_reported' },
+      { checks: 'unreadable' },
+      { conflicts: 'conflicting' },
+      { behind: true, requiresUpToDate: 'yes' },
+      { draft: true },
+      { checks: 'pending', conflicts: 'conflicting' },
+      { checks: 'pending', draft: true },
+      { checks: 'pending', behind: true, requiresUpToDate: 'yes' },
+      { checks: 'pending', changeRequestedBy: [requestBy('quinn')] },
+      { checks: 'pending', staleApprovalRule: 'off' },
+    ]
+    for (const state of states) assert.deepEqual(at(state), PLAIN, JSON.stringify(state))
+    const running = { checks: 'pending' as const }
+    assert.deepEqual(at(running, {}, { ownerSwitch: false }), PLAIN)
+    assert.deepEqual(at(running, {}, { ownRequestStands: true }), PLAIN)
+    assert.deepEqual(at(running, {}, {}, { labels: ['no-ai-approve'] }), PLAIN)
+    assert.deepEqual(at(running, {}, {}, { files: [file('package.json')] }), PLAIN)
+    assert.deepEqual(at(running, { unreadFiles: 1 }), PLAIN)
+    assert.deepEqual(at(running, {}, { approvalMode: 'strict' }), PLAIN)
+  })
+
+  it('carries no reason when a finding that a note set aside would hold the later approval', () => {
+    const running = { checks: 'pending' as const }
+    assert.deepEqual(at(running, { heldByNote: 1 }), PLAIN)
+    assert.deepEqual(at(running, { heldByNote: 1 }, { noteAsideHoldsApproval: false }), {
+      ...PLAIN,
+      notApproved: 'state',
+    })
+  })
+
+  it('carries no reason when a question is not a minor the mode lets through', () => {
+    const running = { checks: 'pending' as const }
+    assert.deepEqual(at(running, { questions: 2 }), PLAIN, 'one is a major or a security one')
+    assert.deepEqual(at(running, { minorsCleared: 0 }), PLAIN, 'fix before merging')
+  })
+
+  it('is never an approval and never carries the reason on a repository that does not post', () => {
+    const d = on(
+      withVerdict(asked, {
+        approval: { ...openApproval(HEAD), state: clearState(HEAD, { checks: 'pending' }) },
+      }),
+    )
+    assert.equal(d.kind, 'draft')
+  })
+})

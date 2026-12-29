@@ -20,6 +20,7 @@ import {
   approvalFactsNow,
   changeApprovalBlock,
   localApprovalBlock,
+  onlyChecksRunning,
 } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
@@ -34,6 +35,7 @@ import type {
 } from './publication-types.js'
 import { PRETRUST_CODES } from './pretrust.js'
 import type { PreTrustResult } from './pretrust.js'
+import { stateNotes } from './prState.js'
 import type { ApprovalMode } from './watch-scope.js'
 
 /** Author associations GitHub gives to people the repository already trusts. */
@@ -461,6 +463,18 @@ function leftToOwnerByNote(input: PolicyInput, approvalEnabled: boolean): boolea
   }
 }
 
+/**
+ * Whether checks still running are all of the pull request's state that stops an approval: asked only of a review the
+ * `state` gate stopped, which is the last gate, so every other one holds. Such a review can be approved later.
+ */
+function waitsForRunningChecks(input: PolicyInput): boolean {
+  const approval = approvalOf(input)
+  const state = approval?.state ?? null
+  return (
+    state !== null && onlyChecksRunning(stateNotes(state, approval?.acceptStaleApproval === true))
+  )
+}
+
 function gatesOf(
   input: PolicyInput,
   approvalInput: PolicyInput['approval'] | null,
@@ -727,15 +741,22 @@ function decideReview(input: PolicyInput, approvalEnabled: boolean): Decision {
     }
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  // A PASS with minor questions approves only when nothing else stops it; when a gate or a note does, it is posted
-  // exactly as a PASS with a question always was, with no reason added here (`comment()` says an unfinished reading).
-  if (
-    posting &&
-    verdict.questions > 0 &&
-    approvesWithMinors(verdict, approval) &&
-    approvedWithMinors().kind === 'approve'
-  ) {
-    return { kind: 'approve', reason: 'approved_with_comments' }
+  // A PASS with minor questions approves when nothing else stops it. When checks still running are what stops it, the
+  // Comment carries that reason, so it is read again like any approval and held until they pass; when anything else or a
+  // note does, it is posted exactly as a PASS with a question always was, with no reason added here (`comment()` says an
+  // unfinished reading).
+  if (posting && verdict.questions > 0 && approvesWithMinors(verdict, approval)) {
+    const decided = approvedWithMinors()
+    if (decided.kind === 'approve') return decided
+    if (
+      decided.kind === 'comment' &&
+      decided.notApproved === 'state' &&
+      waitsForRunningChecks(input) &&
+      // a finding a note set aside holds the later approval too, so nothing would wait
+      !(heldByNote(verdict) && noteAsideHolds(approval?.noteAsideHoldsApproval))
+    ) {
+      return decided
+    }
   }
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
