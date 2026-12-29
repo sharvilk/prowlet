@@ -967,8 +967,14 @@ async function claimNextJob(
     if (large && atOnce !== undefined && bigBehind !== undefined) {
       deps.store.unclaim(job.id, now)
       atOnce.passed.add(job.id)
-      // only the views read this
-      deps.store.patchState({ bigWait: { behind: bigBehind, ids: [...atOnce.passed].slice(-100) } })
+      // only the views read this; a job a restart left claimed is of no known size
+      deps.store.patchState({
+        bigWait: {
+          behind: bigBehind,
+          ids: [...atOnce.passed].slice(-100),
+          ...(bigBehind === atOnce.id ? {} : { left: true as const }),
+        },
+      })
       continue
     }
     // One that has waited long enough takes its turn like any other.
@@ -1066,12 +1072,21 @@ export type AtOnce = {
 }
 
 /**
- * The job of the big review under way, if there is one: the one a claim noted, or one that a killed service left with
- * a `claude` run still going. What size the latter is, nothing says, so it counts as a big one until it is put back.
+ * The job of the big review under way, if there is one: the one a claim noted, or one that the start could not put
+ * back. What size the latter is, nothing says, so it counts as a big one until a later start puts it back.
  */
 function bigUnderWay(store: WatchStore, atOnce: AtOnce): number | undefined {
   const running = new Set(store.listJobs(['reviewing']).map((job) => job.id))
   return [atOnce.id, ...atOnce.held].find((id): id is number => id !== null && running.has(id))
+}
+
+/** Stores the jobs that rest, for the views. */
+export function noteResting(
+  store: Pick<WatchStore, 'patchState'>,
+  resting: AtOnce['resting'],
+): void {
+  const restWait = [...resting].slice(-100).map(([id, beside]) => ({ id, beside: [...beside] }))
+  store.patchState({ restWait })
 }
 
 /** Drops what has ended from the jobs that rest; only a claim makes a job `reviewing`, so none is missed. */

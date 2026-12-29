@@ -591,7 +591,8 @@ when a review last recorded each).
   ```
 
 - A retry waits for the reviews that ran beside the failure. A job whose review failed as `ordinary` while others ran
-  is not claimed again until all of those have ended (`resting` in `watcher.ts`, kept in memory). Without this, a quick
+  is not claimed again until all of those have ended (`resting` in `watcher.ts`, kept in memory and copied to
+  `restWait` for the views, which say `tries again when the reviews beside it end`). Without this, a quick
   review beside a slow one could use up its three attempts before the slow one had failed once. A job the start could
   not put back is not one of those: it stays under review until a later start, so nothing waits for it.
 
@@ -1100,9 +1101,12 @@ come first served, is held by whoever decides or writes; `reviewPool.ts` keeps t
 
 **What the views say then (`queueWaits.ts`).** The health block carries `places`, `next` says how many run
 (`describeNextAction`), and a queued review carries why it cannot start beside them, the first that holds of: its pull
-request is under review; it is big and a big one runs; it is the owner's own and one place stays free; every place is
-taken. Only the claim knows which queued ones are big, so it records the ones it passed over in `bigWait`, with the
-job they wait behind; the reason is said only while that job is under review. With one place none of this is said.
+request is under review; it is big and a big one runs; its review failed while others ran and one of them still does
+(`tries again when the reviews beside it end`); it is the owner's own and one place stays free; every place is taken.
+Only the claim knows which queued ones are big, so it records the ones it passed over in `bigWait`, with the job they
+wait behind; the reason is said only while that job is under review. A job a restart left claimed is of no known size,
+so a large one passed over for it reads `waits for a review a restart left behind`. With one place none of this is
+said.
 
 ```text
  loop turn, at the desk:  watch and head-move pass (when due) ─► next() ─► claim ─► the review begins

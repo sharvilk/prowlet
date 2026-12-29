@@ -280,6 +280,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
 
   forgetIdentity(state)
+  // nothing rests in a service that has just started
+  store.patchState({ restWait: [] })
   const held = await reclaimKilledPasses(state)
   releaseInterruptedReviews(state, held)
   // whatever is still claimed now stays claimed until a later start: a run that may still be going, or an approval

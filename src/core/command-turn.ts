@@ -82,7 +82,7 @@ import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import type { Away } from './reviewPool.js'
 import type { StandAside } from './loop.js'
-import { claimReviewJob, failedItsJob } from './watcher.js'
+import { claimReviewJob, failedItsJob, noteResting } from './watcher.js'
 import type { Beside, AtOnce, WatchDeps } from './watcher.js'
 import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
@@ -1618,7 +1618,10 @@ export async function claimAndReview(
       .listJobs(['reviewing'])
       .map((other) => other.id)
       .filter((id) => !stuck.includes(id))
-    if (others.length > 0) aside.atOnce.resting.set(job.jobId, new Set(others))
+    if (others.length > 0) {
+      aside.atOnce.resting.set(job.jobId, new Set(others))
+      noteResting(store, aside.atOnce.resting)
+    }
   }
   const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${attemptCount(config.retries.claimAttempts)}` : ''}`
   log({ kind: 'review_failed', ...target, detail })

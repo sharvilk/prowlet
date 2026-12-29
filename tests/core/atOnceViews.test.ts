@@ -70,6 +70,23 @@ describe('why a queued review waits', () => {
     assert.equal(waitingFacts(job(8), [reading(1), job(8)], state).waits, undefined)
   })
 
+  it('does not call a review a restart left behind big', () => {
+    const next = job(9)
+    const state = line(3, { bigWait: { behind: 1, ids: [9], left: true } })
+    assert.equal(waitingFacts(next, [reading(1), next], state).waits, 'left')
+  })
+
+  it('says a failed job waits for the reviews beside it, only while one of them runs', () => {
+    const next = job(9)
+    const state = line(3, { restWait: [{ id: 9, beside: [1] }] })
+    assert.equal(waitingFacts(next, [reading(1), next], state).waits, 'retry')
+    assert.equal(waitingFacts(next, [reading(2), next], state).waits, undefined)
+    for (const restWait of ['x', [null], [{ id: 9 }]]) {
+      const odd = line(3, { restWait: restWait as never })
+      assert.equal(waitingFacts(next, [reading(1), next], odd).waits, undefined)
+    }
+  })
+
   it('takes a stored value that is not the shape as no big review', () => {
     const next = job(9)
     for (const bigWait of [{ behind: 1 }, { ids: [9] }, 'x', 4]) {

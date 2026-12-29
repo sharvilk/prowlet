@@ -46,6 +46,8 @@ export const WAITS_WORDS: Record<WaitsFor, string> = {
   places: 'waits for a free place',
   same_pull: 'waits for its review now running',
   big: 'waits for the big review now running',
+  left: 'waits for a review a restart left behind',
+  retry: 'tries again when the reviews beside it end',
   own_place: 'your own, leaving one place free',
 }
 

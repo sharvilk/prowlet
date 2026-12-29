@@ -306,7 +306,7 @@ export function readHealth(
 
 /** What the place in line of a queued review is worked out from. */
 export type QueueLine = Pick<WatchState, 'login' | 'followUpReadyAt' | 'ownHeldSince'> &
-  Partial<Pick<WatchState, 'bigWait'>> & {
+  Partial<Pick<WatchState, 'bigWait' | 'restWait'>> & {
     /** `reviews_at_once` of a running service; absent means 1. */
     places?: number
   }
@@ -382,6 +382,7 @@ export function reviewNow(
   const facts = waitingFacts(queued[at] as QueuedJob, jobs, {
     login: state?.login ?? null,
     bigWait: state?.bigWait ?? null,
+    restWait: state?.restWait ?? [],
     places: state?.places ?? 1,
   })
   return {

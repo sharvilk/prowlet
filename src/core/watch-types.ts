@@ -295,7 +295,12 @@ export type WatchState = {
    * With two or more places: the large queued jobs a claim passed over because the big review `behind` was under
    * way. It says something only while that job is under review; null before any. Overwritten, at most 100 ids.
    */
-  bigWait: { behind: number; ids: readonly number[] } | null
+  bigWait: { behind: number; ids: readonly number[]; left?: true } | null
+  /**
+   * With two or more places: the queued jobs whose review failed beside others, each with those others' jobs. It says
+   * something only while one of them is under review. Cleared at a start, at most 100 entries.
+   */
+  restWait: readonly { id: number; beside: readonly number[] }[]
   /** How many reviews have begun, and when each thing that holds reviews back was last recorded (see reviewOrder.ts). */
   reviewOrder: ReviewOrder
   /** The last review that finished, and whether it was a dry run (nothing posted); null before any. */
@@ -480,6 +485,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   breaker: INITIAL_BREAKER,
   reviewOrder: INITIAL_REVIEW_ORDER,
   bigWait: null,
+  restWait: [],
   lastReview: null,
   lastServerAttempt: null,
   startedWith: null,

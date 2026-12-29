@@ -2642,6 +2642,8 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
         ['same_pull', 'waits for its review now running'],
         ['big', 'waits for the big review now running'],
         ['own_place', 'your own, leaving one place free'],
+        ['left', 'waits for a review a restart left behind'],
+        ['retry', 'tries again when the reviews beside it end'],
       ]) {
         const review = { state: 'queued', place: 2, waits }
         assert.equal(render.reviewWords(review), `Queued for review · place 2 · ${said}`)

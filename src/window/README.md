@@ -370,7 +370,8 @@ data: a figure the records cannot give is not drawn.
 With `[schedule] reviews_at_once` above 1 the health block carries `places`, and the window says more. The status bar
 reads `2 of 3 reviewing`; "Reviewing now" says "passes in progress" when several run; each "Next in line" row and a
 queued pull request's line add why it cannot start beside them (`waits for a free place`, `waits for its review now
-running`, `waits for the big review now running`, `your own, leaving one place free`), and "your own, after your
+running`, `waits for the big review now running`, `waits for a review a restart left behind`, `tries again when the
+reviews beside it end`, `your own, leaving one place free`), and "your own, after your
 colleagues' ones" is said only while a colleague's is queued. A stopped service drops the reasons. Settings shows the
 number in a "Reviews at once" row under Schedule, 1 included.
 

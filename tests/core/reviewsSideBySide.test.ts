@@ -168,7 +168,13 @@ describe('reviews side by side', () => {
     await s.start(
       placesConfig(3),
       setup,
-      [() => assert.deepEqual(s.numbers(), [3]), () => s.at(3).end()],
+      [
+        () => {
+          assert.deepEqual(s.numbers(), [3])
+          assert.equal(w.opened.at(-1)!.getState().bigWait?.left, true)
+        },
+        () => s.at(3).end(),
+      ],
       { reclaim: () => ({ ...NOTHING_RECLAIMED, heldJobs: [held] }) },
     )
     assert.equal(s.states(), '#1 reviewing, #2 queued, #3 done')
@@ -187,6 +193,20 @@ describe('reviews side by side', () => {
       [() => s.at(2).end(failing('timeout')), () => {}, () => assert.deepEqual(s.numbers(), [2])],
       { reclaim: () => ({ ...NOTHING_RECLAIMED, heldJobs: [held] }) },
     )
+  })
+
+  it('records what a failed job waits for, and forgets it at the next start', async () => {
+    await s.start(placesConfig(2), queue(1, 2), [
+      () => s.at(2).end(failing('timeout')),
+      () => {
+        const store = w.opened.at(-1)!
+        const id = (n: number): number => store.listJobs().find((j) => j.number === n)!.id
+        assert.deepEqual(store.getState().restWait, [{ id: id(2), beside: [id(1)] }])
+      },
+    ])
+    await s.start(placesConfig(2), () => {}, [
+      () => assert.deepEqual(w.opened.at(-1)!.getState().restWait, []),
+    ])
   })
 
   it('runs one at a time with one place', async () => {
