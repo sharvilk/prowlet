@@ -845,6 +845,8 @@ function notes(input: ReviewTextInput): Block[] {
           ? []
           : [`${capital(readWords(input.read))}.`]),
         ...setAsideLines(input).map((line) => `${line}.`),
+        // one note, so that the list stays a list
+        ...[cameBackLines(input).join('\n')].filter((text) => text !== ''),
       ]
     : []
   const n = input.titlesOnly

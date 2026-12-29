@@ -24,9 +24,10 @@ const LATER = 'f'.repeat(40)
 const OWNER = 'octocat'
 const REPO = 'octo/hello-world'
 
-const SAME_LINE = 'This pull request was merged while PRowlet was reading it.'
-const LATER_LINE =
-  'This pull request was merged while PRowlet was reading it. The review read 0123456; later commits were not read.'
+const MERGED_TITLE = '### 👀 Merged while it was being read'
+const LATER_SENTENCE = ' The review read 0123456; later commits were not read.'
+const NOTHING = 'Nothing needs a follow-up.'
+const ONE = 'One comment is worth a look in a follow-up.'
 
 const clean = (f: Finding) => {
   const made = asCleanedFinding(f)
@@ -153,9 +154,9 @@ const POSTABLE: Name[] = [
 
 describe('the last look on a merged pull request', () => {
   for (const name of POSTABLE) {
-    for (const [what, live, line] of [
-      ['at the commit read', merged, SAME_LINE],
-      ['with a later commit', mergedLater, LATER_LINE],
+    for (const [what, live, later] of [
+      ['at the commit read', merged, ''],
+      ['with a later commit', mergedLater, LATER_SENTENCE],
     ] as const) {
       it(`posts ${name} as a Comment on the commit read, merged ${what}`, async () => {
         const { input, w, asked } = build(name, live)
@@ -168,13 +169,14 @@ describe('the last look on a merged pull request', () => {
         const call = w.commented()[0]
         assert.equal(call?.commitId, HEAD)
         const lines = (call?.body ?? '').split('\n')
-        assert.equal(lines[1], line, call?.body)
+        const said = name === 'clean' ? NOTHING : ONE
+        assert.deepEqual([lines[0], lines[2]], [MERGED_TITLE, `${said}${later}`], call?.body)
         for (const never of [
           /not approved/i,
           /approvable/i,
-          /requests changes/,
-          /still stands/,
-          /PRowlet approved/,
+          /changes requested/i,
+          /request for changes stands/,
+          /Approved/,
         ]) {
           assert.doesNotMatch(call?.body ?? '', never)
         }
@@ -188,10 +190,11 @@ describe('the last look on a merged pull request', () => {
     const { input, w } = build('clean', merged, { nits: true })
     await publish(input)
     assert.deepEqual((w.commented()[0]?.body ?? '').split('\n').slice(0, 3), [
-      'No blocking findings.',
-      SAME_LINE,
-      '1 nit; listed in the closed section at the end.',
+      MERGED_TITLE,
+      '',
+      NOTHING,
     ])
+    assert.match(w.commented()[0]?.body ?? '', /<summary>1 nit<\/summary>/)
   })
 
   for (const name of ['draft', 'needsYou'] as const) {
@@ -235,7 +238,7 @@ describe('the last look on a merged pull request', () => {
     const result = await publish(input)
     assert.equal(result.kind, 'posted')
     assert.equal(w.commented()[1]?.comments.length, 0)
-    assert.equal((w.commented()[1]?.body ?? '').split('\n')[1], SAME_LINE)
+    assert.equal((w.commented()[1]?.body ?? '').split('\n')[0], MERGED_TITLE)
   })
 })
 
@@ -251,7 +254,7 @@ describe('the last look on an open and on a closed pull request', () => {
       const { input, w } = build(name as Name, open)
       await publish(input)
       assert.deepEqual(writes(w), [method])
-      assert.doesNotMatch(w.calls.map((c) => (c.input as { body: string }).body).join(), /merged/)
+      assert.doesNotMatch(w.calls.map((c) => (c.input as { body: string }).body).join(), /merged/i)
     }
   })
 
@@ -431,7 +434,7 @@ describe('what a merged Comment keeps', () => {
     } as unknown as PublishInput
     await publish(input)
     const body = made.w.commented()[0]?.body ?? ''
-    assert.match(body, /merged while PRowlet was reading it/)
+    assert.ok(body.startsWith(`${MERGED_TITLE}\n`), body)
     assert.doesNotMatch(body, /checks/)
   })
 
@@ -451,16 +454,16 @@ describe('what a merged Comment keeps', () => {
       dismissed: [note, { ...note, title: 'b', raised: 'severity', was: 'nit' }],
       moreDismissed: 0,
     }
-    for (const [live, says] of [
-      [open, true],
-      [merged, false],
+    for (const [live, isMerged] of [
+      [open, false],
+      [merged, true],
     ] as const) {
       const made = build('comment', live)
       await publish({ ...made.input, since } as unknown as PublishInput)
       const body = made.w.commented()[0]?.body ?? ''
-      assert.match(body, /\*\*Dismissed by @octocat/)
-      assert.match(body, /but not any more/)
-      assert.equal(/hold the approval/.test(body), says)
+      assert.match(body, /^Set aside by @octocat: 1\.$/m)
+      assert.ok(body.includes('Set aside before, and back:\n- `b`, rated minor now'), body)
+      assert.equal(body.startsWith(MERGED_TITLE), isMerged)
     }
   })
 
@@ -482,7 +485,7 @@ describe('what a merged Comment keeps', () => {
       await publish({ ...made.input, scanHold: { places } } as PublishInput)
       const body = made.w.commented()[0]?.body ?? ''
       assert.match(body, /The safety scan matched text in this pull request/)
-      assert.match(body, /a person/)
+      assert.match(body, /\*\*👀 Where to look\*\*/)
       assert.doesNotMatch(body, /approv/i)
     }
   })

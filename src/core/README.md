@@ -3596,8 +3596,8 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `Lenses: ...` / `Lenses that ran: ...` | `**Checked for** ...`; other passes as `Also ran: ...` in About |
 | `Reviewed from the diff only: ...` | About: `Read only in the diff:` by folder |
 
-With the footer styles `names` and `one_line` there is no About fold, so how many files were read (when not all) and
-what was set aside become visible notes.
+With the footer styles `names` and `one_line` there is no About fold, so how many files were read (when not all),
+what was set aside and what was set aside before and is back become visible notes.
 
 ## Publishing a review (`publishStep.ts`)
 
