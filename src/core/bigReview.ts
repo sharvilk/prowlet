@@ -57,6 +57,7 @@ import {
 } from './prompts.js'
 import type { IntentInput, PromptNote } from './prompts.js'
 import { inBatches, topUpTargets, unrepeated } from './topUp.js'
+import type { ForApproval } from './topUp.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import type { Effort } from './usage.js'
@@ -221,6 +222,7 @@ export type BigContext = {
   topUp: boolean
   /** Asked before every pass of a part's top-up: true when what it opened could change nothing. */
   readingGainsNothing(): Promise<boolean>
+  forApproval: ForApproval | undefined
   keep(findings: readonly Finding[]): Finding[]
   addSignals(signals: TextSignals): void
   reads(calls: readonly ToolCall[]): void
@@ -478,6 +480,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const own = new Set(files.map((f) => comparablePath(f.path)))
     let ended: BigStop | null = null
     await inBatches({
+      approval: ctx.forApproval,
       unread: () => topUpTargets(ctx.coverage()).filter((t) => own.has(comparablePath(t.path))),
       gainless: async () => stopped || partSpent() || (await ctx.readingGainsNothing()),
       ask: async (batch, left) => {

@@ -5,12 +5,13 @@
 //        ─► still unread or read in part ─► a second set of lists, naming the changed lines nobody read
 //
 // It ends when every file is read, each has been asked for TOPUP_MAX_ASKS times, TOPUP_MAX_BATCHES passes have run,
-// TOPUP_FAILURES_IN_A_ROW passes in a row did not finish, or the caller says nothing more can be gained. What is read
+// TOPUP_FAILURES_IN_A_ROW passes in a row did not finish, the caller says nothing more can be gained, or, where the
+// reading is for an approval, the passes left cannot hold what is unread. What is read
 // is never taken from a model's answer: the caller's `unread` works it out from the Reads every time.
 
 import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
-import { isDocumentPath, isTestPath } from './docsAndTests.js'
+import { isDocumentPath, isTestPath, READ_PASS_MAX_FILES } from './docsAndTests.js'
 import { fingerprintOf } from './earlierFindings.js'
 import { classifyPath } from './fileKinds.js'
 import { overlap, SEVERITIES } from './findings.js'
@@ -66,7 +67,21 @@ function mostImportantFirst(targets: readonly TopUpTarget[]): TopUpTarget[] {
 /** `stop` ends the top-up: the review is over, or no later pass could get more than this one did. */
 export type BatchOutcome = 'read' | 'failed' | 'stop'
 
+/** Set where the reading is for an approval, which needs every required file read in full. */
+export type ForApproval = {
+  /** Whether a pass other than the top-up can still open the file, up to READ_PASS_MAX_FILES such files. */
+  readElsewhere: (path: string) => boolean
+}
+
+/** How many of `targets` only the top-up can still get read. */
+function needingTopUp(targets: readonly TopUpTarget[], approval: ForApproval): number {
+  const elsewhere = targets.filter(({ path }) => approval.readElsewhere(path)).length
+  return targets.length - Math.min(elsewhere, READ_PASS_MAX_FILES)
+}
+
 export async function inBatches(spec: {
+  approval?: ForApproval | undefined
+
   /** What is unread now, by the coverage proof. */
   unread: () => TopUpTarget[]
   /** Asked before every pass: whether no more reading can change anything, or there is nothing to pay it with. */
@@ -77,13 +92,17 @@ export async function inBatches(spec: {
   const asks = new Map<string, number>()
   let batches = 0
   let failures = 0
+  /** More is unread than the passes left can be asked to open, so no approval can come of them. */
+  const outOfReach = (): boolean =>
+    spec.approval !== undefined &&
+    needingTopUp(spec.unread(), spec.approval) > (TOPUP_MAX_BATCHES - batches) * TOPUP_BATCH_FILES
   for (let round = 0; round < TOPUP_MAX_ASKS; round++) {
     const list = mostImportantFirst(
       spec.unread().filter((target) => (asks.get(target.path) ?? 0) === round),
     )
     const lists = Math.ceil(list.length / TOPUP_BATCH_FILES)
     for (let at = 0; at < lists; at++) {
-      if (batches >= TOPUP_MAX_BATCHES || (await spec.gainless())) return
+      if (batches >= TOPUP_MAX_BATCHES || outOfReach() || (await spec.gainless())) return
       // a pass before this one may have opened some of these without being asked
       const still = new Map(spec.unread().map((target) => [target.path, target]))
       const batch = list

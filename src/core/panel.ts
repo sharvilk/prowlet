@@ -89,6 +89,7 @@ import { changedFilesOf } from './changedFiles.js'
 import {
   READ_PASS_MAX_DOC_BYTES,
   READ_PASS_MAX_FILES,
+  isTestPath,
   isDocumentPath,
   readTargets,
 } from './docsAndTests.js'
@@ -139,6 +140,7 @@ import {
 } from './prompts.js'
 import type { TiebreakUnit } from './prompts.js'
 import { inBatches, TOPUP_MAX_ASKS, topUpTargets, unrepeated } from './topUp.js'
+import type { ForApproval } from './topUp.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import { isLighterEffort } from './usage.js'
 import type { Effort } from './usage.js'
@@ -1511,6 +1513,17 @@ async function runPasses(
     forbiddenRefused > 0 ||
     (mode === 'for_approval' && (!couldApprove() || (await mergedNow())))
 
+  /** Only the reading pass opens files after the top-up, and it takes documents and tests of an ordinary review. */
+  const forApproval: ForApproval | undefined =
+    mode === 'for_approval'
+      ? {
+          readElsewhere: (path) =>
+            big === null &&
+            options.readDocsAndTests !== false &&
+            (isDocumentPath(path) || isTestPath(path)),
+        }
+      : undefined
+
   let bigDone: BigDone | null = null
   if (big !== null) {
     const done = await runBigFinders({
@@ -1547,6 +1560,7 @@ async function runPasses(
       trace: options.trace !== false,
       topUp: options.topup !== 'never' && options.approvalPossible !== false,
       readingGainsNothing,
+      forApproval,
       keep: keepNotesPrivate,
       addSignals: (added) => {
         signals = addSignals(signals, added)
@@ -1598,6 +1612,7 @@ async function runPasses(
     const total = { findings: 0, costUsd: 0, readCalls: 0 }
     let ended: PanelReviewResult | null = null
     await inBatches({
+      approval: forApproval,
       unread: () => topUpTargets(coverageOf(coverageCalls)),
       gainless: async () =>
         (asked > 0 &&

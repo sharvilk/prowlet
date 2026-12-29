@@ -7908,7 +7908,8 @@ still shows unread is asked for once more.
                                           ▼
        unread files ─► risk files, then other code, then tests and documents; most unread lines first
                                           ▼
-       ┌──► nothing more to gain? (the skip tests above, a merged pull request, money spent) ─ yes ─► stop
+       ┌──► nothing more to gain? (the skip tests above, a merged pull request, money spent,
+       │    for_approval: more unread than the passes left can hold) ─ yes ─► stop
        │                                  │ no
        │                   one pass for the next 8 files (topup_minutes, default 5)
        │            ┌───────────────┴───────────────────┐
@@ -7927,8 +7928,11 @@ still shows unread is asked for once more.
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
 
-With 16 passes and 8 files each, a review with more than 128 unread files cannot have them all read: that takes a
-`big_min_files` raised above its default, or a part of a large review that holds that many.
+Under `for_approval` every pass first asks whether the passes left can still hold what is unread; an approval needs all
+of it, so when they cannot, no pass starts. Documents and tests that the reading pass could still open (at most 8, in
+an ordinary review) do not count against the room. With more than 128 other unread files, which takes a `big_min_files`
+raised above its default, not one pass runs; with a model that opens little, the passes end as soon as the rest no
+longer fits. Under `always` the passes run to their limit.
 
 The longer limit reaches two other places. The longest a claimed review can take, which the service and `prowlet
 doctor` use to tell a review under way from a leftover of a crash, counts 16 top-up time limits, so a leftover row is

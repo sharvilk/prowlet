@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { DEFAULT_BIG_MIN_FILES } from '../../src/core/reviewSettings.js'
-import { TOPUP_MAX_BATCHES } from '../../src/core/topUp.js'
+import { TOPUP_BATCH_FILES, TOPUP_MAX_BATCHES } from '../../src/core/topUp.js'
 import { lcg } from '../memoryRig.js'
 import {
   diffOf,
@@ -179,6 +179,33 @@ describe('the top-up stops when nothing more can be gained', () => {
     assert.equal(panel.blocking.length, 1)
     const record = panel.lenses.find((lens) => lens.lens === 'top-up')
     assert.equal(record?.ran === true ? record.findings : null, 1)
+  })
+
+  it('runs no pass when its passes cannot hold every unread file', async () => {
+    const room = TOPUP_MAX_BATCHES * TOPUP_BATCH_FILES
+    const { result, seen } = await review(namesOf(room + 1), openingAll)
+    assert.equal(seen.asked.length, 0)
+    assert.equal(unread(panelOf(result)), room + 1)
+    assert.ok(!panelOf(result).lenses.some((lens) => lens.lens === 'top-up'))
+    const fits = await review(namesOf(room), openingAll)
+    assert.equal(fits.seen.asked.length, TOPUP_MAX_BATCHES)
+    const always = await review(namesOf(room + 1), openingAll, { options: { topup: 'always' } })
+    assert.equal(always.seen.asked.length, TOPUP_MAX_BATCHES)
+  })
+
+  it('leaves room for the documents the reading pass can still open', async () => {
+    const docs = Array.from({ length: 8 }, (_, i) => `docs/d${i}.md`)
+    const paths = [...namesOf(TOPUP_MAX_BATCHES * TOPUP_BATCH_FILES), ...docs]
+    const { result, seen } = await review(paths, openingAll, {
+      reading: (listed) => ({ reads: listed.map((path) => ({ path })) }),
+    })
+    assert.equal(seen.asked.length, TOPUP_MAX_BATCHES)
+    assert.equal(unread(panelOf(result)), 0)
+  })
+
+  it('stops once the passes left cannot hold what is unread', async () => {
+    const { seen } = await review(namesOf(99), opening(4))
+    assert.equal(seen.asked.length, 8)
   })
 
   it('stops after a refused forbidden tool', async () => {
