@@ -33,13 +33,13 @@ function eyesShown(state: string): string[] {
 }
 
 describe('the lockup at the top of the side menu', () => {
-  it('has the owl beside the wordmark in bold monospace, and the state word under the name', () => {
+  it('has the owl beside the name in the interface type, near white, and the state word under it', () => {
     const box = /<div class="brand-box">([\s\S]*?)<\/div>\s*<nav/.exec(html)?.[1] ?? ''
     assert.ok(box.indexOf('id="owl"') < box.indexOf('brand-name'))
     assert.match(box, /<span class="brand-name">PRowlet<\/span>\s*<span id="owl-word"/)
     const name = /\.brand-name \{([^}]*)\}/.exec(css)?.[1] ?? ''
-    assert.match(name, /font-family: var\(--mono\)/)
-    assert.match(name, /font-weight: 700/)
+    assert.match(name, /font-weight: 600/)
+    assert.match(name, /color: var\(--text\)/)
   })
 
   it('draws the decided face: the favicon head with its ears, a beak, ringed eyes with pupils', () => {

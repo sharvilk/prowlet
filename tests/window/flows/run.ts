@@ -149,7 +149,7 @@ flow('open', async ({ page }, step) => {
       '1 queued',
       '4 backlog',
       '1 failed',
-      'Usage limit: clear',
+      'Usage limit clear',
       'today',
     ])
       assert.ok(bar.includes(word), `status bar lacks "${word}": ${bar}`)
@@ -1390,13 +1390,13 @@ flow('brand', async ({ page }, step) => {
         .concat('tilt:' + of('.o-tilt', 'transform'), 'body:' + of('.o-body', 'fill'))
         .join(' ')
     })()`)
-  await step('the top bar has the face beside the wordmark in bold JetBrains Mono', async () => {
+  await step('the top bar has the face beside the name', async () => {
     assert.equal(await page.text('.brand-name'), 'PRowlet')
     const style = await page.eval<string>(
       `(() => { const s = getComputedStyle(document.querySelector('.brand-name')); return s.fontFamily + '|' + s.fontWeight })()`,
     )
-    assert.match(style, /JetBrains Mono.*\|700/)
-    assert.ok(await page.eval('document.fonts.check("700 16px \'JetBrains Mono\'")'))
+    assert.match(style, /Inter.*\|600/)
+    assert.ok(await page.eval('document.fonts.check("600 16px Inter")'))
     await page.shotOf('brand-header-reviewing', '.brand-box', 4)
   })
   await step('each state draws a different shape in the real browser', async () => {
@@ -1516,7 +1516,7 @@ flow('live', async ({ page, server }, step) => {
     'the status bar says when GitHub was last checked and when the window last heard',
     async () => {
       await page.waitFor(
-        "/Last GitHub check [\\s\\S]+updated /.test(document.getElementById('statusbar').innerText)",
+        "/GitHub checked [\\s\\S]+Updated /.test(document.getElementById('statusbar').innerText)",
         'the freshness words',
       )
       assert.doesNotMatch(await bar(), /Stale/)
@@ -3053,7 +3053,7 @@ flow(
     await step('the words go once the service answers again', async () => {
       await server.startListening()
       await page.waitFor(`!(${stale})`, 'the stale words to clear')
-      assert.match(await page.text('#statusbar'), /updated /)
+      assert.match(await page.text('#statusbar'), /Updated /)
     })
   },
   true,
@@ -4305,29 +4305,26 @@ flow(
         await page.waitFor(`${question}?.value === 'why does this'`, 'the question left there')
       },
     )
-    await step(
-      'the session ending shows "Open PRowlet again" with the problem mascot',
-      async () => {
-        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
-        await page.click('button[data-key="review-pull"]')
-        await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
-        await server.signOut()
-        await page.waitFor(
-          "document.body.innerText.includes('Open PRowlet again')",
-          'the signed-out message',
-        )
-        await has(page, 'prowlet open')
-        assert.equal(await page.count('#screen .mascot-problem'), 1)
-        assert.equal(await page.eval("document.getElementById('confirm').open"), false)
-        assert.notEqual((await page.text('#owl-word')).trim(), 'PRowlet cannot be reached')
-        await page.shot('truth-signed-out')
-        await page.click('button[data-key="copy-command"]')
-        await page.waitFor(
-          "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
-          'the answer of the copy button',
-        )
-      },
-    )
+    await step('the session ending shows "Open PRowlet again" under the owl', async () => {
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      await page.click('button[data-key="review-pull"]')
+      await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+      await server.signOut()
+      await page.waitFor(
+        "document.body.innerText.includes('Open PRowlet again')",
+        'the signed-out message',
+      )
+      await has(page, 'prowlet open')
+      assert.equal(await page.count('#screen .message-mark .owl-stage'), 1)
+      assert.equal(await page.eval("document.getElementById('confirm').open"), false)
+      assert.notEqual((await page.text('#owl-word')).trim(), 'PRowlet cannot be reached')
+      await page.shot('truth-signed-out')
+      await page.click('button[data-key="copy-command"]')
+      await page.waitFor(
+        "/copied|could not copy/i.test(document.getElementById('notice').innerText)",
+        'the answer of the copy button',
+      )
+    })
     await step('the signed-out screen comes back once the browser is signed in again', async () => {
       await has(page, "owl's menu")
       await page.eval('window.__same = true')

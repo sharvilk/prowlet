@@ -221,13 +221,13 @@ describe('the status bar says how fresh it is', () => {
 
   it('shows the last GitHub check and when the window last heard from the service', () => {
     const text = bar({}, { now: NOW, readAt: NOW - 3000, stale: false })
-    assert.match(text, /Last GitHub check 40 s ago\|updated just now/)
+    assert.match(text, /GitHub checked 40 s ago\|Updated just now/)
     assert.doesNotMatch(text, /Stale/)
   })
 
   it('says stale, with the age of the last read, once a poll failed', () => {
     const text = bar({}, { now: NOW, readAt: NOW, fullReadAt: NOW - 24_000, stale: true })
-    assert.match(text, /Last GitHub check 40 s ago\|Stale: last read 24 s ago/)
+    assert.match(text, /GitHub checked 40 s ago\|Stale: last read 24 s ago/)
     const node = find(
       render.statusBarView(health, {
         now: NOW,

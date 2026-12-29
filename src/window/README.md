@@ -167,18 +167,18 @@ in two parts by `repoName` (the start with an ellipsis, the end of the repositor
 full name in the row's title. The row of the list on screen is the current page (`aria-current`). No count is ever made
 up: when the inbox cannot be read the lists say "Could not read the lists."
 
-**Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (regular weight), then
+**Status bar.** From `health` (the poll's, which is newer than the last full read), in this order: the state word (while something waits on you and the service runs, the owl's word, such as "Needs you, reviewing"), then
 reviewing (with "since 3:05 PM" while one runs: the service keeps no per-pass progress, so nothing more is said), queued,
 backlog and "N failed jobs" (the jobs now in the failed state that PRowlet is not retrying, with a tooltip saying how it
 differs from the Failed list, which counts reviews that ended badly in the last 24 hours); "Interrupted" when the service
 stopped while a review was running and "GitHub check failed: <sentence>" when the last pass could not reach GitHub (a
-rate limit, a refused sign-in, no network); then, aligned to the right, "Last GitHub check 40 s ago" (from `health.lastCheckAt`) and, as a segment of its own that
-never shrinks or drops, the freshness: "updated 3 s ago" (the page's last contact), "Stale: last read 24 s ago" in
+rate limit, a refused sign-in, no network); then, aligned to the right, "GitHub checked 40 s ago" (from `health.lastCheckAt`) and, as a segment of its own that
+never shrinks or drops, the freshness: "Updated 3 s ago" (the page's last contact), "Stale: last read 24 s ago" in
 amber while the poll fails (the age of the last read of the documents that worked) or "Could not read the page:
 retrying" in amber when the poll works and a read failed; "Times in <zone>" is dropped first, then the last GitHub
-check, then "Usage limit: clear" (a limit that holds stays), only as far as the room needs; GitHub
+check, then "Usage limit clear" (a limit that holds stays), only as far as the room needs; GitHub
 requests left (only while PRowlet holds background checks back for them: it records the figure only then, so it is left
-out otherwise), the usage-limit state ("Usage limit: clear", or "until Dec 26, 12:02 AM zone" followed by
+out otherwise), the usage-limit state ("Usage limit clear", or "until Dec 26, 12:02 AM zone" followed by
 "· next check 10:37 AM zone" or "· checking now" from the health block's `nextCheckAt` and `checking`, with the date on
 the check when it is another day than the end; with neither, "or sooner" while PRowlet keeps checking, so not while it is
 paused or stopped), and today's cost at API
@@ -186,9 +186,9 @@ prices ("(partial)" when a figure is missing). The state word is the first of: *
 **Usage limit until Dec 26, 12:02 AM zone** (with its day: a weekly limit ends days from now), **Switched off by an administrator**, **Paused**, **Running**. Stopped, paused and the
 holds are amber; Running is green; the dot of the others is a ring, so colour is never the only signal. Under 900 px the
 counts and the requests left are hidden (`sb-seg q`) and the bar wraps; the state word, a usage limit that holds and the
-cost stay. At 560 px and under the time zone and "Usage limit: clear" are hidden too, so the bar takes two rows, not three.
+cost stay. At 560 px and under the time zone and "Usage limit clear" are hidden too, so the bar takes two rows, not three.
 
-**The brand.** The lockup at the top of the side menu is the owl beside the wordmark "PRowlet" in bold JetBrains Mono.
+**The brand.** The lockup at the top of the side menu is the owl beside the name "PRowlet" in Inter 600, near white.
 The palette is tokens at the top of `window.css`: black `#0B0E14` (the owl's ink and the favicon tile), phosphor green
 `#5CF25C` (the face), mid `#2FB84A`, deep `#17702F` and pale `#D8FFD8` (the wordmark). The face is drawn by `owl.js` with
 the same ears, beak and ringed eyes as `favicon.svg` and the menu bar's pictures (`src/menubar-tiles`).
@@ -248,7 +248,7 @@ The page says nothing it cannot back up, and no click leads nowhere.
  every 2 s while the window is visible
    GET /api/pulse ──► { mark, app, health }               cheap: the store's change mark, the running version, the health block
         │                    │
-        │                    └─► status bar (figures and "updated N s ago") drawn at once
+        │                    └─► status bar (figures and "Updated N s ago") drawn at once
         └─ mark differs from the last one, or the last poll failed, or 10 s since the last read
               └─► the screen's own document and /api/inbox are read again (as before) and the screen is redrawn
  a poll that fails or takes over 4 s ──► "Stale: last read N s ago" in the status bar; after 10 s the read that follows
@@ -263,9 +263,9 @@ The page says nothing it cannot back up, and no click leads nowhere.
   health block is the last one heard, so it would be a guess), and the stale age stays next to it. That age is the
   age of the last read of the documents that worked (`fullReadAt`), not of the last poll. When the poll works but the
   documents could not be read, the state word stays and the bar says "Could not read the page: retrying" in amber.
-- The status bar's freshness ("updated N s ago", "Stale: last read N ago", "Could not read the page: retrying") is a
+- The status bar's freshness ("Updated N s ago", "Stale: last read N ago", "Could not read the page: retrying") is a
   segment of its own that never shrinks or drops. When the bar is too narrow for everything, `fitStatusBar` hides
-  "Times in ..." first, then "Last GitHub check", only as far as the room needs; the queue segments go below 900 px.
+  "Times in ..." first, then "GitHub checked", only as far as the room needs; the queue segments go below 900 px.
 - The first read after the page loads and a manual Refresh each take the change mark just before they read, so a change
   made during the read is seen by the next poll and a Refresh is not followed by a read of the same thing.
 - The change mark moves on any write to the state database, by the service or by a command in a terminal, so a review

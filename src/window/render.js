@@ -1852,14 +1852,17 @@ function reviewingWords(health, fresh, since) {
  * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
  * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
  * the GitHub requests left (only while PRowlet holds background checks back for them), the zone, the usage-limit state
- * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed }`: when the page last heard from the
- * service, when it last read its documents for good, whether the latest poll failed (`stale`: the service cannot be
+ * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed, needs }`: when the page last heard from the
+ * service, when it last read its documents for good, the owl's word while something waits on you (`needs`), whether the latest poll failed (`stale`: the service cannot be
  * reached) and whether the poll works but the documents could not be read (`readFailed`). A narrow window drops the
  * queue and the requests, and the zone and the last GitHub check as far as the room needs (`fitStatusBar`), never the
  * freshness, the usage-limit state or the cost.
  */
 export function statusBarView(health, fresh = null) {
-  const state = barState(health, fresh !== null && fresh.stale)
+  const bar = barState(health, fresh !== null && fresh.stale)
+  // when something waits on you, a running service's first word is the owl's: that is the news
+  const state =
+    bar.class === 'running' && fresh?.needs ? { word: fresh.needs, class: 'needs' } : bar
   const q = health.queue
   const cost = health.today.costUsd
   const seg = (text, cls = 'sb-seg', title = null) => h('span', { class: cls, title }, text)
@@ -1874,7 +1877,7 @@ export function statusBarView(health, fresh = null) {
         ? health.service.running
           ? 'No GitHub check yet'
           : null
-        : `Last GitHub check ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
+        : `GitHub checked ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
   const updated =
     fresh === null
       ? null
@@ -1882,7 +1885,7 @@ export function statusBarView(health, fresh = null) {
         ? `Stale: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
         : fresh.readFailed === true
           ? 'Could not read the page: retrying'
-          : `updated ${ageWords(fresh.now - fresh.readAt)}`
+          : `Updated ${ageWords(fresh.now - fresh.readAt)}`
   return [
     h(
       'span',
@@ -1935,7 +1938,7 @@ export function statusBarView(health, fresh = null) {
     shownZone === undefined ? null : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
     seg(
       health.usageLimit === null
-        ? 'Usage limit: clear'
+        ? 'Usage limit clear'
         : `Usage limit: until ${limitEndWords(health)}`,
       health.usageLimit === null ? 'sb-seg sb-clear' : 'sb-seg',
     ),

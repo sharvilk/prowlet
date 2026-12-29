@@ -25,6 +25,11 @@
   width: 48px;
   height: 48px;
 }
+/* in the corner the head is larger in its ring, so that it reads at this size */
+.at-corner .owl-face {
+  width: 68%;
+  height: 68%;
+}
 .at-small {
   width: 40px;
   height: 40px;

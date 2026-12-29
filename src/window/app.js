@@ -599,6 +599,7 @@ function drawStatus(now) {
     fullReadAt: poll.fullReadAt,
     stale: poll.pulseFailedSince !== null,
     readFailed: poll.pulseFailedSince === null && state.failedSince !== null,
+    needs: owlState(lastInbox).startsWith('needs') ? owlWords(lastInbox) : null,
   })
   const key = JSON.stringify(view)
   if (key === statusShown) return

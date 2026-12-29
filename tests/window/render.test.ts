@@ -138,7 +138,7 @@ type Render = {
     failed: number
     repos: { repo: string; count: number }[]
   }
-  statusBarView(health: unknown): Node[]
+  statusBarView(health: unknown, fresh?: unknown): Node[]
   isPaletteKey(
     event: Record<string, unknown>,
     options?: { dialogOpen?: boolean; mac?: boolean },
@@ -2596,6 +2596,20 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     })
   })
 
+  describe('the first word of the status bar', () => {
+    const fresh = { now: NOW, readAt: NOW, fullReadAt: NOW, stale: false, readFailed: false }
+    const first = (over: Record<string, unknown>, needs: string | null): string => {
+      const texts = build(render.statusBarView({ ...health, ...over }, { ...fresh, needs })).texts
+      return texts[0] ?? ''
+    }
+
+    it("is the owl's word while something waits on you, and the service's own when it holds reviews", () => {
+      assert.equal(first({}, null), 'Running')
+      assert.equal(first({}, 'Needs you, reviewing'), 'Needs you, reviewing')
+      assert.equal(first({ paused: { by: 'you', since: null } }, 'Needs you'), 'Paused')
+    })
+  })
+
   describe('the top bar buttons', () => {
     it('offers Pause while reviewing runs and Resume while it is paused, both through the confirmation action', () => {
       const pause = render.topActionsView(health)
@@ -2659,7 +2673,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const text = words({})
       assert.equal(
         text,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit clear|$1.50 today',
       )
       const cost = build(render.statusBarView(health)).elements.find((e) =>
         e.attrs['class']?.includes('sb-cost'),
@@ -2708,7 +2722,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       })
       assert.equal(
         held,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit clear|$1.50 today',
       )
       assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
       assert.ok(
@@ -3508,7 +3522,7 @@ describe('the frame as built', () => {
           ['2 queued', 'sb-seg q'],
           ['0 backlog', 'sb-seg q'],
           ['0 failed jobs', 'sb-seg q'],
-          ['Usage limit: clear', 'sb-seg sb-clear'],
+          ['Usage limit clear', 'sb-seg sb-clear'],
         ],
       )
     })
