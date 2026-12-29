@@ -371,14 +371,14 @@ flow('lists', async ({ page }, step) => {
       await has(page, 'The retry loop never stops')
       await page.press('j')
       await page.waitFor(
-        'document.querySelector("[data-row][aria-current=true]")?.innerText.includes("acme/api#102")',
+        'document.querySelector("[data-row][aria-current=true]")?.innerText.replace(/\\n(?=[/#])/g, "").includes("acme/api#102")',
         'the second row',
       )
       await has(page, 'A missing await drops the error')
       assert.ok((await page.text('#live')).length > 0, 'the move was not announced')
       await page.press('k')
       await page.waitFor(
-        'document.querySelector("[data-row][aria-current=true]")?.innerText.includes("acme/api#101")',
+        'document.querySelector("[data-row][aria-current=true]")?.innerText.replace(/\\n(?=[/#])/g, "").includes("acme/api#101")',
         'the first row',
       )
       await page.press('Enter')
@@ -931,6 +931,11 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
     assert.ok(!text.includes(server.token), 'the window token is in the page')
     assert.ok(!text.includes('ghp_'), 'a GitHub token is in the page')
     assert.equal(await page.count('#screen input, #screen textarea, #screen select'), 0)
+    const keys = await page.eval<string[]>(
+      `[...document.querySelectorAll('#screen .set-key')].map((k) => k.textContent)`,
+    )
+    assert.ok(keys.length > 10)
+    assert.equal(new Set(keys).size, keys.length, `a setting is listed twice: ${keys.join(' ')}`)
   })
 })
 
@@ -1001,6 +1006,37 @@ flow('pause and resume', async ({ page, server }, step) => {
     await has(page, 'Paused')
     assert.ok((await page.text('#statusbar')).includes('Paused'))
     assert.ok((await page.text('#top-actions')).includes('Resume'))
+  })
+  await step('Resume keeps the keyboard focus on the button that took its place', async () => {
+    await page.eval(`document.querySelector('#top-actions button').focus()`)
+    await page.press('Enter')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    await page.click('#confirm-no')
+    assert.equal(
+      await page.eval(`document.activeElement === document.querySelector('#top-actions button')`),
+      true,
+    )
+  })
+  await step('an action asked for while another is still running is refused in words', async () => {
+    await page.eval(`(() => {
+      window.__fetch = window.fetch
+      window.fetch = (path, options) => options?.method === 'POST'
+        ? new Promise((done) => { window.__answer = () => done(new Response('{}', { status: 500 })) })
+        : window.__fetch(path, options)
+    })()`)
+    await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await page.click('button[data-key="review-pull"]')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    await page.click('#confirm-no')
+    await page.click('#top-actions button')
+    await confirmAndWait(page)
+    await page.press('k', { meta: true })
+    await page.type('Dismiss from my inbox')
+    await page.press('Enter')
+    await waitNotice(page, 'Another action is still running.')
+    await page.eval(`(() => { window.fetch = window.__fetch; window.__answer() })()`)
+    await page.waitFor("!document.querySelector('main[aria-busy]')", 'the answer')
+    await go(page, '#/', title('Home'))
   })
   await step('the alert on Home offers Resume, and it works', async () => {
     await page.waitFor(
@@ -4383,6 +4419,10 @@ flow(
         'the signed-out message',
       )
       await has(page, 'prowlet open')
+      const heading = await page.eval<number>(
+        `parseFloat(getComputedStyle(document.querySelector('#title')).fontSize)`,
+      )
+      assert.ok(heading >= 17, `the heading of the signed-out screen is ${heading}px`)
       assert.equal(await page.count('#screen .message-mark .owl-stage'), 1)
       assert.equal(await page.eval("document.getElementById('confirm').open"), false)
       assert.notEqual((await page.text('#owl-word')).trim(), 'PRowlet cannot be reached')
