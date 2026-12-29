@@ -372,6 +372,11 @@ approved.
 lost, though it found fewer minor ones on one of them. An approval is where a missed problem costs most, so that is where
 the money goes.
 
+**A lost finding.** Where the first reading, or one of the short passes that open unread files, gave an answer that
+could not be read whole, the whole change is traced again before any approval, whatever the efforts and settings; in a
+big review, such a short pass holds the approval instead. A second reading that loses a finding approves nothing. A lost
+finding may have been the one that blocks.
+
 **Settings:** `trace_effort` and `approval_trace_effort` in `[review]`.
 
 ## What you see

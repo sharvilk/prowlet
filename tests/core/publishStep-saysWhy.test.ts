@@ -6,10 +6,11 @@ import { describe, it } from 'node:test'
 import { saysWhyHeld, NOT_APPROVED_WHY } from '../../src/core/approvalGates.js'
 import { MAX_SUMMARY_CHARS } from '../../src/core/notifications.js'
 import type { PrState, StateNote } from '../../src/core/prState.js'
+import type { CleanedFinding } from '../../src/core/publisher.js'
 import { clearState } from '../approvalFixtures.js'
 import { FOLLOWS, finding } from '../findingFixtures.js'
 import { writtenReview } from '../helpers/reviewBody.js'
-import { HEAD, build, nit, outcomeOf } from '../publishStepRig.js'
+import { HEAD, WORKFLOW_DIFF, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
@@ -28,6 +29,7 @@ const fileDiff = (path: string): string[] => [
 
 const DIFF = `${['src/a.ts', 'src/refund.ts', 'src/total.ts'].flatMap(fileDiff).join('\n')}\n`
 
+const WORKFLOW = '.github/workflows/ci.yml'
 const question = finding('q1', { severity: 'minor', mustFix: FOLLOWS })
 
 const reviewed = async (read: string[], state: PrState = PENDING, over: Setup = {}) => {
@@ -49,7 +51,7 @@ describe('a Comment that only the unread files hold', () => {
     const { step, body } = await reviewed(['src/a.ts'])
     assert.match(body, /Not approved: 2 of the 3 changed files were read only in the diff\./)
     assert.match(body, /^Checks are still running\.$/m)
-    assert.doesNotMatch(body, /approval waits|files? (was|were) read in full/)
+    assert.doesNotMatch(body, /approval waits|files? (?:(?:was|were) )?read in full/)
     assert.equal(
       step.notification?.summary,
       'Not approved because: some changed files were reviewed from the diff only.',
@@ -167,5 +169,109 @@ describe('which reasons a Comment that lists findings names', () => {
         'unspecified',
       ],
     )
+  })
+})
+
+/** A Comment with findings, over the same three files, as `over` and `spec` say. */
+async function commented(spec: Parameters<typeof outcomeOf>[0], over: Setup = {}) {
+  const t = build({ ...APPROVE, outcome: outcomeOf({ diff: DIFF, ...spec }), ...over })
+  t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
+  const step = await t.step()
+  return { body: t.w.commented()[0]?.body ?? '', summary: step.notification?.summary ?? '' }
+}
+
+const EVERY = ['src/a.ts', 'src/refund.ts', 'src/total.ts']
+const LEFT = /Not approved: approving is left to the reviewer\./
+const minor = finding('m1', { severity: 'minor', mustFix: FOLLOWS })
+
+describe('what stands to be fixed first', () => {
+  it('is what holds the approval, also where fix_first = false shows no fix', async () => {
+    const { body, summary } = await commented(
+      { read: ['src/a.ts'], kept: [blocker('b1')] },
+      { fixFirst: false },
+    )
+    assert.doesNotMatch(body, /Not approved/)
+    assert.doesNotMatch(summary, /Not approved/)
+  })
+})
+
+describe('a finding the verdict itself holds on', () => {
+  const cases: [string, Parameters<typeof outcomeOf>[0], Setup][] = [
+    ['one the verifier dropped', { read: EVERY, kept: [minor], dropped: [major('d1')] }, {}],
+    [
+      'one lowered to a nit',
+      { read: EVERY, kept: [minor], lowered: [major('l1')] },
+      { loweredHoldsApproval: true },
+    ],
+    [
+      'one a note set aside, while checks run',
+      { read: EVERY, unexamined: [question], noteAside: [{ finding: minor, noteId: 'n1' }] },
+      { prState: PENDING },
+    ],
+  ]
+  for (const [name, spec, over] of cases) {
+    it(`is said of ${name}`, async () => {
+      const { body, summary } = await commented(spec, over)
+      assert.match(body, LEFT)
+      assert.match(summary, /Not approved because: /)
+    })
+  }
+})
+
+describe('a review without its folded part', () => {
+  for (const footerStyle of ['names', 'one_line'] as const) {
+    it(`counts what was read once (${footerStyle})`, async () => {
+      const { body } = await commented(
+        { read: ['src/a.ts'], unexamined: [question] },
+        { footerStyle },
+      )
+      assert.match(body, /2 of the 3 changed files were read only in the diff\./)
+      assert.match(body, /^Only in the diff: `refund\.ts` and `total\.ts`\.$/m)
+      assert.doesNotMatch(body, /files? (?:(?:was|were) )?read in full/)
+    })
+  }
+})
+
+describe('the count of what holds the approval', () => {
+  it('leaves out a file the reading pass opened', () => {
+    const body = writtenReview({
+      notApproved: 'unspecified',
+      heldBy: 'unread',
+      findings: { blocking: [], questions: [question as CleanedFinding], dropped: [], nits: [] },
+      notOpened: ['src/refund.ts'],
+      openedOnly: ['docs/a.md'],
+    })
+    assert.match(body, /Not approved: 1 of the 3 changed files was read only in the diff\./)
+  })
+})
+
+describe('a second reading that lost a finding', () => {
+  const lost = {
+    notApproved: 'light_read' as const,
+    unreadAnswers: [{ reading: 'second' as const, count: 1 }],
+  }
+
+  it('is not said to have failed to finish', () => {
+    const body = writtenReview(lost)
+    assert.match(body, /Not approved: a finding of the second, deeper reading could not be read\./)
+    assert.doesNotMatch(body, /did not finish/)
+    assert.match(writtenReview({ notApproved: 'light_read' }), /did not finish/)
+  })
+})
+
+describe('a long notice to the owner', () => {
+  it('keeps the reason and is cut before it', async () => {
+    const outcome = outcomeOf({
+      diff: WORKFLOW_DIFF,
+      unexamined: [finding('q3', { severity: 'minor', mustFix: FOLLOWS, path: WORKFLOW })],
+    })
+    // what the owner is told ahead of the reason: a second reading that the budget stopped
+    outcome.panel.deepTraceBudget = { leftUsd: 1, totalUsd: 5, setting: 'review_budget_usd' }
+    const t = build({ ...APPROVE, outcome })
+    t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
+    const summary = (await t.step()).notification?.summary ?? ''
+    assert.ok(summary.length <= MAX_SUMMARY_CHARS, String(summary.length))
+    assert.match(summary, /^The final check did not finish: .*\u2026 Not approved because: /)
+    assert.ok(summary.endsWith('secrets or infrastructure).'), summary)
   })
 })

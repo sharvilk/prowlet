@@ -426,6 +426,17 @@ describe('the top-up of a part of a big pull request', () => {
     })
   }
 
+  it('lists once what two lists that each lost one both reported, and counts their reads', async () => {
+    const kept = (JSON.parse(finding('minor')) as { findings: unknown[] }).findings[0] as object
+    const text = JSON.stringify({ findings: [kept, { ...kept, id: 'f2', line: 'two' }] })
+    const { panel } = await run((listed) => ({ text, reads: listed }), {}, 'always')
+    const record = panel.lenses.find((lens) => lens.lens === 'top-up')
+    assert.ok(record?.ran === true)
+    assert.equal(record.findings, 1)
+    assert.ok(record.readCalls > 0)
+    assert.equal(panel.blocking.filter((one) => one.lens === 'top-up').length, 1)
+  })
+
   it('asks in short lists until the part is read', async () => {
     const { panel, asked } = await run(() => ({}))
     assert.deepEqual(sizes(asked), [8, 8, 4])

@@ -88,8 +88,7 @@ import {
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
-import { fixFirstIds } from './reviewTextInput.js'
-import { unreadAnswers } from './lensLine.js'
+import { SECOND_LOST, lostInSecondReading, unreadAnswers } from './lensLine.js'
 import type { UnreadAnswer } from './lensLine.js'
 import {
   FORBIDDEN_TOOL_REASON,
@@ -98,6 +97,7 @@ import {
   approvalWhy,
   isOwnPull,
   heldByScan,
+  heldByVerdict,
   noteAsideHolds,
   scanVerdict,
   approvesWithMinors,
@@ -715,7 +715,9 @@ function heldByOf(
 ): { heldBy?: NotApprovedWhy } {
   if (decision.kind !== 'comment' || decision.reason !== 'findings') return {}
   if (decision.notApproved !== undefined) return {}
-  const why = approvalWhy(policyInput, approvalEnabled)
+  const gate = approvalWhy(policyInput, approvalEnabled)
+  // the state notes say the state themselves, so what the verdict holds on is named beside them
+  const why = gate === null || gate === 'state' ? (heldByVerdict(policyInput) ?? gate) : gate
   return why === null ? {} : { heldBy: why }
 }
 
@@ -1215,10 +1217,19 @@ export const MERGED_NOTICES = {
 } as const
 
 /** A merged notice cut to what a row keeps, between words. */
-function wholeWords(summary: string): string {
-  if (summary.length <= MAX_SUMMARY_CHARS) return summary
-  const cut = summary.slice(0, MAX_SUMMARY_CHARS)
+function wholeWords(summary: string, max = MAX_SUMMARY_CHARS): string {
+  if (summary.length <= max) return summary
+  const cut = summary.slice(0, max)
   return `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,;:.]$/, '')}\u2026`
+}
+
+/** `before`, then `last`: where both do not fit, `before` is what is cut. */
+function endingWith(before: string, last: string): string {
+  if (before === '') return wholeWords(last)
+  // the space between them and the mark of the cut
+  const room = MAX_SUMMARY_CHARS - last.length - 2
+  const fits = before.length + 1 + last.length <= MAX_SUMMARY_CHARS
+  return `${fits ? before : wholeWords(before, room)} ${last}`
 }
 
 /** A notice of a merged pull request says that first, whatever it goes on to say. */
@@ -1969,14 +1980,11 @@ function approvalFollows(input: PublishStepInput, p: Plan): boolean {
 }
 
 /** The owner's words for what holds a Comment with nothing to fix first; empty where the Comment names nothing. */
-function heldClause(input: PublishStepInput, p: Plan): string {
+function heldClause(p: Plan): string {
   if (p.heldBy === undefined || !saysWhyHeld(p.heldBy)) return ''
-  const fix = fixFirstIds({
-    fixFirst: input.fixFirst !== false,
-    headline: 'findings',
-    findings: p.findings,
-  })
-  return fix.size > 0 ? '' : `${REASON_PREFIX}${notApprovedSentence(p.heldBy, [])}.`
+  // as in the Comment: what must be fixed first is what holds it, whether or not it is shown as a fix
+  if ((p.findings.fixFirst?.length ?? 0) > 0) return ''
+  return `${REASON_PREFIX}${notApprovedSentence(p.heldBy, [])}.`
 }
 
 export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
@@ -1997,6 +2005,10 @@ function posted(
 ): PublishStepResult {
   const decision = p.decision
   const { holds, heldMinors } = keptHold(input, p, notApprovedWhy, checksRunningOnly)
+  const reasonText =
+    notApprovedWhy === 'light_read' && lostInSecondReading(unreadAnswers(input.panel.lenses))
+      ? SECOND_LOST
+      : notApprovedText
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
   // A second reading that stopped at the budget names the setting here, to the owner alone.
@@ -2022,7 +2034,7 @@ function posted(
                     notApprovedWhy === 'taken_off' ||
                     notRequested === 'taken_off'
                   ? undefined
-                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds && approvalFollows(input, p) ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
+                  : `${REASON_PREFIX}${reasonText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds && approvalFollows(input, p) ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
     p,
   )
   // said on its own where the summary is about something else
@@ -2031,8 +2043,8 @@ function posted(
       ? said
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   // the reason the Comment itself names where the decision gave none follows what the line says otherwise
-  const held = notApprovedText === undefined ? heldClause(input, p) : ''
-  const told = held === '' ? finished : wholeWords([finished, held].filter(Boolean).join(' '))
+  const held = notApprovedText === undefined ? heldClause(p) : ''
+  const told = held === '' ? finished : endingWith(finished ?? '', held)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',

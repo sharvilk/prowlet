@@ -434,6 +434,19 @@ export function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotAp
 }
 
 /**
+ * What in the verdict itself, and in no gate, keeps a review with findings from being approved; null where nothing does.
+ * It only words the review.
+ */
+export function heldByVerdict(input: PolicyInput): NotApprovedWhy | null {
+  const { verdict } = input
+  const approval = approvalOf(input)
+  if (holdingDroppedOf(verdict, approval) > 0) return 'dropped'
+  if (verdict.lowered > 0 && loweredHoldsOf(approval)) return 'lowered'
+  const noted = heldByNote(verdict) && noteAsideHolds(approval?.noteAsideHoldsApproval)
+  return noted ? 'note_set_aside' : null
+}
+
+/**
  * Whether the note rule alone stands between this review and an approval: a note set a finding aside, the repository
  * holds an approval for that, and every approval gate would let the review approve without it. Where the repository
  * does not post, or the queue is paused, that is a matter of the mode and not of the review, so it does not count as

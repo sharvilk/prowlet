@@ -102,7 +102,7 @@ import {
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
-import type { Finding, MustFix, Severity, TextSignals } from './findings.js'
+import type { Finding, LeftOut, MustFix, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
 import {
   parseFindings,
@@ -113,7 +113,7 @@ import {
 } from './passOutput.js'
 import type { FollowupAnswer, Unusable } from './passOutput.js'
 import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
-import { makePanelResult } from './panelResult.js'
+import { alsoLost, makePanelResult } from './panelResult.js'
 import type {
   FixedCounts,
   DismissedFinding,
@@ -122,7 +122,6 @@ import type {
   FindingGroup,
   LensName,
   LensRecord,
-  LostFindings,
   PanelFinding,
   PanelResult,
   PassRecord,
@@ -677,19 +676,6 @@ function lookupCount(calls: readonly ToolCall[]): { lookups?: number } {
   const lookups = calls.filter((call) => call.lookup === true).length
   return lookups === 0 ? {} : { lookups }
 }
-
-/** What two answers of one pass lost, together; the first one's reason stands. */
-function alsoLost(
-  before: LostFindings | undefined,
-  lost: LostFindings | undefined,
-): LostFindings | undefined {
-  if (before === undefined || lost === undefined) return before ?? lost
-  return { count: before.count + lost.count, reason: before.reason }
-}
-
-/** The mark a lens record carries for findings that could not be read; nothing when all were. */
-const lostMark = (lost: LostFindings | undefined): { leftOut?: LostFindings } =>
-  lost === undefined ? {} : { leftOut: { count: lost.count, reason: lost.reason } }
 
 /** The lenses' own cost, Reads and findings, for the record. */
 function readCount(calls: readonly ToolCall[]): number {
@@ -1457,7 +1443,7 @@ async function runPasses(
         findings: traced.length,
         costUsd: ran.chargedUsd,
         readCalls: readCount(ran.value.toolCalls),
-        ...lostMark(answer.leftOut),
+        ...(answer.leftOut === undefined ? {} : { leftOut: answer.leftOut }),
       })
     } else {
       if (!ran.ok) {
@@ -1642,7 +1628,7 @@ async function runPasses(
     let answered = 0
     let unfinished = 0
     const total = { findings: 0, costUsd: 0, readCalls: 0 }
-    let lost: LostFindings | undefined
+    let lost: LeftOut | undefined
     let unusable: Unusable | undefined
     let ended: PanelReviewResult | null = null
     /** The passes a list shares the money with. */
@@ -1724,7 +1710,7 @@ async function runPasses(
         ran: true,
         ...total,
         ...(unfinished === 0 ? {} : { unfinished }),
-        ...lostMark(lost),
+        ...(lost === undefined ? {} : { leftOut: lost }),
       })
     } else if (asked > 0) {
       lensRecords.push({
@@ -2554,7 +2540,7 @@ async function runPasses(
   overBudget = false
   rereading = true
   let secondUnusable: Unusable | undefined
-  let secondLost: LostFindings | undefined
+  let secondLost: LeftOut | undefined
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
   const unread = (): PanelReviewResult => {
     lensRecords.push({
@@ -2562,7 +2548,7 @@ async function runPasses(
       ran: false,
       why: 'did not finish',
       ...(secondUnusable === undefined ? {} : { unusable: secondUnusable }),
-      ...lostMark(secondLost),
+      ...(secondLost === undefined ? {} : { leftOut: secondLost }),
     })
     now = standing()
     return done({

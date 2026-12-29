@@ -3034,7 +3034,7 @@ wait for one that cannot come:
 
 | Reason | What a posted Comment with findings says |
 | --- | --- |
-| `unread`, `big_unopened` | `Not approved: 5 of the 22 changed files were read only in the diff.`, which takes the place of the sentence that counts the files read (a large pull request: the sentence for its reason) |
+| `unread`, `big_unopened` | `Not approved: 5 of the 22 changed files were read only in the diff.`, which takes the place of the sentence that counts the files read (a large pull request: the sentence for its reason). A file only the reading pass opened is not counted, as it does not hold the approval |
 | `label`, `closed`, `base_moved`, `head_moved`, `request_standing` | the reason's own sentence |
 | `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
 | the other `big_*` | what a short Comment says of a large pull request |
@@ -3043,8 +3043,13 @@ wait for one that cannot come:
 | `scan_signal`, `hidden_in_code` | the review opens with them |
 | `switch_off`, `owner_switch_off`, `not_opted_in`, `not_posting`, `paused`, `skipped`, `stale_rule`, `own_review`, `taken_off` | nothing: these are the owner's own matters |
 
-`heldBy` only words the review and the notice (`Not approved because: ...`, after what the line says otherwise). It
-decides nothing: no verdict, hold or request reads it.
+`heldBy` only words the review and the notice (`Not approved because: ...`, after what the line says otherwise; where
+both do not fit in the notice, what comes before the reason is cut). It decides nothing: no verdict, hold or request
+reads it. It is the first approval gate that does not hold; where none does, or only the pull request's state, it is what
+the verdict itself holds on (`heldByVerdict`): `dropped`, `lowered` or `note_set_aside`.
+
+While something must be fixed first, no reason of this kind is said, also with `fix_first = false`, which only stops
+showing it as a fix.
 
 A state note that says an approval waits (`; approval waits for them.`) keeps those words only under a short Comment
 that the state alone holds back and an approval follows. Everywhere else, a draft included, the claim is cut
@@ -3637,6 +3642,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `PRowlet read the changes and found nothing.` (own pull request) | `✅ Nothing to fix`, `All N files read, ...` |
 | `Not approved because: ....` | lead `Not approved: ....`; not said when something has to be fixed |
 | second reading did not finish | lead `Not approved: the second, deeper reading did not finish. ...` |
+| second reading lost a finding | lead `Not approved: a finding of the second, deeper reading could not be read. Ask for the review again to run it.` |
 | second reading never run | lead keeps its own sentence, `... did not run the final, more thorough check ...` |
 | `N changed files were reviewed from the diff only` | lead `N of M files were read in full, ...` |
 | `N nits; listed in the closed section at the end.` | the `N nits` fold |
@@ -8054,11 +8060,27 @@ whole answer at the first bad entry.
              │                        the pass's Reads prove no file read
              │                        trace: not "traced", so the second reading runs before an approval
              │                        second trace: `deepTrace: failed`, no approval
-             │                        top-up list: its files stay unread and are asked for as after a failed list
+             │                        top-up list: its files stay unread and are asked for as after a failed list;
+             │                        the whole change is traced again before an approval (a big review is held)
              └─ wrong as a whole ──► `ran: false`, `did not finish`, `unusable: <reason>`
 ```
 
-**The rule:** no approval rests on a trace that lost a finding, since the lost one may have been the blocker.
+**The rule:** no approval of any kind rests on a trace, a second reading or a top-up list that lost a finding, or whose
+answer could not be used, since the lost one may have been the blocker. No setting changes this.
+
+| What lost it | Ordinary review | Large review |
+| --- | --- | --- |
+| trace | the whole change is traced again before an approval | `big_pass_failed` |
+| top-up list | the whole change is traced again before an approval, also when the files were opened later | `big_pass_failed` |
+| second reading | `deepTrace: failed` | `deepTrace: failed` |
+
+Where the second reading is due and nothing is left of the budget, it does not run and nothing is approved.
+
+In the posted review a check that counts for these readings ("broken flows") never reads as "nothing found" when one of
+their findings was lost: `broken flows (1 could not be read)`, `broken flows (2 nits, 1 could not be read)`. Without the
+folded part (`footer_style = "names"` or `"one_line"`) a loss that no check line says is said in a note, once. When the
+second reading lost a finding, the sentence under the title and the owner's notice say `a finding of the second, deeper
+reading could not be read`, not that it did not finish.
 
 | Where it is said | Lost entries | Whole answer unused |
 | --- | --- | --- |
@@ -8994,6 +9016,7 @@ letters, digits, `.`, `_` and `-` (any other name reads "a required workflow").
 | `behind` unknown, unless `requiresUpToDate` is `no` | `Whether the branch is behind its base could not be read.` |
 | `requiresUpToDate` unknown | `Whether the base requires an up-to-date branch could not be read.` |
 | `staleApprovalRule` `off` / `unreadable` | `The base branch does not dismiss approvals when new commits are pushed.` / `Whether the base branch dismisses approvals on new commits could not be read.` |
+
 The words `; approval waits for ...` are written only where an approval follows; see "A Comment that lists findings and
 has nothing to fix first".
 

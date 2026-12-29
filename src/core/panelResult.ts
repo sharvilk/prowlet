@@ -126,8 +126,14 @@ export type FindingGroup = {
   split: boolean
 }
 
-/** How many findings of a pass's answer could not be read, and what was wrong with the first. */
-export type LostFindings = Pick<LeftOut, 'count' | 'reason'>
+/** What two answers of one pass lost, together; the first one's reason stands. */
+export function alsoLost(
+  before: LeftOut | undefined,
+  lost: LeftOut | undefined,
+): LeftOut | undefined {
+  if (before === undefined || lost === undefined) return before ?? lost
+  return { count: before.count + lost.count, reason: before.reason }
+}
 
 export type LensRecord =
   | {
@@ -140,7 +146,7 @@ export type LensRecord =
       /** How many of the top-up's lists did not finish while others answered; absent when all did. */
       unfinished?: number
       /** Findings of this pass that could not be read and are not in the review. No approval rests on a trace with any. */
-      leftOut?: LostFindings
+      leftOut?: LeftOut
     }
   | {
       lens: LensName
@@ -149,7 +155,7 @@ export type LensRecord =
       /** Set when the pass finished and nothing of its answer could be used. */
       unusable?: Unusable
       /** As above, for a second reading that did not count because it lost findings. */
-      leftOut?: LostFindings
+      leftOut?: LeftOut
     }
 
 /** One claude run of the panel. */

@@ -224,7 +224,6 @@ export const REDACTED_NOTE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
 const UNLINKED_NOTE = 'This review is long, so its places are not linked.'
 /** The words with which the sentences under the title count what was read. */
-const IN_FULL = 'read in full'
 const COUNTS_READ = /read in full|nothing of it was read|read only in the diff\./
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
@@ -501,12 +500,13 @@ function lastTime(since: ReviewTextInput['since']): string | null {
 }
 
 /** That files left to the diff hold the approval, with how many where they can be counted. */
-function unreadSentence({ total, inFull, big, nothingToOpen }: ReadAmount): string {
-  const only = total - inFull
+function unreadSentence({ total, inFull, big, diffOnly, nothingToOpen }: ReadAmount): string {
+  // a file the reading pass opened was not reviewed, but it is not what holds the approval
+  const only = total - inFull - diffOnly.filter((file) => file.mark === 'opened').length
   if (big !== undefined || only <= 0) {
     return 'Not approved: some changed files were reviewed from the diff only.'
   }
-  if (inFull === 0) return 'Not approved: no changed file was read in full.'
+  if (only === total) return 'Not approved: no changed file was read in full.'
   // files with nothing to open are changed ones too, and are not among these
   const files = nothingToOpen?.length ? 'files' : 'changed files'
   return `Not approved: ${only} of the ${total} ${files} ${plural(only, 'was', 'were')} read only in the diff.`
@@ -1132,7 +1132,7 @@ function readNote(input: ReviewTextInput, said: string, at: Places): string | nu
   // the lead has said that nothing was read, and the comments of a later approval stand in an earlier review
   if (readAll(read) || result === 'approved_later' || read.big?.nothingLooked === true) return null
   const files = leftToDiff(input, at)
-  if (said.includes(IN_FULL)) return files === '' ? null : `Only in the diff: ${files}.`
+  if (COUNTS_READ.test(said)) return files === '' ? null : `Only in the diff: ${files}.`
   const count = capital(readWords(read))
   if (files === '') return `${count}.`
   return read.inFull === 0 ? `${count}; only in the diff: ${files}.` : `${count}, not ${files}.`

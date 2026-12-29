@@ -620,11 +620,7 @@ describe('validateFindingsKeeping', () => {
       r.value.findings.map((f) => f.id),
       ['f1', 'f4'],
     )
-    assert.deepEqual(r.leftOut, {
-      count: 2,
-      reason: 'bad-line',
-      detail: 'finding 2: "line" is not a line number',
-    })
+    assert.deepEqual(r.leftOut, { count: 2, reason: 'bad-line' })
   })
 
   it('says nothing was left out of an exact answer, and gives what validateFindings gives', () => {

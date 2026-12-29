@@ -29,6 +29,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   diff, and no longer says an approval waits for the checks when none will follow.
 - One finding that cannot be read no longer throws away everything the trace or the extra reading found: the others are
   kept, the review says how many were lost, and it is not approved until the change has been traced again in full.
+- A change is no longer approved when one of the short passes that open unread files lost a finding, unless the change
+  is traced again in full first; a large pull request is then not approved.
+- "Checked for" no longer reads "nothing found" for a check that found something which could not be read.
 - A list, a table or the side column no longer jumps back to its top when the window reads again, and opened parts of a
   pull request stay open.
 - When PRowlet stops, the owl, Home and the status bar say so at the same moment.

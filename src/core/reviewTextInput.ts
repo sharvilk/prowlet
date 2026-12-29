@@ -29,6 +29,7 @@ import type {
   Since,
 } from './publisher.js'
 import type { FileKind } from './fileKinds.js'
+import { SECOND_LOST, lostInSecondReading } from './lensLine.js'
 import type { UnreadAnswer } from './lensLine.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import type {
@@ -343,9 +344,14 @@ function readOf(input: TextSource): ReadAmount {
   }
 }
 
-/** The second reading that an approval needs is missing: it either did not finish or was never run. */
-function secondReading(why: TextSource['notApproved']): NotApproved | null {
-  if (why === 'light_read') return { kind: 'second_reading' }
+/** The second reading that an approval needs is missing: it did not finish, lost a finding or was never run. */
+function secondReading(input: TextSource): NotApproved | null {
+  const why = input.notApproved
+  if (why === 'light_read') {
+    return lostInSecondReading(input.unreadAnswers ?? [])
+      ? { kind: 'because', reason: `${SECOND_LOST}. Ask for the review again to run it` }
+      : { kind: 'second_reading' }
+  }
   if (why !== 'not_reread') return null
   const reason = `${NOT_APPROVED_SENTENCES.not_reread}. Ask for the review again to run it`
   return { kind: 'because', reason }
@@ -385,9 +391,11 @@ function gateReason(
 function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): NotApproved | null {
   const why = input.notApproved
   if (input.merged !== null || input.own) return null
-  const second = secondReading(why)
+  const second = secondReading(input)
   if (input.headline === 'findings') {
     if (second !== null || fixing) return second
+    // with `fix_first = false` nothing is shown as a fix, but what must be fixed first still is what holds it
+    if ((input.findings.fixFirst?.length ?? 0) > 0) return null
     if (waitsForChecks(input, posted)) return checksRunning(input)
     // asked for again, nothing waits: the checks are the reason and no approval is promised
     if (posted && why === 'state' && onlyChecksRunning(input.stateNotes)) {

@@ -246,14 +246,14 @@ async function published(spec: Spec = {}) {
 type Published = Awaited<ReturnType<typeof published>>
 
 /** Not approved for want of the second reading: a Comment that says so, and no hold that could approve later. */
-function assertHeld(t: Published): void {
+function assertHeld(t: Published, said = SAID, why = WHY): void {
   assert.equal(t.panel.deepTrace !== 'done', true)
   assert.deepEqual(t.rig.w.approved(), [], 'no approval')
   assert.equal(t.rig.w.commented().length, 1)
   const body = t.rig.w.commented()[0]?.body ?? ''
-  assert.ok(body.includes(SAID), body)
+  assert.ok(body.includes(said), body)
   assert.doesNotMatch(body, /review_budget_usd/)
-  assert.equal(t.step.notification?.summary, `Not approved because: ${WHY}.`)
+  assert.equal(t.step.notification?.summary, `Not approved because: ${why}.`)
   assert.equal(t.step.outcome?.holdsApproval, undefined)
 }
 
@@ -294,7 +294,8 @@ describe('a reading that lost a finding', () => {
     })
     assert.equal(t.panel.deepTrace, 'failed')
     assert.deepEqual(t.panel.nits.map((f) => f.title).sort(), ['kept nit', 'second nit'])
-    assertHeld(t)
+    const lost = 'a finding of the second, deeper reading could not be read'
+    assertHeld(t, `Not approved: ${lost}. Ask for the review again to run it.`, lost)
   })
 })
 

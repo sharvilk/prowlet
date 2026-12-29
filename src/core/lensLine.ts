@@ -56,6 +56,12 @@ export function unreadAnswers(lenses: readonly LensRecord[]): UnreadAnswer[] {
   )
 }
 
+/** Why an approval is held when the second reading finished and a finding of it was lost. */
+export const SECOND_LOST = 'a finding of the second, deeper reading could not be read'
+
+export const lostInSecondReading = (answers: readonly UnreadAnswer[]): boolean =>
+  answers.some(({ reading, count }) => reading === 'second' && count !== undefined)
+
 /** One sentence for each reading not read whole; readings with no usable answer at all share one. */
 export function unreadSentences(answers: readonly UnreadAnswer[]): string[] {
   const unusable = answers.flatMap(({ reading, count }) => (count === undefined ? [reading] : []))

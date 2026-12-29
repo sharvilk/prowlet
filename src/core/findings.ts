@@ -6,13 +6,13 @@
 //               prose also escaped so nothing in it can render as a link, image, tag or code)
 //            ─► anchored against the diff ─► Finding[] with a count of what was removed
 //
-// Anything that is not exactly this shape rejects the whole answer, so a half-understood answer is
-// never half-used, except for the passes a review can go on without (`validateFindingsKeeping`), which
-// keep the findings that are exact and count the rest. The one softer outcome of an entry is anchoring: a finding about a file the diff shows, at a
-// line it does not show, is kept as a general finding (to be posted in the combined comment) rather
-// than lost. A finding about a plain path the diff does not change is kept with no line and marked as
-// outside the diff (outsideDiff.ts), a few per answer at most. Any other path the diff does not show
-// rejects the answer: the model made it up or misread the diff.
+// Anything that is not exactly this shape rejects the whole answer, so a half-understood answer is never half-used,
+// except for the passes a review can go on without (`validateFindingsKeeping`), which keep the findings that are exact
+// and count the rest. The one softer outcome of an entry is anchoring: a finding about a file the diff shows, at a line
+// it does not show, is kept as a general finding (to be posted in the combined comment) rather than lost. A finding
+// about a plain path the diff does not change is kept with no line and marked as outside the diff (outsideDiff.ts), a
+// few per answer at most. Any other path the diff does not show rejects the answer: the model made it up or misread the
+// diff.
 
 import { findDiffFile, findRenamedAway, rangeInDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
@@ -721,9 +721,8 @@ function readFinding(
 export type LeftOut = {
   /** How many findings of the answer could not be read. */
   count: number
-  /** What was wrong with the first of them, and where: a position and a field, never what the model wrote. */
+  /** What was wrong with the first of them. */
   reason: RejectionReason
-  detail: string
 }
 
 /** The list of an answer read entry by entry. `keepGoing` leaves an entry that cannot be read out, and counts it. */
@@ -752,7 +751,7 @@ function readList(
     const read = readFinding(item, position, diff, source, inCommit, { ids, outside })
     if (!read.ok) {
       if (!keepGoing) return read
-      leftOut ??= { count: 0, ...read.rejection }
+      leftOut ??= { count: 0, reason: read.rejection.reason }
       leftOut.count++
       continue
     }
