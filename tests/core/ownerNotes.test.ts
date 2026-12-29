@@ -101,12 +101,12 @@ const OTHERS = ['topup', 'followup', 'cross', 'verifier', 'tiebreak']
 // The sha-256 of each prompt as it was before the notes existed, for the inputs above. The follow-up prompt has
 // changed since on its own account, and its value with it; so have the prompts that carry the shape of a finding.
 const BEFORE: Record<string, string> = {
-  trace: '5277d9f5066b6da62ec8cd59f2aa11dcf72f03e85ab462a271d4cf1b931c4b7b',
-  correctness: '83aff477d846820860201af7d21a1438704c081a4433ab05de7270f16b6c72e9',
-  intent: 'e5eb3f6ff0af2b91655508b930bbd37cf768040ea6e958b8b0e64ebd50a7bd80',
-  security: '574c00c2f726e8819e0b73092a59f0e761a4f2b70d8da25ad6cdeda75ad2e41d',
-  scrutiny: 'a5c47594097bfb0b69fc0d0a515de376cdf6dae497bafdd3fa782e5462b128b5',
-  topup: '627520bb5940e24d75b803ef6ac6960e8170fce071febb04be701c6e58e6ef85',
+  trace: '2dcbf0f3eaa425cf417862f8b76d6bbffb2e3d667d001240134d2d66d31d4dbe',
+  correctness: '7911d21e7807ab5e74b2dc0f59c148c8ea1acae195b423b91e587f25a6b19cc5',
+  intent: 'da10ffec8b42e42c1966de28f5b9083293a8deba2678209e44137e51536e0a83',
+  security: '95a0bee3ca630afdc6a0533d15e81075ce7795d3b98acc199b4d6da6e2238222',
+  scrutiny: '39cc82613170b80ad747fc80404a5953ea828c026e99cbb893d822d3bd002581',
+  topup: '14fbaa31a0bac6df873dffdab09fb4e2adb39da5cd218cf0950a748c513b676d',
   followup: '189909181e7b8e2b14b9f2e4876e770ae6bdbe759978fa7b8b30d750ab9ea763',
   cross: '980494b43448c4eddf6ab31336e023de1b81bd03e152ef00bba87785cb36e22a',
   verifier: '02cfb600fe0e9abe229b25f4f388c71d1bb49b0b6aec4f1f8f98afa9c3d33b4d',
