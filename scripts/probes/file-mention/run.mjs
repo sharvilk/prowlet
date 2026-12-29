@@ -5,12 +5,13 @@
  *
  *   the environment alone    engineEnv.ts                 the word must not come back
  *   the prompt step alone    promptText.ts                the word must not come back
- *   the control              neither, the plain spelling  it comes back while Claude Code does this at all
+ *   the control              neither                      it comes back while Claude Code takes that spelling
  *
  * node scripts/probes/file-mention/run.mjs      (after `pnpm build`; a few cents on the signed-in account)
  *
- * Exits 1 when either lock let a file through or a question got no answer, and 2 when the control did not get the file:
- * then this Claude Code no longer does it, or the probe proves nothing. Run it at every bump of Claude Code.
+ * Exits 1 when either lock let a file through or a question about a lock got no answer, and 2 when a control did not get
+ * the file: then this Claude Code no longer takes that spelling, or the probe proves nothing for it. Run it at every bump
+ * of Claude Code.
  */
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -79,21 +80,20 @@ try {
       ([name]) => !/^CLAUDE_CODE_DISABLE_(ATTACHMENTS|FILE_MENTIONS)$/.test(name),
     ),
   )
-  const control = await ask(promptFor(SPELLINGS.plain), open)
   const rows = await Promise.all(
     Object.entries(SPELLINGS).map(async ([name, mention]) => ({
       name,
       environment: await ask(promptFor(mention), locked),
       step: await ask(withoutFileMentions(promptFor(mention)), open),
+      control: await ask(promptFor(mention), open),
     })),
   )
-  console.log(`the control, with neither lock: ${say(control)}`)
-  for (const { name, environment, step } of rows)
+  for (const { name, environment, step, control } of rows)
     console.log(
-      `${name}: the environment alone ${say(environment)}, the prompt step alone ${say(step)}`,
+      `${name}: with neither lock ${say(control)}; the environment alone ${say(environment)}; the prompt step alone ${say(step)}`,
     )
   const held = rows.every((row) => row.environment === false && row.step === false)
-  process.exitCode = !held ? 1 : control === true ? 0 : 2
+  process.exitCode = !held ? 1 : rows.every((row) => row.control === true) ? 0 : 2
 } finally {
   rmSync(folder, { recursive: true, force: true })
 }
