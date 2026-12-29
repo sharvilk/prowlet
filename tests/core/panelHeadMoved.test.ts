@@ -261,7 +261,7 @@ describe('a review whose pull request was closed or merged', () => {
       headMoved: head.headMoved,
     })
     assert.ok(open.result.ok && merged.result.ok)
-    assert.equal(merged.passes(), open.passes() - 1, 'the read pass was not started')
+    assert.equal(merged.passes(), open.passes() - 2, 'neither try of the read pass was started')
     assert.equal(head.calls.n, 0)
   })
 
@@ -271,10 +271,11 @@ describe('a review whose pull request was closed or merged', () => {
     const lenses = (await run(two, { topup: 'never' })).passes()
     for (const [topup, extra] of [
       ['for_approval', 0],
-      ['always', 1],
+      ['always', 2],
     ] as const) {
       const options = { topup, approvalPossible: true }
-      assert.equal((await run(two, options)).passes(), lenses + 1, `${topup}, open`)
+      // the file neither try opens is asked for twice
+      assert.equal((await run(two, options)).passes(), lenses + 2, `${topup}, open`)
       const after = await run(two, { ...options, pullEnded: merged })
       assert.equal(after.passes(), lenses + extra, `${topup}, merged`)
     }

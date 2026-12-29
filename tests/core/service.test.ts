@@ -15,6 +15,7 @@ import {
   systemdUnit,
   waitForHeartbeat,
 } from '../../src/core/service.js'
+import { TOPUP_MAX_ASKS, TOPUP_MAX_BATCHES } from '../../src/core/topUp.js'
 import { LOG, PLIST, UNIT, ran, rig } from '../setup-rig.js'
 
 const PIN = '[github]\naccount = "octo-owner"\n'
@@ -1000,7 +1001,7 @@ describe('a long review is still life', () => {
         checkoutLimitMs(timeouts) +
         timeouts.traceMs +
         4 * timeouts.lensMs +
-        timeouts.topupMs +
+        TOPUP_MAX_BATCHES * timeouts.topupMs +
         timeouts.crossMs +
         2 * Math.max(timeouts.lensMs, timeouts.crossMs, timeouts.verifyMs) +
         4 * timeouts.verifyMs +
@@ -1009,11 +1010,11 @@ describe('a long review is still life', () => {
         timeouts.crossMs +
         2 * timeouts.verifyMs +
         timeouts.tiebreakMs +
-        READ_PASS_TIMEOUT_MS
+        TOPUP_MAX_ASKS * READ_PASS_TIMEOUT_MS
       assert.ok(reviewLimitMs(timeouts) > needed)
       assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
     }
-    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 297 * 60_000)
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 374 * 60_000)
   })
 
   const claimedMinutesAgo = async (minutes: number, config: string | null) => {
@@ -1031,13 +1032,13 @@ describe('a long review is still life', () => {
     return r.prowlet('service', 'install')
   }
 
-  it('a review claimed 330 minutes ago counts only when [timeouts] allow a review that long', async () => {
+  it('a review claimed 390 minutes ago counts only when [timeouts] allow a review that long', async () => {
     const raised = `${PIN}[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n`
-    const kept = await claimedMinutesAgo(330, raised)
+    const kept = await claimedMinutesAgo(390, raised)
     assert.equal(kept.code, 0)
     assert.ok(kept.out.includes('busy with a review'), kept.out)
     for (const config of [`${PIN}[watch]\nallow = "all"\n`, null, 'not toml [[[']) {
-      const dead = await claimedMinutesAgo(330, config)
+      const dead = await claimedMinutesAgo(390, config)
       assert.equal(dead.code, 1, String(config))
       assert.ok(dead.err.includes('no recent successful pass'), dead.err)
     }
@@ -1053,7 +1054,7 @@ describe('a stale review row is not life', () => {
       startedWith: 'current',
     })
     r.store.saveCheck(CHECK, JOB)
-    r.store.claimNext(r.clock.now() - 5 * 3_600_000)
+    r.store.claimNext(r.clock.now() - 7 * 3_600_000)
     const { code, err } = await r.prowlet('service', 'install')
     assert.equal(code, 1)
     assert.ok(err.includes('no recent successful pass'), err)

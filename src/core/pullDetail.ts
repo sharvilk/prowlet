@@ -257,8 +257,12 @@ const found = (n: number): string => (n === 0 ? 'nothing found' : `${n} found`)
 /** What a pass found, from what the record holds; null when the record says nothing about that pass. */
 function resultOf(pass: string, record: StoredReviewRecord): string | null {
   const lens = record.lenses.find((l) => l.lens === pass)
-  if (lens !== undefined)
-    return lens.ran ? found(lens.findings ?? 0) : `not run: ${lens.why ?? 'no reason kept'}`
+  if (lens !== undefined) {
+    if (!lens.ran) return `not run: ${lens.why ?? 'no reason kept'}`
+    return lens.why === null
+      ? found(lens.findings ?? 0)
+      : `${found(lens.findings ?? 0)}; ${lens.why}`
+  }
   if (pass === 'verifier') {
     const dropped = record.findings.filter((f) => !f.kept).length
     const kept = record.findings.length - dropped

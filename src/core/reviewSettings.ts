@@ -73,6 +73,9 @@ export type ReviewSettings = {
 
 export type LensesDisagree = 'tiebreak' | 'hold'
 
+/** A pull request with this many changed files or more is reviewed in parts, unless the owner says otherwise. */
+export const DEFAULT_BIG_MIN_FILES = 100
+
 export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   trace: true,
   traceModel: 'opus',
@@ -83,7 +86,7 @@ export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
   tiebreakEffort: 'xhigh',
   lensesDisagree: 'tiebreak',
   bigMinLines: 3000,
-  bigMinFiles: 100,
+  bigMinFiles: DEFAULT_BIG_MIN_FILES,
   bigReviewBudgetUsd: 30,
   lookups: false,
 }

@@ -21,7 +21,8 @@
 // Failures: only what ends any review ends this one (a stop, a moved head, a limit, the tripwire), and a run in
 // which no finder of any part finished. When any pass of such a run ran out of money the failure is `budget`, which
 // is not retried and names the setting to raise. Three failed passes in a row that are not about money also end it while
-// nothing has been read; after that, no more parts start, and what was read is posted and never approved.
+// nothing has been read; after that, no more parts start, and what was read is posted and never approved. A failed pass
+// of a part's top-up is not counted among them.
 
 import { bigFacts, isBig } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
@@ -35,6 +36,7 @@ import {
   mapBlock,
   skimmedPrompt,
 } from './bigPrompts.js'
+import { passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
 import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
@@ -53,9 +55,12 @@ import {
   scrutinyPrompt,
   securityPrompt,
   topUpPrompt,
+  type TopUpTarget,
   tracePrompt,
 } from './prompts.js'
-import type { IntentInput, PromptNote, TopUpTarget } from './prompts.js'
+import type { IntentInput, PromptNote } from './prompts.js'
+import { inBatches, listAhead, starvesTheChecks, topUpTargets, unrepeated } from './topUp.js'
+import type { ForApproval } from './topUp.js'
 import type { RepoMemoryText } from './repoMemory.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import type { Effort } from './usage.js'
@@ -218,8 +223,9 @@ export type BigContext = {
   timeouts: { traceMs: number; lensMs: number; topupMs: number }
   trace: boolean
   topUp: boolean
-  /** Asked before a part's top-up: true when it would open files for an approval nothing can give any more. */
-  topUpMoot(): Promise<boolean>
+  /** Asked before every pass of a part's top-up: true when what it opened could change nothing. */
+  readingGainsNothing(): Promise<boolean>
+  forApproval: ForApproval | undefined
   keep(findings: readonly Finding[]): Finding[]
   addSignals(signals: TextSignals): void
   reads(calls: readonly ToolCall[]): void
@@ -260,7 +266,14 @@ export type BigDone = {
 
 export type BigStop = { stop: { failure: EngineFailure; stage: PassName } }
 
-type Tally = { findings: number; costUsd: number; readCalls: number; ran: number }
+type Tally = {
+  findings: number
+  costUsd: number
+  readCalls: number
+  ran: number
+  /** Lists of the top-up that did not finish. */
+  unfinished: number
+}
 
 /** How one pass is to be run, apart from its prompt. */
 type How = {
@@ -362,9 +375,12 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let broke = false
   /** The same of the part that is running. */
   let partBroke = false
+  /** A part's top-up left unread what an approval needs: no later part's could change anything. */
+  let approvalLost = false
 
   const tally = (lens: LensName): Tally => {
-    const known = tallies.get(lens) ?? { findings: 0, costUsd: 0, readCalls: 0, ran: 0 }
+    const none = { findings: 0, costUsd: 0, readCalls: 0, ran: 0, unfinished: 0 }
+    const known = tallies.get(lens) ?? none
     tallies.set(lens, known)
     return known
   }
@@ -394,20 +410,26 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       againOf(how),
     )
     const lens = lensOf(pass)
-    // The pass across and the glance are told apart from a part: each has its own reason.
+    // The pass across and the glance are told apart from a part: each has its own reason. A list of the top-up is no
+    // pass the review rests on: what it left unread is for the coverage proof to say.
     const missed = (): void => {
-      if (pass !== 'across' && pass !== 'skimmed') unfinished = true
+      if (pass !== 'across' && pass !== 'skimmed' && pass !== 'top-up') unfinished = true
     }
     // What ran is named by the pass itself, so a lighter or skimming pass is not called a correctness one.
     const entry = tally(pass as LensName)
     if (!ran.ok) {
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
+      if (pass === 'top-up') {
+        entry.costUsd += ran.chargedUsd
+        entry.unfinished++
+      }
       last = { failure: ran.failure, stage: pass }
       broke ||= ran.failure.kind === 'budget'
       partBroke ||= ran.failure.kind === 'budget'
       missed()
-      inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
+      // the lists of a top-up stop by their own count, and end no later part
+      if (pass !== 'top-up') inARow = ran.failure.kind === 'budget' ? 0 : inARow + 1
       if (inARow >= FAILURES_IN_A_ROW && pass !== 'across') {
         if (finished === 0) return nothingRead()
         stopped = true
@@ -420,6 +442,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens }, ctx.inCommit)
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
+      if (pass === 'top-up') entry.unfinished++
       missed()
       return false
     }
@@ -427,7 +450,14 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (ran.kept?.taken === false) ran.kept.save(read)
     ctx.addSignals(read.signals)
     ctx.reads(ran.value.toolCalls)
-    const findings = ctx.keep(read.findings)
+    const kept = ctx.keep(read.findings)
+    const findings =
+      pass === 'top-up'
+        ? unrepeated(
+            kept,
+            ctx.found.flatMap((one) => (one.lens === 'top-up' ? one.findings : [])),
+          )
+        : kept
     ctx.found.push({ lens, findings })
     entry.ran++
     entry.findings += findings.length
@@ -464,27 +494,111 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   const partSpent = (): boolean =>
     big.scope !== null && ctx.spentUsd() - big.scope.startSpent >= big.scope.totalUsd - SPENT_USD
 
-  /** Opens what the part's passes left unread of its files, as the ordinary review's top-up does. */
-  async function topUp(files: readonly BigFile[], diff: string): Promise<BigStop | null> {
-    if (!ctx.topUp || stopped || partSpent()) return null
+  /** How many lists of the top-up were run, of every part. */
+  let listsAsked = 0
+
+  /** A part whose passes ran: what its lists are about, and what those passes cost. */
+  type ReadPart = { files: readonly BigFile[]; diff: string; spentUsd: number }
+
+  const unreadOf = (files: readonly BigFile[]): TopUpTarget[] => {
     const own = new Set(files.map((f) => comparablePath(f.path)))
-    const targets: TopUpTarget[] = ctx
-      .coverage()
-      .required.filter(
-        (f) => !f.covered && f.unreadable === undefined && own.has(comparablePath(f.path)),
+    return topUpTargets(ctx.coverage()).filter((t) => own.has(comparablePath(t.path)))
+  }
+
+  /** Opens what every pass left unread of a part's files, as the ordinary review's top-up does (topUp.ts). */
+  async function topUp({ files, diff }: ReadPart): Promise<BigStop | null> {
+    let ended: BigStop | null = null
+    /**
+     * The passes a list shares the part's money with: one more than are still to run, so that the last of a round is
+     * not given all that is left, and one that times out, which is charged all it was given, leaves a second ask.
+     */
+    const ahead = (left: number): PassName[] =>
+      listAhead(
+        left + 1,
+        [],
+        big.scope === null
+          ? null
+          : { totalUsd: big.scope.totalUsd, spentUsd: ctx.spentUsd() - big.scope.startSpent },
       )
-      .map((f) => ({
-        path: f.path,
-        hunks: f.hunks.filter((h) => !h.covered).map(({ start, end }) => ({ start, end })),
-      }))
-    if (targets.length === 0 || (await ctx.topUpMoot())) return null
-    const ran = await finder(
-      'top-up',
-      topUpPrompt({ title: author.title, diff }, targets),
-      ['top-up'],
-      { timeoutMs: ctx.timeouts.topupMs },
-    )
-    return typeof ran === 'object' ? ran : null
+    /** Whether a list after the review's first is not to be paid for: the checks after it come first. */
+    const noMoneyFor = (left: number): boolean => {
+      if (listsAsked === 0 || big.totalUsd === null || big.scope === null) return false
+      const spent = ctx.spentUsd()
+      const listUsd = passBudgetUsd({
+        totalUsd: big.scope.totalUsd,
+        spentUsd: spent - big.scope.startSpent,
+        ahead: ahead(left),
+      })
+      return starvesTheChecks(listUsd, big.totalUsd - spent)
+    }
+    const lost = await inBatches({
+      approval: ctx.forApproval,
+      unread: () => unreadOf(files),
+      gainless: async (left) =>
+        stopped ||
+        approvalLost ||
+        partSpent() ||
+        noMoneyFor(left) ||
+        (await ctx.readingGainsNothing()),
+      ask: async (batch, left) => {
+        listsAsked++
+        const before = partBroke
+        partBroke = false
+        const ran = await finder(
+          'top-up',
+          topUpPrompt({ title: author.title, diff }, batch),
+          ahead(left),
+          { timeoutMs: ctx.timeouts.topupMs },
+        )
+        const overCap = partBroke
+        partBroke ||= before
+        if (typeof ran === 'object') {
+          ended = ran
+          return 'stop'
+        }
+        if (ran) return 'read'
+        return overCap ? 'stop' : 'failed'
+      },
+    })
+    approvalLost ||= lost
+    return ended
+  }
+
+  /**
+   * The lists of every part, once all the parts have had their passes: a list takes no money from a part, and asks
+   * for nothing any pass opened. They share what the parts left of their money (`spentByParts`), each part no more
+   * than its own limit leaves; the share kept for what follows the parts stays. None runs for an approval that the
+   * reading so far has already ruled out (`ruledOut`), and none once a file stays unread that no later part holds.
+   */
+  async function openTheRest(
+    read: readonly ReadPart[],
+    spentByParts: number,
+    ruledOut: boolean,
+  ): Promise<BigStop | null> {
+    const forApproval = ctx.forApproval !== undefined
+    if (!ctx.topUp || (forApproval && ruledOut)) return null
+    const start = ctx.spentUsd()
+    for (const [index, part] of read.entries()) {
+      if (stopped || approvalLost || (await ctx.readingGainsNothing())) return null
+      if (unreadOf(part.files).length === 0) continue
+      const waiting = read.slice(index).filter((one) => unreadOf(one.files).length > 0).length
+      const spent = ctx.spentUsd()
+      const caps = [
+        big.groupUsd === null ? null : Math.max(0, big.groupUsd - part.spentUsd),
+        big.totalUsd === null
+          ? null
+          : Math.max(0, big.totalUsd * (1 - BIG_RESERVE_SHARE) - spentByParts - (spent - start)) /
+            waiting,
+      ].filter((cap): cap is number => cap !== null)
+      big.scope = caps.length === 0 ? null : { totalUsd: Math.min(...caps), startSpent: spent }
+      await ctx.standAside()
+      const stop = await topUp(part)
+      if (stop !== null) return stop
+      // a file too large for one part has a piece in several: a later part's lists may still open it
+      const later = new Set(read.slice(index + 1).flatMap((one) => one.files.map((f) => f.path)))
+      approvalLost ||= forApproval && unreadOf(part.files).some(({ path }) => !later.has(path))
+    }
+    return null
   }
 
   /** The glance: what is left for the parts, or its least from what is kept aside. It costs little. */
@@ -609,6 +723,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let partCap = 0
   const inPart = new Set<string>()
   const deepReads: string[] = []
+  /** The parts that were read, in order, for the lists that come after them all. */
+  const readParts: ReadPart[] = []
 
   /** The passes of a part, with the prompt each is given. */
   function asksOf(part: Part): Ask[] {
@@ -717,6 +833,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)
     }
     partBroke = false
+    const spentBefore = ctx.spentUsd()
     const diff = diffOf(part.files)
     const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
     let read = 0
@@ -757,10 +874,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         const about = { ...author, diff, paths, notes: ctx.notes, repoMemory: ctx.memory }
         deepReads.push(tracePrompt(about) + map)
       }
-      // a part that was taken whole has no share yet; a top-up of it is paid like any other
-      if (!owes && !startPart(toPay(index) + 1, paid === 0)) noMoney()
-      const stop = await topUp(part.files, diff)
-      if (stop !== null) return stop
+      readParts.push({ files: part.files, diff, spentUsd: ctx.spentUsd() - spentBefore })
     }
   }
 
@@ -768,6 +882,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   if (partsRan === 0 && parts.some((part) => part.kind !== 'skimmed')) return nothingRead()
 
   big.scope = null
+  const spentByParts = ctx.spentUsd()
   let acrossDone = false
   // Over skimmed files alone there is nothing to read together.
   if (finished > 0 && parts.some((part) => part.kind !== 'skimmed')) {
@@ -783,6 +898,23 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     acrossDone = ran
   }
 
+  const cut = new Set(
+    [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()]
+      .filter((f) => f.cut === true)
+      .map((f) => f.path),
+  )
+  // each of these holds the approval, however much more is opened
+  const ruledOut =
+    unfinished ||
+    !acrossDone ||
+    !ctx.trace ||
+    unshown.size > 0 ||
+    cut.size > 0 ||
+    (plan.skimmed.length > 0 && !skimmedSeen)
+  const ended = await openTheRest(readParts, spentByParts, ruledOut)
+  if (ended !== null) return ended
+  big.scope = null
+
   const order: LensName[] = [
     'trace',
     'correctness',
@@ -797,16 +929,13 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   for (const lens of order) {
     const entry = tallies.get(lens)
     if (entry === undefined) continue
-    const { ran, ...figures } = entry
+    const { ran, unfinished: lists, ...figures } = entry
     ctx.records.push(
-      ran > 0 ? { lens, ran: true, ...figures } : { lens, ran: false, why: 'did not finish' },
+      ran > 0
+        ? { lens, ran: true, ...figures, ...(lists === 0 ? {} : { unfinished: lists }) }
+        : { lens, ran: false, why: 'did not finish' },
     )
   }
-  const cut = new Set(
-    [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()]
-      .filter((f) => f.cut === true)
-      .map((f) => f.path),
-  )
   return {
     plan,
     notReached: [...unshown].filter((path) => !shown.has(path)),

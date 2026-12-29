@@ -5,7 +5,7 @@ import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
-import { BIG_OPTIONS, WIDE, passOf, review } from '../bigRig.js'
+import { BIG_OPTIONS, WIDE, listedFiles, passOf, review } from '../bigRig.js'
 import type { Answer, Sized } from '../bigRig.js'
 import { HEAD, build } from '../publishStepRig.js'
 
@@ -294,5 +294,165 @@ describe('the posted review of a big pull request', () => {
     assert.match(body, /Nothing blocking was found in the 2 files read/)
     assert.equal(step.notification?.kind, 'posted')
     assert.doesNotMatch(body, /Reviewed from the diff only: [^\n]*web\/b\.ts/)
+  })
+})
+
+describe('a top-up list of a large review that fails', () => {
+  it('is named on the record, with its cost, and in the footer', async () => {
+    const files = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
+    const plan = JSON.stringify({
+      shape: 'parts',
+      groups: [{ name: 'api', files: files.map(([path]) => path) }],
+    })
+    let lists = 0
+    const { result } = await review(files, { ...BIG_OPTIONS, topup: 'always' }, (pass) => {
+      if (pass === 'diagnosis') return { text: plan }
+      if (pass !== 'top-up') return { reads: [] }
+      return lists++ === 0 ? { text: 'not json' } : { reads: [] }
+    })
+    const record = panelOf(result).lenses.find((lens) => lens.lens === 'top-up')
+    assert.ok(record?.ran === true)
+    assert.equal(record.unfinished, 1)
+    const costs = panelOf(result).passRecords.filter((one) => one.pass === 'top-up')
+    assert.equal(
+      record.costUsd.toFixed(2),
+      costs.reduce((sum, one) => sum + one.costUsd, 0).toFixed(2),
+    )
+    assert.ok(result.ok)
+    const t = build({
+      publish: 'post',
+      approve: true,
+      outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+    })
+    await t.step()
+    assert.match(t.w.commented()[0]?.body ?? '', /top-up[^.\n]*1 list did not finish/)
+  })
+})
+
+describe('the top-up of a part of a big pull request', () => {
+  const FILES = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
+  const onePart = JSON.stringify({
+    shape: 'parts',
+    groups: [{ name: 'api', files: FILES.map(([path]) => path) }],
+  })
+  /** The finders open nothing; each top-up pass is answered by `topUp`. */
+  const run = async (
+    topUp: (listed: string[], at: number) => Answer,
+    lens: Answer = {},
+    topup: 'for_approval' | 'always' = 'for_approval',
+  ) => {
+    const asked: string[][] = []
+    const { result } = await review(FILES, { ...BIG_OPTIONS, topup }, (pass, prompt) => {
+      if (pass === 'diagnosis') return { text: onePart }
+      if (pass === 'top-up') {
+        asked.push(listedFiles(prompt))
+        return topUp(listedFiles(prompt), asked.length - 1)
+      }
+      return pass === 'correctness' ? { reads: [], ...lens } : { reads: [] }
+    })
+    return { panel: panelOf(result), asked }
+  }
+  const sizes = (asked: string[][]): number[] => asked.map((batch) => batch.length)
+  const finding = (severity: string) =>
+    JSON.stringify({
+      findings: [
+        {
+          id: 'f1',
+          severity,
+          category: 'correctness',
+          path: 'api/f10.ts',
+          line: 3,
+          title: 'a bug',
+          body: 'a body',
+        },
+      ],
+    })
+
+  it('asks in short lists until the part is read', async () => {
+    const { panel, asked } = await run(() => ({}))
+    assert.deepEqual(sizes(asked), [8, 8, 4])
+    assert.equal(panel.coverage.filesCovered.length, 20)
+    assert.equal(panel.lenses.filter((l) => l.lens === 'top-up').length, 1)
+  })
+
+  it('asks a second time for what stays unread, and no third time', async () => {
+    const { panel, asked } = await run((listed) => ({ reads: listed.slice(0, 2) }), {}, 'always')
+    assert.deepEqual(sizes(asked), [8, 8, 4, 8, 6])
+    assert.equal(panel.coverage.filesCovered.length, 10)
+  })
+
+  it('stops at the first list of the second round that leaves a file unread', async () => {
+    const { asked } = await run((listed) => ({ reads: listed.slice(0, 2) }))
+    assert.deepEqual(sizes(asked), [8, 8, 4, 8])
+  })
+
+  it('opens nothing of a later part once a file of an earlier one is out of reach', async () => {
+    const lists: string[] = []
+    await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) => {
+      if (pass === 'diagnosis') return { text: plan }
+      if (pass === 'top-up') lists.push(...listedFiles(prompt))
+      return { reads: [] }
+    })
+    // the first group's file, asked for twice and never opened, ends the reading for the whole review
+    assert.deepEqual(lists, ['api/a.ts', 'api/a.ts'])
+  })
+
+  it('reads nothing more once a finding surely holds', async () => {
+    const { asked } = await run(() => ({ text: finding('major') }))
+    assert.equal(asked.length, 1)
+    const before = await run(() => ({}), { text: finding('major') })
+    assert.equal(before.asked.length, 0)
+  })
+
+  it('gives up after two lists in a row fail, and still finishes the review', async () => {
+    const { panel, asked } = await run(() => ({ over: { timedOut: true } }))
+    assert.equal(asked.length, 2)
+    assert.equal(panel.coverage.filesCovered.length, 0)
+    assert.ok(panel.big?.hold)
+    assert.ok(panel.lenses.some((l) => l.lens === 'across' && l.ran))
+  })
+
+  it('stops at a list that runs out of money', async () => {
+    const { asked } = await run(() => ({ subtype: 'error_max_budget_usd' }))
+    assert.equal(asked.length, 1)
+  })
+
+  it('gives a list of a part no less than what one pass needs', async () => {
+    const many = Array.from({ length: 60 }, (_, i): Sized => [`api/f${i + 10}.ts`, 20])
+    const plan = JSON.stringify({
+      shape: 'parts',
+      groups: [{ name: 'api', files: many.map(([path]) => path) }],
+    })
+    const { calls } = await review(many, { ...BIG_OPTIONS, totalBudgetUsd: 2.5 }, (pass) =>
+      pass === 'diagnosis' ? { text: plan } : { reads: [] },
+    )
+    const first = calls.find((call) => passOf(call.prompt) === 'top-up')
+    assert.ok(first, calls.map((call) => passOf(call.prompt)).join())
+    assert.ok(Number(first.args[first.args.indexOf('--max-budget-usd') + 1]) >= 0.25)
+  })
+
+  it('counts a problem two lists report once', async () => {
+    const { panel } = await run(() => ({ text: finding('minor') }))
+    assert.equal(panel.blocking.filter((f) => f.lens === 'top-up').length, 1)
+  })
+
+  it('runs the later parts and the pass across after a failed pass and two failed lists', async () => {
+    let security = 0
+    const ran: string[] = []
+    // no money limit: a pass that timed out would otherwise be charged the part's whole share
+    const options = {
+      ...BIG_OPTIONS,
+      totalBudgetUsd: null,
+      big: { ...BIG_OPTIONS.big!, budgetUsd: null },
+    }
+    const { result } = await review(TWO_GROUPS, options, (pass) => {
+      ran.push(pass)
+      if (pass === 'diagnosis') return { text: plan }
+      const fails = pass === 'top-up' || (pass === 'security' && security++ === 0)
+      return fails ? { over: { timedOut: true } } : { reads: [] }
+    })
+    assert.equal(ran.filter((pass) => pass === 'correctness').length, 2, ran.join())
+    assert.ok(ran.includes('lighter'), ran.join())
+    assert.ok(panelOf(result).lenses.some((lens) => lens.lens === 'across' && lens.ran))
   })
 })

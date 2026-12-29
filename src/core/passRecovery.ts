@@ -18,6 +18,7 @@
 
 import { askedAgainLimitMs } from './giveUp.js'
 import type { Timeouts } from './giveUp.js'
+import { TOPUP_MAX_BATCHES } from './topUp.js'
 
 /** One row of the process table: a process, its group and when it started (epoch milliseconds). */
 export type ProcessRow = { pid: number; pgid: number; startedAt: number }
@@ -59,14 +60,14 @@ const WHOLE_REVIEW_MARGIN_MS = 60 * 60_000
 
 /**
  * How long an unowned folder must have gone unchanged: the larger of the floor and a whole review at the configured
- * timeouts (the trace, four lenses, the top-up, the cross-examination, the verifier, the tie-break, the passes asked again
+ * timeouts (the trace, four lenses, the top-up's passes, the cross-examination, the verifier, the tie-break, the passes asked again
  * and a chat answer, each at its own limit) plus a margin, so raising a timeout raises this too.
  */
 export function unownedFolderAgeMs(timeouts: Timeouts): number {
   const wholeReview =
     timeouts.traceMs +
     4 * timeouts.lensMs +
-    timeouts.topupMs +
+    TOPUP_MAX_BATCHES * timeouts.topupMs +
     timeouts.crossMs +
     timeouts.verifyMs +
     timeouts.tiebreakMs +

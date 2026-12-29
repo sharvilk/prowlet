@@ -35,6 +35,7 @@ import { formatAge, watchFailureSentence } from './history.js'
 import { checkoutLimitMs } from './runner.js'
 import { resolveConfig } from './config.js'
 import { DEFAULT_TIMEOUTS, READ_PASS_TIMEOUT_MS, askedAgainLimitMs } from './giveUp.js'
+import { TOPUP_MAX_ASKS, TOPUP_MAX_BATCHES } from './topUp.js'
 import type { Timeouts } from './giveUp.js'
 import type { FailureKind } from './watch-types.js'
 
@@ -1290,14 +1291,14 @@ export function reviewLimitMs(timeouts: Timeouts): number {
     checkoutLimitMs(timeouts) +
     timeouts.traceMs +
     4 * timeouts.lensMs +
-    timeouts.topupMs +
+    TOPUP_MAX_BATCHES * timeouts.topupMs +
     timeouts.crossMs +
     // passes asked again because their answer could not be read
     askedAgainLimitMs(timeouts) +
     // the follow-up check and the verifier each have a second try
     4 * timeouts.verifyMs +
     timeouts.tiebreakMs +
-    READ_PASS_TIMEOUT_MS +
+    TOPUP_MAX_ASKS * READ_PASS_TIMEOUT_MS +
     // the second reading before an approval: the trace again, then the checks of what it found
     timeouts.traceMs +
     timeouts.crossMs +

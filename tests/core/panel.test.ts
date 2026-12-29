@@ -3052,10 +3052,10 @@ describe('runPanel: the top-up pass', () => {
     assert.equal(panel.gate, 'PASS')
   })
 
-  it('leaves the review with the coverage reason when files are still unread after the top-up, and runs no second one', async () => {
-    const { deps, calls, left } = setup([onlyA(), onlyA(), onlyA()])
+  it('leaves the review with the coverage reason when files are still unread after the top-up asked twice', async () => {
+    const { deps, calls, left } = setup([onlyA(), onlyA(), onlyA(), onlyA()])
     const panel = panelOf(await runPanel(deps, request))
-    assert.equal(calls.length, 3)
+    assert.equal(calls.length, 4)
     assert.equal(left(), 0)
     assert.equal(panel.gate, 'PASS')
     assert.deepEqual(panel.reasons, [])
@@ -3292,7 +3292,7 @@ describe('runPanel: the top-up pass', () => {
       assert.ok(result.ok)
       if (!result.ok) return
       const panel = result.panel
-      assert.equal(calls.length, 3, 'one top-up, and no pass after it: nothing else needed to run')
+      assert.equal(calls.length, 4, 'two tries, and no pass after them: nothing else needed to run')
       assert.equal(panel.gate, 'PASS')
       assert.deepEqual(panel.reasons, [])
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
@@ -3308,8 +3308,8 @@ describe('runPanel: the top-up pass', () => {
       )
       assert.deepEqual(
         result.passUsage?.map((p) => p.pass),
-        ['correctness', 'intent', 'security', 'top-up'],
-        'the failed pass is still in the usage record',
+        ['correctness', 'intent', 'security', 'top-up', 'top-up'],
+        'the failed passes are still in the usage record',
       )
       assert.deepEqual(panel.lenses.at(-1), { lens: 'top-up', ran: false, why: 'did not finish' })
       const verdict = panelVerdict(panel)
@@ -3321,27 +3321,31 @@ describe('runPanel: the top-up pass', () => {
 
     it('keeps the lens findings and the unread files when the top-up times out', async () => {
       const timedOut = { stdout: onlyB(), over: { timedOut: true } }
-      const { deps, calls } = setup([...lensesWithNit(), timedOut])
+      const { deps, calls } = setup([...lensesWithNit(), timedOut, timedOut])
       assertKeptTheLenses(await runPanel(deps, request), calls, [
         'correctness',
         'intent',
         'security',
+        'top-up',
         'top-up',
       ])
     })
 
     it('keeps the lens findings and the unread files when the top-up answers badly', async () => {
-      const { deps, calls } = setup([...lensesWithNit(), onlyB('no json here')])
+      const bad = onlyB('no json here')
+      const { deps, calls } = setup([...lensesWithNit(), bad, bad])
       assertKeptTheLenses(await runPanel(deps, request), calls, [
         'correctness',
         'intent',
         'security',
         'top-up',
+        'top-up',
       ])
     })
 
     it('drops the Reads of a top-up whose answer is unusable', async () => {
-      const { deps } = setup([...lensesWithNit(), onlyB('{"findings":"not a list"}')])
+      const bad = onlyB('{"findings":"not a list"}')
+      const { deps } = setup([...lensesWithNit(), bad, bad])
       const panel = panelOf(await runPanel(deps, request))
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'], 'its Read of b.ts does not count')
     })
@@ -3519,17 +3523,25 @@ describe('runPanel: the top-up pass', () => {
 
       it('with its whole share when it timed out and reported no cost', async () => {
         const timedOut = { stdout: onlyB(), over: { timedOut: true } }
-        const { deps, calls } = setup([onlyA(major11), onlyA(), timedOut, crossReply, verifyReply])
+        const { deps, calls } = setup([
+          onlyA(major11),
+          onlyA(),
+          timedOut,
+          onlyB(),
+          crossReply,
+          verifyReply,
+        ])
         const panel = panelOf(await runPanel(deps, request, options))
-        assert.equal(calls.length, 5)
+        assert.equal(calls.length, 6)
         const share = budgetOf(calls[2])
         assert.ok(share > 0)
         assert.equal(panel.passRecords[3]?.costUsd, share)
         assert.equal(
-          budgetOf(calls[3]),
-          passBudgetUsd({ totalUsd: 1.5, spentUsd: 0.2 + share, ahead: ['cross', 'verifier'] }),
+          budgetOf(calls[4]),
+          // the second try cost 0.1
+          passBudgetUsd({ totalUsd: 1.5, spentUsd: 0.3 + share, ahead: ['cross', 'verifier'] }),
         )
-        assert.equal(panel.passRecords.length, 6)
+        assert.equal(panel.passRecords.length, 7)
       })
     })
 
@@ -3830,9 +3842,9 @@ describe('runPanel: the trace pass is sandboxed, gated and counted like a lens',
 
     it('leaves the file unread when the trace answer was unusable, and the top-up runs', async () => {
       const trace = built('not json at all', 0.1, ['src/b.ts'])
-      const { deps, calls } = setup([trace, onlyA, onlyA, onlyA])
+      const { deps, calls } = setup([trace, onlyA, onlyA, onlyA, onlyA])
       const panel = panelOf(await runPanel(deps, request, withTrace))
-      assert.equal(calls.length, 4)
+      assert.equal(calls.length, 5)
       assert.match(stdinOf(calls[3]), /You are finishing the review/)
       assert.ok(stdinOf(calls[3]).includes('src/b.ts'))
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])

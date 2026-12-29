@@ -7,7 +7,7 @@
 //
 //   trace_minutes           the trace pass that runs first                       20
 //   lens_minutes            one lens pass (correctness, intent, security, risk)  15
-//   topup_minutes           the top-up pass that opens files the lenses left unread  5
+//   topup_minutes           each pass that opens files the lenses left unread  5
 //   cross_minutes           the cross-examination pass                           10
 //   verify_minutes          the refuter pass                                     10
 //   tiebreak_minutes        the tie-break pass that settles split findings       10
