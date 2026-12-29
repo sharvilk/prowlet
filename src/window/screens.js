@@ -390,14 +390,14 @@ function periodCell(label, t, reviews, window) {
     label,
     window,
     cost,
-    silent ? 'Claude Code did not report it' : partialTotals(t) ? '(some figures missing)' : null,
+    silent ? 'Claude Code did not report it' : null,
     [
       `${plural(reviews, 'review', 'reviews')} run`,
       `${plural(t.attempts, 'attempt', 'attempts')} recorded`,
       tokens,
     ]
       .filter((part) => part !== null)
-      .join(' · '),
+      .join(' · ') + (!silent && partialTotals(t) ? ', some figures missing' : ''),
   )
 }
 
@@ -423,7 +423,7 @@ function averagePart(totals, reviews, days) {
     'A review, on average',
     `The cost of the last ${days} days divided by the reviews run in them.`,
     dollars(totals.costUsd / reviews),
-    partialTotals(totals) ? '(some figures missing)' : null,
+    null,
     [
       `over the last ${days} days`,
       totals.outputTokens === null
@@ -431,7 +431,7 @@ function averagePart(totals, reviews, days) {
         : `${compactCount(totals.outputTokens / reviews)} output tokens`,
     ]
       .filter((part) => part !== null)
-      .join(' · '),
+      .join(' · ') + (partialTotals(totals) ? ', some figures missing' : ''),
     'average',
   )
 }
@@ -457,41 +457,73 @@ export function dayWords(d, today) {
   return `${when}: ${cost}, ${plural(d.reviews, 'review', 'reviews')}, ${plural(d.attempts, 'attempt', 'attempts')}${d.partial && d.day !== today ? ', some figures missing' : ''}`
 }
 
+/**
+ * The top of the cost chart's scale: three equal round steps that hold the tallest day, so the labels read as whole
+ * amounts.
+ */
+export function scaleTop(max) {
+  if (!(max > 0)) return 0
+  const third = max / 3
+  const power = 10 ** Math.floor(Math.log10(third))
+  const step = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * power >= third * (1 - 1e-9))
+  return step * power * 3
+}
+
+/** The dollar labels of the scale, top first: whole dollars when all of them are, cents otherwise. */
+function scaleLabels(top) {
+  const values = top === 0 ? [0] : [top, (top * 2) / 3, top / 3, 0]
+  const whole = values.every((v) => Math.abs(v - Math.round(v)) < 1e-9)
+  return values.map((v) => (whole ? `$${Math.round(v).toLocaleString('en-US')}` : dollars(v)))
+}
+
+const shortDay = (day) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+  })
+
+/** The word under one bar: a date a week apart, far enough from the end not to run into "today". */
+const dateUnder = (days, i) => {
+  if (i === days.length - 1) return 'today'
+  return i % 7 === 0 && i < days.length - 4 ? shortDay(days[i].day) : ''
+}
+
 function costChart(doc) {
   const days = doc.daily
   const today = days.length === 0 ? '' : days[days.length - 1].day
-  const top = Math.max(0, ...days.map((d) => d.costUsd ?? 0))
+  const top = scaleTop(Math.max(0, ...days.map((d) => d.costUsd ?? 0)))
   if (days.every((d) => d.attempts === 0))
     return h('p', { class: 'card-line' }, 'No review has run in this period.')
-  const middle = days[Math.floor(days.length / 2)]
   return [
     h(
-      'p',
-      { class: 'axis y-axis', 'aria-hidden': 'true' },
-      h('span', {}, `${dollars(top)} a day, the tallest bar`),
-      h('span', {}, 'bars start at $0'),
-    ),
-    h(
-      'ul',
-      { class: 'bars', 'aria-label': `Cost per day, last ${days.length} days, at API prices` },
-      days.map((d) => {
-        const share = top === 0 || d.costUsd === null ? 0 : d.costUsd / top
-        return h(
-          'li',
-          { class: 'day', title: dayWords(d, today) },
-          h('span', {
-            class: `bar ${barClass(share)}${d.partial ? ' partial' : ''}${d.day === today ? ' today' : ''}`,
-          }),
-          h('span', { class: 'sr' }, dayWords(d, today)),
-        )
-      }),
-    ),
-    h(
-      'p',
-      { class: 'axis', 'aria-hidden': 'true' },
-      h('span', {}, dayName(days[0].day)),
-      h('span', {}, dayName(middle.day)),
-      h('span', {}, 'today'),
+      'div',
+      { class: 'cost-plot' },
+      h(
+        'p',
+        { class: 'y-axis', 'aria-hidden': 'true' },
+        scaleLabels(top).map((words) => h('span', {}, words)),
+      ),
+      h(
+        'ul',
+        { class: 'bars', 'aria-label': `Cost per day, last ${days.length} days, at API prices` },
+        days.map((d) => {
+          const share = top === 0 || d.costUsd === null ? 0 : d.costUsd / top
+          return h(
+            'li',
+            { class: 'day', title: dayWords(d, today) },
+            h('span', {
+              class: `bar ${barClass(share)}${d.partial ? ' partial' : ''}${d.day === today ? ' today' : ''}`,
+            }),
+            h('span', { class: 'sr' }, dayWords(d, today)),
+          )
+        }),
+      ),
+      h(
+        'p',
+        { class: 'axis', 'aria-hidden': 'true' },
+        days.map((_, i) => h('span', {}, dateUnder(days, i))),
+      ),
     ),
     h(
       'p',
@@ -676,7 +708,7 @@ function attemptsCard(doc, now, keys) {
     ['Result'],
     timed ? ['Took', 'num'] : null,
     ['Output tokens', 'num'],
-    ['API-equivalent cost', 'num'],
+    ['Cost', 'num'],
   ].filter((head) => head !== null)
   return card(
     { id: 'att-h', title: 'Attempts', aside: 'newest first', extra: 'table-card attempts scr' },
@@ -705,7 +737,12 @@ function attemptsCard(doc, now, keys) {
                   'tr',
                   {},
                   h('td', { class: 'when' }, timeNode(a.at, now, true)),
-                  h('td', {}, pullName(a.repo, a.number, keys[row])),
+                  h(
+                    'td',
+                    { class: 'att-pull' },
+                    pullName(a.repo, a.number, keys[row]),
+                    a.title ? h('span', { class: 'att-title', title: a.title }, a.title) : null,
+                  ),
                   h('td', { class: 'num' }, String(a.attempt)),
                   h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),
                   timed ? h('td', { class: 'num' }, tookWords(a.tookMs)) : null,

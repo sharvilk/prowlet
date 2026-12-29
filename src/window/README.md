@@ -689,18 +689,20 @@ the life of the address and reset when it changes.
 
 **Usage** (`/api/usage`, and the frame's inbox reply for the limits). A strip of Today, Last 7 days, Last 30 days and,
 when a cost and a review are known, "A review, on average" (the 30 days' cost and output tokens divided by the reviews
-run in them, marked "(some figures missing)" when the total is). The three periods read:
-the API-equivalent cost, then reviews (attempts that ran to their end), attempts and output tokens; a figure nobody
-reported says "not reported", never zero, and a period with a missing or understated figure says "(some figures
-missing)". The chart has one bar per owner-local day for the last 30 days (the strip's Last 30 days covers the same days, from the start
+run in them, saying "some figures missing" in its second line when the total is). The three periods read:
+the cost at API prices, then reviews (attempts that ran to their end), attempts and output tokens; a figure nobody
+reported says "not reported", never zero, and a period with a missing or understated figure says "some figures
+missing" at the end of its second line. The chart has one bar per owner-local day for the last 30 days (the strip's Last 30 days covers the same days, from the start
 of the oldest one, and counts an attempt by when it started, so one that straddles that midnight is left out whole, never
-split), scaled to the tallest day and drawn in steps of 5
+split), drawn against a scale of dollars at the left (zero, a third, two thirds and a round top that holds the tallest
+day) with a date each week below, and in steps of 5
 percent, a nonzero share never empty (the page allows no inline style, so a bar's height is a class), today's in a light
 colour; each bar has a spoken label ("Mon, Nov 9: $2.00 at
 API prices, 1 review, 2 attempts"), also its tooltip. Paler bars are days with a missing figure, and today, which is not over
 ("today so far"). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
 row records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel
-says so. A line above the bars gives the scale (the tallest day, and that the bars start at $0). Below 1100 px the chart, the
+says so. The newest attempts show the pull request's title when its job is still kept, and their last column is Cost (the
+sentence on top says what a dollar there means). Below 1100 px the chart, the
 attempts table and the cards stack in one column, and the attempts table scrolls sideways inside its card. Limits, in
 plain sentences: the daily cap on reviews (from the inbox's Today figures) with how many are left today, the spend limit
 per review and the usage-limit state (until a time, or clear); when the inbox could not be read these say "not reported".
