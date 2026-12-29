@@ -384,7 +384,19 @@ export function gitReviewRunner(deps: {
           return refuse(
             'the default branch could not be fetched for its REVIEW.md and instruction files',
           )
-        const tree = await git(dir, ['ls-tree', '-z', DEFAULT_TIP_REF, '--', 'REVIEW.md'], {
+        // Resolved once: another review of this repository may fetch into the same ref between two reads.
+        const at = await git(
+          dir,
+          ['rev-parse', '--verify', '--quiet', `${DEFAULT_TIP_REF}^{commit}`],
+          {
+            ...(signal ? { signal } : {}),
+          },
+        )
+        if (at.aborted || signal?.aborted) return cancelled()
+        const commit = at.stdout.trim()
+        if (at.code !== 0 || !/^[0-9a-f]{40,64}$/.test(commit))
+          return refuse("git could not resolve the default branch's tip for its instruction files")
+        const tree = await git(dir, ['ls-tree', '-z', commit, '--', 'REVIEW.md'], {
           ...(signal ? { signal } : {}),
         })
         if (tree.aborted || signal?.aborted) return cancelled()
@@ -415,7 +427,7 @@ export function gitReviewRunner(deps: {
         const memory = await readRepoMemory(
           git,
           dir,
-          DEFAULT_TIP_REF,
+          commit,
           deps.limits.promptRepoMemoryChars,
           signal,
         )
