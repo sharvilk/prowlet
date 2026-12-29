@@ -1140,7 +1140,8 @@ function smoothLine(points) {
 function chartDrawing(chart, top) {
   const { width, height, left, bottom } = CHART
   const floor = height - bottom
-  const slot = (width - left) / chart.length
+  // the last hour's label is centred under it, so it needs room on the right
+  const slot = (width - left - 7) / chart.length
   const x = (i) => Math.round((left + slot * (i + 0.5)) * 10) / 10
   const y = (n) => Math.round((floor - (n / top) * (floor - CHART.top)) * 10) / 10
   const barWidth = Math.min(14, Math.round(slot * 0.55))
