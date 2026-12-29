@@ -201,6 +201,8 @@ export type Finding = {
   evidence: string | null
   /** Replacement code, as the model wrote it. */
   suggestion: string | null
+  /** One plain sentence that says what to change, when a finder gave one that could be kept. It decides nothing. */
+  fix?: string
   /** A small plain-text picture of a flow, an ordering, a race or a state change; null for most findings. */
   diagram?: string | null
   /**
@@ -269,6 +271,8 @@ export const LIMITS = {
   body: 6000,
   evidence: 4000,
   suggestion: 4000,
+  /** The one sentence that says what to change. */
+  fix: 300,
   /** A diagram: at most this many lines, each at most this many characters. */
   diagramLines: 12,
   diagramWidth: 100,
@@ -504,6 +508,20 @@ function readDiagram(value: unknown): { text: string | null; signals: TextSignal
   return diagramFits(text) ? { text, signals } : dropped(signals)
 }
 
+/**
+ * The fix of a finding as it may be kept: one line of prose, scrubbed as the body is. Unlike the body it never costs
+ * the finding or the answer: a value that is not text, is over `LIMITS.fix` as written or once cleaned, is empty once
+ * cleaned or cannot be made safe is left out. What the scrubbing removed still counts in the finding's signals.
+ */
+function readFix(value: unknown): { text: string | null; signals: TextSignals } {
+  const none = { text: null, signals: NO_SIGNALS }
+  if (typeof value !== 'string' || value.length > LIMITS.fix) return none
+  const done = scrubTextWhy(value, 'line')
+  if (!done.ok) return none
+  const { text, signals } = done.value
+  return { text: text === '' || text.length > LIMITS.fix ? null : text, signals }
+}
+
 function readLine(
   item: Record<string, unknown>,
   field: 'line' | 'endLine',
@@ -612,6 +630,7 @@ export function validateFindings(
     if (!suggestion.ok) return suggestion
 
     const diagram = readDiagram(item.diagram)
+    const fix = readFix(item.fix)
     const claim = item.claim === true
     // A note id is only a claim about which note covers the finding; any other value is ignored, never a rejection.
     const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
@@ -680,7 +699,7 @@ export function validateFindings(
     }
     const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
       (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
-      diagram.signals,
+      addSignals(diagram.signals, fix.signals),
     )
     total = addSignals(total, signals)
     findings.push({
@@ -696,6 +715,7 @@ export function validateFindings(
       evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
       suggestion:
         cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
+      ...(fix.text === null ? {} : { fix: fix.text }),
       diagram: diagram.text,
       claim,
       ...(cited === '' ? {} : { note: cited }),

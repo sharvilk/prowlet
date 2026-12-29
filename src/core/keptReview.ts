@@ -62,6 +62,7 @@ function keptFinding(
     text: cleanForRecord(
       `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
     ),
+    ...(finding.fix === undefined ? {} : { fix: cleanForRecord(finding.fix) }),
     ...(finding.diagram == null ? {} : { diagram: cleanForRecord(finding.diagram) }),
     kept,
     ...(dismissed ? { dismissed: true as const } : {}),
@@ -123,7 +124,8 @@ function textOf(findings: readonly KeptFinding[]): string {
         f.tiebreak === undefined
           ? ''
           : ` (the tie-break settled this issue as ${f.tiebreak.severity}: ${f.tiebreak.reason})`
-      return `[${f.severity}] ${where}${note}${settled}\n${f.text}`
+      const fix = f.fix === undefined ? '' : `\nWhat would fix it: ${f.fix}`
+      return `[${f.severity}] ${where}${note}${settled}\n${f.text}${fix}`
     })
     .join('\n\n')
 }

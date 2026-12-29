@@ -138,6 +138,7 @@ function findingsBlock(context: AskContext): string {
     lines.push(
       `${context.labels.get(f.id)?.label ?? f.id} [${f.severity}, ${f.category}] ${where} (${fate})`,
       f.text,
+      ...(f.fix === undefined ? [] : [`What would fix it: ${f.fix}`]),
       '',
     )
   }

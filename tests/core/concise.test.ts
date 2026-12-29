@@ -63,7 +63,10 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     }
     assert.match(FINDING_SHAPE, /title states the problem in one line, at most about 90 characters/)
     assert.match(FINDING_SHAPE, /body is at most three short sentences/)
-    assert.match(FINDING_SHAPE, /what breaks, the concrete case that triggers it, and what to do/)
+    assert.match(
+      FINDING_SHAPE,
+      /what breaks, the concrete case that triggers it; what to do about it goes into fix/,
+    )
     assert.match(FINDING_SHAPE, /Do not restate the pull request or the code the reader can see/)
     assert.match(FINDING_SHAPE, /A nit's body is one sentence at most/)
   })
@@ -89,7 +92,10 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     )
     assert.match(FINDING_SHAPE, /ASCII characters only/)
     assert.match(FINDING_SHAPE, /A: read count \(5\)\n {12}B: read count \(5\)/)
-    assert.match(FINDING_SHAPE, /endLine, evidence, suggestion, diagram and claim are optional/)
+    assert.match(
+      FINDING_SHAPE,
+      /endLine, evidence, suggestion, fix, diagram and claim are optional/,
+    )
   })
 
   it('has the refuter name the execution path or the preventing code, and the trace body its three sentences', () => {

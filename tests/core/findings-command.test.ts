@@ -169,6 +169,15 @@ describe('prowlet findings', () => {
     assert.equal((await run('findings', 'acme/api#412')).out, out, 'the ids stay the same')
   })
 
+  it('says what would fix a finding under its line, for one that has it', async () => {
+    enqueue(412)
+    store.saveReviewRecord(
+      record({ findings: [kept({ id: 'f1', fix: 'Use &lt;= in the loop\\.' })] }),
+    )
+    const { out } = await run('findings', 'acme/api#412')
+    assert.match(out, /The loop skips the last row\n {6}What would fix it: Use <= in the loop\.\n/)
+  })
+
   it('says what a large review did not reach and only skimmed', async () => {
     enqueue(412)
     store.saveReviewRecord(
