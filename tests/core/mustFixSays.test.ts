@@ -6,9 +6,12 @@ import { describe, it } from 'node:test'
 
 import { findingsViewOf, holdingFindingsOf } from '../../src/core/findingDismissals.js'
 import type { Finding, MustFix } from '../../src/core/findings.js'
+import type { StateNote } from '../../src/core/prState.js'
+import { asCleanedFinding } from '../../src/core/publisher.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { resolvePublishing } from '../../src/core/publishingSettings.js'
 import { finding } from '../findingFixtures.js'
+import { writtenReview } from '../helpers/reviewBody.js'
 import { JOB, build, outcomeOf } from '../publishStepRig.js'
 import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
@@ -282,6 +285,34 @@ describe('why a listed finding is there', () => {
     ])
     assert.equal(under(body, 'A key that is loose'), 'From the security check.')
     assert.equal(under(body, 'Pager drops the last page'), '')
+  })
+})
+
+describe('beside something to fix first', () => {
+  const one = asCleanedFinding(of('F1', 'Pager drops the last page', { severity: 'major' }))
+  assert.ok(one)
+  const found = { blocking: [one], questions: [], dropped: [], nits: [] }
+  const waits: StateNote = {
+    text: 'Checks are still running; approval waits for them.',
+    blocks: true,
+    ownerSide: false,
+    ownLimit: false,
+    because: 'the checks are still running',
+  }
+
+  it('never says that an approval waits, which it does say when nothing is to fix', () => {
+    const said = (fixFirst: string[]): string =>
+      writtenReview({
+        findings: { ...found, ...(fixFirst.length > 0 ? { fixFirst } : {}) },
+        stateNotes: [waits],
+      })
+    assert.match(said([]), /approval waits for them/)
+    assert.doesNotMatch(said(['F1']), /approval|Approving/i)
+  })
+
+  it('counts what a check found once, however often it ran', () => {
+    const body = writtenReview({ findings: found, lensesRan: ['correctness', 'correctness'] })
+    assert.match(body, /^\*\*Checked for\*\* bugs \(1 found\)$/m)
   })
 })
 
