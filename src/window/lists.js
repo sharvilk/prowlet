@@ -1271,26 +1271,7 @@ function waitedCard(rows, total, now) {
   )
 }
 
-/** The square way to GitHub beside a row's own button. */
-function githubIcon(repo, num, key) {
-  const href = githubUrl(repo, num)
-  if (href === null) return null
-  const words = `Open in GitHub (${repo} number ${num}, opens in a new window)`
-  return h(
-    'a',
-    {
-      class: 'pbtn icon-only',
-      href,
-      target: '_blank',
-      'aria-label': words,
-      title: words,
-      'data-key': key,
-    },
-    icon('external'),
-  )
-}
-
-const backlogColumns = (now) => [
+const backlogColumns = (now, ui) => [
   nameColumn(),
   {
     key: 'why',
@@ -1316,13 +1297,13 @@ const backlogColumns = (now) => [
           backlog: row.why.startsWith('Found later') ? BACKLOG_LATER_ORIGIN : BACKLOG_ORIGIN,
         },
       ),
-      githubIcon(row.repo, row.number, `gh-${row.id}`),
+      rowMenu(row.repo, row.number, row.id, { menu: ui.menu, linkOnly: true }),
     ],
   },
 ]
 
 /** The Backlog list, from `/api/lists/backlog`: what PRowlet held back at the first start, oldest first. */
-export function backlogView(doc, now, _ui = newListsUi(null), health = null) {
+export function backlogView(doc, now, ui = newListsUi(null), health = null) {
   const hold = health === null ? null : holdWords(health)
   const rows = doc.rows
   const title = heading('Backlog', 'Not reviewed yet. PRowlet reviews one when you ask for it.')
@@ -1339,7 +1320,7 @@ export function backlogView(doc, now, _ui = newListsUi(null), health = null) {
         null,
         rows.length === 0
           ? emptyList('Nothing is in the backlog.', null, 'watching')
-          : listTable('Backlog', backlogColumns(now), [{ rows }], { rowClass: 'brow' }),
+          : listTable('Backlog', backlogColumns(now, ui), [{ rows }], { rowClass: 'brow' }),
         compact([
           doc.truncated
             ? note(

@@ -295,7 +295,7 @@ export function homeAlert(inbox) {
 }
 
 /** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
-export function rowMenu(repo, num, id, { dismiss, menu, backlog = null, own, compact = false }) {
+export function rowMenu(repo, num, id, { dismiss, menu, backlog = null, own, linkOnly = false }) {
   const link = githubLink(repo, num, `gh-${id}`)
   if (link === null) return null
   return h(
@@ -303,24 +303,23 @@ export function rowMenu(repo, num, id, { dismiss, menu, backlog = null, own, com
     { class: 'row-menu', open: menu === `menu-${id}` ? 'open' : null },
     h(
       'summary',
-      {
-        'data-key': `menu-${id}`,
-        class: compact ? 'hm-more' : 'btn small',
-        title: compact ? 'Actions' : null,
-      },
-      compact ? [icon('more'), h('span', { class: 'sr' }, 'Actions')] : 'Actions',
+      { 'data-key': `menu-${id}`, class: 'row-more', title: 'Actions' },
+      icon('more'),
+      h('span', { class: 'sr' }, 'Actions'),
       h('span', { class: 'sr' }, ` for ${repo} number ${num}`),
     ),
     h(
       'div',
       { class: 'menu-pop' },
       link,
-      pullActions(
-        repo,
-        num,
-        { review: `review-${id}`, dismiss: `dismiss-${id}` },
-        { dismiss, backlog, own },
-      ),
+      linkOnly
+        ? null
+        : pullActions(
+            repo,
+            num,
+            { review: `review-${id}`, dismiss: `dismiss-${id}` },
+            { dismiss, backlog, own },
+          ),
     ),
   )
 }
@@ -452,7 +451,7 @@ function needsView(item, author, now, menu) {
     why: findingsOr(item.counts, item.headline ?? item.why, 'waits'),
     figures: figuresOf(item),
     age: ageCell(item.at, now),
-    menu: rowMenu(item.repo, item.number, item.id, { dismiss: true, menu, compact: true }),
+    menu: rowMenu(item.repo, item.number, item.id, { dismiss: true, menu }),
   }
 }
 
@@ -492,7 +491,7 @@ function finishedView(item, now, menu) {
     why,
     figures: figuresOf(item),
     age: ageCell(item.at, now),
-    menu: rowMenu(item.repo, item.number, item.id, { dismiss: false, menu, compact: true }),
+    menu: rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
     note: again,
   }
 }
@@ -509,7 +508,6 @@ function ownView(item, now, menu) {
       dismiss: false,
       menu,
       own: item.own,
-      compact: true,
     }),
     note: againTag(item.review),
   }
