@@ -402,6 +402,9 @@ describe('whether an entry repeats an answered point', () => {
       )
       // the comment holds the words of its own finding only
       assert.equal(repeated(answered, other), null)
+      // a folded one that became more severe, or has to be fixed first now, keeps the entry's comment
+      assert.equal(repeated(answered, present(), { ...other, severity: 'major' }), null)
+      assert.equal(repeated(answered, present(), { ...other, fixFirst: true }), null)
     }
   })
 

@@ -103,7 +103,7 @@ export function answeredThreads(input: {
   for (const finding of input.commented) {
     const stoodFor = [finding, ...(findings.folded?.[finding.id] ?? [])]
     const parts = stoodFor.flatMap((one) => said.get(one.id) ?? [])
-    if (parts.length !== stoodFor.length || isFixFirst(findings, finding)) continue
+    if (parts.length !== stoodFor.length) continue
     const point = answeredFor({ severity: finding.severity, parts }, points, now)
     if (point !== null) out.set(finding, point.thread)
   }

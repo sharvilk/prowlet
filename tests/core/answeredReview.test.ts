@@ -236,6 +236,27 @@ describe('an answered point gets no second comment', () => {
     assert.ok(posted(t).body.includes(SENTENCE(10)))
   })
 
+  const harder: [string, Partial<Finding>][] = [
+    ['became more severe', { severity: 'major' }],
+    ['has to be fixed first', { mustFix: { must: true, why: 'now' } }],
+  ]
+  for (const [what, change] of harder) {
+    it(`comments on a fold when what was folded in ${what}`, async () => {
+      const entry = { ...retry, severity: 'major' as const }
+      const kept = [entry, { ...caller, ...change }]
+      const outcome = link(outcomeOf({ kept }), 'F2', 'F1')
+      const t = answered(kept, thread(10, entry), { outcome })
+      const findings = [stored(entry), stored(caller, { sameAs: 'F1' })]
+      t.input.answers!.reviews = reviews({
+        reviewId: 900,
+        findings,
+        coverage: { foldDuplicates: true },
+      })
+      await t.step()
+      assert.equal(posted(t).comments.length, 1, posted(t).body)
+    })
+  }
+
   it('comments on a finding whose words were only folded into an answered comment', async () => {
     const t = answered([caller], thread(10, retry))
     const findings = [stored(retry), stored(caller, { sameAs: 'F1' })]
