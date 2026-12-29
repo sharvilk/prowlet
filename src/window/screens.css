@@ -874,3 +874,12 @@ dialog.palette .palette-keys {
 .act .act-text a > span {
   display: inline;
 }
+
+/* one line a row: the name, then as much of the title as the column has room for */
+.attempts .att-pull .repo {
+  display: inline-block;
+  vertical-align: bottom;
+}
+.table-card[aria-label='Repositories'] td :is(a, button) {
+  white-space: nowrap;
+}

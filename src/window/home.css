@@ -311,6 +311,7 @@ main > .home {
 }
 .home .hm-sec-h strong {
   font-weight: 600;
+  white-space: nowrap;
 }
 .home .hm-sec-w {
   color: var(--text-2);

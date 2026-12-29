@@ -321,9 +321,10 @@ h1.lh {
   color: var(--text-strong);
   text-decoration: underline;
 }
+/* a name keeps its room, so it is never crushed to its first letters by a long repository name before it */
 .row-sub .who {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 45%;
 }
 .lmain {
   display: flex;
