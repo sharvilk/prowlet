@@ -1,0 +1,890 @@
+// The words and the shape of a review. The input is plain data about what was found and decided; the output is a list
+// of blocks (title, lead, sections, folds, notes, footer) and `joinReview` writes them as Markdown. Nothing here
+// decides what a review does: it only writes it down, so that a long review can be shortened block by block.
+//
+// A finding's title, text and fix are text already cleaned for Markdown; paths are as the diff names them; every other
+// string is PRowlet's own. Only two kinds of links are written: a file at the commit that was read, and PRowlet's own
+// repository.
+
+import type { FileKind } from './fileKinds.js'
+import { KIND_WORDS, PART_LABELS, TRIGGERED, listed } from './lensLine.js'
+import { OUTSIDE_CLEARS, OUTSIDE_PLACE_CLEARS, fileAddress, outsideLabel } from './outsideDiff.js'
+import type { OutsideDiff } from './outsideDiff.js'
+import { isPlainPath } from './plainPath.js'
+import { fenceFor } from './prompts.js'
+import type { FooterStyle } from './publishingSettings.js'
+import { inert, shown, shownKept } from './shownText.js'
+
+export type ReviewResult =
+  | 'approved'
+  | 'approved_with_comments'
+  /** An approval given once what held it back cleared; the review of the commit holds the comments. */
+  | 'approved_later'
+  | 'comment'
+  | 'changes_requested'
+  | 'request_stands'
+
+/** Who reads it: the pull request's people, its author who is the owner, or the owner alone as a private draft. */
+export type ReviewAudience = 'posted' | 'own' | 'private_draft'
+
+export type TextPlace = { path: string; line: number | null; endLine: number | null }
+
+export type TextFinding = TextPlace & {
+  /** Cleaned one-line title. */
+  title: string
+  /** Cleaned text, or null to show the title alone. Never written when the finding has a comment on its line. */
+  text: string | null
+  /** Cleaned one-sentence fix, or null. */
+  fix: string | null
+  /** A comment on the changed line says the rest. */
+  onLine: boolean
+  /** Why it has to be fixed now, a sentence already cleaned, or null. */
+  why?: string | null
+  /** Other places the same problem shows. */
+  also?: readonly (TextPlace & { outside?: OutsideDiff })[]
+  diagram?: string | null
+  outside?: OutsideDiff
+}
+
+export type NotApproved =
+  /** A clause of PRowlet's own, for example `there is a merge conflict`. */
+  { kind: 'because'; reason: string } | { kind: 'checks_running' } | { kind: 'second_reading' }
+
+export type DiffOnlyFile = { path: string; mark?: 'deleted' | 'binary' | 'opened' }
+
+export type ReadAmount = {
+  total: number
+  inFull: number
+  /** Files of a large review read lightly, and only in part. */
+  lightly?: number
+  inPart?: number
+  /** The files read only in the diff. */
+  diffOnly: readonly DiffOnlyFile[]
+  /** Set for a large pull request: its plain sentences and the folders not reached. */
+  big?: {
+    lines: readonly string[]
+    unread: readonly { folder: string; count: number; of: number }[]
+    outOfMoney: boolean
+    nothingLooked: boolean
+  }
+}
+
+export type PassCount = { lens: string; found: number; questions: number; nits: number }
+
+export type ScanPlaceText =
+  | { words: string }
+  /** `path` null: a changed file whose name is not repeated. */
+  | { path: string | null; line: number | null }
+
+export type ReviewTextInput = {
+  result: ReviewResult
+  audience: ReviewAudience
+  ownerLogin: string
+  /** `owner/name`. */
+  repo: string
+  /** The commit that was read: 40 hex digits. */
+  head: string
+  merged: { laterHead: boolean } | null
+  askedAgain: boolean
+  /** This review also takes back an earlier request for changes. */
+  tookBack: boolean
+  fixFirst: readonly TextFinding[]
+  /** Under a request for changes: what else to fix, beyond what the request rests on (which is `fixFirst`). */
+  alsoFixFirst: readonly TextFinding[]
+  questions: readonly TextFinding[]
+  canWait: readonly TextFinding[]
+  nits: readonly TextFinding[]
+  /** Findings the double check ruled out, shown in a private draft so that none is lost. */
+  ruledOut: readonly TextFinding[]
+  since: {
+    fixed: readonly { title: string; cited: string }[]
+    fixedCount: number
+    /** Still there or not settled; each is listed among this review's findings. */
+    openCount: number
+  } | null
+  setAside: {
+    byOwner: number
+    byNote: number
+    cameBack: readonly { title: string; severity: string }[]
+  }
+  notApproved: NotApproved | null
+  /** The safety scan matched: where. `places` null: an earlier review of this commit says where. */
+  scan: { places: readonly ScanPlaceText[] | null; more: number } | null
+  /** Invisible characters in the added code. */
+  hidden: {
+    places: readonly { character: string; path: string; line: number }[]
+    more: number
+  } | null
+  read: ReadAmount
+  passes: readonly PassCount[]
+  riskKinds: readonly FileKind[]
+  /** How many passes ran in all, and how long they took; null when not known. */
+  run: { passes: number; minutes: number } | null
+  /** The request came through a team. */
+  team: { slug: string | null } | null
+  footerStyle: FooterStyle
+  /** The most file names the folded part lists; null lists them all. */
+  footerFiles: number | null
+  /** Sentences of PRowlet's own that stay visible in every style. */
+  notes: readonly string[]
+  /** How many findings were cut to their titles to fit the size limit. */
+  titlesOnly: number
+  redacted: boolean
+}
+
+export type Item = { line: string; detail: string | null }
+
+export type Block =
+  | { kind: 'title'; text: string }
+  | { kind: 'lead'; text: string }
+  | {
+      kind: 'section'
+      id: 'person' | 'fix_first' | 'also' | 'questions' | 'can_wait'
+      heading: string
+      intro: string | null
+      items: Item[]
+    }
+  | {
+      kind: 'fold'
+      id: 'nits' | 'ruled_out' | 'about'
+      summary: string
+      lines: string[]
+      items: Item[]
+    }
+  | { kind: 'note'; text: string }
+  | { kind: 'footer'; lines: string[] }
+
+export const PROWLET_ADDRESS = 'https://github.com/sharvilk/prowlet'
+export const REDACTED_NOTE =
+  'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
+const MAX_FOLDERS = 12
+const MAX_NAMED_IN_FOLDER = 3
+const MAX_NAMED_PLACES = 2
+const MAX_VISIBLE_FOOTER = 300
+
+const WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+/** A number as a title writes it: a word up to ten. */
+const inWords = (n: number): string => WORDS[n] ?? String(n)
+/** A number as a sentence writes it: `one`, then digits. */
+const inDigits = (n: number): string => (n === 1 ? 'one' : String(n))
+const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many)
+
+// ── Places ───────────────────────────────────────────────────────────────────────────────────────
+
+/** A name that reads in Markdown as it is written: no character of it can start anything. */
+const PLAIN_NAME = /^(?:[A-Za-z0-9.\-/]|(?<=[A-Za-z0-9])_(?=[A-Za-z0-9]))+$/
+/** GitHub makes a link of `www.` wherever it stands outside a code span. */
+const named = (text: string): string =>
+  PLAIN_NAME.test(text) && !/www\./i.test(text) ? text : shown(text)
+
+const WELL_FORMED = /^(?:[^\uD800-\uDFFF]|[\uD800-\uDBFF][\uDC00-\uDFFF])*$/
+
+/** The last part of a path, with as many folders before it as tell it from every other path of the review. */
+function shortNames(paths: Iterable<string>): (path: string) => string {
+  const all = [...new Set(paths)].map((path) => path.split('/'))
+  return (path) => {
+    const parts = path.split('/')
+    for (let take = 1; take < parts.length; take++) {
+      const tail = parts.slice(-take).join('/')
+      const same = all.filter((other) => other.slice(-take).join('/') === tail)
+      if (same.length <= 1) return tail
+    }
+    return path
+  }
+}
+
+type Places = {
+  name: (path: string) => string
+  input: Pick<ReviewTextInput, 'repo' | 'head' | 'read'>
+}
+
+/** A file and its lines, linked to them at the commit that was read when there is such a file there. */
+function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string {
+  const { path, line, endLine, outside } = place
+  const end = line !== null && endLine !== null && endLine > line ? endLine : null
+  const lines = line === null ? '' : `:${line}${end === null ? '' : `-${end}`}`
+  const text = named(`${at.name(path)}${lines}`)
+  const gone =
+    outside === undefined
+      ? at.input.read.diffOnly.some((file) => file.path === path && file.mark === 'deleted')
+      : !(outside.exists && isPlainPath(path))
+  const label = outside === undefined ? '' : `${outsideLabel(outside)} `
+  if (gone || !WELL_FORMED.test(path)) return `${label}${text}`
+  const anchor = line === null ? '' : `#L${line}${end === null ? '' : `-L${end}`}`
+  return `${label}[${text}](${fileAddress(at.input.repo, at.input.head, path)}${anchor})`
+}
+
+function alsoSentence(finding: TextFinding, at: Places): string | null {
+  const also = finding.also ?? []
+  const places = [...new Set(also.map((place) => link(place, at)))]
+  if (places.length === 0) return null
+  const first = places.slice(0, MAX_NAMED_PLACES)
+  const more = places.length - first.length
+  const list =
+    more === 0
+      ? listed(first)
+      : `${first.join(', ')} and ${inDigits(more)} more ${plural(more, 'place', 'places')}`
+  const clears =
+    finding.outside === undefined && also.some((place) => place.outside !== undefined)
+      ? ` ${OUTSIDE_PLACE_CLEARS}`
+      : ''
+  return `The same goes for ${list}.${clears}`
+}
+
+/** What a finding says under its line: nothing when a comment on the changed line says it. */
+function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): string | null {
+  const parts: (string | null | undefined)[] = [finding.why ? inert(finding.why) : null]
+  if (!finding.onLine) {
+    const diagram = finding.diagram
+    const fence = diagram ? fenceFor(diagram) : ''
+    parts.push(
+      finding.text ? inert(finding.text) : null,
+      finding.fix ? `**What would fix it:** ${inert(finding.fix)}` : null,
+      alsoSentence(finding, at),
+      diagram ? `${fence}text\n${diagram}\n${fence}` : null,
+      finding.outside !== undefined && !severityIsNit ? OUTSIDE_CLEARS : null,
+    )
+  }
+  const said = parts.filter((part): part is string => !!part)
+  return said.length === 0 ? null : said.join('\n\n')
+}
+
+/** `Title: file.ts:12`. */
+function itemOf(finding: TextFinding, at: Places, nit = false): Item {
+  const title = inert(finding.title.replace(/\s+/g, ' ').trim()).replace(/(?<![.\\])\.$/, '')
+  return {
+    line: nit ? `${link(finding, at)} ${title}` : `${title}: ${link(finding, at)}`,
+    detail: detailOf(finding, at, nit),
+  }
+}
+
+// ── Title and lead ───────────────────────────────────────────────────────────────────────────────
+
+const readAll = (read: ReadAmount): boolean =>
+  read.inFull >= read.total && read.big?.nothingLooked !== true
+
+function title(input: ReviewTextInput): string {
+  const { result, fixFirst, questions, canWait, read } = input
+  if (result === 'changes_requested') return '🔴 Changes requested'
+  if (result === 'request_stands') return '🔴 The request for changes stands'
+  if (result !== 'comment') return '✅ Approved'
+  if (input.merged !== null) return '👀 Merged while it was being read'
+  if (input.scan !== null || input.hidden !== null) return '👀 This needs a person'
+  if (read.big?.nothingLooked) return '👀 Not read'
+  if (fixFirst.length > 0) {
+    const n = fixFirst.length
+    return `🛠️ ${capital(inWords(n))} ${plural(n, 'fix', 'fixes')} before this merges`
+  }
+  if (canWait.length > 0) return '🟡 Nothing has to be fixed first'
+  if (questions.length > 0) {
+    const n = questions.length
+    return `❓ ${capital(inWords(n))} ${plural(n, 'question', 'questions')}`
+  }
+  if (!readAll(read)) return '👀 Nothing found in what was read'
+  return '✅ Nothing to fix'
+}
+
+/** `There are 3 small comments on the code`. */
+function smallComments(findings: readonly TextFinding[]): string {
+  const n = findings.length
+  const onLine = findings.filter((finding) => finding.onLine).length
+  const where = onLine === n ? ' on the code' : onLine === 0 ? ' below' : ''
+  return `There ${plural(n, 'is', 'are')} ${inDigits(n)} small ${plural(n, 'comment', 'comments')}${where}`
+}
+
+function lastTime(since: ReviewTextInput['since']): string | null {
+  if (since === null) return null
+  const { fixedCount: fixed, openCount: open } = since
+  const still = `${capital(inDigits(open))} from last time ${plural(open, 'is', 'are')} still there.`
+  if (fixed === 0) return open === 0 ? null : still
+  const gone =
+    fixed === 1
+      ? 'The problem from last time is gone, thanks for fixing it.'
+      : `The ${fixed} problems from last time are gone, thanks for fixing them.`
+  if (open === 0) return gone
+  return `Thanks for fixing ${inDigits(fixed)} of the problems from last time. ${still}`
+}
+
+function notApprovedSentences(input: ReviewTextInput): string | null {
+  const why = input.notApproved
+  // nobody can approve their own pull request, and a merged or approved one has nothing left to say of it
+  if (why === null || input.audience === 'own' || input.merged !== null) return null
+  if (why.kind === 'checks_running') {
+    return 'Not approved yet: the checks are still running. If they pass and nothing else has changed, an approval follows.'
+  }
+  if (why.kind === 'second_reading') {
+    return 'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
+  }
+  return `Not approved: ${why.reason}.`
+}
+
+/** The sentences about a result that is a comment, not yet merged, with nothing that stops it being read. */
+function commentLead(input: ReviewTextInput): (string | null)[] {
+  const { fixFirst, questions, canWait, read } = input
+  const q = questions.length
+  if (input.scan !== null) {
+    const said =
+      input.audience === 'own'
+        ? 'Some text in this pull request reads like an order to an AI reviewer.'
+        : 'Some text in this pull request reads like an order to an AI reviewer, so it is not approved.'
+    return [said, 'Most such matches are ordinary words.']
+  }
+  if (input.hidden !== null) {
+    return [
+      input.audience === 'own'
+        ? 'The change adds invisible characters to code.'
+        : 'The change adds invisible characters to code, so it is not approved.',
+    ]
+  }
+  if (read.big?.nothingLooked) {
+    return ['This pull request is large, and nothing of it was read.']
+  }
+  if (fixFirst.length > 0) {
+    const also =
+      q === 0
+        ? canWait.length > 0
+          ? 'The rest can wait.'
+          : null
+        : `There ${plural(q, 'is', 'are')} also ${inDigits(q)} ${plural(q, 'question', 'questions')}${
+            canWait.length > 0 ? ', and the rest can wait' : ''
+          }.`
+    return [also, lastTime(input.since)]
+  }
+  const reason = notApprovedSentences(input)
+  if (canWait.length > 0) {
+    const asked = q === 0 ? '' : ` and ${inDigits(q)} ${plural(q, 'question', 'questions')}`
+    const comments = smallComments(canWait)
+    const said =
+      q === 0 ? `${comments} that can wait.` : `${comments}${asked}, and nothing has to be fixed.`
+    return [said, lastTime(input.since), reason]
+  }
+  if (q > 0) {
+    return [
+      'Nothing has to be fixed as far as the code shows.',
+      `${q === 1 ? 'This one' : `These ${inWords(q)}`} could not be settled from it. ${plural(q, 'Is it so?', 'Are they so?')}`,
+      lastTime(input.since),
+      reason,
+    ]
+  }
+  if (!readAll(read)) {
+    const rest = read.total - read.inFull
+    const counts =
+      read.inFull === 0
+        ? 'No file was read in full'
+        : `${read.inFull} of ${read.total} files ${plural(read.inFull, 'was', 'were')} read in full`
+    const other =
+      read.big === undefined && read.inFull > 0 ? `, the other ${rest} only in the diff` : ''
+    const tail = input.audience === 'own' || reason === null ? '.' : ', so this is not approved.'
+    return [`${counts}${other}${tail}`, lastTime(input.since)]
+  }
+  return [allRead(read.total), lastTime(input.since), reason]
+}
+
+function allRead(total: number): string {
+  if (total === 0) return 'Nothing here has to change.'
+  return total === 1
+    ? 'The one file was read, and nothing in it has to change.'
+    : `All ${total} files read, and nothing in them has to change.`
+}
+
+function approvedLead(input: ReviewTextInput): (string | null)[] {
+  if (input.result === 'approved_later') {
+    const n = input.canWait.length
+    return [
+      'What held the approval back has cleared.',
+      n === 0
+        ? null
+        : `The ${n === 1 ? 'small comment is' : `${n} small comments are`} in the review of this commit above.`,
+    ]
+  }
+  const { canWait } = input
+  if (canWait.length === 0 && input.questions.length === 0) {
+    const all = readAll(input.read)
+    return [
+      'Looks good.',
+      all ? allRead(input.read.total) : 'Nothing in what was read has to change.',
+      lastTime(input.since),
+    ]
+  }
+  return [
+    'Looks good.',
+    canWait.length === 0
+      ? null
+      : `${smallComments(canWait)}, and ${
+          canWait.length === 1 ? 'it does not have' : 'none of them has'
+        } to hold this up.`,
+    lastTime(input.since),
+  ]
+}
+
+function requestLead(input: ReviewTextInput): (string | null)[] {
+  const n = input.fixFirst.length
+  if (input.result === 'request_stands') {
+    return [
+      n === 0
+        ? 'Its problems are still in this commit.'
+        : `${capital(inDigits(n))} of its problems ${plural(n, 'is', 'are')} still there.`,
+    ]
+  }
+  return [
+    `${n === 1 ? 'One problem has' : `${n === 0 ? 'The' : n} problems have`} to be fixed before this merges.`,
+    `This request goes away by itself once a review of a new commit finds ${plural(n, 'it', 'them')} fixed; @${input.ownerLogin} can also dismiss it.`,
+  ]
+}
+
+function mergedLead(input: ReviewTextInput): (string | null)[] {
+  const n = input.fixFirst.length
+  return [
+    n === 0
+      ? 'Nothing needs a follow-up.'
+      : `${capital(inDigits(n))} ${plural(n, 'thing is', 'things are')} worth fixing in a follow-up.`,
+    input.merged?.laterHead
+      ? `The review read ${input.head.slice(0, 7)}; later commits were not read.`
+      : null,
+  ]
+}
+
+function lead(input: ReviewTextInput): string {
+  const sentences =
+    input.result === 'changes_requested' || input.result === 'request_stands'
+      ? requestLead(input)
+      : input.result !== 'comment'
+        ? approvedLead(input)
+        : input.merged !== null
+          ? mergedLead(input)
+          : commentLead(input)
+  return [
+    input.askedAgain ? 'Reviewed again, as asked.' : null,
+    input.tookBack
+      ? 'The earlier request for changes is taken back: the problems it listed are not in this commit.'
+      : null,
+    ...sentences,
+  ]
+    .filter((sentence) => sentence !== null)
+    .join(' ')
+}
+
+// ── Sections ─────────────────────────────────────────────────────────────────────────────────────
+
+function scanItems(input: ReviewTextInput, at: Places): Item[] {
+  const items: string[] = []
+  const { scan, hidden } = input
+  if (scan !== null) {
+    if (scan.places === null) items.push('An earlier review of this commit says where.')
+    else {
+      for (const place of scan.places) {
+        if ('words' in place) items.push(place.words)
+        else if (place.path === null) {
+          items.push(`a changed file${place.line === null ? '' : `, line ${place.line}`}`)
+        } else items.push(link({ path: place.path, line: place.line, endLine: null }, at))
+      }
+      if (scan.more > 0) items.push(`and ${scan.more} more`)
+    }
+  }
+  if (hidden !== null) {
+    for (const place of hidden.places) {
+      const where = link({ path: place.path, line: place.line, endLine: null }, at)
+      items.push(`An invisible character (${place.character}) at ${where}; write it as an escape.`)
+    }
+    if (hidden.more > 0) items.push(`and ${hidden.more} more`)
+  }
+  return [...new Set(items)].map((line) => ({ line, detail: null }))
+}
+
+function sections(input: ReviewTextInput, at: Places): Block[] {
+  if (input.result === 'approved_later') return []
+  const blocks: Block[] = []
+  const add = (
+    id: Extract<Block, { kind: 'section' }>['id'],
+    heading: string,
+    items: Item[],
+    intro: string | null = null,
+  ): void => {
+    if (items.length > 0) blocks.push({ kind: 'section', id, heading, intro, items })
+  }
+  add('person', '👀 Where to look', scanItems(input, at))
+  const requested = input.result === 'changes_requested' || input.result === 'request_stands'
+  const items = (findings: readonly TextFinding[]): Item[] =>
+    findings.map((finding) => itemOf(finding, at))
+  add(
+    'fix_first',
+    input.merged !== null ? '🔴 Fix in a follow-up' : '🔴 Fix before merging',
+    items(input.fixFirst),
+  )
+  add(
+    'also',
+    input.merged !== null ? '🔴 Also fix in a follow-up' : '🔴 Also fix before merging',
+    items(input.alsoFixFirst),
+  )
+  const q = input.questions.length
+  // Under the title that counts them the lead has already asked.
+  const asked = q > 0 && title(input).startsWith('❓')
+  add(
+    'questions',
+    q === 1 ? '❓ A question' : '❓ Questions',
+    items(input.questions),
+    asked
+      ? null
+      : `${q === 1 ? 'This could' : 'These could'} not be settled from the code. ${plural(q, 'Is it so?', 'Are they so?')}`,
+  )
+  // With nothing to fix first, a finding whose comment says it all is counted in the lead and not listed again.
+  const listAll = input.fixFirst.length > 0 || requested
+  add(
+    'can_wait',
+    '🟡 Can wait',
+    items(input.canWait.filter((finding) => listAll || !finding.onLine)),
+  )
+  return blocks
+}
+
+// ── Folds and footer ─────────────────────────────────────────────────────────────────────────────
+
+function foldOfFindings(
+  id: 'nits' | 'ruled_out',
+  findings: readonly TextFinding[],
+  at: Places,
+  summary: (n: number) => string,
+): Block[] {
+  if (findings.length === 0) return []
+  const items = findings.map((finding) => itemOf(finding, at, id === 'nits'))
+  return [{ kind: 'fold', id, summary: summary(findings.length), lines: [], items }]
+}
+
+function readWords(read: ReadAmount): string {
+  if (read.big?.nothingLooked || (read.total > 0 && read.inFull === 0))
+    return 'no file read in full'
+  if (read.total === 0) return ''
+  const extra = [
+    read.lightly ? `${read.lightly} lightly` : '',
+    read.inPart ? `${read.inPart} in part` : '',
+  ].filter((word) => word !== '')
+  if (read.inFull >= read.total) {
+    return read.total === 1 ? 'the one file read in full' : `all ${read.total} files read in full`
+  }
+  const tail = extra.length === 0 ? '' : `, ${listed(extra)}`
+  return `${read.inFull} of ${read.total} files read in full${tail}`
+}
+
+const MARKS = {
+  deleted: ' (deleted)',
+  binary: ' (binary, not opened)',
+  opened: ' (opened, not reviewed)',
+}
+
+/** The files read only in the diff, one line a folder: their names when few, else how many. */
+function diffOnlyLines(input: ReviewTextInput): string[] {
+  const folders = new Map<string, DiffOnlyFile[]>()
+  for (const file of input.read.diffOnly) {
+    const folder = file.path.slice(0, file.path.lastIndexOf('/') + 1)
+    const held = folders.get(folder)
+    if (held === undefined) folders.set(folder, [file])
+    else held.push(file)
+  }
+  if (folders.size === 0 || input.footerFiles === 0) return []
+  let room = input.footerFiles ?? Infinity
+  const lines: string[] = []
+  let cut = 0
+  for (const [folder, files] of folders) {
+    const names = files.length <= MAX_NAMED_IN_FOLDER
+    if (lines.length >= MAX_FOLDERS || (names && room < files.length)) {
+      cut += files.length
+      continue
+    }
+    if (names) room -= files.length
+    const said = names
+      ? files
+          .map(
+            (file) =>
+              `${named(file.path.slice(folder.length))}${file.mark === undefined ? '' : MARKS[file.mark]}`,
+          )
+          .join(', ')
+      : `${files.length} files`
+    lines.push(`- ${folder === '' ? 'the top folder' : shown(folder)}: ${said}`)
+  }
+  if (cut > 0) lines.push(`- and ${cut} more ${plural(cut, 'file', 'files')}`)
+  return ['Read only in the diff:', ...lines]
+}
+
+function bigLines(read: ReadAmount): string[] {
+  if (read.big === undefined) return []
+  const [counts = '', ...rest] = read.big.lines
+  const past = read.big.outOfMoney ? ", past the reviewer's limit for one review" : ''
+  const folders = read.big.unread
+    .slice(0, MAX_FOLDERS)
+    .map((one) => `${shown(one.folder)} ${one.count} of ${one.of}`)
+  const more = read.big.unread.length - folders.length
+  if (more > 0) folders.push(`and ${more} more ${plural(more, 'folder', 'folders')}`)
+  const not = folders.length === 0 ? '' : `: ${folders.join(', ')}`
+  return counts === ''
+    ? []
+    : [`${inert(counts.replace(/\.$/, ''))}${past}${not}.`, ...rest.map(inert)]
+}
+
+function setAsideLines(input: ReviewTextInput): string[] {
+  const { byOwner, byNote } = input.setAside
+  const who = input.audience === 'private_draft' ? 'you' : `@${input.ownerLogin}`
+  return [
+    ...(byOwner > 0 ? [`Set aside by ${who}: ${byOwner}`] : []),
+    ...(byNote > 0 ? [`Set aside by a note of this repository: ${byNote}`] : []),
+  ]
+}
+
+function cameBackLines(input: ReviewTextInput): string[] {
+  return input.setAside.cameBack.length === 0
+    ? []
+    : [
+        'Set aside before, and back:',
+        ...input.setAside.cameBack.map(
+          (entry) => `- ${shownKept(entry.title)}, rated ${entry.severity} now`,
+        ),
+      ]
+}
+
+function teamSentence(input: ReviewTextInput): string | null {
+  if (input.team === null) return null
+  const { slug } = input.team
+  if (slug === null) return `Asked for: a team @${input.ownerLogin} is on.`
+  return `Asked for: the ${named(slug)} team.`
+}
+
+function runSentence(run: ReviewTextInput['run']): string | null {
+  if (run === null || run.passes <= 0) return null
+  const time =
+    run.minutes < 1
+      ? 'under a minute'
+      : `${run.minutes} ${plural(run.minutes, 'minute', 'minutes')}`
+  return `${run.passes} ${plural(run.passes, 'pass', 'passes')} in ${time}.`
+}
+
+const CHECKS: Readonly<Record<string, string>> = {
+  correctness: 'bugs',
+  trace: 'broken flows',
+  intent: 'what the description promises',
+  security: 'security',
+  scrutiny: 'risky files',
+}
+
+/** The passes the footer does not name, each with why it ran. */
+function otherPasses(input: ReviewTextInput): string | null {
+  const others = [...new Set(input.passes.map((pass) => pass.lens))]
+    .filter((lens) => !Object.hasOwn(CHECKS, lens))
+    .map((lens) => {
+      const known = Object.hasOwn(TRIGGERED, lens) ? TRIGGERED[lens] : undefined
+      if (known !== undefined) return `${known[0]} (${known[1]})`
+      if (lens === 'reading') return 'reading (documents or tests were still unopened)'
+      return shown(PART_LABELS[lens] ?? lens)
+    })
+  return others.length === 0 ? null : `Also ran: ${others.join('; ')}.`
+}
+
+function aboutFold(input: ReviewTextInput): Block[] {
+  if (input.footerStyle !== 'full' || input.result === 'approved_later') return []
+  const lines = [
+    [teamSentence(input), runSentence(input.run)].filter((s) => s !== null).join(' '),
+    otherPasses(input) ?? '',
+    ...bigLines(input.read),
+    ...setAsideLines(input),
+    ...cameBackLines(input),
+    ...(input.since?.fixed.length
+      ? [
+          'Fixed since last time:',
+          ...input.since.fixed.map(
+            (entry) => `- ${shownKept(entry.title)}, ${shownKept(entry.cited)}`,
+          ),
+          ...(input.since.fixedCount > input.since.fixed.length
+            ? [`- and ${input.since.fixedCount - input.since.fixed.length} more`]
+            : []),
+        ]
+      : []),
+    ...diffOnlyLines(input),
+  ].filter((line) => line !== '')
+  const read = readWords(input.read)
+  const summary = read === '' ? 'About this review' : `About this review · ${read}`
+  // An empty fold is worth opening for nothing, but its summary still says how much was read.
+  return [{ kind: 'fold', id: 'about', summary, lines, items: [] }]
+}
+
+type Check = { name: string; kinds: string; said: string }
+
+function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
+  return Object.keys(CHECKS).flatMap((lens) => {
+    const passes = input.passes.filter((pass) => pass.lens === lens)
+    if (passes.length === 0) return []
+    const sum = (of: (pass: PassCount) => number): number =>
+      passes.reduce((total, pass) => total + of(pass), 0)
+    const [a, b, c] = [sum((p) => p.found), sum((p) => p.questions), sum((p) => p.nits)]
+    const counts = compact
+      ? a + b + c > 0
+        ? [`${a + b + c} found`]
+        : []
+      : [
+          a > 0 ? `${a} found` : '',
+          b > 0 ? `${b} ${plural(b, 'question', 'questions')}` : '',
+          c > 0 ? `${c} ${plural(c, 'nit', 'nits')}` : '',
+        ].filter((part) => part !== '')
+    const kinds =
+      lens !== 'scrutiny' || compact
+        ? []
+        : (Object.keys(KIND_WORDS) as FileKind[])
+            .filter((kind) => input.riskKinds.includes(kind))
+            .map((kind) => KIND_WORDS[kind])
+    const risk = kinds.length === 0 ? '' : listed(kinds)
+    return [{ name: CHECKS[lens] ?? lens, kinds: risk, said: counts.join(', ') }]
+  })
+}
+
+/** A check's name with what there is to say of it in one pair of brackets: the kinds of risky file, then the count. */
+function said(check: Check, count: string): string {
+  const inside = [check.kinds, count].filter((part) => part !== '').join('; ')
+  return inside === '' ? check.name : `${check.name} (${inside})`
+}
+
+/** What was checked and what each check found; checks that found nothing are said together when three or more. */
+function checkedLine(checks: readonly Check[]): string | null {
+  if (checks.length === 0) return null
+  const hits = checks.filter((check) => check.said !== '')
+  const clean = checks.filter((check) => check.said === '')
+  const names = listed(clean.map((check) => said(check, '')))
+  if (hits.length === 0) return `Checked for ${names}: nothing found`
+  const parts =
+    clean.length >= 3
+      ? [...hits.map((check) => said(check, check.said)), `${names} (nothing found)`]
+      : checks.map((check) => said(check, check.said || 'nothing found'))
+  return `Checked for ${parts.join(', ')}`
+}
+
+/** A footer line as a reader sees it: a link by its words alone. */
+export const visibleText = (text: string): string =>
+  text.replace(/\]\([^)]*\)/g, '').replace(/\[/g, '')
+
+function footer(input: ReviewTextInput): Block {
+  const prowlet = `[PRowlet](${PROWLET_ADDRESS})`
+  const { ownerLogin, head } = input
+  const first =
+    input.audience === 'own'
+      ? `Read by ${prowlet} for its author · ${head}`
+      : input.audience === 'private_draft'
+        ? `Drafted with ${prowlet}, checked and sent by @${ownerLogin} · ${head}`
+        : `Posted by ${prowlet} for @${ownerLogin} · ${head}`
+  if (input.footerStyle === 'one_line' || input.result === 'approved_later') {
+    return { kind: 'footer', lines: [first] }
+  }
+  let checked = checkedLine(checksOf(input, false))
+  if (checked !== null && visibleText(`${first}\n${checked}`).length >= MAX_VISIBLE_FOOTER) {
+    checked = checkedLine(checksOf(input, true))
+  }
+  return { kind: 'footer', lines: checked === null ? [first] : [first, checked] }
+}
+
+function notes(input: ReviewTextInput): Block[] {
+  const unfolded = input.footerStyle !== 'full' || input.result === 'approved_later'
+  // What the folded part would have said and a reader must not miss.
+  const kept = unfolded
+    ? [
+        ...(readAll(input.read) || input.result === 'approved_later'
+          ? []
+          : [`${capital(readWords(input.read))}.`]),
+        ...setAsideLines(input).map((line) => `${line}.`),
+      ]
+    : []
+  const n = input.titlesOnly
+  return [
+    ...input.notes.map(inert),
+    ...kept,
+    ...(n > 0
+      ? [
+          `This review is long, so ${n} ${plural(n, 'finding is', 'findings are')} shown by title only.`,
+        ]
+      : []),
+    ...(input.redacted ? [REDACTED_NOTE] : []),
+  ].map((text) => ({ kind: 'note', text }))
+}
+
+// ── The review ───────────────────────────────────────────────────────────────────────────────────
+
+export function reviewBlocks(input: ReviewTextInput): Block[] {
+  const findings = [
+    ...input.fixFirst,
+    ...input.alsoFixFirst,
+    ...input.questions,
+    ...input.canWait,
+    ...input.nits,
+    ...input.ruledOut,
+  ]
+  const at: Places = {
+    input,
+    name: shortNames([
+      ...findings.flatMap((finding) => [
+        finding.path,
+        ...(finding.also ?? []).map((place) => place.path),
+      ]),
+      ...(input.hidden?.places ?? []).map((place) => place.path),
+      ...(input.scan?.places ?? []).flatMap((place) =>
+        'path' in place && place.path !== null ? [place.path] : [],
+      ),
+    ]),
+  }
+  const said = lead(input)
+  return [
+    { kind: 'title', text: title(input) },
+    ...(said === '' ? [] : [{ kind: 'lead', text: said } as const]),
+    ...sections(input, at),
+    ...notes(input),
+    ...foldOfFindings('nits', input.nits, at, (n) => `${n} ${plural(n, 'nit', 'nits')}`),
+    ...foldOfFindings('ruled_out', input.ruledOut, at, (n) => `${n} looked at and ruled out`),
+    ...aboutFold(input),
+    footer(input),
+  ]
+}
+
+const indent = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) => (line === '' ? '' : `  ${line}`))
+    .join('\n')
+
+function itemList(items: readonly Item[]): string {
+  const loose = items.some((item) => item.detail !== null)
+  return items
+    .map((item) =>
+      item.detail === null ? `- ${item.line}` : `- ${item.line}\n${indent(item.detail)}`,
+    )
+    .join(loose ? '\n\n' : '\n')
+}
+
+function written(block: Block): string {
+  switch (block.kind) {
+    case 'title':
+      return `### ${block.text}`
+    case 'lead':
+    case 'note':
+      return block.text
+    case 'footer':
+      return block.lines.join('\n')
+    case 'section':
+      return [
+        `**${block.heading}**`,
+        ...(block.intro === null ? [] : [block.intro]),
+        itemList(block.items),
+      ].join('\n\n')
+    case 'fold':
+      return [
+        `<details>\n<summary>${block.summary}</summary>`,
+        ...(block.lines.length === 0 ? [] : [block.lines.join('\n')]),
+        ...(block.items.length === 0 ? [] : [itemList(block.items)]),
+        '</details>',
+      ].join('\n\n')
+  }
+}
+
+/** The review's text, without the hidden marker that the publisher puts last. */
+export function joinReview(blocks: readonly Block[]): string {
+  return blocks.map(written).join('\n\n').replace(/<!--/g, '&lt;!--')
+}
+
+/** The one line of a review that takes an approval or a request for changes back. */
+export function takenBack(what: 'approval' | 'request', why: string): string {
+  const name = what === 'approval' ? 'Approval' : 'Request for changes'
+  return `↩️ ${name} taken back: ${why}.`
+}

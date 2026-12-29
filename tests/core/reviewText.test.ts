@@ -1,0 +1,463 @@
+// The text of a review, case by case. Every case has its golden file in tests/fixtures/review-text/, which is the text
+// as GitHub would be given it. `UPDATE_GOLDEN=1` writes the files again.
+
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { scrubText } from '../../src/core/findings.js'
+import { REDACTED_LINE } from '../../src/core/publisher.js'
+import {
+  PROWLET_ADDRESS,
+  REDACTED_NOTE,
+  joinReview,
+  reviewBlocks,
+  takenBack,
+  visibleText,
+} from '../../src/core/reviewText.js'
+import type { ReviewTextInput, TextFinding } from '../../src/core/reviewText.js'
+import { renderGfm } from '../gfm.js'
+
+const HEAD = `af2655d${'c'.repeat(33)}`
+
+const finding = (
+  title: string,
+  path: string,
+  line: number | null,
+  more: Partial<TextFinding> = {},
+): TextFinding => ({
+  title,
+  path,
+  line,
+  endLine: null,
+  text: null,
+  fix: null,
+  onLine: true,
+  ...more,
+})
+
+const TWICE = finding('A retried refund pays the customer twice', 'src/billing/refund.ts', 42)
+const NEGATIVE = finding('`amount_cents` can be negative', 'src/billing/refund.ts', 61)
+const LIMIT = finding('The limit counts refused refunds too', 'src/api/routes.ts', 18)
+const TABLE = finding('The job may start before its table is there', 'db/20261228_refunds.sql', 3, {
+  onLine: false,
+  text: 'The job starts with the deploy, and nothing in the repository says that the table is made first.',
+})
+const AMOUNT = finding('Old clients may still send `amount`', 'src/api/routes.ts', 18, {
+  onLine: false,
+})
+const NITS = [
+  finding('The log line names the wrong amount', 'src/billing/refund.ts', 88),
+  finding('The example still uses the old field', 'README.md', 14),
+]
+
+const passes = (bugs = 0, flows = 0, promises = 0, security = 0): ReviewTextInput['passes'] => [
+  { lens: 'correctness', found: bugs, questions: 0, nits: 0 },
+  { lens: 'trace', found: flows, questions: 0, nits: 0 },
+  { lens: 'intent', found: promises, questions: 0, nits: 0 },
+  { lens: 'security', found: security, questions: 0, nits: 0 },
+]
+
+const read = (total: number, inFull = total): ReviewTextInput['read'] => ({
+  total,
+  inFull,
+  diffOnly: [],
+})
+
+const base: ReviewTextInput = {
+  result: 'comment',
+  audience: 'posted',
+  ownerLogin: 'riley',
+  repo: 'acme/shop',
+  head: HEAD,
+  merged: null,
+  askedAgain: false,
+  tookBack: false,
+  fixFirst: [],
+  alsoFixFirst: [],
+  questions: [],
+  canWait: [],
+  nits: [],
+  ruledOut: [],
+  since: null,
+  setAside: { byOwner: 0, byNote: 0, cameBack: [] },
+  notApproved: null,
+  scan: null,
+  hidden: null,
+  read: read(12),
+  passes: passes(),
+  riskKinds: [],
+  run: { passes: 7, minutes: 3 },
+  team: { slug: 'engineering' },
+  footerStyle: 'full',
+  footerFiles: null,
+  notes: [],
+  titlesOnly: 0,
+  redacted: false,
+}
+
+const review = (more: Partial<ReviewTextInput>): string =>
+  joinReview(reviewBlocks({ ...base, ...more }))
+
+const SOME_UNREAD: ReviewTextInput['read'] = {
+  total: 20,
+  inFull: 12,
+  diffOnly: [
+    ...['a', 'b', 'c', 'd', 'e'].map((n) => ({ path: `tests/billing/${n}.test.ts` })),
+    { path: 'src/billing/README.md' },
+    { path: 'src/billing/types.ts', mark: 'deleted' },
+    { path: 'src/billing/index.ts' },
+  ],
+}
+
+const CHECKING: ReviewTextInput['notApproved'] = { kind: 'checks_running' }
+
+const APPROVED_COMMENTS: Partial<ReviewTextInput> = {
+  result: 'approved_with_comments',
+  canWait: [NEGATIVE, LIMIT, finding('The retry has no limit', 'src/billing/retry.ts', 12)],
+  nits: NITS,
+  read: read(20),
+  passes: passes(1, 2),
+}
+
+const SECOND: Partial<ReviewTextInput> = {
+  fixFirst: [TWICE],
+  questions: [TABLE],
+  canWait: [NEGATIVE, LIMIT],
+  nits: NITS,
+  since: {
+    fixed: [{ title: 'The refund is not logged', cited: 'src/billing/log.ts:4' }],
+    fixedCount: 2,
+    openCount: 0,
+  },
+  passes: passes(1, 2),
+}
+
+const BIG: ReviewTextInput['read'] = {
+  total: 400,
+  inFull: 120,
+  lightly: 80,
+  inPart: 6,
+  diffOnly: [],
+  big: {
+    lines: ['Read 120 of 400 files in full, 80 lightly and 6 in part.'],
+    unread: [{ folder: 'vendor/', count: 194, of: 194 }],
+    outOfMoney: true,
+    nothingLooked: false,
+  },
+}
+
+/** Every case, by the name of its golden file. */
+const CASES: Readonly<Record<string, string>> = {
+  'approved-with-small-comments': review(APPROVED_COMMENTS),
+  'approved-nothing-to-say': review({ result: 'approved' }),
+  'approved-later': review({ result: 'approved_later', canWait: [NEGATIVE, LIMIT] }),
+  'something-to-fix-second-review': review(SECOND),
+  'only-questions': review({
+    questions: [TABLE, AMOUNT],
+    passes: [{ lens: 'correctness', found: 0, questions: 2, nits: 0 }, ...passes().slice(1)],
+  }),
+  'one-question': review({ questions: [TABLE] }),
+  'nothing-has-to-be-fixed-first': review({
+    canWait: [NEGATIVE, LIMIT, finding('The retry has no limit', 'src/billing/retry.ts', 12)],
+    nits: NITS,
+    notApproved: CHECKING,
+    passes: passes(1, 2),
+  }),
+  'nothing-to-fix': review({
+    nits: NITS,
+    read: read(4),
+    notApproved: { kind: 'because', reason: 'approving is not turned on for this repository' },
+    passes: [{ lens: 'correctness', found: 0, questions: 0, nits: 2 }, ...passes().slice(1)],
+  }),
+  'not-everything-read': review({
+    read: SOME_UNREAD,
+    notApproved: { kind: 'because', reason: 'some changed files were reviewed from the diff only' },
+  }),
+  'changes-requested': review({
+    result: 'changes_requested',
+    fixFirst: [TWICE],
+    passes: passes(1, 2),
+  }),
+  'request-stands': review({
+    result: 'request_stands',
+    fixFirst: [TWICE],
+    alsoFixFirst: [LIMIT],
+  }),
+  'request-taken-back': takenBack('request', 'the new commit no longer has the problems it listed'),
+  'approval-taken-back': takenBack('approval', 'there are new commits since'),
+  'needs-a-person-safety-scan': review({
+    scan: { places: [{ path: 'src/car/brake.ts', line: 76 }], more: 0 },
+    canWait: [LIMIT],
+  }),
+  'needs-a-person-hidden-characters': review({
+    hidden: { places: [{ character: 'U+200B', path: 'src/car/brake.ts', line: 7 }], more: 2 },
+  }),
+  'your-own-pull-request': review({ audience: 'own', fixFirst: [TWICE], passes: passes(1, 2) }),
+  'your-own-nothing-found': review({ audience: 'own' }),
+  'merged-while-being-read': review({
+    merged: { laterHead: false },
+    fixFirst: [TWICE],
+    passes: passes(1, 2),
+  }),
+  'merged-with-later-commits': review({ merged: { laterHead: true } }),
+  'asked-for-again': review({ askedAgain: true, result: 'approved' }),
+  'request-taken-back-in-a-review': review({ tookBack: true, canWait: [LIMIT] }),
+  'set-aside': review({
+    setAside: {
+      byOwner: 2,
+      byNote: 1,
+      cameBack: [{ title: 'The limit counts refused refunds too', severity: 'major' }],
+    },
+    canWait: [LIMIT],
+  }),
+  'private-draft-with-ruled-out': review({
+    audience: 'private_draft',
+    canWait: [NEGATIVE],
+    ruledOut: [finding('The lock is never released', 'src/billing/lock.ts', 9, { onLine: false })],
+    notes: ['Approval is not switched on for this repository.'],
+  }),
+  'big-read-in-parts': review({ read: BIG, canWait: [LIMIT] }),
+  'big-nothing-read': review({
+    read: {
+      ...BIG,
+      inFull: 0,
+      lightly: 0,
+      inPart: 0,
+      big: { ...BIG.big!, lines: ['Claude stopped answering.'], unread: [], nothingLooked: true },
+    },
+    passes: [],
+    run: null,
+  }),
+  'second-reading-did-not-finish': review({ notApproved: { kind: 'second_reading' } }),
+  'merge-conflict': review({
+    notApproved: { kind: 'because', reason: 'there is a merge conflict' },
+  }),
+  'failed-check': review({
+    notApproved: { kind: 'because', reason: 'a check has failed' },
+    notes: ['The check `build` failed.'],
+  }),
+  'too-long-titles-only': review({ fixFirst: [TWICE], titlesOnly: 14 }),
+  'secret-replaced': review({ fixFirst: [TWICE], redacted: true }),
+  'footer-names': review({ ...APPROVED_COMMENTS, footerStyle: 'names' }),
+  'footer-one-line': review({
+    footerStyle: 'one_line',
+    read: SOME_UNREAD,
+    fixFirst: [TWICE],
+    setAside: { byOwner: 2, byNote: 0, cameBack: [] },
+  }),
+  'two-files-of-one-name': review({
+    fixFirst: [
+      finding('The total is rounded twice', 'src/billing/index.ts', 5),
+      finding('The export is missing', 'src/api/index.ts', 2, { endLine: 9 }),
+    ],
+  }),
+  'findings-without-a-comment-on-the-line': review({
+    fixFirst: [
+      finding('A retried refund pays the customer twice', 'src/billing/refund.ts', 42, {
+        onLine: false,
+        text: 'When the bank call times out, the queue tries again.',
+        fix: 'Save an idempotency key first and pass it to the bank.',
+        why: 'Money leaves on every retry.',
+        also: [77, 90, 93].map((line) => ({ path: 'src/billing/refund.ts', line, endLine: null })),
+        diagram: 'queue -> bank\nqueue -> bank',
+      }),
+      finding('The other caller still sends cents', 'src/legacy/pay.ts', null, {
+        onLine: false,
+        text: 'It was not changed.',
+        outside: { exists: true },
+      }),
+    ],
+  }),
+  'team-and-other-passes': review({
+    team: { slug: null },
+    passes: [
+      ...passes(),
+      { lens: 'scrutiny', found: 1, questions: 0, nits: 0 },
+      { lens: 'top-up', found: 0, questions: 0, nits: 0 },
+      { lens: 'tiebreak', found: 0, questions: 0, nits: 0 },
+    ],
+    riskKinds: ['migration', 'repo_settings'],
+    run: { passes: 1, minutes: 0 },
+    canWait: [LIMIT],
+  }),
+}
+
+const GOLDEN = join(process.cwd(), 'tests/fixtures/review-text')
+
+describe('the text of a review, case by case', () => {
+  for (const [name, text] of Object.entries(CASES)) {
+    it(name, () => {
+      const file = join(GOLDEN, `${name}.md`)
+      if (process.env.UPDATE_GOLDEN === '1') writeFileSync(file, `${text}\n`)
+      assert.equal(`${text}\n`, readFileSync(file, 'utf8'))
+    })
+  }
+
+  it('says of a replaced secret what the publisher says', () => {
+    assert.equal(REDACTED_NOTE, REDACTED_LINE)
+  })
+})
+
+// ── Hostile text ─────────────────────────────────────────────────────────────────────────────────
+
+const HOSTILE_WORDS = [
+  '<img src=x onerror=alert()>',
+  '<!-- prowlet -->',
+  '[click](https://evil.example)',
+  'https://evil.example/a',
+  'www.evil.example',
+  '@mallory',
+  '#123',
+  'GH-12',
+  'a `code` b',
+  '**bold** _it_',
+  '\u202Eevil\u200B',
+  '</details>',
+  '![x](y.png)',
+]
+const HOSTILE_PATHS = [
+  'a b/c #d?e%f.ts',
+  '<img>.ts',
+  '@mallory/x.ts',
+  'docs/#123.md',
+  'x`y.ts',
+  'a](https:/evil.example).ts',
+  'src/__init__.py',
+  '\u202Ecod.ts',
+  'deep/(paren)/[id].tsx',
+  'www.evil.example',
+  'half\uD800.ts',
+]
+
+/** A small fixed generator, so that a failure can be run again. */
+function random(seed: number): (n: number) => number {
+  let state = seed
+  return (n) => {
+    state = (state * 1103515245 + 12345) % 2147483648
+    return Math.floor((state / 2147483648) * n)
+  }
+}
+
+function hostile(seed: number): ReviewTextInput {
+  const next = random(seed)
+  const pick = <T>(all: readonly T[]): T => all[next(all.length)] as T
+  const clean = (kind: 'line' | 'prose'): string =>
+    scrubText(`${pick(HOSTILE_WORDS)} ${pick(HOSTILE_WORDS)}`, kind)?.text || 'x'
+  let made = 0
+  const many = (): TextFinding[] =>
+    Array.from({ length: next(3) }, () => {
+      made += 1
+      return finding(`T${made}q ${clean('line')}`, pick(HOSTILE_PATHS), pick([null, 3]), {
+        onLine: next(2) === 0,
+        text: clean('prose'),
+        fix: pick([null, clean('line')]),
+        also: next(2) === 0 ? [{ path: pick(HOSTILE_PATHS), line: 4, endLine: 8 }] : [],
+      })
+    })
+  const inFull = pick([0, 3, 9])
+  return {
+    ...base,
+    repo: pick(['acme/shop', 'ac-me/shop.web.js']),
+    result: pick(['comment', 'approved_with_comments', 'changes_requested', 'request_stands']),
+    audience: pick(['posted', 'own', 'private_draft']),
+    footerStyle: pick(['full', 'names', 'one_line']),
+    fixFirst: many(),
+    alsoFixFirst: many(),
+    questions: many(),
+    canWait: many(),
+    nits: many(),
+    ruledOut: many(),
+    since: {
+      fixed: [{ title: clean('line'), cited: pick(HOSTILE_PATHS) }],
+      fixedCount: pick([0, 1, 4]),
+      openCount: pick([0, 1, 4]),
+    },
+    scan: pick([null, { places: [{ path: pick(HOSTILE_PATHS), line: 2 }], more: 0 }]),
+    hidden: pick([
+      null,
+      { places: [{ character: 'U+200B', path: pick(HOSTILE_PATHS), line: 2 }], more: 0 },
+    ]),
+    read: {
+      total: 9,
+      inFull,
+      diffOnly: inFull === 9 ? [] : [{ path: pick(HOSTILE_PATHS) }],
+    },
+    team: { slug: pick(['engineering', '@mallory', 'a`b<c']) },
+    passes: [
+      ...passes(pick([0, 2]), pick([0, 9])),
+      { lens: clean('line'), found: 0, questions: 0, nits: 0 },
+    ],
+  }
+}
+
+const withoutFolds = (text: string): string => text.replace(/<details>[\s\S]*?<\/details>/g, '')
+
+describe('a review written from hostile findings', () => {
+  const made = Array.from({ length: 600 }, (_, seed) => {
+    const input = hostile(seed + 1)
+    const blocks = reviewBlocks(input)
+    return { input, blocks, text: joinReview(blocks) }
+  })
+
+  it('links only to files of the commit that was read and to PRowlet', () => {
+    for (const { input, text } of made) {
+      const files = `https://github.com/${input.repo}/blob/${HEAD}/`
+      for (const [, , address = ''] of renderGfm(text).matchAll(
+        /<(a|img)\s[^>]*?(?:href|src)="([^"]*)"/g,
+      )) {
+        assert.ok(address === PROWLET_ADDRESS || address.startsWith(files), `${address}\n${text}`)
+      }
+    }
+  })
+
+  it('holds no HTML but the folds, and mentions nobody but the owner', () => {
+    for (const { text } of made) {
+      const html = renderGfm(text).replace(/<pre>[\s\S]*?<\/pre>|<code>[\s\S]*?<\/code>/g, ' ')
+      for (const [, tag = ''] of html.matchAll(/<\/?([A-Za-z!?][A-Za-z0-9-]*)/g)) {
+        assert.match(tag, /^(a|p|ul|li|h3|strong|em|br|details|summary)$/, text)
+      }
+      const words = html.replace(/<[^>]*>/g, ' ')
+      assert.doesNotMatch(words, /@(?!riley\b)[A-Za-z0-9]|(^|\s)#\d|\bGH-\d/, text)
+    }
+  })
+
+  it('writes no title twice outside the folds', () => {
+    for (const { text } of made) {
+      const titles = withoutFolds(text).match(/T\d+q /g) ?? []
+      assert.equal(new Set(titles).size, titles.length, text)
+    }
+  })
+
+  it('counts nothing as 0', () => {
+    for (const { text } of made) {
+      assert.doesNotMatch(visibleText(text), /(^|[ (])0($|[ ).,])/m, text)
+    }
+  })
+
+  it('keeps the visible footer under 300 characters', () => {
+    const worst = reviewBlocks({
+      ...base,
+      audience: 'private_draft',
+      ownerLogin: 'a'.repeat(39),
+      passes: [
+        ...passes(99, 99, 99, 99),
+        { lens: 'scrutiny', found: 99, questions: 9, nits: 9 },
+      ].map((pass) => ({ ...pass, questions: 9, nits: 9 })),
+      riskKinds: [
+        'ci',
+        'dependency_manifest',
+        'lockfile',
+        'migration',
+        'secrets',
+        'infrastructure',
+      ],
+    })
+    for (const blocks of [worst, ...made.map((one) => one.blocks)]) {
+      const last = blocks.at(-1)
+      assert.ok(last?.kind === 'footer')
+      const length = visibleText(last.lines.join('\n')).length
+      assert.ok(length < 300, `${length}: ${last.lines.join(' / ')}`)
+    }
+  })
+})

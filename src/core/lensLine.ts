@@ -11,7 +11,7 @@ import type { FileKind } from './fileKinds.js'
 type Shown = (text: string) => string
 
 /** The passes of a large review, named for what they read. */
-const PART_LABELS: Readonly<Record<string, string>> = {
+export const PART_LABELS: Readonly<Record<string, string>> = {
   lighter: 'tests and documents, lighter',
   skimmed: 'recorded data, samples',
   across: 'across the parts',
@@ -27,7 +27,7 @@ const ALWAYS: ReadonlySet<string> = new Set(['trace', 'correctness', 'intent', '
 const BIG = 'a big pull request'
 
 /** The name and the reason of each pass that runs only when something calls for it. */
-const TRIGGERED: Readonly<Record<string, readonly [string, string]>> = {
+export const TRIGGERED: Readonly<Record<string, readonly [string, string]>> = {
   'top-up': ['top-up', 'files were still unread'],
   followup: ['follow-up', 'an earlier review left findings to check'],
   tiebreak: ['tie-break', 'two passes disagreed'],
@@ -37,7 +37,7 @@ const TRIGGERED: Readonly<Record<string, readonly [string, string]>> = {
   across: ['across the parts', BIG],
 }
 
-const KIND_WORDS: Readonly<Record<FileKind, string>> = {
+export const KIND_WORDS: Readonly<Record<FileKind, string>> = {
   ci: 'a CI file',
   dependency_manifest: 'a dependency file',
   lockfile: 'a lockfile',
@@ -53,7 +53,7 @@ const KIND_WORDS: Readonly<Record<FileKind, string>> = {
 export const isFileKind = (value: unknown): value is FileKind =>
   typeof value === 'string' && Object.hasOwn(KIND_WORDS, value)
 
-function listed(items: readonly string[]): string {
+export function listed(items: readonly string[]): string {
   const last = items.at(-1) ?? ''
   return items.length < 2 ? last : `${items.slice(0, -1).join(', ')} and ${last}`
 }

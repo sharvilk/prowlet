@@ -62,13 +62,13 @@ import {
   scrubText,
 } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
-import { decodeProse, unwrapGenerated } from './markup.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
 import type { HiddenInCode, ScanStop, ScanStops } from './pretrust.js'
 import { readScan } from './stopCard.js'
 import { fenceFor } from './prompts.js'
+import { inert, shown, shownKept } from './shownText.js'
 import { DEFAULT_FOOTER_STYLE, FOOTER_STYLES } from './publishingSettings.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import { isFileKind, namesLine, whyLine } from './lensLine.js'
@@ -620,7 +620,6 @@ export const SENTENCES = {
 
 /** GitHub refuses a review text over 65,536 characters; the body stays well under it. */
 const MAX_BODY_CHARS = 60_000
-const MAX_SHOWN_CHARS = 200
 
 type Fixed =
   | 'drafted'
@@ -638,38 +637,7 @@ function outcome<K extends Exclude<PublishOutcome['kind'], Fixed>>(
   return { kind, sentence: SENTENCES[kind] } as Extract<PublishOutcome, { kind: K }>
 }
 
-// Everything that renders as nothing, every control character (line breaks and tabs too) and the line
-// and paragraph separators: what a one-line title's cleaning removes or turns into a space (a body keeps
-// its line breaks, tabs and separators).
-const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u{2028}\u{2029}\u{fff9}-\u{fffb}]/gu
-
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
-
-/** A name or path from outside, safe to show in a code span on one line: no breaks, no tags, no backticks. */
-export function shown(text: string): string {
-  const flat = text
-    .replace(LONE_SURROGATE, '\uFFFD')
-    .replace(INVISIBLE, ' ')
-    .replace(/`/g, "'")
-    .replace(/</g, '&lt;')
-    .trim()
-  const chars = [...flat]
-  const cut =
-    chars.length > MAX_SHOWN_CHARS ? `${chars.slice(0, MAX_SHOWN_CHARS).join('')}...` : flat
-  return `\`${cut === '' ? '?' : cut}\``
-}
-
-/** Text that is not PRowlet's own (a cleaned finding's words) with any HTML comment opening made inert. */
-export function inert(text: string): string {
-  return text.replace(/<!--/g, '&lt;!--')
-}
-
-/**
- * A stored title or citation in a code span, as its words are written. Both are kept escaped for Markdown, and a code
- * span would show each escape's backslash, so the text is read as it renders first; what that reads is inert inside the
- * span.
- */
-const shownKept = (title: string): string => shown(decodeProse(unwrapGenerated(title)))
+export { inert, shown }
 
 /** The commit a review's links point at. */
 type Reviewed = { repo: string; head: string }
