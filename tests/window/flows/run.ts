@@ -290,6 +290,30 @@ flow('home', async ({ page }, step) => {
       'the group to fold',
     )
   })
+  await step(
+    'a 39-character author gives way before the owner of the repository does',
+    async () => {
+      await page.eval(`(() => {
+      window.__fetch = window.fetch
+      window.fetch = async (path, options) => {
+        const reply = await window.__fetch(path, options)
+        if (path !== '/api/inbox') return reply
+        const body = (await reply.text()).replace(/"author":"[^"]*"/g, '"author":"${'a'.repeat(39)}"')
+        return new Response(body, { status: reply.status })
+      }
+    })()`)
+      await page.click('#refresh')
+      await page.waitFor(`document.body.innerText.includes('${'a'.repeat(12)}')`, 'the long author')
+      const owners = await page.eval<number[][]>(
+        `[...document.querySelectorAll('.home .row-sub:has(.hm-who) .rhead')].map((r) => [r.clientWidth, r.scrollWidth])`,
+      )
+      assert.ok(owners.length > 0)
+      for (const [shown, whole] of owners)
+        assert.ok(shown! >= whole! - 1, `owner ${shown} of ${whole}`)
+      await page.eval('window.fetch = window.__fetch')
+      await page.click('#refresh')
+    },
+  )
   await step('an arrow after the words of a link stays on their line', async () => {
     const broken = (): Promise<string[]> =>
       page.eval<string[]>(
