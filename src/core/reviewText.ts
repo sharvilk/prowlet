@@ -124,7 +124,8 @@ export type ReviewTextInput = {
   setAside: {
     byOwner: number
     byNote: number
-    cameBack: readonly { title: string; severity: string }[]
+    /** `raised`: why the finding is no longer covered; a security one may be rated as it was. */
+    cameBack: readonly { title: string; severity: string; raised?: 'severity' | 'security' }[]
   }
   notApproved: NotApproved | null
   /** The safety scan matched: where. `places` null: an earlier review of this commit says where. */
@@ -716,7 +717,10 @@ function cameBackLines(input: ReviewTextInput): string[] {
     : [
         'Set aside before, and back:',
         ...input.setAside.cameBack.map(
-          (entry) => `- ${shownKept(entry.title)}, rated ${entry.severity} now`,
+          (entry) =>
+            `- ${shownKept(entry.title)}, ${
+              entry.raised === 'security' ? 'a security finding now' : `rated ${entry.severity} now`
+            }`,
         ),
       ]
 }

@@ -239,7 +239,10 @@ const CASES: Readonly<Record<string, string>> = {
     setAside: {
       byOwner: 2,
       byNote: 1,
-      cameBack: [{ title: 'The limit counts refused refunds too', severity: 'major' }],
+      cameBack: [
+        { title: 'The limit counts refused refunds too', severity: 'major', raised: 'severity' },
+        { title: 'A token is written to the log', severity: 'minor', raised: 'security' },
+      ],
     },
     canWait: [LIMIT],
   }),

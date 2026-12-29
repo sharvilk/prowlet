@@ -3568,6 +3568,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `PRowlet read the changes and found nothing.` (own pull request) | `✅ Nothing to fix`, `All N files read, ...` |
 | `Not approved because: ....` | lead `Not approved: ....`; not said when something has to be fixed |
 | second reading did not finish | lead `Not approved: the second, deeper reading did not finish. ...` |
+| second reading never run | lead keeps its own sentence, `... did not run the final, more thorough check ...` |
 | `N changed files were reviewed from the diff only` | lead `N of M files were read in full, ...` |
 | `N nits; listed in the closed section at the end.` | the `N nits` fold |
 | `PRowlet, an automated reviewer working for @owner, found N problems ...` | `🔴 Changes requested`, lead `One problem has to be fixed ...` |
@@ -3590,7 +3591,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `Since the last review: fixed N, still open M.` (`sinceLines`) | lead `thanks for fixing ...` / `still there`; fixed ones named in About |
 | the lines of open earlier findings | left out: each is already among this review's findings |
 | `Dismissed by ...` with its list | About: `Set aside by @owner: N` (a count, no list) |
-| `Dismissed by ..., but not any more` | About: `Set aside before, and back:` |
+| `Dismissed by ..., but not any more` | About: `Set aside before, and back:`, each with its rating, or that it is a security finding now |
 | findings set aside by the owner's note | About: `Set aside by a note of this repository: N` |
 | the scan section (`scanLines`) | `👀 This needs a person`, `👀 Where to look` |
 | hidden characters (`hiddenLines`) | the same section |
