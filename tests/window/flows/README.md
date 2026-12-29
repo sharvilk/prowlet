@@ -28,7 +28,9 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - `seed.ts` makes every kind of item with invented data: drafts whose worst finding is a blocker, a major, a minor, a nit
   or nothing; one waiting item for each group of reasons (sensitive files, too big, verdict disagreed, fork, other);
   approved, no-findings, Comment and held-approval outcomes; a failure; a running review, a queued job and a backlog
-  entry; usage rows over 20 days; history rows; what the head-move pass last read of four pull requests (merged, open at
+  entry; usage rows over 20 days, and for most reviews the start in the history and one pass, which a
+  row's wait, length and cost are read from (none where the start would fall among the routine checks, so Activity still
+  lists those as one run); history rows; what the head-move pass last read of four pull requests (merged, open at
   the same head, open at a newer head, closed: the "Now" column); and three pull requests only the dismiss flows use
   (a plain one, one with two findings of one title in one file for the same-title box, one a refusal is made on, and one
   whose review left out a finding the owner had dismissed, which the page counts once and draws as its own card),

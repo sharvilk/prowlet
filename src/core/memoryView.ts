@@ -66,6 +66,11 @@ export function lastUsedWords(used: Used, id: string): string {
     : `${isoSeconds(row.lastUsedAt)} (${row.timesShown} ${row.timesShown === 1 ? 'review' : 'reviews'})`
 }
 
+/** The findings these notes have set aside between them; null when the state database could not be read. */
+export function setAsideTotal(ids: readonly string[], used: Used): number | null {
+  return used === null ? null : ids.reduce((sum, id) => sum + (used.get(id)?.timesSetAside ?? 0), 0)
+}
+
 /** How many findings a note has set aside, as the line that follows a note says it; empty when none or unknown. */
 export function setAsideWords(count: number | null): string {
   return count === null || count === 0
@@ -178,8 +183,8 @@ export type MemoryDocument = {
 }
 
 export type RepoListDocument = {
-  /** A repository with a notes file; `notes` is null for one that cannot be read as notes. */
-  repositories: { repository: string; notes: number | null }[]
+  /** A repository with a notes file; `notes` is null for one that cannot be read as notes. `setAside` is what its present notes have set aside, null when that is not known. */
+  repositories: { repository: string; notes: number | null; setAside: number | null }[]
   /** A sentence when the folder could not be listed. */
   problem: string | null
 }

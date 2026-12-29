@@ -431,7 +431,7 @@ hours; Needs you is the number waiting now. The page keeps the chosen tab and th
 | Result | a label in words: Draft ready, Your call, Reminder, Reviewing, "In line, 2", Commented, Changes asked, Approved, No findings, Failed, Not posted |
 | Pull request | the title, and under it the repository and number (the row's link), and the author for a waiting row when PRowlet has one |
 | Findings, or why | a bar for each finding and "1 blocker, 2 minor", else the sentence PRowlet recorded; "since 4:21 PM" for a review under way; for one in line why it waits, or "not started" |
-| Waited, Took, Cost | the row's `waitedMs`, `tookMs`, `costUsd` (a plus when `costPartial`). A review under way and one in line are timed from their own start when the service sends no figure. A column with no figure in any row is not drawn |
+| Waited, Took, Cost | the row's `waitedMs`, `tookMs`, `costUsd` (a plus when `costPartial`). They are exact when the reply is made; a review under way and one in line count on from there. A column with no figure in any row is not drawn |
 | Ended | how long ago: since it began waiting, or since it finished; "now" for a review under way |
 | (menu) | Open in GitHub, Review again, and Dismiss for a waiting row. A notice about PRowlet itself has no link and no menu |
 
@@ -464,7 +464,8 @@ runs again; with the service out of reach it says "Reviewing when last read"; ne
 hour (in progress) in a light bar, its two numbers in words beside the title. It is an SVG drawn from attributes (the
 page's content policy forbids inline styles); a count above zero is at least 2 units tall. The drawing is hidden from a
 screen reader, which gets one line for each hour: "Arrived 3, reviewed 2 at 2:00 PM", and ", hour still in progress" for
-the last.
+the last. The service sends eleven hours; every other one carries its label, and with nothing in them the card says so
+instead of drawing.
 
 **The Actions menu of a row.** A native `details` element. Its open state is kept by the summary's key in the page's
 Home state (`setMenu`), so the redraw each minute draws it open again; Escape closes the open menu and puts focus back on
