@@ -24,11 +24,23 @@ import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE } from '../fixtures/github.js'
 import { parseWatchConfig, resolveRepo } from '../../src/core/watch-scope.js'
 import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { CHECKS_RUNNING_CLAUSE } from '../../src/core/prState.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
 /** A repository that approves, with the real switch in code (on). */
 const APPROVE: Setup = { publish: 'post', approve: true }
 
 type Rig = ReturnType<typeof build>
+
+/** The sentence of a posted Comment's lead that says why it is not an approval. */
+const reasonLine = (because: string): string =>
+  because === CHECKS_RUNNING_CLAUSE
+    ? `Not approved yet: ${because}. If they pass and nothing else has changed, an approval follows.`
+    : `Not approved: ${because}.`
+
+/** What the lead says when one of the two changed files was read only in the diff. */
+const UNREAD_LEAD =
+  '1 of 2 files was read in full, the other 1 only in the diff, so this is not approved.'
 
 /** Nothing was approved: the review went out as a Comment, and the Comment says why. */
 async function assertCommentInstead(
@@ -40,7 +52,7 @@ async function assertCommentInstead(
   assert.deepEqual(t.w.approved(), [], 'no approval')
   assert.equal(t.w.commented().length, 1, 'a Comment was posted instead')
   const body = t.w.commented()[0]?.body ?? ''
-  assert.ok(body.includes(`Not approved because: ${because}.`), body)
+  assert.ok(body.includes(reasonLine(because)), body)
   assert.equal(step.notification?.kind, 'posted')
   if (exact !== undefined)
     assert.equal(step.notification?.summary, `Not approved because: ${exact}.`)
@@ -63,9 +75,9 @@ describe('an approval', () => {
     assert.equal(sent?.commitId, HEAD)
     assert.equal(sent?.repo, 'acme/api')
     assert.equal(sent?.number, 1)
-    assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'), sent?.body)
+    assert.ok(sent?.body.startsWith(`${titleLine(APPROVED_TITLE)}\n\nLooks good. `), sent?.body)
     assert.ok(sent?.body.trimEnd().endsWith(markerFor(HEAD) ?? '?'), 'the marker is last')
-    assert.ok(sent?.body.includes('1 nit;'), sent?.body)
+    assert.ok(sent?.body.includes('<summary>1 nit</summary>'), sent?.body)
     assert.equal(step.notification?.kind, 'approved')
     assert.equal(step.notification?.reviewId, '4242')
     assert.deepEqual(step.notification?.counts, { nit: 1 })
@@ -90,13 +102,12 @@ describe('an approval', () => {
       ...APPROVE,
       via: 'team',
       pull: { head: HEAD, users: [], teams: [TEAM_CORE] },
+      // the team is named in the folded part, which only the full footer writes
+      footerStyle: 'full',
     })
     await t.step()
     assert.equal(t.w.approved().length, 1)
-    assert.match(
-      t.w.approved()[0]?.body ?? '',
-      /Reviewed because the .* team was asked for review\./,
-    )
+    assert.match(t.w.approved()[0]?.body ?? '', /\nAsked for: the .* team\.\n/)
   })
 
   it('is made with the real switch in code, no override, for the best possible input', async () => {
@@ -113,10 +124,7 @@ describe('an approval', () => {
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.logs.length, 0, 'no record was written either')
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.includes(`Not approved because: ${publicNotApprovedSentence('switch_off', [])}.`),
-      body,
-    )
+    assert.ok(body.includes(reasonLine(publicNotApprovedSentence('switch_off', []))), body)
     assert.equal(step.outcome?.kind, 'posted')
   })
 
@@ -124,10 +132,7 @@ describe('an approval', () => {
     const t = build({ ...APPROVE, ownerSwitch: false })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.includes(`Not approved because: ${publicNotApprovedSentence('owner_switch_off', [])}.`),
-      body,
-    )
+    assert.ok(body.includes(reasonLine(publicNotApprovedSentence('owner_switch_off', []))), body)
     assert.ok(!body.includes(NOT_APPROVED_SENTENCES.owner_switch_off), body)
     assert.ok(!body.includes('prowlet approvals'), body)
     assert.equal(step.notification?.kind, 'posted')
@@ -237,7 +242,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       assert.deepEqual(t.w.approved(), [])
       assert.equal(t.logs.length, 0)
       const posted = t.w.commented()[0]?.body ?? ''
-      assert.ok(posted.includes(`Not approved because: ${because}.`), posted)
+      assert.ok(posted.includes(reasonLine(because)), posted)
       assert.equal(
         step.notification?.kind === 'posted' || step.notification?.kind === 'needs_you',
         true,
@@ -350,10 +355,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     const t = build({ ...APPROVE, prState: clearState(HEAD, { staleApprovalRule: 'off' }) })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.includes("Not approved because: approval is held by the reviewer's settings."),
-      body,
-    )
+    assert.ok(body.includes(reasonLine("approval is held by the reviewer's settings")), body)
     assert.ok(!/dismiss/i.test(body), body)
     assert.equal(
       step.notification?.summary,
@@ -366,14 +368,30 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       outcome: outcomeOf({ kept: [blocker()] }),
     })
     await drafted.step()
-    assert.ok((drafted.w.created()[0]?.body ?? '').includes('does not dismiss approvals'))
+    const fixing = drafted.w.created()[0]?.body ?? ''
+    assert.match(fixing, /\*\*🔴 Fix before merging\*\*/)
+    assert.doesNotMatch(
+      fixing,
+      /approv/i,
+      'with something to fix first, nothing waits on an approval',
+    )
+    // with nothing to fix first, the owner's draft says it
+    const waiting = build({
+      publish: 'draft',
+      approve: true,
+      prState: clearState(HEAD, { staleApprovalRule: 'off' }),
+      outcome: outcomeOf({ dropped: [major('d')] }),
+    })
+    await waiting.step()
+    const said = waiting.w.created()[0]?.body ?? ''
+    assert.ok(said.includes('does not dismiss approvals'), said)
   })
 
   it('a state that could not be read is a limit: neutral in public, exact for the owner', async () => {
     const t = build({ ...APPROVE, prState: 'throws' })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('Not approved because: approving is left to the reviewer.'), body)
+    assert.ok(body.includes(reasonLine('approving is left to the reviewer')), body)
     assert.ok(!body.includes('could not be read'), body)
     assert.equal(
       step.notification?.summary,
@@ -385,8 +403,8 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     const t = build({ ...APPROVE, prState: clearState('d'.repeat(40)) })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.head_moved}.`), body)
-    assert.equal(body.split('- Approving is left to the reviewer.').length, 2, body)
+    assert.ok(body.includes(reasonLine(NOT_APPROVED_SENTENCES.head_moved)), body)
+    assert.equal(body.split('\n\nApproving is left to the reviewer.\n\n').length, 2, body)
     assert.ok(!body.includes('could not be read'), body)
   })
 
@@ -404,8 +422,8 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       'Not approved because: a required check has not reported.',
     )
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('a required check has not reported'), body)
-    assert.ok(body.includes('- Not approvable: a required check has not reported.'), body)
+    assert.ok(body.includes(reasonLine('a required check has not reported')), body)
+    assert.equal(body.split('a required check has not reported').length, 2, 'said once')
     assert.ok(!body.includes('still running'), body)
   })
 
@@ -418,10 +436,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     )
     assert.deepEqual(t.w.approved(), [])
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.includes(`Not approved because: ${publicNotApprovedSentence('dropped', [])}.`),
-      body,
-    )
+    assert.ok(body.includes(reasonLine(publicNotApprovedSentence('dropped', []))), body)
   })
 
   describe('a change with a sensitive file', () => {
@@ -438,10 +453,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       assert.deepEqual(t.w.created(), [])
       assert.equal(t.w.commented().length, 1)
       const body = t.w.commented()[0]?.body ?? ''
-      assert.ok(
-        body.includes(`Not approved because: ${publicNotApprovedSentence('sensitive_files', [])}.`),
-        body,
-      )
+      assert.ok(body.includes(reasonLine(publicNotApprovedSentence('sensitive_files', []))), body)
       assert.ok(body.includes('approving is left to the reviewer'), body)
       assert.ok(!body.includes('always need your own approval'), body)
       assert.equal(step.notification?.kind, 'posted')
@@ -508,7 +520,10 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       assert.deepEqual(t.w.approved(), [])
       assert.equal(t.w.commented().length, 1)
       assert.equal(step.notification?.kind, 'posted')
-      assert.ok(!(t.w.commented()[0]?.body ?? '').includes('No blocking findings'))
+      assert.doesNotMatch(
+        t.w.commented()[0]?.body ?? '',
+        /Nothing to fix|nothing in them has to change/,
+      )
     })
 
     it('leaves no approval hold, even where the state alone would have held an approval', async () => {
@@ -601,7 +616,8 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'failing' }) })
     await assertCommentInstead(t, 'the checks have not passed')
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('- Not approvable until the checks pass.'), body)
+    assert.equal(body.split('the checks have not passed').length, 2, 'the reason, once')
+    assert.doesNotMatch(body, /Not approvable until the checks pass/, 'its note is not said again')
   })
 })
 
@@ -674,7 +690,9 @@ describe('between the decision and the write, every gate is read again', () => {
     await stillOff.step()
     assert.equal(stillOff.w.approved().length, 1, 'with the guard off at both looks it approves')
     const back = build({ ...APPROVE, requireFullRead: false, outcome: unread })
-    await assertCommentInstead(back, '1 changed file was reviewed from the diff only')
+    await back.step()
+    assert.deepEqual(back.w.approved(), [], 'no approval')
+    assert.ok(back.w.commented()[0]?.body.includes(UNREAD_LEAD), back.w.commented()[0]?.body)
     assert.equal(back.logs.length, 0, 'no record of an approval that was never written')
   })
 
