@@ -35,7 +35,7 @@ function patterns(facts: readonly string[]): RegExp[] {
  */
 const NOTE_ID_IN_TEXT = /(?<![\p{L}\p{N}_-])m-[0-9a-f]{8}(?![\p{L}\p{N}_])/giu
 
-const FIELDS = ['title', 'body', 'evidence', 'suggestion', 'diagram'] as const
+const FIELDS = ['title', 'body', 'evidence', 'suggestion', 'fix', 'diagram'] as const
 
 /**
  * The findings with every quoted note, and every note id, taken out of their text, and how many findings quoted a

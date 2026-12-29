@@ -17,7 +17,7 @@ import { outsideOf } from './outsideDiff.js'
 import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
 import type { EarlierFinding, EarlierKind, HoldSettings } from './earlierFindings.js'
-import { isIntentOrClaimFinding, isSecurityFinding, weighsAsSecurity } from './findings.js'
+import { LIMITS, isIntentOrClaimFinding, isSecurityFinding, weighsAsSecurity } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import { MUST_FIX_LIMIT } from './prompts.js'
 import { approvalModeOf } from './publication-policy.js'
@@ -68,6 +68,8 @@ export type HoldingFinding = {
   /** The diff of that review did not change the file. */
   outside?: OutsideDiff
   title: string
+  /** The one sentence that says what to change, when the finding has one. */
+  fix?: string
   kind: EarlierKind
   /** It is a security finding (security category or lens). */
   security: boolean
@@ -225,6 +227,7 @@ export function holdingFindingsOf(
       path: finding.path,
       ...outsideOf(finding.outside),
       title: finding.title,
+      ...(finding.fix === undefined ? {} : { fix: finding.fix }),
       kind: finding.kind,
       security,
       countsAsMinor:
@@ -446,6 +449,9 @@ export function findingsViewOf(
     restsRequest: requestKeys.includes(finding.key),
     path: cleanLine(finding.path, SHOWN_MAX),
     title: cleanLine(finding.title, SHOWN_MAX),
+    ...(finding.fix === undefined
+      ? {}
+      : { fix: cleanLine(unescapeMarkdown(finding.fix), LIMITS.fix) }),
     fixFirst:
       finding.fixFirst === null
         ? null

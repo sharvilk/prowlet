@@ -4363,6 +4363,26 @@ describe('runPanel: the tie-break pass', () => {
   const settledAs = (severity: string) => (units: Unit[]) =>
     answer(units.map((u) => ({ id: u.id, severity })))
 
+  it('shows each judging pass a finding’s fix, and decides the same with one as without', async () => {
+    const judged = async (over: Record<string, unknown>) => {
+      const r = run({
+        correctness: [{ ...nit, ...over }],
+        intent: [{ ...serious, ...over }],
+        judge: settledAs('minor'),
+      })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      const prompts = r.calls.filter((c) => c.prompt.startsWith('Below are'))
+      const severities = [...panel.blocking, ...panel.nits].map((f) => f.severity)
+      return { prompts, decided: [panel.gate, panel.reasons, severities] }
+    }
+    const fixed = await judged({ fix: 'Guard the empty list.' })
+    const plain = await judged({})
+    assert.deepEqual(fixed.decided, plain.decided)
+    assert.equal(fixed.prompts.length, 3)
+    for (const call of fixed.prompts) assert.match(call.prompt, /"fix": "Guard the empty list\."/)
+    for (const call of plain.prompts) assert.doesNotMatch(call.prompt, /"fix":/)
+  })
+
   it('runs no pass when nothing is split, and the gate is what it was', async () => {
     const r = run({
       correctness: [raw('f1', 11, 'major')],
