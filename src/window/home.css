@@ -103,6 +103,7 @@ main > .home {
   text-decoration: underline;
 }
 .home .hm-view-all .ic {
+  display: inline-block;
   margin-left: 3px;
   vertical-align: -2px;
 }
@@ -255,11 +256,13 @@ main > .home {
   white-space: nowrap;
   line-height: 1.35;
 }
-/* the reference and the author on one line; the name gives way as it does everywhere */
+/* the reference and the author on one line; a long author gives way first, so the owner stays readable */
 .home .hm-table .row-sub:has(> .repo) {
   display: flex;
 }
 .home .hm-table .row-sub .repo {
+  flex: none;
+  max-width: 100%;
   position: relative;
   color: var(--text-2);
 }

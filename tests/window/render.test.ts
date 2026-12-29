@@ -2653,7 +2653,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.doesNotMatch(bar({ queue }), / of /)
       const stopped = { service: { running: false, pid: null }, interrupted: true, queue }
       assert.match(bar({ ...stopped, places: 3 }), /stopped while reviews were running/)
-      assert.match(bar(stopped), /stopped while a review was running/)
+      // the number may have been lowered since they started
+      assert.match(bar(stopped), /stopped while reviews were running/)
+      const one = { ...stopped, queue: { ...queue, reviewing: 1 } }
+      assert.match(bar(one), /stopped while a review was running/)
     })
 
     it('adds why a queued review waits', () => {

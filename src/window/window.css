@@ -44,10 +44,10 @@
 :root {
   color-scheme: dark;
   --bg: #070808; /* Page background */
-  --glow: #141a18; /* The soft light at the top */ /* Top bar */ /* Sidebar */
+  --glow: #141a18; /* The soft light at the top */
   --panel: #121514; /* Panels, cards, tables */
   --panel-active: #1a1f1d; /* Selected nav item, open group, selected row */
-  --control: #171b1a; /* Selected segment, dialogs, palette */ /* Top bar controls */
+  --control: #171b1a; /* Selected segment, dialogs, palette */
   --line: rgba(255, 255, 255, 0.06); /* Panel edges, section dividers */
   --line-row: rgba(255, 255, 255, 0.06); /* Row dividers */
   --line-control: rgba(255, 255, 255, 0.1); /* Button and input borders */
@@ -63,7 +63,7 @@
   --brand-pale: #d8ffd8; /* The wordmark */
   --accent: #5fe08c; /* Running, reviewed, approved, progress, active tab */
   --accent-tonal-bg: #123020; /* Primary button, green tag */
-  --accent-tonal-text: #9deab9; /* Text on accent-tonal-bg, additions */ /* Text on a solid accent button */
+  --accent-tonal-text: #9deab9; /* Text on accent-tonal-bg, additions */
   --amber: #e9c46a; /* Needs you, majors, your call */
   --amber-2: #b99a52; /* Too big (second amber) */
   --amber-3: #8e7a48; /* Passes disagreed (third amber) */
@@ -74,9 +74,9 @@
   --bot: #909b96; /* From bots, no findings */
   --bar-neutral: #677169; /* Arrived bars, skipped passes */
   --track: #1e2321; /* Progress track */
-  --track-2: #181c1a; /* Outcome bar track */ /* The one alert */ /* Alert edge */ /* Alert text */ /* Alert buttons */
-  --status-bg: #0c2616; /* Status bar */ /* Status bar text */ /* Amber tag */ /* Coral tag, highlighted code line */ /* Blue tag */ /* Grey tag */ /* Purple tag */ /* Added line */ /* Removed line */
-  --dialog-ring: #262c29; /* Dialog edge */ /* Selected filter chip edge */
+  --track-2: #181c1a; /* Outcome bar track */
+  --status-bg: #0c2616; /* Status bar */
+  --dialog-ring: #262c29; /* Dialog edge */
 
   --font-sans: 'Inter', -apple-system, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;

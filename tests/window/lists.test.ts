@@ -27,6 +27,7 @@ type KeyLike = {
   target?: unknown
 }
 type Lists = {
+  backlogView(doc: unknown, now: number): Node[]
   newListsUi(route: unknown): Ui
   chooseChip(ui: Ui, value: unknown, doc: unknown): Ui
   filterRows(rows: Row[], ui: Ui): Row[]
@@ -1287,6 +1288,15 @@ describe('folding a group of Needs you to its heading', () => {
       lists.toggleFold({ group: 'all', repo: null, selected: null, menu: null }, 'majors').folded,
       ['majors'],
     )
+  })
+})
+
+describe('an empty Backlog', () => {
+  it('says once that nothing is in it, and claims no review that never ran', () => {
+    const view = lists.backlogView({ rows: [], total: 0, truncated: false }, NOW)
+    const said = words(view)
+    assert.equal(said.split('Nothing is in the backlog.').length, 2, said)
+    assert.doesNotMatch(said, /reviewed (every|all)|all reviewed|caught up/i)
   })
 })
 

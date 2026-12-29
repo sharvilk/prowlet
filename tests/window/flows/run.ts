@@ -285,6 +285,41 @@ flow('home', async ({ page }, step) => {
     await page.click('button[data-key="group-majors"]')
     await page.waitFor('!document.body.textContent.includes("acme/web#103")', 'the group to fold')
   })
+  await step(
+    'a 39-character author gives way before the owner of the repository does',
+    async () => {
+      await page.eval(`(() => {
+      window.__fetch = window.fetch
+      window.fetch = async (path, options) => {
+        const reply = await window.__fetch(path, options)
+        if (path !== '/api/inbox') return reply
+        const body = (await reply.text()).replace(/"author":"[^"]*"/g, '"author":"${'a'.repeat(39)}"')
+        return new Response(body, { status: reply.status })
+      }
+    })()`)
+      await page.click('#refresh')
+      await page.waitFor(`document.body.innerText.includes('${'a'.repeat(12)}')`, 'the long author')
+      const owners = await page.eval<number[][]>(
+        `[...document.querySelectorAll('.home .row-sub:has(.hm-who) .rhead')].map((r) => [r.clientWidth, r.scrollWidth])`,
+      )
+      assert.ok(owners.length > 0)
+      for (const [shown, whole] of owners)
+        assert.ok(shown! >= whole! - 1, `owner ${shown} of ${whole}`)
+      await page.eval('window.fetch = window.__fetch')
+      await page.click('#refresh')
+    },
+  )
+  await step('an arrow after the words of a link stays on their line', async () => {
+    const broken = (): Promise<string[]> =>
+      page.eval<string[]>(
+        `[...document.querySelectorAll('.hm-view-all, a.lquiet')].filter((a) => a.querySelector('.ic') && a.getClientRects().length && !/flex/.test(getComputedStyle(a).display) && getComputedStyle(a.querySelector('.ic')).display === 'block').map((a) => a.textContent)`,
+      )
+    assert.deepEqual(await broken(), [])
+    await go(page, '#/needs-you', title('Needs you'))
+    assert.ok((await page.count('#screen a.lquiet .ic')) > 0)
+    assert.deepEqual(await broken(), [])
+    await go(page, '#/', title('Home'))
+  })
   await step('the row menu opens, survives a refresh, and closes on Escape', async () => {
     await page.click('summary[data-key="menu-1"]')
     assert.equal(await page.eval('document.querySelector("details.row-menu").open'), true)
@@ -345,6 +380,9 @@ flow('lists', async ({ page }, step) => {
     assert.equal(await page.count('#screen a.repo'), 2)
     await page.click('button[data-key="chip-repo:"]')
     await page.click('button[data-key="chip-group:all"]')
+    await page.click('button[data-key="chip-repo:acme/web"]')
+    assert.ok((await page.count('#screen a.repo')) >= 2)
+    await page.click('button[data-key="chip-repo:"]')
     assert.equal(await page.count('#screen a.repo'), 13)
   })
   await step(
@@ -914,6 +952,11 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
     assert.ok(!text.includes(server.token), 'the window token is in the page')
     assert.ok(!text.includes('ghp_'), 'a GitHub token is in the page')
     assert.equal(await page.count('#screen input, #screen textarea, #screen select'), 0)
+    const keys = await page.eval<string[]>(
+      `[...document.querySelectorAll('#screen .set-key')].map((k) => k.textContent)`,
+    )
+    assert.ok(keys.length > 10)
+    assert.equal(new Set(keys).size, keys.length, `a setting is listed twice: ${keys.join(' ')}`)
   })
 })
 
@@ -984,6 +1027,37 @@ flow('pause and resume', async ({ page, server }, step) => {
     await has(page, 'Paused')
     assert.ok((await page.text('#statusbar')).includes('Paused'))
     assert.ok((await page.text('#top-actions')).includes('Resume'))
+  })
+  await step('Resume keeps the keyboard focus on the button that took its place', async () => {
+    await page.eval(`document.querySelector('#top-actions button').focus()`)
+    await page.press('Enter')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    await page.click('#confirm-no')
+    assert.equal(
+      await page.eval(`document.activeElement === document.querySelector('#top-actions button')`),
+      true,
+    )
+  })
+  await step('an action asked for while another is still running is refused in words', async () => {
+    await page.eval(`(() => {
+      window.__fetch = window.fetch
+      window.fetch = (path, options) => options?.method === 'POST'
+        ? new Promise((done) => { window.__answer = () => done(new Response('{}', { status: 500 })) })
+        : window.__fetch(path, options)
+    })()`)
+    await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+    await page.click('button[data-key="review-pull"]')
+    await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+    await page.click('#confirm-no')
+    await page.click('#top-actions button')
+    await confirmAndWait(page)
+    await page.press('k', { meta: true })
+    await page.type('Dismiss from my inbox')
+    await page.press('Enter')
+    await waitNotice(page, 'Another action is still running.')
+    await page.eval(`(() => { window.fetch = window.__fetch; window.__answer() })()`)
+    await page.waitFor("!document.querySelector('main[aria-busy]')", 'the answer')
+    await go(page, '#/', title('Home'))
   })
   await step('the alert on Home offers Resume, and it works', async () => {
     await page.waitFor(
@@ -1143,9 +1217,10 @@ flow('narrow window', async ({ page }, step) => {
       await page.click('#tabbar .tab-more')
       await page.waitFor('document.getElementById("palette").open', 'the palette')
       const hidden = await page.eval<string>(
-        "document.querySelector('#tabbar .tab[hidden] a').title.replace(' #', '#')",
+        "document.querySelector('#tabbar .tab[hidden] a').title.replace('#', ' #').replace('  #', ' #')",
       )
-      assert.ok((await page.text('#palette-list')).includes(hidden), hidden)
+      const listed = (await page.text('#palette-list')).replace(/\s+/g, '')
+      assert.ok(listed.includes(hidden.replace(/\s+/g, '')), hidden)
       await page.press('Escape')
       await page.waitFor('!document.getElementById("palette").open', 'the palette to close')
     },
@@ -1494,10 +1569,17 @@ flow('brand', async ({ page }, step) => {
     await sleep(300)
     for (const state of states) {
       await shapeOf(state)
-      await page.waitFor(
-        `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
-        `the ${state} owl to stand still under reduced motion`,
-      )
+      await page
+        .waitFor(
+          `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
+          `the ${state} owl to stand still under reduced motion`,
+        )
+        .catch(async (error: Error) => {
+          const moving = await page.eval<string>(
+            `matchMedia('(prefers-reduced-motion: reduce)').matches + ' ' + document.getElementById('owl').getAnimations({ subtree: true }).map((a) => (a.animationName ?? a.transitionProperty) + ' ' + a.playState + ' on ' + (a.effect.target.getAttribute('class') ?? '')).join(', ')`,
+          )
+          throw new Error(`${error.message}; reduced: ${moving}`)
+        })
     }
     await page.reducedMotion(false)
     await shapeOf('idle')
@@ -2584,7 +2666,7 @@ flow('backlog', async ({ page, server }, step) => {
       assert.equal(await hash(page), '#/backlog')
       const listed = await rows()
       assert.equal(listed.length, 4)
-      assert.match(listed[0] ?? '', /acme\/web#134/, 'the oldest is first')
+      assert.match(listed[0] ?? '', /acme\/web\s*#134/, 'the oldest is first')
       assert.match(listed[0] ?? '', /Rework the invoice export/)
       assert.match(listed[0] ?? '', /ana-k/)
       assert.match(listed[0] ?? '', /Open at the first start/)
@@ -4434,6 +4516,10 @@ flow(
         'the signed-out message',
       )
       await has(page, 'prowlet open')
+      const heading = await page.eval<number>(
+        `parseFloat(getComputedStyle(document.querySelector('#title')).fontSize)`,
+      )
+      assert.ok(heading >= 17, `the heading of the signed-out screen is ${heading}px`)
       assert.equal(await page.count('#screen .message-mark .owl-stage'), 1)
       assert.equal(await page.eval("document.getElementById('confirm').open"), false)
       assert.notEqual((await page.text('#owl-word')).trim(), 'PRowlet cannot be reached')
