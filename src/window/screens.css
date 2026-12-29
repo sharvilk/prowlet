@@ -272,16 +272,19 @@ a.pbtn {
   display: flex;
   justify-content: flex-end;
 }
+/* the name's column takes what the figures leave, so the title is what gives way; a narrow card scrolls instead */
+.attempts .grid {
+  min-width: 640px;
+}
 .attempts .att-pull {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .attempts .att-title {
-  display: inline-block;
-  max-width: min(34ch, 24vw);
   margin-left: var(--space-8);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: bottom;
   color: var(--text-2);
 }
 .passbar .track {
@@ -872,7 +875,7 @@ dialog.palette .palette-keys {
 
 /* one line a row: the name, then as much of the title as the column has room for */
 .attempts .att-pull .repo {
-  display: inline-block;
+  display: inline-flex;
   vertical-align: bottom;
 }
 .table-card[aria-label='Repositories'] td :is(a, button) {
