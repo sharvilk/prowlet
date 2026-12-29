@@ -122,7 +122,7 @@ main > .home {
 
 /* The table: real table elements, each row a grid so a column can go away when the card is narrow */
 .home .hm-table {
-  --c-res: 114px;
+  --c-res: 124px;
   --c-wait: 0px;
   --c-took: 0px;
   --c-cost: 0px;

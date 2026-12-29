@@ -184,7 +184,7 @@ flow('open', async ({ page }, step) => {
       '--line': 'rgba(255, 255, 255, 0.06)',
       '--text': '#eef2f0',
       '--text-2': '#a3aca8',
-      '--text-3': '#858f8a',
+      '--text-3': '#909b96',
       '--accent': '#5fe08c',
       '--amber': '#e9c46a',
       '--coral': '#ff8faf',
