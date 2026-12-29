@@ -47,6 +47,7 @@ import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { FOLLOWS, finding } from '../findingFixtures.js'
 import { JOB, build, outcomeOf } from '../publishStepRig.js'
 import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
@@ -170,6 +171,10 @@ const plainRecord = (jobId: number, n: number): NewReviewRecord => ({
   cacheWriteTokens: null,
   createdAt: T0 - 40_000,
 })
+
+/** How an approval given once its hold lifted opens, and what it adds when the review holds comments. */
+const CLEARED = `${titleLine(APPROVED_TITLE)}\n\nWhat held the approval back has cleared.`
+const SEE_ABOVE = 'The small comments are in the review of this commit above.'
 
 /** PRowlet spoke on the pull request at `head`; a held Comment carries its hold. */
 function speak(
@@ -590,7 +595,8 @@ describe('re-deciding a review held back by the state alone', () => {
     const sent = r.w.approved()[0]
     assert.equal(sent?.commitId, OLD)
     assert.deepEqual(sent?.comments, [])
-    assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'), sent?.body)
+    assert.ok(sent?.body.startsWith(`${CLEARED}\n\n`), sent?.body)
+    assert.doesNotMatch(sent?.body ?? '', /small comments/)
     assert.ok(sent?.body.trimEnd().endsWith(markerFor(OLD) ?? '?'))
     assert.deepEqual(
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.reviewId, o.jobId]),
@@ -1101,7 +1107,7 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(r.w.approved().length, 1)
     // the public body is true for a hold that came from another reviewer: it names neither the reviewer nor a state cause
     const body = r.w.approved()[0]?.body ?? ''
-    assert.ok(body.includes('Whatever held the approval back no longer does.'), body)
+    assert.ok(body.startsWith(`${CLEARED}\n\n`), body)
     assert.ok(!/quinn|checks|merge conflict|behind/i.test(body), body)
   })
 
@@ -2423,7 +2429,7 @@ describe('a hold that waits for running checks and approves with the comments th
     const sent = later.w.approved()[0]
     assert.equal(sent?.commitId, OLD)
     assert.deepEqual(sent?.comments, [], 'the comments are in the review that is already there')
-    assert.ok(sent?.body.startsWith(`${WRITTEN_UP_TO_BETA_25.approvedWithComments}\n`), sent?.body)
+    assert.ok(sent?.body.startsWith(`${CLEARED} ${SEE_ABOVE}\n\n`), sent?.body)
     assert.ok(sent?.body.trimEnd().endsWith(markerFor(OLD) ?? '?'))
     assert.deepEqual(
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.jobId]),
@@ -2524,7 +2530,7 @@ describe('a hold that waits for running checks and approves with the comments th
     r.mutable.state = clearState(OLD)
     await headMovePass(r.deps)
     const body = r.w.approved()[0]?.body ?? ''
-    assert.match(body, /What held the approval back has cleared since PRowlet reviewed this commit/)
+    assert.ok(body.startsWith(`${CLEARED} ${SEE_ABOVE}\n\n`), body)
     assert.doesNotMatch(body, /checks have passed/)
   })
 
@@ -2803,8 +2809,7 @@ describe('the hold a review with only minor questions leaves, at the later look'
     assert.equal((await headMovePass(later.deps)).approved, 1)
     const sent = later.w.approved()[0]
     assert.equal(sent?.commitId, OLD)
-    assert.ok(sent?.body.startsWith(`${WRITTEN_UP_TO_BETA_25.approvedWithComments}\n`), sent?.body)
-    assert.match(sent?.body ?? '', /the comments are in that review/)
+    assert.ok(sent?.body.startsWith(`${CLEARED} ${SEE_ABOVE}\n\n`), sent?.body)
     assert.deepEqual(
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.jobId]),
       [['approved', job]],
