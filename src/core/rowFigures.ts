@@ -142,3 +142,36 @@ export function figuresFrom(facts: ReviewRunFacts, now: number): FiguresOf {
     }
   }
 }
+
+/** When a job arrived, when its newest run began and when that run ended, as ISO times; null where not recorded. */
+export type Course = {
+  arrivedAt: string | null
+  startedAt: string | null
+  endedAt: string | null
+}
+
+export function courseOf(facts: ReviewRunFacts, jobId: number | undefined): Course {
+  const iso = (at: number | null): string | null =>
+    at === null ? null : new Date(at).toISOString()
+  const job = facts.jobs.find((j) => j.id === jobId)
+  if (job === undefined) return { arrivedAt: null, startedAt: null, endedAt: null }
+  if (job.state === 'queued' || job.state === 'backlog') {
+    return { arrivedAt: iso(waitingSince(job)), startedAt: null, endedAt: null }
+  }
+  const running = job.state === 'reviewing'
+  const start = running ? job.updatedAt : newestUpTo(job.starts, Number.POSITIVE_INFINITY)
+  if (start === null) return { arrivedAt: iso(job.createdAt), startedAt: null, endedAt: null }
+  const ends = facts.usage.filter((row) => row.jobId === job.id && row.at >= start)
+  return {
+    arrivedAt: iso(requestedFor(job, start)),
+    startedAt: iso(start),
+    endedAt: running
+      ? null
+      : iso(
+          newestUpTo(
+            ends.map((r) => r.at),
+            Number.POSITIVE_INFINITY,
+          ),
+        ),
+  }
+}

@@ -3400,8 +3400,10 @@ flow('requests for changes', async ({ page, server }, step) => {
           `#/pull/acme/api/${REQUEST_PULLS.standing}`,
           title('Guard the token refresh'),
         )
-        await page.waitFor(`document.body.innerText.includes('Request stands')`, 'the request line')
-        await has(page, 'Request stands')
+        await page.waitFor(
+          `document.body.innerText.includes('The request for changes stands.')`,
+          'the request line',
+        )
         await has(page, 'Changes asked')
         assert.equal(
           await page.eval<number>(

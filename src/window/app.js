@@ -173,7 +173,8 @@ const VIEWS = {
   settings: (doc) => settingsView(doc),
   memory: (doc, now, route) =>
     route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now, { noteDraft }),
-  pull: (doc, now) => pullView(doc, now, tab, askStates.get(askKey(doc.repo, doc.number))),
+  pull: (doc, now) =>
+    pullView(doc, now, tab, askStates.get(askKey(doc.repo, doc.number)), lastInbox),
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),

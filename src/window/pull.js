@@ -4,8 +4,16 @@
 import { askPanel, askSide } from './ask.js'
 import { compactDuration } from './home.js'
 import { icon } from './icons.js'
-import { owl } from './owl.js'
-import { card, columns, fold, pageHead, strip, valueBar } from './parts.js'
+import { card, chip, columns, fold, pageHead, strip, valueBar } from './parts.js'
+import {
+  noFindingBlock,
+  readingBlock,
+  readingSide,
+  situationOf,
+  stateOf,
+  statusLine,
+  statusOf,
+} from './pullStatus.js'
 import {
   TABS,
   TAB_WORDS,
@@ -14,6 +22,7 @@ import {
   compact,
   dollars,
   absoluteTime,
+  clockTime,
   repoName,
   findingButton,
   githubLink,
@@ -30,7 +39,6 @@ import {
   reviewWords,
   commandButton,
   runningWords,
-  START_SERVICE,
   shownKind,
   timeNode,
 } from './render.js'
@@ -531,7 +539,7 @@ export function passPanel(detail) {
         'span',
         { class: `gate-word${GATE_TONES[detail.postedKind] ?? ''}` },
         h('span', { class: 'sr' }, 'Gate: '),
-        `${detail.gate.charAt(0)}${detail.gate.slice(1).toLowerCase()}`,
+        POSTED_WORDS[detail.postedKind] ?? 'Left to you',
       ),
       h(
         'span',
@@ -603,7 +611,13 @@ function fileShares(detail) {
 }
 
 /** The colour of the gate's word where it went well or asked for changes; amber otherwise. */
-const GATE_TONES = { approved: ' approved', changes_requested: ' changes' }
+const GATE_TONES = { approval: ' approved', comment: ' commented', changes_requested: ' changes' }
+
+const POSTED_WORDS = {
+  approval: 'Approved',
+  comment: 'Commented',
+  changes_requested: 'Changes asked',
+}
 
 /** The shares as one bar; the legend under it says the same in words. */
 function shareBar(shares, total) {
@@ -823,9 +837,10 @@ export function summaryLine(detail) {
  * The review block: its outcome in one line, the findings as cards (worst first, one set: the cards that hold the
  * approval carry Dismiss themselves), and for a waiting draft the Post button.
  */
-function reviewBlock(doc, detail, now, shown) {
+function reviewBlock(doc, detail, now, shown, asking) {
   const draft = doc.draft ?? null
   const story = doc.story?.review ?? null
+  // with nothing to answer, the line at the top of the card says what was posted and why; else these lines do
   const kept = detail.findings.filter(
     (f) => !isRefuted(f) && !isFolded(f) && !isDismissed(f) && !isSetAside(f),
   )
@@ -855,11 +870,11 @@ function reviewBlock(doc, detail, now, shown) {
     { class: 'panel review-block', 'aria-labelledby': 'review-h' },
     h(
       'div',
-      { class: 'review-title' },
+      { class: !asking && draft === null && !elsewhere ? 'review-title sr' : 'review-title' },
       h('h2', { id: 'review-h' }, title),
       note === '' ? null : h('span', { class: 'note' }, note),
     ),
-    story === null
+    !asking || story === null
       ? null
       : h(
           'p',
@@ -868,7 +883,7 @@ function reviewBlock(doc, detail, now, shown) {
           doc.story?.held ? h('span', {}, ` · ${doc.story.held}`) : null,
           h('span', { class: 'quiet' }, ` · reviewed commit ${short(story.commit)}`),
         ),
-    doc.request === undefined || doc.request === null
+    !asking || doc.request === undefined || doc.request === null
       ? null
       : h(
           'p',
@@ -879,7 +894,7 @@ function reviewBlock(doc, detail, now, shown) {
           h('span', { class: 'tag t-req' }, doc.request.label),
           h('span', {}, ` ${doc.request.detail}`),
         ),
-    story !== null && story.moved
+    asking && story !== null && story.moved
       ? h(
           'p',
           { class: 'panel-text quiet moved-note' },
@@ -888,12 +903,11 @@ function reviewBlock(doc, detail, now, shown) {
       : null,
     elsewhere ? h('p', { class: 'panel-text quiet' }, FROM_NEWEST) : null,
     kept.length === 0
-      ? h(
-          'p',
-          { class: 'panel-text quiet' },
+      ? noFindingBlock(
+          detail.postedKind === 'approval',
           setAside.length > 0
             ? 'A finding was set aside by one of your notes, so none stands.'
-            : 'No finding stood after the verifier.',
+            : 'The passes at the side say what was read.',
         )
       : standingGroups(kept, holds, card),
     dismissed.length === 0
@@ -1006,7 +1020,6 @@ const NOTICE_REPEATS = {
   failed: 'failed',
 }
 
-const TIMELINE_SHOWN = 5
 /** The history lines that say again what a job, an outcome or a notice row of the timeline already says. */
 const HISTORY_ECHOES = new Set([
   'review_started',
@@ -1018,12 +1031,13 @@ const HISTORY_ECHOES = new Set([
 const SAME_EVENT_MS = 90_000
 
 /**
- * One timeline from the four records PRowlet keeps (its reviews, what it did, its notices and its history), newest
- * first, rows of one event (one commit, within a minute and a half) merged into one: the newest few shown, the rest
- * behind "Show all N". The reason a review failed or needed you is given once, on the review card and in "Why it
+ * The timeline as a strip at the foot of the card (arrived, review began, where it is now, each with its time), with
+ * every record behind "Show all N", from the four records PRowlet keeps (its reviews, what it did, its notices and its history), newest
+ * first, rows of one event (one commit, within a minute and a half) merged into one. The reason a review failed or needed you is given once, on the review card and in "Why it
  * needs you", so the rows only name what happened.
  */
 function timelinePanel(doc, now) {
+  const steps = courseSteps(doc, now)
   const items = [
     ...doc.jobs.map((j) => ({
       at: Date.parse(j.at),
@@ -1100,7 +1114,7 @@ function timelinePanel(doc, now) {
       !m.echoes ||
       !merged.some((o) => !o.history && Math.abs(o.at - m.at) <= SAME_EVENT_MS),
   )
-  if (rows.length === 0 && !doc.truncated) return null
+  if (rows.length === 0 && !doc.truncated && steps.length === 0) return null
   const li = (m) =>
     h(
       'li',
@@ -1108,37 +1122,68 @@ function timelinePanel(doc, now) {
       timeNode(m.iso, now, true),
       h('span', { class: 'tl-text' }, m.parts.join(' · ')),
     )
-  const shown = rows.slice(0, TIMELINE_SHOWN)
-  const rest = rows.slice(TIMELINE_SHOWN)
-  return panel(
-    'timeline-h',
-    'Timeline',
-    null,
-    h('ul', { class: 'rows timeline' }, shown.map(li)),
-    rest.length === 0
+  return h(
+    'section',
+    { class: 'course', 'aria-labelledby': 'timeline-h' },
+    h('h2', { id: 'timeline-h', class: 'sr' }, 'Timeline'),
+    steps.length === 0
+      ? null
+      : h(
+          'ol',
+          { class: 'course-steps' },
+          steps.map(([tone, word, ...rest]) =>
+            h(
+              'li',
+              { class: `course-step ${tone}` },
+              h('span', { class: 'dot', 'aria-hidden': 'true' }),
+              h('b', {}, word),
+              ' ',
+              rest,
+            ),
+          ),
+        ),
+    rows.length === 0
       ? null
       : fold(
           'timeline',
           'timeline-more',
           `Show all ${rows.length}`,
-          h('ul', { class: 'rows timeline' }, rest.map(li)),
+          h('ul', { class: 'rows timeline' }, rows.map(li)),
         ),
     doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,
   )
 }
 
-/** The words for a pull request with no review kept: queued, reviewing, failed, a dry run, or never reviewed. */
-function pendingPanel(doc) {
-  const words = doc.story?.pending ?? null
-  if (words === null) return null
-  const running = (doc.review?.state ?? doc.jobs[0]?.state) === 'reviewing'
-  return h(
-    'section',
-    { class: running ? 'panel pending reading' : 'panel pending', 'aria-labelledby': 'review-h' },
-    running ? owl('reviewing', { size: 'empty' }) : null,
-    h('h2', { id: 'review-h' }, 'The review'),
-    h('p', { class: 'panel-text' }, words),
-  )
+/** A moment of the course as its clock time, with the day in its tooltip. */
+const clockNode = (ms) => {
+  const iso = new Date(ms).toISOString()
+  return h('time', { datetime: iso, title: absoluteTime(iso) }, clockTime(ms))
+}
+
+/** The course of the newest job: `[tone, word, time]` for each step that is known. */
+function courseSteps(doc, now) {
+  const job = doc.jobs[0]
+  if (job === undefined) return []
+  const at = (v) => (typeof v === 'string' ? Date.parse(v) : NaN)
+  const arrived = at(doc.course?.arrivedAt)
+  const began = at(doc.course?.startedAt)
+  const ended = at(doc.course?.endedAt)
+  const situation = situationOf(doc)
+  const steps = []
+  if (Number.isFinite(arrived)) steps.push(['is-past', 'Arrived', clockNode(arrived)])
+  if (situation?.name === 'queued' || situation?.name === 'backlog') {
+    if (Number.isFinite(arrived))
+      steps.push(['is-now', situation.words, `for ${compactDuration(now - arrived)}`])
+    return steps
+  }
+  if (Number.isFinite(began)) steps.push(['is-past', 'Review began', clockNode(began)])
+  if (situation?.name === 'reviewing') {
+    if (Number.isFinite(began) && runningWords('Reviewing now') === 'Reviewing now')
+      steps.push(['is-now', 'Reading', `for ${compactDuration(now - began)}`])
+  } else if (situation !== null && Number.isFinite(ended)) {
+    steps.push([`to-${situation.kind}`, situation.words, clockNode(ended)])
+  }
+  return steps
 }
 
 /** What an item says when PRowlet stored no sentence for it. */
@@ -1249,27 +1294,23 @@ const nextStep = (n, zeroDraft, own) => {
   return zeroDraft && n.kind === 'draft_ready' ? EMPTY_DRAFT_NEXT : NEXT_STEP[n.kind]
 }
 
-/** "Why it needs you" when no item waits: a private draft still waiting, else what happened last and what comes next. */
-function quietWhy(doc) {
-  if (doc.draft && emptyDraft(doc)) {
-    return `${EMPTY_DRAFT_WHY} The draft is on commit ${short(doc.draft.headSha)}. ${EMPTY_DRAFT_POST}`
-  }
-  if (doc.draft) {
-    return `PRowlet left a private draft on commit ${short(doc.draft.headSha)} that is not posted. Post it here, or open it on GitHub to edit and send it.`
-  }
-  // what a held approval says is on the review card, and what a pending review says is under "The review": here, only
-  // what PRowlet last did, and what comes next when no review is on the way
-  const said = `Nothing is waiting on you here. ${doc.story?.happened ?? ''}`.trim()
-  const ended = doc.story?.ended ?? null
-  if (ended === null && (doc.story?.held || doc.story?.pending || doc.story?.state)) return said
-  return `${said} ${doc.story?.next ?? ''}`.trim()
+/** What a private draft nobody is waiting on says, else null. */
+function draftWords(doc) {
+  if (!doc.draft) return null
+  const commit = short(doc.draft.headSha)
+  return emptyDraft(doc)
+    ? `${EMPTY_DRAFT_WHY} The draft is on commit ${commit}. ${EMPTY_DRAFT_POST}`
+    : `PRowlet left a private draft on commit ${commit} that is not posted. Post it here, or open it on GitHub to edit and send it.`
 }
+
+/** The waiting items that need their own card: a failed review's notice is said by the line at the top. */
+const askingItems = (waiting) => waiting.filter((n) => n.kind !== 'failed')
 
 /**
  * The Review tab: why it needs you, the review and the timeline in the main card, which scrolls; the review's figures,
  * how it was read and the files beside it.
  */
-function detailPanels(doc, now, empty, waiting) {
+function detailPanels(doc, now, empty, waiting, inbox) {
   const detail = doc.detail ?? null
   if (empty)
     return [
@@ -1286,20 +1327,41 @@ function detailPanels(doc, now, empty, waiting) {
     ]
   const shown = new Set()
   const zeroDraft = emptyDraft(doc)
-  const review = detail === null ? pendingPanel(doc) : reviewBlock(doc, detail, now, shown)
+  const reading = situationOf(doc)?.name === 'reviewing'
+  const asking = askingItems(waiting)
+  const review = detail === null ? null : reviewBlock(doc, detail, now, shown, asking.length > 0)
+  const top =
+    asking.length > 0
+      ? whyPanel(doc, now, zeroDraft, asking)
+      : reading && detail === null
+        ? null
+        : statusLine(
+            statusOf(doc, {
+              waiting,
+              gate: GATE_WORDS[detail?.gate] ?? null,
+              short,
+              draft: draftWords(doc),
+            }),
+          )
   const main = h(
     'div',
     { class: 'card pr-main', 'data-scroll': 'main', tabindex: '0', 'data-key': 'pr-main' },
-    whyPanel(doc, now, zeroDraft, waiting),
+    top,
+    asking.length > 0 && detail === null && !reading && doc.story?.pending
+      ? h('p', { class: 'panel-text' }, doc.story.pending)
+      : null,
+    reading ? readingBlock(doc, now, inbox) : null,
     review,
     holdingBlock(doc, now, shown),
     timelinePanel(doc, now),
   )
-  const side = compact([
-    figures(doc),
-    detail === null ? null : passPanel(detail),
-    detail === null ? null : filesPanel(detail),
-  ])
+  const side = reading
+    ? compact([...readingSide(doc, now, inbox), figures(doc)])
+    : compact([
+        figures(doc),
+        detail === null ? null : passPanel(detail),
+        detail === null ? null : filesPanel(detail),
+      ])
   return [side.length === 0 ? main : columns([main], side, 'About this review')]
 }
 
@@ -1307,46 +1369,44 @@ function detailPanels(doc, now, empty, waiting) {
 function whyPanel(doc, now, zeroDraft, waiting) {
   const why = panel(
     'why-h',
-    waiting.length === 0 ? 'Status' : 'Why it needs you',
+    'Why it needs you',
     null,
-    waiting.length === 0
-      ? h('p', { class: 'panel-text quiet' }, quietWhy(doc))
-      : waiting.map((n) =>
-          stopOf(doc, n) !== null
-            ? stopItem(doc, n, stopOf(doc, n), now, waiting.length > 1)
-            : h(
-                'div',
-                { class: 'why' },
-                waiting.length > 1 ? [kindTag(n.kind, n.counts, n.why, n.headline), ' '] : null,
-                h(
+    waiting.map((n) =>
+      stopOf(doc, n) !== null
+        ? stopItem(doc, n, stopOf(doc, n), now, waiting.length > 1)
+        : h(
+            'div',
+            { class: 'why' },
+            waiting.length > 1 ? [kindTag(n.kind, n.counts, n.why, n.headline), ' '] : null,
+            h(
+              'span',
+              {},
+              n.why ??
+                (zeroDraft && n.kind === 'draft_ready'
+                  ? EMPTY_DRAFT_WHY
+                  : (DEFAULT_WHY[n.kind] ?? '')),
+            ),
+            n.commit
+              ? h(
                   'span',
-                  {},
-                  n.why ??
-                    (zeroDraft && n.kind === 'draft_ready'
-                      ? EMPTY_DRAFT_WHY
-                      : (DEFAULT_WHY[n.kind] ?? '')),
-                ),
-                n.commit
-                  ? h(
-                      'span',
-                      { class: 'quiet' },
-                      ` On commit ${short(n.commit)}${
-                        doc.story?.head && doc.story.head !== n.commit ? ' (an earlier commit)' : ''
-                      }.`,
-                    )
-                  : null,
-                nextStep(n, zeroDraft, doc.own !== undefined)
-                  ? h(
-                      'p',
-                      { class: 'why-next' },
-                      h('b', {}, 'What to do: '),
-                      nextStep(n, zeroDraft, doc.own !== undefined),
-                    )
-                  : null,
-              ),
-        ),
+                  { class: 'quiet' },
+                  ` On commit ${short(n.commit)}${
+                    doc.story?.head && doc.story.head !== n.commit ? ' (an earlier commit)' : ''
+                  }.`,
+                )
+              : null,
+            nextStep(n, zeroDraft, doc.own !== undefined)
+              ? h(
+                  'p',
+                  { class: 'why-next' },
+                  h('b', {}, 'What to do: '),
+                  nextStep(n, zeroDraft, doc.own !== undefined),
+                )
+              : null,
+          ),
+    ),
   )
-  return waiting.length === 0 ? why : { ...why, attrs: { ...why.attrs, class: 'panel waits' } }
+  return { ...why, attrs: { ...why.attrs, class: 'panel waits' } }
 }
 
 /** The pull request's end, when the head-move pass saw one ("Merged 2 hours ago"), else the newest job's state. */
@@ -1357,36 +1417,8 @@ function headerWord(doc, now) {
   return `${ended === 'merged' ? 'Merged' : 'Closed'}${when === '' ? '' : ` (seen ${when})`}`
 }
 
-/**
- * Where the review stands and what happens next: the story's words, except that a stopped service interrupts a review
- * the record still calls running, and that asking again after a stop with a fixed cause says what the dialog says.
- */
-function stateOf(doc) {
-  const state = doc.story?.state ?? null
-  if (state === null) return null
-  const reviewing = (doc.review?.state ?? doc.jobs[0]?.state) === 'reviewing'
-  const label = runningWords(state.label)
-  if (reviewing && label !== state.label && label !== 'Interrupted')
-    return { label, next: 'This is what PRowlet said when it was last read.' }
-  if (reviewing && label !== state.label)
-    return {
-      label: runningWords(state.label),
-      next: `PRowlet stopped during this review. ${START_SERVICE} The review runs again.`,
-      stopped: true,
-    }
-  return { ...state, next: doc.story.sameStop ?? state.next }
-}
-
-/** The tag under the title: where the review stands in words, with what happens next; else the review in progress. */
+/** The review in progress, on a page with a waiting item and no state of its own. */
 function stateTag(doc) {
-  const state = stateOf(doc)
-  if (state !== null) {
-    return [
-      h('span', { class: 'tag t-neu review-now' }, state.label),
-      h('span', { class: 'state-next quiet' }, ` ${state.next}`),
-      ...(state.stopped === true ? [' ', commandButton('status')] : []),
-    ]
-  }
   const words = reviewWords(doc.review)
   return words === null ? null : h('span', { class: 'tag t-neu review-now' }, words)
 }
@@ -1395,7 +1427,7 @@ function stateTag(doc) {
  * The pull request screen from `/api/pull/<owner>/<name>/<number>`: its reference as the screen's title, then the pull
  * request's own title with its facts and buttons, the tab row, then the tab that is `tab`.
  */
-export function pullView(doc, now, tab = 'detail', ask = undefined) {
+export function pullView(doc, now, tab = 'detail', ask = undefined, inbox = null) {
   const name = `${doc.repo} #${doc.number}`
   const empty =
     doc.jobs.length === 0 &&
@@ -1403,17 +1435,24 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
     doc.notifications.length === 0 &&
     doc.activity.length === 0
   const waiting = doc.notifications.filter((n) => n.waiting)
+  const asking = askingItems(waiting)
+  const situation = empty ? null : situationOf(doc)
   const selected = parseTab(tab)
-  // an item that waits and a review state are two messages: the chip says what waits, the sentence where the review stands
-  const split = (doc.story?.state ?? null) !== null && waiting.length > 0
-  const tags = compact([
-    ...(split ? [] : [stateTag(doc)].flat()),
-    ...waiting
-      .slice(0, 1)
-      // the chip says only what waits; what was found stands in the summary line
-      .map((n) => kindTag(n.kind, null, n.why, n.headline ?? CHIP_WORDS[n.kind])),
-  ])
-  const state = split ? stateOf(doc) : null
+  // with an item to answer, the chip says what waits and a sentence below says where the review stands
+  const state = asking.length > 0 ? stateOf(doc) : null
+  const tags =
+    asking.length > 0
+      ? compact([
+          state === null ? stateTag(doc) : null,
+          // the chip says only what waits; what was found stands in the summary line
+          kindTag(
+            asking[0].kind,
+            null,
+            asking[0].why,
+            asking[0].headline ?? CHIP_WORDS[asking[0].kind],
+          ),
+        ])
+      : compact([situation === null ? stateTag(doc) : chip(situation.kind, situation.words)])
   const stateLine =
     state === null
       ? null
@@ -1421,8 +1460,19 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
           `${state.label}. ${state.next}`,
           ...(state.stopped === true ? [' ', commandButton('status')] : []),
         ]
+  const list = situation?.back ?? null
   const back =
-    waiting.length > 0 ? { href: '#/needs-you', words: 'Needs you' } : { href: '#/', words: 'Home' }
+    asking.length > 0
+      ? { href: '#/needs-you', words: 'Needs you' }
+      : list === null
+        ? { href: '#/', words: 'Home' }
+        : { href: `#/posted/${list}`, words: situation.words }
+  const summary =
+    (doc.detail ?? null) !== null
+      ? summaryLine(doc.detail)
+      : situation?.name === 'reviewing' && runningWords('Reviewing now') === 'Reviewing now'
+        ? 'PRowlet is reading it now.'
+        : null
   return [
     // the reference as it reads everywhere: a long owner is cut first, the number never
     pageHead(
@@ -1440,20 +1490,20 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
       'div',
       { class: 'pull-screen' },
       compact([
-        headRow(doc, now, empty, waiting, tags),
+        headRow(doc, now, empty, asking, tags, situation),
         stateLine === null ? null : h('p', { class: 'meta state-line' }, stateLine),
         h(
           'div',
           { class: 'pr-tabrow' },
           tabRow(selected),
-          (doc.detail ?? null) === null
-            ? null
-            : h('p', { class: 'summary-line' }, summaryLine(doc.detail)),
+          summary === null ? null : h('p', { class: 'summary-line' }, summary),
         ),
         h(
           'div',
           { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
-          selected === 'ask' ? askTab(doc, now, ask) : detailPanels(doc, now, empty, waiting),
+          selected === 'ask'
+            ? askTab(doc, now, ask)
+            : detailPanels(doc, now, empty, waiting, inbox),
         ),
       ]),
     ),
@@ -1463,21 +1513,33 @@ export function pullView(doc, now, tab = 'detail', ask = undefined) {
 /** What the chip over a waiting pull request says, where the list's own words say something else. */
 const CHIP_WORDS = { needs_you: 'Your call', posted: 'Commented' }
 
+/** "under review for 6 m" while it runs, else how long ago the review ended. */
+function sinceNode(doc, now, situation) {
+  if (situation?.name === 'reviewing') {
+    const began = Date.parse(doc.course?.startedAt ?? '')
+    return Number.isFinite(began) && runningWords('Reviewing now') === 'Reviewing now'
+      ? h('span', {}, `under review for ${compactDuration(now - began)}`)
+      : null
+  }
+  const iso = doc.course?.endedAt ?? doc.course?.arrivedAt ?? doc.jobs[0]?.at
+  return agoWords(iso, now) === '' ? null : timeNode(iso, now)
+}
+
 /** The pull request's title, the facts under it and its buttons. */
-function headRow(doc, now, empty, waiting, tags) {
+function headRow(doc, now, empty, waiting, tags, situation) {
   const head = doc.story?.head ?? doc.detail?.headSha ?? doc.jobs[0]?.headSha
   const facts = compact([
     typeof doc.author === 'string' && doc.author !== '' ? h('span', {}, doc.author) : null,
     head === undefined || head === ''
       ? null
       : h('code', {}, h('span', { class: 'sr' }, 'head '), short(head)),
-    // a finished job goes without saying: the chip and the summary line say how it ended
+    // the chip says where the job stands; an end of the pull request is said beside it
     doc.jobs.length === 0 ||
-    doc.story?.state ||
-    ((doc.story?.ended ?? null) === null && jobWord(doc.jobs[0], doc) === JOB_WORDS.done)
+    ((doc.story?.ended ?? null) === null &&
+      (situation !== null || jobWord(doc.jobs[0], doc) === JOB_WORDS.done))
       ? null
       : h('span', {}, headerWord(doc, now)),
-    waiting.length === 0 ? null : waitNode(waiting[0].at, now),
+    waiting.length === 0 ? sinceNode(doc, now, situation) : waitNode(waiting[0].at, now),
   ])
   const post = postButton(doc)
   // with a newer commit and nothing to post, reviewing it is what there is to do
@@ -1497,7 +1559,7 @@ function headRow(doc, now, empty, waiting, tags) {
     ),
     h(
       'div',
-      { class: newer ? 'acts newer' : 'acts' },
+      { class: newer || situation?.name === 'failed' ? 'acts newer' : 'acts' },
       post,
       githubLink(doc.repo, doc.number, 'gh-pull'),
       copyButton(doc.repo, doc.number),
@@ -1507,7 +1569,10 @@ function headRow(doc, now, empty, waiting, tags) {
             doc.repo,
             doc.number,
             { review: 'review-pull', dismiss: 'dismiss-pull' },
-            { dismiss: waiting.length > 0, review: doc.story?.canReview !== false },
+            {
+              dismiss: doc.notifications.some((n) => n.waiting),
+              review: doc.story?.canReview !== false,
+            },
           ),
     ),
   )

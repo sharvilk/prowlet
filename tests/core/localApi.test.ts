@@ -1055,6 +1055,7 @@ describe('the page', () => {
       ['/pull.css', 'pull.css', 'text/css; charset=utf-8'],
       ['/screens.css', 'screens.css', 'text/css; charset=utf-8'],
       ['/parts.js', 'parts.js', 'text/javascript; charset=utf-8'],
+      ['/pullStatus.js', 'pullStatus.js', 'text/javascript; charset=utf-8'],
       ['/icons.js', 'icons.js', 'text/javascript; charset=utf-8'],
       ['/owl.js', 'owl.js', 'text/javascript; charset=utf-8'],
       ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
@@ -1374,6 +1375,8 @@ describe('the endpoints', () => {
         author: 'sam',
         request: null,
         detail: null,
+        // a job in line has only arrived
+        course: { arrivedAt: '2026-11-25T20:55:00.000Z', startedAt: null, endedAt: null },
         story: pullStory(expected, null),
         draft: null,
         truncated: false,

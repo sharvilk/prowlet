@@ -508,27 +508,46 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
 ## The pull request page
 
 ```text
- Home > owner/repo #n                                   (the screen's title; "Needs you" when something waits)
+ List > owner/repo #n                      (the list it belongs to; "Needs you" when something waits; Home while it runs)
  The request's title
- chip  author  commit  state  waiting 24 m               [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
+ chip  author  commit  how long ago                       [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
  [Review | Ask]  one summary line
  +-- main card, scrolls --------------------------------+  +-- side, scrolls by itself ----------+
- | Why it needs you (amber) / Status, and what to do    |  | Waited | Took                       |
- | The draft review: findings                           |  | Cost   | Output                     |
- |   Fix before merging / Can follow later / severities |  | How it was read: passes, bars, gate |
- | Timeline                                             |  | Files read: bar, counts, names      |
+ | one tinted line, or "Why it needs you"               |  | Waited | Took                       |
+ | reading block, or the review: findings or "No        |  | Cost   | Output                     |
+ |   findings"                                          |  | How it was read: passes, bars, gate |
+ | Arrived ---- Review began ---- result (each a time)  |  | Files read: bar, counts, names      |
+ | Show all N                                           |  |                                     |
  +------------------------------------------------------+  +-------------------------------------+
 ```
 
-- The chip says only what waits ("Draft ready", "Your call", "Commented" or the notice's own headline); what the review
-  found is in the summary line. The state beside the commit is left out once the job is simply finished.
+`pullStatus.js` decides the situation (`situationOf`) and draws what says it.
+
+| Situation | Chip | The top of the card | The side |
+| --- | --- | --- | --- |
+| approved, commented, changes asked | "Approved", "Commented", "Changes asked" | line, green, light or violet: what was posted, the gate's sentence, what happens next | figures, passes, files |
+| no finding stood | "No findings" for a Comment, "Approved" for an approval | the line, then the owl in its ring with "No findings" (pleased only for an approval) | the same |
+| under review | "Reviewing", with "under review for 6 m" | the owl, its ring filling as Home's does, "Reading it now"; interrupted or last read a while ago says so | "In line", "The last ten took", the figures so far |
+| failed | "Failed"; "Review again" is the main button | pink line: why, and what helps | figures |
+| in line, backlog | "In line", "Backlog" | line: where it stands and what happens next | figures |
+| the owner's own | "Your own" | line, in the owner's words | figures, passes, files |
+
+A private draft nobody is waiting on is an amber line. Waiting items (other than a failed review's) show the
+"Why it needs you" card instead of the line, with the outcome, request and newer-commit sentences under the review.
+
+- With an item waiting the chip says only what waits ("Draft ready", "Your call", "Commented" or the notice's own
+  headline); what the review found is in the summary line. "Merged (seen ...)" stands beside the chip where known.
+- The strip's times are `course` in the reply (`courseOf` in `core/rowFigures.ts`). "The last ten took" is
+  `recentTookMs`: whole minutes of the newest finished attempts of the last 7 days, sent only while the job is being
+  reviewed; the card needs three. Every record is behind "Show all N". Under 640 px the strip stacks.
 - The reference in the top bar is the name every list draws: a long owner is cut first, the number never.
 - The figures come from the job that wrote the review (`jobs[].waitedMs`, `tookMs`, `costUsd`, `costPartial`), and the
   output tokens and attempt from the review record. "Took" is the clock time of the job; the passes' own sum stays in
   "How it was read". A figure that was not stored has no cell.
 - When the review said of a finding that it must be fixed before merging, those lead under "Fix before merging", the
   ones that can follow under "Can follow later", and the rest by severity. With no such answer all are by severity.
-- The gate's word under the passes is green when the review approved, violet when it asked for changes, else amber.
+- The word under the passes says what was posted ("Approved" green, "Commented" blue, "Changes asked" violet), else
+  "Left to you" in amber.
 - A finding's `fix`, when stored, is drawn after its explanation as "What would fix it: ...".
 - At 900 px and wider, in a window 540 px high or more, the screen fills the height and only the two columns scroll
   (`data-scroll="main"` keeps the card's place across a redraw and Back). Otherwise the whole screen scrolls and the
@@ -968,7 +987,7 @@ No alert watches the tab: it runs in the owner's browser, and the service logs i
 | Pull page, a merged or closed pull request | the header says "Merged (seen 30 minutes ago)" or "Closed (seen ...)" in place of the newest job's state ("Finished", "Dropped") when the head-move pass read it that way (`story.ended`, `story.endedAt`); a review whose outcome row was forgotten says what it did and that the pull request was then merged or closed | `tests/window/pull.test.ts` (`a merged or closed pull request, and a status card`); `tests/core/pullStory.test.ts` (`a review whose outcome row is gone`) |
 | Pull page, a review's numbers | the counts, the outcome line ("Posted a Comment with N findings") and the cards come from one write-up: linked findings are one card with "Also found at ...", an unsure finding is a question card, folded ones are not drawn; GitHub's escaping in a title or explanation is undone and shown as text | `tests/core/postedFindings.test.ts`; `tests/window/pull.test.ts` (`findings as the write-up counted them`); `tests/core/views.test.ts` |
 | Pull page, an approval older than a day | no review record is kept: "Approved with 7 findings; the review itself is no longer kept." (the job row's count), and "The approval still stands" only when the pass last read it open at the same commit | `tests/core/pullStory.test.ts` (`an approval whose review is no longer kept`) |
-| Pull page, the first card | headed "Why it needs you" while something waits, "Status" otherwise | `tests/window/pull.test.ts` |
+| Pull page, the top of the card | "Why it needs you" while something waits, one tinted line otherwise | `tests/window/pull.test.ts` (`the page in each situation`) |
 | Pull page, a review ran and left the pull request to its owner | the card for that commit is a definition list of up to four rows, a quiet label on the left (above the sentence at a narrow width): "Stopped by" (one line per place the scan hit, at most five, such as "An invisible character (U+FEFF, byte order mark) is in `path`, line 38." or "A phrase aimed at an AI reviewer is in the description.", then "The scan found N more places."; the notice's own sentence when the record kept no places; and, while a new review of the same commit is queued or running after a stop on the scan, that it reads the same commit so to expect the same stop unless PRowlet was updated since (Review again is not blocked)), "The author" ("This review was not posted, so the author has not seen it. It found 1 major, 11 minors, 1 nit.", with dismissals since and an earlier posted review of another commit when there is one, or that the review is in the private draft; no row after a posted Comment), "Approval" (only when a standing blocker or major exists: "The 1 major would have stopped an approval too."; none for minors alone) and "What to do" (for a hidden character in a source line, write it as an escape such as `\uFEFF`; in a title, description, commit message or file name, remove it; for a phrase, reword it; otherwise the usual step). A row with nothing true to say is not drawn. A path is drawn as text in a code element and wraps. All of it is `story.stop`, built by `stopCard.ts` and `pullStory.ts`; the page adds only the labels | `tests/window/pull.test.ts` (`the card of a review that left the pull request to its owner`); `tests/core/pullStory.test.ts`; `tests/core/stopCard.test.ts` |
 | Pull page, Copy findings for the author | a button on that card, only when there are findings the author would be told and nothing was posted: it copies plain Markdown to the clipboard (severity, `path:line`, title, explanation and "What would fix it: ..." of each finding that stands; unsure ones as questions; nits left out; cleaned the way a posted review is, at most 50,000 characters, the rest counted in a last line; a first line names the commit and how many findings; a finding's diagram arrives as a fenced block, or as "(A diagram is left out here.)") and says "Nothing was sent to GitHub"; when the clipboard refuses it says so. The text is `detail.forAuthor`, made by `authorText.ts` | `tests/window/render.test.ts` (`copies the findings for the author ...`); `tests/core/authorText.test.ts` |
 | Pull page, a finding card under a file heading | the path stands once: when a heading names the file above a card, the card gives only the line ("line 38", "lines 9-12"), and nothing for a whole-file finding; with no heading the card gives `path:line`. A finding about a file the diff does not change reads `Not in the changed files: <path>` (or `No such file at this commit:`, or `A folder, not a file:`) there, in the file heading, in "Also found at" and in the inbox preview, and the card and preview say how it goes away | `tests/window/pull.test.ts` (`shows the path once ...`) |
