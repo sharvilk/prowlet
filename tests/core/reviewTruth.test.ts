@@ -15,6 +15,7 @@ import { renderGfm } from '../gfm.js'
 const CASES = 4000
 const HEAD = 'a'.repeat(40)
 const OWNER = 'riley-owner'
+const THREAD = 'https://github.com/octo/hello-world/pull/1#discussion_r'
 
 let seed = 7
 const random = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647
@@ -180,6 +181,19 @@ function facts(): Facts {
     run: chance(0.5) ? { passes: 4, minutes: 3 } : null,
     prowletAddress: null,
   }
+  // the publisher's own rule: only a finding that would have a comment and holds nothing loses it to an answer
+  const holds = new Set([...fixFirst, ...(source.findings.requesting ?? [])])
+  const answered = [...blocking, ...nits].filter(
+    (f) =>
+      f.anchor === 'inline' &&
+      f.severity !== 'blocker' &&
+      f.mustFix?.must !== true &&
+      !holds.has(f.id) &&
+      chance(0.3),
+  )
+  if (answered.length > 0) {
+    source.answeredAt = new Map(answered.map((f) => [f, `${THREAD}${f.id.slice(1)}`]))
+  }
   // a review is held back for unread files only where there are some
   if (source.notApproved === 'unread' && skipped.length === 0) source.notApproved = 'label'
   return { source, posted: chance(0.85) }
@@ -250,6 +264,22 @@ const nothingAtAll = (t: Truth): boolean =>
   t.source.headline !== 'request_stands'
 
 type Row = [RegExp, (t: Truth, m: RegExpExecArray) => boolean]
+
+/** "Answered before": the finding it names was answered, holds nothing, and so has no comment of its own. */
+const ANSWERED: Row[] = [
+  [
+    /^Answered before in \[this thread\]\(https:\/\/github\.com\/octo\/hello-world\/pull\/1#discussion_r(\d+)\), thanks\. Still open, so it is listed here without a new comment\.$/,
+    ({ source }, m) => {
+      const finding = [...(source.answeredAt?.keys() ?? [])].find((f) => f.id === `f${m[1]}`)
+      if (finding === undefined) return false
+      const holds = [
+        ...(source.fixFirst ? (source.findings.fixFirst ?? []) : []),
+        ...(source.findings.requesting ?? []),
+      ]
+      return finding.severity !== 'blocker' && !holds.includes(finding.id)
+    },
+  ],
+]
 const comment = (t: Truth): boolean =>
   t.source.headline === 'short' || t.source.headline === 'findings'
 const notApproved = (t: Truth): boolean => !t.merged && !t.source.own && comment(t)
@@ -555,13 +585,24 @@ function said(blocks: readonly Block[]): { text: string; table: Row[] }[] {
     if (block.kind === 'fold')
       add(LINES, block.summary, ...block.lines.flatMap((line) => line.split('\n')))
     if (block.kind === 'footer') add(LINES, ...block.lines)
+    if (block.kind === 'section' || block.kind === 'fold') {
+      for (const item of block.items) {
+        if (item.detail?.startsWith('Answered before') !== true) continue
+        const id = /discussion_r(\d+)/.exec(item.detail)?.[1]
+        // it stands under the finding it is about
+        assert.ok(item.line.includes(`Title f${id}q`), `${item.line} / ${item.detail}`)
+        add(ANSWERED, item.detail)
+      }
+    }
   }
   return all
 }
 
 function written({ source, posted }: Facts): { blocks: Block[]; body: string } {
   const all = [...source.findings.blocking, ...source.findings.nits]
-  const onLine = new Set(all.filter((f) => f.anchor === 'inline'))
+  const onLine = new Set(
+    all.filter((f) => f.anchor === 'inline' && source.answeredAt?.has(f) !== true),
+  )
   const fit = {
     full: new Set<CleanedFinding>(),
     titlesOnly: 0,
@@ -581,11 +622,13 @@ describe('every sentence of a review is true of its facts', () => {
       if (held) held.count++
       else wrong.set(kind, { count: 1, example })
     }
+    let answered = 0
     for (let i = 0; i < CASES; i++) {
       const one = facts()
       const t = truth(one)
       const { blocks, body } = written(one)
       for (const { text, table } of said(blocks)) {
+        if (table === ANSWERED) answered++
         const row = table.find(([pattern]) => pattern.test(text))
         const shape = text.replace(/\d+/g, 'N')
         if (row === undefined) fail(`unknown: ${shape}`, text)
@@ -616,6 +659,7 @@ describe('every sentence of a review is true of its facts', () => {
         }
       }
     }
+    assert.ok(answered > 100, `answered points are said (${answered})`)
     assert.deepEqual(
       [...wrong].map(([kind, { count, example }]) => `${kind} (${count}; ${example})`).sort(),
       [],
