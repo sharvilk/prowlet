@@ -46,6 +46,9 @@ import {
   workflowRunsBody,
   workflowsRule,
 } from '../fixtures/prState.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
+import { JOB, build, outcomeOf } from '../publishStepRig.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
@@ -2739,5 +2742,171 @@ describe('a hold that waits for running checks and approves with the comments th
       assert.equal(open(), 0)
       assert.ok(lines().some((d) => d.includes('this repository holds an approval for that')))
     })
+  })
+})
+
+describe('the hold a review with only minor questions leaves, at the later look', () => {
+  const question = (id: string) =>
+    finding(id, { severity: 'minor', mustFix: FOLLOWS, title: `question ${id}` })
+  const RUNNING = clearState(OLD, { checks: 'pending' })
+  const open = (): number => store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length
+  const lines = (): string[] => store.listEvents(30).map((e) => e.detail)
+
+  /** The hold and the record that a real publish step makes of a review whose checks still run, kept for pull request 2. */
+  async function reviewed(at = T0 - 40_000, dismissedToo = false): Promise<number> {
+    const outcome = outcomeOf({ unexamined: [question('q1')] })
+    const made = build({ publish: 'post', approve: true, prState: RUNNING, outcome })
+    const step = await made.step()
+    const minors = step.outcome?.heldMinors
+    assert.ok(minors, 'the review is held')
+    const jobId = speak(2, 'posted', OLD, { hold: true, record: false, minors, at })
+    const record = buildReviewRecord({
+      job: { ...JOB, jobId, number: 2 },
+      panel: outcome.panel,
+      passUsage: [],
+      step,
+      now: at,
+    })
+    // a question the owner had dismissed is on the record too, and was not counted
+    const [first] = record.findings
+    assert.ok(first)
+    const second = { ...first, id: 'q2', text: 'question q2\nA second one.' }
+    store.saveReviewRecord(dismissedToo ? { ...record, findings: [first, second] } : record)
+    return jobId
+  }
+  const after = (state = clearState(OLD), over: Parameters<typeof rig>[0] = {}): Rig => {
+    const r = rig(over)
+    r.mutable.state = state
+    return r
+  }
+  const nothing = (r: Rig): void =>
+    assert.deepEqual([r.w.approved(), r.w.commented(), r.w.created()], [[], [], []])
+  const dismiss = (id: string): void =>
+    void store.dismissFinding({
+      repo: REPO,
+      number: 2,
+      fingerprint: `src/a.ts|correctness|question ${id}`,
+      title: `question ${id}`,
+      reason: 'answered',
+      severity: 'minor',
+      security: false,
+      headSha: OLD,
+      now: T0 - 30_000,
+    })
+
+  it('waits while the checks run, and a fresh process approves the commit once they pass', async () => {
+    const job = await reviewed()
+    const waiting = after(RUNNING)
+    await headMovePass(waiting.deps)
+    nothing(waiting)
+    assert.equal(open(), 1)
+
+    const later = after()
+    assert.equal((await headMovePass(later.deps)).approved, 1)
+    const sent = later.w.approved()[0]
+    assert.equal(sent?.commitId, OLD)
+    assert.ok(sent?.body.startsWith(`${APPROVED_WITH_COMMENTS_HEADLINE}\n`), sent?.body)
+    assert.match(sent?.body ?? '', /the comments are in that review/)
+    assert.deepEqual(
+      store.listOutcomes(REPO, 2).map((o) => [o.kind, o.jobId]),
+      [['approved', job]],
+    )
+    assert.equal(open(), 0)
+  })
+
+  it('writes nothing after a new commit or a failed check', async () => {
+    await reviewed()
+    const moved = after()
+    moved.pulls.set(2, { head: NEW })
+    await headMovePass(moved.deps)
+    nothing(moved)
+    assert.equal(open(), 0)
+
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER })
+    store.pinRepository(REPO, '5001', T0)
+    await reviewed()
+    const failed = after(clearState(OLD, { checks: 'failing' }))
+    await headMovePass(failed.deps)
+    nothing(failed)
+    assert.equal(open(), 0)
+    assert.ok(lines().some((d) => d.includes('the checks failed')))
+  })
+
+  it('writes nothing when a question the review did not count stands: a dismissal undone since', async () => {
+    dismiss('q2')
+    await reviewed(T0 - 40_000, true)
+    const waiting = after(RUNNING)
+    await headMovePass(waiting.deps)
+    assert.equal(open(), 1, 'dismissed, it is in nobody’s way')
+
+    assert.equal(store.revokeDismissal(REPO, 2, 'src/a.ts|correctness|question q2', T0), true)
+    const r = after()
+    await headMovePass(r.deps)
+    nothing(r)
+    assert.equal(open(), 0)
+    assert.ok(lines().some((d) => d.includes('no longer is dismissed')))
+  })
+
+  it('writes nothing once a newer review of the pull request has replaced its record', async () => {
+    await reviewed()
+    store.saveReviewRecord({ ...plainRecord(999, 2), createdAt: T0 })
+    const r = after()
+    await headMovePass(r.deps)
+    nothing(r)
+    assert.equal(open(), 0)
+  })
+
+  it('still approves when the owner dismissed the question it counted', async () => {
+    await reviewed()
+    dismiss('q1')
+    assert.equal((await headMovePass(after().deps)).approved, 1)
+  })
+
+  it('writes nothing over the owner’s own review made in between', async () => {
+    await reviewed()
+    const r = after()
+    r.reviews.set(2, [
+      {
+        id: 9,
+        state: 'COMMENTED',
+        user: { login: OWNER },
+        body: 'by hand',
+        submitted_at: submittedAt(T0 - 10_000),
+      },
+    ])
+    await headMovePass(r.deps)
+    nothing(r)
+    assert.equal(open(), 0)
+  })
+
+  it('never approves once it is more than 6 hours old', async () => {
+    await reviewed(T0 - CHECKS_HOLD_MAX_MS - 60_000)
+    const r = after()
+    await headMovePass(r.deps)
+    nothing(r)
+    assert.equal(open(), 0)
+  })
+
+  it('waits while approving is switched off, by the owner, in code or for the repository', async () => {
+    await reviewed()
+    store.patchState({ approvalsOff: true })
+    const owner = after()
+    await headMovePass(owner.deps)
+    nothing(owner)
+    store.patchState({ approvalsOff: false })
+
+    const code = after(clearState(OLD), { switchOverride: false })
+    await headMovePass(code.deps)
+    nothing(code)
+
+    const repo = after()
+    repo.mutable.settings = { ...SETTINGS, approve: false }
+    await headMovePass(repo.deps)
+    nothing(repo)
+    assert.equal(open(), 1)
+
+    assert.equal((await headMovePass(after().deps)).approved, 1, 'on again, it approves')
   })
 })

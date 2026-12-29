@@ -23,6 +23,7 @@ import {
 } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { TEAM_CORE } from '../fixtures/github.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
 import type { PullOptions } from '../fixtures/github.js'
 
 function prng(seed: number): () => number {
@@ -146,6 +147,14 @@ const SENSITIVE_DIFFS = [
   'authz/rules.rego',
 ].map((path) => WORKFLOW_DIFF.replaceAll('.github/workflows/ci.yml', path))
 
+/** Whether running checks are all of a state that stops an approval: with them passed, it allows one. */
+function onlyRunning(state: PrState | 'throws' | undefined, accepted: boolean): boolean {
+  if (state === 'throws' || state === undefined || state.checks !== 'pending') return false
+  return stateAllows({ ...state, checks: 'passing' }, accepted)
+}
+
+const PENDING = clearState(HEAD, { checks: 'pending' })
+
 describe('property: an approval is written exactly when every gate holds, at both looks, with both switches on', () => {
   it('holds over 4000 seeded random inputs', async () => {
     const rand = prng(20261207)
@@ -160,6 +169,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
     let bulleted = 0
     let sensitiveSeen = 0
     let sensitivePosted = 0
+    let questionApprovals = 0
+    let questionHolds = 0
 
     for (let n = 0; n < 4000; n++) {
       const publish = mostly('post' as const, ['draft'] as const)
@@ -170,7 +181,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
       const pin = mostly<string | null>('5001', [null, '9'])
       const switchOn = mostly<boolean | undefined>(true, [false, undefined], 0.9)
       const labels = mostly<string[]>([], [['no-ai-approve'], ['No-AI-Approve'], ['bug']])
-      const state = mostly(undefined, STATES, 0.8)
+      const usualState = mostly(undefined, STATES, 0.8)
       const outcomeKind = pick([
         'clean',
         'clean',
@@ -179,7 +190,11 @@ describe('property: an approval is written exactly when every gate holds, at bot
         'blocker',
         'question',
         'dropped',
+        'minorQuestion',
+        'minorQuestion',
       ] as const)
+      // most reviews are posted while the checks still run
+      const state = outcomeKind === 'minorQuestion' && flip(0.4) ? PENDING : usualState
       // what the review itself and the pull request's text and files were
       const lensRan = mostly(true, [false])
       const diffKind = mostly('ordinary' as const, ['workflow', 'not_ordinary'] as const)
@@ -206,12 +221,17 @@ describe('property: an approval is written exactly when every gate holds, at bot
             ? outcomeOf({ ...spec, kept: [nit()] })
             : outcomeKind === 'blocker'
               ? outcomeOf({ ...spec, kept: [blocker()] })
-              : outcomeKind === 'question'
+              : outcomeKind === 'minorQuestion'
                 ? outcomeOf({
                     ...spec,
-                    [pick(['agreed', 'unexamined', 'disputed'] as const)]: [major('q')],
+                    unexamined: [finding('q', { severity: 'minor', mustFix: FOLLOWS })],
                   })
-                : outcomeOf({ ...spec, dropped: [major('d')] })
+                : outcomeKind === 'question'
+                  ? outcomeOf({
+                      ...spec,
+                      [pick(['agreed', 'unexamined', 'disputed'] as const)]: [major('q')],
+                    })
+                  : outcomeOf({ ...spec, dropped: [major('d')] })
       const association = mostly('MEMBER', ['CONTRIBUTOR', 'NONE', 'COLLABORATOR'], 0.95)
       const fork = flip(0.03)
       const injected = flip(0.03)
@@ -268,10 +288,10 @@ describe('property: an approval is written exactly when every gate holds, at bot
       const t = build(setup)
       const step = await t.step()
 
-      const noBlocker = outcomeKind === 'clean' || outcomeKind === 'nits'
+      const noBlocker = ['clean', 'nits', 'minorQuestion'].includes(outcomeKind)
       const labelBlocks = (list: readonly string[]): boolean =>
         list.some((l) => l.toLowerCase() === 'no-ai-approve')
-      const decisionOk =
+      const decisionButState =
         switchOn !== false &&
         publish === 'post' &&
         approve &&
@@ -284,9 +304,9 @@ describe('property: an approval is written exactly when every gate holds, at bot
         (diffKind === 'ordinary' || (diffKind === 'not_ordinary' && unusualFiles !== 'hold')) &&
         ['MEMBER', 'OWNER', 'COLLABORATOR'].includes(association) &&
         !fork &&
-        !injected &&
-        stateAllows(state, acceptStale)
-      const lookOk =
+        !injected
+      const decisionOk = decisionButState && stateAllows(state, acceptStale)
+      const lookButState =
         (ownerSwitchLater ?? ownerSwitch) &&
         pausedLater !== true &&
         pausedLater !== 'throws' &&
@@ -295,8 +315,9 @@ describe('property: an approval is written exactly when every gate holds, at bot
         after.head === HEAD &&
         !labelBlocks(after.labels ?? []) &&
         !skipLabel &&
-        !skipAuthor &&
-        stateAllows(stateLater === undefined ? state : stateLater, acceptStaleLater ?? acceptStale)
+        !skipAuthor
+      const seenLast = stateLater === undefined ? state : stateLater
+      const lookOk = lookButState && stateAllows(seenLast, acceptStaleLater ?? acceptStale)
       const expected = decisionOk && lookOk
 
       const approved = t.w.approved().length
@@ -314,6 +335,20 @@ describe('property: an approval is written exactly when every gate holds, at bot
         assert.deepEqual([t.w.commented(), t.w.created()], [[], []], 'no review beside it')
       } else assert.equal(t.logs.length, 0, 'no record of an approval that was not written')
       comments += t.w.commented().length
+      // a hold that could approve a minor question later is left exactly when running checks alone stopped it
+      if (outcomeKind === 'minorQuestion' && t.w.commented().length === 1) {
+        const stoppedAtOnce = decisionButState && onlyRunning(state, acceptStale)
+        const stoppedAtTheLook =
+          decisionOk && lookButState && onlyRunning(seenLast, acceptStaleLater ?? acceptStale)
+        assert.equal(
+          step.outcome?.holdsApproval === true,
+          stoppedAtOnce || stoppedAtTheLook,
+          JSON.stringify(setup),
+        )
+        if (step.outcome?.holdsApproval === true) questionHolds++
+      } else if (outcomeKind === 'question')
+        assert.notEqual(step.outcome?.holdsApproval, true, 'a serious question is never held')
+      if (outcomeKind === 'minorQuestion') questionApprovals += approved
       // a Comment says what the last look saw, which only differs from the first when the decision went ahead
       const seen = decisionOk && stateLater !== undefined ? stateLater : state
       for (const sent of t.w.commented()) {
@@ -408,6 +443,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
       assert.ok(t.w.calls.length <= 1, 'at most one write per review')
     }
     assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
+    assert.ok(questionApprovals > 30, `only ${questionApprovals} approvals beside a question`)
+    assert.ok(questionHolds > 30, `only ${questionHolds} holds of a minor question`)
     assert.ok(limitOnly > 20, `only ${limitOnly} limit-only holds were generated`)
     assert.ok(bulleted > 20, `only ${bulleted} state holds with bullets were generated`)
     assert.ok(sensitiveSeen > 50, `only ${sensitiveSeen} sensitive pull requests were generated`)
