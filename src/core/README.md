@@ -2639,7 +2639,8 @@ private draft with every finding, exactly as for a clean approval. The would-app
 ### Nothing local leaves (`localFacts.ts`, `redact.ts`, `lastLook.ts`)
 
 A review is written by a model that reads a checkout under the temporary folder, and everything PRowlet sends is read by
-other people. So the text is cleaned where it is read, and looked at again where it leaves.
+other people. So the text is cleaned where it is read, and looked at again where it leaves. Two rules decide: what
+identifies this Mac by value never leaves, and what the pull request already shows on GitHub is not touched.
 
 ```text
  the shell (src/index.ts) reads this computer once ─► useThisComputer(facts)
@@ -2649,42 +2650,57 @@ other people. So the text is cleaned where it is read, and looked at again where
                                                              │  by value, then by shape ─► REDACTED-kind, counted
                                                              ▼
  publisher ─► lastLook (the writer app.ts builds) ─► githubWriter ─► GitHub
-              body, comment bodies, dismissal message: cleaned again; a comment path holding a fact: write refused
- webhook, notification, failure tails, log, status, sweep line, uncaught error, doctor --share: the same function
+              body, comment bodies, dismissal message: token shapes and local facts once more
+              PRowlet's links to files at a commit: left as they are
+              a comment on a rooted path: write refused
+ webhook, notification, log, status, doctor --share: lookAt (token shapes and local facts)
+ failure tails, error messages, sweep line: scrubRaw (secrets by name too, and local facts)
 ```
+
+The finished text is not searched for `name: value` secrets: a title ending in "token" before its link reads like one.
+Every field a model wrote had that rule when it was read.
 
 | Kind (marker suffix) | Example | Found |
 | --- | --- | --- |
 | `home-path` | `/Users/riley/x`, `-I/Users/riley/include`, `~/x`, `Users/riley/x` | value and shape |
 | `temp-path` | `/private/var/folders/j_/<id>/T/x`, `/tmp/claude-501/x` | value and shape |
-| `volume-path` | `/Volumes/Acme Disk/x` | shape |
+| `volume-path` | `/Volumes/Riley's Disk/x`, the volume a PRowlet folder lies on | value, or a possessive name or one holding the account name |
 | `state-path` | a `PROWLET_HOME` or `CLAUDE_CONFIG_DIR` anywhere | value |
 | `claude-folder` | `-Users-riley-work-shop-api` | value and shape |
-| `computer-name` | `Rileys-MacBook-Pro`, `Riley's MacBook Pro`, `HOSTNAME=x`, `a@b.local` | value and shape |
-| `user-name` | `uid=501(riley)`, `USER=riley`, `riley@` a local computer | value and shape |
+| `computer-name` | `Rileys-MacBook-Pro`, `Riley's MacBook Pro`, the first label of a longer name | value and shape |
+| `user-name` | `uid=501(riley)`, `USER=riley`, `"user":"riley"`, `riley@` a local computer | value (another computer's only before its name) |
 | secret kinds | `github-token`, `npm-token`, `google-api-key`, `stripe-key`, `slack-webhook`, `gitlab-token`, ... | shape |
 
-A value is found in any letter case, after Markdown escapes, percent-encoded, with `/private` or `/System/Volumes/Data`
-before it, without its first slash and with its slashes as dashes. Ordinary paths stay: `/usr/local/bin`, `/tmp/x`,
-`/etc/hosts`, `/api/users/42`, `src/Users/index.ts`. `<temp>/prowlet-workspaces/run-x/tree/src/refund.ts` becomes
-`src/refund.ts`.
+A value is found in any letter case, in both Unicode forms, after Markdown escapes, percent-encoded, with `/private`,
+`/System/Volumes/Data` or a volume before it, without its first slash, with its slashes as dashes, and with code marks or
+a line break at a slash. Inside a relative path or a web address it is not a home folder: `src/Users/riley/index.ts`
+stays, `$ROOT/Users/riley` goes. Ordinary text stays: `/usr/local/bin`, `/tmp/x`, `/api/users/42`,
+`/Volumes/Installer`, `USER=appuser`, `HOSTNAME=redis`, `admin@example.local`, `-Users-tab`.
+`<temp>/prowlet-workspaces/run-x/tree/src/refund.ts` becomes `src/refund.ts`.
 
-**Where else it shows.** `code` and `evidence` naming something local are dropped whole (`REDACTED-home-file-contents`).
-A finding about a file outside the diff whose `path` names something local, or is a sentence, keeps the finding and
-writes `path-not-kept` for the path (a rooted path or one with a control character still rejects the answer).
+**A computer name that says nothing.** An ordinary word, a Mac's model (`MacBook-Pro`, `iMac`, `Mac-mini`) or any
+one-word name is also what a file or a sentence says. It is taken only where it is plainly a host: `user@name`,
+`name.local`, `HOSTNAME=name`, `Host: name`.
 
-**Errors a person sees.** A refused write answers `bad_request` with "a file name in the review held something of this
-computer or a secret, so nothing was sent to GitHub". Posting a waiting draft answers "the draft holds something of this
-computer or what looks like a secret; edit it on GitHub and send it there". When the last look takes something out, the
-service log gets a warning and `prowlet log` a `last_look` line with kinds and counts, never a value.
+**Where else it shows.** `code` and `evidence` naming a home path are dropped whole (`REDACTED-home-file-contents`);
+another local fact in them is replaced where it stands. A file of the diff or the commit is a plain path whatever it is
+called. A finding about any other file whose `path` names something local, or is a sentence, keeps the finding and writes
+`path-not-kept` for the path (a rooted path or one with a control character still rejects the answer).
+
+**Errors a person sees.** A write with a comment on a rooted path (which no diff holds, so it stops no review or
+approval of a real pull request) answers `bad_request` with "a comment in the review was on a full path of a computer,
+so nothing was sent to GitHub". Posting a waiting draft answers "the draft holds something of this computer or what looks
+like a secret; edit it on GitHub and send it there". When the last look takes something out, the service log gets a
+warning and `prowlet log` a `last_look` line with kinds and counts, never a value.
 
 **Bot commands.** Prose and titles escape a command at the start of a line. A drawing or evidence holding one gets `| `
-before every line; a suggestion holding one is left out.
+before every line.
 
 **Time.** Every pattern is bounded or starts once per run of characters, so the time grows with the text's length.
 
-**Limits.** A shape that is not listed and is not this Mac's own passes. A short or ordinary host or account name is not
-searched for alone. The last look does not read a draft's line comments when the owner posts it.
+**Limits.** A shape that is not listed and is not this Mac's own passes, as does an unusual encoding or a look-alike
+character in place of a slash or a letter. A short or ordinary account name is not searched for alone. The last look
+does not read a draft's line comments when the owner posts it.
 
 ### A redacted review
 
