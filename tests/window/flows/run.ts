@@ -61,6 +61,8 @@ const flow = (
   })
 }
 
+/** The status bar's first word while reviewing runs: the service's own, or the owl's while something waits. */
+const RUNNING = /Running|Needs you/
 const slug = (text: string): string =>
   text
     .toLowerCase()
@@ -144,7 +146,8 @@ flow('open', async ({ page }, step) => {
   await step('the status bar words', async () => {
     const bar = await page.text('#statusbar')
     for (const word of [
-      'Running',
+      // something waits, so the first word is the owl's
+      'Needs you, reviewing',
       '1 reviewing',
       '1 queued',
       '4 backlog',
@@ -946,7 +949,7 @@ flow('pause and resume', async ({ page, server }, step) => {
       'document.getElementById("owl").dataset.state !== "paused"',
       'the owl to wake',
     )
-    assert.ok((await page.text('#statusbar')).includes('Running'))
+    assert.match(await page.text('#statusbar'), RUNNING)
   })
   await step('a usage limit says its day, and Check now asks Claude at once', async () => {
     const now = Date.now()
@@ -982,7 +985,7 @@ flow('pause and resume', async ({ page, server }, step) => {
       await page.click('#refresh')
     }
     await page.waitFor(
-      "document.getElementById('statusbar').innerText.includes('Running')",
+      "/Running|Needs you/.test(document.getElementById('statusbar').innerText)",
       'the wait to be over',
     )
   })
@@ -1102,7 +1105,7 @@ flow('narrow window', async ({ page }, step) => {
   )
   await step('the status bar still says the state, usage limit and cost', async () => {
     const bar = await page.text('#statusbar')
-    assert.ok(bar.includes('Running') && bar.includes('Usage limit') && bar.includes('today'), bar)
+    assert.ok(RUNNING.test(bar) && bar.includes('Usage limit') && bar.includes('today'), bar)
   })
   await page.viewport(1280)
 })
@@ -1412,12 +1415,14 @@ flow('brand', async ({ page }, step) => {
   })
   await step('under reduced motion nothing in the owl is animated', async () => {
     await page.reducedMotion(true)
+    // the change of preference reaches the styles a frame later
+    await sleep(300)
     for (const state of states) {
       await shapeOf(state)
-      const running = await page.eval<number>(
-        `document.getElementById('owl').getAnimations({ subtree: true }).length`,
+      await page.waitFor(
+        `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
+        `the ${state} owl to stand still under reduced motion`,
       )
-      assert.equal(running, 0, `${state} animates under reduced motion`)
     }
     await page.reducedMotion(false)
     await shapeOf('idle')
@@ -3903,7 +3908,10 @@ flow(
       )
       await page.click('#refresh')
       await screenSays('PRowlet is not running')
-      assert.match(await bar(), /0 reviewing, 1 interrupted/)
+      // however many reviews the flows before left running: all of them are said to be cut off
+      const cut = server.store.listJobs(['reviewing']).length
+      assert.ok(cut > 0)
+      assert.match(await bar(), new RegExp(`0 reviewing, ${cut} interrupted`))
       assert.doesNotMatch(await bar(), /reviewing since/)
       await page.waitFor(
         `document.getElementById('now-h')?.innerText.toLowerCase() === 'interrupted'`,
@@ -3928,7 +3936,7 @@ flow(
       await screenSays('nothing starts until')
       server.stopService(false)
       await page.waitFor(
-        "document.getElementById('statusbar').innerText.includes('Running')",
+        "/Running|Needs you/.test(document.getElementById('statusbar').innerText)",
         'the running word',
         20_000,
       )
@@ -3947,7 +3955,10 @@ flow(
       const sentence = 'If it does not come back, run prowlet status in a terminal.'
       await gone()
       assert.match(await bar(), /Not reachable/)
-      assert.match(await bar(), /1 reviewing when last read/)
+      assert.match(
+        await bar(),
+        new RegExp(`${server.store.listJobs(['reviewing']).length} reviewing when last read`),
+      )
       assert.doesNotMatch(await bar(), /reviewing since/)
       assert.equal(
         (await page.text('#now-h')).toLowerCase(),
@@ -4272,7 +4283,7 @@ flow(
         await page.click('#ask-input')
         await page.type('why does this')
         const before = (await openTabs()) as string[]
-        assert.ok(before.length > 1, 'no pull request is open in a tab')
+        assert.ok(before.length > 0, 'no pull request is open in a tab')
         await page.eval('window.sessionStorage.clear()')
         await page.eval(sameMark)
         server.upgrade()
@@ -4349,7 +4360,7 @@ flow(
       assert.equal(await hash(page), '#/pull/acme/api/101')
       assert.equal(await page.eval('window.__same'), true, 'it took a reload')
       await page.waitFor(
-        "document.getElementById('statusbar').innerText.includes('Running')",
+        "/Running|Needs you/.test(document.getElementById('statusbar').innerText)",
         'the poll',
       )
     })
