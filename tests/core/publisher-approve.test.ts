@@ -9,7 +9,8 @@ import { markerFor } from '../../src/core/marker.js'
 import { postHeldApproval } from '../../src/core/approvalHolds.js'
 import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { ApproveInput, LivePull } from '../../src/core/publisher.js'
-import { notApprovedSentence } from '../../src/core/approvalGates.js'
+import { notApprovedSentence, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
 import type { StateNote } from '../../src/core/prState.js'
 import { finding } from '../findingFixtures.js'
@@ -103,9 +104,8 @@ describe('an approval', () => {
     assert.equal(r.sentence, SENTENCES.approved)
     assert.deepEqual([w.created(), w.commented(), w.dismissed()], [[], [], []])
     const body = w.approved()[0]?.body ?? ''
-    assert.ok(body.startsWith('Approved by PRowlet: no blocking findings.'), body)
-    assert.ok(body.includes('1 nit;'))
-    assert.ok(body.includes(`Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`))
+    assert.ok(body.startsWith(`${titleLine(APPROVED_TITLE)}\n\nLooks good. `), body)
+    assert.ok(body.includes(`Posted by PRowlet for @${OWNER} · ${HEAD}`))
     assert.ok(body.trimEnd().endsWith(MARKER), 'the marker is last')
     assert.equal(
       w.approved()[0]?.comments.length,
@@ -146,7 +146,9 @@ describe('an approval', () => {
       })
       assert.deepEqual(order, ['read', 'read', 'commentLook'], why)
       assert.deepEqual(w.approved(), [])
-      assert.ok((w.commented()[0]?.body ?? '').includes('Not approved because:'), why)
+      const said = w.commented()[0]?.body ?? ''
+      assert.ok(said.includes(`Not approved: ${publicNotApprovedSentence(why, [])}.`), said)
+      assert.ok(!said.includes(APPROVED_TITLE), said)
     }
   })
 
@@ -165,7 +167,7 @@ describe('an approval', () => {
     })
     await publish(input)
     const body = w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('Not approved because: the checks have not passed.'), body)
+    assert.ok(body.includes('Not approved: the checks have not passed.'), body)
   })
 
   it('is a private draft when the Comment’s own look says no too', async () => {
@@ -232,9 +234,7 @@ describe('an approval', () => {
     assert.equal(gone.w.approved().length, 1, 'one approval attempt only')
     assert.equal(gone.w.created().length, 1, 'the review is kept as a draft')
     assert.ok(
-      (gone.w.created()[0]?.body ?? '').includes(
-        'Not approved because: the approval could not be posted.',
-      ),
+      (gone.w.created()[0]?.body ?? '').includes('Not approved: the approval could not be posted.'),
     )
     assert.ok((gone.w.created()[0]?.body ?? '').includes('Drafted with PRowlet'))
 
@@ -322,9 +322,9 @@ describe('a held approval, once the state allows it', () => {
       [sent?.repo, sent?.number, sent?.commitId, sent?.comments],
       [REPO, 12, HEAD, []],
     )
-    assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'))
+    assert.ok(sent?.body.startsWith(`${titleLine(APPROVED_TITLE)}\n\n`), sent?.body)
     assert.ok(sent?.body.trimEnd().endsWith(MARKER))
-    assert.ok(sent?.body.includes('Whatever held the approval back no longer does.'), sent?.body)
+    assert.ok(sent?.body.includes('What held the approval back has cleared.'), sent?.body)
     assert.ok(!(sent?.body ?? '').includes('<!--') || (sent?.body ?? '').split('<!--').length === 2)
   })
 

@@ -20,8 +20,10 @@ import type {
 } from '../../src/core/publisher.js'
 import type { WriteResult } from '../../src/core/review-writer-types.js'
 import { finding } from '../findingFixtures.js'
+import { fileLink } from '../helpers/reviewBody.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { REQUESTED_TITLE } from '../../src/core/reviewText.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const MOVED = 'f'.repeat(40)
@@ -186,8 +188,8 @@ describe('the request is written after its ledger row, once', () => {
     assert.equal(result.kind === 'posted' ? result.notRequested : null, 'not_logged')
     assert.deepEqual(t.w.changed(), [])
     assert.equal(t.w.commented().length, 1)
-    assert.ok(!bodyOf(t.w.commented()[0]).includes(WRITTEN_UP_TO_BETA_25.requestPrefix))
-    assert.ok(bodyOf(t.w.commented()[0]).startsWith('PRowlet found '))
+    assert.ok(!bodyOf(t.w.commented()[0]).includes(REQUESTED_TITLE))
+    assert.ok(bodyOf(t.w.commented()[0]).startsWith('### 💬 Three comments\n\n'))
   })
 
   it('a body that cannot fit leaves no row behind: nothing is logged, nothing is written', async () => {
@@ -308,7 +310,7 @@ describe('an answer that was lost or refused is never taken for "not made"', () 
       assert.equal(result.kind === 'request_failed' ? result.maybePosted : null, true, kind)
       assert.equal(t.w.changed().length, 1, kind)
       assert.equal(t.w.created().length, 1, `${kind}: kept as a private draft`)
-      assert.ok(!bodyOf(t.w.created()[0]).includes(WRITTEN_UP_TO_BETA_25.requestPrefix), kind)
+      assert.ok(!bodyOf(t.w.created()[0]).includes(REQUESTED_TITLE), kind)
       assert.deepEqual(
         t.order,
         ['row logged', 'request written'],
@@ -406,7 +408,7 @@ describe('a request GitHub refused for certain', () => {
         [1, 1, 0],
         kind,
       )
-      assert.ok(!bodyOf(t.w.commented()[0]).includes(WRITTEN_UP_TO_BETA_25.requestPrefix), kind)
+      assert.ok(!bodyOf(t.w.commented()[0]).includes(REQUESTED_TITLE), kind)
     }
   })
 
@@ -495,28 +497,29 @@ describe('a request GitHub refused for certain', () => {
 })
 
 describe('what the request says', () => {
-  it('golden: the headline, the problems it rests on first, what takes it back, then the rest and the footer', async () => {
+  it('golden: the title, what takes it back, the problems it rests on first, what takes it back, then the rest and the footer', async () => {
     const t = request()
     await publish(t.input)
     assert.equal(
       bodyOf(t.w.changed()[0]),
       [
-        `${WRITTEN_UP_TO_BETA_25.requestPrefix}${OWNER}, found 2 problems it double-checked and requests changes.`,
-        'PRowlet found 1 blocker finding, 1 major finding and 1 minor finding; comments on the changed lines: 2, and the rest are listed below.',
+        '### 🔴 Changes requested',
         '',
-        '**What needs a fix**',
+        `2 problems have to be fixed before this merges. This request goes away by itself once a review of a new commit finds none of these problems and nothing new at this level; @${OWNER} can also dismiss it.`,
         '',
-        '- `src/a.ts:11` **blocker: title a**',
+        '**🔴 Fix before merging**',
         '',
-        '- `src/auth.ts` **major: title g**',
+        `1. title a: ${fileLink(REPO, HEAD, 'src/a.ts', 11)}`,
         '',
-        '  body g',
+        `2. title g: ${fileLink(REPO, HEAD, 'src/auth.ts')}`,
+        '   body g',
         '',
-        `This request goes away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @${OWNER} can also dismiss it.`,
+        '**🟡 Can wait**',
         '',
-        `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
-        'Lenses that ran: `correctness`.',
-        'Reviewed from the diff only: none.',
+        `- title m: ${fileLink(REPO, HEAD, 'src/a.ts', 12)}`,
+        '',
+        `Posted by PRowlet for @${OWNER} · ${HEAD}`,
+        '**Checked for** bugs (3 found)',
         '',
         MARKER,
       ].join('\n'),
@@ -559,18 +562,18 @@ describe('what the request says', () => {
     )
   })
 
-  it('a review asked for again opens with that line, then the headline, and PRowlet’s own test accepts it, as it accepts the took-back line too', async () => {
+  it('a review asked for again says so under the title, and PRowlet’s own test accepts it, as it accepts an earlier version’s lines', async () => {
     const t = request({ again: 1 })
     await publish(t.input)
     const body = bodyOf(t.w.changed()[0])
-    assert.ok(
-      body.startsWith(
-        `${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}`,
-      ),
-      body,
-    )
+    assert.ok(body.startsWith('### 🔴 Changes requested\n\nReviewed again, as asked. '), body)
     assert.equal(isOwnRequestBody(body), true)
-    assert.equal(isOwnRequestBody(`${WRITTEN_UP_TO_BETA_25.tookBack}\n\n${body}`), true)
+    // a line before the title is somebody quoting it
+    assert.equal(isOwnRequestBody(`Quoting it:\n\n${body}`), false)
+    // a request posted by an earlier version is still known, after the lines it could put first
+    const { askedAgain, requestPrefix, tookBack } = WRITTEN_UP_TO_BETA_25
+    assert.equal(isOwnRequestBody(`${askedAgain}\n\n${requestPrefix}x`), true)
+    assert.equal(isOwnRequestBody(`${tookBack}\n\n${requestPrefix}x`), true)
     assert.equal(
       isOwnRequestBody(
         `${WRITTEN_UP_TO_BETA_25.tookBack}\n\n${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}x`,
@@ -614,11 +617,10 @@ describe('what the request says', () => {
     })
     await publish(t.input)
     const body = bodyOf(t.w.changed()[0])
-    assert.ok(
-      body.indexOf('**What needs a fix**') < body.indexOf('**Findings, listed here**'),
-      body,
-    )
-    assert.ok(body.indexOf('title b') > body.indexOf('This request goes away'), body)
+    const first = body.indexOf('**🔴 Fix before merging**')
+    const rest = body.indexOf('**💬 Comments**')
+    assert.ok(first > body.indexOf('This request goes away') && first < rest, body)
+    assert.ok(body.indexOf('title b') > rest, body)
   })
 
   it('under a size limit the problems it rests on are the last to be shortened', async () => {
@@ -666,7 +668,7 @@ describe('a Comment that says the request still stands', () => {
     requestStands: true,
   }
 
-  it('opens with that line, lists what still asks for changes under the same heading, and writes a Comment, never a request', async () => {
+  it('opens with that line, lists what still asks for changes to fix before merging, and writes a Comment, never a request', async () => {
     const w = fakeWriter()
     const t = request({}, w)
     const input = {
@@ -688,7 +690,7 @@ describe('a Comment that says the request still stands', () => {
     const t = request({ findings: { ...FINDINGS, requesting: [] } }, w)
     const result = await publish({ ...t.input, decision: STANDS } as unknown as CommentInput)
     assert.equal(result.kind, 'posted')
-    assert.ok(!bodyOf(w.commented()[0]).includes('request for changes still stands'))
+    assert.doesNotMatch(bodyOf(w.commented()[0]), /request for changes stands/)
   })
 })
 
