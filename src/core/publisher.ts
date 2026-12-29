@@ -1914,7 +1914,11 @@ export async function publish(
     // the wait GitHub asked for, when the answer was a rate limit).
     if (REFUSED.has(result.kind) && input.changes !== null && afterRefusal === undefined) {
       const refused = await refusedRequest(input, result)
-      if (refused?.kind === 'found') return refused.outcome
+      // the request that was found is the one sent, with the comments left off it
+      if (refused?.kind === 'found') {
+        const marks = view.answeredMarks
+        return marks === undefined ? refused.outcome : { ...refused.outcome, answered: marks }
+      }
       if (refused !== null) {
         // GitHub said how long to wait: the Comment that follows is not sent into the same limit
         if (result.kind === 'rate_limited' && result.retryAfterMs !== undefined) {
@@ -2054,7 +2058,7 @@ async function refusedRequest(
   input: ReadInput,
   result: Extract<Written, { ok: false }>,
 ): Promise<
-  | { kind: 'found'; outcome: PublishOutcome }
+  | { kind: 'found'; outcome: Extract<PublishOutcome, { kind: 'requested' }> }
   | { kind: 'comment'; why: 'refused' | 'not_sent' }
   | null
 > {

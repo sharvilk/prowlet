@@ -374,33 +374,6 @@ function samePairs(panel: PanelResult): SamePair[] {
   return pairs
 }
 
-/**
- * For each finding of this review that is linked to others as the same problem, directly or through another: those
- * others. Both links count, the follow-up check's and the cross-examiner's.
- */
-export function linkedFindings(panel: PanelResult): Map<string, PanelFinding[]> {
-  const byId = new Map(
-    [...panel.blocking, ...panel.nits, ...panel.dropped].map((finding) => [finding.id, finding]),
-  )
-  const sets = new Map<string, PanelFinding[]>()
-  const setOf = (finding: PanelFinding): PanelFinding[] => {
-    let set = sets.get(finding.id)
-    if (set === undefined) sets.set(finding.id, (set = [finding]))
-    return set
-  }
-  for (const [from, to] of samePairs(panel)) {
-    const [a, b] = [byId.get(from), byId.get(to)]
-    if (a === undefined || b === undefined) continue
-    const [into, moved] = [setOf(a), setOf(b)]
-    if (into === moved) continue
-    for (const finding of moved) {
-      into.push(finding)
-      sets.set(finding.id, into)
-    }
-  }
-  return new Map([...sets].map(([id, set]) => [id, set.filter((finding) => finding.id !== id)]))
-}
-
 /** The top-up's lists that did not finish beside others that answered, for the footer. */
 function unfinishedListsOf(panel: PanelResult): { unfinishedLists?: number } {
   const record = panel.lenses.find((lens) => lens.lens === 'top-up')

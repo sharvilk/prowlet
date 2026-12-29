@@ -3,11 +3,11 @@ import { describe, it } from 'node:test'
 
 import {
   MAX_ANSWERED_THREADS,
-  MAX_LINKS,
   answeredFor,
   answeredPoints,
   postedReviewIds,
-  repeatsAnswered,
+  saidKey,
+  timesSaid,
 } from '../../src/core/authorAnswers.js'
 import type { AnsweredPoint, PresentFinding } from '../../src/core/authorAnswers.js'
 import { SEVERITIES } from '../../src/core/findings.js'
@@ -75,12 +75,25 @@ const answeredAt = (severity: Severity): AnsweredPoint[] =>
   points([root(1), reply(2, 1)], [review([kept({ severity })])])
 
 const present = (extra: Partial<PresentFinding> = {}): PresentFinding => ({
-  path: 'src/refund.ts',
-  category: 'correctness',
-  title: TITLE,
+  file: 'src/refund.ts',
+  text: kept().text,
   severity: 'major',
   fixFirst: false,
   ...extra,
+})
+
+/** The point an entry of these findings only repeats, at the first one's severity. */
+const repeated = (answered: AnsweredPoint[], ...parts: PresentFinding[]): AnsweredPoint | null =>
+  answeredFor({ severity: parts[0]!.severity, parts }, answered, timesSaid(parts))
+
+const repeats = (finding: PresentFinding, answered: AnsweredPoint[]): boolean =>
+  repeated(answered, finding) !== null
+
+/** What a test reads of a point. */
+const shape = (point: AnsweredPoint) => ({
+  thread: point.thread,
+  severity: point.severity,
+  words: [...point.said.keys()],
 })
 
 describe('which points were answered', () => {
@@ -91,14 +104,8 @@ describe('which points were answered', () => {
       `🟡 **${TITLE}**`,
       `💬 **${TITLE}**`,
     ]) {
-      assert.deepEqual(points([root(1, { firstLine }), reply(2, 1)]), [
-        {
-          key: 'src/refund.ts|correctness|a retried refund pays twice',
-          severity: 'major',
-          path: 'src/refund.ts',
-          threadUrlIds: [1],
-          by: 'author',
-        },
+      assert.deepEqual(points([root(1, { firstLine }), reply(2, 1)]).map(shape), [
+        { thread: 1, severity: 'major', words: [saidKey(kept())] },
       ])
     }
   })
@@ -107,37 +114,37 @@ describe('which points were answered', () => {
     assert.equal(points([reply(2, 1), root(1)]).length, 1)
   })
 
-  const who: [string, Partial<ThreadComment>, string | null][] = [
-    ['the author, whatever the association', { association: 'NONE' }, 'author'],
-    ['the author in another case', { login: 'SAM' }, 'author'],
-    ['an owner', { login: 'alex', association: 'OWNER' }, 'owner'],
-    ['a member', { login: 'alex', association: 'MEMBER' }, 'member'],
-    ['a collaborator', { login: 'alex', association: 'COLLABORATOR' }, 'collaborator'],
-    ['a contributor', { login: 'alex', association: 'CONTRIBUTOR' }, null],
-    ['a stranger', { login: 'alex', association: 'NONE' }, null],
-    ['an inherited name as association', { login: 'alex', association: 'constructor' }, null],
-    ['a bot that is a member', { login: 'acme[bot]', isBot: true, association: 'MEMBER' }, null],
-    ['a bot by its name', { login: 'acme[bot]', association: 'MEMBER' }, null],
-    ['the account itself', { login: 'Riley', association: 'OWNER' }, null],
-    ['a deleted account', { login: null, association: 'MEMBER' }, null],
-    ["GitHub's stand-in", { login: 'ghost', association: 'MEMBER' }, null],
+  const who: [string, Partial<ThreadComment>, boolean][] = [
+    ['the author, whatever the association', { association: 'NONE' }, true],
+    ['the author in another case', { login: 'SAM' }, true],
+    ['an owner', { login: 'alex', association: 'OWNER' }, true],
+    ['a member', { login: 'alex', association: 'MEMBER' }, true],
+    ['a collaborator', { login: 'alex', association: 'COLLABORATOR' }, true],
+    ['a contributor', { login: 'alex', association: 'CONTRIBUTOR' }, false],
+    ['a stranger', { login: 'alex', association: 'NONE' }, false],
+    ['an inherited name as association', { login: 'alex', association: 'constructor' }, false],
+    ['a bot that is a member', { login: 'acme[bot]', isBot: true, association: 'MEMBER' }, false],
+    ['a bot by its name', { login: 'acme[bot]', association: 'MEMBER' }, false],
+    ['the account itself', { login: 'Riley', association: 'OWNER' }, false],
+    ['a deleted account', { login: null, association: 'MEMBER' }, false],
+    ["GitHub's stand-in", { login: 'ghost', association: 'MEMBER' }, false],
   ]
-  for (const [what, extra, by] of who) {
-    it(`${by === null ? 'does not count' : 'counts'} ${what}`, () => {
-      assert.equal(points([root(1), reply(2, 1, extra)])[0]?.by ?? null, by)
+  for (const [what, extra, counted] of who) {
+    it(`${counted ? 'counts' : 'does not count'} ${what}`, () => {
+      assert.equal(points([root(1), reply(2, 1, extra)]).length, counted ? 1 : 0)
     })
   }
 
   it('counts the account that posts, and a bot, when it is the author', () => {
     const own = points([root(1), reply(2, 1, { login: 'riley' })], [review()], 'riley', 'Riley')
-    assert.equal(own[0]?.by, 'author')
+    assert.equal(own.length, 1)
     const bot = points(
       [root(1), reply(2, 1, { login: 'acme[bot]', isBot: true })],
       [review()],
       'riley',
       'acme[bot]',
     )
-    assert.equal(bot[0]?.by, 'author')
+    assert.equal(bot.length, 1)
   })
 
   it('needs a first comment by the account, in a review PRowlet posted', () => {
@@ -159,23 +166,35 @@ describe('which points were answered', () => {
     assert.deepEqual(points([root(1), reply(2, 1)], []), [])
   })
 
-  it('tells files apart that have the same title, and takes two candidates as not answered', () => {
+  it('tells files apart that have the same title', () => {
     const two = [kept(), kept({ id: 'F2', file: 'src/charge.ts', severity: 'minor' })]
     const found = points([root(1), reply(2, 1)], [review(two)])
+    assert.deepEqual(found.map(shape), [{ thread: 1, severity: 'major', words: [saidKey(kept())] }])
+  })
+
+  it('needs a thread for each comment under one title, and the same words in all of them', () => {
+    const twins = [kept(), kept({ id: 'F2', line: 50 })]
+    assert.deepEqual(points([root(1), reply(2, 1)], [review(twins)]), [])
+    const both = [root(1), reply(2, 1), root(3), reply(4, 3, { at: 3000 })]
     assert.deepEqual(
-      found.map((p) => [p.path, p.severity]),
-      [['src/refund.ts', 'major']],
+      points(both, [review(twins)]).map((p) => p.thread),
+      [3],
     )
-    for (const second of [kept({ id: 'F2' }), kept({ id: 'F2', category: 'security' })]) {
-      assert.deepEqual(points([root(1), reply(2, 1)], [review([kept(), second])]), [])
-    }
+    const other = [kept(), kept({ id: 'F2', line: 50, text: `${TITLE}\nSomething else.` })]
+    assert.deepEqual(points(both, [review(other)]), [])
+    const carried = [kept(), kept({ id: 'F2', line: null, text: `${TITLE}\nSomething else.` })]
+    assert.equal(points([root(1), reply(2, 1)], [review(carried)]).length, 1)
   })
 
   it('leaves out a finding that never had a comment or has a severity this version does not know', () => {
-    const outside = kept({ outside: { exists: true } })
-    assert.deepEqual(points([root(1), reply(2, 1)], [review([outside])]), [])
-    const unknown = kept({ severity: 'grave' })
-    assert.deepEqual(points([root(1), reply(2, 1)], [review([unknown])]), [])
+    for (const extra of [
+      { outside: { exists: true } },
+      { line: null },
+      { answered: true as const },
+      { severity: 'grave' },
+    ]) {
+      assert.deepEqual(points([root(1), reply(2, 1)], [review([kept(extra)])]), [])
+    }
   })
 
   it('reads a thread against the review it was posted in, not another one', () => {
@@ -184,7 +203,24 @@ describe('which points were answered', () => {
     assert.deepEqual(postedReviewIds([review(), older, review([], null)]), new Set([900, 800]))
   })
 
-  it('makes one point of two threads on one problem: the higher severity, the newest answer first', () => {
+  it('forgets what a later review, or this one, settled as fixed', () => {
+    const key = 'src/refund.ts|security|a retried refund pays twice'
+    const later = { ...review([], 950), coverage: { answeredFixed: [key] } }
+    const thread = [root(1), reply(2, 1)]
+    assert.ok(repeats(present(), points(thread)))
+    assert.ok(!repeats(present(), points(thread, [later, review()])))
+    assert.ok(repeats(present(), points(thread, [review(), later])))
+    const now = answeredPoints({
+      comments: thread,
+      reviews: [review()],
+      viewer: 'riley',
+      author: 'sam',
+      fixedNow: [key],
+    })
+    assert.ok(!repeats(present(), now))
+  })
+
+  it('puts the newest answer first', () => {
     const older = review([kept({ severity: 'blocker' })], 800)
     const found = points(
       [
@@ -195,14 +231,16 @@ describe('which points were answered', () => {
       ],
       [review(), older],
     )
-    assert.equal(found.length, 1)
     assert.deepEqual(
-      [found[0]?.severity, found[0]?.threadUrlIds, found[0]?.by],
-      ['blocker', [3, 1], 'member'],
+      found.map((p) => [p.thread, p.severity]),
+      [
+        [3, 'major'],
+        [1, 'blocker'],
+      ],
     )
   })
 
-  it('uses the newest answered threads only, and links only a few of one point', () => {
+  it('uses the newest answered threads only', () => {
     const titles = Array.from({ length: MAX_ANSWERED_THREADS + 20 }, (_, i) => `Point ${i}`)
     const findings = titles.map((title, i) => kept({ id: `F${i}`, text: `${title}\n.` }))
     const comments = titles.flatMap((title, i) => [
@@ -211,17 +249,46 @@ describe('which points were answered', () => {
     ])
     const found = points(comments, [review(findings)])
     assert.equal(found.length, MAX_ANSWERED_THREADS)
-    assert.ok(found.every((p) => Number(p.key.split(' ').at(-1)) >= 20))
-    const many = Array.from({ length: 9 }, (_, i) => [
-      root(10 * i + 1),
-      reply(10 * i + 2, 10 * i + 1),
-    ])
-    assert.equal(points(many.flat())[0]?.threadUrlIds.length, MAX_LINKS)
+    assert.ok(found.every((p) => p.thread >= 201))
   })
 
   it('counts a comment listed twice once, as when one is posted between two pages', () => {
     const found = points([reply(2, 1), root(1), root(1), reply(2, 1)])
-    assert.deepEqual(found[0]?.threadUrlIds, [1])
+    assert.deepEqual(
+      found.map((p) => p.thread),
+      [1],
+    )
+  })
+
+  it('decides over 40 reviews of 60 findings with 40 answered points in under 20 ms', () => {
+    const body = 'words '.repeat(50)
+    const reviews = Array.from({ length: 40 }, (_, r) => ({
+      ...review(
+        Array.from({ length: 60 }, (_, i) =>
+          kept({ id: `F${i}`, text: `Point ${r} ${i}\n${body}` }),
+        ),
+        1000 + r,
+      ),
+      coverage: { foldDuplicates: true, answeredFixed: [`src/x.ts|correctness|point ${r}`] },
+    }))
+    const comments = Array.from({ length: 40 }, (_, r) => [
+      root(10 * r + 1, { reviewId: 1000 + r, firstLine: `**major: Point ${r} 0**` }),
+      reply(10 * r + 2, 10 * r + 1),
+    ]).flat()
+    const parts = Array.from({ length: 60 }, (_, i) =>
+      present({ text: `Point ${i % 40} 0\n${body}` }),
+    )
+    let best = Infinity
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const from = process.hrtime.bigint()
+      const found = points(comments, reviews)
+      const now = timesSaid(parts)
+      for (const part of parts) answeredFor({ severity: 'major', parts: [part] }, found, now)
+      best = Math.min(best, Number(process.hrtime.bigint() - from) / 1e6)
+      assert.equal(found.length, 40)
+    }
+    assert.ok(best < 20, `${best} ms`)
+    console.log(`answered points, 40 reviews: ${best.toFixed(1)} ms`)
   })
 
   it('takes hostile titles and bodies without matching what they were not written for', () => {
@@ -261,8 +328,8 @@ describe('which points were answered', () => {
     const read = await readReviewThreads(fake, 'acme/refunds', 7, new AbortController().signal)
     assert.ok(read.known)
     const found = points(read.comments)
-    assert.deepEqual(found[0]?.threadUrlIds, [1])
-    assert.ok(!/sam|riley|private/.test(JSON.stringify(found)))
+    assert.equal(found[0]?.thread, 1)
+    assert.ok(!/sam|riley|private/.test(JSON.stringify(found.map(shape))))
   })
 
   it('reads 5,000 comments in bounded work', () => {
@@ -271,25 +338,26 @@ describe('which points were answered', () => {
       reply(2 * i + 2, 2 * i + 1),
     ]).flat()
     const found = points(comments)
-    assert.equal(found.length, 1)
-    assert.equal(found[0]?.threadUrlIds.length, MAX_LINKS)
+    assert.deepEqual(
+      found.map((p) => p.thread),
+      [4999],
+    )
   })
 })
 
-describe('whether a finding repeats an answered point', () => {
-  it('does when it is the same, no more severe, and can wait', () => {
+describe('whether an entry repeats an answered point', () => {
+  it('does when it is the same word for word and no more severe', () => {
     const answered = answeredAt('major')
-    assert.ok(repeatsAnswered(present(), answered))
-    assert.ok(repeatsAnswered(present({ severity: 'nit' }), answered))
-    assert.ok(repeatsAnswered(present({ title: 'a retried refund pays twice.' }), answered))
-    assert.deepEqual(answeredFor(present(), answered)?.threadUrlIds, [1])
+    assert.ok(repeats(present(), answered))
+    assert.ok(repeats(present({ severity: 'nit' }), answered))
+    assert.equal(repeated(answered, present())?.thread, 1)
   })
 
   it('follows a renamed file by its former name', () => {
     const answered = answeredAt('major')
-    const moved = present({ path: 'src/money/refund.ts' })
-    assert.ok(!repeatsAnswered(moved, answered))
-    assert.ok(repeatsAnswered({ ...moved, previousPath: 'src/refund.ts' }, answered))
+    const moved = present({ file: 'src/money/refund.ts' })
+    assert.ok(!repeats(moved, answered))
+    assert.ok(repeats({ ...moved, previousFile: 'src/refund.ts' }, answered))
   })
 
   it('does not when anything about it differs', () => {
@@ -299,13 +367,42 @@ describe('whether a finding repeats an answered point', () => {
       { severity: 'grave' as Severity },
       { fixFirst: true },
       { fixFirst: undefined as unknown as boolean },
-      { title: 'A refund is paid twice' },
-      { category: 'security' },
-      { path: 'src/charge.ts' },
+      { text: `${TITLE}.\nWhen the bank call times out.` },
+      { text: `${TITLE}\nWhen the bank call fails.` },
+      { fix: 'Retry once.' },
+      { file: 'src/charge.ts' },
     ] satisfies Partial<PresentFinding>[]) {
-      assert.ok(!repeatsAnswered(present(extra), answered), JSON.stringify(extra))
+      assert.ok(!repeats(present(extra), answered), JSON.stringify(extra))
     }
-    assert.ok(!repeatsAnswered(present(), []))
+    assert.ok(!repeats(present(), []))
+  })
+
+  it('does not for one more with the same words, or with a place the comment did not have', () => {
+    const answered = answeredAt('major')
+    const elsewhere = present({ file: 'src/charge.ts' })
+    assert.equal(repeated(answered, present(), present()), null)
+    assert.equal(repeated(answered, present(), elsewhere), null)
+    assert.equal(repeated(answered, elsewhere, present()), null)
+    assert.equal(answeredFor({ severity: 'major', parts: [] }, answered, new Map()), null)
+  })
+
+  it('takes what was folded into the comment as said, as the record was written up', () => {
+    const second = kept({ id: 'F2', file: 'src/charge.ts', severity: 'minor', sameAs: 'F1' })
+    const other = present({ file: 'src/charge.ts', severity: 'minor' })
+    for (const foldDuplicates of [true, false, undefined]) {
+      const of = {
+        ...review([kept(), second]),
+        ...(foldDuplicates === undefined ? {} : { coverage: { foldDuplicates } }),
+      }
+      const answered = points([root(1), reply(2, 1)], [of])
+      assert.equal(
+        repeated(answered, present(), other) !== null,
+        foldDuplicates === true,
+        String(foldDuplicates),
+      )
+      // the comment holds the words of its own finding only
+      assert.equal(repeated(answered, other), null)
+    }
   })
 
   it('is never true for a finding that is more severe or must be fixed, over seeded cases', () => {
@@ -316,37 +413,26 @@ describe('whether a finding repeats an answered point', () => {
     }
     const titles = [TITLE, 'Another', ''] as const
     const paths = ['src/refund.ts', 'src/charge.ts'] as const
-    const categories = ['correctness', 'security'] as const
-    let repeats = 0
+    let found = 0
     for (let n = 0; n < 4000; n++) {
-      const path = pick(paths)
+      const file = pick(paths)
       const title = pick(titles)
       const answered = points(
-        [root(1, { firstLine: `**minor: ${title}**`, path }), reply(2, 1)],
-        [
-          review([
-            kept({
-              severity: pick(SEVERITIES),
-              file: path,
-              category: pick(categories),
-              text: `${title}\n.`,
-            }),
-          ]),
-        ],
+        [root(1, { firstLine: `**minor: ${title}**`, path: file }), reply(2, 1)],
+        [review([kept({ severity: pick(SEVERITIES), file, text: `${title}\n.` })])],
       )
       const finding = present({
         severity: pick(SEVERITIES),
         fixFirst: pick([true, false]),
-        path: pick(paths),
-        category: pick(categories),
-        title: pick(titles),
+        file: pick(paths),
+        text: `${pick(titles)}\n.`,
       })
-      if (!repeatsAnswered(finding, answered)) continue
-      repeats++
-      const point = answeredFor(finding, answered) as AnsweredPoint
+      const point = repeated(answered, finding)
+      if (point === null) continue
+      found++
       assert.equal(finding.fixFirst, false)
       assert.ok(SEVERITIES.indexOf(finding.severity) <= SEVERITIES.indexOf(point.severity))
     }
-    assert.ok(repeats > 50, `the cases reach a repeat (${repeats})`)
+    assert.ok(found > 50, `the cases reach a repeat (${found})`)
   })
 })

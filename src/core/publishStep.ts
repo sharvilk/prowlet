@@ -71,7 +71,7 @@ import {
   REQUEST_PREFIX,
 } from './notifications.js'
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
-import { linkedFindings, panelVerdict } from './panelVerdict.js'
+import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
 import type { PassUsage } from './usage.js'
 import { locateSignals, scanPreTrust } from './pretrust.js'
@@ -2264,7 +2264,7 @@ function answersFor(input: PublishStepInput): Answers | undefined {
     read: () => (read ??= answers.read()),
     reviews,
     renames: new Map(renames),
-    links: linkedFindings(input.panel),
+    panel: input.panel,
   }
 }
 

@@ -48,6 +48,20 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripped).text).text
 }
 
+/** A finding's words as a record stores them: the title with the body and diagram under it, and the fix. */
+export function recordedWords(finding: {
+  title: string
+  body: string
+  diagram?: string | null | undefined
+  fix?: string | undefined
+}): { text: string; fix?: string } {
+  const drawn = finding.diagram == null ? '' : `\n${finding.diagram}`
+  return {
+    text: cleanForRecord(`${finding.title}\n${finding.body}${drawn}`),
+    ...(finding.fix === undefined ? {} : { fix: cleanForRecord(finding.fix) }),
+  }
+}
+
 /** The finding this one is linked to: by the follow-up check, else by the cross-examiner. */
 const sameAsOf = (finding: PanelFinding): string | null | undefined =>
   finding.sameAs ?? finding.examiner?.sameAs
@@ -70,10 +84,7 @@ function keptFinding(
     file: cleanForRecord(finding.path),
     line: finding.line,
     endLine: finding.endLine,
-    text: cleanForRecord(
-      `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
-    ),
-    ...(finding.fix === undefined ? {} : { fix: cleanForRecord(finding.fix) }),
+    ...recordedWords(finding),
     ...(finding.diagram == null ? {} : { diagram: cleanForRecord(finding.diagram) }),
     kept,
     ...(dismissed ? { dismissed: true as const } : {}),
@@ -178,11 +189,14 @@ function followUpOf(panel: PanelResult): { followUp?: FixedCounts } {
   return checked === undefined ? {} : { followUp: { ...checked } }
 }
 
-/** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
-function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
-  const keys = (panel.earlier?.entries ?? [])
+/** The keys of the earlier findings this review's follow-up check answered fixed. */
+export const fixedKeysOf = (panel: PanelResult): string[] =>
+  (panel.earlier?.entries ?? [])
     .filter((entry) => entry.status === 'fixed')
     .flatMap((entry) => [entry.key, ...(entry.alsoKeys ?? [])])
+
+function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
+  const keys = fixedKeysOf(panel)
   return keys.length === 0 ? {} : { answeredFixed: keys }
 }
 
