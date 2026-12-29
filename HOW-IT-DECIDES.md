@@ -101,6 +101,15 @@ confirmed blocker, asks for changes. PRowlet takes the request back itself once 
 
 **Settings:** `request_changes`, and a level for each kind of finding.
 
+### A minor question does not end the wait for running checks
+
+**Not yet released.** A review whose only open points are minor questions, posted while the checks still run, is looked
+at again when they pass, like a review with minor findings: PRowlet approves if every gate then holds. Before, it stayed
+a Comment for ever. It is read the second, deeper time first, as any approval is.
+
+**Why.** A question is not a reason to hold an approval back, and most reviews are posted before the checks finish. A
+question rated major or blocker, or one to fix before merging, still holds.
+
 ### Your own word wins
 
 When you reviewed a pull request yourself, PRowlet neither approves it nor asks for changes on it until you are asked
