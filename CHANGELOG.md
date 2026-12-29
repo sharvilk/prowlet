@@ -20,7 +20,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   something needs you. With less motion switched on in your system nothing in the window moves.
 - Home's "Median wait" runs from a request being found to its review starting, not ending, as the column "Waited" does.
 - `prowlet inbox --json` is version 2: `home.kpis.wait` ends when the review starts, and `home.chart` has eleven hours
-  instead of seven. New beside them: `waitedMs`, `tookMs`, `costUsd` and `costPartial` on every row, and `approvedAt`.
+  instead of seven. New beside them: `waitedMs`, `tookMs`, `costUsd` and `costPartial` on every row, and `approvedAt`; `home.groups[].rows`
+  holds every item while at most ten wait.
 
 ### Fixed
 

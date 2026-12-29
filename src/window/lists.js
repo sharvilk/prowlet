@@ -387,7 +387,8 @@ function listTable(label, columns, bodies, { rowClass = '', rowAttrs = () => ({}
 
 /**
  * The card a list stands in: its tools, the rows (which scroll under their column headings) and the notes under them.
- * `scroll` names the rows' scroller, so a redraw keeps its place.
+ * `scroll` names the rows' scroller with what it is filtered by: a redraw keeps its place, another filter starts at the
+ * top.
  */
 const listCard = (label, scroll, tools, body, notes = []) =>
   h(
@@ -711,7 +712,7 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
     columns(
       listCard(
         'Waiting on you',
-        'needs',
+        `needs-${ui.group}-${ui.repo ?? 'all'}`,
         tools,
         body,
         compact([cutLine(doc.rows.length, doc.total), doc.truncated ? note(OLDEST_LOOKED) : null]),
@@ -761,7 +762,7 @@ function previewPanel(row, now) {
     { class: 'card preview', 'aria-labelledby': 'pv-h' },
     h(
       'div',
-      { class: 'pv-body', 'data-scroll': 'preview' },
+      { class: 'pv-body', 'data-scroll': `preview-${name}` },
       h(
         'div',
         { class: 'pv-top' },
@@ -1221,7 +1222,7 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
     columns(
       listCard(
         title,
-        `finished-${route.list}`,
+        `finished-${route.list}-${ui.repo ?? 'all'}`,
         h('div', { class: 'ltools' }, finishedTabs(route.list, doc.outcomes)),
         body,
         compact([
@@ -1450,7 +1451,7 @@ export function peopleView(doc, now, ui = newListsUi(null)) {
     columns(
       listCard(
         'Pull requests by author',
-        'people',
+        `people-${ui.author ?? 'all'}`,
         h(
           'div',
           { class: 'ltools' },

@@ -336,7 +336,8 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
             ? emptyList('Nothing here matches these filters.')
             : h(
                 'div',
-                { class: 'table-scroll', 'data-scroll': 'table' },
+                // another filter is another list, which starts at its top
+                { class: 'table-scroll', 'data-scroll': `table-${ui.kind}-${ui.repo ?? 'all'}` },
                 activityTable(doc, now, groups),
               ),
           doc.truncated ? h('p', { class: 'card-line' }, OLDER_NOT_SHOWN) : null,

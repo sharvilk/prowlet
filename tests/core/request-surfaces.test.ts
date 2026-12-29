@@ -165,14 +165,14 @@ describe('prowlet inbox', () => {
     assert.match(text, /acme\/api#2 {2}review posted {2}60 s ago/)
   })
 
-  it('keeps the document at version 1, the kind posted, and the sentence in why, for a request', async () => {
+  it('keeps the document at version 2, the kind posted, and the sentence in why, for a request', async () => {
     sentRow(1, REQUEST)
     const doc = JSON.parse(await inboxOut('--json')) as {
       version: number
       recent: { kind: string; why: string }[]
       home: { outcomes24h: { commented: number; requested: number } }
     }
-    assert.equal(doc.version, 1)
+    assert.equal(doc.version, 2)
     assert.deepEqual(
       doc.recent.map((r) => [r.kind, r.why]),
       [['posted', REQUEST]],

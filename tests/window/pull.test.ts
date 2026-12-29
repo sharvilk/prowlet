@@ -1814,6 +1814,8 @@ describe('the figures beside a review', () => {
 })
 
 describe('the page in each situation', () => {
+  /** When the newest job ended, after the review before it. */
+  const LATER = '2026-11-25T20:44:00.000Z'
   const job = {
     id: 1,
     headSha: HEAD,
@@ -1952,6 +1954,33 @@ describe('the page in each situation', () => {
     }
   })
 
+  it('a newer commit under review: its own wait and time so far, and how the review below was read', () => {
+    const nodes = page(
+      {
+        jobs: [
+          { ...job, state: 'reviewing', waitedMs: 120_000, tookMs: 540_000 },
+          { ...job, id: 2, state: 'done', waitedMs: 60_000, tookMs: 240_000 },
+        ],
+        detail: detail({ jobId: 2, postedKind: 'comment', outputTokens: 640 }),
+        course: { ...course, endedAt: null },
+      },
+      {
+        state: { label: 'Reviewing now', next: 'The result appears here.', review: false },
+        review: {
+          line: 'Posted a Comment with 1 finding',
+          commit: 'a1c2e3f4'.repeat(5),
+          moved: true,
+        },
+      },
+    )
+    const said = allText(nodes)
+    assert.match(said, /Waited2 mrequest to startTook9 mso far/)
+    assert.doesNotMatch(said, /Took4 m/)
+    assert.doesNotMatch(said, /Output640/)
+    assert.match(said, /How it was read/)
+    assert.match(said, /this review is of the earlier one/)
+  })
+
   it('failed: the reason and what helps in a pink line, and Review again first', () => {
     const nodes = page(
       { jobs: [{ ...job, state: 'failed' }] },
@@ -1960,6 +1989,89 @@ describe('the page in each situation', () => {
     assert.equal(first(nodes, 'lbl'), 'Failed')
     assert.equal(first(nodes, 'tone-pink'), 'Why it failed: it ran out of time. Ask for a review.')
     assert.equal(classed(nodes, 'newer').length, 1)
+  })
+
+  const kept = (line: string, over: Record<string, unknown> = {}) => ({
+    review: { line, commit: HEAD, moved: false },
+    ...over,
+  })
+
+  it('an approval that was taken back never looks like one', () => {
+    const nodes = page(
+      {
+        detail: detail({ findings: [], counts: {}, postedKind: 'approval' }),
+        outcomes: [{ kind: 'approved', headSha: HEAD, at: course.endedAt, withdrawn: true }],
+      },
+      kept('Approved', {
+        takenBack: 'The head moved after PRowlet approved: its approval was dismissed.',
+      }),
+    )
+    assert.equal(first(nodes, 'lbl'), 'Approval withdrawn')
+    assert.equal(first(nodes, 'page-back'), 'Approved')
+    assert.match(
+      first(nodes, 'tone-pink'),
+      /^The approval was taken back\. The head moved after PRowlet approved: its approval was dismissed\./,
+    )
+    assert.equal(classed(nodes, 'tone-green').length, 0)
+    assert.equal(classed(nodes, 's-approved').length, 0, 'the pleased owl')
+    assert.match(allText(nodes), /Approved.*Taken back/)
+    assert.doesNotMatch(first(nodes, 'status-line'), /Approved on GitHub/)
+  })
+
+  it('a failed review over an earlier one: why it failed, and which commit the findings below are of', () => {
+    const nodes = page(
+      {
+        jobs: [
+          { ...job, state: 'failed', at: LATER },
+          { ...job, id: 2, state: 'done' },
+        ],
+        detail: detail({ postedKind: 'comment' }),
+      },
+      kept('Posted a Comment with 1 finding', {
+        trouble: 'Why it failed: it ran out of time. It was tried 2 times.',
+      }),
+    )
+    const said = first(nodes, 'tone-pink')
+    assert.match(said, /^Why it failed: it ran out of time\. It was tried 2 times\./)
+    assert.match(
+      said,
+      /The review below is of commit [0-9a-f]{7}: Posted a Comment with 1 finding\./,
+    )
+    // the time beside the chip is the failure's, not the arrival's
+    const [when] = nodesOf(classed(nodes, 'pull-top'), (n) => n.tag === 'time')
+    assert.equal(when?.attrs['datetime'], LATER)
+  })
+
+  it('a dropped review over an earlier one says so, with its reason', () => {
+    const nodes = page(
+      {
+        jobs: [
+          { ...job, state: 'dropped', failure: 'x', at: LATER },
+          { ...job, id: 2, state: 'done' },
+        ],
+        detail: detail({ postedKind: 'approval' }),
+      },
+      kept('Approved', { trouble: 'Why it was dropped: the head moved.' }),
+    )
+    assert.equal(first(nodes, 'lbl'), 'Dropped')
+    assert.match(
+      allText(nodes),
+      /Approved on GitHub\..*A newer review did not finish\. Why it was dropped: the head moved\./,
+    )
+  })
+
+  it('in line after an earlier review: its place is said', () => {
+    const nodes = page(
+      { jobs: [{ ...job, state: 'queued' }], detail: detail({ postedKind: 'comment' }) },
+      kept('Posted a Comment with 1 finding', {
+        state: {
+          label: 'Queued for review · place 3',
+          next: 'PRowlet starts it on its turn.',
+          review: false,
+        },
+      }),
+    )
+    assert.match(allText(nodes), /Queued for review · place 3\. PRowlet starts it on its turn\./)
   })
 
   it('in line: says once that it was not reviewed yet', () => {

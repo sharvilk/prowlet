@@ -27,7 +27,7 @@ const WHAT_A_NOTE_CANNOT =
 /** What the page says about changing notes: here on a repository's page, or in a terminal. */
 const howTo = (onRepoPage) => [
   onRepoPage
-    ? 'Add one below, or in a terminal: '
+    ? 'Add one here, or in a terminal: '
     : 'Open a repository to add or remove its notes. One that PRowlet has no review or note for yet is not listed; keep its first note in a terminal: ',
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
   onRepoPage
@@ -41,7 +41,7 @@ const EMPTY = [
   h('code', {}, 'prowlet remember <owner/repo> "<fact>"'),
   '; every review of that repository is then told it.',
 ]
-const EMPTY_HERE = ['No notes yet. Add one below; every review of this repository is then told it.']
+const EMPTY_HERE = ['No notes yet. Add one here; every review of this repository is then told it.']
 const REFRESH_WORDS = 'Your notes are read again about every ten seconds.'
 
 const SAYS = 'What PRowlet should know about your repositories.'

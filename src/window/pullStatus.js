@@ -17,10 +17,13 @@ import {
 const COMMENTED = { kind: 'commented', words: 'Commented', back: 'comments' }
 const SITUATIONS = {
   approved: { kind: 'approved', words: 'Approved', back: 'approved' },
+  // on GitHub it is gone, so nothing here may look like an approval
+  withdrawn: { kind: 'failed', words: 'Approval withdrawn', back: 'approved', from: 'Approved' },
   commented: COMMENTED,
   requested: { kind: 'changes', words: 'Changes asked', back: 'requested' },
   none: { kind: 'queued', words: 'No findings', back: 'no-findings' },
   failed: { kind: 'failed', words: 'Failed', back: 'failed' },
+  dropped: { kind: 'queued', words: 'Dropped', back: null },
   reviewing: { kind: 'reviewing', words: 'Reviewing', back: null },
   queued: { kind: 'queued', words: 'In line', back: null },
   backlog: { kind: 'queued', words: 'Backlog', back: null },
@@ -39,7 +42,8 @@ function postedOf(doc) {
     doc.outcomes.find((o) => o.headSha === commit)?.kind ??
     doc.notifications.find((n) => n.commit === commit && !n.dry)?.kind
   if (kind === 'changes_requested') return 'requested'
-  if (kind === 'approval' || kind === 'approved') return 'approved'
+  if (kind === 'approval' || kind === 'approved')
+    return doc.story?.takenBack ? 'withdrawn' : 'approved'
   // nothing was written on GitHub, because there was nothing to say
   if (doc.notifications.find((n) => n.commit === commit && !n.dry)?.kind === 'no_findings')
     return 'none'
@@ -48,13 +52,14 @@ function postedOf(doc) {
   return counts && Object.values(counts).every((n) => n === 0) ? 'none' : 'commented'
 }
 
-/** The one name of where a pull request stands, or null when its own words say it better (dry run, dropped, replaced). */
+/** The one name of where a pull request stands, or null when its own words say it better (dry run, replaced). */
 export function situationOf(doc) {
   const job = doc.jobs[0]
   const state = doc.review?.state ?? job?.state
   let name = null
   if (state === 'reviewing') name = 'reviewing'
   else if (state === 'queued' || state === 'backlog' || state === 'failed') name = state
+  else if (state === 'dropped' && doc.own === undefined) name = state
   else if (doc.own !== undefined) name = 'own'
   else if (job?.dry !== true) name = postedOf(doc)
   return name === null ? null : { name, ...SITUATIONS[name] }
@@ -94,14 +99,20 @@ export function statusOf(doc, { waiting, gate, short, draft }) {
   const running = situation?.name === 'reviewing'
   const review = story.review ?? null
   const parts = []
-  let tone = { approved: 'green', requested: 'violet', failed: 'pink' }[situation?.name] ?? 'light'
+  let tone =
+    { approved: 'green', withdrawn: 'pink', requested: 'violet', failed: 'pink' }[
+      situation?.name
+    ] ?? 'light'
   let bold = null
   if (failed) {
-    const said = story.pending ?? waiting[0]?.why ?? 'The review failed.'
+    const said = story.pending ?? story.trouble ?? waiting[0]?.why ?? 'The review failed.'
     const cut = said.indexOf(': ')
     bold = cut < 0 ? sentence(said) : said.slice(0, cut + 1)
     if (cut >= 0) parts.push(said.slice(cut + 2))
     parts.push(state?.next ?? story.next)
+    // what stands below is an earlier review, of the same commit or of the one before
+    if (review !== null)
+      parts.push(`The review below is of commit ${short(review.commit)}: ${review.line}.`)
   } else if (draft !== null) {
     tone = 'amber'
     bold = 'A private draft waits, not posted.'
@@ -109,6 +120,9 @@ export function statusOf(doc, { waiting, gate, short, draft }) {
   } else if (doc.request?.stands === true) {
     bold = 'The request for changes stands.'
     parts.push(doc.request.detail, review && sentence(review.line))
+  } else if (review !== null && story.takenBack) {
+    bold = 'The approval was taken back.'
+    parts.push(story.takenBack)
   } else if (review !== null) {
     bold = review.line === 'Approved' ? 'Approved on GitHub.' : sentence(review.line)
   } else if (state !== null) {
@@ -126,6 +140,9 @@ export function statusOf(doc, { waiting, gate, short, draft }) {
         `The pull request has a newer commit${story.head ? `, ${short(story.head)}` : ''}: this review is of the earlier one, ${short(review.commit)}.`,
       )
     }
+    if (story.trouble) parts.push(`A newer review did not finish. ${story.trouble}`)
+    // a job on its way says its place in the line; the chip says only that it waits
+    if (situation?.name === 'queued' || situation?.name === 'backlog') parts.push(state?.label)
     if (running) parts.push(state?.next)
   }
   if (doc.request && doc.request.stands !== true) parts.push(doc.request.label, doc.request.detail)

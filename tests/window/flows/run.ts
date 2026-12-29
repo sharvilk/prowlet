@@ -1817,7 +1817,7 @@ flow('a redraw keeps your place', async ({ page }, step) => {
   for (const [hash, heading, name] of [
     ['#/', 'Home', 'home-today'],
     ['#/', 'Home', 'side'],
-    ['#/activity', 'Activity', 'table'],
+    ['#/activity', 'Activity', 'table-all-all'],
     ['#/usage', 'Usage', 'table'],
     ['#/memory', 'Memory', 'table'],
   ] as const) {
@@ -1835,6 +1835,39 @@ flow('a redraw keeps your place', async ({ page }, step) => {
       assert.equal(await page.eval<number>(at), before)
     })
   }
+  await step('Needs you: another filter starts at its top', async () => {
+    await page.viewport(1280, 420)
+    await go(page, '#/needs-you', title('Needs you'))
+    await page.eval(`document.querySelector('[data-scroll="needs-all-all"]').scrollTop = 120`)
+    await page.click('[data-chip="group:draft"]')
+    await page.waitFor(
+      `document.querySelector('[data-scroll="needs-draft-all"]') !== null`,
+      'the filter',
+    )
+    assert.equal(
+      await page.eval<number>(
+        `document.querySelector('[data-scroll="needs-draft-all"]').scrollTop`,
+      ),
+      0,
+    )
+  })
+  await step('Activity: another filter starts at its top', async () => {
+    await page.viewport(1280, 600)
+    await go(page, '#/activity', title('Activity'))
+    await page.eval(`document.querySelector('[data-scroll="table-all-all"]').scrollTop = 90`)
+    await page.click('button[data-chip="kind:reviews"]')
+    await page.waitFor(
+      `document.querySelector('[data-scroll="table-reviews-all"]') !== null`,
+      'the filter',
+    )
+    assert.equal(
+      await page.eval<number>(
+        `document.querySelector('[data-scroll="table-reviews-all"]').scrollTop`,
+      ),
+      0,
+    )
+    await page.click('button[data-chip="kind:all"]')
+  })
   await step(
     'a pull request: opened sections stay open, closed ones closed, and focus stays',
     async () => {
@@ -1905,6 +1938,9 @@ flow('a pull request in each situation', async ({ page }, step) => {
     )
     await page.shot('pull-in-line')
   })
+  // the pull requests opened here would stand in the side menu of every flow after this one
+  await page.send('Page.reload')
+  await page.waitFor("document.getElementById('statusbar')?.innerText.length > 5", 'the page')
 })
 
 flow('memory', async ({ page, server }, step) => {
@@ -2598,7 +2634,7 @@ flow(
         await both('note-first-list')
         await page.click('a[data-key="mem-acme/infra"]')
         await page.waitFor(title('acme/infra'), 'the repository page')
-        await has(page, 'No notes yet. Add one below')
+        await has(page, 'No notes yet. Add one here')
         assert.equal(await page.count('#note-text'), 1)
         await setField('Migrations run before the deploy')
         await page.click('button[data-action="add-note"]')

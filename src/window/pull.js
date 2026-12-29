@@ -552,11 +552,12 @@ export function passPanel(detail) {
 
 /**
  * The review's figures: how long it waited and took (from its job), what it cost and wrote, and the attempt. A figure
- * that was not stored is left out, and with none there is no card.
+ * that was not stored is left out, and with none there is no card. While a review runs they are its own, never those of
+ * the earlier review shown below it.
  */
-function figures(doc) {
-  const detail = doc.detail ?? null
-  const job = doc.jobs.find((j) => j.id === detail?.jobId) ?? doc.jobs[0]
+function figures(doc, running = false) {
+  const detail = running ? null : (doc.detail ?? null)
+  const job = (running ? undefined : doc.jobs.find((j) => j.id === detail?.jobId)) ?? doc.jobs[0]
   const cost = job?.costUsd ?? detail?.costUsd ?? null
   const partial = typeof job?.costUsd === 'number' ? job.costPartial : detail?.costPartial
   const tokens = detail?.outputTokens ?? null
@@ -904,7 +905,7 @@ function reviewBlock(doc, detail, now, shown, asking) {
     elsewhere ? h('p', { class: 'panel-text quiet' }, FROM_NEWEST) : null,
     kept.length === 0
       ? noFindingBlock(
-          detail.postedKind === 'approval',
+          detail.postedKind === 'approval' && !doc.story?.takenBack,
           setAside.length > 0
             ? 'A finding was set aside by one of your notes, so none stands.'
             : 'The passes at the side say what was read.',
@@ -1167,8 +1168,10 @@ function courseSteps(doc, now) {
   const at = (v) => (typeof v === 'string' ? Date.parse(v) : NaN)
   const arrived = at(doc.course?.arrivedAt)
   const began = at(doc.course?.startedAt)
-  const ended = at(doc.course?.endedAt)
   const situation = situationOf(doc)
+  const cut = situation?.name === 'failed' || situation?.name === 'dropped'
+  // a run that failed may have recorded no pass, and a dropped one never ran: the job's own time is when it ended
+  const ended = at(cut ? job.at : doc.course?.endedAt)
   const steps = []
   if (Number.isFinite(arrived)) steps.push(['is-past', 'Arrived', clockNode(arrived)])
   if (situation?.name === 'queued' || situation?.name === 'backlog') {
@@ -1180,6 +1183,9 @@ function courseSteps(doc, now) {
   if (situation?.name === 'reviewing') {
     if (Number.isFinite(began) && runningWords('Reviewing now') === 'Reviewing now')
       steps.push(['is-now', 'Reading', `for ${compactDuration(now - began)}`])
+  } else if (situation?.name === 'withdrawn') {
+    if (Number.isFinite(ended)) steps.push(['is-past', 'Approved', clockNode(ended)])
+    steps.push(['to-failed', 'Taken back', 'since'])
   } else if (situation !== null && Number.isFinite(ended)) {
     steps.push([`to-${situation.kind}`, situation.words, clockNode(ended)])
   }
@@ -1355,14 +1361,11 @@ function detailPanels(doc, now, empty, waiting, inbox) {
     holdingBlock(doc, now, shown),
     timelinePanel(doc, now),
   )
-  const side = reading
-    ? compact([...readingSide(doc, now, inbox), figures(doc)])
-    : compact([
-        figures(doc),
-        detail === null ? null : passPanel(detail),
-        detail === null ? null : filesPanel(detail),
-      ])
-  return [side.length === 0 ? main : columns([main], side, 'About this review')]
+  const side = reading ? [...readingSide(doc, now, inbox), figures(doc, true)] : [figures(doc)]
+  // how the review shown was read, also while a newer one runs
+  const read = detail === null ? [] : [passPanel(detail), filesPanel(detail)]
+  const beside = compact([...side, ...read])
+  return [beside.length === 0 ? main : columns([main], beside, 'About this review')]
 }
 
 /** Why it needs you: a waiting item's reason and what to do, else where it stands. */
@@ -1466,7 +1469,7 @@ export function pullView(doc, now, tab = 'detail', ask = undefined, inbox = null
       ? { href: '#/needs-you', words: 'Needs you' }
       : list === null
         ? { href: '#/', words: 'Home' }
-        : { href: `#/posted/${list}`, words: situation.words }
+        : { href: `#/posted/${list}`, words: situation.from ?? situation.words }
   const summary =
     (doc.detail ?? null) !== null
       ? summaryLine(doc.detail)
@@ -1521,7 +1524,14 @@ function sinceNode(doc, now, situation) {
       ? h('span', {}, `under review for ${compactDuration(now - began)}`)
       : null
   }
-  const iso = doc.course?.endedAt ?? doc.course?.arrivedAt ?? doc.jobs[0]?.at
+  // the time belongs to what the chip says: the newest job's own end, or when the review it speaks of was finished
+  const job = doc.jobs[0]
+  const iso =
+    situation?.name === 'failed' || situation?.name === 'dropped'
+      ? job?.at
+      : job?.state === 'queued' || job?.state === 'backlog'
+        ? (doc.course?.arrivedAt ?? job.at)
+        : (doc.detail?.reviewedAt ?? doc.course?.endedAt ?? job?.at)
   return agoWords(iso, now) === '' ? null : timeNode(iso, now)
 }
 

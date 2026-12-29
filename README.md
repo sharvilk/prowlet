@@ -1975,7 +1975,7 @@ heading).
 - **A pull request**: its title, its state, who wrote it, the head commit and how long ago, the buttons (**Open in
   GitHub**, **Copy link**, **Review again**, **Dismiss** while it waits for you, and **Post as a Comment review** while a
   private draft waits), then two tabs. **Review** starts with why it needs you, or with one line that says how it ended;
-  while a review runs, the owl shows how far along it usually is by now. Then comes the newest review PRowlet kept,
+  while a review runs, the ring around the owl lights one mark a minute. Then comes the newest review PRowlet kept,
   with each finding as a card (severity, file and line, title, the explanation, which passes found it and what the verifier
   said; a finding the verifier refuted sits in a closed list below). Beside it: how long it waited, how long it took and
   what it cost; **How it was read**, one row per pass with what it found, its time and cost, then what PRowlet did about
