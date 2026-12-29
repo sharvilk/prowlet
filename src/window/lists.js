@@ -34,7 +34,7 @@ import {
 } from './render.js'
 import { icon } from './icons.js'
 import { banner, columns, findingsMark, pageHead, valueBar, emptyList } from './parts.js'
-import { compactDuration, GROUP_MARKER, rowAge, rowMenu, titleOf } from './home.js'
+import { compactDuration, rowAge, rowMenu, titleOf } from './home.js'
 
 const SEVERITY_WORDS = {
   blocker: 'Blocker',
@@ -233,12 +233,9 @@ export function selectionWords(rows, selected) {
   return `${pullLabel(row.repo, row.number)}, ${titleOf(row)}, ${rows.indexOf(row) + 1} of ${rows.length}. Press Enter to open it.`
 }
 
-/** A screen's title with its count, and one sentence on what it holds. */
-const heading = (text, count, tone, says = null, back = null) =>
-  pageHead([text, ' ', h('span', { class: `lh-n ${tone}` }, count)], says, {
-    back,
-    extra: 'lists-head',
-  })
+/** A screen's title and one sentence on what it holds; the counts are on the tabs and in the side menu. */
+const heading = (text, says = null, back = null) =>
+  pageHead(text, says, { back, extra: 'lists-head' })
 
 function chip(label, count, value, on, kind = null, track = false) {
   return h(
@@ -514,7 +511,6 @@ function groupBody(key, rows, count, now, ui) {
   return {
     attrs: { class: 'lgroup', 'aria-labelledby': `lg-${key}` },
     head: [
-      marker(GROUP_MARKER[key]),
       h('h2', { id: `lg-${key}`, class: 'lgroup-name' }, name),
       h('span', { class: 'grp-n' }, String(count)),
       oldest === null ? null : h('span', { class: 'grp-meta cut' }, `oldest ${oldest}`),
@@ -533,8 +529,9 @@ function groupBody(key, rows, count, now, ui) {
       h(
         'a',
         { class: 'lquiet', href: `#/needs-you/${key}`, 'data-key': `open-${key}` },
-        'Open group',
+        'Open the group',
         h('span', { class: 'sr' }, `: ${name}`),
+        icon('chevron', 12),
       ),
     ],
     rows: folded ? [] : rows,
@@ -558,26 +555,6 @@ function groupBodies(doc, rows, now, ui) {
       },
     ),
   )
-}
-
-/**
- * The number in the heading: what the chosen chips leave. The count of a chosen repository or group is the true one;
- * both together are counted from the rows the page holds (a plus when the document holds fewer rows than items).
- */
-function filteredTotal(doc, ui, rows) {
-  const cut = doc.truncated ? '+' : ''
-  if (ui.repo === null && ui.group === 'all') return `${number(doc.total)}${cut}`
-  if (ui.repo !== null && ui.group === 'all') {
-    const own = doc.repos.find((r) => r.repo === ui.repo)
-    return number(own === undefined ? 0 : own.count)
-  }
-  if (ui.repo === null) {
-    if (ui.group === 'draft') return number(doc.drafts)
-    if (ui.group === 'call') return number(doc.yourCall)
-    const own = doc.groups.find((g) => g.key === ui.group)
-    return number(own === undefined ? 0 : own.count)
-  }
-  return `${number(rows.length)}${doc.rows.length < doc.total ? '+' : ''}`
 }
 
 /** The sentence beside the title; with a repository chosen its numbers are that repository's. */
@@ -682,12 +659,7 @@ function groupChipCounts(doc, ui) {
 export function needsYouView(doc, now, ui = newListsUi(null)) {
   const rows = filterRows(doc.rows, ui)
   const counts = groupChipCounts(doc, ui)
-  const title = heading(
-    'Needs you',
-    filteredTotal(doc, ui, rows),
-    'amber',
-    doc.total === 0 ? null : introWords(doc, ui),
-  )
+  const title = heading('Needs you', doc.total === 0 ? null : introWords(doc, ui))
   if (doc.total === 0)
     return compact([
       title,
@@ -717,12 +689,6 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
       { class: 'track-tabs', role: 'group', 'aria-label': 'Filter by kind' },
       tabs.map(([label, count, key]) =>
         chip(label, count, `group:${key}`, ui.group === key, null, true),
-      ),
-    ),
-    chipRow(
-      'Filter by group',
-      doc.groups.map((g) =>
-        chip(GROUP_TITLES[g.key], counts.groups[g.key], `group:${g.key}`, ui.group === g.key),
       ),
     ),
     chipRow(
@@ -886,11 +852,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
   const name = GROUP_TITLES[doc.group]
   const rows = visibleRows(doc, ui)
   const on = selectedRow(rows, ui.selected)
-  const cut = doc.truncated ? '+' : ''
-  const title = heading(name, `${number(doc.total)}${cut}`, GROUP_MARKER[doc.group], null, {
-    href: LIST_HREF.needs,
-    words: 'Needs you',
-  })
+  const title = heading(name, null, { href: LIST_HREF.needs, words: 'Needs you' })
   if (doc.total === 0)
     return [
       title,
@@ -1248,14 +1210,14 @@ const FINISHED_SAYS = {
 
 /** One of the lists of what ended in the last 24 hours, from `/api/lists/<name>`; `route.list` says which. */
 export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'comments' }) {
-  const { title, tone } = FINISHED_ROUTES[route.list]
+  const { title } = FINISHED_ROUTES[route.list]
   const rows = doc.rows
   const body =
     rows.length === 0
       ? emptyList('Nothing finished in the last 24 hours.', null, 'watching')
       : listTable(title, finishedColumns(rows, now, ui), [{ rows }], { rowClass: 'frow' })
   return compact([
-    heading(title, number(doc.total), tone, FINISHED_SAYS[route.list]),
+    heading(title, FINISHED_SAYS[route.list]),
     sinceTiles(doc, now),
     columns(
       listCard(
@@ -1363,12 +1325,7 @@ const backlogColumns = (now) => [
 export function backlogView(doc, now, _ui = newListsUi(null), health = null) {
   const hold = health === null ? null : holdWords(health)
   const rows = doc.rows
-  const title = heading(
-    'Backlog',
-    number(doc.total),
-    'grey',
-    'Not reviewed yet. PRowlet reviews one when you ask for it.',
-  )
+  const title = heading('Backlog', 'Not reviewed yet. PRowlet reviews one when you ask for it.')
   const held =
     hold === null ? null : banner({ title: hold, text: 'Nothing starts until that changes.' })
   const about = wordsCard('What the backlog is', h('p', {}, BACKLOG_INTRO))
@@ -1438,7 +1395,7 @@ function authorChips(doc, ui) {
   return h(
     'div',
     { class: 'chips', role: 'group', 'aria-label': 'Filter by author' },
-    chip('All authors', doc.total, 'author:', ui.author === null),
+    chip('All authors', `${doc.total}${doc.truncated ? '+' : ''}`, 'author:', ui.author === null),
     shown.map((a) =>
       chip(a.author, a.count, `author:${a.author}`, ui.author === a.author, 'chip-author'),
     ),
@@ -1477,14 +1434,8 @@ const PEOPLE_SAYS = 'The pull requests that need you, by who wrote them: the mos
 export function peopleView(doc, now, ui = newListsUi(null)) {
   const chosen = doc.authors.find((a) => a.author !== null && a.author === ui.author)
   const groups = chosen === undefined ? doc.authors : [chosen]
-  const total = chosen === undefined ? doc.total : chosen.count
   const listed = doc.authors.reduce((sum, a) => sum + a.rows.length, 0)
-  const title = heading(
-    'People',
-    `${number(total)}${doc.truncated ? '+' : ''}`,
-    'amber',
-    doc.total === 0 ? null : PEOPLE_SAYS,
-  )
+  const title = heading('People', doc.total === 0 ? null : PEOPLE_SAYS)
   const showing =
     chosen === undefined
       ? null
@@ -1619,7 +1570,7 @@ export function botsView(doc, now) {
     ]),
   )
   return [
-    heading('Bots', number(doc.total), 'grey', 'PRowlet does not review these.'),
+    heading('Bots', 'PRowlet does not review these.'),
     columns(
       card,
       compact([

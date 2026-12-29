@@ -48,26 +48,6 @@ h1.lh {
   font-weight: 600;
   color: var(--text);
 }
-.lh-n {
-  font-variant-numeric: tabular-nums;
-}
-.lh-n.amber {
-  color: var(--amber);
-}
-.lh-n.green {
-  color: var(--accent);
-}
-.lh-n.coral {
-  color: var(--coral);
-}
-.lh-n.blue {
-  color: var(--blue);
-}
-.lh-n.grey,
-.lh-n.amber2,
-.lh-n.amber3 {
-  color: var(--text-2);
-}
 .mk.purple {
   background: var(--purple);
 }

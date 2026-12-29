@@ -102,7 +102,6 @@ describe('the Backlog list', () => {
     assert.match(first, /Author: sam/)
     assert.match(first, /Waiting 5 h/)
     assert.match(textOf(rows[1] ?? null), /Found later, but already open before the first start/)
-    assert.match(textOf(view[0] ?? null), /Backlog\s*2/)
   })
 
   it('words the Held back time in the page’s zone, not the computer’s', () => {
