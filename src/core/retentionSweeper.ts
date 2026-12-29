@@ -1,7 +1,8 @@
 // Runs the store's retention sweep from the watch loop. It is called by the loop's own turn, never by a review, and
-// with several reviews at once it runs while they read: it is one synchronous transaction taken at the desk, and it
-// removes nothing of a pull request that has a job under review except a kept finder pass past its two days, which is
-// only a cache. It never throws: a failed sweep is told once (and again only after a sweep has worked in between), and the service and
+// with several reviews at once it runs while they read: it is one synchronous transaction taken at the desk. A pull
+// request with a job under review is not past its time, so its records and questions stay. Its kept finder passes, only
+// a cache, still go after two days or once it was last seen closed without merging, and the row caps of the logs take
+// the oldest rows whichever pull request they belong to. It never throws: a failed sweep is told once (and again only after a sweep has worked in between), and the service and
 // every review go on.
 //
 // A sweep runs only on fresh trusted time: a skew between GitHub's `date` header and the clock that this process read
