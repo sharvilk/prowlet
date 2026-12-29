@@ -970,7 +970,13 @@ flow('a long name in a narrow place', async ({ page }, step) => {
       const drawn = await page.eval<string[]>(`(async () => {
       const box = document.createElement('div')
       const { repoName, toDom } = await import('/render.js')
-      const widths = [400, 150, 100]
+      const probe = toDom(document, repoName('acmecorp/shop_server'))
+      probe.style.width = 'max-content'
+      document.querySelector('#screen').append(probe)
+      const whole = probe.getBoundingClientRect().width
+      const own = probe.children[1].getBoundingClientRect().width
+      probe.remove()
+      const widths = [whole + 20, whole - 12, own + 8]
       for (const width of widths) {
         const cell = document.createElement('div')
         cell.style.width = width + 'px'
@@ -980,7 +986,7 @@ flow('a long name in a narrow place', async ({ page }, step) => {
       document.querySelector('#screen').append(box)
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
       const out = [...box.querySelectorAll('.rname')].map((n) => {
-        const [head, , tail] = n.children
+        const [head, tail] = n.children
         return [n.classList.contains('bare'), head.scrollWidth > head.clientWidth, tail.scrollWidth > tail.clientWidth].join()
       })
       box.remove()

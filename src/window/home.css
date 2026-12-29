@@ -862,7 +862,6 @@ a.repo:focus-visible {
   font-weight: 600;
 }
 .rslash {
-  flex: none;
   color: var(--text-3);
   font-weight: 400;
 }
@@ -870,7 +869,8 @@ a.repo:focus-visible {
 .rname.bare {
   position: relative;
 }
-.rname.bare > :is(.rhead, .rslash) {
+.rname.bare :is(.rhead, .rslash),
+:is(.who, .hm-who).bare {
   position: absolute;
   width: 1px;
   overflow: hidden;

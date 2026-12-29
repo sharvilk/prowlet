@@ -64,14 +64,13 @@ describe("a table's figures and narrow words", () => {
 })
 
 describe('repository names', () => {
-  it('draws the owner, the slash and the name apart, so each gives way in turn', () => {
+  it('draws the owner apart from the name, with a slash that can go with the owner', () => {
     const parts = render.repoName('acmecorp/shop_server').children as Node[]
     assert.deepEqual(
       parts.map((p) => [p.attrs['class'], textOf(p)]),
       [
         ['rhead', 'acmecorp'],
-        ['rslash', '/'],
-        ['rtail', 'shop_server'],
+        ['rtail', '/shop_server'],
       ],
     )
   })

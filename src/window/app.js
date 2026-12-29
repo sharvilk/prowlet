@@ -717,6 +717,8 @@ function drawFrame(inbox, now) {
 
 /** The fewest letters of an owner worth drawing before the repository's name. */
 const OWNER_LETTERS = 3
+/** The least room, in pixels, in which a cut author still says who. */
+const AUTHOR_ROOM = 40
 
 /**
  * Every drawn repository name, after each change of the page. An ellipsis cuts between letters, which leaves up to a
@@ -725,6 +727,8 @@ const OWNER_LETTERS = 3
  */
 function fitRepoNames() {
   const names = [...document.querySelectorAll('.rname')]
+  const authors = [...document.querySelectorAll('.row-sub .who, .hm-who')]
+  for (const author of authors) author.classList.remove('bare')
   for (const name of names) {
     name.classList.remove('bare')
     const head = name.querySelector('.rhead')
@@ -747,6 +751,11 @@ function fitRepoNames() {
     if (cut.width === null) cut.name.classList.add('bare')
     else cut.head.style.flex = `0 0 ${cut.width}px`
   }
+  // an author left with a letter or two goes too
+  const crushed = authors.filter(
+    (a) => a.offsetParent !== null && a.scrollWidth > a.clientWidth && a.clientWidth < AUTHOR_ROOM,
+  )
+  for (const author of crushed) author.classList.add('bare')
 }
 
 let namesDue = false

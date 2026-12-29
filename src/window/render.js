@@ -526,12 +526,12 @@ export const ATTEMPT_WORDS = { done: 'Completed', failed: 'Failed', stopped: 'St
  */
 export function repoName(repo) {
   const slash = repo.indexOf('/')
+  const tail = slash < 0 ? [repo] : [h('span', { class: 'rslash' }, '/'), repo.slice(slash + 1)]
   return h(
     'span',
     { class: 'rname' },
     slash < 0 ? null : h('span', { class: 'rhead' }, repo.slice(0, slash)),
-    slash < 0 ? null : h('span', { class: 'rslash' }, '/'),
-    h('span', { class: 'rtail' }, repo.slice(slash + 1)),
+    h('span', { class: 'rtail' }, ...tail),
   )
 }
 
