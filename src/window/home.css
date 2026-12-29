@@ -414,7 +414,7 @@ main > .home {
   gap: 18px;
 }
 .home .hm-owl h2,
-.home .hm-head h2 {
+.hm-head h2 {
   margin: 0;
   font-size: 13.5px;
   font-weight: 600;
@@ -457,7 +457,7 @@ main > .home {
   margin: 8px 0 0;
   color: var(--text-3);
 }
-.home .hm-head {
+.hm-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -516,19 +516,19 @@ main > .home {
   margin: 0 0 4px;
 }
 
-/* Arrived and reviewed, hour by hour */
-.home .hm-chart-card,
+/* Arrived and reviewed, hour by hour: Home, and beside Activity's history */
+.hm-chart-card,
 .home .hm-ended {
   padding: 13px 16px 12px;
 }
-.home .hm-legend {
+.hm-legend {
   display: flex;
   gap: 10px;
   margin: 0;
   color: var(--text-2);
   font-size: 11.5px;
 }
-.home .hm-key::before {
+.hm-key::before {
   content: '';
   display: inline-block;
   width: 8px;
@@ -537,39 +537,39 @@ main > .home {
   border-radius: 2px;
   background: var(--grey);
 }
-.home .hm-key.rev::before {
+.hm-key.rev::before {
   width: 12px;
   height: 2px;
   vertical-align: middle;
   background: var(--green);
 }
-.home .hm-chart {
+.hm-chart {
   display: block;
   width: 100%;
   height: auto;
 }
-.home .hm-grid {
+.hm-grid {
   stroke: var(--line);
 }
-.home .hm-axis {
+.hm-axis {
   fill: var(--text-3);
   font-size: 10px;
 }
-.home .hm-bar {
+.hm-bar {
   fill: var(--grey);
   fill-opacity: 0.35;
 }
-.home .hm-bar.current {
+.hm-bar.current {
   fill: var(--light);
   fill-opacity: 1;
 }
-.home .hm-line {
+.hm-line {
   fill: none;
   stroke: var(--green);
   stroke-width: 1.8;
   stroke-linecap: round;
 }
-.home .hm-dot {
+.hm-dot {
   fill: var(--card-bottom);
   stroke: var(--green);
   stroke-width: 2;
@@ -967,4 +967,10 @@ a.repo:focus-visible {
 }
 .linkish:hover {
   color: var(--text-strong);
+}
+
+.hm-chart-card > .hm-quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
 }
