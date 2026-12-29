@@ -27,10 +27,12 @@
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
 //               fields below (no contact line)
 //   needle      a private needle (see above) in any packed file; the report never repeats the needle
+//   local       a home or temporary-folder path, or a token, in any packed text file, whatever the needles are;
+//               the placeholders comments use (PLACEHOLDER_NAMES) pass, and the report never repeats a hit
 //   needles     --require-needles was given and no needle is configured
 //   readme-link a relative link in the README (npm shows the page away from the repository, so it is dead)
 //   license     the LICENSE is not the Apache License 2.0, or lacks the copyright line
-//   manifest    package.json is private (only the repository root is; the staged copy must not be), lacks the exact repository, homepage and bugs values below, has another licence, or has an author that is not exactly the owner's plain name
+//   manifest    package.json is private (only the repository root is; the staged copy must not be), lacks the exact repository, homepage and bugs values below, has another licence, or has an author that is not exactly the owner's plain name, or has scripts or any dependency field
 import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
@@ -143,6 +145,44 @@ export const FONT_FILES = [
   'fonts/JetBrainsMono-Bold.woff2',
 ]
 const FONT_PATHS = new Set(FONT_FILES.map((file) => `dist/window/${file}`))
+
+/** The only names a comment or the README may put after /Users/ or /home/: each is plainly an example. */
+export const PLACEHOLDER_NAMES = ['...', '<name', 'name', 'x', 'you']
+const HOME_IN_PACKAGE =
+  /(?:\/Users\/|\/home\/|[A-Za-z]:\\{1,2}Users\\{1,2})(\.\.\.|<name|[A-Za-z0-9_][A-Za-z0-9_.-]*)/g
+const LOCAL_SHAPES = [
+  { name: 'temporary folder', re: /\/var\/folders\/[\w+-]{2}\/[\w+-]{6,}/ },
+  {
+    name: 'token',
+    re: /gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|sk-ant-[\w-]{16,}|npm_[A-Za-z0-9]{36}|AIza[\w-]{35}|AKIA[A-Z0-9]{16}|glpat-[\w-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|xox[abprs]-[\w-]{10,}|hooks\.slack\.com\/services\/T[A-Za-z0-9]{4,}/,
+  },
+]
+/** Never in the published manifest: what npm would run on install, or install beside the package. */
+const FORBIDDEN_FIELDS = [
+  'scripts',
+  'dependencies',
+  'optionalDependencies',
+  'peerDependencies',
+  'bundleDependencies',
+  'bundledDependencies',
+]
+
+/** One message per line of a packed file that names a home or temporary folder, or holds a token. */
+function localFindings(path, text) {
+  const messages = []
+  text.split('\n').forEach((line, index) => {
+    const home = [...line.matchAll(HOME_IN_PACKAGE)].some(
+      // a name at the end of a sentence carries its full stop
+      (m) => ![m[1], m[1]?.replace(/\.+$/, '')].some((name) => PLACEHOLDER_NAMES.includes(name)),
+    )
+    const found = [
+      ...(home ? ['home path'] : []),
+      ...LOCAL_SHAPES.filter((shape) => shape.re.test(line)).map((shape) => shape.name),
+    ]
+    for (const name of found) messages.push(`${path}:${index + 1} carries a ${name}`)
+  })
+  return messages
+}
 
 /**
  * Planning ids and private pointers. `skip` lists files where the pattern is expected: the owner's
@@ -483,6 +523,7 @@ export function checkPackage({
       if (isBinary(raw)) continue
     }
     for (const line of hits.lines) add('needle', `${path}:${line} matches a private needle`)
+    for (const message of localFindings(path, raw)) add('local', message)
     for (const message of leakFindings(path, text, { identity })) add('leak', message)
   }
 
@@ -509,6 +550,9 @@ export function checkPackage({
   }
 
   if (manifest.private === true) add('manifest', 'package.json is private')
+  for (const field of FORBIDDEN_FIELDS) {
+    if (field in manifest) add('manifest', `package.json has ${field}`)
+  }
   for (const [field, value] of Object.entries(identity.fields)) {
     if (JSON.stringify(manifest[field]) !== JSON.stringify(value))
       add('manifest', `package.json ${field} must be exactly ${JSON.stringify(value)}`)

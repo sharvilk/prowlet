@@ -10,6 +10,7 @@
 // again at the next turn, so it runs within a minute or two of the first response after a start, a wake from sleep or
 // a return of the network. A fresh skew of more than a day is told once. Once it has run, the next sweep is an hour on.
 
+import { lookAt } from './lastLook.js'
 import { clockVerdict } from './githubDate.js'
 import type { ClockWatch } from './githubDate.js'
 import { SWEEP_EVERY_MS } from './retention.js'
@@ -60,7 +61,7 @@ export function createRetentionSweeper(deps: RetentionSweeperDeps): { run(): voi
       } catch (error) {
         if (!failing) {
           deps.say(
-            `the retention sweep failed and removed nothing: ${error instanceof Error ? error.message : 'unknown error'}; it tries again in an hour`,
+            `the retention sweep failed and removed nothing: ${error instanceof Error ? lookAt(error.message).text : 'unknown error'}; it tries again in an hour`,
           )
         }
         failing = true

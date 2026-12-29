@@ -8,7 +8,7 @@
 //        ─► by shape, for facts of any computer (/var/folders/.., /Volumes/.., -Users-name-.., USER=..)
 //        each hit becomes REDACTED-kind and is counted by kind, never by value
 //
-// The facts are handed in: `src/index.ts` reads the machine and calls `useThisComputer` once, so the core
+// The facts are handed in: the shell around the core reads the machine and calls `useThisComputer` once, so the core
 // reads nothing. Every pattern is bounded or starts at a fixed word, so the time grows with the text's length.
 
 import type { Redacted, RedactionKinds } from './redact.js'

@@ -840,6 +840,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const open = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
     const code = await formCode(request)
     if (typeof code !== 'string') return code
+    // the token in force is read before the code is spent: a code made before a sign-out is refused
+    const key = await currentToken()
     const now = deps.clock.now()
     if (!spendCode(code, now)) {
       deps.refused('code')
@@ -850,7 +852,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         headers: PAGE_HEADERS,
       }
     }
-    const value = signedSession(await currentToken(), `${now}`)
+    const value = signedSession(key, `${now}`)
     return {
       status: 303,
       body: '',

@@ -690,6 +690,17 @@ describe('the guards', () => {
     )
   })
 
+  it('refuses a code made before the token was replaced, on the first request that redeems it', async () => {
+    let file = TOKEN
+    const r = bare({
+      readToken: () => Promise.resolve({ state: 'ok' as const, token: file }),
+    })
+    const code = (await r.mint()) as string
+    file = 'N'.repeat(43)
+    r.clock.set(T0 + TOKEN_RECHECK_MS)
+    assert.equal((await r.handle(session(code))).status, 403)
+  })
+
   describe('the token file failing closed', () => {
     const NEW = 'N'.repeat(43)
     const cookieFor = (token: string, at = T0): string => `${SESSION_COOKIE}=${signed(token, at)}`
