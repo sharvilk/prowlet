@@ -38,9 +38,10 @@ export function inert(text: string): string {
  */
 export const shownKept = (title: string): string => shown(decodeProse(unwrapGenerated(title)))
 
-// What may stand in a code span made from a finding's own words: printable ASCII on one line. No backtick, which would
-// end it, and no `<!`, so that no HTML comment can be read out of the text.
-const CODE_WORDS = /^(?! )(?:(?!<!)[ -_a-~])+(?<! )$/
+// What may stand in a code span made from a finding's own words: what a name, a call or a place in code is written with.
+// GitHub can cut a code span open (it splits a table's row at every `|`, inside code too), so nothing is let in that would
+// be more than words outside of one: no `<`, `&`, `@`, `#`, `|`, `$` or backslash, no `](`, and no address.
+const CODE_WORDS = /^(?! )(?:(?!\]\(|:\/\/|www\.)[A-Za-z0-9_.,:/()[\]{}>=+*%'"? -])+(?<! )$/i
 const MAX_CODE_CHARS = 120
 const ESCAPED_TICK = '\\`'
 
@@ -61,9 +62,9 @@ function closingTick(text: string, from: number): number {
 /**
  * A cleaned finding's words with the names they set in backticks shown as code. The cleaner escapes every character that
  * could build Markdown, so GitHub shows such a name between two plain backticks. Here a pair of escaped backticks
- * becomes a code span when what is between them is plain (`CODE_WORDS`); inside a code span nothing is read as Markdown,
- * a mention, a reference or HTML. The span may not touch another backtick, which would lengthen it, or a `$`, which
- * GitHub reads together with a code span as a formula. Everything else stays as the cleaner wrote it.
+ * becomes a code span when what is between them would be harmless without one too (`CODE_WORDS`). The span may not touch
+ * another backtick, which would lengthen it, or a `$`, which GitHub reads together with a code span as a formula.
+ * Everything else stays as the cleaner wrote it.
  */
 export function withCode(text: string): string {
   let out = ''
@@ -114,5 +115,12 @@ export function withoutCode(text: string): string {
   return out
 }
 
-/** A cleaned finding's words as they are posted: names as code, and no HTML comment. */
-export const posted = (text: string): string => inert(withCode(text))
+// A line that would be a heading, or would make one of the line above it.
+const HEADING = /^( {0,3})(#{1,6}(?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$))/gm
+
+/** A cleaned finding's words as they are posted: names as code, no heading of their own, and no HTML comment. */
+export const posted = (text: string): string => inert(withCode(text)).replace(HEADING, '$1\\$2')
+
+/** `posted` undone for a title: the words as the finding holds them. */
+export const held = (title: string): string =>
+  withoutCode(title.replace(/^\\(?=#{1,6}(?:[ \t]|$))/, ''))

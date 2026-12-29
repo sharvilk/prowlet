@@ -501,7 +501,9 @@ export function reviewTextInput(
         : {
             fixed: since.fixed,
             fixedCount: since.fixed.length + since.moreFixed,
-            openCount: since.open.length + since.moreOpen,
+            // of those beyond the list it is not known which are still there, so then no number is given
+            openCount:
+              since.moreOpen > 0 ? 0 : since.open.filter((one) => one.status === 'still').length,
           },
     setAside: {
       byOwner:

@@ -42,7 +42,10 @@ describe('a review as it is written now', () => {
   })
 
   it('holds the approval only when the safety scan matched', () => {
-    assert.deepEqual(recognised(isScanHeldBody), ['needs-a-person-safety-scan'])
+    assert.deepEqual(recognised(isScanHeldBody), [
+      'needs-a-person-safety-scan',
+      'request-stands-safety-scan',
+    ])
   })
 
   it('is recognised with the line ends GitHub may give back, and not under another line', () => {

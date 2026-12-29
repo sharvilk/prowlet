@@ -64,3 +64,18 @@ test('a citation carries no backslash into its code span', () => {
   }
   assert.ok(writtenReview({ since: given }).includes('\n- `gone`, `src/my_refund.ts:42`\n'))
 })
+
+test('calls only what the review found still there still there, not a question it could not settle', () => {
+  const open = (statuses: ('still' | 'unsure')[], moreOpen = 0): string =>
+    writtenReview({
+      since: {
+        ...since('gone'),
+        fixed: [],
+        open: statuses.map((status, i) => ({ title: `finding ${i}`, status })),
+        moreOpen,
+      },
+    })
+  assert.match(open(['still', 'unsure']), /One from last time is still there\./)
+  assert.doesNotMatch(open(['unsure']), /still there/)
+  assert.doesNotMatch(open(['still'], 3), /still there/)
+})

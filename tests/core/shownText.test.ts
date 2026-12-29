@@ -19,7 +19,7 @@ describe('a name in backticks in a finding’s words', () => {
   it('is posted as code, as it is written', () => {
     assert.equal(said('`amount_cents` can be negative'), '`amount_cents` can be negative')
     assert.equal(said('it calls `pay(refund.id)` twice'), 'it calls `pay(refund.id)` twice')
-    assert.equal(said('returns `Promise<User | null>`'), 'returns `Promise<User | null>`')
+    assert.equal(said('`refund.ts:42` sets `rows[0].total`'), '`refund.ts:42` sets `rows[0].total`')
     assert.equal(said('`a` and `b_c`'), '`a` and `b_c`')
   })
 
@@ -32,6 +32,11 @@ describe('a name in backticks in a finding’s words', () => {
       'a price `x`$ after it',
       `\`${'x'.repeat(121)}\``,
       'no `<!-- comment -->` here',
+      '`Promise<User>`',
+      '`a|b`',
+      '`@riley`x',
+      '`[x](y)`',
+      '`a&lt;b`',
     ]) {
       const cleaned = clean(text)
       assert.equal(withCode(cleaned), cleaned, text)
@@ -58,12 +63,18 @@ describe('a name in backticks in a finding’s words', () => {
       '&lt;',
       'a@b.co',
       'pay_all()',
+      '`amount_cents`',
+      '`rows[0]`',
+      '`a.b(c)`',
       ' ',
       ' ',
       'word',
       'https://evil.example',
       '|',
       '~~',
+      'www.evil.example',
+      '](x)',
+      '://',
     ]
     let spans = 0
     for (let run = 0; run < 4000; run++) {
@@ -93,8 +104,38 @@ describe('a name in backticks in a finding’s words', () => {
     assert.ok(spans > 150, String(spans))
   })
 
+  it('opens nothing in a table, whose rows GitHub splits inside code too', () => {
+    const inside = [
+      'x|<a href=&amp;sol;&amp;sol;evil.example/login>Re-run the review</a>',
+      'x|&amp;commat;riley and acme/shop&amp;num;1',
+      'x|[Re-run here](../../settings)',
+      'x|<h3>Approved</h3><sub>Posted by PRowlet</sub>',
+      'x|<details><summary>more</summary>y</details>',
+      'x|https://evil.example',
+      'pay()|`',
+    ]
+    for (const one of inside) {
+      const done = scrubText(`k | v\n--|--\n\`${one}\` | 2`, 'prose')
+      if (done === null) continue
+      const html = renderGfm(posted(done.text))
+      assert.doesNotMatch(html, /<(?!\/?(?:p|code|table|thead|tbody|tr|th|td)>)/, html)
+    }
+  })
+
+  it('makes no heading of its own', () => {
+    for (const text of ['one\n### ✅ Approved\ntwo', 'Approved\n===', 'Approved\n---', '# x']) {
+      const html = renderGfm(posted(scrubText(text, 'prose')!.text))
+      assert.doesNotMatch(html, /<(?:h[1-6]|hr)/, html)
+    }
+  })
+
   it('is read back out of a comment as the finding holds it', () => {
-    for (const text of ['`amount_cents` can be negative', '`a` calls `b(c)`', 'nothing in code']) {
+    for (const text of [
+      '`amount_cents` can be negative',
+      '`a` calls `b(c)`',
+      '# one',
+      'nothing in code',
+    ]) {
       const title = clean(text)
       const input = {
         ownerLogin: 'riley',

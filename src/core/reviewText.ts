@@ -13,7 +13,7 @@ import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
 import { fenceFor } from './prompts.js'
 import type { FooterStyle } from './publishingSettings.js'
-import { inert, posted, shown, shownKept, withoutCode } from './shownText.js'
+import { held, inert, posted, shown, shownKept } from './shownText.js'
 
 export type ReviewResult =
   | 'approved'
@@ -120,7 +120,7 @@ export type ReviewTextInput = {
   since: {
     fixed: readonly { title: string; cited: string }[]
     fixedCount: number
-    /** Still there or not settled; each is listed among this review's findings. */
+    /** Those the review found still there; one it could not settle is asked as a question and not counted here. */
     openCount: number
   } | null
   setAside: {
@@ -365,14 +365,14 @@ const COMMENT_TITLE_UP_TO_BETA_25 =
   /^\*\*(?:blocker|major|minor|nit)(?:, (?:fix before merging|fix first))?: (.+)\*\*$/
 
 /**
- * The title of a comment on a line that PRowlet wrote, as the finding holds it (cleaned, escapes and all), or null for
- * any other text. Whose comment it is stays the caller's to check.
+ * The title of a comment on a line that PRowlet wrote, as the finding holds it (cleaned, escapes and all) but without
+ * a full stop at its end, or null for any other text. Whose comment it is stays the caller's to check.
  */
 export function titleInComment(body: unknown): string | null {
   if (typeof body !== 'string') return null
   const first = body.split(/\r?\n/, 1)[0] ?? ''
   const title = (COMMENT_TITLE.exec(first) ?? COMMENT_TITLE_UP_TO_BETA_25.exec(first))?.[1]
-  return title === undefined ? null : withoutCode(title)
+  return title === undefined ? null : held(title)
 }
 
 // ── Title and lead ───────────────────────────────────────────────────────────────────────────────
@@ -504,21 +504,21 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     ]
   }
   if (!readAll(read)) {
-    const rest = read.total - read.inFull
-    const counts =
-      read.inFull === 0
-        ? 'No file was read in full'
-        : `${read.inFull} of ${read.total} files ${plural(read.inFull, 'was', 'were')} read in full`
-    const other =
-      read.big === undefined && read.inFull > 0
-        ? `, the other ${inDigits(rest)} only in the diff`
-        : ''
     if (reason !== null && input.notApproved?.kind === 'unread') {
-      return [`${counts}${other}, so this is not approved.`, lastTime(input.since)]
+      return [`${readInPart(read)}, so this is not approved.`, lastTime(input.since)]
     }
-    return [`${counts}${other}.`, lastTime(input.since), reason]
+    return [`${readInPart(read)}.`, lastTime(input.since), reason]
   }
   return [allRead(read), lastTime(input.since), reason]
+}
+
+/** How many files were read in full when not all were, without the full stop. */
+function readInPart(read: ReadAmount): string {
+  const { total, inFull } = read
+  if (inFull === 0) return 'No file was read in full'
+  const other =
+    read.big === undefined ? `, the other ${inDigits(total - inFull)} only in the diff` : ''
+  return `${inFull} of ${total} files ${plural(inFull, 'was', 'were')} read in full${other}`
 }
 
 function allRead(read: ReadAmount): string {
@@ -562,8 +562,11 @@ function approvedLead(input: ReviewTextInput): (string | null)[] {
 
 function requestLead(input: ReviewTextInput): (string | null)[] {
   const n = input.fixFirst.length
+  // a later look at the same commit knows by this sentence that the scan matched it
+  const scanned = input.scan !== null && input.audience !== 'own' && input.merged === null
   if (input.result === 'request_stands') {
     return [
+      scanned ? SCAN_HELD_SENTENCE : null,
       n === 0
         ? 'Its problems are still in this commit.'
         : `${capital(inDigits(n))} of its problems ${plural(n, 'is', 'are')} still there.`,
@@ -576,8 +579,6 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
     more > 0 && n > 0 ? `; this request rests on the first${n === 1 ? '' : ` ${inWords(n)}`}` : ''
   const problems = all === 1 ? 'One problem has' : `${all === 0 ? 'The' : all} problems have`
   const none = rests === '' ? 'none of these problems' : 'none of the problems it rests on'
-  // a later look at the same commit knows by this sentence that the scan matched it
-  const scanned = input.scan !== null && input.audience !== 'own' && input.merged === null
   return [
     scanned ? SCAN_HELD_SENTENCE : null,
     `${problems} to be fixed before this merges${rests}.`,
@@ -598,13 +599,29 @@ function followUp(input: ReviewTextInput): string | null {
 function mergedLead(input: ReviewTextInput): (string | null)[] {
   const c = input.unranked ? input.canWait.length : 0
   const small = input.questions.length + input.canWait.length + input.nits.length
+  const { read, scan, hidden } = input
+  const whole = readAll(read)
+  // "Nothing" is said only of a pull request read whole, in which nothing at all was found or matched
+  const nothing = !whole
+    ? read.big?.nothingLooked
+      ? null
+      : 'Nothing was found in what was read.'
+    : scan === null && hidden === null
+      ? 'Nothing needs a follow-up.'
+      : null
   const quiet =
     small + (input.nitsLeftOut ?? 0) > 0
       ? 'None of the comments needs a follow-up right away.'
-      : 'Nothing needs a follow-up.'
+      : nothing
   return [
-    // nothing approves a merged pull request, so this says only that a person should look
-    input.scan === null ? null : 'The safety scan matched text in this pull request.',
+    // nothing approves a merged pull request, so these say only that a person should look
+    scan === null ? null : 'The safety scan matched text in this pull request.',
+    hidden === null ? null : 'The change adds invisible characters to code.',
+    whole
+      ? null
+      : read.big?.nothingLooked
+        ? 'This pull request is large, and nothing of it was read.'
+        : `${readInPart(read)}.`,
     c > 0
       ? `${capital(inDigits(c))} ${plural(c, 'comment is', 'comments are')} worth a look in a follow-up.`
       : (followUp(input) ?? quiet),
@@ -792,7 +809,9 @@ function closedLines(input: ReviewTextInput): string[] {
   const most = Math.min(input.footerFiles ?? Infinity, MAX_NAMED_CLOSED)
   const said = closed.slice(0, most).map((file) => `${shown(file.path)} (${file.why})`)
   const cut = closed.length - said.length
-  if (cut > 0) said.push(`and ${cut} more ${plural(cut, 'file', 'files')}`)
+  if (cut > 0) {
+    said.push(`${said.length > 0 ? `and ${cut} more` : cut} ${plural(cut, 'file', 'files')}`)
+  }
   return [`Nothing to open: ${said.join(', ')}`]
 }
 
