@@ -155,6 +155,9 @@ async function model(context: CommandContext, states: StatesVersion): Promise<nu
       [],
       firstReviewWaits(store, config.watch, now).until,
       quietHours,
+      undefined,
+      undefined,
+      config.schedule.reviewsAtOnce,
     )
     const approvals = view.recent.filter(
       (item) =>

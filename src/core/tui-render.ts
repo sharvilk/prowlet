@@ -13,6 +13,7 @@
 //   #17702F dim (rules and box borders) · #3E9A55 hint (key hints; 5.5:1 on the background, where dim is 3.1:1)
 //   #D8FFD8 text (what you read) · selection = text on #17702F
 
+import { WAITS_WORDS } from './stateWords.js'
 import type { OwnMode } from './ownMode.js'
 import { OUTSIDE_CLEARS, placeWords } from './outsideDiff.js'
 import { formatAge, shortSha } from './history.js'
@@ -327,7 +328,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
         ),
       ])
     }
-    section('reviewing now')
+    section(reviewingHeading(state))
     lines.push(...reviewingLines(state).slice(1))
   }
   entries.forEach((entry, at) => {
@@ -346,7 +347,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     if (entry.row.section === 'own') {
       if (!ownStarted) {
         if (!needsStarted && !recentStarted) {
-          section('reviewing now')
+          section(reviewingHeading(state))
           lines.push(...reviewingLines(state).slice(1))
         }
         section('your own, reviewed and not posted')
@@ -357,7 +358,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     }
     if (!recentStarted) {
       if (!needsStarted) {
-        section('reviewing now')
+        section(reviewingHeading(state))
         lines.push(...reviewingLines(state).slice(1))
       }
       section('recent (last 24 h)')
@@ -375,11 +376,18 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
 }
 
 /** The reviews under way, one line each, under a title line: one, or a big one beside the one it stands aside for. */
+function reviewingHeading(state: UiState): string {
+  const { places, reviewing } = state.snapshot.dashboard
+  return places === undefined || reviewing.length > places
+    ? 'reviewing now'
+    : `reviewing now (${reviewing.length} of ${places})`
+}
+
 function reviewingLines(state: UiState): Line[] {
-  const { reviewing, ownWaiting = 0 } = state.snapshot.dashboard
+  const { reviewing, ownWaiting = 0, ownHeld = 0 } = state.snapshot.dashboard
   const now = state.snapshot.inbox.generatedAt
   return [
-    [span(`${MARGIN}reviewing now`, 'normal')],
+    [span(`${MARGIN}${reviewingHeading(state)}`, 'normal')],
     ...(reviewing.length === 0
       ? [[span(`${MARGIN}  nothing is being reviewed`, 'normal')] as Line]
       : reviewing.map((job): Line => [
@@ -389,6 +397,9 @@ function reviewingLines(state: UiState): Line[] {
     ...(ownWaiting === 0
       ? []
       : [[span(`${MARGIN}  ${ownWaiting} queued: ${OWN_WAITS_WORDS}`, 'normal')] as Line]),
+    ...(ownHeld === 0
+      ? []
+      : [[span(`${MARGIN}  ${ownHeld} queued: ${WAITS_WORDS.own_place}`, 'normal')] as Line]),
   ]
 }
 
@@ -456,7 +467,12 @@ function dashboardLines(state: UiState, width: number): Line[] {
     box(
       'queue',
       [
-        metric('reviewing', String(queue.reviewing)),
+        metric(
+          'reviewing',
+          dashboard.places === undefined || queue.reviewing > dashboard.places
+            ? String(queue.reviewing)
+            : `${queue.reviewing} of ${dashboard.places}`,
+        ),
         metric('queued', String(queue.queued)),
         metric('backlog', String(queue.backlog)),
         metric('failed', String(queue.failed), queue.failed > 0 ? 'bright' : 'text'),
@@ -638,7 +654,8 @@ export const reviewNowWords = (review: ReviewNow): string => {
         : ''
   const still = review.waitMinutes === undefined ? '' : ` · ${stillHeadWords(review.waitMinutes)}`
   const own = review.own === true ? ` · ${OWN_WAITS_WORDS}` : ''
-  return `Queued for review · place ${review.place}${own}${held}${still}`
+  const waits = review.waits === undefined ? '' : ` · ${WAITS_WORDS[review.waits]}`
+  return `Queued for review · place ${review.place}${own}${waits}${held}${still}`
 }
 
 const labeled = (label: string, value: string, width: number): Line[] => {

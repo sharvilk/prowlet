@@ -6,6 +6,7 @@
 //   job and review times ─► median wait, per-hour buckets, growth
 //   notification counts ─► tab counts (last 24 hours) and "Done today" (the owner's calendar day)
 
+import type { WaitsFor } from './queueWaits.js'
 import { engineReason, failureSentence } from './history.js'
 import {
   NEEDS_YOU_SUMMARIES,
@@ -247,6 +248,8 @@ export type HomeJob = {
   url: string | null
   /** A queued review of the owner's own pull request, which gives way to every colleague's. */
   own?: true
+  /** With two or more places: why a queued one cannot start beside the reviews under way. */
+  waits?: WaitsFor
 }
 
 export type HomeInput = {

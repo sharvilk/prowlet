@@ -291,6 +291,11 @@ export type WatchState = {
   pausedFor: 'usage-limit' | null
   /** The circuit breaker over reviews that fail for ordinary engine reasons (see breaker.ts). */
   breaker: BreakerState
+  /**
+   * With two or more places: the large queued jobs a claim passed over because the big review `behind` was under
+   * way. It says something only while that job is under review; null before any. Overwritten, at most 100 ids.
+   */
+  bigWait: { behind: number; ids: readonly number[] } | null
   /** How many reviews have begun, and when each thing that holds reviews back was last recorded (see reviewOrder.ts). */
   reviewOrder: ReviewOrder
   /** The last review that finished, and whether it was a dry run (nothing posted); null before any. */
@@ -474,6 +479,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   pausedFor: null,
   breaker: INITIAL_BREAKER,
   reviewOrder: INITIAL_REVIEW_ORDER,
+  bigWait: null,
   lastReview: null,
   lastServerAttempt: null,
   startedWith: null,

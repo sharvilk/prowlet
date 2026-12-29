@@ -584,7 +584,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       }
       underWay++
       try {
-        return await claimAndReview(state, deps, scheduling, prefix, place.stop, dry, observed, {
+        // no pass summary: beside other reviews it would be an old one in front of this one's lines
+        return await claimAndReview(state, deps, scheduling, '', place.stop, dry, observed, {
           away: place.away,
           oneBig,
         })

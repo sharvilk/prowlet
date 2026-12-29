@@ -966,7 +966,13 @@ async function claimNextJob(
     // One big review at a time: while one is under way another big one waits, asked for or not.
     if (large && bigRuns) {
       deps.store.unclaim(job.id, now)
-      oneBig?.passed.add(job.id)
+      oneBig.passed.add(job.id)
+      // only the views read this
+      if (oneBig.id !== null) {
+        deps.store.patchState({
+          bigWait: { behind: oneBig.id, ids: [...oneBig.passed].slice(-100) },
+        })
+      }
       continue
     }
     // One that has waited long enough takes its turn like any other.

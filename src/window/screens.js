@@ -643,6 +643,7 @@ const MEANINGS = {
   'skip.authors': 'Pull requests by one of these authors are skipped.',
   'schedule.time_zone': 'The zone that decides quiet hours and what counts as today.',
   'schedule.max_reviews_per_day': 'The most reviews started in one day; none means no limit.',
+  'schedule.reviews_at_once': 'The most reviews that run at the same time.',
   'schedule.quiet_hours': 'Hours when no review starts.',
   'schedule.wait_for_interactive': 'Hold reviews while a Claude Code session is open on this Mac.',
   'schedule.interactive_unknown': 'What to do when open sessions cannot be detected.',
@@ -794,6 +795,11 @@ export function settingsView(doc) {
             'schedule.max_reviews_per_day',
             'Reviews per day',
             orNone(doc.schedule.dailyCap, 'No limit'),
+          ),
+          row(
+            'schedule.reviews_at_once',
+            'Reviews at once',
+            String(doc.schedule.reviewsAtOnce ?? 1),
           ),
           row('schedule.quiet_hours', 'Quiet hours', orNone(doc.schedule.quietHours, 'None')),
           row(

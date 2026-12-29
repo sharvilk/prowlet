@@ -6,9 +6,9 @@
 // A reason is read only from what the records hold: a draft's finding counts, and the fixed sentence PRowlet wrote
 // for an item that needs the owner. A reason no record carries is not a group (see `UNSUPPORTED_GROUPS`).
 
+import { waitingFacts } from './queueWaits.js'
 import { engineReason, failureSentence } from './history.js'
 import { isRequestSummary } from './notifyEvent.js'
-import { givesWay } from './ownQueue.js'
 import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from './publication-policy.js'
 import type { StoredNotification } from './notifications.js'
 import type { InboxItem } from './views.js'
@@ -102,6 +102,10 @@ const HOUR_MS = 3_600_000
 export type DashboardData = {
   /** The jobs being reviewed now, oldest first. */
   reviewing: { repo: string; number: number; since: number }[]
+  /** `reviews_at_once`, only when it is 2 or more. */
+  places?: number
+  /** With several places: how many of the owner's own wait so that one place stays free. */
+  ownHeld?: number
   /** Queued reviews of the owner's own pull requests, which give way to every colleague's; absent when none. */
   ownWaiting?: number
   /** `max_reviews_per_day`; null when there is none. */
@@ -128,6 +132,8 @@ export type DashboardInput = {
   notifications: readonly StoredNotification[]
   rowLimit: number
   dailyCap: number | null
+  /** `schedule.reviews_at_once` of a running service; absent means 1. */
+  places?: number
   zone: string
   now: number
 }
@@ -137,7 +143,16 @@ const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 export function dashboardData(input: DashboardInput): DashboardData {
   const { jobs, notifications, now } = input
   const today = localDay(now, input.zone)
-  const own = jobs.filter((j) => j.state === 'queued' && givesWay(j, input.login ?? null)).length
+  const { places = 1 } = input
+  const line = { login: input.login ?? null, bigWait: null, places }
+  // with several places, "after your colleagues' ones" only while a colleague waits
+  const own = jobs.filter((j) => j.state === 'queued' && waitingFacts(j, jobs, line).own).length
+  const held =
+    places < 2
+      ? 0
+      : jobs.filter(
+          (j) => j.state === 'queued' && waitingFacts(j, jobs, line).waits === 'own_place',
+        ).length
   const outcomes = { approved: 0, comment: 0, requested: 0, noFindings: 0, failed: 0 }
   for (const n of notifications) {
     if (n.dry || localDay(stamp(n), input.zone) !== today) continue
@@ -168,6 +183,8 @@ export function dashboardData(input: DashboardInput): DashboardData {
   }
   return {
     ...(own === 0 ? {} : { ownWaiting: own }),
+    ...(held === 0 ? {} : { ownHeld: held }),
+    ...(places > 1 ? { places } : {}),
     reviewing: jobs
       .filter((j) => j.state === 'reviewing')
       .map((j) => ({ repo: j.repo, number: j.number, since: j.updatedAt }))

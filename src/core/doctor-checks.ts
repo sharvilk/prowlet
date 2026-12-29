@@ -17,6 +17,7 @@ import { approvalChecks } from './doctor-approval.js'
 import { requestChecks } from './doctor-request.js'
 import { ownPullChecks } from './doctor-own.js'
 import { menubarChecks } from './doctor-menubar.js'
+import { placesChecks } from './doctor-places.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
 import { STATE_UNREADABLE, result, shellPath } from './doctor-types.js'
@@ -818,6 +819,7 @@ export async function runDoctor(
     () => approvalChecks(ports),
     () => requestChecks(ports, store),
     () => ownPullChecks(ports, store),
+    () => placesChecks(ports),
     () => lookupChecks(ports),
     async () => [await shimCheck(ports, context)],
     () => settingsChecks(ports.setup),

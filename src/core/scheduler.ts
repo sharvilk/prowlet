@@ -439,8 +439,31 @@ export function decide(input: DecideInput): NextAction {
   return { action: 'run' }
 }
 
-/** One line for `status` and the log: what is being waited for, and until when in the owner's time. */
-export function describeNextAction(action: NextAction, timeZone: string): string {
+/** How many reviews are under way and how many may be, and what to say of the owner's own that wait. */
+export type Load = { running: number; places: number; own?: string }
+
+/**
+ * One line for `status` and the log: what is being waited for, and until when in the owner's time. With two or more
+ * places it also says how many reviews are running.
+ */
+export function describeNextAction(action: NextAction, timeZone: string, load?: Load): string {
+  if (load === undefined || load.places < 2) return nextWords(action, timeZone)
+  const { running, places, own } = load
+  const waitsOwn = action.action === 'idle' && action.ownWaiting === true
+  if (running === 0) {
+    return waitsOwn && own !== undefined ? `waiting: ${own}` : nextWords(action, timeZone)
+  }
+  // more than the places: a number lowered in config.toml while they run
+  const count = running > places ? `${running}` : `${running} of ${places}`
+  const head = `${count} ${count === '1' ? 'review is' : 'reviews are'} running`
+  if (action.action === 'wait' && action.reason === 'already-running') return head
+  if (action.action === 'idle') {
+    return `${head}; ${waitsOwn ? (own ?? nextWords(action, timeZone)) : 'nothing else is ready to start'}`
+  }
+  return `${head}; ${nextWords(action, timeZone)}`
+}
+
+function nextWords(action: NextAction, timeZone: string): string {
   if (action.action === 'run') return 'ready to review the next pull request'
   if (action.action === 'idle') {
     return action.ownWaiting === true

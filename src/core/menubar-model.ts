@@ -657,8 +657,10 @@ export function spokenName(
   icon: IconState,
   condition: Condition | null,
   needs: number,
-  reviewing: boolean,
+  /** True while one is under review; with several places and several under review, how many. */
+  reviewing: boolean | number,
 ): string {
+  const read = typeof reviewing === 'number' ? `${reviewing} pull requests` : 'a pull request'
   const needsWords = needs === 1 ? '1 pull request needs you' : `${needs} pull requests need you`
   const short = `${needs} ${needs === 1 ? 'needs' : 'need'} you`
   // A passing notice is named only when it is what the icon shows.
@@ -667,9 +669,9 @@ export function spokenName(
     return `PRowlet, ${words}${needs > 0 ? `, ${short}` : ''}`
   }
   if (needs > 0)
-    return reviewing ? `PRowlet, ${short}, reviewing a pull request` : `PRowlet, ${needsWords}`
+    return reviewing ? `PRowlet, ${short}, reviewing ${read}` : `PRowlet, ${needsWords}`
   if (icon === 'approved') return 'PRowlet, just approved a pull request'
-  if (reviewing) return 'PRowlet, reviewing a pull request'
+  if (reviewing) return `PRowlet, reviewing ${read}`
   if (icon === 'retrying' && condition !== null) return `PRowlet, ${condition.spoken}`
   if (icon === 'quiet') return 'PRowlet, quiet hours'
   return 'PRowlet, all clear'
@@ -898,7 +900,14 @@ export function buildMenuModel(input: MenuInput): MenuModel {
     icon,
     attention: attentionOf(condition, total),
     countText: '',
-    spoken: spokenName(icon, condition, total, reviewing),
+    spoken: spokenName(
+      icon,
+      condition,
+      total,
+      inbox.health.places !== undefined && inbox.health.queue.reviewing > 1
+        ? inbox.health.queue.reviewing
+        : reviewing,
+    ),
     rows,
     ...(states === LEGACY_MODEL_VERSION ? {} : { refreshAt: refreshAtOf(input, approval) }),
   }

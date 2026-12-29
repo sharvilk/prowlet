@@ -972,7 +972,8 @@ export async function claimAndReview(
 ): Promise<TurnResult> {
   const { config, store, context } = state
   const { clock, app } = context.ports
-  const say = (line: string): void => context.io.out(`${line}\n`)
+  // with no pass summary to lead with (reviews run side by side), a line is the review's own words
+  const say = (line: string): void => context.io.out(`${line.replace(/^; /, '')}\n`)
   const log = (event: HistoryEvent): void => logEvent(state, event)
 
   let job
