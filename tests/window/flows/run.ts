@@ -3217,6 +3217,9 @@ flow('requests for changes', async ({ page, server }, step) => {
 })
 
 // What is wrong with the screen on show at this size, one line each; empty when nothing is.
+/** What scrolls a list's rows: the card's own scroller, or the screen itself where the window is narrow. */
+const ROWS_SCROLLER = `[...document.querySelectorAll('#screen [data-scroll]'), document.getElementById('screen')].find((e) => e.scrollHeight > e.clientHeight)`
+
 const LAYOUT_PROBLEMS = `(() => {
   const out = []
   const doc = document.documentElement
@@ -4173,7 +4176,7 @@ flow(
       await go(page, '#/backlog', title('Backlog'))
       await page.click('#refresh')
       await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
-      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.eval(`${ROWS_SCROLLER}.scrollTop = 1500`)
       await page.eval(
         `[...document.querySelectorAll('#screen a.repo, #screen .lrow a[href^="#/pull/"]')].find((a) => a.getBoundingClientRect().top > 200).click()`,
       )
@@ -4183,28 +4186,28 @@ flow(
       await page.eval('history.back()')
       await page.waitFor(title('Backlog'), 'the Backlog again')
       await sleep(300)
-      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 1500)
+      assert.equal(await page.eval(`${ROWS_SCROLLER}.scrollTop`), 1500)
     })
 
     await step('a click opens a list at the top, though it was left further down', async () => {
       await fresh()
       await go(page, '#/backlog', title('Backlog'))
       await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
-      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.eval(`${ROWS_SCROLLER}.scrollTop = 1500`)
       await page.click('a[data-key="nav-home"]')
       await page.waitFor(title('Home'), 'Home')
       await page.eval(`document.querySelector('a[href="#/backlog"]').click()`)
       await page.waitFor(title('Backlog'), 'the Backlog again')
       await sleep(300)
-      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 0)
+      assert.equal(await page.eval(`${ROWS_SCROLLER}.scrollTop`), 0)
       // and Back then Forward bring back where each was
-      await page.eval("document.getElementById('screen').scrollTop = 700")
+      await page.eval(`${ROWS_SCROLLER}.scrollTop = 700`)
       await page.eval('history.back()')
       await page.waitFor(title('Home'), 'Home by Back')
       await page.eval('history.forward()')
       await page.waitFor(title('Backlog'), 'the Backlog by Forward')
       await sleep(300)
-      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 700)
+      assert.equal(await page.eval(`${ROWS_SCROLLER}.scrollTop`), 700)
     })
 
     await step('a dialog or the palette closes when the address changes', async () => {
