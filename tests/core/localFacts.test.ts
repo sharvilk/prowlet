@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict'
+import { afterEach, describe, it } from 'node:test'
+
+import { factsOf, useThisComputer, withoutLocalFacts, NO_FACTS } from '../../src/core/localFacts.js'
+import type { LocalFacts } from '../../src/core/localFacts.js'
+import { validateFindings, scrubText } from '../../src/core/findings.js'
+import { parseDiff } from '../../src/core/diffParse.js'
+import { redactHomePaths } from '../../src/core/redact.js'
+
+// Invented facts, handed in as values: nothing here is read from the machine.
+export const FACTS: LocalFacts = factsOf({
+  home: '/Users/riley',
+  realHome: '/Users/riley',
+  user: 'riley',
+  hostName: 'Rileys-MacBook-Pro.local',
+  temp: '/var/folders/j_/abc123/T',
+  realTemp: '/private/var/folders/j_/abc123/T',
+  stateFolder: '/Users/riley/.prowlet',
+  configFolder: '/Volumes/Acme Disk/prowlet-config',
+})
+
+const gone = (text: string, ...secretParts: string[]): void => {
+  const done = withoutLocalFacts(text, FACTS)
+  for (const part of secretParts.length === 0
+    ? ['riley', 'Riley', 'abc123', 'Acme']
+    : secretParts) {
+    assert.ok(!done.text.includes(part), `${JSON.stringify(text)} -> ${done.text}`)
+  }
+  assert.ok(done.count > 0, `not counted: ${text}`)
+  assert.equal(withoutLocalFacts(done.text, FACTS).text, done.text, `unstable: ${done.text}`)
+}
+
+const LEAKS: Record<string, string[]> = {
+  temporary: [
+    'see /private/var/folders/j_/abc123/T/x/y.ts now',
+    'in /var/folders/j_/abc123/T/x',
+    'another /private/var/folders/zz/abc123/T/run',
+    '-I/private/var/folders/j_/abc123/T/include',
+    '%2Fprivate%2Fvar%2Ffolders%2Fj_%2Fabc123%2FT',
+    'var/folders/j_/abc123/T/x',
+    'file /private/tmp/prowlet-abc123/out.log',
+    '/tmp/claude-501/abc123/x',
+  ],
+  volume: ['under /Volumes/Acme/work/x.ts', 'cd /Volumes/Acme Disk/work', 'file:///Volumes/Acme/x'],
+  computer: [
+    'on Rileys-MacBook-Pro today',
+    'on rileys-macbook-pro.local today',
+    "Riley's MacBook Pro was asleep",
+    'Riley’s MacBook Pro was asleep',
+    'Rileys\\-MacBook\\-Pro',
+    'Rileys%20MacBook%20Pro',
+    'ssh riley@Rileys-MacBook-Pro',
+    'host Rileys-MacBook-Air.local',
+    'mail riley@buildbox.local',
+    'HOSTNAME=riley-buildbox',
+  ],
+  claudeFolder: [
+    '~/.claude/projects/-Users-riley-work-shop-api/x.jsonl',
+    'the folder -Users-riley-work-shop-api',
+    'projects/-private-var-folders-j--abc123-T-x',
+  ],
+  home: [
+    '-I/Users/riley/include',
+    '-L/Users/riley/lib',
+    'gcc -isystem/Users/riley/x',
+    '/./Users/riley/x',
+    '/System/Volumes/Data/Users/riley/x',
+    'Users/riley/work/refund.ts',
+    'the USERS/RILEY folder /USERS/RILEY/x',
+    '%2FUsers%2Friley%2Fwork',
+    'PATH=/Users/riley/bin:/usr/bin',
+    'file:///Users/riley/x',
+    '/Users/riley/.prowlet/state.db',
+  ],
+  user: [
+    'uid=501(riley) gid=20(staff)',
+    'USER=riley',
+    'LOGNAME="riley"',
+    '/tmp/riley/cache',
+    '~riley',
+  ],
+  other: [
+    'uid=501(morgan)',
+    'USER=morgan',
+    '/Users/morgan/x',
+    '-Users-morgan-work',
+    'Morgans-MacBook-Pro',
+    'morgan@Morgans-iMac.local',
+  ],
+}
+
+const KEPT = [
+  'run /usr/local/bin/node',
+  '/opt/homebrew/bin/node',
+  'write /tmp/x first',
+  'GET /api/users/42',
+  'see src/Users/index.ts',
+  'cat /etc/hosts',
+  'the riley option',
+  'thanks riley, this is fine',
+  'mac, localhost, server, home and work',
+  'USER=$USER HOSTNAME=localhost USER=root LOGNAME=${NAME}',
+  'uid=0(root)',
+  'edit .env.local and settings.local.json',
+  'https://github.com/riley/shop_api/blob/main/src/refund.ts',
+  '.go-Users-list and --Users',
+  'the /var/folders directory',
+  '/private/tmp/x',
+  'api/Volumes/3',
+  'db@svc.cluster.local',
+]
+
+describe('what this computer is never leaves it', () => {
+  for (const [kind, texts] of Object.entries(LEAKS)) {
+    it(`takes out ${kind} facts in every spelling`, () => {
+      for (const text of texts) {
+        if (kind === 'other') gone(text, 'morgan', 'Morgan')
+        else gone(text)
+      }
+    })
+  }
+
+  it('leaves what a pull request says about ordinary paths and words', () => {
+    for (const text of KEPT) {
+      assert.equal(withoutLocalFacts(text, FACTS).text, text)
+      assert.equal(withoutLocalFacts(text, NO_FACTS).text, text)
+    }
+  })
+
+  it('does not look for a host name that is short or an ordinary word', () => {
+    for (const hostName of ['mac', 'localhost', 'server', 'home', 'work', 'abc']) {
+      const facts = factsOf({ hostName })
+      assert.equal(withoutLocalFacts(`the ${hostName} thing`, facts).count, 0)
+    }
+  })
+
+  it('gives a file of the checkout its own path, and counts nothing', () => {
+    for (const root of ['/var', '/private/var']) {
+      const text = `see ${root}/folders/j_/abc123/T/prowlet-workspaces/run-Ab12Cd/tree/src/refund.ts:12`
+      assert.deepEqual(withoutLocalFacts(text, FACTS), {
+        text: 'see src/refund.ts:12',
+        count: 0,
+        kinds: {},
+      })
+    }
+  })
+
+  it('says how many and of which kinds, never the value', () => {
+    const done = withoutLocalFacts('USER=riley in /var/folders/j_/abc123/T', FACTS)
+    assert.deepEqual(done.kinds, { 'temp-path': 1, 'user-name': 1 })
+    assert.equal(done.count, 2)
+  })
+
+  it('takes linear time on the worst input of GitHub size', () => {
+    const units = [
+      '/',
+      'a.',
+      'a-',
+      '-',
+      '/Users/',
+      'Users/riley',
+      '-Users-',
+      'Rileys-',
+      'a-MacBook',
+      'aaaas-Mac',
+      'uid=1(',
+      '@',
+      'x@a',
+      '/Volumes/a ',
+      '/var/folders/',
+      'prowlet-workspaces/',
+      'riley',
+      '/tmp/',
+      '%2F',
+      '-I/',
+      '\\',
+      'HOSTNAME=',
+      'USER=a.',
+    ]
+    for (const unit of units) {
+      const text = unit.repeat(Math.ceil(65536 / unit.length)).slice(0, 65536)
+      const start = performance.now()
+      withoutLocalFacts(text, FACTS)
+      const ms = performance.now() - start
+      assert.ok(ms < 500, `${JSON.stringify(unit)} took ${Math.round(ms)} ms`)
+    }
+  })
+})
+
+describe('the cleaner takes this computer out of every field', () => {
+  afterEach(() => useThisComputer(NO_FACTS))
+
+  const diff = parseDiff(
+    [
+      'diff --git a/src/a.ts b/src/a.ts',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -1 +1 @@',
+      '-x',
+      '+y',
+      '',
+    ].join('\n'),
+  )
+  const finding = (over: Record<string, unknown>) => ({
+    id: 'F1',
+    severity: 'minor',
+    category: 'tests',
+    path: 'src/a.ts',
+    line: 1,
+    title: 'A title',
+    body: 'A body',
+    ...over,
+  })
+  const read = (over: Record<string, unknown>) => {
+    const done = validateFindings(
+      { findings: [finding(over)] },
+      diff,
+      { pass: 'reviewer', lens: 'tests' },
+      new Set(['src/a.ts']),
+    )
+    assert.ok(done.ok, done.ok ? '' : done.rejection.detail)
+    return done.value.findings[0]!
+  }
+
+  it('in prose, titles, code and diagrams', () => {
+    useThisComputer(FACTS)
+    const leak = "Riley's MacBook Pro wrote /var/folders/j_/abc123/T/x for uid=501(riley)"
+    const got = read({
+      title: leak,
+      body: leak,
+      evidence: leak,
+      suggestion: leak,
+      diagram: leak.replace('’', "'"),
+      fix: leak,
+    })
+    assert.ok(!/riley|abc123|MacBook/i.test(JSON.stringify(got)), JSON.stringify(got))
+    for (const kind of ['prose', 'line', 'code', 'diagram'] as const) {
+      assert.ok(!/abc123/.test(scrubText(leak, kind)!.text))
+    }
+    assert.ok(redactHomePaths('on Rileys-MacBook-Pro').count === 1)
+  })
+
+  it('keeps a finding whose path names this computer or is no path, without the path', () => {
+    useThisComputer(FACTS)
+    for (const path of [
+      'Users/riley/work/refund.ts',
+      'Users/morgan/work/refund.ts',
+      'the notes say riley should look at this again',
+      'Rileys-MacBook-Pro/refund.ts',
+    ]) {
+      const got = read({ path, line: null })
+      assert.equal(got.path, 'path-not-kept', JSON.stringify(path))
+      assert.equal(got.outside?.exists, false)
+    }
+    assert.equal(read({ path: 'docs/Setup Guide.md', line: null }).path, 'docs/Setup Guide.md')
+    // a rooted path was never a repository path: the answer is still rejected, and nothing of it is kept
+    for (const path of ['/Users/riley/work/refund.ts', '~/notes.md']) {
+      const done = validateFindings({ findings: [finding({ path, line: null })] }, diff, {
+        pass: 'reviewer',
+        lens: 'tests',
+      })
+      assert.ok(!done.ok && !done.rejection.detail.includes('riley'))
+    }
+  })
+})

@@ -1,14 +1,15 @@
 // The shell around the core: wires the real clock, randomness, process port and terminal to
 // `main`. The `prowlet` bin calls `run` and nothing else.
 
-import { readFileSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { readFileSync, realpathSync } from 'node:fs'
+import { homedir, hostname, tmpdir, userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 import { EXIT, main } from './core/cli.js'
+import { factsOf, useThisComputer } from './core/localFacts.js'
 import { LOOKUP_COMMAND, LOOKUP_HISTORY_ENV, LOOKUP_TOOLS_ENV } from './core/lookups.js'
 import type { Io } from './core/commands.js'
-import { nodeApp, StateHomeError } from './ports/app.js'
+import { nodeApp, StateHomeError, stateFolder } from './ports/app.js'
 import { systemClock } from './ports/clock.js'
 import { nodeFiles } from './ports/files.js'
 import { sha256 } from './ports/fingerprint.js'
@@ -44,6 +45,32 @@ function address(): { prowletAddress?: string } {
   return page === undefined ? {} : { prowletAddress: page }
 }
 
+/** What `read` gives, or nothing when the system cannot say. */
+function known(read: () => string): string {
+  try {
+    return read()
+  } catch {
+    return ''
+  }
+}
+
+/** This computer's facts, which the cleaners take out of everything that leaves it (core/localFacts.ts). */
+function readThisComputer(env: Readonly<Record<string, string | undefined>>, home: string): void {
+  const state = known(() => stateFolder(env, home))
+  useThisComputer(
+    factsOf({
+      home,
+      realHome: known(() => realpathSync(home)),
+      user: known(() => userInfo().username),
+      hostName: known(hostname),
+      temp: known(tmpdir),
+      realTemp: known(() => realpathSync(tmpdir())),
+      stateFolder: state,
+      configFolder: env['CLAUDE_CONFIG_DIR'] ?? '',
+    }),
+  )
+}
+
 /**
  * Runs the command line and returns the exit code. A `PROWLET_HOME` that is set but not absolute
  * stops every command before it touches anything: one stderr line, the usage exit code.
@@ -55,6 +82,8 @@ export function run(
     home: homedir(),
   },
 ): Promise<number> {
+  // only a real command reads the machine: a caller that hands in its own streams is a test
+  if (shell.io === undefined) readThisComputer(shell.env, shell.home)
   // The tool server a review pass starts (lookups). Not a command a person runs: it is in no help and no table,
   // and it opens neither PRowlet's state nor GitHub.
   if (argv[0] === LOOKUP_COMMAND) {

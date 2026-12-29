@@ -146,8 +146,11 @@ export const LINK_REMOVED = 'link-removed'
 // `user.profile:admin` and `form_data:Mapping` are left alone. `www.` takes everything an autolink
 // would, up to white space or `<`, so no character after it can hide the address. Mail addresses are not removed here: the cleaner wraps them in a
 // code span (see `renderProse`).
+// A scheme's run of characters is taken whole and `://` is optional after it, so a long run is read once;
+// a match without it is no address.
+const SCHEME_ADDRESS = /[A-Za-z][A-Za-z0-9+.-]*(:\/\/[^\s<>"'`)\]]*)?/g
 const ADDRESSES: readonly RegExp[] = [
-  /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s<>"'`)\]]*/g,
+  SCHEME_ADDRESS,
   /(?<![A-Za-z0-9_\\+.-])(?:mailto|javascript|data|vbscript|file):[^\s<>"'`)\]]+/gi,
   /(?<![:/])\/{2,}[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?[^\s<>"'`)\]]*/g,
   /www\.[^\s<]*/gi,
@@ -163,7 +166,8 @@ export function removeAddresses(input: string): { text: string; count: number } 
   for (let round = 0; round < 10; round++) {
     const before = count
     for (const pattern of ADDRESSES) {
-      text = text.replace(pattern, () => {
+      text = text.replace(pattern, (found: string, tail: unknown) => {
+        if (pattern === SCHEME_ADDRESS && tail === undefined) return found
         count++
         return LINK_REMOVED
       })
@@ -295,7 +299,8 @@ export function stripHtml(text: string): string {
 
 /** The text without a code-fence opener that asks GitHub to render a suggestion. */
 export function removeSuggestionFences(text: string): string {
-  return text.replace(/[`~]{3,}[ \t]*suggestion/gi, '')
+  // only from the first mark of a run, so a long run is read once
+  return text.replace(/(?<![`~])[`~]{3,}[ \t]*suggestion/gi, '')
 }
 
 // Where a bot would read a command: the start of a line, after quote, heading and list markers. A
@@ -315,6 +320,19 @@ export function breakCommands(text: string): string {
 /** True when some line starts like a bot command. */
 export function hasCommandLine(text: string): boolean {
   return COMMAND_LINE.test(text)
+}
+
+/**
+ * Code or a drawing as it may stand in a comment: when a line starts like a bot command, every line gets the
+ * same visible prefix, so a bot reading the raw text finds none and the columns still line up.
+ */
+export function commandSafe(text: string): string {
+  return hasCommandLine(text)
+    ? text
+        .split('\n')
+        .map((line) => `| ${line}`)
+        .join('\n')
+    : text
 }
 
 /** True when the text holds a mention, a reference, or a mail address or version pin. */

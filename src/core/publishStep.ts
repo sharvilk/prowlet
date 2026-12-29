@@ -36,6 +36,7 @@
 // the request with the writer it is handed here, and only withdraw.ts dismisses), and every sentence is PRowlet's own:
 // nothing from the model, the pull request or GitHub reaches one.
 
+import { LOCAL_KINDS } from './localFacts.js'
 import { postedReviewIds } from './authorAnswers.js'
 import type { AnsweredMark, Answers } from './answeredComments.js'
 import { changedFilesOf } from './changedFiles.js'
@@ -456,11 +457,12 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const list =
     named.length === 0 ? 'kinds unknown' : named.map(([kind, n]) => `${kind} ×${n}`).join(', ')
-  const paths = kinds['home-path'] ?? 0
+  const local = LOCAL_KINDS.reduce((sum, kind) => sum + (kinds[kind] ?? 0), 0)
+  const noun = (kinds['home-path'] ?? 0) === redactions ? 'path' : 'detail'
   const what =
-    paths === redactions
-      ? `${redactions} ${redactions === 1 ? 'local path was' : 'local paths were'}`
-      : paths === 0
+    local === redactions
+      ? `${redactions} ${redactions === 1 ? `local ${noun} was` : `local ${noun}s were`}`
+      : local === 0
         ? `${redactions} ${redactions === 1 ? 'value that looked like a secret was' : 'values that looked like secrets were'}`
         : `${redactions} values that looked like secrets or local paths were`
   return `${what} replaced with markers (${list}).`

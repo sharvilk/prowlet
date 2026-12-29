@@ -276,6 +276,23 @@ describe('Post the draft: every refusal writes nothing', () => {
     await refusedWith(POST_REFUSALS.draftGone)
   })
 
+  it('refuses to send a draft whose text holds something local or a secret', async () => {
+    reviewed()
+    for (const text of ['see /Users/riley/work/x.ts', `key ghp_${'Ab1'.repeat(12)}`]) {
+      github({
+        reviews: [
+          {
+            id: DRAFT_ID,
+            user: { login: ME },
+            state: 'PENDING',
+            body: `${text}\n\n${markerFor(HEAD)}`,
+          },
+        ],
+      })
+      await refusedWith(POST_REFUSALS.local)
+    }
+  })
+
   it('refuses when the reviews cannot be read', async () => {
     reviewed()
     github({ reviews: 'fail' })

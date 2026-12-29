@@ -4,7 +4,7 @@
 // carries whatever the model was shown.
 //
 //   text ─► private key blocks ─► known token shapes ─► credentials in a URL ─► key = value pairs
-//   text ─► home-folder paths                each hit becomes REDACTED-kind and is counted
+//   text ─► local facts (localFacts.ts)      each hit becomes REDACTED-kind and is counted
 //
 // Secrets and home paths are separate steps with separate counts: a secret in a finding means the model
 // had something it should never have had, while a home path is often only a route such as `/users/42`.
@@ -29,6 +29,8 @@
 // inner name from matching. A count above zero is a signal worth a look, because the model should rarely
 // have a secret to quote; it is recorded and shown to the owner, and the review goes on.
 
+import { thisComputer, withoutLocalFacts } from './localFacts.js'
+
 /** How many values were replaced by each kind of marker (`secret`, `github-token`, `home-path`, ...). */
 export type RedactionKinds = Record<string, number>
 
@@ -43,7 +45,12 @@ export function addKinds(a: RedactionKinds, b: RedactionKinds): RedactionKinds {
 
 const mark = (kind: string): string => `REDACTED-${kind}`
 
-type Rule = { kind: string; pattern: RegExp }
+type Rule = {
+  kind: string
+  pattern: RegExp
+  /** A match that does not end with this group is left as it is. */
+  needsTail?: true
+}
 
 // The body of a `gh?_` token stops before the next `gh?_` prefix, so two tokens written back to back are two hits.
 // A token may be split by one line break, and its prefix may be URL-encoded (`ghp%5F`, `sk%2Dant`).
@@ -101,7 +108,20 @@ const RULES: readonly Rule[] = [
       'g',
     ),
   },
-  { kind: 'jwt', pattern: /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g },
+  {
+    // The first run is taken whole and the rest is optional, so a long run of "eyJ" is read once.
+    kind: 'jwt',
+    pattern: /eyJ[A-Za-z0-9_-]{8,}(\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)?/g,
+    needsTail: true,
+  },
+  { kind: 'npm-token', pattern: /npm_[A-Za-z0-9]{36}/g },
+  { kind: 'google-api-key', pattern: /AIza[A-Za-z0-9_-]{35}/g },
+  { kind: 'stripe-key', pattern: /(?<![A-Za-z0-9])[sr]k_live_[A-Za-z0-9]{16,}/g },
+  {
+    kind: 'slack-webhook',
+    pattern: /hooks\.slack\.com\/services\/T[A-Z0-9a-z]{4,}\/B[A-Z0-9a-z]{4,}\/[A-Za-z0-9]{16,}/g,
+  },
+  { kind: 'gitlab-token', pattern: /glpat-[A-Za-z0-9_-]{20,}/g },
   {
     kind: 'bearer-token',
     pattern: /(?<![A-Za-z0-9])(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]{16,}=*/g,
@@ -111,7 +131,7 @@ const RULES: readonly Rule[] = [
     // and a path), so a password that is only digits up to a "/" is left alone. A raw "@" in a password
     // is not covered: the first "@" ends it.
     kind: 'url-credentials',
-    pattern: /(?<=:\/\/)[^\s/:@]+:(?!\d{1,5}(?:\/|$))[^\s@]+(?=@)/g,
+    pattern: /(?<=:\/\/)[^\s/:@]{1,256}:(?!\d{1,5}(?:\/|$))[^\s@]{1,2000}(?=@)/g,
   },
 ]
 
@@ -124,14 +144,21 @@ const AWS_PAIR = new RegExp(
 // name = value, name: value, "name": "value", name := value and name => value where the name says it is a
 // secret. A quoted value of any length counts for a name that ends in password, passwd or secret
 // (`password: "abcde"`); for the other names a quoted value needs six characters, an unquoted one eight and a digit.
-const ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*(?:=>(?=\s*["'])|:=|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
+// A name is read from its first character only (the lookbehind), so a long run without a value is read once.
+const NAMED = (words: string): string =>
+  String.raw`(?<![A-Za-z0-9_.-])(?=[A-Za-z0-9_.-]*?(?:${words}))([A-Za-z0-9_.-]+)(["']?\s*(?:=>(?=\s*["'])|:=|[:=])\s*)`
+const ASSIGNMENT = new RegExp(
+  String.raw`${NAMED('password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key')}(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))`,
+  'gi',
+)
 // A passcode or passphrase is short by nature (a PIN, a few words), so its value counts at any length: quoted
 // whatever it holds, unquoted when it holds a digit (`passcode=4829`, `"passcode": 4829`). The usual exemptions
 // apply (a number under a quantity name such as `PASSCODE_LENGTH`, an environment reference, a template
 // variable, a placeholder word). The bare value ends at a closing brace, bracket or backtick.
-const PASSCODE_ASSIGNMENT =
-  /\b([A-Za-z0-9_.-]*(?:passcode|passphrase)[A-Za-z0-9_.-]*)(["']?\s*(?:=>(?=\s*["'])|:=|[:=])\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)}\]\x60]+))/gi
+const PASSCODE_ASSIGNMENT = new RegExp(
+  String.raw`${NAMED('passcode|passphrase')}(?:(["'])([^"'\n]+)\3|([^\s"',;)}\]\x60]+))`,
+  'gi',
+)
 // A line that is only `NAME=value` or `name: value` (with an optional `- ` list marker or `export`) for a key that
 // ends in passcode or passphrase is an env or YAML entry: its value is the rest of the line up to a ` #` comment, and
 // it is masked even without a digit (a diceware passphrase has none and often has spaces). Not masked, because they
@@ -229,43 +256,16 @@ function plainlyNotASecret(name: string, value: string): boolean {
   return PLAIN_NUMBER.test(value) && namesAQuantity(name)
 }
 
-// Where the home folder is named. Each pattern takes the path to the end of its word; a name in
-// /Users/<name> or /home/<name> may hold up to three words with spaces when a "/" follows them.
-const TAIL = String.raw`[^\s'"\x60<>)\]]`
-const POSIX_WORD = String.raw`[^\s/\\'"\x60<>)\]]+`
-const WIN_WORD = String.raw`[^\s\\/'"\x60<>)\]]+`
-const POSIX_NAME = String.raw`(?:${POSIX_WORD}(?: ${POSIX_WORD}){1,2}(?=/)|${POSIX_WORD})`
-const WIN_NAME = String.raw`(?:${WIN_WORD}(?: ${WIN_WORD}){1,2}(?=[\\/])|${WIN_WORD})`
-// A doubled leading slash (`//Users/name`) is the same path as `/Users/name`; only a slash glued to a
-// word (`a//Users`) is a folder of something else.
-const POSIX_START = String.raw`(?:file://(?:localhost)?|(?<![\w.~-])(?<![\w.~-]/)(?:/(?=/))?)`
-
-const HOME_PATHS: readonly RegExp[] = [
-  // C:\Users\name, C:/Users/name, file:///C:/Users/name
-  new RegExp(String.raw`(?:file:///)?[A-Za-z]:[\\/]Users[\\/]${WIN_NAME}(?:[\\/]${TAIL}*)?`, 'gi'),
-  // /Users/name, /home/name (also with extra slashes before the name), also as file:///Users/name, in any letter case
-  new RegExp(String.raw`${POSIX_START}/(?:users|home)/+${POSIX_NAME}(?:/${TAIL}*)?`, 'gi'),
-  new RegExp(String.raw`${POSIX_START}/root/${TAIL}+`, 'gi'),
-  // ~/anything and ~name/anything
-  new RegExp(String.raw`(?<![\w.~/\\-])~(?:[A-Za-z_][\w.-]*)?/${TAIL}+`, 'g'),
-  // $HOME/x, ${HOME}/x, %USERPROFILE%, %HOMEDRIVE%%HOMEPATH%
-  new RegExp(String.raw`(?<![\w$])\$(?:HOME\b|\{HOME\})[\\/]${TAIL}+`, 'gi'),
-  new RegExp(
-    String.raw`%(?:USERPROFILE|HOMEDRIVE|HOMEPATH)%(?:%HOMEPATH%)?(?:[\\/]${TAIL}*)?`,
-    'gi',
-  ),
-]
-
-const HOME_MARK = mark('home-path')
 const MARKERS: ReadonlySet<string> = new Set([
   ...RULES.map((rule) => mark(rule.kind)),
   mark('aws-secret-key'),
   mark('secret'),
 ])
 
-function replaceAll(text: string, pattern: RegExp, kind: string): Redacted {
+function replaceAll(text: string, { pattern, kind, needsTail }: Rule): Redacted {
   let count = 0
-  const out = text.replace(pattern, () => {
+  const out = text.replace(pattern, (found: string, tail: unknown) => {
+    if (needsTail === true && tail === undefined) return found
     count++
     return mark(kind)
   })
@@ -287,7 +287,7 @@ function redactSecretsOnce(input: string): Redacted {
     kinds = addKinds(kinds, { 'aws-secret-key': 1 })
     return key + mark('aws-secret-key')
   })
-  for (const rule of RULES) add(replaceAll(text, rule.pattern, rule.kind))
+  for (const rule of RULES) add(replaceAll(text, rule))
   text = text.replace(
     PASSCODE_ASSIGNMENT,
     (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {
@@ -358,24 +358,17 @@ export function redactSecrets(input: string): Redacted {
   return { text, count, kinds }
 }
 
-/** True when the text names a path in a home folder. */
+/** True when the text names something local: a path in a home folder, or another fact of a computer. */
 export function hasHomePath(text: string): boolean {
-  return HOME_PATHS.some((pattern) =>
-    new RegExp(pattern.source, pattern.flags.replace('g', '')).test(text),
-  )
+  return redactHomePaths(text).count > 0
 }
 
-/** Replaces home-folder paths (`/Users/name/...`, `/home/name/...`, `~/...`, `$HOME/...`) with a marker. */
+/**
+ * Takes this computer's facts out (localFacts.ts): home, temporary and volume paths, the computer's name,
+ * the account name. A file of a review checkout becomes its repository path, which is not counted.
+ */
 export function redactHomePaths(input: string): Redacted {
-  let text = input
-  let count = 0
-  for (const pattern of HOME_PATHS) {
-    text = text.replace(pattern, () => {
-      count++
-      return HOME_MARK
-    })
-  }
-  return { text, count, kinds: count === 0 ? {} : { 'home-path': count } }
+  return withoutLocalFacts(input, thisComputer())
 }
 
 /** What stands in for a quoted piece of code that came from the owner's home folder. */

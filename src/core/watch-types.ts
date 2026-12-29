@@ -369,6 +369,8 @@ export type EventKind =
   | 'request_reserve'
   | 'dismissed'
   | 'posted_draft'
+  /** The last look before a GitHub write took something out, or refused the write. */
+  | 'last_look'
   | 'finding_dismissed'
   | 'finding_undismissed'
   | 'note_added'

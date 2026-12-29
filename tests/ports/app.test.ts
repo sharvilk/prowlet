@@ -569,3 +569,49 @@ describe('a relative PROWLET_HOME', () => {
     assert.deepEqual(await readdir(dir), ['work'])
   })
 })
+
+describe('the writer the app hands out', () => {
+  it('takes a local path out of a draft before GitHub sees it, and writes the history line', async () => {
+    const sent: string[] = []
+    const warned: string[] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+      warn: (line) => warned.push(line),
+      makeWriter: () => ({
+        createPendingReview: (input) => {
+          sent.push(input.body)
+          return Promise.resolve({ ok: true, reviewId: 1 })
+        },
+        createCommentReview: () => Promise.reject(new Error('unused')),
+        createApprovalReview: () => Promise.reject(new Error('unused')),
+        createChangesReview: () => Promise.reject(new Error('unused')),
+        submitPendingReview: () => Promise.reject(new Error('unused')),
+        dismissReview: () => Promise.reject(new Error('unused')),
+        deletePendingReview: () => Promise.reject(new Error('unused')),
+      }),
+    })
+    const opened = await a.openStore()
+    opened.close()
+    await a.approvalWriter(openGate()).createPendingReview({
+      repo: 'acme/shop_api',
+      number: 3,
+      commitId: 'a'.repeat(40),
+      body: 'read /Users/riley/work/x.ts',
+      comments: [],
+    })
+    assert.ok(!sent[0]?.includes('riley'))
+    let events: { kind: string; detail: string }[] = []
+    for (let tries = 0; tries < 100 && events.length === 0; tries++) {
+      await new Promise((done) => setTimeout(done, 10))
+      const store = await a.openStore()
+      events = store.listEvents(5)
+      store.close()
+    }
+    assert.equal(events[0]?.kind, 'last_look')
+    assert.ok(!`${events[0]?.detail}${warned.join('')}`.includes('riley'))
+  })
+})

@@ -17,6 +17,7 @@ import { findDiffFile, findRenamedAway, rangeInDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
   breakCommands,
+  commandSafe,
   decodeProse,
   detectionViews,
   hasCommandLine,
@@ -29,6 +30,7 @@ import {
   unwrapGenerated,
   renderProse,
 } from './markup.js'
+import { inRepositoryWords } from './localFacts.js'
 import { MAX_OUTSIDE_DIFF, outsidePath } from './outsideDiff.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import type { RedactionKinds } from './redact.js'
@@ -375,13 +377,16 @@ function cleanOnce(input: string): Round {
 // the field holds any reference or escape at all, the field is dropped whole instead.
 function cleanCode(input: string, keepIndent = false): Scrubbed {
   const stripped = stripHidden(input)
-  const hidden = { ...stripped, text: removeSuggestionFences(stripped.text) }
+  // a file of the checkout is the repository's own file, so it keeps its place in the repository
+  const hidden = { ...stripped, text: inRepositoryWords(removeSuggestionFences(stripped.text)) }
   const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
   const decoded = stripHidden(decodeProse(hidden.text))
-  if (hasHomePath(hidden.text) || hasHomePath(decoded.text)) {
+  const local = [hidden.text, decoded.text].find(hasHomePath)
+  if (local !== undefined) {
+    const kind = Object.keys(redactHomePaths(local).kinds)[0] ?? 'home-path'
     return {
       text: HOME_EVIDENCE_REMOVED,
-      signals: { ...signals, homePaths: 1, redactionKinds: { 'home-path': 1 } },
+      signals: { ...signals, homePaths: 1, redactionKinds: { [kind]: 1 } },
     }
   }
   if (decoded.text !== hidden.text) {
@@ -535,6 +540,35 @@ function readLine(
   return { ok: true, value }
 }
 
+/** What stands for the path of a finding whose path cannot be kept. */
+export const UNNAMED_PATH = 'path-not-kept'
+
+/**
+ * What taking a path out counts as, or null when the path is judged as usual: it names something local (also
+ * without its first slash), or is words rather than a file name. A rooted path or one with a control character is
+ * never a repository path, and rejects the answer as before.
+ */
+function unfitPath(
+  path: string,
+  /** Whether it would otherwise be kept as the path of a file outside the diff. */
+  nameable: boolean,
+  inCommit: ReadonlySet<string> | undefined,
+): TextSignals | null {
+  if (inCommit?.has(path) === true || /^[~/]|\p{Cc}/u.test(path)) return null
+  const local = redactHomePaths(path)
+  const counted = (kinds: RedactionKinds): TextSignals => ({
+    ...NO_SIGNALS,
+    homePaths: Object.values(kinds).reduce((sum, n) => sum + n, 0),
+    redactionKinds: kinds,
+  })
+  if (local.count > 0) return counted(local.kinds)
+  if (/^Users\/[^/]+\/./.test(path)) return counted({ 'home-path': 1 })
+  const spaces = path.match(/\s+/g)?.length ?? 0
+  if (nameable && (spaces > 2 || (spaces > 0 && !/\.[A-Za-z0-9]{1,8}$/.test(path))))
+    return NO_SIGNALS
+  return null
+}
+
 /** Where a finding sits, and the path as the diff writes it; null when the diff does not show the file. */
 function anchorOf(
   diff: ParsedDiff,
@@ -636,7 +670,11 @@ export function validateFindings(
     const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
 
     const shown = anchorOf(diff, path, line.value, endLine.value)
-    const elsewhere = shown === null ? outsidePath(diff, path, inCommit) : null
+    // A file outside the diff is only the model's word for it: one that names this computer, or is a sentence
+    // rather than a path, is not kept, and the finding stays without it.
+    const named = shown === null ? outsidePath(diff, path, inCommit) : null
+    const unfit = shown === null ? unfitPath(path, named !== null, inCommit) : null
+    const elsewhere = unfit !== null ? UNNAMED_PATH : named
     if (shown === null && elsewhere === null) {
       return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
     }
@@ -699,7 +737,7 @@ export function validateFindings(
     }
     const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
       (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
-      addSignals(diagram.signals, fix.signals),
+      addSignals(addSignals(diagram.signals, fix.signals), unfit ?? NO_SIGNALS),
     )
     total = addSignals(total, signals)
     findings.push({
@@ -712,9 +750,17 @@ export function validateFindings(
       ...(shown === null ? { outside: { exists: false }, wasOutside: true as const } : {}),
       title: cleanTitle.text,
       body: cleanBody.text,
-      evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
+      evidence:
+        cleanEvidence === null || cleanEvidence.text === ''
+          ? null
+          : commandSafe(cleanEvidence.text),
+      // a suggestion is applied as code, so one holding a bot command is left out rather than changed
       suggestion:
-        cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
+        cleanSuggestion === null ||
+        cleanSuggestion.text === '' ||
+        hasCommandLine(cleanSuggestion.text)
+          ? null
+          : cleanSuggestion.text,
       ...(fix.text === null ? {} : { fix: fix.text }),
       diagram: diagram.text,
       claim,
