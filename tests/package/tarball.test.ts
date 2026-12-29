@@ -1484,6 +1484,12 @@ describe('the tarball gate: nothing local, no secret and nothing that runs on in
       ['', 'private', 'var', 'folders', 'j_', 'abc123def456', 'T'].join('/'),
       `ghp_${'Ab1'.repeat(12)}`,
       `npm_${'Ab1'.repeat(12)}`,
+      ['', 'Users', 'riley'].join('\\/'),
+      ['', 'USERS', 'riley'].join('/'),
+      ['', 'Users', 'riley', 'work'].join('-'),
+      ['', 'private', 'tmp', 'claude-501', 'x'].join('/'),
+      ['', 'Volumes', 'Acme', 'x'].join('/'),
+      ['Rileys', 'MacBook', 'Pro'].join('-'),
     ]) {
       const problems = gate.checkPackage(pkg({ files: { 'dist/index.js': `// ${planted}\n` } }))
       assert.ok(

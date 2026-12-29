@@ -840,7 +840,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const open = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
     const code = await formCode(request)
     if (typeof code !== 'string') return code
-    // the token in force is read before the code is spent: a code made before a sign-out is refused
+    // the token in force is read afresh before the code is spent: a code made before a sign-out is refused
+    tokenLoadedAt = Number.NEGATIVE_INFINITY
     const key = await currentToken()
     const now = deps.clock.now()
     if (!spendCode(code, now)) {

@@ -149,7 +149,7 @@ const SHAPES: readonly Shape[] = [
   { kind: 'claude-folder', pattern: CLAUDE_FOLDER },
   ...HOME_PATHS.map((pattern): Shape => ({ kind: 'home-path', pattern })),
   {
-    // `Rileys-MacBook-Pro`: a name, so it starts with a capital and is no part of a file's path
+    // `<Name>s-MacBook-Pro`: a name, so it starts with a capital and is no part of a file's path
     kind: 'computer-name',
     pattern: new RegExp(
       String.raw`(?<![A-Za-z0-9/])[A-Z][A-Za-z0-9]{0,30}s-${MAC}${MODEL}(?:\.local)?(?![A-Za-z0-9/]|\.(?!local)[A-Za-z0-9])`,
@@ -196,7 +196,7 @@ const SYSTEM_FOLDERS = new Set(
 )
 
 /**
- * Whether a match stands inside a relative path or a web address (`src/Users/riley`), which is the repository's
+ * Whether a match stands inside a relative path or a web address (`src/Users/<name>`), which is the repository's
  * own or a server's. A rooted path, a variable, a compiler's flag or an encoded one before it is this computer's.
  */
 function inRelativePath(_found: string, offset: number, text: string): boolean {
@@ -262,8 +262,8 @@ const ownVolumes = (facts: LocalFacts): string[] => [
 ]
 
 /**
- * A volume that is this computer's own, or plainly somebody's (`Riley's Disk`, one named after the account).
- * Any other (`/Volumes/Installer`) is what a script of any repository says.
+ * A volume that is this computer's own, or plainly somebody's (`<Name>'s Disk`, one named after the account).
+ * Any other (`/Volumes/...`) is what a script of any repository says.
  */
 function volumePatterns(facts: LocalFacts): Shape[] {
   const user = facts.user.length < 2 || ordinary(facts.user) ? null : facts.user
@@ -286,7 +286,7 @@ function volumePatterns(facts: LocalFacts): Shape[] {
 
 /**
  * This computer's name, and the first label of a longer one. A name that is plainly somebody's
- * (`Rileys-MacBook-Pro`, `riley-mbp`) is taken out wherever it stands. An ordinary word, a Mac's model or a
+ * (`<Name>s-MacBook-Pro`, `<name>-mbp`) is taken out wherever it stands. An ordinary word, a Mac's model or a
  * one-word name is also what a file or a sentence says, so it is taken only where it is plainly a host.
  */
 function hostPatterns(hostName: string): Shape[] {
@@ -298,7 +298,7 @@ function hostPatterns(hostName: string): Shape[] {
 function namePatterns(name: string): Shape[] {
   const pieces = name.split(/[-_ ]+/).filter((p) => p !== '')
   const spelledPieces = pieces.map((piece, i) =>
-    // `Rileys-...` is also shown as `Riley's ...`
+    // `<Name>s-...` is also shown as `<Name>'s ...`
     i === 0 && /[A-Za-z]s$/.test(piece) && pieces.length > 1
       ? String.raw`${spelledName(piece.slice(0, -1))}(?:'|’|\\{1,2}'|%27|&#39;)?s`
       : spelledName(piece),

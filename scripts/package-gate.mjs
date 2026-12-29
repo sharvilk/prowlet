@@ -148,10 +148,21 @@ const FONT_PATHS = new Set(FONT_FILES.map((file) => `dist/window/${file}`))
 
 /** The only names a comment or the README may put after /Users/ or /home/: each is plainly an example. */
 export const PLACEHOLDER_NAMES = ['...', '<name', 'name', 'x', 'you']
+// also with escaped slashes (`\/Users\/name`)
 const HOME_IN_PACKAGE =
-  /(?:\/Users\/|\/home\/|[A-Za-z]:\\{1,2}Users\\{1,2})(\.\.\.|<name|[A-Za-z0-9_][A-Za-z0-9_.-]*)/g
+  /(?:\\?\/(?:Users|USERS|home)\\?\/|[A-Za-z]:\\{1,2}Users\\{1,2})(\.\.\.|<name|[A-Za-z0-9_][A-Za-z0-9_.-]*)/g
 const LOCAL_SHAPES = [
-  { name: 'temporary folder', re: /\/var\/folders\/[\w+-]{2}\/[\w+-]{6,}/ },
+  {
+    name: 'temporary folder',
+    re: /\/var\/folders\/[\w+-]{2}\/[\w+-]{6,}|\/tmp\/claude-\d+/,
+  },
+  { name: 'Claude folder', re: /(?<![A-Za-z0-9-])-Users-(?!name-)[a-z][a-z0-9_.]*-[a-z]/ },
+  // a mounted disk named like a person's or a company's, and a computer named after its owner
+  { name: 'volume path', re: /(?<![\w.~-])\/Volumes\/[A-Z][A-Za-z0-9]{2,}/ },
+  {
+    name: 'computer name',
+    re: /(?<![A-Za-z0-9/])[A-Z][a-z]+s-(?:MacBook|iMac|Mac-mini|Mac-Studio)/,
+  },
   {
     name: 'token',
     re: /gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|sk-ant-[\w-]{16,}|npm_[A-Za-z0-9]{36}|AIza[\w-]{35}|AKIA[A-Z0-9]{16}|glpat-[\w-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|xox[abprs]-[\w-]{10,}|hooks\.slack\.com\/services\/T[A-Za-z0-9]{4,}/,

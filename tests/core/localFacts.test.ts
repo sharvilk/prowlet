@@ -5,7 +5,7 @@ import { factsOf, useThisComputer, withoutLocalFacts, NO_FACTS } from '../../src
 import type { LocalFacts } from '../../src/core/localFacts.js'
 import { validateFindings, scrubText } from '../../src/core/findings.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { redactHomePaths } from '../../src/core/redact.js'
+import { redactHomePaths, redactSecrets } from '../../src/core/redact.js'
 
 // Invented facts, handed in as values: nothing here is read from the machine.
 export const FACTS: LocalFacts = factsOf({
@@ -200,6 +200,81 @@ describe('what this computer is never leaves it', () => {
       const ms = performance.now() - start
       assert.ok(ms < 500, `${JSON.stringify(unit)} took ${Math.round(ms)} ms`)
     }
+  })
+})
+
+describe('the narrower spellings and longer names', () => {
+  const out = (text: string, facts: LocalFacts = FACTS): string =>
+    withoutLocalFacts(text, facts).text
+
+  it('takes the first label of a longer computer name', () => {
+    for (const hostName of ['riley-mbp.corp.acme.com', 'rileys-mbp.lan']) {
+      const facts = factsOf({ hostName })
+      const label = hostName.split('.')[0]!
+      for (const text of [`on ${label} today`, `on ${label.toUpperCase()}.local today`]) {
+        assert.equal(out(text, facts), 'on REDACTED-computer-name today', text)
+      }
+    }
+  })
+
+  it('gives every checkout path of one word its own path', () => {
+    const root = '/private/var/folders/j_/abc123/T/prowlet-workspaces/run-Ab12Cd/tree'
+    assert.equal(out(`${root}/a.ts|${root}/b.ts`), 'a.ts|b.ts')
+    assert.equal(out(`src/a.ts:${root}/src/b.ts`), 'src/a.ts:src/b.ts')
+    assert.equal(out(`file://${root}/a.ts;-I${root}/inc`), 'a.ts;-Iinc')
+  })
+
+  it('takes a one-part folder of PRowlet by value, as a rooted path only', () => {
+    const facts = factsOf({ temp: '/scratch', stateFolder: '/prowl' })
+    assert.equal(
+      out('in /scratch/x and /prowl', facts),
+      'in REDACTED-temp-path and REDACTED-state-path',
+    )
+    assert.equal(out('src/scratch/x and api/prowl', facts), 'src/scratch/x and api/prowl')
+    assert.equal(out('in /tmp/x', factsOf({ temp: '/tmp' })), 'in /tmp/x')
+  })
+
+  it('takes a computer name in either Unicode form', () => {
+    const name = 'jos\u00e9s-macbook-pro'
+    for (const hostName of [name, name.normalize('NFD')]) {
+      for (const text of [name, name.normalize('NFD')]) {
+        assert.equal(out(text, factsOf({ hostName })), 'REDACTED-computer-name')
+      }
+    }
+  })
+
+  it('takes the home folder across code marks and a line break', () => {
+    for (const text of ['/Users/`riley`/x', '/Users/\nriley/x', '/Users/**riley**/x']) {
+      assert.ok(!out(text).includes('riley'), out(text))
+    }
+  })
+
+  it('takes the home folder under a volume, a variable or a mount', () => {
+    for (const text of [
+      '/Volumes/Macintosh HD/Users/riley/x',
+      '$ROOT/Users/riley/x',
+      '/mnt/host/Users/riley/x',
+      'error:\\n/Users/riley/x',
+    ]) {
+      assert.ok(!out(text).includes('riley'), out(text))
+    }
+  })
+
+  it('replaces a fact in code where it stands, and drops the field only for a home path', () => {
+    useThisComputer(FACTS)
+    assert.equal(
+      scrubText('run(); // on Rileys-MacBook-Pro', 'code')!.text,
+      'run(); // on REDACTED-computer-name',
+    )
+    assert.equal(scrubText('open("/Users/riley/x")', 'code')!.text, 'REDACTED-home-file-contents')
+    useThisComputer(NO_FACTS)
+  })
+
+  it('reads a long run of addresses in linear time', () => {
+    const text = `${'a://a:b'.repeat(11000).slice(0, 65536)}@`
+    const start = performance.now()
+    redactSecrets(text)
+    assert.ok(performance.now() - start < 50 * 4)
   })
 })
 

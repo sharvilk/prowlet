@@ -37,7 +37,6 @@ import type { RedactionKinds } from './redact.js'
 import {
   HOME_EVIDENCE_REMOVED,
   SECRET_EVIDENCE_REMOVED,
-  hasHomePath,
   addKinds,
   redactHomePaths,
   redactSecrets,
@@ -371,8 +370,9 @@ function cleanOnce(input: string): Round {
 }
 
 // Code keeps its text. A home path anywhere in it, as written or as it would read with its character
-// references and escapes decoded, drops the field whole: it quotes a file from outside the checkout. A
-// secret is replaced where it stands. Replacing inside the raw text can cut a character reference in
+// references and escapes decoded, drops the field whole: it quotes a file from outside the checkout. Another
+// fact of this computer is replaced where it stands, unless only the decoded view shows it. A secret is
+// replaced where it stands. Replacing inside the raw text can cut a character reference in
 // half and leave the rest of a token without its prefix, so when the decoded view shows a secret and
 // the field holds any reference or escape at all, the field is dropped whole instead.
 function cleanCode(input: string, keepIndent = false): Scrubbed {
@@ -381,9 +381,14 @@ function cleanCode(input: string, keepIndent = false): Scrubbed {
   const hidden = { ...stripped, text: inRepositoryWords(removeSuggestionFences(stripped.text)) }
   const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
   const decoded = stripHidden(decodeProse(hidden.text))
-  const local = [hidden.text, decoded.text].find(hasHomePath)
-  if (local !== undefined) {
-    const kind = Object.keys(redactHomePaths(local).kinds)[0] ?? 'home-path'
+  const written = redactHomePaths(hidden.text)
+  const read = redactHomePaths(decoded.text)
+  if (
+    'home-path' in written.kinds ||
+    'home-path' in read.kinds ||
+    (written.count === 0 && read.count > 0)
+  ) {
+    const kind = Object.keys({ ...read.kinds, ...written.kinds })[0] ?? 'home-path'
     return {
       text: HOME_EVIDENCE_REMOVED,
       signals: { ...signals, homePaths: 1, redactionKinds: { [kind]: 1 } },
@@ -398,9 +403,17 @@ function cleanCode(input: string, keepIndent = false): Scrubbed {
       }
     }
   }
-  const plain = redactSecrets(hidden.text)
+  const plain = redactSecrets(written.text)
   const text = keepIndent ? trimDiagram(plain.text) : plain.text.trim()
-  return { text, signals: { ...signals, secrets: plain.count, redactionKinds: plain.kinds } }
+  return {
+    text,
+    signals: {
+      ...signals,
+      homePaths: written.count,
+      secrets: plain.count,
+      redactionKinds: addKinds(written.kinds, plain.kinds),
+    },
+  }
 }
 
 /** A diagram's lines with trailing space removed and blank lines at its start and end dropped; indentation stays. */
