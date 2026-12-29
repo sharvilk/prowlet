@@ -72,6 +72,9 @@ export const DEFAULT_TIMEOUTS: Timeouts = {
   cloneMs: 30 * MINUTE,
 }
 
+/** How many of its tries a review may spend being cut off by the service dying before it is given up; not a setting. */
+export const MAX_INTERRUPTED_STARTS = 3
+
 export const DEFAULT_RETRIES: Retries = {
   claimAttempts: 3,
   readAttempts: 3,

@@ -96,7 +96,7 @@ changes stands, and no file is of a sensitive kind (workflows, dependencies, mig
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
 confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed
-and nothing new at that level. Closing the pull request without merging does not take it back: a closed pull request cannot
+and nothing new at that level. **Decided**, for the next release: closing the pull request without merging does not take it back: a closed pull request cannot
 merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
 `keep_review_days`, PRowlet stops watching and leaves the request there for you to dismiss.
 
@@ -328,6 +328,22 @@ comments through four read-only tools.
 **Why off.** It was safe in every test. In three pairs of reviews with and without it, each side found one problem worth
 fixing that nobody had raised, and most of the extra findings repeated what was already said on the pull request. It
 stays an option until a larger comparison says otherwise.
+
+### A pull request whose files cannot be checked out as they are is left to you
+
+**Decided.** It is not reviewed when its files come to more than 2 GiB, 200,000 files or a third of the free disk space,
+when two of its names are one on your disk (they differ only in case or Unicode form), or when the disk cannot store a
+name. It is not tried again, and you are told.
+
+**Why.** A review of one file in place of another could approve code nobody read, and a small pull request can name far
+more than a disk holds.
+
+### A check is only replaced by the same check run again
+
+**Decided.** Two checks of one name both count unless GitHub's facts show they are one job, so a failure is never hidden
+by another job's success.
+
+**Why.** A wrong approval is the worst thing it can do in your name.
 
 ## Cost
 

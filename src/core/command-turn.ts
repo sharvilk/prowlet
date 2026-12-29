@@ -41,7 +41,9 @@ import {
   failureSentence,
   shortSha,
   watchFailureDetail,
+  INTERRUPTED_REASON,
 } from './history.js'
+import { MAX_INTERRUPTED_STARTS } from './giveUp.js'
 import { headWatch } from './headWatch.js'
 import { APPROVAL_UNRECORDED_SENTENCE, approvalWatchedAtHead } from './approvalHolds.js'
 import {
@@ -519,11 +521,29 @@ export function releaseInterruptedReviews(
   const { finished: requesting, keep } = finishLoggedRequests(state, now)
   const unrecorded = [...late, ...fresh]
   const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep, ...held]
+  let givenUp = 0
   const interrupted = store.releaseInterrupted(
     now,
     (at) => localDay(at, config.schedule.timeZone),
     stuck,
+    {
+      maxAttempts: MAX_INTERRUPTED_STARTS,
+      reason: INTERRUPTED_REASON,
+      notification: (job) => {
+        givenUp++
+        return needsYouNotification(job, failureSentence(INTERRUPTED_REASON), now, false)
+      },
+    },
   )
+  if (givenUp > 0) {
+    logEvent(state, {
+      kind: 'review_failed',
+      repo: null,
+      number: null,
+      headSha: null,
+      detail: `${givenUp} ${givenUp === 1 ? 'review' : 'reviews'} given up: PRowlet stopped unexpectedly while reviewing, ${MAX_INTERRUPTED_STARTS} times`,
+    })
+  }
   if (unconfirmed > 0) {
     logEvent(state, {
       kind: 'review_requeued',
@@ -1504,6 +1524,7 @@ export async function claimAndReview(
     failure.kind === 'prompt-too-large' ||
     failure.kind === 'review-md-hit' ||
     failure.kind === 'unreadable-tree' ||
+    failure.kind === 'files-too-large' ||
     failure.kind === 'sanitize-failed' ||
     failure.kind === 'outside-read'
   ) {

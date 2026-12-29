@@ -3905,7 +3905,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
-    releaseInterrupted(now, dayOf, keep = []) {
+    releaseInterrupted(now, dayOf, keep = [], limit) {
       for (const id of keep) {
         if (!Number.isSafeInteger(id)) throw new StoreError('a kept job id must be an integer')
       }
@@ -3920,6 +3920,31 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
                ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
               dayOf(row['updated_at'] as number),
             )
+          }
+        }
+        if (limit !== undefined) {
+          // a review the service dies in is a try like a failed one, so it cannot be started for ever
+          run(`UPDATE jobs SET attempts = attempts + 1 WHERE state = 'reviewing'${except}`)
+          const spent = all(
+            `SELECT id, repo, number, head_sha, title FROM jobs
+             WHERE state = 'reviewing' AND attempts >= ?${except}`,
+            limit.maxAttempts,
+          )
+          for (const row of spent) {
+            run(
+              `UPDATE jobs SET state = 'failed', failure = ?, updated_at = ? WHERE id = ?`,
+              limit.reason,
+              now,
+              row['id'] as number,
+            )
+            const job = {
+              jobId: row['id'] as number,
+              repo: row['repo'] as string,
+              number: row['number'] as number,
+              headSha: row['head_sha'] as string,
+              title: row['title'] as string,
+            }
+            insertNotification(limit.notification(job), null)
           }
         }
         return run(

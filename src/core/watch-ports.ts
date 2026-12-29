@@ -58,7 +58,12 @@ import type { Severity } from './findings.js'
 import type { ReviewVerdict } from './publication-types.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
-import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
+import type {
+  NewNotification,
+  NotifiedJob,
+  StoredNotification,
+  WaitingNotification,
+} from './notifications.js'
 import type { UsagePause } from './usageLimit.js'
 import type { NotifyKind } from './notifyEvent.js'
 
@@ -1084,12 +1089,18 @@ export type WatchStore = NotificationStore & {
    * count, the day its claim fell on, as an aborted review is: a crash does not cost the cap. A job
    * that crashed between its claim and its count takes back a count it never made, which can cost
    * another review of that day its count (never below 0). A job whose id is in `keep` stays `reviewing`, and its count
-   * stays on the day.
+   * stays on the day. With `limit`, each interruption is counted in the job's attempts, and a job that reaches
+   * `maxAttempts` ends `failed` with `reason` and its notice, not put back; those are not in the number returned.
    */
   releaseInterrupted(
     now: number,
     dayOf?: (claimedAt: number) => string,
     keep?: readonly number[],
+    limit?: {
+      maxAttempts: number
+      reason: string
+      notification: (job: NotifiedJob) => NewNotification
+    },
   ): number
   /**
    * Puts back to `queued`, with attempts at 0, the job of each pull request that finished `done` in a

@@ -532,7 +532,7 @@ over ordinary review failures, below).
 
  a `budget` failure (a pass ended on `review_budget_usd`) never reaches onFailure either: the job ends `failed` at once, with no second attempt and no breaker count, and the owner is told which setting to raise. A `too-big` failure (the diff is over `max_diff_chars` or past the size the pre-trust scan reads, the commit text is past the scan's sizes, or the pull request has more commits than `max_commits`, when that is set) never reaches onFailure: a `prompt-too-large` failure (the stream carried a `prompt_as_file` event) is handled the same way, with its own fixed notification sentence; the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
- and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
+ and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit or two names the volume keeps as one), a `files-too-large` failure (the tree is past the checkout's size or file limit; see `src/ports/README.md`) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
 ```
 
@@ -947,7 +947,7 @@ to `breakerFailure`:
  together count once, with the rest noted (see "With two or more places" above)
 ```
 
-Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, and `sanitize-failed` when instruction files were left) never reach it. The state is
+Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, `files-too-large`, and `sanitize-failed` when instruction files were left) never reach it. The state is
 the key `breaker` ([../ports/README.md](../ports/README.md)), read tolerantly: a stored value that is not a whole breaker is
 the initial state. `decide` takes the hold as `breakerUntil`; `status` shows the `raised` flag as a `condition` row.
 A stored hold is read as ending at most 60 minutes (the longest hold) from now, and the shorter end is written back, like the usage pause's 8-days-from-now cap, so a clock set back by some time does not add that time to a hold. Three, and "from a second job", were chosen so that one bad pull request is ended by its own attempts before the breaker acts.
@@ -1726,7 +1726,7 @@ did not run".
 | `big_stopped` | Claude stopped answering after something was read, so no more parts were started | a part could not be read |
 | `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
 | `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
-| `big_installed` | a changed path under `node_modules` | it changes installed packages |
+| `big_installed` | a changed path under `node_modules`, written in any case | it changes installed packages |
 | `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish (not a top-up list: `big_unopened` says what it left unread) | one of the checks did not finish |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
@@ -8821,11 +8821,13 @@ it. Where an app is named, only a check run from that app (`app.id`) does. Anoth
 status, or run that names no app, cannot be told apart (statuses carry no app id), so that context is `unknown`: it fails
 closed instead of waiting for something that will never match.
 
-**Checks.** The latest entry per job wins (the highest id; the later in the list on a tie). A job is a check run's
-`check_suite.id`, name and app (a re-run of a job stays in its suite), or a status context. Every GitHub Actions run has
-the same app, so the same job name in two workflows, or in a push run and a pull request run, is two suites and both
-count: any failure fails. A run with no suite id is never merged with another (a re-run of it can stay failing; that
-fails closed). An entry with a missing or malformed id is `unknown` and is never merged away. The order:
+**Checks.** Two entries are one job, of which the highest id wins (the later in the list on a tie), only when they are
+two check runs with the same `check_suite.id`, name, app and `external_id`, or two statuses of one context. A suite can
+hold two jobs of one name, so a name is not enough: any failure among runs that cannot be told to be one job fails. A
+run with no suite id or no external id is never merged with another (a re-run of it, if GitHub listed both, stays
+failing; that fails closed). GitHub's list of a commit's check runs already holds only the latest attempt of a re-run
+job (`filter=latest`, its default); an Actions re-run has a new id, address and external id, so those facts could not
+join the two. An entry with a missing or malformed id is `unknown` and is never merged away. The order:
 
 1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required,
    startup_failure and stale for runs; failure and error for statuses). `stale` is a check run GitHub marked
@@ -9019,6 +9021,10 @@ do not show what survives a power loss.
 There are no leases with an expiry: a claimed job is `reviewing` until its own process ends it, and only a restart or
 `run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
+
+A job is not put back for ever. Each time it is found `reviewing` at a start counts as one of its tries, and at the third
+it ends `failed` with the needs-you notice "PRowlet stopped unexpectedly three times while reviewing it, so it is not
+started again; review it yourself". Asking for the review again starts it with no tries counted.
 
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
 the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job

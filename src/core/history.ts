@@ -55,6 +55,8 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
   'sanitize-failed': 'the checkout could not be made safe to read; review it yourself',
   'unreadable-tree':
     "the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself",
+  'files-too-large':
+    'the files of this pull request are too large to check out; review it yourself',
   'spawn-failed': 'Claude could not be started',
   'pull-unreadable': "the pull request's text could not be read from GitHub for the review",
   'review-md-hit':
@@ -85,6 +87,9 @@ export function engineReason(kind: EngineFailureKind): string {
   return `${ENGINE_REASON}${kind}`
 }
 
+/** The reason stored on a job whose review was running every time the service died. */
+export const INTERRUPTED_REASON = 'interrupted'
+
 /**
  * The reason stored on a job whose review ran past its budget: `engine:budget:<dollars>` with the budget
  * that was set, so the sentence can name it and a changed budget is told from the one that failed. No
@@ -113,7 +118,7 @@ export const BIG_BUDGET_START = 'every part of this large pull request ran out o
 
 /** The failures that say no review can be made as things stand, so their words differ on the owner's own pull request. */
 const CANNOT_REVIEW =
-  /^engine:(?:big-budget|budget|too-big|prompt-too-large|scan-overflow|sanitize-failed|unreadable-tree|review-md-hit|outside-read)(?::|$)/
+  /^engine:(?:big-budget|budget|too-big|prompt-too-large|scan-overflow|sanitize-failed|unreadable-tree|files-too-large|review-md-hit|outside-read)(?::|$)/
 const SPLIT_IT = /^engine:(?:too-big|prompt-too-large|scan-overflow)$/
 
 /**
@@ -132,6 +137,9 @@ function storedSentence(stored: string | null): string {
   if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
   if (stored === APPROVAL_UNRECORDED_REASON || stored === APPROVAL_UNTOLD_REASON) {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
+  }
+  if (stored === INTERRUPTED_REASON) {
+    return 'PRowlet stopped unexpectedly three times while reviewing it, so it is not started again; review it yourself'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
   const big = BIG_BUDGET_REASON.exec(stored)

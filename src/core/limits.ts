@@ -91,6 +91,15 @@ export const DEFAULT_ASKS_PER_DAY = 50
 /** What the repository's instruction files may take in a prompt until the owner sets `prompt_repo_memory_chars`. */
 export const DEFAULT_PROMPT_REPO_MEMORY_CHARS = 24_000
 
+/**
+ * The most a checkout may write, whatever the repository: git keeps one blob once however many names it has, so a small
+ * pull request can name a tree that fills a disk. A checkout also never takes more than one part in
+ * `CHECKOUT_FREE_SPACE_SHARE` of what is free on the volume it writes to.
+ */
+export const CHECKOUT_MAX_BYTES = 2 * 1024 ** 3
+export const CHECKOUT_MAX_FILES = 200_000
+export const CHECKOUT_FREE_SPACE_SHARE = 3
+
 /** Every limit off. */
 export const NO_LIMITS: Limits = {
   maxDiffChars: null,

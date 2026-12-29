@@ -850,7 +850,10 @@ describe('workspace: treePaths', () => {
     const head = await git(repo, 'rev-parse', 'HEAD')
 
     const ws = nodeWorkspace(nodeProcesses, env, dir)
-    const checkout = await ws.checkout(join(repo, '.git'), head)
+    // a partial checkout: a volume that ignores case cannot hold the twins themselves
+    const checkout = await ws.checkout(join(repo, '.git'), head, undefined, {
+      only: ['one', 'link'],
+    })
     assert.ok(checkout.ok)
     if (!checkout.ok) return
     const paths = await ws.treePaths(checkout.value.root)
@@ -1004,5 +1007,167 @@ describe('workspace: fileFacts', () => {
   it('throws for a path outside the tree', async () => {
     const root = join(dir, 'facts-kinds')
     await assert.rejects(ws.fileFacts(root, '../facts/text.js'), /leaves the tree/)
+  })
+})
+
+/** A repository with one commit whose tree `mktree` made from the given lines, so any name can be in it. */
+async function treeCommit(
+  name: string,
+  lines: (blob: string, subtree: (entries: string) => Promise<string>) => Promise<string>,
+): Promise<{ repo: string; head: string }> {
+  const repo = join(dir, name)
+  await mkdir(repo, { recursive: true })
+  await git(repo, 'init', '-q')
+  await writeFile(join(repo, 'seed.txt'), 'x'.repeat(1000))
+  const blob = await git(repo, 'hash-object', '-w', 'seed.txt')
+  const make = async (input: string): Promise<string> => {
+    const ran = await nodeProcesses.run('git', ['mktree'], {
+      cwd: repo,
+      env,
+      timeoutMs: 30_000,
+      stdin: input,
+    })
+    assert.equal(ran.exit.code, 0, ran.stderr)
+    return ran.stdout.trim()
+  }
+  const tree = await make(await lines(blob, make))
+  const head = await git(
+    repo,
+    '-c',
+    'user.name=p',
+    '-c',
+    'user.email=p@example.invalid',
+    'commit-tree',
+    tree,
+    '-m',
+    name,
+  )
+  return { repo, head }
+}
+const file = (blob: string, name: string): string => `100644 blob ${blob}\t${name}\n`
+const folder = (tree: string, name: string): string => `040000 tree ${tree}\t${name}\n`
+
+/** Whether the temporary folder's volume takes `a` and `A` for one name, as macOS does unless set up otherwise. */
+async function ignoresCase(): Promise<boolean> {
+  await writeFile(join(dir, 'case-probe'), '')
+  return exists(join(dir, 'CASE-PROBE'))
+}
+
+const kindOf = (result: { ok: boolean; failure?: { kind: string } }): string =>
+  result.ok ? 'ok' : (result.failure?.kind ?? '')
+
+describe('workspace: names one volume cannot hold side by side', () => {
+  const cases: [string, Parameters<typeof treeCommit>[1]][] = [
+    ['two files by case', async (b) => file(b, 'A.ts') + file(b, 'a.ts')],
+    [
+      'two folders by case',
+      async (b, make) =>
+        folder(await make(file(b, 'x')), 'Dir') + folder(await make(file(b, 'y')), 'dir'),
+    ],
+    [
+      'a file against a folder',
+      async (b, make) => folder(await make(file(b, 'guide.md')), 'Docs') + file(b, 'docs'),
+    ],
+    [
+      'a folder against a file',
+      async (b, make) => file(b, 'Docs') + folder(await make(file(b, 'guide.md')), 'docs'),
+    ],
+    [
+      'two Unicode forms',
+      async (b) =>
+        file(b, `caf${String.fromCharCode(0xe9)}`) + file(b, `cafe${String.fromCharCode(0x301)}`),
+    ],
+  ]
+  for (const [label, lines] of cases) {
+    it(`${label}: the checkout ends as an unreadable tree`, async (t) => {
+      if (!(await ignoresCase())) return t.skip('this volume keeps the two names apart')
+      const { repo, head } = await treeCommit(`twins-${label.replaceAll(' ', '-')}`, lines)
+      const temp = join(dir, `temp-${label.replaceAll(' ', '-')}`)
+      const result = await nodeWorkspace(nodeProcesses, env, temp).checkout(
+        join(repo, '.git'),
+        head,
+      )
+      assert.equal(kindOf(result), 'unreadable-tree', JSON.stringify(result))
+      assert.deepEqual(await readdir(join(temp, WORKSPACE_FOLDER)), [])
+    })
+  }
+
+  it('a name that is not UTF-8 ends as an unreadable tree', async () => {
+    const { repo, head } = await treeCommit('not-utf8', async (b) => file(b, '"b\\377f"'))
+    const ws = nodeWorkspace(nodeProcesses, env, join(dir, 'temp-not-utf8'))
+    assert.equal(kindOf(await ws.checkout(join(repo, '.git'), head)), 'unreadable-tree')
+  })
+
+  for (const [label, code] of [
+    ['an unassigned character', 0x378],
+    ['a noncharacter', 0xffff],
+  ] as const) {
+    it(`a name with ${label} the volume refuses ends as an unreadable tree`, async (t) => {
+      if (process.platform !== 'darwin') return t.skip('only macOS refuses it')
+      const { repo, head } = await treeCommit(`refused-${code}`, async (b) =>
+        file(b, `x${String.fromCharCode(code)}`),
+      )
+      const ws = nodeWorkspace(nodeProcesses, env, join(dir, `temp-refused-${code}`))
+      assert.equal(kindOf(await ws.checkout(join(repo, '.git'), head)), 'unreadable-tree')
+    })
+  }
+
+  it('root names that begin with two dots are inside the tree', async () => {
+    const { repo, head } = await treeCommit(
+      'two-dots',
+      async (b, make) =>
+        file(b, '..x') +
+        `120000 blob ${b.slice(0, 40)}\t..l\n` +
+        folder(await make(file(b, '.env')), '..d'),
+    )
+    const ws = nodeWorkspace(nodeProcesses, env, join(dir, 'temp-two-dots'))
+    const result = await ws.checkout(join(repo, '.git'), head)
+    assert.ok(result.ok, JSON.stringify(result))
+    const { root } = result.value
+    await ws.apply(root, planSanitize(await ws.list(root)))
+    assert.deepEqual(findViolations(await ws.list(root)), [])
+    assert.equal((await ws.fileFacts(root, '..x')).regular, true)
+    await ws.dispose(root)
+  })
+})
+
+describe('workspace: a tree too large to check out', () => {
+  const thirty = async () =>
+    treeCommit('thirty', async (b) =>
+      Array.from({ length: 30 }, (_, n) => file(b, `f${n}`)).join(''),
+    )
+  /** git, noting each command it is asked for. */
+  const noting = (seen: string[]) => ({
+    run: (...args: Parameters<typeof nodeProcesses.run>) => {
+      seen.push(args[1].includes('checkout-index') ? 'write' : 'other')
+      return nodeProcesses.run(...args)
+    },
+  })
+
+  for (const [label, limits] of [
+    ['bytes', { maxBytes: 29_999, maxFiles: 100 }],
+    ['files', { maxBytes: 1_000_000, maxFiles: 29 }],
+  ] as const) {
+    it(`thirty names of one blob past the limit in ${label} write no file`, async () => {
+      const { repo, head } = await thirty()
+      const temp = join(dir, `temp-large-${label}`)
+      const seen: string[] = []
+      const ws = nodeWorkspace({ ...nodeProcesses, ...noting(seen) }, env, temp, limits)
+      const result = await ws.checkout(join(repo, '.git'), head)
+      assert.equal(kindOf(result), 'files-too-large', JSON.stringify(result))
+      assert.equal(seen.includes('write'), false)
+      assert.deepEqual(await readdir(join(temp, WORKSPACE_FOLDER)), [])
+    })
+  }
+
+  it('a partial checkout counts only its own files', async () => {
+    const { repo, head } = await thirty()
+    const ws = nodeWorkspace(nodeProcesses, env, join(dir, 'temp-large-only'), {
+      maxBytes: 2_000,
+      maxFiles: 2,
+    })
+    const result = await ws.checkout(join(repo, '.git'), head, undefined, { only: ['f1', 'f2'] })
+    assert.ok(result.ok, JSON.stringify(result))
+    await ws.dispose(result.value.root)
   })
 })

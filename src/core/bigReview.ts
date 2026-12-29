@@ -24,7 +24,7 @@
 // nothing has been read; after that, no more parts start, and what was read is posted and never approved. A failed pass
 // of a part's top-up is not counted among them.
 
-import { bigFacts, isBig } from './bigFacts.js'
+import { bigFacts, isBig, installedAt } from './bigFacts.js'
 import type { BigBar, BigFile } from './bigFacts.js'
 import { keptPlanOf, lookedAt, parseDiagnosis, planBig, planFrom } from './bigPlan.js'
 import type { BigPlan } from './bigPlan.js'
@@ -1032,8 +1032,8 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
   const nothingClose = files.size === 0
   const nothingLooked = nothingClose && !done.skimmedSeen
   const unseen = skimmed > 0 && !done.skimmedSeen
-  const installed = [...files.keys(), ...plan.skimmed.map((f) => f.path)].some((path) =>
-    path.split('/').includes('node_modules'),
+  const installed = [...files.keys(), ...plan.skimmed.map((f) => f.path)].some(
+    (path) => installedAt(path.split('/')) >= 0,
   )
   const unfinished = done.unfinished || (!nothingClose && !done.acrossDone) || unchecked
   const holds: [boolean, BigHold][] = [

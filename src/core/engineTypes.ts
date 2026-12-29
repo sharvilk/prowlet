@@ -49,6 +49,7 @@ export type FailureKind =
   | 'prompt-too-large'
   | 'sanitize-failed'
   | 'unreadable-tree'
+  | 'files-too-large'
   | 'spawn-failed'
   | 'pull-unreadable'
   | 'review-md-hit'

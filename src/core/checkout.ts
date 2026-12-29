@@ -10,9 +10,11 @@
 //   git --git-dir <clone> rev-parse --git-path objects   ─► the clone's object folder (never `-C`, which can walk up to another repository)
 //   git init --template=                (private folder) ─► an empty repository, no hooks, no config
 //   git read-tree <commit>                               ─► the index, objects read via the alternate
+//   git ls-tree -r -l <commit>                           ─► every file's size and name, before anything is written
 //   git checkout-index --all --prefix=<tree>/            ─► the files
 //   (with a path list: git checkout-index -z --stdin ...  ─► only those files, named literally)
 
+import { CHECKOUT_FREE_SPACE_SHARE, CHECKOUT_MAX_BYTES, CHECKOUT_MAX_FILES } from './limits.js'
 import { cleanPath } from './pathEnv.js'
 
 export type GitCommand = {
@@ -146,6 +148,103 @@ export function lsTreeCommand(commit: string, env: Record<string, string>): GitC
     args: [...BASE, 'ls-tree', '-r', '-t', '-z', '--name-only', commit],
     env,
   }
+}
+
+/**
+ * Lists every file of `commit` with its size. With `core.quotepath` on, a name that is not plain ASCII comes out as
+ * escaped bytes, so its bytes can be checked: decoded as text they could not.
+ */
+export function treeSizesCommand(commit: string, env: Record<string, string>): GitCommand {
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('the commit is not 40 hex digits')
+  return {
+    name: 'ls-tree',
+    args: [...BASE, '-c', 'core.quotepath=true', 'ls-tree', '-r', '-l', '--full-tree', commit],
+    env,
+  }
+}
+
+const ESCAPES: Readonly<Record<string, number>> = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  '\\': 92,
+}
+
+/** A name as git quotes it, back to the text it stands for; null when its bytes are not valid UTF-8. */
+export function unquoteName(name: string): string | null {
+  if (!name.startsWith('"')) return name
+  const bytes: number[] = []
+  const body = name.slice(1, -1)
+  for (let at = 0; at < body.length; at++) {
+    if (body[at] !== '\\') {
+      bytes.push(body.charCodeAt(at))
+      continue
+    }
+    const next = body[at + 1] ?? ''
+    if (next >= '0' && next <= '7') {
+      bytes.push(Number.parseInt(body.slice(at + 1, at + 4), 8))
+      at += 3
+    } else {
+      bytes.push(ESCAPES[next] ?? next.charCodeAt(0))
+      at += 1
+    }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(bytes))
+  } catch {
+    return null
+  }
+}
+
+/** What a checkout may write. */
+export type CheckoutLimits = { maxBytes: number; maxFiles: number }
+
+export const DEFAULT_CHECKOUT_LIMITS: CheckoutLimits = {
+  maxBytes: CHECKOUT_MAX_BYTES,
+  maxFiles: CHECKOUT_MAX_FILES,
+}
+
+/**
+ * Why the files of a `treeSizesCommand` listing must not be written, or null when they may be. `only` narrows the
+ * check to the paths a partial checkout writes. `freeBytes` is what the volume written to has free.
+ */
+export function checkoutRefusal(
+  listing: string,
+  limits: CheckoutLimits,
+  freeBytes: number,
+  only?: ReadonlySet<string>,
+): 'files-too-large' | 'unreadable-tree' | null {
+  const most = Math.min(limits.maxBytes, freeBytes / CHECKOUT_FREE_SPACE_SHARE)
+  let files = 0
+  let bytes = 0
+  let badName = false
+  for (const line of listing.split('\n')) {
+    const tab = line.indexOf('\t')
+    if (tab < 0) continue
+    const name = unquoteName(line.slice(tab + 1))
+    if (only !== undefined && (name === null || !only.has(name))) continue
+    badName ||= name === null
+    files++
+    // a submodule has no size: it comes out as an empty folder
+    bytes += Number(line.slice(0, tab).split(/ +/)[3]) || 0
+  }
+  if (files > limits.maxFiles || bytes > most) return 'files-too-large'
+  return badName ? 'unreadable-tree' : null
+}
+
+/**
+ * True when a path the checkout wrote is not in the folder under that very name. On a volume that ignores case or
+ * Unicode form, two paths of a commit that differ only so, at any part, or a file and a folder of one name, leave
+ * one of them in place of the other.
+ */
+export function missingFromDisk(wrote: readonly string[], onDisk: readonly string[]): boolean {
+  const present = new Set(onDisk)
+  return wrote.some((path) => !present.has(path))
 }
 
 const MAX_NAME_BYTES = 255

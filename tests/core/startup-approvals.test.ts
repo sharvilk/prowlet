@@ -642,3 +642,24 @@ describe('a review a crash left with an approval record at start-up', () => {
     real.close()
   })
 })
+
+describe('a review that is running every time the service dies', () => {
+  it('is put back twice and given up at the third start, with a notice', async () => {
+    const store = await newStore()
+    queue(store, OLD)
+    for (const tries of [1, 2]) {
+      assert.ok(store.claimNext(T0 - 50_000), `try ${tries}`)
+      start(store)
+      assert.equal(store.listJobs(['queued']).length, 1)
+    }
+    assert.ok(store.claimNext(T0 - 50_000))
+    start(store)
+    assert.deepEqual(store.listJobs(['queued', 'reviewing']), [])
+    assert.equal(store.listJobs(['failed']).length, 1)
+    const told = store.listRecent(10).filter((n) => n.kind === 'needs_you')
+    assert.equal(told.length, 1)
+    assert.match(told[0]?.summary ?? '', /stopped unexpectedly three times/)
+    assert.equal(store.claimNext(T0), undefined)
+    store.close()
+  })
+})

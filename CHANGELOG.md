@@ -16,8 +16,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
   dismissal, a fix, or once the pull request has stayed closed for `keep_review_days`, when PRowlet stops watching and
   leaves the request for you to dismiss.
 
+### Security
+
+- A review cannot read `~/.claude.json` or the shell start files.
+- A checkout has a limit: 2 GiB, 200,000 files, or a third of the free space, whichever comes first. A pull request past
+  it is left to you.
+
 ### Fixed
 
+- Two check runs of one name no longer count as one, so a failure stays a failure.
+- A commit with two names the disk keeps as one, or with a name it cannot store, is left to you as unreadable.
+- A file whose name begins with two dots is checked out like any other.
+- Installed packages hold an approval of a large pull request whatever the case of `node_modules`.
+- A review that the service dies in three times is given up, with a notice.
 - Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
   settled and nothing else at that level is there.
 
