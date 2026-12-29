@@ -8,6 +8,7 @@ import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { FONT_FILES } from '../../src/core/localApi.js'
+import { pageCss } from './pageCss.js'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
@@ -957,7 +958,7 @@ describe('the page file', () => {
   })
 
   it('has no glow or scanlines, and every animation is off when the system asks for less motion', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.equal(/text-shadow|repeating-linear-gradient/.test(css), false)
     assert.match(
       css,
@@ -966,7 +967,7 @@ describe('the page file', () => {
   })
 
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
     assert.match(css, /\n#side-lists\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
@@ -990,7 +991,7 @@ describe('the page file', () => {
   })
 
   it('hides the frame and Refresh once signed out, and has the frame regions and the owl', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.match(
       css,
       /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] #refresh[^{]*\{\s*display: none;/,
@@ -3438,7 +3439,7 @@ describe('the frame as built', () => {
   })
 
   describe('the stylesheet', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     const root = /:root\s*\{([^]*?)\n\}/.exec(css)?.[1] ?? ''
     const token = (name: string): string | undefined =>
       new RegExp(`${name}:\\s*([^;]+);`).exec(root)?.[1]?.trim()
@@ -3447,7 +3448,7 @@ describe('the frame as built', () => {
     it('defines the tokens the frame is laid out with', () => {
       assert.equal(token('--topbar-height'), '42px')
       assert.equal(token('--sidebar-width'), '232px')
-      assert.equal(token('--accent'), '#62e08f')
+      assert.equal(token('--accent'), '#5fe08c')
       assert.match(token('--font-sans') ?? '', /^'Inter',/)
       assert.match(token('--font-mono') ?? '', /^'JetBrains Mono',/)
       assert.equal(token('--hov'), undefined, 'the unused alias is gone')
@@ -3549,13 +3550,18 @@ describe('the frame as built', () => {
       )
     })
 
-    it('ends with the reduced-motion rule, so nothing after it can move', () => {
-      const reduced = css.lastIndexOf('@media (prefers-reduced-motion: reduce)')
+    it('has a reduced-motion rule that no other rule can outrank, so nothing can move', () => {
+      const own = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+      const reduced = own.lastIndexOf('@media (prefers-reduced-motion: reduce)')
       assert.ok(reduced > 0)
-      assert.equal(css.slice(reduced).match(/@media/g)?.length, 1)
       assert.match(
-        css.slice(reduced).trim(),
+        own.slice(reduced).trim(),
         /^@media \(prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation: none !important;[^}]*\}\s*\}$/,
+      )
+      // Only an !important of its own could win over that rule, whichever sheet it is in.
+      assert.equal(
+        css.replace(own.slice(reduced), '').match(/(animation|transition)[^;{}]*!important/g),
+        null,
       )
     })
   })

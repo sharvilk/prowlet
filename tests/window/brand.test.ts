@@ -5,11 +5,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { pageCss } from './pageCss.js'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 const read = (name: string): string => readFileSync(join(FOLDER, name), 'utf8')
 const html = read('index.html')
-const css = read('window.css')
+const css = pageCss(FOLDER)
 const favicon = read('favicon.svg')
 
 const PALETTE = {
@@ -141,7 +142,9 @@ describe('the owl animations', () => {
     assert.ok(at >= 0, 'a reduced-motion rule exists')
     const reduced = css.slice(at)
     assert.match(reduced, /\*\s*\{[^}]*animation: none !important;/)
-    assert.equal(css.indexOf('@keyframes', at), -1, 'no animation is defined after the switch-off')
+    // The sheets after this one add movement of their own; only an !important there could outrank the switch-off.
+    const block = /@media \(prefers-reduced-motion: reduce\) \{\s*\*[^}]*\}\s*\}/g
+    assert.equal(css.replace(block, '').match(/(animation|transition)[^;{}]*!important/g), null)
   })
 })
 

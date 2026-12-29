@@ -67,6 +67,26 @@ const ATTRIBUTES = new Set([
   'data-retry',
 ])
 
+/** The drawings the window builds: their elements belong to SVG, and take these attributes besides the ones above. */
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'line', 'rect'])
+const SVG_ATTRIBUTES = new Set([
+  'viewBox',
+  'preserveAspectRatio',
+  'focusable',
+  'width',
+  'height',
+  'transform',
+  'd',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+])
+
 /** What a control of the Ask tab may carry: what it does, and which question and source it means. */
 const ASK_VERB = /^(send|retry|earlier|(starter|again|cancel):\d{1,16}|source:\d{1,16}:\d{1,2})$/
 
@@ -82,9 +102,19 @@ export function h(tag, attrs, ...children) {
 /** Builds the element for a node in `doc`. Text is always a text node; an attribute outside the fixed list, or a link outside the two allowed kinds, is dropped. */
 export function toDom(doc, node) {
   if (typeof node === 'string' || typeof node === 'number') return doc.createTextNode(String(node))
-  const element = doc.createElement(node.tag)
+  const drawing = SVG_TAGS.has(node.tag)
+  const element = drawing
+    ? // the drawing namespace is read from the page's own owl
+      doc.createElementNS(doc.querySelector('svg').namespaceURI, node.tag)
+    : doc.createElement(node.tag)
   for (const [name, value] of Object.entries(node.attrs)) {
-    if (!ATTRIBUTES.has(name) || value === null || value === undefined || value === false) continue
+    if (
+      !(ATTRIBUTES.has(name) || (drawing && SVG_ATTRIBUTES.has(name))) ||
+      value === null ||
+      value === undefined ||
+      value === false
+    )
+      continue
     const text = String(value)
     if (name === 'href' && !safeHref(text)) continue
     if (name === 'target' && text !== '_blank') continue

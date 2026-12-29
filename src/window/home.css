@@ -1,0 +1,740 @@
+/* Home: the screen at #/. Loaded after window.css, which holds the tokens, the frame and the shared parts. */
+
+/* Home */
+main > .home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  overflow: hidden;
+}
+.kpi {
+  padding: var(--space-14) var(--space-16);
+  border-right: 1px solid var(--line);
+}
+.kpi:last-child {
+  border-right: 0;
+}
+.kpi p {
+  margin: 0;
+}
+.kpi-l {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.kpi-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px var(--space-10);
+  margin-top: var(--space-4);
+}
+.kpi-v {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.kpi-v.amber {
+  color: var(--amber);
+}
+.kpi-n {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.kpi-s {
+  margin-top: var(--space-4);
+  font-size: 12px;
+  color: var(--text-3);
+}
+.alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--alert-line);
+  border-radius: var(--radius-panel);
+  background: var(--alert-bg);
+  color: var(--alert-text);
+}
+.alert-text {
+  margin: 0;
+  font-size: 14px;
+}
+.alert-acts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.alert .btn {
+  border-color: var(--alert-button-line);
+  background: transparent;
+  color: var(--alert-text);
+}
+.home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--space-16);
+  align-items: start;
+}
+.home-main,
+.home-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.home .panel {
+  margin: 0;
+  border-radius: var(--radius-panel);
+}
+.home .panel > h2.ph {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--space-14) var(--space-16) var(--space-8);
+  font: 600 15px var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+  background: transparent;
+  border-bottom: 0;
+}
+.ph-n {
+  font: 400 12px var(--font-sans);
+  color: var(--text-3);
+}
+.home .panel-text {
+  padding: var(--space-8) var(--space-16) var(--space-14);
+}
+.list-tabs {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  padding: 0 var(--space-16);
+  border-bottom: 1px solid var(--line);
+}
+/* The tabs wrap among themselves, so "View all" stays at the end of their first line. */
+.list-tabs-in {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0 var(--space-18);
+}
+.ltab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-12) 0 var(--space-10);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font: 13px var(--font-sans);
+  cursor: pointer;
+}
+.ltab.on {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.ltab:hover {
+  color: var(--text);
+}
+.ltab-n {
+  color: var(--text-3);
+  font: 12px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.view-all {
+  flex: none;
+  font-size: 12px;
+}
+.groups,
+.grp-rows,
+.now-rows,
+.done-rows,
+.chart {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.grp {
+  border-bottom: 1px solid var(--line-row);
+}
+.grp:last-child {
+  border-bottom: 0;
+}
+.grp.open {
+  background: var(--panel-active);
+}
+.grp-h {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-16);
+}
+.grp-toggle {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-10);
+  padding: var(--space-6) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 14px var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.grp-name {
+  flex: none;
+  font-weight: 600;
+}
+.grp-n {
+  flex: none;
+  color: var(--text-2);
+  font: 13px var(--font-mono);
+}
+.grp-meta {
+  flex: 1;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.chev {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(-45deg);
+}
+.grp.open .chev {
+  transform: rotate(45deg);
+}
+.grp-rows {
+  padding: 0 0 var(--space-4);
+}
+.grp-row,
+.now-row {
+  display: grid;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--line-row);
+}
+.grp-row {
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
+}
+.grp-row .repo,
+.now-row .repo {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-2);
+  text-decoration: none;
+}
+/* A repository name is cut in the middle only when its row has no room: the start gives way first, with an ellipsis; the
+   end of the repository's name and the "#number" keep their room. `--keep` (set from `data-keep`) is the width in
+   characters of what is kept, in the monospace font, so the number is as wide as its own text, never a fixed width.
+   The parts are inline, so the text of a row still reads in one line. */
+.repo,
+.rlabel,
+.label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rhead {
+  display: inline-block;
+  max-width: calc(100% - var(--keep, 0ch));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+/* A browser that rounds in CSS sizes the start to whole characters, so the ellipsis sits against the kept end instead of
+   leaving the part of a character the box has over as a blank. One that does not keeps the box as it was. */
+@supports (width: round(down, 10px, 1px)) {
+  .rhead {
+    max-width: round(down, calc(100% - var(--keep, 0ch)), 1ch);
+  }
+}
+.tw td .repo {
+  max-width: 320px;
+}
+/* An underline is not drawn through an inline-block, so the start of a name gets its own. */
+.tw a.repo .rhead,
+.grp-row .repo:hover .rhead,
+.now-row .repo:hover .rhead,
+.lrow .repo:hover .rhead {
+  text-decoration: underline;
+}
+.grp-row .repo:hover,
+.now-row .repo:hover {
+  color: var(--text-strong);
+  text-decoration: underline;
+}
+.who {
+  color: var(--text-2);
+}
+.grp-more {
+  margin: 0;
+  padding: var(--space-8) var(--space-16) var(--space-12);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.row-menu {
+  position: relative;
+}
+.row-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.row-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu-pop {
+  position: absolute;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+  padding: var(--space-8);
+  border-radius: var(--radius-code);
+  background: var(--control);
+  box-shadow: var(--shadow-dialog);
+}
+.menu-pop .btn {
+  text-align: center;
+}
+.now-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-12);
+  padding: var(--space-6) var(--space-16);
+  border-top: 0;
+}
+.now-row .ttl {
+  grid-column: 1 / -1;
+  color: var(--text-sidebar);
+}
+.now-row .own-waits {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
+.grp-hint {
+  margin: 0;
+  padding: var(--space-6) var(--space-16) var(--space-8);
+  color: var(--text-3);
+  font-size: 12px;
+}
+.next {
+  border-top: 1px solid var(--line-row);
+  margin-top: var(--space-8);
+}
+.next-h {
+  margin: 0;
+  padding: var(--space-10) var(--space-16) 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+/* Home's panel is narrow at 1280: the title keeps its room on the first line, and the kind with its severities has the
+   line under it. */
+.home .recent-row {
+  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) 90px auto;
+  grid-template-areas:
+    'ref ttl when menu'
+    '. kind kind kind';
+  row-gap: var(--space-2);
+  border-top: 1px solid var(--line-row);
+  padding: var(--space-8) var(--space-16);
+}
+.home .recent-row > :first-child {
+  grid-area: ref;
+}
+.home .recent-row > .ttl {
+  grid-area: ttl;
+}
+.home .recent-row > .kind-cell {
+  grid-area: kind;
+}
+.home .recent-row > .when {
+  grid-area: when;
+}
+.home .recent-row > .row-menu {
+  grid-area: menu;
+}
+.chart {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16) 0;
+}
+.col.partial .bars {
+  opacity: 0.6;
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-6);
+}
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 150px;
+}
+.bar {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--radius-bar) var(--radius-bar) 0 0;
+}
+.bar.arr {
+  background: var(--bar-neutral);
+}
+.bar.rev {
+  background: var(--accent);
+}
+.hr {
+  color: var(--text-3);
+  font: 11px var(--font-mono);
+  text-align: center;
+}
+.legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-10) var(--space-16) var(--space-14);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.legend .mk:not(:first-child) {
+  margin-left: var(--space-8);
+}
+.done-rows {
+  padding: 0 var(--space-16) var(--space-14);
+}
+.done-row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-4) 0;
+  color: var(--text-sidebar);
+}
+.track {
+  display: block;
+  height: 6px;
+  border-radius: var(--radius-bar);
+  background: var(--track-2);
+  overflow: hidden;
+}
+.fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-bar);
+}
+.fill.blue {
+  background: var(--blue);
+}
+.fill.purple {
+  background: var(--purple);
+}
+.fill.green {
+  background: var(--accent);
+}
+.fill.grey {
+  background: var(--bot);
+}
+.fill.amber {
+  background: var(--amber);
+}
+.fill.coral {
+  background: var(--coral);
+}
+.done-n {
+  color: var(--text);
+  font: 13px var(--font-mono);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bar.h0 {
+  height: 0%;
+}
+.bar.h1 {
+  height: 5%;
+}
+.bar.h2 {
+  height: 10%;
+}
+.bar.h3 {
+  height: 15%;
+}
+.bar.h4 {
+  height: 20%;
+}
+.bar.h5 {
+  height: 25%;
+}
+.bar.h6 {
+  height: 30%;
+}
+.bar.h7 {
+  height: 35%;
+}
+.bar.h8 {
+  height: 40%;
+}
+.bar.h9 {
+  height: 45%;
+}
+.bar.h10 {
+  height: 50%;
+}
+.bar.h11 {
+  height: 55%;
+}
+.bar.h12 {
+  height: 60%;
+}
+.bar.h13 {
+  height: 65%;
+}
+.bar.h14 {
+  height: 70%;
+}
+.bar.h15 {
+  height: 75%;
+}
+.bar.h16 {
+  height: 80%;
+}
+.bar.h17 {
+  height: 85%;
+}
+.bar.h18 {
+  height: 90%;
+}
+.bar.h19 {
+  height: 95%;
+}
+.bar.h20 {
+  height: 100%;
+}
+.fill.w0 {
+  width: 0%;
+}
+.fill.w1 {
+  width: 5%;
+}
+.fill.w2 {
+  width: 10%;
+}
+.fill.w3 {
+  width: 15%;
+}
+.fill.w4 {
+  width: 20%;
+}
+.fill.w5 {
+  width: 25%;
+}
+.fill.w6 {
+  width: 30%;
+}
+.fill.w7 {
+  width: 35%;
+}
+.fill.w8 {
+  width: 40%;
+}
+.fill.w9 {
+  width: 45%;
+}
+.fill.w10 {
+  width: 50%;
+}
+.fill.w11 {
+  width: 55%;
+}
+.fill.w12 {
+  width: 60%;
+}
+.fill.w13 {
+  width: 65%;
+}
+.fill.w14 {
+  width: 70%;
+}
+.fill.w15 {
+  width: 75%;
+}
+.fill.w16 {
+  width: 80%;
+}
+.fill.w17 {
+  width: 85%;
+}
+.fill.w18 {
+  width: 90%;
+}
+.fill.w19 {
+  width: 95%;
+}
+.fill.w20 {
+  width: 100%;
+}
+.home-grid > :first-child {
+  container: home-list / inline-size;
+}
+/* A narrow list panel draws its tabs closer and says "All 14", so the link stays on their line; "View" is still read. */
+@media (min-width: 900px) {
+  @container home-list (max-width: 720px) {
+    .list-tabs {
+      gap: var(--space-8);
+      padding: 0 var(--space-12);
+    }
+    .list-tabs-in {
+      gap: 0 var(--space-8);
+    }
+    .ltab {
+      gap: var(--space-4);
+      font-size: 12.5px;
+    }
+    .view-all {
+      position: relative;
+    }
+    .view-all-view {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+    .view-all-all {
+      text-transform: capitalize;
+    }
+  }
+}
+@media (min-width: 900px) {
+  @container home-list (max-width: 740px) {
+    .grp-row {
+      grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 48px auto;
+      grid-template-areas:
+        'ref ttl when menu'
+        '. who when menu';
+      row-gap: var(--space-2);
+    }
+    .grp-row > :nth-child(1) {
+      grid-area: ref;
+    }
+    .grp-row > :nth-child(2) {
+      grid-area: ttl;
+    }
+    .grp-row > :nth-child(3) {
+      grid-area: who;
+    }
+    .grp-row > :nth-child(4) {
+      grid-area: when;
+    }
+    .grp-row > :nth-child(5) {
+      grid-area: menu;
+    }
+  }
+}
+@media (max-width: 1099px) {
+  .home-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 899px) {
+  .alert {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .kpi {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .grp-row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'ref ttl when menu'
+      '. who when menu';
+    gap: var(--space-2) var(--space-12);
+  }
+  .grp-row > :nth-child(1) {
+    grid-area: ref;
+  }
+  .grp-row > :nth-child(2) {
+    grid-area: ttl;
+  }
+  .grp-row > :nth-child(3) {
+    grid-area: who;
+  }
+  .grp-row > :nth-child(4) {
+    grid-area: when;
+  }
+  .grp-row > :nth-child(5) {
+    grid-area: menu;
+  }
+  /* narrow: the title has a line of its own, so it never squeezes the repository's name */
+  .home .recent-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'ref menu'
+      'ttl ttl'
+      'kind when';
+    gap: var(--space-2) var(--space-12);
+  }
+  .grp-meta {
+    display: none;
+  }
+}
+
+/* Home's finished rows: the kind and its severities share a cell; the "queued again" tag has its own line under the row. */
+.kind-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-8);
+  min-width: 0;
+}
+.recent-row .again-line {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.act-hidden {
+  margin: 0 0 var(--space-8);
+}
+.linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.linkish:hover {
+  color: var(--text-strong);
+}

@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { pageCss } from './pageCss.js'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
@@ -1183,7 +1184,7 @@ describe('the Home tab and the Home screen do not share a class', () => {
   })
 
   it('scopes the screen rule to the main element, with no rule for a bare .home', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.doesNotMatch(css, /^\.home\s*[{,]/m)
     assert.doesNotMatch(css, /,\s*\.home\s*\{/)
     assert.match(css, /^main > \.home \{/m)

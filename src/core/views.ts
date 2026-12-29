@@ -44,6 +44,7 @@ import type { UsageTotals } from './usage.js'
 import type { FindingsView } from './findingDismissals.js'
 import type { NotificationCounts, OwnReview, StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
+  WatchFailure,
   EventKind,
   QueuedJob,
   QueueState,
@@ -174,7 +175,7 @@ export type HealthView = {
   /** When the last watch pass ran (ms); null before any. */
   lastCheckAt: number | null
   /** What went wrong in the last watch pass (a rate limit, a sign-in that GitHub refused, no network), in PRowlet's own sentence, and when; null when the last pass worked. */
-  lastFailure: { sentence: string; at: number } | null
+  lastFailure: { sentence: string; at: number; kind: WatchFailure['kind'] } | null
   /** When the oldest review now running was claimed (ms); null when none is running. */
   reviewingSince: number | null
   /** Reviewing is paused: by the owner, or by PRowlet because the usage limit kept coming back. */
@@ -235,7 +236,11 @@ export function healthView(input: HealthInput): HealthView {
     lastFailure:
       state.lastFailure === null
         ? null
-        : { sentence: watchFailureDetail(state.lastFailure), at: state.lastFailure.at },
+        : {
+            sentence: watchFailureDetail(state.lastFailure),
+            at: state.lastFailure.at,
+            kind: state.lastFailure.kind,
+          },
     reviewingSince: jobs
       .filter((j) => j.state === 'reviewing')
       .reduce<number | null>(

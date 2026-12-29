@@ -27,6 +27,35 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
   the timer itself (its decisions are `pulseSucceeded`, `pulseFailed` and `readFailed`, which are tested), the dialog's `close` event and the real 403 flow in a browser.
 - Anything visual (layout, colour) is outside this file; the screens below are described by what they say.
 
+The styles are one sheet for what every screen shares and one per area, linked by `index.html` in this order. A new
+sheet or script is added to `index.html` and to `PAGE_FILES` and `PAGE_ROUTES` in `src/core/localApi.ts`.
+
+```
+window.css   tokens, reset, frame, shared parts, the reduced-motion rule
+owl.css      the owl and what moves with its state
+home.css     Home
+lists.css    needs you, finished lists, backlog, people, bots
+pull.css     one pull request and its Ask tab
+screens.css  activity, usage, memory, settings, the palette, the dialogs
+```
+
+Three scripts hold what screens are built from, as plain functions returning node trees:
+
+```
+parts.js   card, strip of numbers, two-line rows, chip, findings mark, tabs in a track,
+           filter pills, banner, foot message, buttons, value bar, empty list with the owl
+icons.js   every icon, as SVG paths; decoration, so a button with only an icon is named
+owl.js     the owl's ten states, their words, and its drawing with the ring of sixty marks
+```
+
+Their looks are the "Shared parts" rules of `window.css` and `owl.css`. A drawing's elements are made in the SVG
+namespace of the page's own owl, and take only the drawing attributes `toDom` lists.
+
+`owlState` of `owl.js` follows the order of the menu bar's icon (`iconFor` in `src/core/menubar-model.ts`); a test holds
+the two together for every combination of facts. A failed GitHub check carries its kind in `health.lastFailure`, so a
+sign-in that expired is a problem and a lost network is "Trying again". These parts are not on a screen yet: the header's
+owl and every screen are still drawn by `render.js`, `home.js` and the other view files.
+
 ## The frame
 
 Every screen sits in the same frame, drawn from one `/api/inbox` reply (the screen's own data comes from its own
