@@ -434,12 +434,17 @@ number in `config.toml`:
   asked for by hand does not wait for that.
 - A change to `config.toml` waits for the reviews under way: nothing new starts until they have ended, then it applies.
 - Your Claude seat reaches its limit sooner. The day's cap, quiet hours, your pause and the usage limit hold as before.
+- When failures in a row have paused reviews, they start again one at a time until one works, so an outage of hours does
+  not use up the tries of every pull request. Until then a queued one shows no reason for its wait.
 - Each review beyond the first is estimated to take about 0.3 to 0.5 GB more memory. The estimate comes from single
   reviews; several at once were not measured.
 
 With 2 or more, `prowlet status` says `next  2 of 3 reviews are running`, and the window and `prowlet queue` say why a
-queued one waits: `waits for a free place`, `waits for its review now running`, `waits for the big review now running`
-or `your own, leaving one place free`. The menu's top line says `Reviewing 2 pull requests`. `prowlet run --once`
+queued one waits: `waits for a free place`, `waits for its review now running`, `waits for the big review now running`,
+`your own, leaving one place free`, `tries again when the reviews beside it end` (it failed while they ran), or `waits for
+a review a restart left behind`. The last one is a review whose `claude` would not end when PRowlet was stopped: it keeps
+its place until the next start that can clear it, and if it was of a pull request of your own, with 2 places your others
+wait for that start too. The menu's top line says `Reviewing 2 pull requests`. `prowlet run --once`
 reviews one.
 
 ### What gets posted
@@ -1195,7 +1200,8 @@ again) and never posts or approves. The one exception is a stream that also hold
 not refuse: that ends as a forbidden tool and is retried through the circuit breaker. Any other failure of the engine is an ordinary failure: retried up to
 `claim_attempts` times, and three in a row from at least two pull requests pause reviews for 15 minutes, then 30, then
 60 (the circuit breaker). With several reviews at once, failures of reviews that ran together count once, and reviews
-still pause after no more failed reviews than three plus `reviews_at_once`.
+still pause after no more failed reviews than three plus `reviews_at_once`; after such a pause they start one at a time
+until one works.
 
 Each clone is a full bare clone of the repository, and a review adds nothing lasting to it: the copies of a pull request
 a review fetched are dropped when the review ends, and git tidies the clone (never while a review is reading it).
