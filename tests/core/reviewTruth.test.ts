@@ -45,7 +45,7 @@ function facts(): Facts {
       signals: {} as CleanedFinding['signals'],
       title: `Title ${id}q`,
       body: `Body of ${id}.`,
-      path: pick(PATHS),
+      path: chance(0.05) ? 'gone/old.ts' : pick(PATHS),
       line,
       endLine: null,
       severity: pick(severities),
