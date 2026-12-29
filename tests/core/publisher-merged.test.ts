@@ -192,7 +192,8 @@ describe('the last look on a merged pull request', () => {
     assert.deepEqual((w.commented()[0]?.body ?? '').split('\n').slice(0, 3), [
       MERGED_TITLE,
       '',
-      NOTHING,
+      // a nit is listed below, so the review does not say that nothing needs a follow-up
+      'None of the comments needs a follow-up right away.',
     ])
     assert.match(w.commented()[0]?.body ?? '', /<summary>1 nit<\/summary>/)
   })
