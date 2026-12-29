@@ -1,6 +1,7 @@
 // Concise findings: the prompts ask for short text and an optional diagram, the validator keeps or drops a diagram,
 // and the publisher posts a nit as one line (`nit_detail`) and a diagram inside an inert fence (`diagrams`).
 
+import { fileLink } from '../helpers/reviewBody.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -307,15 +308,17 @@ describe('a posted nit and diagram', () => {
     return { ...make(), nits: [kept, general], folded: { n: [other], m: [other] } }
   }
   const ALSO = 'The same problem also shows at `src/a.ts:40`.'
+  /** The general nit as the review's own list writes it, with what stands under it. */
+  const listedNit = (...under: string[]): string =>
+    `- ${fileLink(REPO, HEAD, 'src/a.ts')} title m\n${under.map((part) => `  ${part}`).join('\n\n')}`
+  const alsoListed = (): string => `The same goes for ${fileLink(REPO, HEAD, 'src/a.ts', 40)}.`
 
   it('posts a nit as its place, title and first sentence under "short", inline and in the list, when nits are not folded', async () => {
     for (const settings of [{}, { nitDetail: 'short' as const }]) {
       const call = await post(settings, folded(LONG_NIT))
       assert.ok(!call.body.includes('The old name'), 'only the first sentence')
       assert.ok(
-        call.body.includes(
-          `- \`src/a.ts\` **nit: title m**\n\n  Rename it to match the file.\n\n  ${ALSO}`,
-        ),
+        call.body.includes(listedNit('Rename it to match the file.', alsoListed())),
         call.body,
       )
       assert.equal(
@@ -376,25 +379,22 @@ describe('a posted nit and diagram', () => {
   it('posts a nit with no folded places as its place, title and first sentence only', async () => {
     const call = await post({}, { ...make(), nits: make().nits })
     assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${NIT_BODY}`)
-    assert.ok(call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${NIT_BODY}`), call.body)
+    assert.ok(call.body.includes(listedNit(NIT_BODY)), call.body)
   })
 
   it('posts a nit as its place and title, and the folded places, under "title"', async () => {
     const call = await post({ nitDetail: 'title' }, folded(LONG_NIT))
     assert.ok(!call.body.includes('Rename it'), call.body)
-    assert.ok(call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${ALSO}`), call.body)
+    assert.ok(call.body.includes(listedNit(alsoListed())), call.body)
     assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${ALSO}`)
     const plain = await post({ nitDetail: 'title' })
-    assert.ok(plain.body.includes('- `src/a.ts` **nit: title m**\n'), plain.body)
+    assert.ok(plain.body.includes(`- ${fileLink(REPO, HEAD, 'src/a.ts')} title m\n\n`), plain.body)
     assert.equal(plain.comments.find((c) => c.line === 20)?.body, '**nit: title n**')
   })
 
   it('posts a nit with its whole body under "full"', async () => {
     const call = await post({ nitDetail: 'full' }, folded(LONG_NIT))
-    assert.ok(
-      call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${LONG_NIT}\n\n  ${ALSO}`),
-      call.body,
-    )
+    assert.ok(call.body.includes(listedNit(LONG_NIT, alsoListed())), call.body)
     assert.equal(
       call.comments.find((c) => c.line === 20)?.body,
       `**nit: title n**\n\n${LONG_NIT}\n\n${ALSO}`,
