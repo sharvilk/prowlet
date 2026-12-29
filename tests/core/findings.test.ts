@@ -2,13 +2,20 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { parseDiff } from '../../src/core/diffParse.js'
-import { REASON_LIMIT, parseFindings, parseVerdicts } from '../../src/core/passOutput.js'
+import {
+  REASON_LIMIT,
+  parseFindings,
+  parseFindingsKeeping,
+  parseVerdicts,
+} from '../../src/core/passOutput.js'
+import { MAX_OUTSIDE_DIFF } from '../../src/core/outsideDiff.js'
 import {
   LIMITS,
   generalFindings,
   NO_SIGNALS,
   isAboveNit,
   validateFindings,
+  validateFindingsKeeping,
 } from '../../src/core/findings.js'
 import type { RejectionReason } from '../../src/core/findings.js'
 import { SMALL_DIFF, finding, rawFinding, scrubbed } from '../findingFixtures.js'
@@ -599,5 +606,61 @@ describe('a verdict reason that is too long is rejected, not cut', () => {
         'verdict 1: its reason is over 2000 characters once cleaned',
       )
     }
+  })
+})
+
+describe('validateFindingsKeeping', () => {
+  const keep = (...items: unknown[]) => validateFindingsKeeping({ findings: items }, diff, source)
+  const bad = rawFinding('f2', { line: 'eleven' })
+
+  it('keeps the exact findings and counts the rest, with the first reason and position', () => {
+    const r = keep(rawFinding('f1'), bad, rawFinding('f3', { severity: 'huge' }), rawFinding('f4'))
+    assert.ok(r.ok)
+    assert.deepEqual(
+      r.value.findings.map((f) => f.id),
+      ['f1', 'f4'],
+    )
+    assert.deepEqual(r.leftOut, { count: 2, reason: 'bad-line' })
+  })
+
+  it('says nothing was left out of an exact answer, and gives what validateFindings gives', () => {
+    const r = keep(rawFinding('f1'))
+    assert.ok(r.ok)
+    assert.equal('leftOut' in r, false)
+    assert.deepEqual(r, run(rawFinding('f1')))
+  })
+
+  it('lets a later entry use the id of one that was left out, and not of one that was kept', () => {
+    const r = keep(rawFinding('f1', { line: 0 }), rawFinding('f1'), rawFinding('f1'))
+    assert.ok(r.ok)
+    assert.equal(r.value.findings.length, 1)
+    assert.equal(r.leftOut?.count, 2)
+  })
+
+  it('keeps the limit on findings outside the diff', () => {
+    const outside = Array.from({ length: MAX_OUTSIDE_DIFF + 2 }, (_, i) =>
+      rawFinding(`f${i}`, { path: `docs/elsewhere${i}.md`, line: null }),
+    )
+    const r = keep(...outside)
+    assert.ok(r.ok)
+    assert.equal(r.value.findings.length, MAX_OUTSIDE_DIFF)
+    assert.deepEqual([r.leftOut?.count, r.leftOut?.reason], [2, 'path-not-in-diff'])
+  })
+
+  it('still rejects an answer that is wrong as a whole', () => {
+    const many = Array.from({ length: LIMITS.findings + 1 }, (_, i) => rawFinding(`f${i}`))
+    for (const [raw, reason] of [
+      [[], 'not-an-object'],
+      [{ notes: [] }, 'no-findings-list'],
+      [{ findings: many }, 'too-many-findings'],
+    ] as const) {
+      const r = validateFindingsKeeping(raw, diff, source)
+      assert.ok(!r.ok)
+      assert.equal(r.rejection.reason, reason)
+    }
+    assert.deepEqual(parseFindingsKeeping('no json here', diff, source), {
+      ok: false,
+      unusable: 'not-json',
+    })
   })
 })

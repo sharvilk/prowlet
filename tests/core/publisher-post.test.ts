@@ -173,7 +173,7 @@ describe('the body and footer of a posted review', () => {
         `- title g: ${at('src/a.ts')}`,
         '  body g',
         '',
-        'Checks are still running; approval waits for them.',
+        'Checks are still running.',
         '',
         '<details>',
         '<summary>1 nit</summary>',

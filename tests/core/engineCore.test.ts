@@ -140,6 +140,8 @@ describe('engine environment', () => {
         'CLAUDE_CODE_PROMPT_CACHE_TTL',
         'CLAUDE_CODE_DISABLE_CLAUDE_MDS',
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+        'CLAUDE_CODE_DISABLE_ATTACHMENTS',
+        'CLAUDE_CODE_DISABLE_FILE_MENTIONS',
       ],
     )
     assert.equal(out.PATH, '/usr/bin')
@@ -158,8 +160,10 @@ describe('engine environment', () => {
         .filter((n) => !n.startsWith('GIT_CONFIG_'))
         .sort(),
       [
+        'CLAUDE_CODE_DISABLE_ATTACHMENTS',
         'CLAUDE_CODE_DISABLE_AUTO_MEMORY',
         'CLAUDE_CODE_DISABLE_CLAUDE_MDS',
+        'CLAUDE_CODE_DISABLE_FILE_MENTIONS',
         'CLAUDE_CODE_PROMPT_CACHE_TTL',
         'HOME',
         'LANG',
@@ -207,6 +211,17 @@ describe('engine environment', () => {
       assert.equal(out.CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1')
     }
     assert.equal(engineEnv({ CLAUDE_CODE_EFFORT_LEVEL: 'low' }).CLAUDE_CODE_EFFORT_LEVEL, undefined)
+  })
+
+  it('gives a pass no file that its prompt only names, whatever the shell says', () => {
+    for (const source of [
+      {},
+      { CLAUDE_CODE_DISABLE_ATTACHMENTS: '', CLAUDE_CODE_DISABLE_FILE_MENTIONS: '' },
+    ]) {
+      const out = engineEnv(source, [...ENGINE_ENV_ALLOW, ...Object.keys(source)])
+      assert.equal(out.CLAUDE_CODE_DISABLE_ATTACHMENTS, '1')
+      assert.equal(out.CLAUDE_CODE_DISABLE_FILE_MENTIONS, '1')
+    }
   })
 
   it('leaves out a listed name that is unset', () => {

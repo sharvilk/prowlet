@@ -59,7 +59,8 @@ Comment review. A report is in scope when it concerns:
   with a hidden character in an added line is never approved. A way past the scan
   using any of these, a way to make the allowance hide an order, or a hidden character in an added line that the model
   is shown unmarked in the diff or that does not keep the pull request from being approved, is in scope.
-- **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
+- **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout, or to be
+  given a file that a pull request's text only names.
 - **The lookup tools** (`[review] lookups`, off unless set): a way to make one read anything but the history of a file
   of the commit under review and what PRowlet read for that review, run a program or reach the network (also through the
   repository's or the clone's configuration, attributes or hooks), see the GitHub token, write anywhere, or get a

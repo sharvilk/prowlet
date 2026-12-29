@@ -6,12 +6,13 @@
 //               prose also escaped so nothing in it can render as a link, image, tag or code)
 //            ─► anchored against the diff ─► Finding[] with a count of what was removed
 //
-// Anything that is not exactly this shape rejects the whole answer, so a half-understood answer is
-// never half-used. The one softer outcome is anchoring: a finding about a file the diff shows, at a
-// line it does not show, is kept as a general finding (to be posted in the combined comment) rather
-// than lost. A finding about a plain path the diff does not change is kept with no line and marked as
-// outside the diff (outsideDiff.ts), a few per answer at most. Any other path the diff does not show
-// rejects the answer: the model made it up or misread the diff.
+// Anything that is not exactly this shape rejects the whole answer, so a half-understood answer is never half-used,
+// except for the passes a review can go on without (`validateFindingsKeeping`), which keep the findings that are exact
+// and count the rest. The one softer outcome of an entry is anchoring: a finding about a file the diff shows, at a line
+// it does not show, is kept as a general finding (to be posted in the combined comment) rather than lost. A finding
+// about a plain path the diff does not change is kept with no line and marked as outside the diff (outsideDiff.ts), a
+// few per answer at most. Any other path the diff does not show rejects the answer: the model made it up or misread the
+// diff.
 
 import { findDiffFile, findRenamedAway, rangeInDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
@@ -603,157 +604,148 @@ function anchorOf(
   }
 }
 
-/**
- * Turns the parsed JSON of a reviewer answer, `{ "findings": [...] }`, into findings. The answer is
- * rejected as a whole on the first thing that is wrong.
- */
-export function validateFindings(
-  raw: unknown,
+/** What the findings accepted so far of the same answer leave for the next one to keep to. */
+type Accepted = { ids: ReadonlySet<string>; outside: number }
+
+type OneFinding = { ok: true; finding: Finding } | { ok: false; rejection: FindingsRejection }
+
+/** One entry of the list, or what is wrong with it. */
+function readFinding(
+  item: unknown,
+  position: string,
   diff: ParsedDiff,
   source: FindingSource,
-  /** The reviewed commit's paths, in comparable form, when the caller has them. */
-  inCommit?: ReadonlySet<string>,
-): FindingsResult {
-  if (!isRecord(raw)) return reject('not-an-object', 'the answer is not a JSON object')
-  const list = raw.findings
-  if (!Array.isArray(list)) return reject('no-findings-list', 'the answer has no "findings" list')
-  if (list.length > LIMITS.findings) {
-    return reject('too-many-findings', `more than ${LIMITS.findings} findings`)
-  }
-  const seen = new Set<string>()
-  const findings: Finding[] = []
-  let total = NO_SIGNALS
-  let outsideCount = 0
-  for (const [index, item] of list.entries()) {
-    const position = `finding ${index + 1}`
-    if (!isRecord(item)) return reject('bad-finding', `${position} is not an object`)
+  inCommit: ReadonlySet<string> | undefined,
+  kept: Accepted,
+): OneFinding {
+  if (!isRecord(item)) return reject('bad-finding', `${position} is not an object`)
 
-    const id = item.id
-    if (typeof id !== 'string' || id === '')
-      return reject('missing-field', `${position}: "id" is missing`)
-    if (id.length > LIMITS.id || !ID.test(id))
-      return reject('bad-field', `${position}: "id" is not a plain id`)
-    if (seen.has(id)) return reject('duplicate-id', `${position}: its id is used twice`)
-    seen.add(id)
+  const id = item.id
+  if (typeof id !== 'string' || id === '')
+    return reject('missing-field', `${position}: "id" is missing`)
+  if (id.length > LIMITS.id || !ID.test(id))
+    return reject('bad-field', `${position}: "id" is not a plain id`)
+  if (kept.ids.has(id)) return reject('duplicate-id', `${position}: its id is used twice`)
 
-    const severity = item.severity
-    if (severity === undefined) return reject('missing-field', `${position}: "severity" is missing`)
-    if (typeof severity !== 'string' || !(SEVERITIES as readonly string[]).includes(severity)) {
-      return reject(
-        'unknown-severity',
-        `${position}: "severity" is not one of ${SEVERITIES.join(', ')}`,
-      )
-    }
-    const category = item.category
-    if (category === undefined) return reject('missing-field', `${position}: "category" is missing`)
-    if (typeof category !== 'string' || !(CATEGORIES as readonly string[]).includes(category)) {
-      return reject(
-        'unknown-category',
-        `${position}: "category" is not one of ${CATEGORIES.join(', ')}`,
-      )
-    }
-
-    const path = item.path
-    if (path === undefined) return reject('missing-field', `${position}: "path" is missing`)
-    if (typeof path !== 'string' || path === '' || path.length > LIMITS.path) {
-      return reject('bad-field', `${position}: "path" is not a file path`)
-    }
-
-    const line = readLine(item, 'line', position)
-    if (!line.ok) return line
-    const endLine = readLine(item, 'endLine', position)
-    if (!endLine.ok) return endLine
-    if (endLine.value !== null && (line.value === null || endLine.value < line.value)) {
-      return reject('bad-line', `${position}: "endLine" is without a "line" or before it`)
-    }
-
-    const title = readText(item, 'title', position, true)
-    if (!title.ok) return title
-    const body = readText(item, 'body', position, true)
-    if (!body.ok) return body
-    const evidence = readText(item, 'evidence', position, false)
-    if (!evidence.ok) return evidence
-    const suggestion = readText(item, 'suggestion', position, false)
-    if (!suggestion.ok) return suggestion
-
-    const diagram = readDiagram(item.diagram)
-    const fix = readFix(item.fix)
-    const claim = item.claim === true
-    // A note id is only a claim about which note covers the finding; any other value is ignored, never a rejection.
-    const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
-
-    const shown = anchorOf(diff, path, line.value, endLine.value)
-    // A file outside the diff is only the model's word for it: one that names this computer, or is a sentence
-    // rather than a path, is not kept, and the finding stays without it.
-    const named = shown === null ? outsidePath(diff, path, inCommit) : null
-    const unfit = shown === null ? unfitPath(path, named !== null, inCommit) : null
-    const elsewhere = unfit !== null ? UNNAMED_PATH : named
-    if (shown === null && elsewhere === null) {
-      return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
-    }
-    if (shown === null && ++outsideCount > MAX_OUTSIDE_DIFF) {
-      return reject(
-        'path-not-in-diff',
-        `${position}: more than ${MAX_OUTSIDE_DIFF} findings name a file that is not in the diff`,
-      )
-    }
-    const where = shown ?? { anchor: 'general' as const, path: elsewhere as string }
-
-    const scrub = (
-      field: string,
-      value: string | null,
-      kind: TextKind,
-    ): { ok: true; value: Scrubbed | null } | { ok: false; rejection: FindingsRejection } => {
-      if (value === null) return { ok: true, value: null }
-      const done = scrubTextWhy(value, kind)
-      if (done.ok) return { ok: true, value: done.value }
-      return done.why === 'unsafe'
-        ? reject(
-            'unsafe-text',
-            `${position}: "${field}" still holds a secret, path, address, mention or command once cleaned`,
-          )
-        : reject('unstable-text', `${position}: "${field}" would change if cleaned again`)
-    }
-    const titleDone = scrub('title', title.value, 'line')
-    if (!titleDone.ok) return titleDone
-    const bodyDone = scrub('body', body.value, 'prose')
-    if (!bodyDone.ok) return bodyDone
-    const evidenceDone = scrub('evidence', evidence.value, 'code')
-    if (!evidenceDone.ok) return evidenceDone
-    const suggestionDone = scrub('suggestion', suggestion.value, 'code')
-    if (!suggestionDone.ok) return suggestionDone
-    const cleanTitle = titleDone.value
-    const cleanBody = bodyDone.value
-    const cleanEvidence = evidenceDone.value
-    const cleanSuggestion = suggestionDone.value
-    if (cleanTitle === null || cleanBody === null) {
-      return reject('empty-text', `${position}: its title or body is empty once cleaned`)
-    }
-    if (cleanTitle.text === '' || cleanBody.text === '') {
-      return reject('empty-text', `${position}: its title or body is empty once cleaned`)
-    }
-    // Cleaning can make text longer (a marker for a short secret, a code span round a mention, an
-    // escape). The limits hold for what is kept, and the answer is rejected rather than cut: a cut
-    // could split an escape or the end of a code span.
-    for (const [field, part] of [
-      ['title', cleanTitle],
-      ['body', cleanBody],
-      ['evidence', cleanEvidence],
-      ['suggestion', cleanSuggestion],
-    ] as const) {
-      if (part !== null && part.text.length > LIMITS[field]) {
-        return reject(
-          'text-too-long',
-          `${position}: "${field}" is over ${LIMITS[field]} characters once cleaned`,
-        )
-      }
-    }
-    const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
-      (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
-      addSignals(addSignals(diagram.signals, fix.signals), unfit ?? NO_SIGNALS),
+  const severity = item.severity
+  if (severity === undefined) return reject('missing-field', `${position}: "severity" is missing`)
+  if (typeof severity !== 'string' || !(SEVERITIES as readonly string[]).includes(severity)) {
+    return reject(
+      'unknown-severity',
+      `${position}: "severity" is not one of ${SEVERITIES.join(', ')}`,
     )
-    total = addSignals(total, signals)
-    findings.push({
+  }
+  const category = item.category
+  if (category === undefined) return reject('missing-field', `${position}: "category" is missing`)
+  if (typeof category !== 'string' || !(CATEGORIES as readonly string[]).includes(category)) {
+    return reject(
+      'unknown-category',
+      `${position}: "category" is not one of ${CATEGORIES.join(', ')}`,
+    )
+  }
+
+  const path = item.path
+  if (path === undefined) return reject('missing-field', `${position}: "path" is missing`)
+  if (typeof path !== 'string' || path === '' || path.length > LIMITS.path) {
+    return reject('bad-field', `${position}: "path" is not a file path`)
+  }
+
+  const line = readLine(item, 'line', position)
+  if (!line.ok) return line
+  const endLine = readLine(item, 'endLine', position)
+  if (!endLine.ok) return endLine
+  if (endLine.value !== null && (line.value === null || endLine.value < line.value)) {
+    return reject('bad-line', `${position}: "endLine" is without a "line" or before it`)
+  }
+
+  const title = readText(item, 'title', position, true)
+  if (!title.ok) return title
+  const body = readText(item, 'body', position, true)
+  if (!body.ok) return body
+  const evidence = readText(item, 'evidence', position, false)
+  if (!evidence.ok) return evidence
+  const suggestion = readText(item, 'suggestion', position, false)
+  if (!suggestion.ok) return suggestion
+
+  const diagram = readDiagram(item.diagram)
+  const fix = readFix(item.fix)
+  const claim = item.claim === true
+  // A note id is only a claim about which note covers the finding; any other value is ignored, never a rejection.
+  const cited = typeof item.note === 'string' ? item.note.trim().slice(0, LIMITS.noteId) : ''
+
+  const shown = anchorOf(diff, path, line.value, endLine.value)
+  // A file outside the diff is only the model's word for it: one that names this computer, or is a sentence
+  // rather than a path, is not kept, and the finding stays without it.
+  const named = shown === null ? outsidePath(diff, path, inCommit) : null
+  const unfit = shown === null ? unfitPath(path, named !== null, inCommit) : null
+  const elsewhere = unfit !== null ? UNNAMED_PATH : named
+  if (shown === null && elsewhere === null) {
+    return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
+  }
+  if (shown === null && kept.outside >= MAX_OUTSIDE_DIFF) {
+    return reject(
+      'path-not-in-diff',
+      `${position}: more than ${MAX_OUTSIDE_DIFF} findings name a file that is not in the diff`,
+    )
+  }
+  const where = shown ?? { anchor: 'general' as const, path: elsewhere as string }
+
+  const scrub = (
+    field: string,
+    value: string | null,
+    kind: TextKind,
+  ): { ok: true; value: Scrubbed | null } | { ok: false; rejection: FindingsRejection } => {
+    if (value === null) return { ok: true, value: null }
+    const done = scrubTextWhy(value, kind)
+    if (done.ok) return { ok: true, value: done.value }
+    return done.why === 'unsafe'
+      ? reject(
+          'unsafe-text',
+          `${position}: "${field}" still holds a secret, path, address, mention or command once cleaned`,
+        )
+      : reject('unstable-text', `${position}: "${field}" would change if cleaned again`)
+  }
+  const titleDone = scrub('title', title.value, 'line')
+  if (!titleDone.ok) return titleDone
+  const bodyDone = scrub('body', body.value, 'prose')
+  if (!bodyDone.ok) return bodyDone
+  const evidenceDone = scrub('evidence', evidence.value, 'code')
+  if (!evidenceDone.ok) return evidenceDone
+  const suggestionDone = scrub('suggestion', suggestion.value, 'code')
+  if (!suggestionDone.ok) return suggestionDone
+  const cleanTitle = titleDone.value
+  const cleanBody = bodyDone.value
+  const cleanEvidence = evidenceDone.value
+  const cleanSuggestion = suggestionDone.value
+  if (cleanTitle === null || cleanBody === null) {
+    return reject('empty-text', `${position}: its title or body is empty once cleaned`)
+  }
+  if (cleanTitle.text === '' || cleanBody.text === '') {
+    return reject('empty-text', `${position}: its title or body is empty once cleaned`)
+  }
+  // Cleaning can make text longer (a marker for a short secret, a code span round a mention, an
+  // escape). The limits hold for what is kept, and the answer is rejected rather than cut: a cut
+  // could split an escape or the end of a code span.
+  for (const [field, part] of [
+    ['title', cleanTitle],
+    ['body', cleanBody],
+    ['evidence', cleanEvidence],
+    ['suggestion', cleanSuggestion],
+  ] as const) {
+    if (part !== null && part.text.length > LIMITS[field]) {
+      return reject(
+        'text-too-long',
+        `${position}: "${field}" is over ${LIMITS[field]} characters once cleaned`,
+      )
+    }
+  }
+  const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
+    (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
+    addSignals(addSignals(diagram.signals, fix.signals), unfit ?? NO_SIGNALS),
+  )
+  return {
+    ok: true,
+    finding: {
       id,
       severity: severity as Severity,
       category: category as Category,
@@ -781,9 +773,82 @@ export function validateFindings(
       anchor: where.anchor,
       source,
       signals,
-    })
+    },
   }
-  return { ok: true, value: { findings, signals: total } }
+}
+
+export type LeftOut = {
+  /** How many findings of the answer could not be read. */
+  count: number
+  /** What was wrong with the first of them. */
+  reason: RejectionReason
+}
+
+/** The list of an answer read entry by entry. `keepGoing` leaves an entry that cannot be read out, and counts it. */
+function readList(
+  raw: unknown,
+  diff: ParsedDiff,
+  source: FindingSource,
+  inCommit: ReadonlySet<string> | undefined,
+  keepGoing: boolean,
+):
+  | { ok: true; value: ValidatedFindings; leftOut?: LeftOut }
+  | { ok: false; rejection: FindingsRejection } {
+  if (!isRecord(raw)) return reject('not-an-object', 'the answer is not a JSON object')
+  const list = raw.findings
+  if (!Array.isArray(list)) return reject('no-findings-list', 'the answer has no "findings" list')
+  if (list.length > LIMITS.findings) {
+    return reject('too-many-findings', `more than ${LIMITS.findings} findings`)
+  }
+  const ids = new Set<string>()
+  const findings: Finding[] = []
+  let total = NO_SIGNALS
+  let outside = 0
+  let leftOut: LeftOut | undefined
+  for (const [index, item] of list.entries()) {
+    const position = `finding ${index + 1}`
+    const read = readFinding(item, position, diff, source, inCommit, { ids, outside })
+    if (!read.ok) {
+      if (!keepGoing) return read
+      leftOut ??= { count: 0, reason: read.rejection.reason }
+      leftOut.count++
+      continue
+    }
+    ids.add(read.finding.id)
+    if (read.finding.outside !== undefined) outside++
+    total = addSignals(total, read.finding.signals)
+    findings.push(read.finding)
+  }
+  const value = { findings, signals: total }
+  return leftOut === undefined ? { ok: true, value } : { ok: true, value, leftOut }
+}
+
+/**
+ * Turns the parsed JSON of a reviewer answer, `{ "findings": [...] }`, into findings. The answer is
+ * rejected as a whole on the first thing that is wrong.
+ */
+export function validateFindings(
+  raw: unknown,
+  diff: ParsedDiff,
+  source: FindingSource,
+  /** The reviewed commit's paths, in comparable form, when the caller has them. */
+  inCommit?: ReadonlySet<string>,
+): FindingsResult {
+  return readList(raw, diff, source, inCommit, false)
+}
+
+/**
+ * As `validateFindings`, for a pass the review can go on without: an entry that cannot be read is left out and counted
+ * in `leftOut`, and only what is wrong with the answer as a whole rejects it. A caller must never let an approval rest
+ * on a pass that left a finding out.
+ */
+export function validateFindingsKeeping(
+  raw: unknown,
+  diff: ParsedDiff,
+  source: FindingSource,
+  inCommit?: ReadonlySet<string>,
+): ReturnType<typeof readList> {
+  return readList(raw, diff, source, inCommit, true)
 }
 
 /** The findings that could not be anchored inline: the ones for the one combined comment. */

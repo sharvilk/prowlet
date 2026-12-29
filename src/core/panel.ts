@@ -102,12 +102,18 @@ import {
   weighsAsSecurity,
   withoutNote,
 } from './findings.js'
-import type { Finding, MustFix, Severity, TextSignals } from './findings.js'
+import type { Finding, LeftOut, MustFix, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
-import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './passOutput.js'
-import type { FollowupAnswer } from './passOutput.js'
+import {
+  parseFindings,
+  parseFindingsKeeping,
+  parseFollowup,
+  parseTiebreak,
+  parseVerdicts,
+} from './passOutput.js'
+import type { FollowupAnswer, Unusable } from './passOutput.js'
 import { holdAgainBySecurity, setAsideByNotes } from './noteAside.js'
-import { makePanelResult } from './panelResult.js'
+import { alsoLost, makePanelResult } from './panelResult.js'
 import type {
   FixedCounts,
   DismissedFinding,
@@ -1366,6 +1372,8 @@ async function runPasses(
     big !== null ? [] : risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
+  /** The trace or a list of the top-up lost a finding, or its answer could not be used: no approval rests on that. */
+  let readingLost = false
   const authorText = {
     ...input,
     paths,
@@ -1420,11 +1428,13 @@ async function runPasses(
       return { ok: false, stage: 'trace', failure: ran.failure }
     }
     const answer = ran.ok
-      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' }, inCommit)
+      ? parseFindingsKeeping(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' }, inCommit)
       : null
     if (ran.ok && answer?.ok) {
       signals = addSignals(signals, answer.value.signals)
-      coverageCalls.push(...ran.value.toolCalls)
+      // a pass that lost a finding proves no file read: what it opened is opened again, as after one that did not finish
+      if (answer.leftOut === undefined) coverageCalls.push(...ran.value.toolCalls)
+      else readingLost = true
       const traced = keepNotesPrivate(answer.value.findings)
       found.push({ lens: 'trace', findings: traced })
       lensRecords.push({
@@ -1433,6 +1443,7 @@ async function runPasses(
         findings: traced.length,
         costUsd: ran.chargedUsd,
         readCalls: readCount(ran.value.toolCalls),
+        ...(answer.leftOut === undefined ? {} : { leftOut: answer.leftOut }),
       })
     } else {
       if (!ran.ok) {
@@ -1440,7 +1451,13 @@ async function runPasses(
         forbiddenRefused += ran.forbiddenRefused
         passRecords.push(ran.record)
       }
-      lensRecords.push({ lens: 'trace', ran: false, why: 'did not finish' })
+      readingLost ||= answer?.ok === false
+      lensRecords.push({
+        lens: 'trace',
+        ran: false,
+        why: 'did not finish',
+        ...(answer === null || answer.ok ? {} : { unusable: answer.unusable }),
+      })
     }
   }
 
@@ -1586,13 +1603,6 @@ async function runPasses(
     if ('stop' in done) return { ok: false, ...done.stop }
     bigDone = done
   }
-  // What an approval needs read deeply and was not: the whole diff where no trace as deep as that finished, or each such
-  // part of a big review.
-  const traced = lensRecords.some((one) => one.lens === 'trace' && one.ran)
-  const deepReads =
-    options.wouldApprove === undefined
-      ? []
-      : (bigDone?.deepReads ?? (traced && traceIsDeep ? [] : [wholeTrace()]))
   /** The text a pass that judges is given: for a big review only the diff of the files it is asked about. */
   const judging = (named: readonly string[]): typeof authorText =>
     big === null ? authorText : { ...authorText, diff: judgeDiff(big, named) }
@@ -1618,6 +1628,8 @@ async function runPasses(
     let answered = 0
     let unfinished = 0
     const total = { findings: 0, costUsd: 0, readCalls: 0 }
+    let lost: LeftOut | undefined
+    let unusable: Unusable | undefined
     let ended: PanelReviewResult | null = null
     /** The passes a list shares the money with. */
     const ahead = (left: number): PassName[] =>
@@ -1647,7 +1659,18 @@ async function runPasses(
           topUpPrompt(input, batch),
           options.topupTimeoutMs,
           ahead(left),
-          (text) => parseFindings(text, diff, { pass: 'reviewer', lens: 'top-up' }, inCommit),
+          (text) => {
+            const kept = parseFindingsKeeping(
+              text,
+              diff,
+              { pass: 'reviewer', lens: 'top-up' },
+              inCommit,
+            )
+            readingLost ||= !kept.ok || kept.leftOut !== undefined
+            if (kept.ok) return { ok: true as const, value: kept }
+            unusable = kept.unusable
+            return fail('bad-findings', kept.unusable)
+          },
           undefined,
           undefined,
           false,
@@ -1662,17 +1685,22 @@ async function runPasses(
           total.costUsd += spentUsd - spentBefore
           return overBudget ? 'stop' : 'failed'
         }
-        signals = addSignals(signals, topUp.answer.signals)
-        coverageCalls.push(...topUp.ran.value.toolCalls)
+        signals = addSignals(signals, topUp.answer.value.signals)
+        // as for the trace: a list that lost a finding leaves its files unread
+        const { leftOut } = topUp.answer
+        if (leftOut === undefined) coverageCalls.push(...topUp.ran.value.toolCalls)
+        lost = alsoLost(lost, leftOut)
         // The top-up is not given the notes, so whatever it cites is not a note this pass was shown.
-        const uncited = topUp.answer.findings.map((finding) => withoutNote(finding) as Finding)
+        const uncited = topUp.answer.value.findings.map(
+          (finding) => withoutNote(finding) as Finding,
+        )
         const fresh = unrepeated(uncited, topUpFindings())
         found.push({ lens: 'top-up', findings: fresh })
         answered++
         total.findings += fresh.length
         total.costUsd += topUp.ran.chargedUsd
         total.readCalls += readCount(topUp.ran.value.toolCalls)
-        return 'read'
+        return leftOut === undefined ? 'read' : 'failed'
       },
     })
     if (ended !== null) return ended
@@ -1682,9 +1710,27 @@ async function runPasses(
         ran: true,
         ...total,
         ...(unfinished === 0 ? {} : { unfinished }),
+        ...(unusable === undefined ? {} : { unusable }),
+        ...(lost === undefined ? {} : { leftOut: lost }),
       })
-    } else if (asked > 0) lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
+    } else if (asked > 0) {
+      lensRecords.push({
+        lens: 'top-up',
+        ran: false,
+        why: 'did not finish',
+        ...(unusable === undefined ? {} : { unusable }),
+      })
+    }
   }
+
+  // What an approval needs read deeply and was not: the whole diff where no trace as deep as that finished, or each such
+  // part of a big review. A trace or a list of the top-up that lost a finding makes the whole diff due, whatever the
+  // efforts and settings; a big review is held by its own hold for that (`big_pass_failed`).
+  const traced = lensRecords.some((one) => one.lens === 'trace' && one.ran)
+  const deepReads =
+    options.wouldApprove === undefined
+      ? []
+      : (bigDone?.deepReads ?? (traced && traceIsDeep && !readingLost ? [] : [wholeTrace()]))
 
   // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
   const work = shuffled(itemsOf(found), deps.rng)
@@ -2494,9 +2540,17 @@ async function runPasses(
   const nothingLeft = (): boolean => total !== null && total - spentUsd < MIN_PASS_BUDGET_USD
   overBudget = false
   rereading = true
+  let secondUnusable: Unusable | undefined
+  let secondLost: LeftOut | undefined
   /** The second reading did not finish: the review stands as it is, with whatever it had found, and is not approved. */
   const unread = (): PanelReviewResult => {
-    lensRecords.push({ lens: 'deep-trace', ran: false, why: 'did not finish' })
+    lensRecords.push({
+      lens: 'deep-trace',
+      ran: false,
+      why: 'did not finish',
+      ...(secondUnusable === undefined ? {} : { unusable: secondUnusable }),
+      ...(secondLost === undefined ? {} : { leftOut: secondLost }),
+    })
     now = standing()
     return done({
       ...assembled(),
@@ -2566,13 +2620,14 @@ async function runPasses(
       whole = false
       break
     }
-    const again = parseFindings(
+    const again = parseFindingsKeeping(
       second.value.text,
       diff,
       { pass: 'reviewer', lens: 'trace' },
       inCommit,
     )
     if (!again.ok) {
+      secondUnusable = again.unusable
       whole = false
       break
     }
@@ -2596,6 +2651,12 @@ async function runPasses(
       work.push(item)
       all.push(item.finding)
       added.push(item)
+    }
+    // a second reading that lost a finding approves nothing, and no further one is paid for
+    if (again.leftOut !== undefined) {
+      secondLost = again.leftOut
+      whole = false
+      break
     }
   }
   const left =

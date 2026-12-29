@@ -29,6 +29,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A window code made before `prowlet window sign-out` is refused.
 - A long run of one character or word in a finding no longer holds the service up for seconds.
+- A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the
+  diff, and no longer says an approval waits for the checks when none will follow.
+- One finding that cannot be read no longer throws away everything the trace or the extra reading found: the others are
+  kept and the review says how many were lost. No approval rests on a trace or an extra reading that lost one unless the
+  whole change is traced again first, and a large pull request is then not approved.
+- A review that lost a finding no longer reads as if it found nothing, in its title, under "Checked for" or in your
+  notice, and a pass that finished but could not be read is no longer said not to have finished.
+
+## [0.1.0-beta.28] - 2026-12-29
+
+### Security
+
+- Claude is given exactly the prompt PRowlet wrote: a file that a pull request's text only names is never added to it.
 
 ## [0.1.0-beta.27] - 2026-12-29
 

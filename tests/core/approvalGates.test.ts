@@ -268,7 +268,7 @@ describe('what a posted Comment says in public', () => {
     )
     assert.equal(
       publicNotApprovedSentence('big_pass_failed', []),
-      'one of the checks did not finish',
+      'one of the checks did not finish or could not be read whole',
     )
     for (const why of voiced('left_to_reviewer').filter(
       (one) => !one.startsWith('big_') || one === 'big_trace_off',
