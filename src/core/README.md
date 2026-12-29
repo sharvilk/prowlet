@@ -668,11 +668,29 @@ claude -p, one pass
               CLAUDE_CODE_PROMPT_CACHE_TTL=5m
   not given   CLAUDE.md files, yours or managed    CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
               Claude Code's auto memory            CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+              a file the prompt only names (`@path`)  CLAUDE_CODE_DISABLE_ATTACHMENTS=1,
+                                                   CLAUDE_CODE_DISABLE_FILE_MENTIONS=1, and promptText.ts
               your effort level                    --effort
   still read  your own Claude settings file (--setting-sources user). Its `env` block is put over the environment
               above and can change it: `CLAUDE_CODE_EFFORT_LEVEL` there wins over --effort, and a
               `maxEffortLevel` caps it
 ```
+
+**A prompt names no file.** Claude Code adds a file to a prompt that names it (`@path`), and a prompt here quotes other
+people's text. The environment above switches it off. `withoutFileMentions` (`promptText.ts`), the last step before the
+prompt is sent, is the second lock, for a Claude Code that does not know the switch: it puts an invisible character
+before the `@` of every mention that leads out of the checkout, so that no mention starts there.
+
+```
+See @/etc/hosts            starts a word, leads out of the checkout     ended
+See @src/a.ts              a file of the checkout, open to a pass       untouched
+import x from '@/lib/x'    inside a word (a quote before it): import    untouched
+@riley, @Injectable()      no path: a name                              untouched
+```
+
+So a pass opens files with its tools only, which the tripwire watches. `scripts/probes/file-mention/run.mjs` asks the
+installed Claude Code, in several spellings; measured on 2.1.331: with neither lock the file is added, with either one
+it is not.
 
 The repository's instruction files never depended on Claude Code loading them: the checkout renames them
 (`sanitize.ts`), and the copy a finder sees comes from the default branch, inside the prompt (`repoMemory.ts`).
