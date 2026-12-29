@@ -25,10 +25,10 @@ export function card({ id, title, aside, extra = '' }, ...body) {
  * The strip of numbers: one card in parts. Each is `{ label, value, note, href, waits }`; `waits` colours the number
  * amber, for what waits on the reader, beside the label that says so.
  */
-export function strip(cells) {
+export function strip(cells, label = 'Key numbers') {
   return h(
     'section',
-    { class: 'card strip' },
+    { class: 'card strip', 'aria-label': label },
     cells.map((cell) =>
       h(
         cell.href ? 'a' : 'div',
@@ -53,23 +53,30 @@ export const CHIPS = ['draft', 'commented', 'approved', 'changes', 'failed', 're
 export const chip = (kind, words) =>
   h('span', { class: `lbl lbl-${CHIPS.includes(kind) ? kind : 'queued'}` }, words)
 
+/** "1 blocker, 2 minor, 2 nits": the findings by severity, in the few words a table cell has room for. */
+const shortWords = (counts) =>
+  Object.keys(SEVERITY_MARKER)
+    .filter((s) => (counts[s] ?? 0) > 0)
+    .map((s) => `${counts[s]} ${counts[s] > 1 && (s === 'nit' || s === 'question') ? `${s}s` : s}`)
+    .join(', ')
+
 /** One small bar for each finding in the colour of its severity (ten at most), then the words. Null with no finding. */
 export function findingsMark(counts) {
-  const words = findingWords(counts)
-  if (!words) return null
+  const full = findingWords(counts)
+  if (!full) return null
   const bars = Object.keys(SEVERITY_MARKER).flatMap((severity) =>
     Array.from({ length: Math.min(counts[severity] ?? 0, 10) }, () => severity),
   )
   const worst = bars[0] ?? 'nit'
   return h(
     'span',
-    { class: `fmark worst-${worst}` },
+    { class: `fmark worst-${worst}`, title: full },
     h(
       'span',
       { class: 'fmark-bars', 'aria-hidden': 'true' },
       bars.slice(0, 10).map((severity) => h('span', { class: `fbar sev-${severity}` })),
     ),
-    h('span', { class: 'fmark-words' }, words),
+    h('span', { class: 'fmark-words' }, shortWords(counts)),
   )
 }
 

@@ -116,10 +116,9 @@ button, since the link is then hidden. `setLists` and the listeners beside it ar
 
 | Part | When | What happens |
 |---|---|---|
-| Home's Needs you rows | the list panel is 740 px or narrower, or the window below 900 px | the author goes under the title (and the repository column is 150 px at 900 px and wider) |
+| Home's table | its card is 740 px or narrower, then 620 px, 540 px, 420 px | Took and Cost go; then Waited; then the reason goes under the title; then the label goes over it |
 | A group page's rows | the column beside the preview is 880 px or narrower | the row stacks: reference with the age and menu at its end, then title, first finding, then the counts with the author after them |
 | The other lists' rows | window below 1200 px | stacked the same way; a finished row's last line holds its counts, "Now" and the author |
-| Home's list tabs | the list panel is 720 px or narrower (window 900 px or wider) | tabs drawn closer and "View all 14" shows as "All 14" (a screen reader still reads "View all"); six tabs ("Requested changes" is there only when one finished) take two lines, the link at the end of the first |
 | The list screens' repository column | window 1200 to 1365 px | 170 px, so the title keeps its room |
 | The search button | Home, the open tab and "N more" do not fit the tab strip, or the window is below 900 px | only its shortcut shows (its name for a screen reader stays "Jump to a pull request or run a command") |
 | A setting's row | window 560 px or narrower | the value and its key go under the name, and a long key wraps |
@@ -154,7 +153,7 @@ every repository count shows a plus; the outcome counts are true counts and neve
 | Blockers | the drafts whose `counts.blocker` is above zero | the Blockers page (`#/needs-you/blockers`) |
 | Your call | `needsYou` items of kind `needs_you` | Needs you, with the Your call chip chosen (`#/needs-you/your-call`) |
 | Approved, Commented, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
-| Requested changes (a tab, a sidebar row and an "Ended today" row, each only when it is above zero) | `home.outcomes24h.requested`, `home.endedToday.requested`: the posted reviews that are requests for changes, counted apart from Commented, never in it and never as approvals | `#/posted/requested` |
+| Requested changes (a tab, a sidebar row and an "Ended today" row, "Changes asked" on Home, each only when it is above zero) | `home.outcomes24h.requested`, `home.endedToday.requested`: the posted reviews that are requests for changes, counted apart from Commented, never in it and never as approvals | `#/posted/requested` |
 | People (under "By author") | the items in `needsYou`, the same number as Needs you, because it is the same pull requests grouped another way | People (`#/people`; `#/next/people` still opens it) |
 | Bots (under "By author") | no count: nothing from a bot ever waits on you | Bots (`#/bots`; `#/next/bots` still opens it) |
 | Each repository | "waiting · finished": its items waiting now and its reviews finished in the last 24 hours; a repository with only finished items shows 0 waiting; at most 12 are listed, the rest in one line | the repository's Needs you list (`#/needs-you/repo/<owner>/<name>`) |
@@ -367,21 +366,23 @@ the versions the pulses name and loads itself again, at the same address.
 
 ## Home
 
-A finished row's kind tag is followed by its severities; the "Queued again" tag is the last part of the row, spanning its full width under the title.
+Home is one table of pull requests in the middle, the numbers in a strip above it and, beside it, the owl, the hours and
+how today ended. The screen fills the height: the table's card and the side column each scroll by themselves, and the
+header row of the table stays in sight. Below 900 px the side column goes under the table and the screen scrolls as one.
 
 ```
-+------------------------------------------------------------------------------------------+
-| Needs you | Queue | Reviews run, last hour | Median wait | Started today  five numbers   |
-| [ the one alert, only when something is off                    [action] [action] ]       |
-| +- lists: Needs you . Commented . Approved . No findings . Failed   View all -+ +----+ |
-| | v Blockers  7  repos . oldest        [Open first]                      | |Rev.| |
-| |     ref   title ...........  author   age  [Actions]                             | |now | |
-| |     N more in this group                                                         | +----+ |
-| | > Majors ... (one group per reason that has items)                     | |Arr.| |
-| +----------------------------------------------------------------------------------+ |vs  | |
-|                                                                                       +----+ |
-|                                                                                       |Done| |
-+------------------------------------------------------------------------------------------+
+Home  Seven pull requests need you. One review is running and two are in line.
++------------------------------------------------------------------------------------+
+| Needs you | Queue | Reviewed, last hour | Median wait | Started today | API prices |  strip
+| [ banner, only when something is off                          [action] [action] ]  |
++--------------------------------------------------------------+---------------------+
+| Today . Needs you 7 . Commented 32 . Approved 2 . Failed 1   | owl, "Reviewing now"|
+| Result | Pull request      | Findings, or why | Waited Took Cost Ended | 6 m, next |
+| Draft  | title             | 1 blocker        |  ...              ... | arrived and |
+|        | acme/api#101, sam |                  |                       | reviewed    |
+| Review | ...               | since 4:21 PM    |                       | ended today |
+| In line| ...               | not started      |                       |             |
++--------------------------------------------------------------+---------------------+
 ```
 
 Everything comes from `inbox.home` and `inbox.health` of the one `/api/inbox` reply; the meaning of each field is in the
@@ -390,11 +391,11 @@ data: a figure the records cannot give is not drawn.
 
 | Block | Shows | Computed from | Left out |
 | --- | --- | --- | --- |
-| Needs you | the waiting items (a plus when the list was cut at 1000), "N drafts · M your call", and "N new in the last hour" only when above zero | the waiting items; the new ones are those whose notice is under an hour old (resolved items are not subtracted, so it is not a net change) | |
+| Needs you | the waiting items (a plus when the list was cut at 1000), "N drafts, M your call", and "N new in the last hour" only when above zero | the waiting items; the new ones are those whose notice is under an hour old (resolved items are not subtracted, so it is not a net change) | |
 | Queue | queued jobs, the backlog as a note, and the age of the oldest queued job; the age counts from when a job was found, or for a job you asked for or promoted from the backlog, from when it was last asked for (its last update), not from its original creation | the jobs table | the headline is the queued jobs and not queued plus backlog: backlog entries are pull requests found at the first start that never review on their own, so counting them (and their age) would drown the real queue |
-| Reviews run in the last hour | jobs that ended `done` in the last 60 minutes (a review that left a draft or the call to you is one; it is not a "finished" review) (dry runs left out), the jobs found in that time (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one review at a time", or "up to N reviews at once" with `reviews_at_once` above 1 | `listFinishedReviews`, `listArrivals` | |
+| Reviewed, last hour | jobs that ended `done` in the last 60 minutes (a review that left a draft or the call to you is one; it is not a "finished" review) (dry runs left out), the jobs found in that time (the pull requests the first start listed as backlog are never counted, even after one is promoted), and "one at a time", or "up to N at once" with `reviews_at_once` above 1 | `listFinishedReviews`, `listArrivals` | |
 | Median wait | the median from a request being found to its review ending, over the last 24 hours (rolling, said in the cell) | `updated_at - created_at` of the jobs finished `done`, dry runs left out | the whole cell when no finished review has a wait: none finished, or each was asked for again or promoted from the backlog (those are left out of the median, because their creation is not the request) |
-| Started today | the reviews started today against the daily cap, with today's cost at API prices under it ("some figures missing" when partial); with no cost it says why: no pass has recorded a cost yet today, or Claude Code did not report a cost for the passes that ran | `health.today`, `schedule.daily_cap` | the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
+| Started today | the reviews started today against the daily cap, with today's cost at API prices in its own cell, "Today, API prices" ("some figures missing" when partial); with no cost that cell is left out and this one says why: no pass has recorded a cost yet today, or Claude Code did not report a cost for the passes that ran | `health.today`, `schedule.daily_cap` | the time the cap will be reached (reviews do not start at a steady rate, so it would be a guess) |
 
 With `[schedule] reviews_at_once` above 1 the health block carries `places`, and the window says more. The status bar
 reads `2 of 3 reviewing`; "Reviewing now" says "passes in progress" when several run; each "Next in line" row and a
@@ -404,18 +405,39 @@ reviews beside it end`, `your own, leaving one place free`), and "your own, afte
 colleagues' ones" is said only while a colleague's is queued. A stopped service drops the reasons. Settings shows the
 number in a "Reviews at once" row under Schedule, 1 included.
 
-**The one alert.** `homeAlert` picks the first that applies: PRowlet not running, an administrator's switch-off, reviews
+**The banner.** `homeAlert` picks the first that applies: PRowlet not running, an administrator's switch-off, reviews
 held after failing in a row, the Claude usage limit (with its end and zone), a pause (by you or by PRowlet), a rate
 limit, reviews and background checks held for GitHub requests, the daily cap, quiet hours, then growth: over the last three hours at least 6 requests arrived,
 at least twice as many as reviews run, and something is queued. Each says what and why in plain words and has at
 most two actions that exist: Resume (only while paused), Check now (the same action, during a usage-limit wait: it asks
-Claude at once whether it answers again), Copy command (only while stopped), Open Usage, Open Activity. With nothing off there is no alert.
+Claude at once whether it answers again), Copy command (only while stopped), Open Usage, Open Activity. With nothing off there is no banner.
 Pause stays in the top bar.
 
-**Lists.** Five buttons (a toggle group, `aria-pressed`) with the true counts of the last 24 hours (Needs you is the
-number waiting now). Needs you shows the groups; the others list the finished reviews of that kind from the newest 10
-(`home.finished`), with "Showing the newest 10 of N. View all lists the rest." when more fell in the day. "View all N" opens the screen of the list on show (see "The list screens"). The page keeps the chosen list and the groups opened until it is closed
+**The table's tabs** (a toggle group, `aria-pressed`): Today, then Needs you, Commented, Changes asked (only when one
+finished), Approved, No findings, Failed, and Your own (only when there is one). The counts are those of the last 24
+hours; Needs you is the number waiting now. The page keeps the chosen tab and the groups opened until it is closed
 (`newHomeUi`, `chooseList`, `toggleGroup`).
+
+- **Today**, the tab a new page opens on: what waits on you (drafts before your call, the most serious first, the one
+  waiting longest first among equals), then what is being reviewed, what is in line, and the finished reviews of every
+  kind, newest first. With more than ten waiting, the waiting ones fold into one row for each reason, under a heading
+  with "All N", which opens the Needs you screen.
+- **Needs you** shows the folded groups whatever their number.
+- The other tabs list the reviews of that kind (`home.finished`, the newest 10, with "Showing the newest 10 of N" when
+  more fell in the day) with "View all N" to the list's screen.
+
+| Column | Holds |
+| --- | --- |
+| Result | a label in words: Draft ready, Your call, Reminder, Reviewing, "In line, 2", Commented, Changes asked, Approved, No findings, Failed, Not posted |
+| Pull request | the title, and under it the repository and number (the row's link), and the author for a waiting row when PRowlet has one |
+| Findings, or why | a bar for each finding and "1 blocker, 2 minor", else the sentence PRowlet recorded; "since 4:21 PM" for a review under way; for one in line why it waits, or "not started" |
+| Waited, Took, Cost | the row's `waitedMs`, `tookMs`, `costUsd` (a plus when `costPartial`). A review under way and one in line are timed from their own start when the service sends no figure. A column with no figure in any row is not drawn |
+| Ended | how long ago: since it began waiting, or since it finished; "now" for a review under way |
+| (menu) | Open in GitHub, Review again, and Dismiss for a waiting row. A notice about PRowlet itself has no link and no menu |
+
+The card, not the window, decides what there is room for: Took and Cost go below 740 px of card, Waited below 620 px,
+the reason moves under the title below 540 px, and below 420 px the label stands over the title. A "Queued again" tag has
+a line of its own under its row.
 
 **Groups.** Drafts by worst finding: Blockers, Majors, "Minor, nits and questions" (a draft
 whose findings are all lighter), named the same on Home, in the sidebar and on the list, and "No severity recorded" (a draft whose counts carry no severity at all). Your call by the sentence PRowlet recorded: Sensitive or
@@ -424,22 +446,25 @@ infrastructure, or files outside ordinary source), Too big to review in full (to
 whole), Verdict and findings disagreed (a gate verdict that contradicts its own findings, so the verdict was not trusted), Forks and hidden text (a fork, hidden
 characters or steering text in the pull request or its review file, a tool call the pull request steered), and Other for
 anything else (facts PRowlet could not read, an author or viewer it could not identify or trust, a head that moved, a gate that stopped the review, and notices about PRowlet itself); Other and No severity recorded say what they hold in one line under their header. The first group opens on its own; each header is a button
-(`aria-expanded`) that opens it in place. A group shows its count, up to three repositories with their counts (the owner is left out of those names when every repository on Home shares one), the age of
-its oldest item, and up to four rows, oldest first: reference in mono (a link to that pull request's page here), title on
-one line with an ellipsis, author (from the pull request's job; empty when PRowlet has none), age, and an Actions menu with
-Open in GitHub, Review again and Dismiss. Then "N more in this group", a link to the group's own page. The one group action is "Open first": the oldest
-item's pull request page. There is no "Post all": bulk posting was not chosen.
+(`aria-expanded`) that opens it in place. A folded group shows "N waiting", its name, up to three repositories with their counts (the owner is left out of those
+names when every repository on Home shares one), a few words on what it holds and the age of its oldest item. Open, it
+says in a line what "Other" and "No severity recorded" hold, lists up to four rows, oldest first, then "N more in this
+group", a link to the group's own page. The one group action is "Open first": the oldest item's pull request page. There
+is no "Post all": bulk posting was not chosen.
 
-**Reviewing now.** The job the service is running (reference and how long ago it started on one line, the title under it) and the next three queued in
-claim order with "and N more queued" ("Reviews are paused." beside the heading while paused). PRowlet records each pass
-when a review ends, so the pass in progress is not shown and the panel says so. Empty: "Nothing is being reviewed right now." With the service stopped the heading is "Interrupted", the job has no running time and a line says it runs again once PRowlet is started. With the service out of reach the heading is "Reviewing when last read", with no running time.
+**The owl's card.** The owl in its ring (`owl()` in `owl.js`, the ring filled by the minutes of the review out of an
+hour), then "Reviewing now" with how long so far, the title, the pull request and since when. With nothing under review
+it says the owl's state, the time left of a usage limit or how many are in line, and the hold that applies or "Nothing is
+being reviewed right now." With two or more reviews at once each has a line with its own ring. Under it the next three in
+claim order ("Next in line. <hold>" while reviews are held), "and N more queued", and that the passes in progress are not
+shown, because PRowlet records each pass when its review ends. A stopped service says "Interrupted" and that the review
+runs again; with the service out of reach it says "Reviewing when last read"; neither shows a running time.
 
-**Arrived vs reviewed.** Seven hourly bars on the owner's clock (the last hour in progress). The bars are plain elements
-with a height class in steps of 5% of the largest count (the page's content policy forbids inline styles); a count above
-zero is at least one step tall, so a small hour is still seen. The bars are hidden from a screen reader; each hour has
-hidden text "Arrived 3, reviewed 2 at 14:00", and the hour in progress adds ", hour still in progress" and is drawn
-fainter. Every other hour carries its label. The legend says "Arrived" and "Reviewed". With nothing in the seven hours it
-says so instead of drawing bars.
+**Arrived and reviewed.** A bar for the requests of each hour on the owner's clock and a line for the reviews, the last
+hour (in progress) in a light bar, its two numbers in words beside the title. It is an SVG drawn from attributes (the
+page's content policy forbids inline styles); a count above zero is at least 2 units tall. The drawing is hidden from a
+screen reader, which gets one line for each hour: "Arrived 3, reviewed 2 at 2:00 PM", and ", hour still in progress" for
+the last.
 
 **The Actions menu of a row.** A native `details` element. Its open state is kept by the summary's key in the page's
 Home state (`setMenu`), so the redraw each minute draws it open again; Escape closes the open menu and puts focus back on
@@ -447,7 +472,7 @@ its Actions button, and a click anywhere outside it closes it. Home has no bread
 screen reader and is not drawn. The tab link for Home is `tab start`, and the screen's own rule is `main > .home`, so the
 two never share a class.
 
-**Ended today.** Every review that ended since the owner's day began: Commented, Requested changes (a row only when one ended), Approved, No findings and Failed (the
+**Ended today.** A ring with the total in it and a list beside it, for every review that ended since the owner's day began: Commented, Left to you, Approved, Changes asked (a row only when one ended), No findings and Failed (the
 four results, the ones called "finished" everywhere) and Left to you (a private draft or the call left to the owner,
 `endedToday.draftsLeft` plus `yourCall`), so the rows add up to the number in the heading. The numbers are
 of reviews, one each (`home.endedToday`: the notices a review's own end raised, not a held approval's or a push's later
@@ -464,8 +489,8 @@ count reviews finished in the last 24 hours (a pull request reviewed twice count
 | Words | Means | Window | Where |
 | --- | --- | --- | --- |
 | Started today | reviews begun, the number the daily cap limits | the owner's day | Home's fifth number, Settings |
-| Ended today (panel title) | every review that ended, one each (`home.endedToday`): the four finished results and Left to you | the owner's day | Home's panel |
-| Commented, Approved, No findings, Failed (the panel's first four rows) | "finished" reviews: the four result kinds, dry runs left out | the owner's day | Home's panel |
+| Ended today (the ring's total) | every review that ended, one each (`home.endedToday`): the four finished results and Left to you | the owner's day | Home's card |
+| Commented, Approved, No findings, Failed (the panel's first four rows) | "finished" reviews: the four result kinds, dry runs left out | the owner's day | Home's card |
 | reviews run today (terminal) | jobs that ended `done`, dry runs included (a draft left or a call left counts) | the owner's day | `prowlet queue` |
 | Reviews run in the last hour, "N reviews run" under Median wait | jobs that ended `done`, dry runs left out (a draft left or a call left counts) | 60 minutes; 24 hours for the median | Home's third and fourth numbers, the "requests arrive faster" alert |
 | reviews started today (terminal) | the cap's counter | the owner's day | `prowlet next`, the scheduler's line |
@@ -474,7 +499,7 @@ count reviews finished in the last 24 hours (a pull request reviewed twice count
 | Needs you, Drafts ready, Your call | items waiting | now | Home, sidebar, list screens |
 | N reviews run, N attempts recorded | attempts that ended `done` (a draft or a call left counts), and every attempt with a recorded pass (one is written when a pass ends, so a review still running is not in it) | today, the last 7 × 24 hours, today plus 29 days | Usage |
 | Reviews per day: N of M | reviews started (claimed), the number the cap limits, so a review in progress is in it | the owner's day | Usage's Limits, Home's Started today |
-| Left to you | reviews that ended leaving a draft or the call | the owner's day | Home's panel |
+| Left to you | reviews that ended leaving a draft or the call | the owner's day | Home's card |
 | Activity chips | rows among the newest 200 | the newest 200 rows | Activity |
 | repository row "a · b" | items waiting there now, reviews finished there in the last 24 hours | now, 24 hours | sidebar |
 

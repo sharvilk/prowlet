@@ -1,11 +1,723 @@
-/* Home: the screen at #/. Loaded after window.css, which holds the tokens, the frame and the shared parts. */
+/* Home: the screen at #/. Loaded after window.css, which holds the tokens, the frame and the shared parts. Every rule of
+   the screen is under `.home`, and its own names begin with `hm-`. */
 
-/* Home */
 main > .home {
   display: flex;
   flex-direction: column;
-  gap: var(--space-16);
+  gap: 10px;
+  max-width: none;
+  height: 100%;
+  min-height: 480px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
+.home > .strip {
+  flex-wrap: wrap;
+}
+.home .strip-cell {
+  flex: 1 1 120px;
+  box-shadow: -1px 0 0 var(--line);
+  border-left: 0;
+}
+.home .strip-note.cut {
+  white-space: normal;
+  overflow: visible;
+}
+
+/* The banner: the first button is the one to press */
+.home .hm-banner {
+  flex: none;
+}
+.home .hm-banner .btn {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--button-fill);
+  box-shadow: var(--button-shadow);
+  color: var(--text);
+  font: inherit;
+}
+.home .hm-banner button.btn {
+  background: var(--primary-fill);
+  box-shadow: var(--primary-shadow);
+  color: var(--brand-black);
+  font-weight: 600;
+}
+
+/* Two columns that fill the height; each scrolls by itself */
+.home > .columns {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+}
+.home .hm-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  container: hm-list / inline-size;
+}
+.home .column-main > .hm-card {
+  flex: 1;
+}
+.home .column-side {
+  overflow-y: auto;
+  padding-bottom: 1px;
+}
+.home .column-side > * {
+  flex: none;
+}
+
+/* Tabs */
+.home .hm-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.home .hm-tabs .track-tab .count {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+}
+.home .hm-view-all {
+  margin-left: auto;
+  padding-right: 3px;
+  color: var(--text-2);
+}
+.home .hm-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.home .hm-note,
+.home .hm-scroll > .panel-text {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+/* The table: real table elements, each row a grid so a column can go away when the card is narrow */
+.home .hm-table {
+  --c-res: 114px;
+  --c-wait: 0px;
+  --c-took: 0px;
+  --c-cost: 0px;
+  --c-age: 52px;
+  --cols: var(--c-res) minmax(0, 1.5fr) minmax(0, 1.1fr) var(--c-wait) var(--c-took) var(--c-cost)
+    var(--c-age) 34px;
+  --areas: 'res pr why wait took cost age menu' '. note note note note note note note';
+  display: block;
+  width: 100%;
+}
+.home .hm-table.has-wait {
+  --c-wait: 60px;
+}
+.home .hm-table.has-took {
+  --c-took: 52px;
+}
+.home .hm-table.has-cost {
+  --c-cost: 64px;
+}
+.home .hm-table thead,
+.home .hm-table tbody {
+  display: block;
+}
+.home .hm-table tr {
+  display: grid;
+  grid-template-columns: var(--cols);
+  grid-template-areas: var(--areas);
+  align-items: center;
+}
+.home .hm-table th,
+.home .hm-table td {
+  min-width: 0;
+  padding: 0 6px;
+  border: 0;
+  text-align: left;
+}
+.home .hm-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--card-top);
+  border-bottom: 1px solid var(--line);
+}
+.home .hm-table thead tr {
+  height: 29px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.home .hm-table thead th {
+  font-size: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.home .hm-c-res {
+  grid-area: res;
+}
+.home .hm-table tr > :first-child {
+  padding-left: 14px;
+}
+.home .hm-c-pr {
+  grid-area: pr;
+}
+.home .hm-c-why {
+  grid-area: why;
+}
+.home .hm-c-wait {
+  grid-area: wait;
+}
+.home .hm-c-took {
+  grid-area: took;
+}
+.home .hm-c-cost {
+  grid-area: cost;
+}
+.home .hm-c-age {
+  grid-area: age;
+}
+.home .hm-c-menu {
+  grid-area: menu;
+}
+.home .hm-c-note {
+  grid-area: note;
+  padding-bottom: 6px;
+}
+.home .hm-table :is(.hm-c-wait, .hm-c-took, .hm-c-cost, .hm-c-age) {
+  text-align: right;
+  white-space: nowrap;
+}
+.home .hm-table tbody :is(.hm-c-wait, .hm-c-took, .hm-c-cost) {
+  color: var(--text-2);
+}
+.home .hm-table:not(.has-wait) .hm-c-wait,
+.home .hm-table:not(.has-took) .hm-c-took,
+.home .hm-table:not(.has-cost) .hm-c-cost {
+  display: none;
+}
+.home .hm-table td.hm-c-pr {
+  position: relative;
+}
+.home .hm-row {
+  min-height: 43px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+.home .hm-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.home .hm-row.waits {
+  background: rgba(233, 196, 106, 0.045);
+}
+.home .hm-row.waits:hover {
+  background: rgba(233, 196, 106, 0.075);
+}
+.home .hm-table .row-title {
+  display: block;
+  line-height: 1.35;
+}
+.home .hm-title-link {
+  color: var(--text);
+  text-decoration: none;
+}
+.home .hm-title-link::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 45% 0;
+}
+.home .hm-table .row-sub {
+  display: flex;
+  min-width: 0;
+  line-height: 1.35;
+}
+.home .hm-table .row-sub .repo {
+  position: relative;
+  flex: 0 1 auto;
+  font: inherit;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.home .hm-table .row-sub a.repo:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+/* the reference is read whole where there is room; the owner's name gives way first, "#number" never does */
+.home .hm-table .row-sub .repo,
+.home .hm-table .row-sub .rname {
+  display: flex;
+  min-width: 0;
+}
+.home .hm-table .row-sub .rhead {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+.home .hm-table .row-sub :is(.rtail, .rnum) {
+  flex: none;
+}
+.home .hm-table .row-sub.hm-grp-repos {
+  display: block;
+}
+.home .hm-who {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.home .hm-reason {
+  color: var(--text-2);
+}
+.home .hm-reason.waits {
+  color: var(--amber);
+}
+.home .hm-reason.bad {
+  color: var(--pink);
+}
+.home .hm-reason.good {
+  color: var(--green);
+}
+.home .hm-c-why .fmark {
+  display: flex;
+  min-width: 0;
+}
+.home .hm-c-why .fmark-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home .hm-c-note .tag {
+  font-size: 11px;
+}
+.home .lbl {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* Headings and lines across the table */
+.home .hm-table tr.hm-sec,
+.home .hm-table tr.hm-words {
+  display: block;
+  border-bottom: 1px solid var(--line);
+}
+.home .hm-sec-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(255, 255, 255, 0.025);
+  font-weight: 400;
+}
+.home .hm-sec-h strong {
+  font-weight: 600;
+}
+.home .hm-sec-w {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.home .hm-sec-all {
+  margin-left: auto;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.home .hm-table tr.hm-words td {
+  display: block;
+  padding: 8px 14px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+/* A group folded into one row */
+.home .hm-toggle {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home .hm-toggle .row-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.home .hm-toggle .ic {
+  color: var(--text-3);
+}
+.home .hm-toggle[aria-expanded='true'] .ic {
+  transform: rotate(90deg);
+}
+.home .hm-toggle .row-sub {
+  padding-left: 17px;
+}
+.home .hm-grp-body {
+  border-left: 2px solid rgba(233, 196, 106, 0.3);
+}
+
+/* A row's menu and the link to a group's first */
+.home .hm-more,
+.home .hm-first {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--text-3);
+}
+.home .hm-more:hover,
+.home .hm-first:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+.home .hm-table td.hm-c-menu {
+  padding: 0 4px;
+}
+.home .menu-pop {
+  min-width: 170px;
+  background: var(--float);
+  box-shadow: var(--card-shadow);
+  white-space: nowrap;
+}
+
+/* The owl, what it does and what is next */
+.home .hm-owl {
+  padding: 14px 16px 12px;
+}
+.home .hm-owl-top {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.home .hm-owl h2,
+.home .hm-head h2 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.home .hm-big,
+.home .hm-after {
+  margin: 0;
+}
+.home .hm-big {
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.home .hm-after,
+.home .hm-job-s,
+.home .hm-quiet,
+.home .hm-pass-note,
+.home .hm-waiting {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.home .hm-job,
+.home .hm-owl > .hm-quiet {
+  margin-top: 12px;
+}
+.home .hm-quiet,
+.home .hm-job-s {
+  margin: 0;
+}
+.home .hm-job-t {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.home .hm-job-t:hover {
+  text-decoration: underline;
+}
+.home .hm-pass-note {
+  margin: 8px 0 0;
+  color: var(--text-3);
+}
+.home .hm-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+.home .hm-several,
+.home .hm-next ul,
+.home .hm-done-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.home .hm-several li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+}
+.home .hm-several li > span:last-child {
+  flex: 1;
+  min-width: 0;
+}
+.home .hm-next {
+  margin-top: 10px;
+}
+.home .hm-next li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.home .hm-next-w,
+.home .hm-next-t,
+.home .hm-next-why,
+.home .hm-next-h,
+.home .hm-next-more {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.home .hm-next li a {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+.home .hm-next-why {
+  flex-basis: 100%;
+}
+.home .hm-next-h,
+.home .hm-next-more {
+  margin: 0 0 4px;
+}
+
+/* Arrived and reviewed, hour by hour */
+.home .hm-chart-card,
+.home .hm-ended {
+  padding: 13px 16px 12px;
+}
+.home .hm-legend {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.home .hm-key::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--grey);
+}
+.home .hm-key.rev::before {
+  width: 12px;
+  height: 2px;
+  vertical-align: middle;
+  background: var(--green);
+}
+.home .hm-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.home .hm-grid {
+  stroke: var(--line);
+}
+.home .hm-axis {
+  fill: var(--text-3);
+  font-size: 10px;
+}
+.home .hm-bar {
+  fill: var(--grey);
+  fill-opacity: 0.35;
+}
+.home .hm-bar.current {
+  fill: var(--light);
+  fill-opacity: 1;
+}
+.home .hm-line {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.home .hm-dot {
+  fill: var(--card-bottom);
+  stroke: var(--green);
+  stroke-width: 2;
+}
+
+/* How today ended */
+.home .hm-done {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.home .hm-donut {
+  flex: none;
+  width: 84px;
+  height: 84px;
+}
+.home .hm-arc {
+  fill: none;
+  stroke-width: 8;
+}
+.home .hm-arc.light {
+  stroke: var(--light);
+}
+.home .hm-arc.amber {
+  stroke: var(--amber);
+}
+.home .hm-arc.green {
+  stroke: var(--green);
+}
+.home .hm-arc.violet {
+  stroke: var(--violet);
+}
+.home .hm-arc.grey {
+  stroke: var(--grey);
+}
+.home .hm-arc.pink {
+  stroke: var(--pink);
+}
+.home .hm-total {
+  fill: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+.home .hm-done-rows {
+  flex: 1;
+  min-width: 0;
+}
+.home .hm-done-rows li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+.home .hm-done-l {
+  flex: 1;
+}
+.home .hm-done-n {
+  color: var(--text);
+}
+.home .hm-square {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.home .hm-square.light {
+  background: var(--light);
+}
+.home .hm-square.amber {
+  background: var(--amber);
+}
+.home .hm-square.green {
+  background: var(--green);
+}
+.home .hm-square.violet {
+  background: var(--violet);
+}
+.home .hm-square.grey {
+  background: var(--grey);
+}
+.home .hm-square.pink {
+  background: var(--pink);
+}
+.home .hm-waiting {
+  margin: 10px 0 0;
+}
+
+/* The card, not the window, decides what the table has room for */
+@container hm-list (max-width: 740px) {
+  .home .hm-table.has-took {
+    --c-took: 0px;
+  }
+  .home .hm-table.has-cost {
+    --c-cost: 0px;
+  }
+  .home .hm-table .hm-c-took,
+  .home .hm-table .hm-c-cost {
+    display: none;
+  }
+}
+@container hm-list (max-width: 620px) {
+  .home .hm-table.has-wait {
+    --c-wait: 0px;
+  }
+  .home .hm-table .hm-c-wait {
+    display: none;
+  }
+}
+/* narrow: the reason has the line under the title */
+@container hm-list (max-width: 540px) {
+  .home .hm-table {
+    --cols: var(--c-res) minmax(0, 1fr) var(--c-age) 34px;
+    --areas: 'res pr age menu' '. why why why' '. note note note';
+  }
+  .home .hm-table thead .hm-c-why {
+    display: none;
+  }
+}
+@container hm-list (max-width: 420px) {
+  .home .hm-table {
+    --cols: minmax(0, 1fr) var(--c-age) 34px;
+    --areas: 'res age menu' 'pr pr pr' 'why why why' 'note note note';
+  }
+  .home .hm-table tbody td {
+    padding-left: 14px;
+  }
+  .home .hm-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+}
+
+/* narrow window: one column, and the screen scrolls as a whole */
+@media (max-width: 899px) {
+  main > .home {
+    height: auto;
+    min-height: 0;
+  }
+  .home > .columns {
+    flex: none;
+    grid-template-rows: none;
+  }
+  .home .hm-scroll,
+  .home .column-side {
+    overflow: visible;
+  }
+  .home .hm-card {
+    overflow: visible;
+  }
+  .home .hm-table thead {
+    position: static;
+  }
+}
+
+/* Rules written for Home that the list, Usage and palette screens read too. */
 .kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -57,153 +769,14 @@ main > .home {
   font-size: 12px;
   color: var(--text-3);
 }
-.alert {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-16);
-  padding: var(--space-12) var(--space-16);
-  border: 1px solid var(--alert-line);
-  border-radius: var(--radius-panel);
-  background: var(--alert-bg);
-  color: var(--alert-text);
-}
-.alert-text {
-  margin: 0;
-  font-size: 14px;
-}
-.alert-acts {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: var(--space-8);
-}
-.alert .btn {
-  border-color: var(--alert-button-line);
-  background: transparent;
-  color: var(--alert-text);
-}
-.home-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: var(--space-16);
-  align-items: start;
-}
-.home-main,
-.home-side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-16);
-  min-width: 0;
-}
-.home .panel {
-  margin: 0;
-  border-radius: var(--radius-panel);
-}
-.home .panel > h2.ph {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: var(--space-14) var(--space-16) var(--space-8);
-  font: 600 15px var(--font-sans);
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text);
-  background: transparent;
-  border-bottom: 0;
-}
 .ph-n {
   font: 400 12px var(--font-sans);
   color: var(--text-3);
-}
-.home .panel-text {
-  padding: var(--space-8) var(--space-16) var(--space-14);
-}
-.list-tabs {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-8) var(--space-16);
-  padding: 0 var(--space-16);
-  border-bottom: 1px solid var(--line);
-}
-/* The tabs wrap among themselves, so "View all" stays at the end of their first line. */
-.list-tabs-in {
-  display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  gap: 0 var(--space-18);
-}
-.ltab {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-12) 0 var(--space-10);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-2);
-  font: 13px var(--font-sans);
-  cursor: pointer;
-}
-.ltab.on {
-  color: var(--text);
-  font-weight: 600;
-  border-bottom-color: var(--accent);
-}
-.ltab:hover {
-  color: var(--text);
 }
 .ltab-n {
   color: var(--text-3);
   font: 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-.view-all {
-  flex: none;
-  font-size: 12px;
-}
-.groups,
-.grp-rows,
-.now-rows,
-.done-rows,
-.chart {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.grp {
-  border-bottom: 1px solid var(--line-row);
-}
-.grp:last-child {
-  border-bottom: 0;
-}
-.grp.open {
-  background: var(--panel-active);
-}
-.grp-h {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-  padding: var(--space-8) var(--space-16);
-}
-.grp-toggle {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  min-width: 0;
-  gap: var(--space-10);
-  padding: var(--space-6) 0;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: 14px var(--font-sans);
-  text-align: left;
-  cursor: pointer;
-}
-.grp-name {
-  flex: none;
-  font-weight: 600;
 }
 .grp-n {
   flex: none;
@@ -215,43 +788,6 @@ main > .home {
   color: var(--text-3);
   font-size: 12px;
 }
-.chev {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--text-3);
-  border-bottom: 1.5px solid var(--text-3);
-  transform: rotate(-45deg);
-}
-.grp.open .chev {
-  transform: rotate(45deg);
-}
-.grp-rows {
-  padding: 0 0 var(--space-4);
-}
-.grp-row,
-.now-row {
-  display: grid;
-  align-items: center;
-  gap: var(--space-12);
-  padding: var(--space-8) var(--space-16);
-  border-top: 1px solid var(--line-row);
-}
-.grp-row {
-  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) minmax(0, 150px) 48px auto;
-}
-.grp-row .repo,
-.now-row .repo {
-  display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  color: var(--text-2);
-  text-decoration: none;
-}
-/* A repository name is cut in the middle only when its row has no room: the start gives way first, with an ellipsis; the
-   end of the repository's name and the "#number" keep their room. `--keep` (set from `data-keep`) is the width in
-   characters of what is kept, in the monospace font, so the number is as wide as its own text, never a fixed width.
-   The parts are inline, so the text of a row still reads in one line. */
 .repo,
 .rlabel,
 .label {
@@ -267,8 +803,6 @@ main > .home {
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
-/* A browser that rounds in CSS sizes the start to whole characters, so the ellipsis sits against the kept end instead of
-   leaving the part of a character the box has over as a blank. One that does not keeps the box as it was. */
 @supports (width: round(down, 10px, 1px)) {
   .rhead {
     max-width: round(down, calc(100% - var(--keep, 0ch)), 1ch);
@@ -277,26 +811,12 @@ main > .home {
 .tw td .repo {
   max-width: 320px;
 }
-/* An underline is not drawn through an inline-block, so the start of a name gets its own. */
 .tw a.repo .rhead,
-.grp-row .repo:hover .rhead,
-.now-row .repo:hover .rhead,
 .lrow .repo:hover .rhead {
-  text-decoration: underline;
-}
-.grp-row .repo:hover,
-.now-row .repo:hover {
-  color: var(--text-strong);
   text-decoration: underline;
 }
 .who {
   color: var(--text-2);
-}
-.grp-more {
-  margin: 0;
-  padding: var(--space-8) var(--space-16) var(--space-12);
-  color: var(--text-2);
-  font-size: 12px;
 }
 .row-menu {
   position: relative;
@@ -325,77 +845,6 @@ main > .home {
 .menu-pop .btn {
   text-align: center;
 }
-.now-row {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 var(--space-12);
-  padding: var(--space-6) var(--space-16);
-  border-top: 0;
-}
-.now-row .ttl {
-  grid-column: 1 / -1;
-  color: var(--text-sidebar);
-}
-.now-row .own-waits {
-  grid-column: 1 / -1;
-  font-size: 12px;
-}
-.grp-hint {
-  margin: 0;
-  padding: var(--space-6) var(--space-16) var(--space-8);
-  color: var(--text-3);
-  font-size: 12px;
-}
-.next {
-  border-top: 1px solid var(--line-row);
-  margin-top: var(--space-8);
-}
-.next-h {
-  margin: 0;
-  padding: var(--space-10) var(--space-16) 0;
-  color: var(--text-3);
-  font-size: 12px;
-}
-/* Home's panel is narrow at 1280: the title keeps its room on the first line, and the kind with its severities has the
-   line under it. */
-.home .recent-row {
-  grid-template-columns: minmax(0, var(--repo-col-home)) minmax(0, 1fr) 90px auto;
-  grid-template-areas:
-    'ref ttl when menu'
-    '. kind kind kind';
-  row-gap: var(--space-2);
-  border-top: 1px solid var(--line-row);
-  padding: var(--space-8) var(--space-16);
-}
-.home .recent-row > :first-child {
-  grid-area: ref;
-}
-.home .recent-row > .ttl {
-  grid-area: ttl;
-}
-.home .recent-row > .kind-cell {
-  grid-area: kind;
-}
-.home .recent-row > .when {
-  grid-area: when;
-}
-.home .recent-row > .row-menu {
-  grid-area: menu;
-}
-.chart {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: var(--space-8);
-  padding: var(--space-12) var(--space-16) 0;
-}
-.col.partial .bars {
-  opacity: 0.6;
-}
-.col {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-6);
-}
 .bars {
   display: flex;
   align-items: flex-end;
@@ -412,34 +861,6 @@ main > .home {
 }
 .bar.rev {
   background: var(--accent);
-}
-.hr {
-  color: var(--text-3);
-  font: 11px var(--font-mono);
-  text-align: center;
-}
-.legend {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  margin: 0;
-  padding: var(--space-10) var(--space-16) var(--space-14);
-  color: var(--text-2);
-  font-size: 12px;
-}
-.legend .mk:not(:first-child) {
-  margin-left: var(--space-8);
-}
-.done-rows {
-  padding: 0 var(--space-16) var(--space-14);
-}
-.done-row {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr) 36px;
-  align-items: center;
-  gap: var(--space-10);
-  padding: var(--space-4) 0;
-  color: var(--text-sidebar);
 }
 .track {
   display: block;
@@ -470,12 +891,6 @@ main > .home {
 }
 .fill.coral {
   background: var(--coral);
-}
-.done-n {
-  color: var(--text);
-  font: 13px var(--font-mono);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .bar.h0 {
   height: 0%;
@@ -603,125 +1018,14 @@ main > .home {
 .fill.w20 {
   width: 100%;
 }
-.home-grid > :first-child {
-  container: home-list / inline-size;
-}
-/* A narrow list panel draws its tabs closer and says "All 14", so the link stays on their line; "View" is still read. */
-@media (min-width: 900px) {
-  @container home-list (max-width: 720px) {
-    .list-tabs {
-      gap: var(--space-8);
-      padding: 0 var(--space-12);
-    }
-    .list-tabs-in {
-      gap: 0 var(--space-8);
-    }
-    .ltab {
-      gap: var(--space-4);
-      font-size: 12.5px;
-    }
-    .view-all {
-      position: relative;
-    }
-    .view-all-view {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-    }
-    .view-all-all {
-      text-transform: capitalize;
-    }
-  }
-}
-@media (min-width: 900px) {
-  @container home-list (max-width: 740px) {
-    .grp-row {
-      grid-template-columns: minmax(0, 150px) minmax(0, 1fr) 48px auto;
-      grid-template-areas:
-        'ref ttl when menu'
-        '. who when menu';
-      row-gap: var(--space-2);
-    }
-    .grp-row > :nth-child(1) {
-      grid-area: ref;
-    }
-    .grp-row > :nth-child(2) {
-      grid-area: ttl;
-    }
-    .grp-row > :nth-child(3) {
-      grid-area: who;
-    }
-    .grp-row > :nth-child(4) {
-      grid-area: when;
-    }
-    .grp-row > :nth-child(5) {
-      grid-area: menu;
-    }
-  }
-}
-@media (max-width: 1099px) {
-  .home-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 899px) {
-  .alert {
-    flex-direction: column;
-    align-items: flex-start;
-  }
   .kpi {
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
-  .grp-row {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      'ref ttl when menu'
-      '. who when menu';
-    gap: var(--space-2) var(--space-12);
-  }
-  .grp-row > :nth-child(1) {
-    grid-area: ref;
-  }
-  .grp-row > :nth-child(2) {
-    grid-area: ttl;
-  }
-  .grp-row > :nth-child(3) {
-    grid-area: who;
-  }
-  .grp-row > :nth-child(4) {
-    grid-area: when;
-  }
-  .grp-row > :nth-child(5) {
-    grid-area: menu;
-  }
-  /* narrow: the title has a line of its own, so it never squeezes the repository's name */
-  .home .recent-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'ref menu'
-      'ttl ttl'
-      'kind when';
-    gap: var(--space-2) var(--space-12);
-  }
   .grp-meta {
     display: none;
   }
-}
-
-/* Home's finished rows: the kind and its severities share a cell; the "queued again" tag has its own line under the row. */
-.kind-cell {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-8);
-  min-width: 0;
-}
-.recent-row .again-line {
-  grid-column: 1 / -1;
-  min-width: 0;
 }
 .act-hidden {
   margin: 0 0 var(--space-8);
