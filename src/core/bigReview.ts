@@ -264,7 +264,14 @@ export type BigDone = {
 
 export type BigStop = { stop: { failure: EngineFailure; stage: PassName } }
 
-type Tally = { findings: number; costUsd: number; readCalls: number; ran: number }
+type Tally = {
+  findings: number
+  costUsd: number
+  readCalls: number
+  ran: number
+  /** Lists of the top-up that did not finish. */
+  unfinished: number
+}
 
 /** How one pass is to be run, apart from its prompt. */
 type How = {
@@ -370,7 +377,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let approvalLost = false
 
   const tally = (lens: LensName): Tally => {
-    const known = tallies.get(lens) ?? { findings: 0, costUsd: 0, readCalls: 0, ran: 0 }
+    const none = { findings: 0, costUsd: 0, readCalls: 0, ran: 0, unfinished: 0 }
+    const known = tallies.get(lens) ?? none
     tallies.set(lens, known)
     return known
   }
@@ -409,6 +417,10 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (!ran.ok) {
       if (ctx.hard.has(ran.failure.kind)) return { stop: { failure: ran.failure, stage: pass } }
       ctx.charge(ran)
+      if (pass === 'top-up') {
+        entry.costUsd += ran.chargedUsd
+        entry.unfinished++
+      }
       last = { failure: ran.failure, stage: pass }
       broke ||= ran.failure.kind === 'budget'
       partBroke ||= ran.failure.kind === 'budget'
@@ -427,6 +439,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     const answer = parseFindings(ran.value.text, ctx.diff, { pass: 'reviewer', lens }, ctx.inCommit)
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
+      if (pass === 'top-up') entry.unfinished++
       missed()
       return false
     }
@@ -830,9 +843,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   for (const lens of order) {
     const entry = tallies.get(lens)
     if (entry === undefined) continue
-    const { ran, ...figures } = entry
+    const { ran, unfinished: lists, ...figures } = entry
     ctx.records.push(
-      ran > 0 ? { lens, ran: true, ...figures } : { lens, ran: false, why: 'did not finish' },
+      ran > 0
+        ? { lens, ran: true, ...figures, ...(lists === 0 ? {} : { unfinished: lists }) }
+        : { lens, ran: false, why: 'did not finish' },
     )
   }
   const cut = new Set(

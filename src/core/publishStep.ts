@@ -669,6 +669,7 @@ type Plan = {
   findings: PublishFindings
   /** The lenses that ran and the files the review did not open: the footer says both. */
   lensesRan: readonly string[]
+  unfinishedLists?: number
   /** The kinds of the risk-listed files changed: why the scrutiny pass ran. Absent with no verdict. */
   riskKinds?: readonly FileKind[]
   notOpened: readonly string[]
@@ -781,6 +782,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
       ),
       findings: verdict.findings,
       lensesRan: verdict.verdict.lensesRan,
+      ...(verdict.verdict.unfinishedLists === undefined
+        ? {}
+        : { unfinishedLists: verdict.verdict.unfinishedLists }),
       riskKinds: riskFiles(verdict.verdict.riskFiles).map((file) => file.kind),
       notOpened: verdict.notRead,
       deleted: verdict.deleted,
@@ -958,6 +962,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
         ? allToFixFirst(verdict.findings)
         : verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
+    ...(verdict.verdict.unfinishedLists === undefined
+      ? {}
+      : { unfinishedLists: verdict.verdict.unfinishedLists }),
     riskKinds: riskFiles(verdict.verdict.riskFiles).map((file) => file.kind),
     notOpened: verdict.notRead,
     deleted: verdict.deleted,
@@ -2229,6 +2236,7 @@ async function liveEffect(
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
+    ...(p.unfinishedLists === undefined ? {} : { unfinishedLists: p.unfinishedLists }),
     // A file named as not reached is not also listed as read from the diff.
     notOpened:
       p.howRead === undefined

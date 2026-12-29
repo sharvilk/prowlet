@@ -17,8 +17,20 @@ const PART_LABELS: Readonly<Record<string, string>> = {
   across: 'across the parts',
 }
 
-export function namesLine(lensesRan: readonly string[], shown: Shown): string {
-  const names = lensesRan.map((lens) => shown(PART_LABELS[lens] ?? lens))
+export const unfinishedLists = (count: number): string =>
+  `${count} ${count === 1 ? 'list' : 'lists'} did not finish`
+
+export function namesLine(
+  lensesRan: readonly string[],
+  shown: Shown,
+  unfinished: number | undefined = undefined,
+): string {
+  const names = lensesRan.map((lens) => {
+    const name = shown(PART_LABELS[lens] ?? lens)
+    return lens === 'top-up' && unfinished !== undefined
+      ? `${name} (${unfinishedLists(unfinished)})`
+      : name
+  })
   return `Lenses that ran: ${names.length === 0 ? 'none' : names.join(', ')}.`
 }
 
@@ -66,7 +78,7 @@ function whyRisky(kinds: readonly FileKind[]): string {
 
 export function whyLine(
   lensesRan: readonly string[],
-  facts: { riskKinds: readonly FileKind[]; opened: boolean },
+  facts: { riskKinds: readonly FileKind[]; opened: boolean; unfinishedLists?: number | undefined },
   shown: Shown,
 ): string {
   // A second reading can break a tie again: each pass is said once.
@@ -81,7 +93,12 @@ export function whyLine(
       if (lens === 'scrutiny' || lens === 'security')
         return `${lens} (${whyRisky(facts.riskKinds)})`
       const known = Object.hasOwn(TRIGGERED, lens) ? TRIGGERED[lens] : undefined
-      return known === undefined ? shown(lens) : `${known[0]} (${known[1]})`
+      if (known === undefined) return shown(lens)
+      const missed =
+        lens === 'top-up' && facts.unfinishedLists !== undefined
+          ? `; ${unfinishedLists(facts.unfinishedLists)}`
+          : ''
+      return `${known[0]} (${known[1]}${missed})`
     })
   // The reading pass is no lens and has no record among them; it ran when it opened something.
   if (facts.opened) {

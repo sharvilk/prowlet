@@ -1609,6 +1609,7 @@ async function runPasses(
   if (big === null) {
     let asked = 0
     let answered = 0
+    let unfinished = 0
     const total = { findings: 0, costUsd: 0, readCalls: 0 }
     let ended: PanelReviewResult | null = null
     await inBatches({
@@ -1623,6 +1624,7 @@ async function runPasses(
         asked++
         // A list's failure costs coverage, not the review: its findings and Reads are dropped, its files stay
         // reported as unread, and the findings before it stand.
+        const spentBefore = spentUsd
         const topUp = await optionalPass(
           'top-up',
           topUpPrompt(input, batch),
@@ -1642,7 +1644,11 @@ async function runPasses(
           return 'stop'
         }
         // nothing before this set it: a list with no money of its own gets no more the next time
-        if (topUp === null) return overBudget ? 'stop' : 'failed'
+        if (topUp === null) {
+          unfinished++
+          total.costUsd += spentUsd - spentBefore
+          return overBudget ? 'stop' : 'failed'
+        }
         signals = addSignals(signals, topUp.answer.signals)
         coverageCalls.push(...topUp.ran.value.toolCalls)
         // The top-up is not given the notes, so whatever it cites is not a note this pass was shown.
@@ -1657,8 +1663,14 @@ async function runPasses(
       },
     })
     if (ended !== null) return ended
-    if (answered > 0) lensRecords.push({ lens: 'top-up', ran: true, ...total })
-    else if (asked > 0) lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
+    if (answered > 0) {
+      lensRecords.push({
+        lens: 'top-up',
+        ran: true,
+        ...total,
+        ...(unfinished === 0 ? {} : { unfinished }),
+      })
+    } else if (asked > 0) lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
   }
 
   // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.

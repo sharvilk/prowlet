@@ -95,4 +95,16 @@ describe('the footer’s line about the passes', () => {
     assert.equal(bad.issues[0]?.key, 'publishing.footer_style')
     assert.equal(bad.issues[0]?.message, 'must be "full", "names" or "one_line"')
   })
+
+  it('says how many lists of the top-up did not finish', () => {
+    const facts = { ...quiet, unfinishedLists: 2 }
+    assert.equal(
+      whyLine(['top-up'], facts, shown),
+      'Lenses: top-up (files were still unread; 2 lists did not finish).',
+    )
+    assert.equal(
+      namesLine(['correctness', 'top-up'], (name) => name, 1),
+      'Lenses that ran: correctness, top-up (1 list did not finish).',
+    )
+  })
 })

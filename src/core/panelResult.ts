@@ -126,7 +126,16 @@ export type FindingGroup = {
 }
 
 export type LensRecord =
-  | { lens: LensName; ran: true; findings: number; costUsd: number; readCalls: number }
+  | {
+      lens: LensName
+      ran: true
+      findings: number
+      /** Of every run of the lens, one that did not finish included. */
+      costUsd: number
+      readCalls: number
+      /** How many of the top-up's lists did not finish while others answered; absent when all did. */
+      unfinished?: number
+    }
   | {
       lens: LensName
       ran: false

@@ -12,6 +12,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A list of the extra reading pass that did not finish, beside others that answered, is now named in the footer and on
+  the pull request's page, and the pass's cost includes it.
 - A review that could approve no longer ends as a Comment only because the extra reading pass answered before it had
   opened its files. The unread files now go out in lists of at most 8, one pass after another, and what is still unread
   or read in part is asked for once more, naming the changed lines. At most 16 such passes run in a review (in each part

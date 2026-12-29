@@ -289,6 +289,8 @@ type Shared = {
   job: { repo: string; number: number; head: string }
   findings: PublishFindings
   lensesRan: readonly string[]
+  /** The top-up's lists that did not finish, which the footer names beside it. */
+  unfinishedLists?: number
   /** Required files the review did not open in full (hash-only lockfiles, files no Read covered). */
   notOpened: readonly string[]
   /** Deleted files and exempt binary files, which are never opened; the footer says which they are. */
@@ -1073,10 +1075,14 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   if (input.footerStyle === 'one_line') return [first]
   const lenses =
     input.footerStyle === 'names'
-      ? namesLine(input.lensesRan, shown)
+      ? namesLine(input.lensesRan, shown, input.unfinishedLists)
       : whyLine(
           input.lensesRan,
-          { riskKinds: input.riskKinds ?? [], opened: (input.openedOnly ?? []).length > 0 },
+          {
+            riskKinds: input.riskKinds ?? [],
+            opened: (input.openedOnly ?? []).length > 0,
+            unfinishedLists: input.unfinishedLists,
+          },
           shown,
         )
   const all = footerFiles(input)
@@ -1915,6 +1921,7 @@ function readInput(given: PublishInput): ReadInput | null {
       footerFiles,
       footerStyle,
       riskKinds,
+      unfinishedLists,
       foldNits,
       fixFirst,
       nitDetail,
@@ -2048,6 +2055,7 @@ function readInput(given: PublishInput): ReadInput | null {
         unread,
       }
     }
+    if (unfinishedLists !== undefined && !isCount(unfinishedLists)) return null
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -2125,6 +2133,7 @@ function readInput(given: PublishInput): ReadInput | null {
         ...(findings.noneCanFollow === true ? { noneCanFollow: true as const } : {}),
       },
       lensesRan: lenses,
+      ...(unfinishedLists === undefined ? {} : { unfinishedLists }),
       notOpened: skipped,
       deleted: gone,
       binary: media,

@@ -7947,7 +7947,9 @@ Worked example, 29 unread files and a model that opens the first 4 of each list:
 
 Each list is a pass of its own: it is paid for, timed out and recorded like any pass. The lens record, the footer and the
 pull request's page say "top-up" once, with the findings, cost and Reads of the lists that answered added up; `prowlet
-usage` counts every pass. With a money limit each list takes its share of what is left, which keeps the shares of the
+usage` counts every pass. Where one list
+did not finish and others answered, the record carries how many (`unfinished`), its cost includes theirs, the footer
+reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. With a money limit each list takes its share of what is left, which keeps the shares of the
 cross-examination and the verifier; no list starts once the limit is spent. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
 of what is left; the money limit itself does not move. A finding a second list reports again (the
 same file, category and title on the same lines, or on overlapping lines in the same words, no more severe) is

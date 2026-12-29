@@ -297,6 +297,38 @@ describe('the posted review of a big pull request', () => {
   })
 })
 
+describe('a top-up list of a large review that fails', () => {
+  it('is named on the record, with its cost, and in the footer', async () => {
+    const files = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
+    const plan = JSON.stringify({
+      shape: 'parts',
+      groups: [{ name: 'api', files: files.map(([path]) => path) }],
+    })
+    let lists = 0
+    const { result } = await review(files, { ...BIG_OPTIONS, topup: 'always' }, (pass) => {
+      if (pass === 'diagnosis') return { text: plan }
+      if (pass !== 'top-up') return { reads: [] }
+      return lists++ === 0 ? { text: 'not json' } : { reads: [] }
+    })
+    const record = panelOf(result).lenses.find((lens) => lens.lens === 'top-up')
+    assert.ok(record?.ran === true)
+    assert.equal(record.unfinished, 1)
+    const costs = panelOf(result).passRecords.filter((one) => one.pass === 'top-up')
+    assert.equal(
+      record.costUsd.toFixed(2),
+      costs.reduce((sum, one) => sum + one.costUsd, 0).toFixed(2),
+    )
+    assert.ok(result.ok)
+    const t = build({
+      publish: 'post',
+      approve: true,
+      outcome: { panel: { ...result.panel, head: HEAD }, diff: result.diff },
+    })
+    await t.step()
+    assert.match(t.w.commented()[0]?.body ?? '', /top-up[^.\n]*1 list did not finish/)
+  })
+})
+
 describe('the top-up of a part of a big pull request', () => {
   const FILES = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
   const onePart = JSON.stringify({

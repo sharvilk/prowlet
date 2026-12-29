@@ -263,6 +263,23 @@ describe('the top-up stops when nothing more can be gained', () => {
     }
   })
 
+  it('names a failed list on the lens record, with what it cost', async () => {
+    const { result } = await review(namesOf(20), (asked, call) => ({
+      reads: asked.map(({ path }) => ({ path })),
+      cost: 0.1,
+      ...(call === 0 ? { fail: 'garbage' } : {}),
+    }))
+    const panel = panelOf(result)
+    const record = panel.lenses.find((lens) => lens.lens === 'top-up')
+    assert.ok(record?.ran === true)
+    assert.equal(record.unfinished, 1)
+    // four lists, the failed one among them
+    assert.equal(Math.round(record.costUsd * 100), 40)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.unfinishedLists, 1)
+  })
+
   it('gives up after two batches in a row fail', async () => {
     const { result, seen } = await review(namesOf(44), () => ({ fail: 'timeout' }))
     assert.equal(seen.asked.length, 2)
