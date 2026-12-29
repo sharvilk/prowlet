@@ -4,7 +4,8 @@ import { describe, it } from 'node:test'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { DEFAULT_BIG_MIN_FILES } from '../../src/core/reviewSettings.js'
-import { TOPUP_BATCH_FILES, TOPUP_MAX_BATCHES } from '../../src/core/topUp.js'
+import type { Finding } from '../../src/core/findings.js'
+import { TOPUP_BATCH_FILES, TOPUP_MAX_BATCHES, unrepeated } from '../../src/core/topUp.js'
 import { lcg } from '../memoryRig.js'
 import {
   diffOf,
@@ -179,6 +180,20 @@ describe('the top-up stops when nothing more can be gained', () => {
     assert.equal(panel.blocking.length, 1)
     const record = panel.lenses.find((lens) => lens.lens === 'top-up')
     assert.equal(record?.ran === true ? record.findings : null, 1)
+  })
+
+  it('keeps a second problem of the same title on overlapping lines', () => {
+    const one = (line: number | null, endLine: number | null, body: string): Finding =>
+      ({ ...finding('a bug', 'minor'), line, endLine, body }) as unknown as Finding
+    const earlier = [one(2, 4, 'the first')]
+    const kept = (next: Finding): number => unrepeated([next], earlier).length
+    assert.equal(kept(one(3, 5, 'another')), 1)
+    assert.equal(kept(one(2, 4, 'reworded')), 0, 'the same lines')
+    assert.equal(kept(one(3, 5, 'the first')), 0, 'the same words')
+    assert.equal(kept(one(9, 9, 'the first')), 1, 'the same words elsewhere')
+    const general = [one(null, null, 'the first')]
+    assert.equal(unrepeated([one(null, null, 'another')], general).length, 1)
+    assert.equal(unrepeated([one(null, null, 'the first')], general).length, 0)
   })
 
   it('runs no pass when its passes cannot hold every unread file', async () => {

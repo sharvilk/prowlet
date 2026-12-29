@@ -158,9 +158,19 @@ export async function inBatches(spec: {
   return outOfReach()
 }
 
+const lastLine = (finding: Finding): number | null => finding.endLine ?? finding.line
+
+/** One report made twice says it about the same lines, or in the same words about lines that touch. */
+function saidTwice(a: Finding, b: Finding): boolean {
+  const general = a.line === null && b.line === null
+  if (!general && !overlap(a, b)) return false
+  const sameLines = !general && a.line === b.line && lastLine(a) === lastLine(b)
+  return sameLines || a.body === b.body
+}
+
 /**
  * The findings of a later pass without those an earlier one already reported: the same file, category and title on the
- * same or overlapping lines (or both without one), no more severe. One rated higher is kept and checked on its own.
+ * same lines, or on overlapping ones (or both without one) in the same words, no more severe. One rated higher is kept and checked on its own.
  */
 export function unrepeated(findings: readonly Finding[], earlier: readonly Finding[]): Finding[] {
   return findings.filter((finding) => {
@@ -169,7 +179,7 @@ export function unrepeated(findings: readonly Finding[], earlier: readonly Findi
       (one) =>
         comparablePath(one.path) === comparablePath(finding.path) &&
         fingerprintOf(one.path, one.category, one.title) === key &&
-        ((one.line === null && finding.line === null) || overlap(one, finding)) &&
+        saidTwice(one, finding) &&
         SEVERITIES.indexOf(one.severity) >= SEVERITIES.indexOf(finding.severity),
     )
   })

@@ -7950,7 +7950,8 @@ pull request's page say "top-up" once, with the findings, cost and Reads of the 
 usage` counts every pass. With a money limit each list takes its share of what is left, which keeps the shares of the
 cross-examination and the verifier; no list starts once the limit is spent. Where that share is under $0.25, the list is given more, as though fewer lists followed it, down to one list's share
 of what is left; the money limit itself does not move. A finding a second list reports again (the
-same file, category and title on the same lines, no more severe) is counted once.
+same file, category and title on the same lines, or on overlapping lines in the same words, no more severe) is
+counted once.
 
 The caller (`claimAndReview`) passes the panel three options per job: `topup` (the repository's setting),
 `approvalPossible` (the repository's `approve = true`, `publish = "post"`, `approve_requires_full_read` and the owner's
