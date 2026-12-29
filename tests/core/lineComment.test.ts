@@ -10,7 +10,7 @@ import type { Finding } from '../../src/core/findings.js'
 import { LIMITS, scrubText } from '../../src/core/findings.js'
 import { asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { DraftInput, PublishFindings, PublishInput } from '../../src/core/publisher.js'
-import { titleInComment } from '../../src/core/reviewText.js'
+import { lineComment, titleInComment } from '../../src/core/reviewText.js'
 import type {
   CreatePendingReview,
   ReviewComment,
@@ -250,6 +250,19 @@ describe('the comment on a line, case by case', () => {
     const html = renderGfm(text)
     assert.doesNotMatch(html, /<img|href="https:\/\/evil|class="mention"/)
     assert.ok(!text.includes('<!--'))
+  })
+})
+
+describe('the comment’s own guard', () => {
+  it('opens no HTML comment, whatever the words it is given hold', () => {
+    const raw = '<!-- prowlet'
+    const text = lineComment(
+      { title: raw, path: 'a.ts', line: 1, endLine: null, text: raw, fix: raw, onLine: false },
+      'fix',
+      { repo: 'acme/shop', head: HEAD, read: { total: 0, inFull: 0, diffOnly: [] } },
+      ['a.ts'],
+    )
+    assert.ok(!text.includes('<!--'), text)
   })
 })
 
