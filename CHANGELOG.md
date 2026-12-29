@@ -19,6 +19,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   still recognised.
 - The message GitHub shows beside an approval or a request for changes that PRowlet takes back is one short line, for
   example "↩️ Approval taken back: there are new commits since."
+- A deleted file, or a picture, font, audio or video file, is no longer counted among the files that were not read. The
+  folded part names these as having nothing to open.
+- On a merged pull request a review that lists small comments says that none of them needs a follow-up right away,
+  instead of saying that nothing needs one.
 
 ### Fixed
 

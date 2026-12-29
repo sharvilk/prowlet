@@ -104,15 +104,20 @@ const review = (more: Partial<ReviewTextInput>): string =>
   joinReview(reviewBlocks({ ...base, ...more }))
 
 const SOME_UNREAD: ReviewTextInput['read'] = {
-  total: 20,
+  total: 19,
   inFull: 12,
   diffOnly: [
     ...['a', 'b', 'c', 'd', 'e'].map((n) => ({ path: `tests/billing/${n}.test.ts` })),
     { path: 'src/billing/README.md' },
-    { path: 'src/billing/types.ts', mark: 'deleted' },
     { path: 'src/billing/index.ts' },
   ],
+  nothingToOpen: [{ path: 'src/billing/types.ts', why: 'deleted' }],
 }
+
+const CLOSED: ReviewTextInput['read']['nothingToOpen'] = [
+  { path: 'src/old.ts', why: 'deleted' },
+  { path: 'logo.png', why: 'binary' },
+]
 
 const CHECKING: ReviewTextInput['notApproved'] = { kind: 'checks_running' }
 
@@ -219,6 +224,15 @@ const CASES: Readonly<Record<string, string>> = {
     passes: passes(1, 2),
   }),
   'merged-with-later-commits': review({ merged: { laterHead: true } }),
+  'merged-with-small-findings': review({
+    merged: { laterHead: false },
+    canWait: [LIMIT],
+    nits: NITS,
+  }),
+  'nothing-to-open-beside-read-files': review({
+    read: { ...read(3), nothingToOpen: CLOSED },
+  }),
+  'only-deletes-and-binaries': review({ read: { ...read(0), nothingToOpen: CLOSED } }),
   'asked-for-again': review({ askedAgain: true, result: 'approved' }),
   'request-taken-back-in-a-review': review({ tookBack: true, canWait: [LIMIT] }),
   'set-aside': review({
@@ -440,6 +454,36 @@ describe('what is said beside the usual sentences', () => {
       unfinishedLists: 2,
     })
     assert.match(text, /top-up \(files were still unread; 2 lists did not finish\)/)
+  })
+
+  it('never says a merged pull request needs no follow-up above a list', () => {
+    const merged = { laterHead: false }
+    for (const listed of [{ canWait: [LIMIT] }, { nits: NITS }, { questions: [TABLE] }]) {
+      const text = review({ merged, ...listed })
+      assert.match(text, /None of the comments needs a follow-up right away\./)
+      assert.doesNotMatch(text, /Nothing needs a follow-up/)
+    }
+    assert.match(review({ merged }), /Nothing needs a follow-up\./)
+  })
+
+  it('writes no link to a file that the change deletes', () => {
+    const gone = { path: 'src/car/brake.ts', why: 'deleted' as const }
+    const text = review({
+      read: { ...read(1), nothingToOpen: [gone] },
+      canWait: [finding('The caller is left behind', gone.path, 4, { onLine: false })],
+    })
+    assert.match(text, /^- The caller is left behind: `brake\.ts:4`$/m)
+  })
+
+  it('names a few of the files with nothing to open and counts the rest', () => {
+    const many = Array.from({ length: 12 }, (_, n) => ({
+      path: `old/${n}.ts`,
+      why: 'deleted' as const,
+    }))
+    const text = review({ read: { ...read(1), nothingToOpen: many } })
+    assert.match(text, /^Nothing to open: .*`old\/9\.ts` \(deleted\), and 2 more files$/m)
+    const short = review({ read: { ...read(1), nothingToOpen: many }, footerFiles: 0 })
+    assert.match(short, /^Nothing to open: and 12 more files$/m)
   })
 
   it('says of a merged pull request that the safety scan matched', () => {

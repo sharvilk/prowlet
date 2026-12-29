@@ -3528,6 +3528,13 @@ and which state notes stay. `publisher.ts` makes the comments on changed lines, 
   it is when nothing in it can read as Markdown or as an address, else in a code span. A file is named by its last part,
   with folders when two paths of the review end alike. A deleted file, and a place outside the diff that is no plain
   file of the commit, are not linked.
+- A deleted file, and an exempt binary file (a picture, a font, audio, video), has nothing to open. It counts neither
+  as read nor as unread: every count of files is of those that can be opened. The About fold names such files in a line
+  of their own, `Nothing to open: ...`, at most ten (fewer when `footer_files` or the size limit say so), then how many
+  more. When every changed file is one of them and there is nothing else to say, the review is `✅ Nothing to fix` and
+  the lead says that the change only deletes files or changes binary ones.
+- A merged pull request with nothing to fix says `Nothing needs a follow-up.` only when it lists no comment, question
+  or nit; else `None of the comments needs a follow-up right away.`
 - Titles, texts and fixes must arrive cleaned for Markdown; paths arrive as the diff names them; reasons, notes and
   scan words are PRowlet's own sentences. `shownText.ts` (`shown`, `shownKept`, `inert`) is how outside text is
   written, shared with the publisher.
@@ -3595,6 +3602,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `Posted by PRowlet ... reviewed at <sha>` (`footerLines`) | footer line 1, PRowlet linked, no `reviewed at` |
 | `Lenses: ...` / `Lenses that ran: ...` | `**Checked for** ...`; other passes as `Also ran: ...` in About |
 | `Reviewed from the diff only: ...` | About: `Read only in the diff:` by folder |
+| the same line's `(deleted)` and `(binary, not opened)` files | About: `Nothing to open: ...`; not counted as unread |
 
 With the footer styles `names` and `one_line` there is no About fold, so how many files were read (when not all),
 what was set aside and what was set aside before and is back become visible notes.
@@ -4938,7 +4946,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`; a pull request the owner opened is marked `(your own)` there (`own` in `--json`) and in `prowlet log`, by the author its job stored, so a closed one whose job the retention sweep has removed loses the mark while its usage rows stay. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`), `fix_first` (`true` by default; the same message with `publishing.fix_first`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other five to `publish`. |
 | `lensLine.ts` | PRowlet's own words for the passes that ran, which `reviewText.ts` writes: the parts of a big pull request, the reason a pass that only runs when called for ran (top-up, follow-up, tie-break, second trace), the kinds of risk-listed files, and how many of the top-up's lists did not finish. Never a file name or a word of the pull request. |
-| `reviewText.ts` | The words and shape of a review, as blocks and then Markdown; [described above](#the-text-of-a-review-reviewtextts-showntextts). Not used by the publisher yet. |
+| `reviewText.ts` | The words and shape of a review, as blocks and then Markdown; [described above](#the-text-of-a-review-reviewtextts-showntextts). |
 | `shownText.ts` | How a name, a path or a finding's words are written into anything posted. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |

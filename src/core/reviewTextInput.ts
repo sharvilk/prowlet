@@ -28,6 +28,7 @@ import type {
 import type { FileKind } from './fileKinds.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import type {
+  ClosedFile,
   DiffOnlyFile,
   NotApproved,
   ReadAmount,
@@ -288,29 +289,35 @@ function scanOf(hold: TextSource['scanHold']): ReviewTextInput['scan'] {
   }
 }
 
-/** Every file read only in the diff, once, with what is to be said of it. */
-function diffOnly(input: TextSource): DiffOnlyFile[] {
+/** The files with nothing to open: the deleted ones and the exempt binary ones, each once. */
+function nothingToOpen(input: TextSource): Map<string, ClosedFile> {
+  const files = new Map<string, ClosedFile>()
+  for (const path of input.binary) files.set(path, { path, why: 'binary' })
+  for (const path of input.deleted) files.set(path, { path, why: 'deleted' })
+  return files
+}
+
+/** Every file that could be opened and was read only in the diff, once, with what is to be said of it. */
+function diffOnly(input: TextSource, closed: ReadonlyMap<string, ClosedFile>): DiffOnlyFile[] {
   const files = new Map<string, DiffOnlyFile>()
-  const add = (paths: readonly string[], mark?: DiffOnlyFile['mark']): void => {
-    for (const path of paths) files.set(path, mark === undefined ? { path } : { path, mark })
-  }
-  add(input.notOpened)
-  add(input.openedOnly ?? [], 'opened')
-  add(input.binary, 'binary')
-  add(input.deleted, 'deleted')
-  return [...files.values()]
+  for (const path of input.notOpened) files.set(path, { path })
+  for (const path of input.openedOnly ?? []) files.set(path, { path, mark: 'opened' })
+  return [...files.values()].filter((file) => !closed.has(file.path))
 }
 
 function readOf(input: TextSource): ReadAmount {
-  const files = diffOnly(input)
+  const closed = nothingToOpen(input)
+  const files = diffOnly(input, closed)
   const big = input.howRead
-  const total = Math.max(input.changedFiles, files.length)
+  const total = Math.max(input.changedFiles - closed.size, files.length)
   const unread = new Set([...files.map((file) => file.path), ...(big?.notReached ?? [])])
+  for (const path of closed.keys()) unread.delete(path)
   return {
     total,
     inFull: big?.read?.full ?? Math.max(0, total - unread.size),
     ...(big?.read === undefined ? {} : { lightly: big.read.lightly, inPart: big.read.inPart }),
     diffOnly: files,
+    nothingToOpen: [...closed.values()],
     ...(big === undefined
       ? {}
       : {

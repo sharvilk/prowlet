@@ -54,9 +54,13 @@ export type NotApproved =
   | { kind: 'checks_running' }
   | { kind: 'second_reading' }
 
-export type DiffOnlyFile = { path: string; mark?: 'deleted' | 'binary' | 'opened' }
+export type DiffOnlyFile = { path: string; mark?: 'opened' }
+
+/** A changed file that nobody could have read: it is gone, or it is a picture, a font, audio or video. */
+export type ClosedFile = { path: string; why: 'deleted' | 'binary' }
 
 export type ReadAmount = {
+  /** The changed files that can be opened. */
   total: number
   inFull: number
   /** Files of a large review read lightly, and only in part. */
@@ -64,6 +68,8 @@ export type ReadAmount = {
   inPart?: number
   /** The files read only in the diff. */
   diffOnly: readonly DiffOnlyFile[]
+  /** The changed files with nothing to open, which count neither as read nor as unread. */
+  nothingToOpen?: readonly ClosedFile[]
   /** Set for a large pull request: its plain sentences and the folders not reached. */
   big?: {
     lines: readonly string[]
@@ -188,6 +194,8 @@ const IN_FULL = 'read in full'
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
 const MAX_NAMED_PLACES = 2
+/** The most files with nothing to open that are named. */
+const MAX_NAMED_CLOSED = 10
 const MAX_VISIBLE_FOOTER = 300
 
 const WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
@@ -235,7 +243,9 @@ function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string 
   const text = named(`${at.name(path)}${lines}`)
   const gone =
     outside === undefined
-      ? at.input.read.diffOnly.some((file) => file.path === path && file.mark === 'deleted')
+      ? (at.input.read.nothingToOpen ?? []).some(
+          (file) => file.path === path && file.why === 'deleted',
+        )
       : !(outside.exists && isPlainPath(path))
   const label = outside === undefined ? '' : `${outsideLabel(outside)} `
   if (gone || !WELL_FORMED.test(path)) return `${label}${text}`
@@ -421,11 +431,16 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     }
     return [`${counts}${other}.`, lastTime(input.since), reason]
   }
-  return [allRead(read.total), lastTime(input.since), reason]
+  return [allRead(read), lastTime(input.since), reason]
 }
 
-function allRead(total: number): string {
-  if (total === 0) return 'Nothing here has to change.'
+function allRead(read: ReadAmount): string {
+  const { total } = read
+  if (total === 0) {
+    return read.nothingToOpen?.length
+      ? 'The change only deletes files or changes binary ones, so there was nothing to open.'
+      : 'Nothing here has to change.'
+  }
   return total === 1
     ? 'The one file was read, and nothing in it has to change.'
     : `All ${total} files read, and nothing in them has to change.`
@@ -443,7 +458,7 @@ function approvedLead(input: ReviewTextInput): (string | null)[] {
     const all = readAll(input.read)
     return [
       'Looks good.',
-      all ? allRead(input.read.total) : 'Nothing in what was read has to change.',
+      all ? allRead(input.read) : 'Nothing in what was read has to change.',
       lastTime(input.since),
     ]
   }
@@ -479,13 +494,18 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
 function mergedLead(input: ReviewTextInput): (string | null)[] {
   const n = input.fixFirst.length
   const c = input.unranked ? input.canWait.length : 0
+  const small = input.questions.length + input.canWait.length + input.nits.length
+  const quiet =
+    small + (input.nitsLeftOut ?? 0) > 0
+      ? 'None of the comments needs a follow-up right away.'
+      : 'Nothing needs a follow-up.'
   return [
     // nothing approves a merged pull request, so this says only that a person should look
     input.scan === null ? null : 'The safety scan matched text in this pull request.',
     c > 0
       ? `${capital(inDigits(c))} ${plural(c, 'comment is', 'comments are')} worth a look in a follow-up.`
       : n === 0
-        ? 'Nothing needs a follow-up.'
+        ? quiet
         : `${capital(inDigits(n))} ${plural(n, 'thing is', 'things are')} worth fixing in a follow-up.`,
     input.merged?.laterHead
       ? `The review read ${input.head.slice(0, 7)}; later commits were not read.`
@@ -619,11 +639,7 @@ function readWords(read: ReadAmount): string {
   return `${read.inFull} of ${read.total} files read in full${tail}`
 }
 
-const MARKS = {
-  deleted: ' (deleted)',
-  binary: ' (binary, not opened)',
-  opened: ' (opened, not reviewed)',
-}
+const MARKS = { opened: ' (opened, not reviewed)' }
 
 /** The files read only in the diff, one line a folder: their names when few, else how many. */
 function diffOnlyLines(input: ReviewTextInput): string[] {
@@ -657,6 +673,17 @@ function diffOnlyLines(input: ReviewTextInput): string[] {
   }
   if (cut > 0) lines.push(`- and ${cut} more ${plural(cut, 'file', 'files')}`)
   return ['Read only in the diff:', ...lines]
+}
+
+/** The files with nothing to open, each with why; past a few, or past the room left, how many more. */
+function closedLines(input: ReviewTextInput): string[] {
+  const closed = input.read.nothingToOpen ?? []
+  if (closed.length === 0) return []
+  const most = Math.min(input.footerFiles ?? Infinity, MAX_NAMED_CLOSED)
+  const said = closed.slice(0, most).map((file) => `${shown(file.path)} (${file.why})`)
+  const cut = closed.length - said.length
+  if (cut > 0) said.push(`and ${cut} more ${plural(cut, 'file', 'files')}`)
+  return [`Nothing to open: ${said.join(', ')}`]
 }
 
 function bigLines(read: ReadAmount): string[] {
@@ -756,6 +783,7 @@ function aboutFold(input: ReviewTextInput): Block[] {
             : []),
         ]
       : []),
+    ...closedLines(input),
     ...diffOnlyLines(input),
   ].filter((line) => line !== '')
   const read = readWords(input.read)
