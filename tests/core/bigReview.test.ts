@@ -328,7 +328,39 @@ describe('a top-up list of a large review that fails', () => {
       footerStyle: 'full',
     })
     await t.step()
-    assert.match(t.w.commented()[0]?.body ?? '', /top-up[^.\n]*1 list did not finish/)
+    assert.match(
+      t.w.commented()[0]?.body ?? '',
+      /top-up[^.\n]*1 list did not finish or could not be read/,
+    )
+  })
+})
+
+describe('a trace of a part that lost a finding', () => {
+  it('keeps what it could read, and the review is not approved, as when the trace did not finish', async () => {
+    const files = Array.from({ length: 20 }, (_, i): Sized => [`api/f${i + 10}.ts`, 200])
+    const plan = JSON.stringify({
+      shape: 'parts',
+      groups: [{ name: 'api', files: files.map(([path]) => path) }],
+    })
+    const one = { id: 'f1', severity: 'minor', category: 'correctness', title: 't', body: 'b' }
+    const text = JSON.stringify({
+      findings: [
+        { ...one, path: 'api/f10.ts', line: 1 },
+        { ...one, id: 'f2', path: 'api/f10.ts', line: 'two' },
+      ],
+    })
+    const { result } = await review(files, { ...BIG_OPTIONS, topup: 'never' }, (pass) => {
+      if (pass === 'diagnosis') return { text: plan }
+      return pass === 'trace' ? { text } : {}
+    })
+    const panel = panelOf(result)
+    const record = panel.lenses.find((lens) => lens.lens === 'trace')
+    assert.ok(record?.ran === true)
+    assert.deepEqual(record.leftOut, { count: 1, reason: 'bad-line' })
+    assert.equal(record.findings, 1)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.bigHold, 'big_pass_failed')
   })
 })
 
@@ -370,6 +402,56 @@ describe('the top-up of a part of a big pull request', () => {
         },
       ],
     })
+
+  const lossy = JSON.stringify({
+    findings: [
+      {
+        id: 'f2',
+        severity: 'blocker',
+        category: 'security',
+        path: 'api/f10.ts',
+        line: 'two',
+        title: 'paid twice',
+        body: 'a body',
+      },
+    ],
+  })
+
+  for (const [name, text] of [
+    ['lost a finding', lossy],
+    ['could not be used', 'not json'],
+  ] as const) {
+    it(`is not approved, and asks no further list, when the first one ${name}`, async () => {
+      const { panel, asked } = await run((_listed, at) => (at === 0 ? { text } : {}))
+      assert.equal(asked.length, 1)
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      // the files the other lists were to open stay unopened, which is the hold named
+      assert.equal(verdict.verdict.bigHold, 'big_unopened')
+    })
+  }
+
+  it('is not approved when a list lost a finding and later lists read every file', async () => {
+    const all = (at: number, listed: string[]): Answer =>
+      at === 0 ? { text: lossy } : { reads: listed }
+    const { panel, asked } = await run((listed, at) => all(at, listed), {}, 'always')
+    assert.ok(asked.length > 1)
+    assert.equal(panel.coverage.filesCovered.length, FILES.length)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.bigHold, 'big_pass_failed')
+  })
+
+  it('lists once what two lists that each lost one both reported, and counts their reads', async () => {
+    const kept = (JSON.parse(finding('minor')) as { findings: unknown[] }).findings[0] as object
+    const text = JSON.stringify({ findings: [kept, { ...kept, id: 'f2', line: 'two' }] })
+    const { panel } = await run((listed) => ({ text, reads: listed }), {}, 'always')
+    const record = panel.lenses.find((lens) => lens.lens === 'top-up')
+    assert.ok(record?.ran === true)
+    assert.equal(record.findings, 1)
+    assert.ok(record.readCalls > 0)
+    assert.equal(panel.blocking.filter((one) => one.lens === 'top-up').length, 1)
+  })
 
   it('asks in short lists until the part is read', async () => {
     const { panel, asked } = await run(() => ({}))

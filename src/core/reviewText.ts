@@ -7,7 +7,17 @@
 // repository.
 
 import type { FileKind } from './fileKinds.js'
-import { KIND_WORDS, PART_LABELS, TRIGGERED, listed, unfinishedLists } from './lensLine.js'
+import {
+  KIND_WORDS,
+  PART_LABELS,
+  TRIGGERED,
+  findingLost,
+  listed,
+  unfinishedLists,
+  unreadCount,
+  unreadSentences,
+} from './lensLine.js'
+import type { UnreadAnswer } from './lensLine.js'
 import { OUTSIDE_CLEARS, OUTSIDE_PLACE_CLEARS, fileAddress, outsideLabel } from './outsideDiff.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
@@ -157,6 +167,8 @@ export type ReviewTextInput = {
   passes: readonly PassCount[]
   /** The top-up's reading lists that did not finish. */
   unfinishedLists?: number
+  /** The readings whose answer was not read whole. */
+  unreadAnswers?: readonly UnreadAnswer[]
   riskKinds: readonly FileKind[]
   /** How many passes ran in all, and how long they took; null when not known. */
   run: { passes: number; minutes: number } | null
@@ -213,8 +225,7 @@ export const REDACTED_NOTE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
 const UNLINKED_NOTE = 'This review is long, so its places are not linked.'
 /** The words with which the sentences under the title count what was read. */
-const IN_FULL = 'read in full'
-const COUNTS_READ = /read in full|nothing of it was read/
+const COUNTS_READ = /read in full|nothing of it was read|read only in the diff\./
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
 const MAX_NAMED_PLACES = 2
@@ -439,8 +450,8 @@ function title(input: ReviewTextInput): string {
   if (canWait.length > 0) {
     if (!input.unranked) {
       return readAll(read)
-        ? '🟡 Nothing has to be fixed first'
-        : '🟡 Nothing found that has to be fixed first'
+        ? `🟡 Nothing ${lostAny(input) ? 'else ' : ''}has to be fixed first`
+        : `🟡 Nothing ${lostAny(input) ? 'else ' : ''}found that has to be fixed first`
     }
     const n = canWait.length
     return `💬 ${capital(inWords(n))} ${plural(n, 'comment', 'comments')}`
@@ -450,9 +461,9 @@ function title(input: ReviewTextInput): string {
     return `❓ ${capital(inWords(n))} ${plural(n, 'question', 'questions')}`
   }
   if (!readAll(read)) {
-    return `👀 Nothing ${anySetAside(input) ? 'else ' : ''}found in what was read`
+    return `👀 Nothing ${moreThanListed(input) ? 'else ' : ''}found in what was read`
   }
-  return '✅ Nothing to fix'
+  return lostAny(input) ? '✅ Nothing else to fix' : '✅ Nothing to fix'
 }
 
 /** `There are 3 small comments on the code`. */
@@ -466,6 +477,11 @@ function smallComments(findings: readonly TextFinding[]): string {
 /** Whether findings of this review were set aside, by its owner or by a note: found, and not listed. */
 const anySetAside = ({ setAside }: ReviewTextInput): boolean =>
   setAside.byOwner + setAside.byNote > 0
+
+const lostAny = ({ unreadAnswers }: ReviewTextInput): boolean => findingLost(unreadAnswers ?? [])
+
+/** Whether the review may not say that it found nothing: something was found and set aside, or lost. */
+const moreThanListed = (input: ReviewTextInput): boolean => anySetAside(input) || lostAny(input)
 
 function lastTime(since: ReviewTextInput['since']): string | null {
   if (since === null) return null
@@ -489,6 +505,19 @@ function lastTime(since: ReviewTextInput['since']): string | null {
   return still === null ? gone : `${gone} ${still}`
 }
 
+/** That files left to the diff hold the approval, with how many where they can be counted. */
+function unreadSentence({ total, inFull, big, diffOnly, nothingToOpen }: ReadAmount): string {
+  // a file the reading pass opened was not reviewed, but it is not what holds the approval
+  const only = total - inFull - diffOnly.filter((file) => file.mark === 'opened').length
+  if (big !== undefined || only <= 0) {
+    return 'Not approved: some changed files were reviewed from the diff only.'
+  }
+  if (only === total) return 'Not approved: no changed file was read in full.'
+  // files with nothing to open are changed ones too, and are not among these
+  const files = nothingToOpen?.length ? 'files' : 'changed files'
+  return `Not approved: ${only} of the ${total} ${files} ${plural(only, 'was', 'were')} read only in the diff.`
+}
+
 function notApprovedSentences(input: ReviewTextInput): string | null {
   const why = input.notApproved
   // nobody can approve their own pull request, and a merged or approved one has nothing left to say of it
@@ -501,9 +530,7 @@ function notApprovedSentences(input: ReviewTextInput): string | null {
   if (why.kind === 'second_reading') {
     return 'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
   }
-  if (why.kind === 'unread') {
-    return 'Not approved: some changed files were reviewed from the diff only.'
-  }
+  if (why.kind === 'unread') return unreadSentence(input.read)
   return `Not approved: ${why.reason}.`
 }
 
@@ -551,12 +578,12 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     const said =
       q === 0
         ? `${comments} that can wait.`
-        : `${comments}${asked}, and nothing has to be fixed${where}.`
+        : `${comments}${asked}, and nothing ${lostAny(input) ? 'else ' : ''}has to be fixed${where}.`
     return [said, lastTime(input.since), reason]
   }
   if (q > 0) {
     return [
-      `Nothing has to be fixed as far as ${readAll(read) ? 'the code' : 'what was read'} shows.`,
+      `Nothing ${lostAny(input) ? 'else ' : ''}has to be fixed as far as ${readAll(read) ? 'the code' : 'what was read'} shows.`,
       `Could you check ${q === 1 ? 'this one' : `these ${inWords(q)}`}? ${plural(q, 'It', 'They')} could not be settled from it.`,
       lastTime(input.since),
       reason,
@@ -568,7 +595,7 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     }
     return [`${readInPart(read)}.`, lastTime(input.since), reason]
   }
-  return [allRead(read), lastTime(input.since), reason]
+  return [allRead(input), lastTime(input.since), reason]
 }
 
 /** How many files were read in full when not all were, without the full stop. */
@@ -580,16 +607,19 @@ function readInPart(read: ReadAmount): string {
   return `${inFull} of ${total} files ${plural(inFull, 'was', 'were')} read in full${other}`
 }
 
-function allRead(read: ReadAmount): string {
+function allRead(input: ReviewTextInput): string {
+  const { read } = input
   const { total } = read
+  const lost = lostAny(input)
+  if (total === 0 && lost) return 'Nothing else here has to change.'
   if (total === 0) {
     return read.nothingToOpen?.length
       ? 'The change only deletes files or changes binary ones, so there was nothing to open.'
       : 'Nothing here has to change.'
   }
-  return total === 1
-    ? 'The one file was read, and nothing in it has to change.'
-    : `All ${total} files read, and nothing in them has to change.`
+  const said = total === 1 ? 'The one file was read' : `All ${total} files read`
+  if (lost) return `${said}, and nothing else in what was read has to change.`
+  return `${said}, and nothing in ${total === 1 ? 'it' : 'them'} has to change.`
 }
 
 function approvedLead(input: ReviewTextInput): (string | null)[] {
@@ -604,7 +634,9 @@ function approvedLead(input: ReviewTextInput): (string | null)[] {
     const all = readAll(input.read)
     return [
       'Looks good.',
-      all ? allRead(input.read) : 'Nothing in what was read has to change.',
+      all
+        ? allRead(input)
+        : `Nothing ${lostAny(input) ? 'else ' : ''}in what was read has to change.`,
       lastTime(input.since),
     ]
   }
@@ -668,9 +700,9 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
   const nothing = !whole
     ? read.big?.nothingLooked
       ? null
-      : `Nothing ${anySetAside(input) ? 'else ' : ''}was found in what was read.`
+      : `Nothing ${moreThanListed(input) ? 'else ' : ''}was found in what was read.`
     : scan === null && hidden === null
-      ? 'Nothing needs a follow-up.'
+      ? `Nothing ${lostAny(input) ? 'else ' : ''}needs a follow-up.`
       : null
   const quiet =
     small + (input.nitsLeftOut ?? 0) + (input.nitsOnLines ?? 0) > 0
@@ -971,6 +1003,7 @@ function aboutFold(input: ReviewTextInput): Block[] {
   const lines = [
     [teamSentence(input), runSentence(input.run)].filter((s) => s !== null).join(' '),
     otherPasses(input) ?? '',
+    ...unreadSentences(input.unreadAnswers ?? []),
     ...bigLines(input.read),
     ...setAsideLines(input),
     ...cameBackLines(input),
@@ -996,6 +1029,18 @@ function aboutFold(input: ReviewTextInput): Block[] {
 
 type Check = { name: string; kinds: string; said: string }
 
+/** The check the readings of the change count for, so a lost finding of theirs is its to say. */
+const READINGS_CHECK = 'trace'
+const readingsOfCheck = (input: ReviewTextInput): UnreadAnswer[] =>
+  (input.unreadAnswers ?? []).filter((one) => one.reading !== 'extra')
+
+/** The losses no check of the footer says: said in a note where there is no folded part. */
+function unsaidLosses(input: ReviewTextInput): UnreadAnswer[] {
+  const inFooter =
+    input.footerStyle === 'names' && input.passes.some((pass) => pass.lens === READINGS_CHECK)
+  return (input.unreadAnswers ?? []).filter((one) => !inFooter || one.reading === 'extra')
+}
+
 function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
   return Object.keys(CHECKS).flatMap((lens) => {
     const passes = input.passes.filter((pass) => pass.lens === lens)
@@ -1016,6 +1061,8 @@ function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
     if (counts.length === 0 && same > 0) {
       counts.push(`the same ${plural(same, 'one', 'ones')}`)
     }
+    const lost = lens === READINGS_CHECK ? unreadCount(readingsOfCheck(input)) : ''
+    if (lost !== '') counts.push(lost)
     const kinds =
       lens !== 'scrutiny' || compact
         ? []
@@ -1069,7 +1116,12 @@ function footer(input: ReviewTextInput): Block {
   }
   // of a pull request nothing of which was read, no check has anything to say
   if (input.read.big?.nothingLooked) return { kind: 'footer', lines: [first] }
-  const aside = anySetAside(input)
+  // the extra reading is no check of its own, and the other readings have one only where their pass is listed: a loss
+  // that no check names leaves none of them to say it found nothing
+  const named = input.passes.some((pass) => pass.lens === READINGS_CHECK)
+  const aside =
+    anySetAside(input) ||
+    (input.unreadAnswers ?? []).some((one) => one.reading === 'extra' || !named)
   let checked = checkedLine(checksOf(input, false), aside)
   if (checked !== null && visibleText(`${first}\n${checked}`).length >= MAX_VISIBLE_FOOTER) {
     checked = checkedLine(checksOf(input, true), aside)
@@ -1096,7 +1148,7 @@ function readNote(input: ReviewTextInput, said: string, at: Places): string | nu
   // the lead has said that nothing was read, and the comments of a later approval stand in an earlier review
   if (readAll(read) || result === 'approved_later' || read.big?.nothingLooked === true) return null
   const files = leftToDiff(input, at)
-  if (said.includes(IN_FULL)) return files === '' ? null : `Only in the diff: ${files}.`
+  if (COUNTS_READ.test(said)) return files === '' ? null : `Only in the diff: ${files}.`
   const count = capital(readWords(read))
   if (files === '') return `${count}.`
   return read.inFull === 0 ? `${count}; only in the diff: ${files}.` : `${count}, not ${files}.`
@@ -1110,6 +1162,7 @@ function notes(input: ReviewTextInput, said: string, at: Places): Block[] {
   const kept = unfolded
     ? [
         ...(amount === null ? [] : [amount]),
+        ...unreadSentences(unsaidLosses(input)),
         ...setAsideLines(input).map((line) => `${line}.`),
         // one note, so that the list stays a list
         ...[cameBackLines(input).join('\n')].filter((text) => text !== ''),

@@ -77,11 +77,11 @@ describe('what a review says about the passes', () => {
   it('says how many lists of the top-up did not finish', () => {
     assert.equal(
       said({ lensesRan: ['top-up'], unfinishedLists: 2 })[1],
-      'Also ran: top-up (files were still unread; 2 lists did not finish).',
+      'Also ran: top-up (files were still unread; 2 lists did not finish or could not be read).',
     )
     assert.equal(
       said({ lensesRan: ['top-up'], unfinishedLists: 1 })[1],
-      'Also ran: top-up (files were still unread; 1 list did not finish).',
+      'Also ran: top-up (files were still unread; 1 list did not finish or could not be read).',
     )
   })
 

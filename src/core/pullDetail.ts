@@ -30,6 +30,7 @@ import type { PostedFinding, PostedRole, PostedView } from './postedFindings.js'
 import { readScan } from './stopCard.js'
 import { cleanText, splitFirstLine, unescapeMarkdown } from './views.js'
 import { LIMITS } from './findings.js'
+import { isUnreadWhy } from './lensLine.js'
 import type { StoredPassUsage } from './watch-types.js'
 
 /** The most findings, and the longest explanation, the page is sent. */
@@ -271,8 +272,10 @@ function resultOf(pass: string, record: StoredReviewRecord): string | null {
   const lens = record.lenses.find((l) => l.lens === pass)
   if (lens !== undefined) {
     // a pass that began and brought nothing usable did run, and may have cost something
-    if (!lens.ran && lens.why === UNFINISHED) return UNFINISHED
-    if (!lens.ran) return `not run: ${lens.why ?? 'no reason kept'}`
+    if (!lens.ran) {
+      const why = lens.why ?? 'no reason kept'
+      return why === UNFINISHED || isUnreadWhy(why) ? why : `not run: ${why}`
+    }
     return lens.why === null
       ? found(lens.findings ?? 0)
       : `${found(lens.findings ?? 0)}; ${lens.why}`

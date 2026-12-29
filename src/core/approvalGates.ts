@@ -123,7 +123,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     'some of this large pull request was not reached or shown (`[review] big_review_budget_usd` sets what one may spend)',
   big_unopened: 'some files of this large pull request were not opened, or only in part',
   big_installed: 'this large pull request changes installed packages (`node_modules`)',
-  big_pass_failed: 'a check of this large pull request did not finish',
+  big_pass_failed: 'a check of this large pull request did not finish or could not be read whole',
   big_trace_off: 'this is a large pull request and the trace pass is turned off (`[review] trace`)',
   sensitive_files:
     'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
@@ -218,6 +218,24 @@ export const NOT_APPROVED_VOICE: Readonly<
   not_logged: 'left_to_reviewer',
   approval_failed: 'left_to_reviewer',
 }
+
+/** Reasons a Comment that lists findings leaves unsaid: the owner's private matters, and those it says another way. */
+const UNSAID: ReadonlySet<NotApprovedWhy> = new Set<NotApprovedWhy>([
+  'own_review',
+  'taken_off',
+  // each says itself: the scan and the hidden characters open the review, the state notes are listed under it
+  'scan_signal',
+  'hidden_in_code',
+  'state',
+  // said only where the reading is what holds the approval, which the decision then says itself
+  'light_read',
+  'not_reread',
+  'unspecified',
+])
+
+/** Whether a Comment that lists findings, none of which must be fixed, names this as what holds its approval. */
+export const saysWhyHeld = (why: NotApprovedWhy): boolean =>
+  NOT_APPROVED_VOICE[why] !== 'settings' && !UNSAID.has(why)
 
 export type ApprovalGateFacts = {
   /** The switch in code, or the override a test passes. */
@@ -483,7 +501,7 @@ const PUBLIC_BIG: Partial<Record<NotApprovedWhy, string>> = {
   big_unopened: PART_UNREAD,
   big_installed:
     'it changes installed packages (`node_modules`), so approving is left to the reviewer',
-  big_pass_failed: 'one of the checks did not finish',
+  big_pass_failed: 'one of the checks did not finish or could not be read whole',
 }
 
 export function publicNotApprovedSentence(

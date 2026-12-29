@@ -1220,6 +1220,8 @@ The reviewer's answer is untrusted text from a model that has read hostile files
  answer text ─► one JSON object ─► validateFindings(raw, parseDiff(diff), source)         core/findings.ts
                                       │
                                       ├─ shape, sizes, severity, category, ids, lines   ─ any fault: the whole answer is rejected
+                                      │     (the trace and the top-up leave out only the faulty entry and count it;
+                                      │     see "An answer that is not read whole" in core/README.md)
                                       ├─ path is a file of the diff, or a plain path    ─ else the whole answer is rejected
                                       │     outside it (kept with no line, 3 at most)
                                       ├─ text fields cleaned (core/markup.ts, core/redact.ts):
@@ -1306,7 +1308,9 @@ Choices the validator makes, and why:
   in either is inline, and it is deleted only when every section deletes it (git prints a link replaced by a file as a
   deletion and an addition of one path).
 - A path that is not a file of the diff and cannot be kept as one outside it (below) rejects the whole answer, rather
-  than dropping that finding: dropping would let a real blocker with a mistyped path vanish and the run look clean.
+  than dropping that finding: dropping would let a real blocker with a mistyped path vanish and the run look clean. The
+  trace and the top-up, which a review goes on without, leave that entry out, count it, say so in the review, and no
+  approval rests on their reading.
 - **A finding outside the diff** (`core/outsideDiff.ts`) is one whose path is a plain path of the repository that the
   diff does not change, the usual case being "the description claims a fix in this file, and the change does not touch
   it". It is kept: `line` and `endLine` null, `anchor` general, `outside: { exists }`. A plain path is relative, with no

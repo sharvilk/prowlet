@@ -279,7 +279,9 @@ and the same sentence stood under every open question. So:
 - The reason it is not approved is said once, in the sentence under the title, and not at all where something has to be
   fixed first: then the title is the reason.
 - It never says "I". The review is posted in your name, and PRowlet read the code.
-- It never promises an approval, and it never says an approval waits while something has to be fixed.
+- It never promises an approval. It says an approval waits only where one will follow.
+- A review with nothing to fix that is not approved says why, so its author does not wait for an approval that cannot
+  come. The owner's own settings are not named.
 
 **Turned down.** A severity word on every line: the section a finding stands in already says how urgent it is, and a
 reader acts on that. A list of every check with its zeros ("security: 0"): the footer says in words what was checked,
@@ -369,6 +371,11 @@ approved.
 **Why.** On four pull requests that pass cost about a third as much and the whole review 44% less, with no serious problem
 lost, though it found fewer minor ones on one of them. An approval is where a missed problem costs most, so that is where
 the money goes.
+
+**A lost finding.** Where the first reading, or one of the short passes that open unread files, gave an answer that
+could not be read whole, the whole change is traced again before any approval, whatever the efforts and settings; in a
+big review, such a short pass holds the approval instead. A second reading that loses a finding approves nothing. A lost
+finding may have been the one that blocks.
 
 **Settings:** `trace_effort` and `approval_trace_effort` in `[review]`.
 

@@ -422,7 +422,7 @@ export const heldByNoteConsequence = (holds: boolean): string =>
   holds ? 'so this review does not approve' : 'and the review says so'
 
 /** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
-function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
+export function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
   const { approval } = input
   const approvalInput = isObject(approval) ? approval : null
   try {
@@ -431,6 +431,19 @@ function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedW
     // state facts of a shape nobody expected cannot approve
     return 'unreadable'
   }
+}
+
+/**
+ * What in the verdict itself, and in no gate, keeps a review with findings from being approved; null where nothing does.
+ * It only words the review.
+ */
+export function heldByVerdict(input: PolicyInput): NotApprovedWhy | null {
+  const { verdict } = input
+  const approval = approvalOf(input)
+  if (holdingDroppedOf(verdict, approval) > 0) return 'dropped'
+  if (verdict.lowered > 0 && loweredHoldsOf(approval)) return 'lowered'
+  const noted = heldByNote(verdict) && noteAsideHolds(approval?.noteAsideHoldsApproval)
+  return noted ? 'note_set_aside' : null
 }
 
 /**

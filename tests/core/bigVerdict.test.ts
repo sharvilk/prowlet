@@ -180,8 +180,11 @@ describe('what the posted review says was not read', () => {
 
   it('says a check did not finish when every file was read', async () => {
     const { body } = await posted(TWO, (pass) => (pass === 'intent' ? late : {}))
-    assert.match(body, /Not approved: one of the checks did not finish\./)
-    assert.doesNotMatch(body, /was not read|could not be read/)
+    assert.match(
+      body,
+      /Not approved: one of the checks did not finish or could not be read whole\./,
+    )
+    assert.doesNotMatch(body, /was not read|findings? could not be read/)
   })
 
   const many = Array.from({ length: 20 }, (_, i): Sized => [`area${i}/f.ts`, 1600, WIDE])
