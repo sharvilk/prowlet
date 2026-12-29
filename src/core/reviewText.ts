@@ -7,7 +7,7 @@
 // repository.
 
 import type { FileKind } from './fileKinds.js'
-import { KIND_WORDS, PART_LABELS, TRIGGERED, listed } from './lensLine.js'
+import { KIND_WORDS, PART_LABELS, TRIGGERED, listed, unfinishedLists } from './lensLine.js'
 import { OUTSIDE_CLEARS, OUTSIDE_PLACE_CLEARS, fileAddress, outsideLabel } from './outsideDiff.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import { isPlainPath } from './plainPath.js'
@@ -93,6 +93,11 @@ export type ReviewTextInput = {
   alsoFixFirst: readonly TextFinding[]
   questions: readonly TextFinding[]
   canWait: readonly TextFinding[]
+  /**
+   * The owner does not have PRowlet say what to fix first: `canWait` then holds every finding above a nit, the most
+   * serious first, and nothing says whether it can wait.
+   */
+  unranked?: boolean
   nits: readonly TextFinding[]
   /** Findings the double check ruled out, shown in a private draft so that none is lost. */
   ruledOut: readonly TextFinding[]
@@ -117,6 +122,8 @@ export type ReviewTextInput = {
   } | null
   read: ReadAmount
   passes: readonly PassCount[]
+  /** The top-up's reading lists that did not finish. */
+  unfinishedLists?: number
   riskKinds: readonly FileKind[]
   /** How many passes ran in all, and how long they took; null when not known. */
   run: { passes: number; minutes: number } | null
@@ -155,6 +162,16 @@ export type Block =
     }
   | { kind: 'note'; text: string }
   | { kind: 'footer'; lines: string[] }
+
+/** The titles by which PRowlet later knows a review as its own approval or request for changes. */
+export const APPROVED_TITLE = '✅ Approved'
+export const REQUESTED_TITLE = '🔴 Changes requested'
+/** A title as it stands in the posted text: the review's first line. */
+export const titleLine = (title: string): string => `### ${title}`
+
+const SCAN_MATCHED = 'Some text in this pull request reads like an order to an AI reviewer'
+/** The sentence by which a later look at the same commit knows that the safety scan matched it. */
+export const SCAN_HELD_SENTENCE = `${SCAN_MATCHED}, so it is not approved.`
 
 export const REDACTED_NOTE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
@@ -267,9 +284,9 @@ const readAll = (read: ReadAmount): boolean =>
 
 function title(input: ReviewTextInput): string {
   const { result, fixFirst, questions, canWait, read } = input
-  if (result === 'changes_requested') return '🔴 Changes requested'
+  if (result === 'changes_requested') return REQUESTED_TITLE
   if (result === 'request_stands') return '🔴 The request for changes stands'
-  if (result !== 'comment') return '✅ Approved'
+  if (result !== 'comment') return APPROVED_TITLE
   if (input.merged !== null) return '👀 Merged while it was being read'
   if (input.scan !== null || input.hidden !== null) return '👀 This needs a person'
   if (read.big?.nothingLooked) return '👀 Not read'
@@ -277,7 +294,11 @@ function title(input: ReviewTextInput): string {
     const n = fixFirst.length
     return `🛠️ ${capital(inWords(n))} ${plural(n, 'fix', 'fixes')} before this merges`
   }
-  if (canWait.length > 0) return '🟡 Nothing has to be fixed first'
+  if (canWait.length > 0) {
+    if (!input.unranked) return '🟡 Nothing has to be fixed first'
+    const n = canWait.length
+    return `💬 ${capital(inWords(n))} ${plural(n, 'comment', 'comments')}`
+  }
   if (questions.length > 0) {
     const n = questions.length
     return `❓ ${capital(inWords(n))} ${plural(n, 'question', 'questions')}`
@@ -325,10 +346,7 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
   const { fixFirst, questions, canWait, read } = input
   const q = questions.length
   if (input.scan !== null) {
-    const said =
-      input.audience === 'own'
-        ? 'Some text in this pull request reads like an order to an AI reviewer.'
-        : 'Some text in this pull request reads like an order to an AI reviewer, so it is not approved.'
+    const said = input.audience === 'own' ? `${SCAN_MATCHED}.` : SCAN_HELD_SENTENCE
     return [said, 'Most such matches are ordinary words.']
   }
   if (input.hidden !== null) {
@@ -353,6 +371,13 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     return [also, lastTime(input.since)]
   }
   const reason = notApprovedSentences(input)
+  if (input.unranked && canWait.length > 0) {
+    const also =
+      q === 0
+        ? null
+        : `There ${plural(q, 'is', 'are')} also ${inDigits(q)} ${plural(q, 'question', 'questions')}.`
+    return [also, lastTime(input.since), reason]
+  }
   if (canWait.length > 0) {
     const asked = q === 0 ? '' : ` and ${inDigits(q)} ${plural(q, 'question', 'questions')}`
     const comments = smallComments(canWait)
@@ -430,16 +455,21 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
   }
   return [
     `${n === 1 ? 'One problem has' : `${n === 0 ? 'The' : n} problems have`} to be fixed before this merges.`,
-    `This request goes away by itself once a review of a new commit finds ${plural(n, 'it', 'them')} fixed; @${input.ownerLogin} can also dismiss it.`,
+    `This request goes away by itself once a review of a new commit finds ${plural(n, 'it', 'them')} fixed and nothing new at this level; @${input.ownerLogin} can also dismiss it.`,
   ]
 }
 
 function mergedLead(input: ReviewTextInput): (string | null)[] {
   const n = input.fixFirst.length
+  const c = input.unranked ? input.canWait.length : 0
   return [
-    n === 0
-      ? 'Nothing needs a follow-up.'
-      : `${capital(inDigits(n))} ${plural(n, 'thing is', 'things are')} worth fixing in a follow-up.`,
+    // nothing approves a merged pull request, so this says only that a person should look
+    input.scan === null ? null : 'The safety scan matched text in this pull request.',
+    c > 0
+      ? `${capital(inDigits(c))} ${plural(c, 'comment is', 'comments are')} worth a look in a follow-up.`
+      : n === 0
+        ? 'Nothing needs a follow-up.'
+        : `${capital(inDigits(n))} ${plural(n, 'thing is', 'things are')} worth fixing in a follow-up.`,
     input.merged?.laterHead
       ? `The review read ${input.head.slice(0, 7)}; later commits were not read.`
       : null,
@@ -530,10 +560,10 @@ function sections(input: ReviewTextInput, at: Places): Block[] {
       : `Could you check ${plural(q, 'this one', 'these')}? ${plural(q, 'It', 'They')} could not be settled from the code.`,
   )
   // With nothing to fix first, a finding whose comment says it all is counted in the lead and not listed again.
-  const listAll = input.fixFirst.length > 0 || requested
+  const listAll = input.fixFirst.length > 0 || requested || input.unranked === true
   add(
     'can_wait',
-    '🟡 Can wait',
+    input.unranked ? '💬 Comments' : '🟡 Can wait',
     items(input.canWait.filter((finding) => listAll || !finding.onLine)),
   )
   return blocks
@@ -672,7 +702,13 @@ function otherPasses(input: ReviewTextInput): string | null {
     .filter((lens) => !Object.hasOwn(CHECKS, lens))
     .map((lens) => {
       const known = Object.hasOwn(TRIGGERED, lens) ? TRIGGERED[lens] : undefined
-      if (known !== undefined) return `${known[0]} (${known[1]})`
+      if (known !== undefined) {
+        const missed =
+          lens === 'top-up' && input.unfinishedLists !== undefined
+            ? `; ${unfinishedLists(input.unfinishedLists)}`
+            : ''
+        return `${known[0]} (${known[1]}${missed})`
+      }
       if (lens === 'reading') return 'reading (documents or tests were still unopened)'
       return shown(PART_LABELS[lens] ?? lens)
     })

@@ -10,6 +10,7 @@ import { REDACTED_LINE } from '../../src/core/publisher.js'
 import {
   REDACTED_NOTE,
   joinReview,
+  SCAN_HELD_SENTENCE,
   reviewBlocks,
   takenBack,
   visibleText,
@@ -193,6 +194,15 @@ const CASES: Readonly<Record<string, string>> = {
     fixFirst: [TWICE],
     alsoFixFirst: [LIMIT],
   }),
+  'comments-not-ranked': review({
+    unranked: true,
+    canWait: [NEGATIVE, LIMIT, finding('The retry has no limit', 'src/billing/retry.ts', 12)],
+    questions: [TABLE],
+    nits: NITS,
+    notApproved: CHECKING,
+    passes: passes(1, 2),
+  }),
+  'one-comment-not-ranked': review({ unranked: true, canWait: [LIMIT], passes: passes(1) }),
   'request-taken-back': takenBack('request', 'the new commit no longer has the problems it listed'),
   'approval-taken-back': takenBack('approval', 'there are new commits since'),
   'needs-a-person-safety-scan': review({
@@ -405,6 +415,37 @@ function hostile(seed: number): ReviewTextInput {
 }
 
 const withoutFolds = (text: string): string => text.replace(/<details>[\s\S]*?<\/details>/g, '')
+
+describe('a review that does not say what to fix first', () => {
+  const text = review({ unranked: true, canWait: [NEGATIVE, LIMIT], notApproved: CHECKING })
+
+  it('ranks nothing, and says why it is not approved', () => {
+    assert.doesNotMatch(text, /small|can wait|Can wait|fixed first|[Ff]ix before/)
+    assert.match(text, /Not approved yet: the checks are still running/)
+  })
+
+  it('never says a merged pull request needs no follow-up while it lists comments', () => {
+    const merged = review({ unranked: true, canWait: [LIMIT], merged: { laterHead: false } })
+    assert.match(merged, /One comment is worth a look in a follow-up\./)
+    assert.doesNotMatch(merged, /Nothing needs/)
+  })
+})
+
+describe('what is said beside the usual sentences', () => {
+  it('names the reading lists that did not finish', () => {
+    const text = review({
+      passes: [{ lens: 'top-up', found: 0, questions: 0, nits: 0 }],
+      unfinishedLists: 2,
+    })
+    assert.match(text, /top-up \(files were still unread; 2 lists did not finish\)/)
+  })
+
+  it('says of a merged pull request that the safety scan matched', () => {
+    const text = review({ merged: { laterHead: false }, scan: { places: null, more: 0 } })
+    assert.match(text, /The safety scan matched text in this pull request\./)
+    assert.ok(!text.includes(SCAN_HELD_SENTENCE))
+  })
+})
 
 describe('a review written from hostile findings', () => {
   const made = Array.from({ length: 600 }, (_, seed) => {

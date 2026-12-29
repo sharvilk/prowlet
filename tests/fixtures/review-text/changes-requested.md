@@ -1,6 +1,6 @@
 ### 🔴 Changes requested
 
-One problem has to be fixed before this merges. This request goes away by itself once a review of a new commit finds it fixed; @riley can also dismiss it.
+One problem has to be fixed before this merges. This request goes away by itself once a review of a new commit finds it fixed and nothing new at this level; @riley can also dismiss it.
 
 **🔴 Fix before merging**
 
