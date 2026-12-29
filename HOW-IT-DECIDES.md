@@ -263,7 +263,8 @@ ordinary review and no daily limit on reviews unless you set one; a big pull req
 reading does, and deciding and posting stay one at a time. One big pull request at a time, and your own leave a place
 free for a colleague's. Failures of reviews that ran together count once towards pausing reviews, and an outage that
 ends every review still pauses them before any pull request has used up its attempts: a review that failed is tried
-again only after the ones that ran beside it have ended.
+again only after the ones that ran beside it have ended. Once paused, reviews start one at a time until one works, so a
+long outage costs no more than it would with one.
 
 **Why.** A long review holds up every other one. More at once ends the queue sooner and spends your seat sooner, so it
 is your choice and it starts at one.

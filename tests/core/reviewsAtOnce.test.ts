@@ -253,6 +253,37 @@ describe('one outage counts once', () => {
     assert.equal(held().throttle?.streak, 2)
   })
 
+  it('takes one limit for reviews that started together when a wait ended, and costs no job an attempt', async () => {
+    const { scheduling, clock, running } = four()
+    const outcomes = running.map((r) => scheduling.onFailure(r.id, r.ticket, limited))
+    assert.deepEqual(outcomes, ['paused', 'paused', 'paused', 'paused'])
+    clock.set(scheduling.activePause()?.until ?? 0)
+    assert.deepEqual(await scheduling.nextAction(), { action: 'run' })
+    const again = [0, 1, 2, 3].map(() => begin(scheduling))
+    for (const r of again) scheduling.onFailure(r.id, r.ticket, limited)
+    assert.equal(held().usageLimit?.relimits, 1)
+    assert.ok(store.listJobs(['queued']).every((job) => job.attempts === 0))
+  })
+
+  for (const stuck of [0, 1]) {
+    it(`starts one review at a time after a pause of the breaker, with ${stuck} left by a restart`, async () => {
+      for (let n = 1; n <= 8; n++) put(store, n)
+      const left = stuck === 0 ? [] : [store.claimNext(T0)!.id]
+      const { scheduling, clock } = rig(store, { reviewsAtOnce: 3 }, undefined, () => left)
+      for (let n = 0; n < 3; n++) {
+        const one = begin(scheduling)
+        if (scheduling.onFailure(one.id, one.ticket, ordinary) === 'ordinary')
+          store.releaseClaim(one.id, T0, 'timeout', 3)
+      }
+      clock.set(scheduling.breakerHold() ?? 0)
+      assert.deepEqual(await scheduling.nextAction(), { action: 'run' })
+      const test = begin(scheduling)
+      assert.deepEqual(await scheduling.nextAction(), busy)
+      scheduling.recordSuccess(test.ticket)
+      assert.deepEqual(await scheduling.nextAction(), { action: 'run' })
+    })
+  }
+
   it('takes one step of the breaker for reviews that ran together, and leaves their claims to the caller', () => {
     const { scheduling, running } = four()
     const outcomes = running.map((r) => scheduling.onFailure(r.id, r.ticket, ordinary))

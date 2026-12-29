@@ -184,15 +184,16 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         ),
       stop,
       onCondition: (condition) => raiseCondition(state, condition, dry),
+      held: () => atOnce.held,
     })
   }
+  const atOnce: AtOnce = { id: null, held: [], passed: new Set(), resting: new Map() }
   let scheduling = build()
   let unreadable = false
   // The reviews running beside the loop, the settings read while they ran and not yet in force, and what their claims
   // keep between them.
   let underWay = 0
   let deferred: ProwletConfig | null = null
-  const atOnce: AtOnce = { id: null, held: [], passed: new Set(), resting: new Map() }
   const turn = async (): Promise<void> => {
     const read = await reread(state)
     if (read.kind !== 'text') {

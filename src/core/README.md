@@ -578,6 +578,18 @@ when a review last recorded each).
   its state), and one from a second job shows the fault is not one pull request's. Reviews pause once the failures of
   both sorts since the last success reach 3 plus the reviews that can run beside one (`reviews_at_once`, or fewer pull
   requests, less one). So 2 places pause at the 4th failure and 4 places at the 6th at the latest.
+- After a pause of the breaker, reviews start one at a time until one works (`placesNow` in `scheduling.ts`). The first
+  review after a pause is the test of whether the fault is gone, and with several places all of them would be that test:
+  each would be given back again, and from its third give-back a job counts an attempt, so a long outage would end jobs
+  that one place keeps. A job that a restart left under review takes its place on top of that one. What stays more than
+  with one place is the cost of the first round, before the first pause: a job can spend two attempts there, not one.
+
+  ```text
+  outage ─► up to `reviews_at_once` reviews fail side by side ─► pause 15 min
+              └─► one review ─► fails: pause 30, then 60 min ─► one review ─► ...
+                            └─► works: back to `reviews_at_once`
+  ```
+
 - A retry waits for the reviews that ran beside the failure. A job whose review failed as `ordinary` while others ran
   is not claimed again until all of those have ended (`resting` in `watcher.ts`, kept in memory). Without this, a quick
   review beside a slow one could use up its three attempts before the slow one had failed once.

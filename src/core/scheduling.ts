@@ -28,7 +28,8 @@
 //
 // With two or more places reviews overlap: a success clears only what was recorded before it began, and failures of
 // reviews that ran together count once (reviewOrder.ts). The breaker still notes the others, so that an outage that
-// ends every review pauses before any job has used up its attempts (breaker.ts).
+// ends every review pauses before any job has used up its attempts (breaker.ts). Once it has paused, reviews start one
+// at a time, as with one place, until one works.
 //
 // It reads what it needs from the state database and the clock and asks the session detector
 // (the one effect) only when everything else would let a review start.
@@ -209,6 +210,8 @@ export function createScheduling(deps: {
   retries: Pick<Retries, 'claimAttempts' | 'usageLimitRepeats'>
   /** Draws the random part of the wait after a stated reset. */
   rng: Rng
+  /** The jobs a killed service left that could not be put back. */
+  held?: () => readonly number[]
   /**
    * The small check of a usage-limit wait, on the model given (null for Claude's default). Without it
    * (the `status` command) the scheduler only says the check is due and never runs one.
@@ -259,6 +262,17 @@ export function createScheduling(deps: {
     return hold
   }
 
+  // A pause of the breaker ends with a test, and the test is one review: several at once would each be given back,
+  // and from the third give-back on a failure that used the seat costs its pull request an attempt. So one place
+  // until a review works. A job a killed service's run may still hold is not one of the reviews that could start.
+  const placesNow = (jobs: readonly QueuedJob[]): number => {
+    const places = reviewPlaces(config)
+    if (!several || readBreaker(store.getState().breaker).until === null) return places
+    const held = new Set(deps.held?.() ?? [])
+    const stuck = jobs.filter((j) => j.state === 'reviewing' && held.has(j.id)).length
+    return Math.min(places, 1 + stuck)
+  }
+
   const input = (interactive: InteractiveState, besides?: number) => {
     const now = clock.now()
     const jobs = store.listJobs(['queued', 'reviewing'])
@@ -283,7 +297,7 @@ export function createScheduling(deps: {
       givesWay(j, login) && (kept || full || heldBack(j))
     return {
       now,
-      config,
+      config: { ...config, reviewsAtOnce: placesNow(jobs) },
       queued: jobs.filter(
         (j) =>
           j.state === 'queued' &&

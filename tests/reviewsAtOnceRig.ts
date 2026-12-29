@@ -58,6 +58,7 @@ export function rig(
   store: WatchStore,
   schedule: Partial<ScheduleConfig> = {},
   check: () => Promise<ClearCheck> = () => Promise.resolve({ kind: 'answered' }),
+  held: () => readonly number[] = () => [],
 ) {
   const gh = new FakeGithub()
   const clock = fixedClock(T0)
@@ -101,6 +102,7 @@ export function rig(
     retries: DEFAULT_RETRIES,
     rng: scriptedRng(0.5),
     clearCheck: () => check,
+    held,
   })
   return { gh, clock, deps, scheduling, config }
 }

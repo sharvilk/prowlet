@@ -130,20 +130,28 @@ export function sideBySide(w: World) {
     config: string,
     setup: () => void,
     steps: ((booted: Awaited<ReturnType<typeof boot>>) => void | Promise<void>)[],
-    over: { stopAt?: number; every?: number; reclaim?: BootOptions['reclaim'] } = {},
+    over: {
+      stopAt?: number
+      every?: number
+      /** A step may move the clock itself; without this the sleep it runs in sets the clock back over it. */
+      stepsMoveClock?: true
+      reclaim?: BootOptions['reclaim']
+    } = {},
   ) {
     let broke: unknown
     const booted = await boot(w, {
       reviewer,
       ...(over.reclaim === undefined ? {} : { reclaim: over.reclaim }),
       advance: (n) => {
+        const before = w.clock.now()
         try {
           const step = steps[n - 1]
           if (step !== undefined) void step(booted)
         } catch (error) {
           broke ??= error
         }
-        return over.every ?? MIN
+        const moved = over.stepsMoveClock === true ? w.clock.now() - before : 0
+        return moved + (over.every ?? MIN)
       },
     })
     setup()
