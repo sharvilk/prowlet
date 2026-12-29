@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 
 import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
-import { BIG_OPTIONS, listedFiles, passOf, review } from '../bigRig.js'
+import { BIG_OPTIONS, WIDE, listedFiles, passOf, review } from '../bigRig.js'
 import type { Answer, Call, Sized } from '../bigRig.js'
 
 const panelOf = (result: PanelReviewResult): PanelResult => {
@@ -86,5 +86,24 @@ describe('a list of a large review that fails', () => {
     const panel = panelOf(result)
     assert.equal(panel.coverage.filesCovered.length, 8)
     assert.equal(panel.big?.hold, null)
+  })
+})
+
+describe('a file of one part that a later part opens', () => {
+  const files: Sized[] = [
+    ['g0/f10.ts', 1600, WIDE],
+    ['h/a.ts', 800, WIDE],
+    ['h/b.ts', 800, WIDE],
+  ]
+
+  it('ends no reading of the others', async () => {
+    const { calls, result } = await review(files, withBudget(30), (pass, prompt) => {
+      if (pass === 'diagnosis') return { text: planOf(files) }
+      if (pass === 'top-up') return {}
+      // the second part's passes open the first part's file and nothing of their own
+      return { reads: /^\+\+\+ b\/h\//m.test(prompt) ? ['g0/f10.ts'] : [] }
+    })
+    assert.deepEqual(listsIn(calls).flat().sort(), ['h/a.ts', 'h/b.ts'])
+    assert.equal(panelOf(result).coverage.filesCovered.length, 3)
   })
 })
