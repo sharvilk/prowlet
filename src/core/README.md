@@ -7946,8 +7946,8 @@ approved.
 
 Under `for_approval` every pass first asks whether an approval can still come of it. It cannot once a file that has
 been asked for twice is still unread, or once the passes left cannot hold what is unread, and then no pass starts. In a
-large review no list runs at all when a pass did not finish or some of the change was never shown, and none for a later
-part once one stays unread. Documents and tests that the reading pass could still open (at most
+large review no list runs at all when a pass did not finish, the trace is off or some of the change was never shown, and none for a
+later part once a file stays unread that no later part holds a piece of. Documents and tests that the reading pass could still open (at most
 8, in an ordinary review) do not count. With more than 128 other unread files, which takes a `big_min_files` raised
 above its default, not one pass runs. Under `always` the passes run until every file was asked for twice or the limit
 of passes is reached.

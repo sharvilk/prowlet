@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { runPanel } from '../../src/core/panel.js'
 import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
-import { BIG_OPTIONS, WIDE, listedFiles, passOf, review } from '../bigRig.js'
+import { BIG_OPTIONS, WIDE, bigPanel, listedFiles, passOf, request, review } from '../bigRig.js'
 import type { Answer, Call, Sized } from '../bigRig.js'
 
 const panelOf = (result: PanelReviewResult): PanelResult => {
@@ -64,6 +65,9 @@ describe('the lists of a large review run after every part', () => {
 
   it('runs none for an approval that a pass that did not finish already rules out', async () => {
     const two = folders(2, 40, 80)
+    const untraced = { ...withBudget(30), trace: false }
+    const { calls: without } = await review(two, untraced, priced(two, 0.1))
+    assert.equal(listsIn(without).length, 0)
     for (const failing of ['security', 'across']) {
       const lists = async (topup: 'for_approval' | 'always'): Promise<number> => {
         let failed = false
@@ -81,6 +85,36 @@ describe('the lists of a large review run after every part', () => {
       assert.equal(await lists('for_approval'), 0, failing)
       assert.ok((await lists('always')) > 0, failing)
     }
+  })
+
+  it('goes on to a later part that holds another piece of the file left unread', async () => {
+    // one file of 300,000 characters in three hunks: a part for each piece
+    const hunk = (at: number): string[] => [
+      `@@ -${at},0 +${at},500 @@`,
+      ...Array.from({ length: 500 }, (_, i) => `+${'x'.repeat(200)}${i}`),
+    ]
+    const files = ['g0/big.ts']
+    const diff = [
+      'diff --git a/g0/big.ts b/g0/big.ts',
+      '--- a/g0/big.ts',
+      '+++ b/g0/big.ts',
+      ...[1, 600, 1200].flatMap(hunk),
+      '',
+    ].join('\n')
+    const { deps, calls } = bigPanel(files, (pass, prompt) => {
+      if (pass === 'diagnosis') return { text: planOf([['g0/big.ts', 1500]]) }
+      if (pass === 'top-up') return {}
+      // the first part spends all it may, so its own list has nothing left
+      const first = pass !== 'across' && prompt.includes('@@ -1,0 +1,500')
+      return { reads: [], cost: first ? 0.5 : 0.01 }
+    })
+    const result = await runPanel(deps, request(diff, files), {
+      ...BIG_OPTIONS,
+      totalBudgetUsd: 2,
+      big: { ...BIG_OPTIONS.big!, budgetUsd: 30, minLines: 1000 },
+    })
+    assert.equal(listsIn(calls).length, 1)
+    assert.equal(panelOf(result).big?.hold, null)
   })
 
   it('starts no other part once one stays unread, unless it is set to always run', async () => {

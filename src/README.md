@@ -1896,7 +1896,7 @@ counts only when its trigger matched; cross-examination and the verifier count u
 The tie-break counts while `[needs_you] lenses_disagree` is "tiebreak": in the split of the trace, every lens, the top-up and the cross-examination, and in the refuter's only when a unit can already form (a finding whose lens and examiner are on both sides of the nit line, or overlapping findings of different lenses whose own severities are); otherwise the refuter takes what is left, as before. With "hold" it never counts and every share is as before.
 The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: each of its passes takes
 its weight's share of whatever is left when it starts, counting the lists still to run, and no list after the first
-starts where it could leave less than $1.80 for the checks that follow. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
+starts where it could leave less than $2.50 for the checks that follow. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on
 shrinks by it and it appears in the review's cost and its pass count.
 A second try (the follow-up check's, the refuter's) has no share reserved: it takes its pass's share of what is left when it

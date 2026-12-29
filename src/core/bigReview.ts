@@ -568,7 +568,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
    * The lists of every part, once all the parts have had their passes: a list takes no money from a part, and asks
    * for nothing any pass opened. They share what the parts left of their money (`spentByParts`), each part no more
    * than its own limit leaves; the share kept for what follows the parts stays. None runs for an approval that the
-   * reading so far has already ruled out (`ruledOut`), and none after a part that stays unread.
+   * reading so far has already ruled out (`ruledOut`), and none once a file stays unread that no later part holds.
    */
   async function openTheRest(
     read: readonly ReadPart[],
@@ -594,7 +594,9 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       await ctx.standAside()
       const stop = await topUp(part)
       if (stop !== null) return stop
-      approvalLost ||= forApproval && unreadOf(part.files).length > 0
+      // a file too large for one part has a piece in several: a later part's lists may still open it
+      const later = new Set(read.slice(index + 1).flatMap((one) => one.files.map((f) => f.path)))
+      approvalLost ||= forApproval && unreadOf(part.files).some(({ path }) => !later.has(path))
     }
     return null
   }
