@@ -8,14 +8,7 @@ import { parseDiff } from '../../src/core/diffParse.js'
 import type { Finding } from '../../src/core/findings.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
-import {
-  MAX_SINCE_LISTED,
-  SENTENCES,
-  asCleanedFinding,
-  noteAsideLine,
-  publish,
-  sinceLines,
-} from '../../src/core/publisher.js'
+import { MAX_SINCE_LISTED, SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   DraftInput,
   LivePull,
@@ -118,6 +111,7 @@ function build(over: Partial<DraftInput> = {}, rec: Recording = fakeWriter()) {
     },
     lensesRan: ['correctness', 'security'],
     footerStyle: 'names' as const,
+    changedFiles: 3,
     notOpened: ['logo.png', 'pnpm-lock.yaml'],
     deleted: [],
     binary: [],
@@ -183,6 +177,7 @@ describe('publish: what each decision does', () => {
 
   it('names the files only the reading pass opened as opened, not reviewed, after the others', async () => {
     const { input, rec } = build({
+      changedFiles: 3,
       notOpened: ['logo.png'],
       openedOnly: ['docs/guide.md'],
     })
@@ -374,14 +369,10 @@ describe('publish: what each decision does', () => {
 
   it('says in one fixed sentence, with a count, that a note set findings aside, and nothing else about it', async () => {
     const base = { fixed: [], open: [], moreFixed: 0, moreOpen: 0 }
-    assert.equal(noteAsideLine(1), "1 finding was set aside by the owner's note.")
-    assert.equal(noteAsideLine(3), "3 findings were set aside by the owner's note.")
-    assert.deepEqual(sinceLines({ ...base, noteAside: 2 }), [noteAsideLine(2)])
-    assert.deepEqual(sinceLines(base), [])
     const posted = build({ since: { ...base, noteAside: 2 } as never })
     assert.notEqual((await publish(posted.input)).kind, 'bad_input')
     const body = (posted.rec.creates[0] as CreatePendingReview).body
-    assert.ok(body.includes(noteAsideLine(2)))
+    assert.ok(body.includes('Set aside by a note of this repository: 2'))
     const none = build({ since: base as never })
     await publish(none.input)
     assert.ok(!(none.rec.creates[0] as CreatePendingReview).body.includes('set aside'))
@@ -935,6 +926,7 @@ describe('publish: what is posted', () => {
         nits: [],
       },
       lensesRan: [`lens${bad}`],
+      changedFiles: 3,
       notOpened: [`file${bad}`],
     })
     assert.equal((await publish(input)).kind, 'drafted')
@@ -1060,6 +1052,7 @@ describe('publish: what is posted', () => {
         nits: [],
       },
       lensesRan: ['@everyone\n/approve'],
+      changedFiles: 3,
       notOpened: ['<!-- prowlet:reviewed-head=' + 'a'.repeat(40) + ' -->'],
     })
     await publish(input)
@@ -1171,6 +1164,7 @@ describe('publish: what is posted', () => {
     const { input, rec } = build({
       findings: { blocking: [f], questions: [], dropped: [], nits: [] },
       lensesRan: ['x\u{2062}\u{3164}y'],
+      changedFiles: 3,
       notOpened: ['z\u{fe0f}\u{34f}w'],
     })
     await publish(input)

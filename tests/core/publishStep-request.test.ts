@@ -18,12 +18,15 @@ import {
   requestLook,
 } from '../../src/core/publishStep.js'
 import { MAYBE_REQUESTED_SUMMARY, REQUEST_UNCONFIRMED_SUMMARY } from '../../src/core/publishStep.js'
-import { requestHeadline } from '../../src/core/publisher.js'
 import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
 import { finding } from '../findingFixtures.js'
 import { HEAD, REVIEWS, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, sha } from '../fixtures/github.js'
+
+/** A request's first line as versions up to 0.1.0-beta.25 wrote it, for reviews already on a pull request. */
+const oldRequestHeadline = (login: string, problems: number): string =>
+  `PRowlet, an automated reviewer working for @${login}, found ${problems} problem it double-checked and requests changes.`
 
 /** A confirmed security finding at major: it asks at its default level. */
 const security = (id = 's1'): Finding => finding(id, { severity: 'major', category: 'security' })
@@ -65,7 +68,7 @@ describe('a review that requests changes', () => {
     assert.equal(t.w.changed().length, 1)
     assert.deepEqual([t.w.commented(), t.w.approved(), t.w.created()], [[], [], []])
     assert.equal(t.w.changed()[0]?.commitId, HEAD)
-    assert.ok(t.w.changed()[0]?.body.startsWith(requestHeadline('riley-owner', 1).slice(0, 40)))
+    assert.ok(t.w.changed()[0]?.body.startsWith('### 🔴 Changes requested\n'))
     assert.equal(step.notification?.kind, 'posted')
     assert.equal(step.notification?.summary, 'Requested changes: 1 blocker.')
     assert.deepEqual(
@@ -583,7 +586,7 @@ describe('an answer that was lost or refused', () => {
       id: 91,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     }
     const t = build({
       ...ASKS,
@@ -704,7 +707,7 @@ describe('an answer that was lost or refused', () => {
       id,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(head)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(head)}`,
     })
 
     it('a request of PRowlet’s own that is the owner’s latest opinion and in no row is the live request: none is made, the review is a Comment', async () => {
@@ -832,7 +835,7 @@ describe('an answer that was lost or refused', () => {
       id: 91,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     }
     const t = build({
       ...ASKS,
@@ -850,7 +853,7 @@ describe('an answer that was lost or refused', () => {
       id,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     })
     const t = build({
       ...ASKS,
@@ -886,7 +889,7 @@ describe('an answer that was lost or refused', () => {
       id: 91,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     }
     const found = build({
       ...ASKS,
@@ -924,7 +927,7 @@ describe('an answer that was lost or refused', () => {
 })
 
 describe('a request an earlier attempt wrote and did not record', () => {
-  const body = (head = HEAD, lead = requestHeadline('riley-owner', 1)) =>
+  const body = (head = HEAD, lead = oldRequestHeadline('riley-owner', 1)) =>
     `${lead}\n\nx\n\n${markerFor(head)}`
   const requested = (
     over: Partial<{ id: number; state: string; user: string; body: string }> = {},
@@ -994,7 +997,7 @@ describe('a request recorded just before its outcome was', () => {
     id: 91,
     state: 'CHANGES_REQUESTED',
     user: { login: OWNER },
-    body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+    body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
   }
   const standing: StoredChangeRequest = {
     ...ROW,

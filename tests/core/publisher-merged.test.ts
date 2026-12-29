@@ -93,6 +93,7 @@ function build(name: Name, live: LivePull, over: Over = {}) {
       requesting: blocking ? ['a'] : [],
     },
     lensesRan: ['correctness'],
+    changedFiles: 3,
     notOpened: [],
     deleted: [],
     binary: [],

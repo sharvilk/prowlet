@@ -3493,7 +3493,10 @@ A draft folds the same way as a Comment.
 ## The text of a review (`reviewText.ts`, `shownText.ts`)
 
 `reviewText.ts` writes a review from plain data. It decides nothing about what is approved, requested or posted. The
-publisher does not use it yet: what is posted today is written by `publisher.ts`, described above.
+publisher writes every review with it, and `postHeldApproval` the later approval. `reviewTextInput.ts` turns what a
+review found into its input: which finding is listed where (each once), why one is fixed first, how much was read,
+and which state notes stay. `publisher.ts` makes the comments on changed lines, fits the body under GitHub's limit
+(nits counted, then file names, then titles alone) and puts the hidden marker last.
 
 ```text
  ReviewTextInput ──► reviewBlocks ──► [title, lead, sections, notes, folds, footer] ──► joinReview ──► Markdown
@@ -3542,9 +3545,9 @@ already on pull requests are still known.
 | request for changes (`isOwnRequestBody`) | first line `### 🔴 Changes requested` (`REQUESTED_TITLE`) | the headline starting `REQUEST_HEADLINE_PREFIX`, after the same lines |
 | safety scan match (`isScanHeldBody`) | holds `SCAN_HELD_SENTENCE` | holds `SCAN_LINE` |
 
-`publisher.ts` still writes the older form.
+The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_TO_BETA_25`).
 
-### Where each sentence of today's review goes
+### Where each sentence of the earlier review went
 
 | Today | In `reviewText.ts` |
 | --- | --- |

@@ -2,7 +2,6 @@
 // scripted GitHub and a recording writer: the review is posted, never approved, and says where; a hidden character
 // anywhere else, or one that is part of steering text, still hands the pull request to its owner with nothing written.
 
-import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -12,6 +11,7 @@ import { markerFor } from '../../src/core/marker.js'
 import { OWNER } from '../fixtures/github.js'
 import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const BOM = String.fromCharCode(0xfeff)
 const ZWSP = String.fromCharCode(0x200b)
@@ -143,7 +143,7 @@ describe('a pull request that adds a hidden character to code', () => {
     })
     await t.step()
     assert.equal(t.w.approved().length, 0)
-    assert.ok(t.w.commented()[0]?.body.includes(SCAN_LINE))
+    assert.ok(t.w.commented()[0]?.body.includes(WRITTEN_UP_TO_BETA_25.scan))
   })
 
   it('a hidden character in the description or in a commit message is never approved either', async () => {
@@ -158,7 +158,7 @@ describe('a pull request that adds a hidden character to code', () => {
       })
       await t.step()
       assert.equal(t.w.approved().length, 0)
-      assert.ok(t.w.commented()[0]?.body.includes(SCAN_LINE))
+      assert.ok(t.w.commented()[0]?.body.includes(WRITTEN_UP_TO_BETA_25.scan))
     }
   })
 })

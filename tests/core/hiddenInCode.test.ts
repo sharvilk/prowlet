@@ -23,11 +23,12 @@ import {
 } from '../../src/core/prompts.js'
 import { decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { Decision, PolicyInput } from '../../src/core/publication-types.js'
-import { asCleanedFinding, hiddenLines, publish } from '../../src/core/publisher.js'
+import { asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { CommentInput, DraftInput, LivePull } from '../../src/core/publisher.js'
 import { clearState, openApproval } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { finding } from '../findingFixtures.js'
+import { writtenReview } from '../helpers/reviewBody.js'
 
 const F = (...cps: number[]): string => String.fromCodePoint(...cps)
 const ZWSP = F(0x200b)
@@ -504,21 +505,28 @@ describe('the decision for a pull request with hidden characters in added lines'
 
 describe('the review says where each hidden character is', () => {
   it('writes one fixed sentence per place, then how many more', () => {
-    assert.deepEqual(hiddenLines(null), [])
-    assert.deepEqual(hiddenLines({ places: [], more: 0 }), [])
-    assert.deepEqual(
-      hiddenLines({
+    for (const none of [null, { places: [], more: 0 }]) {
+      assert.ok(!writtenReview({ hidden: none }).includes('invisible'))
+    }
+    const body = writtenReview({
+      hidden: {
         places: [
           { path: 'tests/bom.test.ts', line: 5, cp: 0xfeff },
           { path: 'src/split.ts', line: 12, cp: 0x200b },
         ],
         more: 3,
-      }),
-      [
-        '- An invisible character (U+FEFF) is in `tests/bom.test.ts` at line 5; write it as an escape.',
-        '- An invisible character (U+200B) is in `src/split.ts` at line 12; write it as an escape.',
-        '- and 3 more',
-      ],
+      },
+    })
+    const where = `https://github.com/octo/hello-world/blob/${'a'.repeat(40)}`
+    assert.ok(
+      body.includes(
+        [
+          `- An invisible character (U+FEFF) at [bom.test.ts:5](${where}/tests/bom.test.ts#L5); write it as an escape.`,
+          `- An invisible character (U+200B) at [split.ts:12](${where}/src/split.ts#L12); write it as an escape.`,
+          '- and 3 more',
+        ].join('\n'),
+      ),
+      body,
     )
   })
 

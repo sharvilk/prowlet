@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { APPROVED_WITH_COMMENTS_HEADLINE } from '../../src/core/approvalGates.js'
 import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { approvesWithMinors, decideWithSwitch } from '../../src/core/publication-policy.js'
@@ -13,6 +12,7 @@ import type { ApprovalInput, Decision, ReviewVerdict } from '../../src/core/publ
 import { openApproval } from '../approvalFixtures.js'
 import { FOLLOWS, finding } from '../findingFixtures.js'
 import { HEAD, build, outcomeOf } from '../publishStepRig.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const question = (id: string, over: Partial<Finding> = {}): Finding =>
   finding(id, { severity: 'minor', mustFix: FOLLOWS, ...over })
@@ -235,7 +235,7 @@ describe('the approval that asks a minor question', () => {
     assert.equal(t.w.approved().length, 1, 'approved, not a Comment')
     assert.deepEqual([t.w.created(), t.w.commented()], [[], []])
     const body = t.w.approved()[0]?.body ?? ''
-    assert.ok(body.startsWith(`${APPROVED_WITH_COMMENTS_HEADLINE}\n`), body)
+    assert.ok(body.startsWith(`${WRITTEN_UP_TO_BETA_25.approvedWithComments}\n`), body)
     assert.match(body, /1 question/)
     assert.match(body, /Question \(minor\)/)
     assert.match(body, /is this lock needed/)

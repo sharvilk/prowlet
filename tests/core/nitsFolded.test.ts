@@ -68,6 +68,7 @@ const shared = (w: ReturnType<typeof fakeWriter>) => ({
   job: { repo: REPO, number: 12, head: HEAD },
   lensesRan: ['correctness'],
   footerStyle: 'names' as const,
+  changedFiles: 3,
   notOpened: [],
   deleted: [],
   binary: [],

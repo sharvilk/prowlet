@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { runPanel } from '../../src/core/panel.js'
@@ -14,6 +13,7 @@ import { secondTraceBudgetClause } from '../../src/core/usage.js'
 import { BIG_OPTIONS, WIDE, bigPanel, diffOfFiles, passOf, request, review } from '../bigRig.js'
 import type { Answer, Call, Sized } from '../bigRig.js'
 import { HEAD, JOB, build } from '../publishStepRig.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const panelOf = (result: PanelReviewResult): PanelResult => {
   assert.ok(result.ok, JSON.stringify(result))
@@ -327,7 +327,7 @@ describe('the first line of a large review that nothing blocks', () => {
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(body !== '', step.note)
-    assert.equal(body.includes(SCAN_LINE), matched, body)
+    assert.equal(body.includes(WRITTEN_UP_TO_BETA_25.scan), matched, body)
     return body
   }
   const PARTIAL =

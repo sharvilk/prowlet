@@ -6,7 +6,6 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { scrubText } from '../../src/core/findings.js'
-import { REDACTED_LINE } from '../../src/core/publisher.js'
 import {
   REDACTED_NOTE,
   joinReview,
@@ -318,7 +317,10 @@ describe('the text of a review, case by case', () => {
   })
 
   it('says of a replaced secret what the publisher says', () => {
-    assert.equal(REDACTED_NOTE, REDACTED_LINE)
+    assert.equal(
+      REDACTED_NOTE,
+      'Some text that looked like a secret or a local path was replaced with a REDACTED marker.',
+    )
   })
 })
 

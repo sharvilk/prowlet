@@ -87,6 +87,7 @@ const shared = (w: Fake, live: LivePull[] = []) => {
     },
     lensesRan: ['correctness', 'security'],
     footerStyle: 'names' as const,
+    changedFiles: 3,
     notOpened: [],
     deleted: [],
     binary: [],
@@ -134,6 +135,7 @@ describe('the body and footer of a posted review', () => {
   it('golden: findings, a question and a nit, the state, the footer that says it was posted; refuted findings are left out', async () => {
     const { input, w } = comment({
       findings: findings(),
+      changedFiles: 3,
       notOpened: ['logo.png'],
       deleted: ['old.txt'],
       binary: ['pic.png'],
@@ -414,6 +416,7 @@ describe('the last look before the Comment is posted', () => {
     const { input, w } = comment({
       decision: { kind: 'comment', reason: 'no_blocking', notApproved: 'unread' },
       findings: quiet,
+      changedFiles: 3,
       notOpened: ['src/b.ts', 'src/link.ts'],
       deleted: ['old.txt'],
       binary: ['assets/logo.png'],

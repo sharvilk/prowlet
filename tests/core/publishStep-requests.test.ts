@@ -7,16 +7,15 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
-  APPROVED_HEADLINE,
   NOT_APPROVED_SENTENCES,
   REQUEST_STANDING_WAIT_CLAUSE,
 } from '../../src/core/approvalGates.js'
 import { REQUEST_NOTICES } from '../../src/core/changeRequests.js'
-import { TOOK_BACK_LINE } from '../../src/core/reviewLines.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
 import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { sha } from '../fixtures/github.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const KEY = 'src/a.ts|correctness|the old problem'
 const KEY2 = 'src/b.ts|correctness|the other problem'
@@ -275,8 +274,8 @@ describe('a review that shows the problems gone takes the request back first', (
     )
     const [approval] = t.w.approved()
     assert.ok(approval, 'approved in the same review')
-    assert.ok(approval.body.startsWith(TOOK_BACK_LINE), approval.body)
-    assert.ok(approval.body.includes(APPROVED_HEADLINE), approval.body)
+    assert.ok(approval.body.startsWith(WRITTEN_UP_TO_BETA_25.tookBack), approval.body)
+    assert.ok(approval.body.includes(WRITTEN_UP_TO_BETA_25.approved), approval.body)
     assert.ok(t.tookBackLines.some((e) => e.includes('took back its request for changes')))
     assert.ok(!step.events.some((e) => e.includes('took back its request for changes')))
   })
@@ -291,14 +290,14 @@ describe('a review that shows the problems gone takes the request back first', (
     })
     await t.step()
     assert.equal(t.cleared.length, 1)
-    assert.ok((t.w.commented()[0]?.body ?? '').startsWith(TOOK_BACK_LINE))
+    assert.ok((t.w.commented()[0]?.body ?? '').startsWith(WRITTEN_UP_TO_BETA_25.tookBack))
   })
 
   it('a review that does not take one back does not say so', async () => {
     const t = build({ ...APPROVE, requestRow: null })
     await t.step()
     assert.equal(t.cleared.length, 0)
-    assert.ok(!(t.w.approved()[0]?.body ?? '').includes(TOOK_BACK_LINE))
+    assert.ok(!(t.w.approved()[0]?.body ?? '').includes(WRITTEN_UP_TO_BETA_25.tookBack))
   })
 
   const stays: [string, Setup][] = [
@@ -335,7 +334,10 @@ describe('a review that shows the problems gone takes the request back first', (
       assert.equal(t.cleared.length, 1, answer.kind)
       assert.deepEqual(t.w.approved(), [], answer.kind)
       assert.equal(t.w.commented().length, 1, answer.kind)
-      assert.ok(!(t.w.commented()[0]?.body ?? '').includes(TOOK_BACK_LINE), answer.kind)
+      assert.ok(
+        !(t.w.commented()[0]?.body ?? '').includes(WRITTEN_UP_TO_BETA_25.tookBack),
+        answer.kind,
+      )
       assert.deepEqual(t.tookBackLines, [], answer.kind)
       assert.ok(!step.events.some((e) => e.includes('took back')), answer.kind)
     }

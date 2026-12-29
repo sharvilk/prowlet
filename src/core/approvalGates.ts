@@ -22,20 +22,8 @@ import { othersRequestChanges } from './prStateReviews.js'
 import type { PrState, StateNote } from './prState.js'
 import type { SensitiveKind } from './publication-types.js'
 import { APPROVED_TITLE, SCAN_HELD_SENTENCE, titleLine } from './reviewText.js'
-import { TOOK_BACK_LINE } from './reviewLines.js'
+import { WRITTEN_UP_TO_BETA_25 } from './reviewLines.js'
 import type { PostSettings } from './watch-scope.js'
-
-/** The first line of an approval's body; an `APPROVED` review without it is not claimed as PRowlet's approval. */
-export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
-
-/** The first line of an approval that lists minor findings; PRowlet's own approval like the one above. */
-export const APPROVED_WITH_COMMENTS_HEADLINE = 'Approved. A few things worth a look:'
-
-/**
- * The first line of a review the owner asked for again, above the headline when the review is an approval too: at a head
- * that already has a review, and at a new head the ask was carried to.
- */
-export const AGAIN_LINE = 'Reviewed again at your request.'
 
 /**
  * Whether a review's body opens PRowlet's own approval: its title as the first line, or the headline as versions up to
@@ -45,7 +33,7 @@ export const isOwnApprovalBody = (body: string): boolean => {
   let headline = body.trimStart()
   if (headline.split('\n', 1)[0]?.trimEnd() === titleLine(APPROVED_TITLE)) return true
   // Each first line PRowlet can put before the headline, once, in either order.
-  const lines = [TOOK_BACK_LINE, AGAIN_LINE]
+  const lines: string[] = [WRITTEN_UP_TO_BETA_25.tookBack, WRITTEN_UP_TO_BETA_25.askedAgain]
   for (let step = 0; step < 2; step++) {
     const at = lines.findIndex((line) => headline.startsWith(`${line}\n`))
     if (at < 0) break
@@ -53,7 +41,8 @@ export const isOwnApprovalBody = (body: string): boolean => {
     lines.splice(at, 1)
   }
   return (
-    headline.startsWith(APPROVED_HEADLINE) || headline.startsWith(APPROVED_WITH_COMMENTS_HEADLINE)
+    headline.startsWith(WRITTEN_UP_TO_BETA_25.approved) ||
+    headline.startsWith(WRITTEN_UP_TO_BETA_25.approvedWithComments)
   )
 }
 
@@ -112,15 +101,9 @@ export type NotApprovedWhy = (typeof NOT_APPROVED_WHY)[number]
 export const SCAN_REASON =
   'text in this pull request reads like an order to an AI reviewer or holds hidden characters'
 
-/**
- * The opening of the sentence a review carries when the scan matched. It is also how a later look at the same commit
- * knows that it did (`isScanHeldBody`), so it never turns into an approval there.
- */
-export const SCAN_LINE = `PRowlet does not approve this commit: ${SCAN_REASON}.`
-
-/** The new sentence, or the one versions up to 0.1.0-beta.25 wrote (`SCAN_LINE`). */
+/** The new sentence, or the one versions up to 0.1.0-beta.25 wrote. */
 export const isScanHeldBody = (body: string): boolean =>
-  body.includes(SCAN_HELD_SENTENCE) || body.includes(SCAN_LINE)
+  body.includes(SCAN_HELD_SENTENCE) || body.includes(WRITTEN_UP_TO_BETA_25.scan)
 
 /** The short Comment's reason for each; `state` is worded from the state notes (see `stateReason`). */
 export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = {

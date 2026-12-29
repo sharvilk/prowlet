@@ -5,13 +5,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { APPROVED_WITH_COMMENTS_HEADLINE, isOwnApprovalBody } from '../../src/core/approvalGates.js'
+import { isOwnApprovalBody } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import { clearState, standing } from '../approvalFixtures.js'
 import { FOLLOWS, finding } from '../findingFixtures.js'
 import { HEAD, WORKFLOW_DIFF, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import type { Finding } from '../../src/core/findings.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const APPROVE: Setup = { publish: 'post', approve: true }
 const PENDING = clearState(HEAD, { checks: 'pending' })
@@ -40,7 +41,7 @@ describe('an approval with comments', () => {
     const sent = t.w.approved()[0]
     assert.equal(sent?.commitId, HEAD)
     const body = sent?.body ?? ''
-    assert.ok(body.startsWith(`${APPROVED_WITH_COMMENTS_HEADLINE}\n`), body)
+    assert.ok(body.startsWith(`${WRITTEN_UP_TO_BETA_25.approvedWithComments}\n`), body)
     assert.ok(isOwnApprovalBody(body), 'the head-move pass can tell it is PRowlet’s own approval')
     assert.match(body, /2 minor findings and 1 nit; comments on the changed lines: 2/)
     assert.match(body, /<details>\n<summary>1 nit<\/summary>\n\n- `src\/a.ts:\d+` title/)

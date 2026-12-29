@@ -4,13 +4,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { APPROVED_WITH_COMMENTS_HEADLINE } from '../../src/core/approvalGates.js'
 import { findingsViewOf, holdingFindingsOf } from '../../src/core/findingDismissals.js'
 import type { Finding, MustFix } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { resolvePublishing } from '../../src/core/publishingSettings.js'
 import { finding } from '../findingFixtures.js'
 import { JOB, build, outcomeOf } from '../publishStepRig.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const YES: MustFix = { must: true, why: 'Anyone with an old message can sign in.' }
 const NO: MustFix = { must: false, why: 'A retry undoes it.' }
@@ -95,7 +95,7 @@ describe('the list at the top of a Comment', () => {
     })
     await approved.step()
     const body = approved.w.approved()[0]?.body ?? ''
-    assert.ok(body.startsWith(APPROVED_WITH_COMMENTS_HEADLINE), body)
+    assert.ok(body.startsWith(WRITTEN_UP_TO_BETA_25.approvedWithComments), body)
     assert.doesNotMatch(body, /Fix before merging|Can follow later/)
 
     const off = await commentOf(MIXED, { fixFirst: false })

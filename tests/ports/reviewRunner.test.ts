@@ -34,10 +34,10 @@ import { nodeWorkspace } from '../../src/ports/workspace.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { git, scratch } from '../hostileFixture.js'
 import { pullJson } from '../fixtures/github.js'
-import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import { publishStep } from '../../src/core/publishStep.js'
 import { HEAD, PULL, build } from '../publishStepRig.js'
 import type { Setup as PublishSetup } from '../publishStepRig.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 let dir = ''
 before(async () => {
@@ -2504,7 +2504,7 @@ describe('from the real git clone and the stand-in claude to what GitHub is aske
     })
     assert.equal(t.w.approved().length, 0)
     const posted = t.w.commented()[0]?.body ?? ''
-    assert.ok(posted.includes(SCAN_LINE), t.step.note)
+    assert.ok(posted.includes(WRITTEN_UP_TO_BETA_25.scan), t.step.note)
     assert.ok(posted.includes('- the description, line 2'), posted)
   })
 })

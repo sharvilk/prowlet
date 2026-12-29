@@ -31,50 +31,35 @@
 
 import { isOwnPull } from './publication-policy.js'
 import type { OutsideDiff } from './outsideDiff.js'
-import {
-  OUTSIDE_CLEARS,
-  OUTSIDE_PLACE_CLEARS,
-  outsideMarkdown,
-  outsideOf,
-  placeWords,
-} from './outsideDiff.js'
-import {
-  AGAIN_LINE,
-  APPROVED_HEADLINE,
-  APPROVED_WITH_COMMENTS_HEADLINE,
-  NOT_APPROVED_SENTENCES,
-  NOT_APPROVED_WHY,
-  SCAN_LINE,
-  notApprovedSentence,
-  onlyChecksRunning,
-  publicNotApprovedSentence,
-  publicStateLines,
-} from './approvalGates.js'
+import { OUTSIDE_PLACE_CLEARS, outsideMarkdown, outsideOf } from './outsideDiff.js'
+import { NOT_APPROVED_WHY, notApprovedSentence, onlyChecksRunning } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { fingerprintOf } from './earlierFindings.js'
 import type { Finding, Severity } from './findings.js'
-import {
-  CATEGORIES,
-  SEVERITIES,
-  diagramFits,
-  isAboveNit,
-  isIntentOrClaimFinding,
-  scrubText,
-} from './findings.js'
+import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
 import { markerFor } from './marker.js'
-import { MAX_HIDDEN_PLACES, codePointLabel } from './pretrust.js'
-import type { HiddenInCode, ScanStop, ScanStops } from './pretrust.js'
+import { MAX_HIDDEN_PLACES } from './pretrust.js'
+import type { HiddenInCode, ScanStops } from './pretrust.js'
 import { readScan } from './stopCard.js'
 import { fenceFor } from './prompts.js'
-import { inert, shown, shownKept } from './shownText.js'
+import { detailLength, joinReview, reviewBlocks } from './reviewText.js'
+import {
+  firstSentence,
+  fixFirstIds,
+  otherPlaces,
+  requestingIds,
+  reviewTextInput,
+  textFinding,
+} from './reviewTextInput.js'
+import type { Fit, Headline } from './reviewTextInput.js'
+import { inert, shown } from './shownText.js'
 import { DEFAULT_FOOTER_STYLE, FOOTER_STYLES } from './publishingSettings.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
-import { isFileKind, namesLine, whyLine } from './lensLine.js'
+import { isFileKind } from './lensLine.js'
 import type { FileKind } from './fileKinds.js'
 import type { Decision } from './publication-types.js'
-import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
 import type { BigRead, FolderCount } from './panelResult.js'
 import type { StateNote } from './prState.js'
 import type {
@@ -278,8 +263,6 @@ export type HowRead = Pick<
   'lines' | 'notReached' | 'outOfMoney' | 'partial' | 'nothingLooked' | 'unread' | 'read'
 >
 
-const NOTHING_LOOKED = 'Nothing of this large pull request was looked at.'
-
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
   reviewedHead: string
@@ -332,6 +315,12 @@ type Shared = {
   scanHold?: { places: ScanStops | null }
   /** True when some of the review's text was replaced with a REDACTED marker: the body says so in one neutral line, never naming a kind or a count. */
   redacted?: boolean
+  /** How many files the change touches. */
+  changedFiles: number
+  /** How many passes ran for this review and how long they took; absent when not known. */
+  run?: { passes: number; minutes: number }
+  /** PRowlet's own page as the package states it, which its name links to; absent writes the name alone. */
+  prowletAddress?: string
   /** The owner's login, for the footer. */
   ownerLogin: string
   /** The signed-in account. */
@@ -560,14 +549,6 @@ export type PublishOutcome =
 /** How a pull request that was merged while it was read stands against the commit that was read. */
 export type Merged = { laterHead: boolean }
 
-/** The line a Comment on a merged pull request carries under its first line. */
-function mergedLine(merged: Merged, reviewedHead: string): string {
-  const said = 'This pull request was merged while PRowlet was reading it.'
-  return merged.laterHead
-    ? `${said} The review read ${reviewedHead.slice(0, 7)}; later commits were not read.`
-    : said
-}
-
 /** What the owner is told when a Comment was decided and the review was left a private draft; one sentence per reason. */
 export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
   paused:
@@ -579,10 +560,6 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
   unreadable:
     'The check right before posting could not be made, so the review stays a private draft for you to send.',
 }
-
-/** The one closing line of a body that shows a marker; it names neither a kind nor a count (each marker in the text names its own kind). */
-export const REDACTED_LINE =
-  'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
 
 /** A marker a reader can see in posted text: `REDACTED-secret`, `REDACTED-github-token`. */
 const SHOWN_MARKER = /REDACTED-[a-z]/
@@ -677,22 +654,6 @@ const MAX_NAMED = 3
 
 type Folded = NonNullable<PublishFindings['folded']>
 
-const lastLine = (finding: CleanedFinding): number | null =>
-  finding.line === null ? null : (finding.endLine ?? finding.line)
-
-/** Whether `other` lies wholly inside the lines `kept` points at. */
-function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
-  const keptLast = lastLine(kept)
-  const otherLast = lastLine(other)
-  if (kept.path !== other.path) return false
-  // two findings about one file as a whole point at one place
-  if (kept.outside !== undefined && other.outside !== undefined) return true
-  if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
-    return false
-  }
-  return other.line >= kept.line && otherLast <= keptLast
-}
-
 /**
  * The sentence naming where the findings folded into `kept` point, or null when there is nothing to add: each place
  * outside the kept lines once, ordered by path then line, at most three named and the rest counted, with their files
@@ -700,18 +661,9 @@ function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
  * cleaned body.
  */
 function alsoShows(kept: CleanedFinding, folded: Folded | undefined, at: Reviewed): string | null {
-  const members =
-    folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
   const places: string[] = []
   const files: string[] = []
-  const ordered = members
-    .filter((member) => !insideKept(kept, member))
-    .sort(
-      (a, b) =>
-        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
-        (a.line ?? 0) - (b.line ?? 0) ||
-        (lastLine(a) ?? 0) - (lastLine(b) ?? 0),
-    )
+  const ordered = otherPlaces(kept, folded)
   for (const member of ordered) {
     const text = place(member, at)
     if (places.includes(text)) continue
@@ -759,9 +711,6 @@ function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
   ].join('\n\n')
 }
 
-const bodyOf = (finding: CleanedFinding, kind: Kind, detail: Detail): string =>
-  textOf(finding, kind === 'question' ? `${QUESTION_LEAD}\n\n` : '', detail)
-
 const reviewedOf = (input: ReadInput): Reviewed => ({
   repo: input.job.repo,
   head: input.reviewedHead,
@@ -776,41 +725,6 @@ const detailOf = (input: ReadInput): Detail => ({
 /** Whether a finding is a nit shown short: by its place and title, and not its whole body. */
 const compactNit = (input: ReadInput, finding: CleanedFinding): boolean =>
   input.nitDetail !== 'full' && !isAboveNit(finding.severity)
-
-/** A word that ends in a full stop without ending the sentence: `e.g.`, `i.e.`, `etc.`, `vs.`. */
-const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs)\.$/i
-
-/** The longest a nit's first sentence runs before it is cut. */
-const MAX_FIRST_SENTENCE = 200
-
-/**
- * The body up to its first sentence end (a full stop, `!` or `?` followed by a space or the end, outside a code
- * span, and not the stop of `e.g.`, `i.e.`, `etc.` or `vs.`; a dot inside `config.ts` or `v1.2` is never followed by a space), or its first 200 characters followed by an ellipsis when that comes first. A cut never leaves a code span
- * or an escape half open.
- */
-function firstSentence(body: string): string {
-  const flat = body.replace(/\s+/g, ' ').trim()
-  const chars = [...flat]
-  let inCode = false
-  let end = chars.length
-  for (let i = 0; i < chars.length; i++) {
-    if (chars[i] === '`') inCode = !inCode
-    else if (
-      !inCode &&
-      '.!?'.includes(chars[i] as string) &&
-      (i + 1 === chars.length || chars[i + 1] === ' ') &&
-      !ABBREVIATION.test(chars.slice(Math.max(0, i - 5), i + 1).join(''))
-    ) {
-      end = i + 1
-      break
-    }
-  }
-  if (end <= MAX_FIRST_SENTENCE) return chars.slice(0, end).join('')
-  let kept = chars.slice(0, MAX_FIRST_SENTENCE)
-  if (kept.filter((c) => c === '`').length % 2 === 1) kept = kept.slice(0, kept.lastIndexOf('`'))
-  while (kept.at(-1) === '\\' && kept.filter((c) => c === '\\').length % 2 === 1) kept.pop()
-  return `${kept.join('').trimEnd()}\u2026`
-}
 
 /** What a compact nit shows after its heading: its first sentence (`short` only), then the sentence naming folded places. */
 function nitText(input: ReadInput, finding: CleanedFinding): string[] {
@@ -829,15 +743,6 @@ function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
 }
 
-/** The entries named at the top as ones to fix before merging; none on an approval or with the setting off. */
-function fixFirstIds(input: ReadInput): ReadonlySet<string> {
-  return new Set(
-    input.fixFirst && input.headline !== 'approved_with_comments'
-      ? (input.findings.fixFirst ?? [])
-      : [],
-  )
-}
-
 /** A finding's heading on its changed line, which also says when it is one to fix before merging. */
 function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
   if (!fixFirstIds(input).has(finding.id)) return heading(finding)
@@ -845,72 +750,6 @@ function inlineHeading(input: ReadInput, finding: CleanedFinding): string {
     ': ',
     `, ${input.merged === null ? 'fix before merging' : 'fix first'}: `,
   )
-}
-
-/** The most lines of the list of what to fix first; the rest are counted. */
-const MAX_FIX_FIRST = 20
-
-const STRICT_LINE = 'PRowlet approves nothing above a nit here.'
-/** The same, and nothing on a merged pull request, which nothing approves any more. */
-const strictLine = (input: ReadInput): string =>
-  input.merged === null && input.own !== true ? STRICT_LINE : ''
-
-/**
- * Why a listed entry is there: the sentence its answer gave, else what holds it whatever was answered. A major or a
- * blocker says so by its severity. A minor answered "it can follow" with nothing else to hold it is listed only where
- * nothing above a nit is approved.
- */
-function whyFirst(input: ReadInput, finding: CleanedFinding, kind: Kind): string {
-  const { mustFix } = finding
-  if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
-  if (finding.severity !== 'minor') return ''
-  const members = [finding, ...(input.findings.folded?.[finding.id] ?? [])]
-  if (members.some((one) => one.source.lens === 'security')) return 'From the security check.'
-  if (
-    kind === 'question' &&
-    members.some((one) => isIntentOrClaimFinding(one.source.lens, one.claim))
-  ) {
-    return 'It is about what the pull request says it does.'
-  }
-  if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : strictLine(input)
-  if (mustFix === undefined) return 'PRowlet did not settle whether it can follow.'
-  return mustFix.must ? '' : strictLine(input)
-}
-
-/**
- * "Fix before merging (N)": each entry's place, title and sentence, the most severe first. The findings stay where they
- * are. A request for changes names what it rests on first, so those are left out of this list and it says "Also". On a
- * pull request that is merged already it says "Fix first (N)".
- */
-function fixFirstLines(input: ReadInput, requesting: readonly CleanedFinding[]): string[] {
-  const ids = fixFirstIds(input)
-  const named = new Set(requesting.map((finding) => finding.id))
-  const marked = [
-    ...input.findings.blocking.map((finding) => ({ finding, kind: 'finding' as const })),
-    ...input.findings.questions.map((finding) => ({ finding, kind: 'question' as const })),
-  ]
-    .filter(({ finding }) => ids.has(finding.id) && !named.has(finding.id))
-    .sort((a, b) => SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity))
-  if (marked.length === 0) return []
-  const items = marked.slice(0, MAX_FIX_FIRST).map(({ finding, kind }) => {
-    const title = finding.title.replace(/\s+/g, ' ').trim()
-    const why = whyFirst(input, finding, kind)
-    const said = why === '' ? '' : `${ENDS_SENTENCE.test(title) ? '' : '.'} ${why}`
-    const line = `${LABELS[kind](finding.severity)}: ${title}${said}`
-    return `- ${place(finding, reviewedOf(input))} ${inert(line)}`
-  })
-  const more = marked.length - items.length
-  const heading =
-    input.merged !== null
-      ? 'Fix first'
-      : named.size === 0
-        ? 'Fix before merging'
-        : 'Also fix before merging'
-  return [
-    `**${heading} (${marked.length})**`,
-    ...items,
-    ...(more === 0 ? [] : [`- and ${more} more`]),
-  ]
 }
 
 function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
@@ -925,78 +764,6 @@ function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
       : `${inlineHeading(input, finding)}\n\n${textOf(finding, '', detailOf(input))}`,
   }
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
-}
-
-/** Whether a finding is listed in the closed nits section: a nit of a review that folds them. */
-const foldedNit = (input: ReadInput, finding: CleanedFinding): boolean =>
-  input.foldNits && !isAboveNit(finding.severity)
-
-/** A title that ends a sentence already needs no full stop before the sentence that follows it. */
-const ENDS_SENTENCE = /[.!?:\u2026)\]]$/
-
-/**
- * A nit in the closed section: one line, its place and its title. A folded nit also names where the same problem shows,
- * on the same line under `title`; under `short` its first sentence and that sentence follow as indented paragraphs, and
- * under `full` (when the size allows) its whole body does.
- */
-function nitEntry(input: ReadInput, finding: CleanedFinding, full: boolean): string {
-  const title = finding.title.replace(/\s+/g, ' ').trim()
-  const head = `- ${place(finding, reviewedOf(input))} ${title}`
-  if (input.nitDetail === 'full') {
-    return full ? `${head}\n\n${indent(bodyOf(finding, 'finding', detailOf(input)))}` : head
-  }
-  const also = alsoShows(finding, input.findings.folded, reviewedOf(input))
-  if (input.nitDetail === 'title') {
-    return also === null ? head : `${head}${ENDS_SENTENCE.test(title) ? '' : '.'} ${also}`
-  }
-  const rest = nitText(input, finding)
-  return rest.length === 0 ? head : `${head}\n\n${indent(rest.join('\n\n'))}`
-}
-
-/** What follows a finding outside the diff in the body: how it goes away. */
-const clearsAfter = (finding: CleanedFinding): string =>
-  finding.outside === undefined || finding.severity === 'nit' ? '' : `\n\n  ${OUTSIDE_CLEARS}`
-
-function nitLine(input: ReadInput, finding: CleanedFinding, full: boolean): string {
-  return `${nitEntry(input, finding, full)}${clearsAfter(finding)}`
-}
-
-function listEntry(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
-  const head = `- ${place(finding, reviewedOf(input))} ${heading(finding, kind)}`
-  if (compactNit(input, finding)) {
-    const [first, ...rest] = compactNitText(input, finding, head).split('\n\n')
-    return [first, ...(rest.length === 0 ? [] : [indent(rest.join('\n\n'))])].join('\n\n')
-  }
-  return full ? `${head}\n\n${indent(bodyOf(finding, kind, detailOf(input)))}` : head
-}
-
-function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
-  if (foldedNit(input, finding)) return nitLine(input, finding, full)
-  return `${listEntry(input, finding, full, kind)}${clearsAfter(finding)}`
-}
-
-function indent(text: string): string {
-  return text
-    .split('\n')
-    .map((line) => (line === '' ? '' : `  ${line}`))
-    .join('\n')
-}
-
-type Sections = {
-  /** Every finding a request for changes rests on, listed first under `REQUEST_GROUP`; empty unless the review is, or says it still stands as, a request. An anchored one is also an inline comment and is listed here by its title alone. */
-  requesting: readonly CleanedFinding[]
-  /** Those of `requesting` that are not inline comments: their text is in the body. */
-  requestingInBody: readonly CleanedFinding[]
-  /** The listed findings that can follow the merge, and how many there are, the ones on changed lines counted. */
-  later: readonly CleanedFinding[]
-  laterCount: number
-  blocking: readonly CleanedFinding[]
-  questions: readonly CleanedFinding[]
-  dropped: readonly CleanedFinding[]
-  nits: readonly CleanedFinding[]
-  inlineCount: number
-  /** True when an inline comment's text shows a REDACTED marker. */
-  inlineMarker: boolean
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -1022,273 +789,6 @@ export function countLine(findings: PublishFindings): string {
   return parts.length === 0 ? last : `${parts.join(', ')} and ${last}`
 }
 
-/** The footer's first line: who the review was for and the commit it read. */
-export function footerFirstLine(
-  ownerLogin: string,
-  head: string,
-  posted: boolean,
-  own = false,
-): string {
-  if (own) return `PRowlet read this for its author · reviewed at ${head}`
-  return posted
-    ? `Posted by PRowlet for @${ownerLogin} · reviewed at ${head}`
-    : `Drafted with PRowlet, checked and sent by @${ownerLogin} · reviewed at ${head}`
-}
-
-/** The files the footer can name, each as it reads there. */
-function footerFiles(input: ReadInput): string[] {
-  return [
-    ...input.notOpened.map((file) => shown(file)),
-    ...input.deleted.map((file) => `${shown(file)} (deleted)`),
-    ...input.binary.map((file) => `${shown(file)} (binary, not opened)`),
-    ...(input.openedOnly ?? []).map((file) => `${shown(file)} (opened, not reviewed)`),
-  ]
-}
-
-/** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
-function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
-  const first = footerFirstLine(input.ownerLogin, input.reviewedHead, posted, input.own === true)
-  if (input.footerStyle === 'one_line') return [first]
-  const lenses =
-    input.footerStyle === 'names'
-      ? namesLine(input.lensesRan, shown, input.unfinishedLists)
-      : whyLine(
-          input.lensesRan,
-          {
-            riskKinds: input.riskKinds ?? [],
-            opened: (input.openedOnly ?? []).length > 0,
-            unfinishedLists: input.unfinishedLists,
-          },
-          shown,
-        )
-  const all = footerFiles(input)
-  // A large review says by folder what it read; its footer names only a few files.
-  const most = input.howRead === undefined ? all.length : MAX_FOLDERS
-  const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, most, fit))
-  const more = all.length - listed.length
-  const files =
-    all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-  // A large review never says "none": it has said by folder what was read and what was not.
-  const untrue = all.length === 0 && input.howRead !== undefined
-  return [first, lenses, ...(untrue ? [] : [`Reviewed from the diff only: ${files}.`])]
-}
-
-const TITLES_ONLY_NOTICE = (n: number): string =>
-  `${n} ${n === 1 ? 'finding is' : 'findings are'} shown by title only because the review is too long.`
-
-/** The most folders a large review names as not read, and files its footer names. */
-const MAX_FOLDERS = 12
-
-/**
- * How a big pull request was read, in one line: the counts, then the folders not reached, since a list of
- * hundreds of paths tells nobody anything. A folder's name is the author's, so it is shown as any other.
- */
-function howReadLines(read: HowRead): string[] {
-  const [counts = '', ...rest] = read.lines
-  const past = read.outOfMoney ? ", past the reviewer's limit for one review" : ''
-  const named = read.unread
-    .slice(0, MAX_FOLDERS)
-    .map((one) => `${shown(one.folder)} ${one.count} of ${one.of}`)
-  const more = read.unread.length - named.length
-  if (more > 0) named.push(`and ${plural(more, 'more folder', 'more folders')}`)
-  const folders = named.length === 0 ? '' : `: ${named.join(', ')}`
-  return [`${counts.replace(/\.$/, '')}${past}${folders}.`, ...rest]
-}
-
-/** The one line that says why a review was made for a request that came through a team. */
-function teamLine(team: { slug: string | null }): string {
-  const named = team.slug === null ? 'a team the reviewer is on' : `the ${shown(team.slug)} team`
-  return `Reviewed because ${named} was asked for review.`
-}
-
-/** The group a request for changes, and the Comment that says one still stands, list the findings it rests on under. */
-export const REQUEST_GROUP = 'What needs a fix'
-
-/** What the first line of a Comment says while PRowlet's own request for changes still stands. */
-export const REQUEST_STANDS_LINE =
-  "PRowlet's request for changes still stands: the problems below are in this commit."
-
-/** The paragraph after the problems a request lists: what takes it back, in the author's terms. */
-const requestGoesAwayLine = (ownerLogin: string): string =>
-  `This request goes away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @${ownerLogin} can also dismiss it.`
-
-/** The headline of a request for changes. Only a count is put in it: never text from the pull request or the model. */
-export const requestHeadline = (ownerLogin: string, problems: number): string =>
-  `${REQUEST_HEADLINE_PREFIX}${ownerLogin}, found ${plural(problems, 'problem', 'problems')} it double-checked and requests changes.`
-
-/** "the 12 files read", and never "the 0 files read": a review may have read parts of files only. */
-const readSoFar = (files: number): string =>
-  files === 0 ? 'what was read' : `the ${plural(files, 'file', 'files')} read`
-
-/** The line for a review that is not approved only for want of the second reading, or null for any other reason. */
-function secondReadingLine(why: NotApprovedWhy | 'unspecified'): string | null {
-  if (why !== 'light_read' && why !== 'not_reread') return null
-  const next = why === 'light_read' ? 'retry' : 'run'
-  return `Not approved: ${NOT_APPROVED_SENTENCES[why]}. Ask for the review again to ${next} it.`
-}
-
-/** The one sentence of a review of the owner's own pull request that has nothing above a nit. */
-function ownNothingFound(input: ReadInput, nits: boolean): string {
-  if (input.howRead?.nothingLooked) return NOTHING_LOOKED
-  const what = nits ? 'nothing above a nit' : 'nothing'
-  const partial = input.howRead?.partial ?? null
-  return partial === null
-    ? `PRowlet read the changes and found ${what}.`
-    : `PRowlet found ${what} in ${readSoFar(partial)}; the rest of this large pull request was not read.`
-}
-
-/** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
-function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
-  const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
-  if (input.headline === 'requested' || input.headline === 'request_stands') {
-    const lead =
-      input.headline === 'requested'
-        ? requestHeadline(input.ownerLogin, sections.requesting.length)
-        : REQUEST_STANDS_LINE
-    return [lead, `PRowlet found ${countLine(input.findings)}; ${where}`]
-  }
-  if (input.headline === 'approved_with_comments') {
-    return [APPROVED_WITH_COMMENTS_HEADLINE, `${countLine(input.findings)}; ${where}`]
-  }
-  if (input.headline !== 'findings' && input.own !== true) {
-    // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
-    const said = posted
-      ? publicNotApprovedSentence(input.notApproved, input.stateNotes, input.howRead?.outOfMoney)
-      : notApprovedSentence(input.notApproved, input.stateNotes)
-    const unread = input.notOpened.length
-    // Files a large review was shown and did not open are told as in any other review.
-    const sentence =
-      (input.notApproved === 'unread' || input.notApproved === 'big_unopened') && unread > 0
-        ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
-        : said
-    const partial = input.howRead?.partial ?? null
-    // A review that did not read everything never says there is nothing blocking in the pull request.
-    const found = input.howRead?.nothingLooked
-      ? NOTHING_LOOKED
-      : partial === null
-        ? 'No blocking findings.'
-        : `Nothing blocking was found in ${readSoFar(partial)}; the rest of this large pull request was not read.`
-    // with a scan match the reason is the section right below; the owner's own review, or their being taken off the
-    // reviewers, is between the owner and PRowlet
-    const quiet =
-      input.scanHold !== null ||
-      input.notApproved === 'own_review' ||
-      input.notApproved === 'taken_off'
-    const why = secondReadingLine(input.notApproved) ?? `Not approved because: ${sentence}.`
-    // on a merged pull request the merge is the reason, and it is said on its own line
-    const lines =
-      input.headline === 'approved'
-        ? [APPROVED_HEADLINE]
-        : [quiet || input.merged !== null ? found : `${found} ${why}`]
-    const { nits } = input.findings
-    if (nits.length > 0) {
-      lines.push(
-        input.foldNits
-          ? `${plural(nits.length, 'nit', 'nits')}; listed in the closed section at the end.`
-          : `${plural(nits.length, 'nit', 'nits')}; ${where}`,
-      )
-    }
-    return lines
-  }
-  const { blocking, questions, nits } = input.findings
-  // Nobody can approve the owner's own pull request, so its review says only what was read and found.
-  if (input.own === true && blocking.length + questions.length === 0) {
-    const read = ownNothingFound(input, nits.length > 0)
-    if (nits.length === 0) return [read]
-    return [
-      read,
-      input.foldNits
-        ? `${plural(nits.length, 'nit', 'nits')}; listed in the closed section at the end.`
-        : `${plural(nits.length, 'nit', 'nits')}; ${where}`,
-    ]
-  }
-  if (input.foldNits && blocking.length === 0 && questions.length === 0 && nits.length > 0) {
-    return [`PRowlet found ${countLine(input.findings)}; listed in the closed section at the end.`]
-  }
-  if (blocking.length + questions.length + nits.length + input.findings.dropped.length === 0) {
-    const partial = input.howRead?.partial ?? null
-    if (input.howRead?.nothingLooked) return [NOTHING_LOOKED]
-    return [
-      partial === null
-        ? 'PRowlet found no findings.'
-        : `PRowlet found no findings in ${readSoFar(partial)}; the rest of this large pull request was not read.`,
-    ]
-  }
-  const reading =
-    input.merged === null && input.own !== true ? secondReadingLine(input.notApproved) : null
-  return [
-    `PRowlet found ${countLine(input.findings)}; ${where}`,
-    ...(reading === null ? [] : [reading]),
-  ]
-}
-
-/**
- * One fixed sentence for each place a hidden character was found in the change's added lines (the scan keeps at most
- * five), then how many more there are.
- */
-export function hiddenLines(hidden: HiddenInCode | null | undefined): string[] {
-  if (hidden === null || hidden === undefined || hidden.places.length === 0) return []
-  return [
-    ...hidden.places.map(
-      (place) =>
-        `- An invisible character (${codePointLabel(place.cp)}) is in ${shown(place.path)} at line ${place.line}; write it as an escape.`,
-    ),
-    ...(hidden.more > 0 ? [`- and ${hidden.more} more`] : []),
-  ]
-}
-
-/** A path that can be named as it is: nothing in it reads as markup, a mention or a reference. */
-const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/
-
-/**
- * Where one signal stands, in PRowlet's words. A line number and a plain path are all that is taken from the pull
- * request: never the text that matched, and no file name the scan flagged or that could read as markup.
- */
-function scanPlace(stop: ScanStop, all: readonly ScanStop[]): string {
-  const line = stop.line === undefined ? '' : `, line ${stop.line}`
-  switch (stop.source) {
-    case 'title':
-      return 'the title'
-    case 'body':
-      return `the description${line}`
-    case 'commit':
-      return `${stop.commit === undefined ? 'a commit message' : `the message of commit ${stop.commit}`}${line}`
-    case 'file-name':
-      return 'the name of a changed file'
-    case 'added-line': {
-      const { path } = stop
-      const named =
-        path !== undefined &&
-        PLAIN_PATH.test(path) &&
-        !all.some((other) => other.source === 'file-name' && other.path === path)
-      return `${named ? shown(path) : 'a changed file'}${line}`
-    }
-    default:
-      return 'the pull request'
-  }
-}
-
-/**
- * The section of a review whose pull request's text matched the safety scan: the one sentence that says why PRowlet
- * does not approve, and where to look. It holds no text of the pull request.
- */
-export function scanLines(places: ScanStops | null, merged = false): string[] {
-  // nothing approves a merged pull request, so its review says only where the text is and that a person should look
-  const said = merged ? 'The safety scan matched text in this pull request.' : SCAN_LINE
-  if (places === null) {
-    return [
-      `${said} An earlier review of this commit found it and says where${merged ? ', and a person should look' : ''}.`,
-    ]
-  }
-  const where = [...new Set(places.signals.map((stop) => scanPlace(stop, places.signals)))]
-  const more = places.total - places.signals.length
-  return [
-    `${said} Most such matches are ordinary words, so this needs a person’s look:`,
-    ...where.map((place) => `- ${place}`),
-    ...(more > 0 ? [`- and ${more} more`] : []),
-  ]
-}
-
 /** The hidden-character places tested field by field, with their own copy, or null. */
 function readHidden(value: unknown): HiddenInCode | null {
   if (!isRecord(value) || !Array.isArray(value.places)) return null
@@ -1308,307 +808,127 @@ function readHidden(value: unknown): HiddenInCode | null {
 /** How many findings the owner's notes set aside: the one count the posted review, the verdict and a held approval's body all use. */
 export const noteAsideCount = (aside: readonly unknown[] | undefined): number => aside?.length ?? 0
 
-/** The fixed sentence that says a note set findings aside: a count, never the note's text or id. */
-export const noteAsideLine = (count: number): string =>
-  `${count} ${count === 1 ? 'finding was' : 'findings were'} set aside by the owner's note.`
-
-/**
- * The "since the last review" section: the counts, then each earlier finding by title with its status; the
- * owner dismissed findings of this pull request, the ones this review re-reported, under `dismissedHeading`; and how
- * many findings one of the owner's notes set aside. Nothing holds an approval of a merged pull request, so there the
- * headings do not speak of one.
- */
-export function sinceLines(
-  since: Since,
-  dismissedHeading = 'Dismissed by you',
-  merged = false,
-): string[] {
-  const counts = sinceCounts(since)
-  const more = since.moreFixed + since.moreOpen
-  const lines: string[] =
-    counts.fixed + counts.open === 0
-      ? []
-      : [
-          `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`,
-          ...since.fixed.map(
-            (entry) => `- Fixed: ${shownKept(entry.title)}, ${shownKept(entry.cited)}`,
-          ),
-          ...since.open.map(
-            (entry) =>
-              `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shownKept(entry.title)}`,
-          ),
-          ...(more > 0 ? [`- and ${more} more`] : []),
-        ]
-  const dismissed = since.dismissed ?? []
-  const left = since.moreDismissed ?? 0
-  const reached = dismissed.filter((entry) => entry.raised === undefined)
-  const raised = dismissed.filter((entry) => entry.raised !== undefined)
-  const listing = (entry: DismissedNote): string =>
-    `- ${entry.severity}, ${shown(placeWords(entry.path, entry.outside))}: ${shownKept(entry.title)}`
-  if (raised.length > 0) {
-    if (lines.length > 0) lines.push('')
-    lines.push(
-      `**${dismissedHeading}, but not any more**${merged ? '' : ', so they hold the approval'}:`,
-      ...raised.map(
-        (entry) =>
-          `${listing(entry)} (dismissed ${entry.date}${
-            entry.raised === 'security'
-              ? '; a security finding now'
-              : `${entry.was === undefined ? '' : ` as a ${entry.was}`}; rated ${entry.severity} now`
-          })`,
-      ),
-      ...(reached.length === 0 && left > 0 ? [`- and ${left} more`] : []),
-    )
-  }
-  if (reached.length > 0) {
-    if (lines.length > 0) lines.push('')
-    lines.push(
-      `**${dismissedHeading}**${merged ? '' : ', so they do not hold the approval'}:`,
-      ...reached.map((entry) => `${listing(entry)} (dismissed ${entry.date})`),
-      ...(left > 0 ? [`- and ${left} more`] : []),
-    )
-  }
-  const asideCount = since.noteAside ?? 0
-  if (asideCount > 0) {
-    if (lines.length > 0) lines.push('')
-    lines.push(noteAsideLine(asideCount))
-  }
-  return lines
+/** The review's comments on changed lines, and what its body has to know of them. */
+type Plan = {
+  comments: ReviewComment[]
+  onLine: ReadonlySet<CleanedFinding>
+  /** How many findings the body lists, the ones it only says can follow left out. */
+  inBody: number
+  /** True when an inline comment's text shows a REDACTED marker. */
+  inlineMarker: boolean
 }
 
-/** The groups in the order the body lists them, with how each item is labelled. */
-const laterTitle = (sections: Sections): string => `**Can follow later (${sections.laterCount})**`
-
-/** The heading of the listed ones that can follow; it says when some of them are comments on the changed lines instead. */
-function laterHeading(sections: Sections): string {
-  const inline = sections.laterCount - sections.later.length
-  const rest = inline === 0 ? '' : `, ${inline} of them on the changed lines`
-  return `Can follow later (${sections.laterCount}${rest})`
-}
-
-function groups(
-  sections: Sections,
-  withNits = true,
-): { title: string; items: readonly CleanedFinding[]; kind: Kind }[] {
-  return [
-    { title: REQUEST_GROUP, items: sections.requesting, kind: 'finding' },
-    { title: 'Questions, listed here', items: sections.questions, kind: 'question' },
-    { title: 'Findings, listed here', items: sections.blocking, kind: 'finding' },
-    { title: laterHeading(sections), items: sections.later, kind: 'finding' },
-    {
-      title: 'Refuted by the verifier, shown so none is lost',
-      items: sections.dropped,
-      kind: 'refuted',
-    },
-    ...(withNits
-      ? [{ title: 'Nits, listed here', items: sections.nits, kind: 'finding' as const }]
-      : []),
-  ]
-}
-
-/**
- * The closed section that holds every nit of a review that folds them: a `<details>` block whose summary counts them,
- * one list item each, after every other section. Empty when there is no nit or the nits are listed in the open body.
- */
-function nitFold(
-  input: ReadInput,
-  nits: readonly CleanedFinding[],
-  full: ReadonlySet<CleanedFinding>,
-  limit: number,
-): string[] {
-  if (!input.foldNits || nits.length === 0) return []
-  const items = nits.slice(0, limit).map((nit) => nitLine(input, nit, full.has(nit)))
-  const hidden = nits.length - items.length
-  const list = items.join(input.nitDetail === 'title' ? '\n' : '\n\n')
-  return [
-    '<details>',
-    `<summary>${plural(nits.length, 'nit', 'nits')}</summary>`,
-    '',
-    ...(hidden === 0
-      ? [list]
-      : [...(list === '' ? [] : [list, '']), `and ${plural(hidden, 'more nit', 'more nits')}`]),
-    '',
-    '</details>',
-  ]
-}
-
-/** Which findings are shown in full; every other one is listed by its title. */
+/** The review's text with the marker as its last line. */
 function render(
   input: ReadInput,
-  sections: Sections,
+  attempt: Plan,
   marker: string,
   posted: boolean,
-  full: ReadonlySet<CleanedFinding>,
-  titleOnly: number,
-  fit: number = Infinity,
-  nitLimit: number = Infinity,
+  fit: Omit<Fit, 'redacted'>,
 ): string {
-  const lines: string[] = firstLines(input, sections, posted)
-  if (input.merged !== null) lines.splice(1, 0, mergedLine(input.merged, input.reviewedHead))
-  const first = fixFirstLines(input, sections.requesting)
-  // With nothing of the later ones listed below, one line says where they are.
-  const whereLater =
-    fixFirstIds(input).size > 0 && sections.laterCount > 0 && sections.later.length === 0
-      ? ['', `${laterTitle(sections)}: in the comments on the changed lines.`]
-      : []
-  const fixNow = [...(first.length === 0 ? [] : ['', ...first]), ...whereLater]
-  // Under a request for changes, what it rests on comes before the rest of what to fix.
-  const underRequest = sections.requesting.length > 0
-  if (!underRequest) lines.push(...fixNow)
-  // The closed nits section, last before the footer and the marker.
-  const fold = nitFold(input, sections.nits, full, nitLimit)
-  if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
-  if (input.tookBack === true) lines.unshift(TOOK_BACK_LINE, '')
-  if (input.scanHold !== null) {
-    const plain = input.merged !== null || input.own === true
-    lines.push('', ...scanLines(input.scanHold.places, plain))
-  }
-  const hiddenSection = hiddenLines(input.hidden)
-  if (hiddenSection.length > 0) lines.push('', ...hiddenSection)
-  if (input.since !== undefined) {
-    const section = sinceLines(
-      input.since,
-      posted ? `Dismissed by @${input.ownerLogin}` : undefined,
-      input.merged !== null || input.own === true,
-    )
-    if (section.length > 0) lines.push('', ...section)
-  }
-  if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
-  if (input.team !== undefined) lines.push('', teamLine(input.team))
-  if (input.howRead !== undefined) lines.push('', ...howReadLines(input.howRead))
-  // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
-  // every state note is about approving, which nobody can do to the owner's own pull request
-  const notes =
-    input.own === true
-      ? []
-      : posted
-        ? publicStateLines(
-            input.stateNotes,
-            input.headline === 'short'
-              ? publicNotApprovedSentence(
-                  input.notApproved,
-                  input.stateNotes,
-                  input.howRead?.outOfMoney,
-                )
-              : '',
-          )
-        : input.stateNotes.map((note) => note.text)
-  if (notes.length > 0) lines.push('', ...notes.map((text) => `- ${text}`))
-  for (const { title, items, kind } of groups(sections, !input.foldNits)) {
-    if (items.length === 0) continue
-    lines.push('', `**${title}**`, '')
-    lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
-    if (title === REQUEST_GROUP) {
-      lines.push('', requestGoesAwayLine(input.ownerLogin), ...fixNow)
-    }
-  }
-  const footer = footerLines(input, posted, fit)
-  // The closing line explains a marker the reader can see; text that was replaced only in a place that is
-  // not posted (a refuted candidate, a dropped diagram) leaves nothing to explain.
-  if (
-    input.redacted &&
-    (sections.inlineMarker || SHOWN_MARKER.test([...lines, ...fold, ...footer].join('\n')))
-  )
-    lines.push('', REDACTED_LINE)
-  if (fold.length > 0) lines.push('', ...fold)
-  lines.push('', ...footer)
-  // The marker comes last, after every other line, so that it is the last non-blank line.
-  const text = lines.join('\n').replace(/<!--/g, '&lt;!--')
+  const written = (redacted: boolean): string =>
+    joinReview(reviewBlocks(reviewTextInput(input, attempt.onLine, posted, { ...fit, redacted })))
+  let text = written(false)
+  // The closing note explains a marker the reader can see; text that was replaced only in a place that is not posted
+  // (a refuted candidate, a dropped diagram) leaves nothing to explain.
+  if (input.redacted && (attempt.inlineMarker || SHOWN_MARKER.test(text))) text = written(true)
   return `${text}\n\n${marker}`
 }
 
 /**
- * The review body that fits GitHub's limit, or null when even titles alone do not. Full text when
- * everything fits; otherwise as many full items as fit (questions first, then findings, then refuted
- * ones, then nits), the rest by title, and a fixed line saying how many are title-only. Nothing is cut silently.
+ * The review body that fits GitHub's limit, or null when even titles alone do not. Full text when everything fits;
+ * otherwise as many full items as fit (the request's own first, then questions, findings, refuted ones and nits), the
+ * rest by title, and a sentence saying how many are title-only. Nothing is cut silently.
  */
-function bodyFor(
-  input: ReadInput,
-  sections: Sections,
-  marker: string,
-  posted: boolean,
-): string | null {
-  const candidates = (nitLimit: number) => {
-    const shown = new Set(sections.nits.slice(0, nitLimit))
-    // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size; a nit the
-    // fold leaves out is not listed at all.
-    return groups(sections).flatMap(({ title, items, kind }) =>
-      items
-        .filter(
-          (item) =>
-            !compactNit(input, item) &&
-            (!foldedNit(input, item) || shown.has(item)) &&
-            (title !== REQUEST_GROUP || sections.requestingInBody.includes(item)),
-        )
-        .map((item) => ({ item, kind })),
-    )
-  }
+function bodyFor(input: ReadInput, attempt: Plan, marker: string, posted: boolean): string | null {
+  const { blocking, questions, dropped, nits } = input.findings
+  const { onLine } = attempt
+  const asks = requestingIds(input)
+  const first = fixFirstIds(input)
+  const inBody = blocking.filter((f) => !onLine.has(f))
+  const rest = inBody.filter((f) => !asks.has(f.id))
+  const follows = (f: CleanedFinding): boolean => first.size > 0 && !first.has(f.id)
+  const listedNits = nits.filter((nit) => input.foldNits || !onLine.has(nit))
+  // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size; a nit the
+  // fold leaves out is not listed at all.
+  const candidates = (nitLimit: number): CleanedFinding[] => [
+    ...inBody.filter((f) => asks.has(f.id)),
+    ...questions,
+    ...rest.filter((f) => !follows(f)),
+    ...rest.filter(follows),
+    ...dropped,
+    ...(input.nitDetail === 'full' ? listedNits.slice(0, nitLimit) : []),
+  ]
   let ordered = candidates(Infinity)
-  let all = ordered.map(({ item }) => item)
-  const everything = render(input, sections, marker, posted, new Set(all), 0)
+  const whole = { full: new Set(ordered), titlesOnly: 0, files: Infinity, nits: Infinity }
+  const everything = render(input, attempt, marker, posted, whole)
   if (everything.length <= MAX_BODY_CHARS) return everything
+  // Every finding by title; the count in the notice is the largest it can be, so a budget made with it always holds.
+  const titles = (files: number, nitLimit: number): number =>
+    render(input, attempt, marker, posted, {
+      full: new Set(),
+      titlesOnly: candidates(nitLimit).length,
+      files,
+      nits: nitLimit,
+    }).length
+  /** The largest count up to `most` that still fits. */
+  const largest = (most: number, size: (count: number) => number): number => {
+    let low = 0
+    let high = most
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (size(middle) <= MAX_BODY_CHARS) low = middle
+      else high = middle - 1
+    }
+    return low
+  }
   // Nits are shortened first: when the titles alone overflow, the fold lists as many nits as fit and counts the rest.
   let nitLimit = Infinity
-  const bare = (limit: number): number =>
-    render(input, sections, marker, posted, new Set(), candidates(limit).length, Infinity, limit)
-      .length
-  if (input.foldNits && bare(Infinity) > MAX_BODY_CHARS) {
-    let low = 0
-    let high = sections.nits.length
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2)
-      if (bare(middle) <= MAX_BODY_CHARS) low = middle
-      else high = middle - 1
-    }
-    nitLimit = low
+  if (input.foldNits && titles(Infinity, Infinity) > MAX_BODY_CHARS) {
+    nitLimit = largest(listedNits.length, (limit) => titles(Infinity, limit))
     ordered = candidates(nitLimit)
-    all = ordered.map(({ item }) => item)
   }
-  // The notice for every finding is the longest it can be, so a budget made with it always holds.
-  const titles = (fit: number): number =>
-    render(input, sections, marker, posted, new Set(), all.length, fit, nitLimit).length
-  // Many long file names can overflow the body by themselves: list as many as the room allows, and
-  // count the rest, before giving the review up.
-  let fit = Infinity
-  if (titles(fit) > MAX_BODY_CHARS) {
-    if (titles(0) > MAX_BODY_CHARS) return null
-    let low = 0
-    let high = footerFiles(input).length
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2)
-      if (titles(middle) <= MAX_BODY_CHARS) low = middle
-      else high = middle - 1
-    }
-    fit = low
+  // Many long file names can overflow the body by themselves: list as many as the room allows, and count the rest,
+  // before giving the review up.
+  let files = Infinity
+  if (titles(files, nitLimit) > MAX_BODY_CHARS) {
+    if (titles(0, nitLimit) > MAX_BODY_CHARS) return null
+    const named =
+      input.notOpened.length +
+      input.deleted.length +
+      input.binary.length +
+      (input.openedOnly?.length ?? 0)
+    files = largest(named, (count) => titles(count, nitLimit))
   }
-  let room = MAX_BODY_CHARS - titles(fit)
-  if (room < 0) return null
-  const chosen = new Set<CleanedFinding>()
-  for (const { item, kind } of ordered) {
-    const extra =
-      listItem(input, item, true, kind).length - listItem(input, item, false, kind).length
+  let room = MAX_BODY_CHARS - titles(files, nitLimit)
+  const at = {
+    repo: input.job.repo,
+    head: input.reviewedHead,
+    read: { total: 0, inFull: 0, diffOnly: [] },
+  }
+  const size = (item: CleanedFinding, full: boolean): number =>
+    detailLength(textFinding(input, item, { full, onLine: false }), at)
+  const chosen: CleanedFinding[] = []
+  for (const item of ordered) {
+    const extra = size(item, true) - size(item, false)
     if (extra <= room) {
-      chosen.add(item)
+      chosen.push(item)
       room -= extra
     }
   }
-  const body = render(
-    input,
-    sections,
-    marker,
-    posted,
-    chosen,
-    all.length - chosen.size,
-    fit,
-    nitLimit,
-  )
-  return body.length <= MAX_BODY_CHARS ? body : null
+  for (;;) {
+    const body = render(input, attempt, marker, posted, {
+      full: new Set(chosen),
+      titlesOnly: ordered.length - chosen.length,
+      files,
+      nits: nitLimit,
+    })
+    if (body.length <= MAX_BODY_CHARS) return body
+    if (chosen.pop() === undefined) return null
+  }
 }
 
-function plan(
-  input: ReadInput,
-  allInBody: boolean,
-): { comments: ReviewComment[]; sections: Sections } {
+function plan(input: ReadInput, allInBody: boolean): Plan {
   const wanted = input.foldNits
     ? input.findings.blocking
     : [...input.findings.blocking, ...input.findings.nits]
@@ -1619,36 +939,26 @@ function plan(
     else rest.push(finding)
   }
   const comments = inline.map((finding) => asComment(input, finding))
-  // The findings a request rests on are listed together, under their own heading, only in a review that asks for changes
-  // or says its request still stands; in any other review (the Comment a held request became, a draft) they are plain findings.
-  const asks = new Set(
-    input.headline === 'requested' || input.headline === 'request_stands'
-      ? (input.findings.requesting ?? [])
-      : [],
-  )
+  const asks = requestingIds(input)
   const first = fixFirstIds(input)
-  // "Can follow later" is said only beside a list of what to fix first.
-  const follows = (finding: CleanedFinding): boolean => first.size > 0 && !first.has(finding.id)
-  const listedAbove = rest.filter((f) => isAboveNit(f.severity) && !asks.has(f.id))
+  // Listed, and not one of those only said to be able to follow.
+  const listed = rest.filter(
+    (f) => isAboveNit(f.severity) && (asks.has(f.id) || first.size === 0 || first.has(f.id)),
+  )
+  const nits = input.foldNits ? input.findings.nits : rest.filter((f) => !isAboveNit(f.severity))
   return {
     comments,
-    sections: {
-      inlineMarker: comments.some((comment) => SHOWN_MARKER.test(comment.body)),
-      requesting: input.findings.blocking.filter((f) => asks.has(f.id)),
-      requestingInBody: rest.filter((f) => asks.has(f.id)),
-      blocking: listedAbove.filter((f) => !follows(f)),
-      later: listedAbove.filter(follows),
-      laterCount: input.findings.blocking.filter((f) => follows(f) && !asks.has(f.id)).length,
-      questions: input.findings.questions,
-      dropped: input.findings.dropped,
-      nits: input.foldNits ? input.findings.nits : rest.filter((f) => !isAboveNit(f.severity)),
-      inlineCount: inline.length,
-    },
+    onLine: new Set(inline),
+    inBody:
+      listed.length + input.findings.questions.length + input.findings.dropped.length + nits.length,
+    inlineMarker: comments.some((comment) => SHOWN_MARKER.test(comment.body)),
   }
 }
 
 /** What `publish` keeps of its input after the one check: its own copy of every field it uses. */
-type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
+type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold' | 'run' | 'prowletAddress'> & {
+  run: { passes: number; minutes: number } | null
+  prowletAddress: string | null
   decision: { kind: Decision['kind']; reason: Decision['reason']; draftAllowed: boolean }
   readPull: PullReader
   /** The caller says the pull request is the owner's own. */
@@ -1684,9 +994,8 @@ type ReadInput = Omit<Shared, 'readPull' | 'hidden' | 'scanHold'> & {
   redacted: boolean
   hidden: HiddenInCode | null
   scanHold: { places: ScanStops | null } | null
-  /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
-  headline:
-    'approved' | 'approved_with_comments' | 'short' | 'findings' | 'requested' | 'request_stands'
+  /** What the review's first lines are about. */
+  headline: Headline
   /** Why a short Comment is not an approval. */
   notApproved: NotApprovedWhy
   /** The decision is an approval that lists minor findings. */
@@ -1703,6 +1012,25 @@ const DECISION_KINDS: readonly string[] = [
   'approve',
   'request-changes',
 ]
+
+/** A web address that nothing can leave a Markdown link from. */
+const ADDRESS = /^https:\/\/[A-Za-z0-9._~/-]+$/
+
+function readRun(value: unknown): { passes: number; minutes: number } | null {
+  if (!isRecord(value)) return null
+  const passes = wholeNumber(value.passes)
+  const minutes = wholeNumber(value.minutes)
+  return passes === null || minutes === null ? null : { passes, minutes }
+}
+
+function readCounts(value: unknown): { read?: { full: number; lightly: number; inPart: number } } {
+  if (!isRecord(value)) return {}
+  const full = wholeNumber(value.full)
+  const lightly = wholeNumber(value.lightly)
+  const inPart = wholeNumber(value.inPart)
+  if (full === null || lightly === null || inPart === null) return {}
+  return { read: { full, lightly, inPart } }
+}
 
 const MAX_NOTE_CHARS = 400
 
@@ -2031,9 +1359,13 @@ function readInput(given: PublishInput): ReadInput | null {
         partial: partial as number | null,
         nothingLooked,
         unread,
+        ...readCounts(howRead.read),
       }
     }
     if (unfinishedLists !== undefined && !isCount(unfinishedLists)) return null
+    const { changedFiles, run, prowletAddress } = given as unknown as Record<string, unknown>
+    const changed = wholeNumber(changedFiles)
+    if (changed === null) return null
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -2111,6 +1443,11 @@ function readInput(given: PublishInput): ReadInput | null {
         ...(findings.noneCanFollow === true ? { noneCanFollow: true as const } : {}),
       },
       lensesRan: lenses,
+      changedFiles: changed,
+      // neither only words the review, so what cannot be read is left out
+      run: readRun(run),
+      prowletAddress:
+        typeof prowletAddress === 'string' && ADDRESS.test(prowletAddress) ? prowletAddress : null,
       ...(unfinishedLists === undefined ? {} : { unfinishedLists }),
       notOpened: skipped,
       deleted: gone,
@@ -2419,7 +1756,7 @@ export async function publish(
         findings: { ...input.findings, dropped: [] },
       }
       const fits = [false, true].every(
-        (allInBody) => bodyFor(asking, plan(asking, allInBody).sections, marker, true) !== null,
+        (allInBody) => bodyFor(asking, plan(asking, allInBody), marker, true) !== null,
       )
       if (!fits) return outcome('review_too_long')
       // A request of PRowlet's own that stands although no ledger row has it is the request: no second one is made.
@@ -2529,16 +1866,10 @@ export async function publish(
     result = await write(view, attempt, marker, post)
   }
   if (result.ok) {
-    const inBody =
-      attempt.sections.requestingInBody.length +
-      attempt.sections.blocking.length +
-      attempt.sections.questions.length +
-      attempt.sections.dropped.length +
-      attempt.sections.nits.length
     const done = {
       reviewId: result.reviewId,
       inline: attempt.comments.length,
-      inBody,
+      inBody: attempt.inBody,
       body: result.body,
     }
     if (post !== null) {
@@ -2792,11 +2123,11 @@ type Written =
 
 async function write(
   input: ReadInput,
-  attempt: { comments: ReviewComment[]; sections: Sections },
+  attempt: Plan,
   marker: string,
   poster: { post: CommentWriter['createCommentReview'] } | null,
 ): Promise<Written> {
-  const body = bodyFor(input, attempt.sections, marker, poster !== null)
+  const body = bodyFor(input, attempt, marker, poster !== null)
   if (body === null) return { ok: false, kind: 'too_long' }
   try {
     const create = poster === null ? input.create : poster.post

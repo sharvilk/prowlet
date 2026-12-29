@@ -28,8 +28,6 @@ import type { RequestStepFacts } from '../../src/core/changeRequests.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { HeadMoveReview } from '../../src/core/headMoves.js'
 import { markerFor } from '../../src/core/marker.js'
-import { AGAIN_LINE } from '../../src/core/approvalGates.js'
-import { REQUEST_HEADLINE_PREFIX } from '../../src/core/reviewLines.js'
 import type {
   KeptFinding,
   StoredChangeRequest,
@@ -40,6 +38,7 @@ import { REQUEST_WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, sha } from '../fixtures/github.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const HEAD = sha(0xa1)
 const OTHER = sha(0xb2)
@@ -47,7 +46,7 @@ const T0 = Date.parse('2026-12-16T20:00:00Z')
 
 const requestBody = (
   head = HEAD,
-  first = `${REQUEST_HEADLINE_PREFIX}${OWNER} found 1 problem it double-checked and requests changes.`,
+  first = `${WRITTEN_UP_TO_BETA_25.requestPrefix}${OWNER} found 1 problem it double-checked and requests changes.`,
 ): string =>
   `${first}\n\n**What needs a fix**\n\n- a thing\n\nPosted by PRowlet\n\n${markerFor(head) ?? ''}`
 
@@ -81,15 +80,21 @@ const row = (over: Partial<StoredChangeRequest> = {}): StoredChangeRequest => ({
 describe('the body of PRowlet’s own request', () => {
   it('is recognised by its headline, with or without the line for a review asked for again', () => {
     assert.equal(isOwnRequestBody(requestBody()), true)
-    assert.equal(isOwnRequestBody(`${AGAIN_LINE}\n\n${requestBody()}`), true)
+    assert.equal(isOwnRequestBody(`${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${requestBody()}`), true)
     assert.equal(isOwnRequestBody(`\n\n  ${requestBody()}`), true)
-    assert.equal(isOwnRequestBody(`${AGAIN_LINE}\r\n\r\n${requestBody()}`), true)
+    assert.equal(
+      isOwnRequestBody(`${WRITTEN_UP_TO_BETA_25.askedAgain}\r\n\r\n${requestBody()}`),
+      true,
+    )
   })
 
   it('is not recognised without it: another body, a body that only mentions it, another line first', () => {
     assert.equal(isOwnRequestBody('Looks wrong to me.'), false)
     assert.equal(isOwnRequestBody(`note\n${requestBody()}`), false)
-    assert.equal(isOwnRequestBody(`${AGAIN_LINE}\nstray\n${requestBody()}`), false)
+    assert.equal(
+      isOwnRequestBody(`${WRITTEN_UP_TO_BETA_25.askedAgain}\nstray\n${requestBody()}`),
+      false,
+    )
     assert.equal(isOwnRequestBody('Approved by PRowlet: no blocking findings.'), false)
     assert.equal(isOwnRequestBody(''), false)
   })

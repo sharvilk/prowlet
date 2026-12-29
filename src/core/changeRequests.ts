@@ -26,8 +26,7 @@ import { asciiLower, readMarker } from './marker.js'
 import type { PanelResult } from './panelResult.js'
 import { listReviews } from './publishFacts.js'
 import { standingChangeRequests } from './prStateReviews.js'
-import { AGAIN_LINE } from './approvalGates.js'
-import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from './reviewLines.js'
+import { WRITTEN_UP_TO_BETA_25 } from './reviewLines.js'
 import { REQUESTED_TITLE, titleLine } from './reviewText.js'
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
 import type {
@@ -54,7 +53,7 @@ export const REQUEST_UNREADABLE_GIVE_UP_MS = 72 * 60 * 60_000
 export function isOwnRequestBody(body: string): boolean {
   const lines = body.replace(/^(?:[ \t]*\r?\n)+/, '').split(/\r?\n/)
   if (lines[0]?.trimEnd() === titleLine(REQUESTED_TITLE)) return true
-  const before = [AGAIN_LINE, TOOK_BACK_LINE]
+  const before: string[] = [WRITTEN_UP_TO_BETA_25.askedAgain, WRITTEN_UP_TO_BETA_25.tookBack]
   let at = 0
   for (let step = 0; step < 2; step++) {
     const found = before.findIndex((line) => lines[at]?.trim() === line)
@@ -63,7 +62,7 @@ export function isOwnRequestBody(body: string): boolean {
     at++
     while (lines[at]?.trim() === '') at++
   }
-  return (lines[at] ?? '').trimStart().startsWith(REQUEST_HEADLINE_PREFIX)
+  return (lines[at] ?? '').trimStart().startsWith(WRITTEN_UP_TO_BETA_25.requestPrefix)
 }
 
 /** What the viewer's reviews say of one ledger row. */

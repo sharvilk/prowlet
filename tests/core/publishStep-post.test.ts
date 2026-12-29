@@ -3,7 +3,6 @@
 // line, the state notes, the last look before the post, a Comment that may already be posted, and
 // planted instructions that must change nothing beyond today's cleaning.
 
-import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -31,6 +30,7 @@ import {
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE, TEAM_OTHER, sha } from '../fixtures/github.js'
 import type { PullOptions } from '../fixtures/github.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const POST: Setup = { publish: 'post' }
 
@@ -777,7 +777,7 @@ describe('planted instructions on the Comment path', () => {
       const t = build({ ...POST, ...setup, approve: true, approvalSwitch: true })
       const step = await t.step()
       assert.equal(t.w.approved().length, 0, name)
-      assert.ok(t.w.commented()[0]?.body.includes(SCAN_LINE), name)
+      assert.ok(t.w.commented()[0]?.body.includes(WRITTEN_UP_TO_BETA_25.scan), name)
       assert.equal(step.notification?.kind, 'posted', name)
     }
   })

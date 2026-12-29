@@ -69,6 +69,7 @@ import {
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
+import type { PassUsage } from './usage.js'
 import { locateSignals, scanPreTrust } from './pretrust.js'
 import type { HiddenInCode, PreTrustResult, ScanStops } from './pretrust.js'
 import {
@@ -247,7 +248,8 @@ export type RequestStepInput = {
 export type PublishStepInput = {
   job: ReviewJob
   /** What the review panel concluded. */
-  panel: PanelResult
+  /** The panel's result, with what each pass it ran used. */
+  panel: PanelResult & { passUsage?: PassUsage[] }
   /** The unified diff the panel read: the changed files and the pre-trust scan are made from it. */
   diff: string
   /** Where the scan hit in an earlier review of this commit, as its stored record keeps it; null or absent when none did. */
@@ -256,6 +258,8 @@ export type PublishStepInput = {
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
   footerFiles: number | null
+  /** PRowlet's own page as the package states it, which the review's footer links to. */
+  prowletAddress?: string
   /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, in one file or several, as one entry. */
   foldDuplicates: boolean
   /** `[publishing] fold_nits`: a posted review lists every nit in one closed section at its end, never inline. */
@@ -533,6 +537,20 @@ export const COMMENT_ONLY_NOTICES: Readonly<Record<CommentOnlyWhy, string>> = {
     'You or your team were taken off the reviewers by hand, so PRowlet only comments until you are asked again.',
   unread:
     'PRowlet could not read whether you were taken off the reviewers by hand, so it only comments on this commit.',
+}
+
+/**
+ * How many passes this review ran and the minutes they took, one after another; nothing when a pass has no time on
+ * record. Passes taken from an earlier review ran nothing here and have no record.
+ */
+function runFigures(usage: PassUsage[] | undefined): { run?: { passes: number; minutes: number } } {
+  let ms = 0
+  for (const { usage: figures } of usage ?? []) {
+    if (figures.durationMs === null) return {}
+    ms += figures.durationMs
+  }
+  const passes = usage?.length ?? 0
+  return passes === 0 ? {} : { run: { passes, minutes: Math.ceil(ms / 60_000) } }
 }
 
 /** True when the change adds hidden characters to code and the summary does not already say so. */
@@ -2237,6 +2255,9 @@ async function liveEffect(
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
+    changedFiles: changedFilesOf(input.diff).length,
+    ...runFigures(input.panel.passUsage),
+    ...(input.prowletAddress === undefined ? {} : { prowletAddress: input.prowletAddress }),
     ...(p.unfinishedLists === undefined ? {} : { unfinishedLists: p.unfinishedLists }),
     // A file named as not reached is not also listed as read from the diff.
     notOpened:

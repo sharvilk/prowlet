@@ -58,6 +58,7 @@ function approval(
     findings: { blocking: [], questions: [], dropped: [], nits: [nit()] },
     lensesRan: ['correctness', 'intent'],
     footerStyle: 'names' as const,
+    changedFiles: 3,
     notOpened: [],
     deleted: [],
     binary: [],

@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scrubText } from '../../src/core/findings.js'
-import { sinceLines } from '../../src/core/publisher.js'
 import type { Since } from '../../src/core/publisher.js'
+import { writtenReview } from '../helpers/reviewBody.js'
 
 const cleanedTitle = (title: string): string => scrubText(title, 'line')!.text
 
@@ -24,26 +24,24 @@ const since = (title: string): Since => ({
   ],
 })
 
-/** What each title is shown as, one per line that names it. */
-const titles = (title: string): string[] =>
-  sinceLines(since(title))
-    .filter((line) => /^- (Fixed|Still open|minor)/.test(line))
-    .map((line) =>
-      line
-        .replace(/^- (Fixed|Still open|minor, `[^`]*`): /, '')
-        .split(', `src')[0]!
-        .replace(/ \(dismissed [0-9-]+\)$/, ''),
-    )
+/** What each title is shown as, one per line that names it: among what is fixed, and among what came back. */
+const titles = (title: string): string[] => {
+  const given = since(title)
+  const raised = (given.dismissed ?? []).map((entry) => ({ ...entry, raised: 'severity' as const }))
+  return writtenReview({ since: { ...given, dismissed: raised } })
+    .split('\n')
+    .filter((line) => line.startsWith('- '))
+    .map((line) => line.slice(2).replace(/(, `src[^`]*`|, rated [a-z]+ now)$/, ''))
+}
 
 test('a name with an underscore, a star or brackets carries no backslash into a code span', () => {
   for (const name of ['amount_cents can be negative', 'a[0] * 2 overflows', 'x | y is ignored']) {
-    assert.deepEqual(titles(name), [`\`${name}\``, `\`${name}\``, `\`${name}\``])
+    assert.deepEqual(titles(name), [`\`${name}\``, `\`${name}\``])
   }
 })
 
 test('a name in backticks is shown without a backslash and cannot close the span', () => {
   assert.deepEqual(titles('`amount_cents` can be negative'), [
-    "`'amount_cents' can be negative`",
     "`'amount_cents' can be negative`",
     "`'amount_cents' can be negative`",
   ])
@@ -64,5 +62,5 @@ test('a citation carries no backslash into its code span', () => {
     moreFixed: 0,
     moreOpen: 0,
   }
-  assert.ok(sinceLines(given).includes('- Fixed: `gone`, `src/my_refund.ts:42`'))
+  assert.ok(writtenReview({ since: given }).includes('\n- `gone`, `src/my_refund.ts:42`\n'))
 })

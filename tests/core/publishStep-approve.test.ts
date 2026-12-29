@@ -4,11 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import {
-  APPROVED_HEADLINE,
-  NOT_APPROVED_SENTENCES,
-  publicNotApprovedSentence,
-} from '../../src/core/approvalGates.js'
+import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { markerFor } from '../../src/core/marker.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
@@ -27,6 +23,7 @@ import {
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE } from '../fixtures/github.js'
 import { parseWatchConfig, resolveRepo } from '../../src/core/watch-scope.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 /** A repository that approves, with the real switch in code (on). */
 const APPROVE: Setup = { publish: 'post', approve: true }
@@ -892,7 +889,7 @@ describe('the approval record, written before the approval', () => {
           id: 92,
           state: 'APPROVED',
           user: { login: OWNER },
-          body: `${APPROVED_HEADLINE}\n\n${markerFor(HEAD)}`,
+          body: `${WRITTEN_UP_TO_BETA_25.approved}\n\n${markerFor(HEAD)}`,
         },
       ],
     })
@@ -918,7 +915,7 @@ describe('what a Comment found already posted for the head is', () => {
         id: 55,
         state: 'APPROVED',
         user: { login: OWNER },
-        body: `${APPROVED_HEADLINE}\n\n${markerFor(HEAD)}`,
+        body: `${WRITTEN_UP_TO_BETA_25.approved}\n\n${markerFor(HEAD)}`,
       },
     ]
     const own = build({ ...APPROVE, reviews: found, approvalLogged: true })
@@ -941,7 +938,7 @@ describe('what a Comment found already posted for the head is', () => {
           id: 55,
           state: 'APPROVED',
           user: { login: OWNER },
-          body: `${APPROVED_HEADLINE}\n\n${markerFor(HEAD)}`,
+          body: `${WRITTEN_UP_TO_BETA_25.approved}\n\n${markerFor(HEAD)}`,
         },
       ],
       approvalLogged: true,

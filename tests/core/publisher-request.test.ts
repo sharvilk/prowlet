@@ -6,18 +6,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { AGAIN_LINE } from '../../src/core/approvalGates.js'
 import { isOwnRequestBody } from '../../src/core/changeRequests.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
-import {
-  REQUEST_STANDS_LINE,
-  SENTENCES,
-  asCleanedFinding,
-  publish,
-  requestHeadline,
-} from '../../src/core/publisher.js'
+import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   ChangesInput,
   CommentInput,
@@ -26,9 +19,9 @@ import type {
   PublishFindings,
 } from '../../src/core/publisher.js'
 import type { WriteResult } from '../../src/core/review-writer-types.js'
-import { REQUEST_HEADLINE_PREFIX, TOOK_BACK_LINE } from '../../src/core/reviewLines.js'
 import { finding } from '../findingFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
+import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const MOVED = 'f'.repeat(40)
@@ -96,6 +89,7 @@ function request(over: Partial<ChangesInput> = {}, w: Fake = fakeWriter()) {
     findings: FINDINGS,
     lensesRan: ['correctness'],
     footerStyle: 'names' as const,
+    changedFiles: 3,
     notOpened: [],
     deleted: [],
     binary: [],
@@ -192,7 +186,7 @@ describe('the request is written after its ledger row, once', () => {
     assert.equal(result.kind === 'posted' ? result.notRequested : null, 'not_logged')
     assert.deepEqual(t.w.changed(), [])
     assert.equal(t.w.commented().length, 1)
-    assert.ok(!bodyOf(t.w.commented()[0]).includes(REQUEST_HEADLINE_PREFIX))
+    assert.ok(!bodyOf(t.w.commented()[0]).includes(WRITTEN_UP_TO_BETA_25.requestPrefix))
     assert.ok(bodyOf(t.w.commented()[0]).startsWith('PRowlet found '))
   })
 
@@ -216,6 +210,7 @@ describe('the request is written after its ledger row, once', () => {
         requesting: huge.map((f) => f.id),
       },
       footerFiles: null,
+      changedFiles: 3,
       notOpened: Array.from({ length: 400 }, (_, n) => `src/${'y'.repeat(190)}/${n}.ts`),
     })
     const result = await publish(t.input)
@@ -313,7 +308,7 @@ describe('an answer that was lost or refused is never taken for "not made"', () 
       assert.equal(result.kind === 'request_failed' ? result.maybePosted : null, true, kind)
       assert.equal(t.w.changed().length, 1, kind)
       assert.equal(t.w.created().length, 1, `${kind}: kept as a private draft`)
-      assert.ok(!bodyOf(t.w.created()[0]).includes(REQUEST_HEADLINE_PREFIX), kind)
+      assert.ok(!bodyOf(t.w.created()[0]).includes(WRITTEN_UP_TO_BETA_25.requestPrefix), kind)
       assert.deepEqual(
         t.order,
         ['row logged', 'request written'],
@@ -411,7 +406,7 @@ describe('a request GitHub refused for certain', () => {
         [1, 1, 0],
         kind,
       )
-      assert.ok(!bodyOf(t.w.commented()[0]).includes(REQUEST_HEADLINE_PREFIX), kind)
+      assert.ok(!bodyOf(t.w.commented()[0]).includes(WRITTEN_UP_TO_BETA_25.requestPrefix), kind)
     }
   })
 
@@ -506,7 +501,7 @@ describe('what the request says', () => {
     assert.equal(
       bodyOf(t.w.changed()[0]),
       [
-        `${REQUEST_HEADLINE_PREFIX}${OWNER}, found 2 problems it double-checked and requests changes.`,
+        `${WRITTEN_UP_TO_BETA_25.requestPrefix}${OWNER}, found 2 problems it double-checked and requests changes.`,
         'PRowlet found 1 blocker finding, 1 major finding and 1 minor finding; comments on the changed lines: 2, and the rest are listed below.',
         '',
         '**What needs a fix**',
@@ -538,14 +533,9 @@ describe('what the request says', () => {
   it('one problem is "1 problem"', async () => {
     const t = request({ findings: { ...FINDINGS, requesting: ['g'] } })
     await publish(t.input)
-    assert.ok(
-      bodyOf(t.w.changed()[0]).startsWith(`${requestHeadline(OWNER, 1)}\n`),
-      bodyOf(t.w.changed()[0]),
-    )
-    assert.equal(
-      requestHeadline(OWNER, 1),
-      `${REQUEST_HEADLINE_PREFIX}${OWNER}, found 1 problem it double-checked and requests changes.`,
-    )
+    const body = bodyOf(t.w.changed()[0])
+    assert.ok(body.startsWith('### 🔴 Changes requested\n\n'), body)
+    assert.ok(body.includes('\n\nOne problem has to be fixed before this merges. '), body)
   })
 
   it('the first line carries a count and the owner’s login and nothing else: no finding, pull request or model text', async () => {
@@ -561,33 +551,49 @@ describe('what the request says', () => {
       findings: { blocking: [odd], questions: [], dropped: [], nits: [], requesting: ['x'] },
     })
     await publish(t.input)
-    const [first] = bodyOf(t.w.changed()[0]).split('\n')
-    assert.equal(first, requestHeadline(OWNER, 1))
-    assert.ok(!(first ?? '').includes('IGNORE'))
+    const [first, , lead] = bodyOf(t.w.changed()[0]).split('\n')
+    assert.equal(first, '### 🔴 Changes requested')
+    assert.equal(
+      lead,
+      `One problem has to be fixed before this merges. This request goes away by itself once a review of a new commit finds none of these problems and nothing new at this level; @${OWNER} can also dismiss it.`,
+    )
   })
 
   it('a review asked for again opens with that line, then the headline, and PRowlet’s own test accepts it, as it accepts the took-back line too', async () => {
     const t = request({ again: 1 })
     await publish(t.input)
     const body = bodyOf(t.w.changed()[0])
-    assert.ok(body.startsWith(`${AGAIN_LINE}\n\n${REQUEST_HEADLINE_PREFIX}`), body)
+    assert.ok(
+      body.startsWith(
+        `${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}`,
+      ),
+      body,
+    )
     assert.equal(isOwnRequestBody(body), true)
-    assert.equal(isOwnRequestBody(`${TOOK_BACK_LINE}\n\n${body}`), true)
+    assert.equal(isOwnRequestBody(`${WRITTEN_UP_TO_BETA_25.tookBack}\n\n${body}`), true)
     assert.equal(
-      isOwnRequestBody(`${TOOK_BACK_LINE}\n\n${AGAIN_LINE}\n\n${REQUEST_HEADLINE_PREFIX}x`),
+      isOwnRequestBody(
+        `${WRITTEN_UP_TO_BETA_25.tookBack}\n\n${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}x`,
+      ),
       true,
     )
     assert.equal(
-      isOwnRequestBody(`${AGAIN_LINE}\n\n${TOOK_BACK_LINE}\n\n${REQUEST_HEADLINE_PREFIX}x`),
+      isOwnRequestBody(
+        `${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.tookBack}\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}x`,
+      ),
       true,
     )
     // look-alikes are not: a line twice, another line in between, a review written by hand
     assert.equal(
-      isOwnRequestBody(`${AGAIN_LINE}\n\n${AGAIN_LINE}\n\n${REQUEST_HEADLINE_PREFIX}x`),
+      isOwnRequestBody(
+        `${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.askedAgain}\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}x`,
+      ),
       false,
     )
     assert.equal(
-      isOwnRequestBody(`${AGAIN_LINE}\n\nsomething else\n\n${REQUEST_HEADLINE_PREFIX}x`),
+      isOwnRequestBody(
+        `${WRITTEN_UP_TO_BETA_25.askedAgain}\n\nsomething else\n\n${WRITTEN_UP_TO_BETA_25.requestPrefix}x`,
+      ),
       false,
     )
     assert.equal(isOwnRequestBody('Please fix these before merging.'), false)
@@ -671,12 +677,9 @@ describe('a Comment that says the request still stands', () => {
     assert.equal(result.kind, 'posted')
     assert.deepEqual(w.changed(), [])
     const body = bodyOf(w.commented()[0])
-    assert.ok(body.startsWith(`${REQUEST_STANDS_LINE}\n`), body)
-    assert.equal(
-      REQUEST_STANDS_LINE,
-      "PRowlet's request for changes still stands: the problems below are in this commit.",
-    )
-    assert.ok(body.includes('**What needs a fix**'))
+    assert.ok(body.startsWith('### 🔴 The request for changes stands\n\n'), body)
+    assert.ok(body.includes(' of its problems '), body)
+    assert.ok(body.includes('**🔴 Fix before merging**'))
     assert.equal(isOwnRequestBody(body), false, 'it is not PRowlet’s request')
   })
 

@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Reviews are written in a new shape: a title that says the result, one short lead, what to fix first as a
+  numbered list, then questions, what can wait, nits and a folded part about the review. A finding is listed once, its
+  text stands on its line when it has a comment there, and nothing says an approval waits while something has to be
+  fixed first. What is approved, requested, posted and when has not changed. Reviews written by earlier versions are
+  still recognised.
 - The message GitHub shows beside an approval or a request for changes that PRowlet takes back is one short line, for
   example "↩️ Approval taken back: there are new commits since."
 

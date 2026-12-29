@@ -21,7 +21,7 @@ import {
   topUpPrompt,
   tracePrompt,
 } from '../../src/core/prompts.js'
-import { REDACTED_LINE, asCleanedFinding, publish } from '../../src/core/publisher.js'
+import { asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   CommentInput,
   DraftInput,
@@ -33,6 +33,7 @@ import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding, rawFinding } from '../findingFixtures.js'
 import { panelRun } from '../panelFixtures.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
+import { REDACTED_NOTE } from '../../src/core/reviewText.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const OWNER = 'octocat'
@@ -231,6 +232,7 @@ describe('a posted nit and diagram', () => {
     reviewedHead: HEAD,
     job: { repo: REPO, number: 12, head: HEAD },
     lensesRan: ['correctness'],
+    changedFiles: 3,
     notOpened: [],
     deleted: [],
     binary: [],
@@ -342,7 +344,7 @@ describe('a posted nit and diagram', () => {
     )
     assert.ok(!/REDACTED-[a-z]/.test(call.body), call.body)
     assert.ok(!call.comments.some((c) => /REDACTED-[a-z]/.test(c.body)))
-    assert.ok(!call.body.includes(REDACTED_LINE), call.body)
+    assert.ok(!call.body.includes(REDACTED_NOTE), call.body)
   })
 
   it('a marker glued to a word still counts as shown', async () => {
@@ -350,13 +352,14 @@ describe('a posted nit and diagram', () => {
       { redacted: true },
       { ...make({ body: 'The key xREDACTED-github-token is in the log.' }), nits: [] },
     )
-    assert.ok(call.body.includes(REDACTED_LINE), call.body)
+    assert.ok(call.body.includes(REDACTED_NOTE), call.body)
   })
 
   it('a marker that shows only in the footer still posts the closing line', async () => {
     const w = fakeWriter()
     const input: CommentInput = {
       ...shared(w),
+      changedFiles: 3,
       notOpened: ['src/REDACTED-secret.ts'],
       redacted: true,
       findings: { ...make(), blocking: [], nits: [] },
@@ -367,7 +370,7 @@ describe('a posted nit and diagram', () => {
     assert.equal((await publish(input)).kind, 'posted')
     const body = w.commented()[0]?.body ?? ''
     assert.ok(body.includes('REDACTED-secret.ts'), body)
-    assert.ok(body.includes(REDACTED_LINE), body)
+    assert.ok(body.includes(REDACTED_NOTE), body)
   })
 
   it('posts a nit with no folded places as its place, title and first sentence only', async () => {
