@@ -543,6 +543,10 @@ a.side-row[aria-current='page'] {
   font: inherit;
   color: inherit;
 }
+/* the start of a long repository name keeps room for a letter and the ellipsis */
+.side-row .rhead {
+  min-width: 2em;
+}
 .side-row .n {
   font-family: var(--font-sans);
 }
@@ -1209,6 +1213,10 @@ tbody tr:last-child td {
   background: var(--acc);
   box-shadow: 0 0 8px var(--acc);
 }
+.sb-state.running .dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
 .sb-state.paused .dot,
 .sb-state.stopped .dot,
 .sb-state.problem .dot {
@@ -1385,6 +1393,8 @@ dialog p {
     color: var(--amber);
   }
   .side nav[aria-label='Screens'] {
+    flex: 0 1 auto;
+    min-width: 0;
     flex-direction: row;
     flex-wrap: wrap;
   }
@@ -1472,6 +1482,19 @@ dialog p {
 @media (max-width: 560px) {
   .statusbar > .sb-zone,
   .statusbar > .sb-clear {
+    display: none;
+  }
+}
+
+/* The smallest widths: the screens are words alone, so that all five fit in two rows. */
+@media (max-width: 560px) {
+  .side nav[aria-label='Screens'] {
+    flex: 1 1 0;
+  }
+  .side nav[aria-label='Screens'] a {
+    padding: 0 var(--space-6);
+  }
+  .side nav[aria-label='Screens'] .ic {
     display: none;
   }
 }
