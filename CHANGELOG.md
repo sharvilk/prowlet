@@ -20,6 +20,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A review that lost a finding no longer reads as if it found nothing, in its title, under "Checked for" or in your
   notice, and a pass that finished but could not be read is no longer said not to have finished.
 
+## [0.1.0-beta.28] - 2026-12-29
+
+### Security
+
+- Claude is given exactly the prompt PRowlet wrote: a file that a pull request's text only names is never added to it.
+
 ## [0.1.0-beta.27] - 2026-12-29
 
 ### Changed

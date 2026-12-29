@@ -72,6 +72,13 @@ const NO_PERSONAL_CONTEXT = {
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
 } as const
 
+// Claude Code can add a file to a prompt that names it. A prompt here quotes other people's text, so a pass gets only
+// what PRowlet wrote into it, and opens files with its tools, which are watched. `promptText.ts` is the second lock.
+const NO_ATTACHMENTS = {
+  CLAUDE_CODE_DISABLE_ATTACHMENTS: '1',
+  CLAUDE_CODE_DISABLE_FILE_MENTIONS: '1',
+} as const
+
 export function engineEnv(
   source: Readonly<Record<string, string | undefined>>,
   allow: readonly string[] = ENGINE_ENV_ALLOW,
@@ -88,5 +95,11 @@ export function engineEnv(
     }
     out[name] = value
   }
-  return { ...out, ...PASS_CACHE_TTL, ...NO_PERSONAL_CONTEXT, ...gitSafetyEnv() }
+  return {
+    ...out,
+    ...PASS_CACHE_TTL,
+    ...NO_PERSONAL_CONTEXT,
+    ...NO_ATTACHMENTS,
+    ...gitSafetyEnv(),
+  }
 }
