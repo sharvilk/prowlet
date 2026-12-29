@@ -636,18 +636,14 @@ themselves. Under 900 px the side column goes under the list and the page's own 
 - **Whose findings.** A preview says "Findings from this review" when the newest review record is the one that wrote the
   draft, "Findings from the newest review" when it is another review's (or the draft names none), and "No record kept of a
   review of this pull request." when no record exists, which is different from a record that recorded no findings.
-- **Built beyond the design, because the data was there:** the "All repositories" chip on Needs you, folding a
-  group to its heading (a Hide or Show button in each group's heading; the group's count and "Open the group" stay), and the
-  "and K more reasons" line under Kept from approval.
-- **Left out of the design, and why.** Each of these needs a record or a control the store or the page does not have yet,
-  or is large enough to be its own piece of work:
+- **Not on the list screens.** Each would need a record or a control the store or the page does not have:
   - posting a draft from a row or from the preview: a draft is posted from its pull request's page, where it is read;
   - a finding's explanation in the preview: the preview document carries its severity, place, title and the pass;
   - tabs for the other groups on a group's page: its document holds one group, and the way back beside the title leads to
     all of them;
-  - the group-by control and a sort control: the documents are made by group, oldest first;
+  - a group-by or sort control: the documents are made by group, oldest first;
   - "Show the other N": a list shows every row it was sent, and says how many there are when it was cut;
-  - "Why things land here" and the Approval rules panels: they explain rules, which live in the settings, not in a list's
+  - panels explaining why items land in a list or how approval works: those rules live in the settings, not in a list's
     document.
 - **Errors.** A list that cannot be read shows the same banner as any screen ("PRowlet answered with an error since ...").
   An address that names a group or list that does not exist (`#/needs-you/nonsense`) is not a screen of this page: the
@@ -1098,7 +1094,7 @@ reply, the Backlog and Review now, the hidden and collapsed checks, a queued-aga
 console error. How it works, what it seeds and its limits are in `tests/window/flows/README.md`. It is not in `pnpm
 check` because it needs Chrome.
 
-Where the window differs from the design it was built from, each a decision checked against the code:
+What the window does and does not show, by choice:
 
 - Repositories are written as `owner/name` in the tabs and the sidebar (`pullTag`, the sidebar rows); the list chips
   leave the owner out only when every listed repository shares one (`repoChips`). Two owners can share a repository
