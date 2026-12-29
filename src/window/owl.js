@@ -38,12 +38,13 @@ function conditionOf(health) {
   return failure !== null || held ? 'retrying' : null
 }
 
-/** True while an approval given under a minute before the answer was made is among the recent items. */
+/** True while an approval that still stands, given under a minute before the answer was made, is among the recent items. */
 function justApproved(inbox) {
   const now = Date.parse(inbox.generatedAt)
   return (inbox.recent ?? []).some((item) => {
-    const age = now - new Date(item.at ?? NaN).getTime()
-    return item.kind === 'approved' && age >= 0 && age < APPROVED_SHOWN_MS
+    // only an approval that still stands carries `approvedAt`; `at` is when its notification went out
+    const age = now - new Date(item.approvedAt ?? NaN).getTime()
+    return age >= 0 && age < APPROVED_SHOWN_MS
   })
 }
 

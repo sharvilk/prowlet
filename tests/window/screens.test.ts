@@ -29,6 +29,7 @@ type Screens = {
   twoColumns(groups: (Node | null)[]): Node[]
   dayWords(day: unknown, today: string): string
   barClass(share: number): string
+  scaleTop(max: number): number
   matchScore(query: string, text: string): number | null
   palettePulls(inbox: unknown, tabs: unknown[], tabsFirst?: boolean): Row[]
   paletteResults(context: unknown, query: string): Results
@@ -455,7 +456,7 @@ describe('Usage', () => {
     assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews run · 10 attempts recorded/)
     assert.match(
       cells[2] ?? '',
-      /Last 30 days\$99\.50\(some figures missing\)9 reviews run · 40 attempts recorded/,
+      /Last 30 days\$99\.509 reviews run · 40 attempts recorded · .*some figures missing/,
     )
   })
 
@@ -496,14 +497,14 @@ describe('Usage', () => {
     assert.doesNotMatch(first, /\$0\.00/)
   })
 
-  it('draws one bar per day, tallest at 100 percent, with a spoken label for each', () => {
+  it('draws one bar per day against the top of the scale, with a spoken label for each', () => {
     const nodes = screens.usageView(usageDoc(), NOW)
     const days = byClass(nodes, 'day')
     assert.equal(days.length, 4)
     const heights = byClass(nodes, 'bar').map(
       (b) => String(b.attrs['class']).match(/pct-(\d+)/)?.[1],
     )
-    assert.deepEqual(heights, ['5', '20', '0', '10'])
+    assert.deepEqual(heights, ['4', '17', '0', '8'])
     const spoken = days.map((d) => textOf(d))
     assert.equal(spoken[1], 'Mon, Nov 9: $2.00 at API prices, 1 review, 2 attempts')
     assert.equal(spoken[2], 'Tue, Nov 10: no review ran')
@@ -534,7 +535,7 @@ describe('Usage', () => {
     assert.ok(said(nodes).includes('Paler bars are days with a missing figure'))
   })
 
-  it('keeps a small bar visible and scales to the tallest', () => {
+  it('keeps a bar inside the chart and draws nothing for no share', () => {
     assert.equal(screens.barClass(1), 'pct-20')
     assert.equal(screens.barClass(0), 'pct-0')
     assert.equal(screens.barClass(2), 'pct-20')
@@ -625,10 +626,11 @@ describe('Usage', () => {
     )
   })
 
-  it('puts a scale on the cost chart: the tallest day and that the bars start at zero', () => {
-    const axis = byClass(screens.usageView(usageDoc(), NOW), 'y-axis').map(textOf)
+  it('puts a scale of dollars at the left of the cost chart, from zero in three round steps', () => {
+    const axis = byClass(screens.usageView(usageDoc(), NOW), 'y-axis')
     assert.equal(axis.length, 1)
-    assert.match(axis[0] ?? '', /\$\d.* a day, the tallest bar.*bars start at \$0/)
+    assert.match(textOf(axis[0] as Node), /^\$[\d.,]+\$[\d.,]+\$[\d.,]+\$0(\.00)?$/)
+    assert.deepEqual([75.59, 30, 0].map(screens.scaleTop), [90, 30, 0])
   })
 
   it('says no limit, and does not guess, when there is none or the lists could not be read', () => {

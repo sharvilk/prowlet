@@ -76,25 +76,26 @@ export type Server = {
 }
 
 /** Starts the server over a fresh state folder; the folder is removed if the start fails part way. */
-export async function startServer(): Promise<Server> {
+/** `empty` leaves the state database with nothing in it, as on the first day. */
+export async function startServer(options: { empty?: boolean } = {}): Promise<Server> {
   const folder = await mkdtemp(join(tmpdir(), 'prowlet-flows-state-'))
   try {
-    return await startIn(folder)
+    return await startIn(folder, options.empty === true)
   } catch (error) {
     await rm(folder, { recursive: true, force: true })
     throw error
   }
 }
 
-async function startIn(folder: string): Promise<Server> {
+async function startIn(folder: string, empty: boolean): Promise<Server> {
   const window = nodeWindow({ folder, files: nodeFiles, pageFolder: PAGE_FOLDER })
   const token = await window.token()
   const pages = await window.pages()
   const store = await openWatchStore(':memory:')
   const now = Date.now()
-  await seed(store, now)
+  if (!empty) await seed(store, now)
   const profile = nodeProfile(folder, nodeFiles)
-  await seedNotes(profile, store, now)
+  if (!empty) await seedNotes(profile, store, now)
 
   const configText =
     `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +

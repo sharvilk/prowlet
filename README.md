@@ -1408,6 +1408,7 @@ An item of `needsYou` or `recent`:
 | `at` | text | when it began waiting (`needsYou`) or ended (`recent`), ISO 8601 |
 | `ageMs` | number | milliseconds from `at` to `generatedAt`, never negative |
 | `url` | text or null | `https://github.com/<owner>/<repo>/pull/<number>`; null when there is no pull request |
+| `approvedAt` | text, only on some | on an `approved` row under `recent` whose approval still stands: when it was given, which can be earlier than `at` when the notice went out late |
 
 `health`:
 
