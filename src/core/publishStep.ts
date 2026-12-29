@@ -651,7 +651,8 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
   if (decision.kind !== 'comment') return false
   // A rule PRowlet cannot judge on the base branch: no approval can come of this review, so no second reading is paid for.
   if (p.state?.mergeGates === true) return false
-  // A PASS with minor questions carries no reason when a gate stops it, so an unread state is looked for on the plan.
+  // A PASS with minor questions carries a reason only when running checks stop it, so an unread state is looked for on
+  // the plan.
   if (p.state === null && verdict !== undefined && approvesWithMinors(verdict, settings))
     return true
   const why = decision.notApproved

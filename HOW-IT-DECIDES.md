@@ -101,6 +101,15 @@ confirmed blocker, asks for changes. PRowlet takes the request back itself once 
 
 **Settings:** `request_changes`, and a level for each kind of finding.
 
+### A minor question does not end the wait for running checks
+
+**Not yet released.** A review whose only open points are minor questions, posted while the checks still run, is looked
+at again when they pass, like a review with minor findings: PRowlet approves if every gate then holds. Before, it stayed
+a Comment for ever. It is read the second, deeper time first, as any approval is.
+
+**Why.** A question is not a reason to hold an approval back, and most reviews are posted before the checks finish. A
+question rated major or blocker still holds, and so does one to fix before merging, except in the `lenient` mode.
+
 ### Your own word wins
 
 When you reviewed a pull request yourself, PRowlet neither approves it nor asks for changes on it until you are asked
@@ -280,7 +289,7 @@ ordinary review and no daily limit on reviews unless you set one; a big pull req
 
 ### One review at a time, unless you ask for more
 
-**Decided.** PRowlet reads one pull request at a time. `reviews_at_once` lets up to four be read side by side; only the
+**Released in 0.1.0-beta.25.** PRowlet reads one pull request at a time. `reviews_at_once` lets up to four be read side by side; only the
 reading does, and deciding and posting stay one at a time. One big pull request at a time, and your own leave a place
 free for a colleague's. Failures of reviews that ran together count once towards pausing reviews, and an outage that
 ends every review still pauses them before any pull request has used up its attempts: a review that failed is tried
@@ -295,7 +304,7 @@ is your choice and it starts at one.
 
 ### A switch of Claude account is noticed during a wait, never made
 
-**Decided.** While reviews wait for the usage limit, PRowlet looks about once a minute at which account is signed in, and
+**Released in 0.1.0-beta.25.** While reviews wait for the usage limit, PRowlet looks about once a minute at which account is signed in, and
 asks Claude at once when it is another one. The same account is asked every 15 minutes, as before. It never switches
 accounts itself. The next check is shown beside the end of the wait.
 
@@ -338,7 +347,7 @@ the sign-in when you visit it, and a browser extension that may read cookies; [S
 
 ### No number beside the owl
 
-**Decided.** The menu bar shows the owl alone. A tilted head says that pull requests need you; how many is in the menu
+**Released in 0.1.0-beta.25.** The menu bar shows the owl alone. A tilted head says that pull requests need you; how many is in the menu
 (`Needs you (2)`) and in the icon's spoken name. While the owl shows a problem, a pause or a wait, only the menu and the
 spoken name say that something needs you too.
 

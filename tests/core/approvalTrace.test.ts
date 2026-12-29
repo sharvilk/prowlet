@@ -24,7 +24,7 @@ import type { WorkspacePort } from '../../src/core/runner.js'
 import type { PrState } from '../../src/core/prState.js'
 import { secondTraceRoom } from '../../src/core/usage.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
-import { standing } from '../approvalFixtures.js'
+import { clearState, standing } from '../approvalFixtures.js'
 import { plainFile } from '../fakes.js'
 import { OWNER } from '../fixtures/github.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
@@ -654,6 +654,44 @@ describe('a light trace, and a deep one before an approval', () => {
       }
     })
   }
+})
+
+describe('a review whose one open point is a minor question, on running checks', () => {
+  const onChecks = (checks: PrState['checks']): Setup => ({
+    ...APPROVING,
+    prState: clearState(HEAD, { checks }),
+  })
+  const asked: Spec = { first: answer(found('minor')), verdict: 'unsure' }
+
+  it('is read again before the hold that could approve it is made', async () => {
+    const t = await published({ ...asked, publish: onChecks('pending') })
+    assert.deepEqual(
+      t.traces().map((r) => r.effort),
+      ['medium', 'xhigh'],
+    )
+    assert.equal(t.panel.deepTrace, 'done')
+    assert.deepEqual(t.rig.w.approved(), [])
+    assert.equal(t.step.outcome?.holdsApproval, true)
+    assert.equal(t.step.outcome?.heldMinors?.verdict.questionMinors, 1)
+  })
+
+  for (const [name, second] of [
+    ['finds a major', answer(found('major', 14))],
+    ['does not finish', 'not a stream'],
+  ] as const) {
+    it(`leaves no hold when the second reading ${name}`, async () => {
+      const t = await published({ ...asked, second, publish: onChecks('pending') })
+      assert.equal(t.traces().length, 2)
+      assert.deepEqual(t.rig.w.approved(), [])
+      assert.equal(t.step.outcome?.holdsApproval, undefined)
+    })
+  }
+
+  it('is read once, and leaves no hold, when the checks failed', async () => {
+    const t = await published({ ...asked, publish: onChecks('failing') })
+    assert.equal(t.traces().length, 1)
+    assert.equal(t.step.outcome?.holdsApproval, undefined)
+  })
 })
 
 describe('what is known before a second reading, so that none is paid for', () => {

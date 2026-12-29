@@ -22,6 +22,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   takes longer. A large review no longer opens a part's unread files once a finding that holds, or a file that cannot
   be opened, has ruled an approval out. Reading lists that fail no
   longer count toward the three failed passes in a row that stop a large review's later parts and its pass across.
+- A review whose only open points are minor questions, posted while the pull request's checks still run, now waits for
+  them: the notice says so, and PRowlet approves the commit once they pass and every gate holds. Before, it stayed a
+  Comment for ever. It waits at most 6 hours, as a review with minor findings does.
+
+## [0.1.0-beta.25] - 2026-12-28
 
 ### Changed
 
@@ -39,8 +44,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   account, and asks that account at once. It never switches accounts itself.
 - A usage-limit wait shows when Claude is next asked: `Waiting for Claude until 12:52 · next check 10:37` in the menu, and
   the same in the terminal UI, `prowlet inbox` and `prowlet status`, where a `claude` row says it instead of `next`
-  when the limit is what holds the next review. The window says it with the full date and time. `GET /api/health` and `inbox --json` carry it as `nextCheckAt` and
-  `checking`.
+  when the limit is what holds the next review. The window says it with the full date and time. `GET /api/health` and
+  `inbox --json` carry it as `nextCheckAt` and `checking`.
 
 ### Fixed
 
