@@ -108,7 +108,7 @@ at again when they pass, like a review with minor findings: PRowlet approves if 
 a Comment for ever. It is read the second, deeper time first, as any approval is.
 
 **Why.** A question is not a reason to hold an approval back, and most reviews are posted before the checks finish. A
-question rated major or blocker, or one to fix before merging, still holds.
+question rated major or blocker still holds, and so does one to fix before merging, except in the `lenient` mode.
 
 ### Your own word wins
 

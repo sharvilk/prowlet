@@ -3723,6 +3723,15 @@ describe('a PASS whose questions are all minor ones, on a pull request whose che
     assert.deepEqual(at(running, {}, { approvalMode: 'strict' }), PLAIN)
   })
 
+  it('carries no reason when a finding that a note set aside would hold the later approval', () => {
+    const running = { checks: 'pending' as const }
+    assert.deepEqual(at(running, { heldByNote: 1 }), PLAIN)
+    assert.deepEqual(at(running, { heldByNote: 1 }, { noteAsideHoldsApproval: false }), {
+      ...PLAIN,
+      notApproved: 'state',
+    })
+  })
+
   it('carries no reason when a question is not a minor the mode lets through', () => {
     const running = { checks: 'pending' as const }
     assert.deepEqual(at(running, { questions: 2 }), PLAIN, 'one is a major or a security one')

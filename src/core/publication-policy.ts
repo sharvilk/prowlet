@@ -751,7 +751,9 @@ function decideReview(input: PolicyInput, approvalEnabled: boolean): Decision {
     if (
       decided.kind === 'comment' &&
       decided.notApproved === 'state' &&
-      waitsForRunningChecks(input)
+      waitsForRunningChecks(input) &&
+      // a finding a note set aside holds the later approval too, so nothing would wait
+      !(heldByNote(verdict) && noteAsideHolds(approval?.noteAsideHoldsApproval))
     ) {
       return decided
     }
