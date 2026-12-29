@@ -103,6 +103,7 @@ main > .home {
   text-decoration: underline;
 }
 .home .hm-view-all .ic {
+  display: inline-block;
   margin-left: 3px;
   vertical-align: -2px;
 }

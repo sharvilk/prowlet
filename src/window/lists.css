@@ -145,6 +145,11 @@ h1.lh {
   white-space: nowrap;
   cursor: pointer;
 }
+a.lquiet .ic {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-left: 3px;
+}
 .lquiet:hover {
   color: var(--text);
   background: rgba(255, 255, 255, 0.06);
