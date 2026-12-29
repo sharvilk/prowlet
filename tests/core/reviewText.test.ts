@@ -8,7 +8,6 @@ import { describe, it } from 'node:test'
 import { scrubText } from '../../src/core/findings.js'
 import { REDACTED_LINE } from '../../src/core/publisher.js'
 import {
-  PROWLET_ADDRESS,
   REDACTED_NOTE,
   joinReview,
   reviewBlocks,
@@ -18,6 +17,7 @@ import {
 import type { ReviewTextInput, TextFinding } from '../../src/core/reviewText.js'
 import { renderGfm } from '../gfm.js'
 
+const PROWLET_ADDRESS = 'https://github.com/sharvilk/prowlet'
 const HEAD = `af2655d${'c'.repeat(33)}`
 
 const finding = (
@@ -97,6 +97,7 @@ const base: ReviewTextInput = {
   notes: [],
   titlesOnly: 0,
   redacted: false,
+  prowletAddress: PROWLET_ADDRESS,
 }
 
 const review = (more: Partial<ReviewTextInput>): string =>
@@ -301,6 +302,10 @@ describe('the text of a review, case by case', () => {
       assert.equal(`${text}\n`, readFileSync(file, 'utf8'))
     })
   }
+
+  it('writes the name alone when the package states no page', () => {
+    assert.match(review({ prowletAddress: null }), /^Posted by PRowlet for @riley/m)
+  })
 
   it('says of a replaced secret what the publisher says', () => {
     assert.equal(REDACTED_NOTE, REDACTED_LINE)

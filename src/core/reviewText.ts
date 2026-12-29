@@ -130,6 +130,8 @@ export type ReviewTextInput = {
   /** How many findings were cut to their titles to fit the size limit. */
   titlesOnly: number
   redacted: boolean
+  /** PRowlet's own page, as the package states it, which its name links to; null writes the name alone. */
+  prowletAddress: string | null
 }
 
 export type Item = { line: string; detail: string | null }
@@ -154,7 +156,6 @@ export type Block =
   | { kind: 'note'; text: string }
   | { kind: 'footer'; lines: string[] }
 
-export const PROWLET_ADDRESS = 'https://github.com/sharvilk/prowlet'
 export const REDACTED_NOTE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
 const MAX_FOLDERS = 12
@@ -761,8 +762,8 @@ export const visibleText = (text: string): string =>
   text.replace(/\]\([^)]*\)/g, '').replace(/\[|\*\*/g, '')
 
 function footer(input: ReviewTextInput): Block {
-  const prowlet = `[PRowlet](${PROWLET_ADDRESS})`
-  const { ownerLogin, head } = input
+  const { ownerLogin, head, prowletAddress } = input
+  const prowlet = prowletAddress === null ? 'PRowlet' : `[PRowlet](${prowletAddress})`
   const first =
     input.audience === 'own'
       ? `Read by ${prowlet} for its author · ${head}`

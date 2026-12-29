@@ -3507,7 +3507,8 @@ publisher does not use it yet: what is posted today is written by `publisher.ts`
 
 - A finding with a comment on its line is its title and a link; without one, its text, fix, other places and diagram
   stand under it. With nothing to fix first, a finding that can wait and has its comment is only counted in the lead.
-- The only links are a file at the commit that was read (path encoded) and PRowlet's repository. A name is written as
+- The only links are a file at the commit that was read (path encoded) and `prowletAddress`, PRowlet's own page as the
+  package states it: no address of a repository is written in the code that ships. A name is written as
   it is when nothing in it can read as Markdown or as an address, else in a code span. A file is named by its last part,
   with folders when two paths of the review end alike. A deleted file, and a place outside the diff that is no plain
   file of the commit, are not linked.
