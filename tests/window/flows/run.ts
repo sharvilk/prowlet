@@ -1650,11 +1650,11 @@ flow('memory', async ({ page, server }, step) => {
         `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
       )
       assert.deepEqual(rows, [
-        'acme-payments-platform/settlement-api 0',
-        'acme/api 12',
-        'acme/infra 0',
-        'acme/old Could not be read as notes',
-        'acme/web 1',
+        'acme-payments-platform/settlement-api 0 0 Add the first',
+        'acme/api 12 2 Open the notes',
+        'acme/infra 0 0 Add the first',
+        'acme/old Could not be read as notes Open the notes',
+        'acme/web 1 1 Open the notes',
       ])
       await has(page, 'One that PRowlet has no review or note for yet is not listed')
     },
@@ -2311,7 +2311,10 @@ flow(
           page.eval<string[]>(
             `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
           )
-        assert.ok((await row()).includes('acme/infra 0'), JSON.stringify(await row()))
+        assert.ok(
+          (await row()).includes('acme/infra 0 0 Add the first'),
+          JSON.stringify(await row()),
+        )
         await both('note-first-list')
         await page.click('a[data-key="mem-acme/infra"]')
         await page.waitFor(title('acme/infra'), 'the repository page')
@@ -2326,7 +2329,10 @@ flow(
         )
         assert.ok((await notesOf('acme__infra')).includes('fact: Migrations run before the deploy'))
         await go(page, '#/memory', title('Memory'))
-        assert.ok((await row()).includes('acme/infra 1'), JSON.stringify(await row()))
+        assert.ok(
+          (await row()).includes('acme/infra 1 0 Open the notes'),
+          JSON.stringify(await row()),
+        )
       },
     )
     await step('text typed while a note is being sent stays in the field', async () => {
@@ -2665,7 +2671,7 @@ flow('activity checks', async ({ page }, step) => {
   })
   await step('the Checks chip lists every check and counts what it counts', async () => {
     await page.click('button[data-key="chip-kind:checks"]')
-    assert.equal(await page.text('.chip[data-key="chip-kind:checks"]'), 'Checks\n10')
+    assert.match(await page.text('button[data-key="chip-kind:checks"]'), /^Checks\s*10$/)
     assert.equal(await actRows(), 3)
     await showRow(page, '6 times,')
   })

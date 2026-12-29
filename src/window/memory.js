@@ -108,11 +108,7 @@ function reposCard(repos) {
               h(
                 'td',
                 { class: 'num' },
-                r.notes === null
-                  ? 'Could not be read as notes'
-                  : r.notes === 0
-                    ? 'none yet'
-                    : String(r.notes),
+                r.notes === null ? 'Could not be read as notes' : String(r.notes),
               ),
               known
                 ? h(
