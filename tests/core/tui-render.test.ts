@@ -669,6 +669,17 @@ describe('the findings on the detail screen', () => {
     assert.match(shown, /dismissed by you 2 h ago: test code/)
   })
 
+  it('says what would fix a finding under it, with control characters taken out', () => {
+    const state = detail(']')
+    const held = state.snapshot.pulls['acme/api#412']?.findings?.holding[0]
+    assert.ok(held)
+    assert.doesNotMatch(text(state), /What would fix it/)
+    held.fix = 'Use <= in\u001b[31m the loop.'
+    const shown = text(state, 140)
+    assert.match(shown, /^ +What would fix it: Use <= in.*the loop\.$/m)
+    assert.ok(!shown.includes('\u001b'))
+  })
+
   it('says of a finding outside the changed files where it is and how it goes away', () => {
     const state = detail(']')
     const held = state.snapshot.pulls['acme/api#412']?.findings?.holding[0]

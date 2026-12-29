@@ -1462,8 +1462,8 @@ A pull request that is already merged when the publish step first reads it (the 
 passes) is decided on the commit that was read, so a later commit is never `head_moved`.
 
 **The last look on a merged pull request** (`publisher.ts`). Whatever was decided, only the Comment can be written, on
-the commit that was read, after the Comment's own last look. Under its first line it says
-`This pull request was merged while PRowlet was reading it.`, and, when the pull request's head is another commit,
+the commit that was read, after the Comment's own last look. It is titled `👀 Merged while it was being read`, its
+lead says what is worth a follow-up and, when the pull request's head is another commit,
 `The review read <sha7>; later commits were not read.` It says nothing about approving, a standing request or the
 state notes, and a scan match says only where the text is and that a person should look. The approval and request
 pieces are dropped before anything is asked of them, so no approval record and no request row is written, and no
@@ -1595,7 +1595,7 @@ The findings files are pure like everything here: `diffParse.ts` reads a unified
 `findings.ts` validates a model's answer against them, `markup.ts` and `redact.ts` clean the text. `PanelResult.blocking`,
 `nits` and `dropped` are the lists of `Finding`s the panel kept, each `inline` or `general`, and `PanelResult.signals` the
 count of what was removed from the model's text. A finding's text is either cleaned and checked or the whole answer is
-rejected (the fail-closed rule, with every rejection reason and its exact text, is in [../README.md](../README.md#findings-the-schema-and-the-validator)); `notifyEvent.ts` turns findings into the notifier's counts in one place, `countFindings`.
+rejected (the fail-closed rule, with every rejection reason and its exact text, is in [../README.md](../README.md#findings-the-schema-and-the-validator)). The one field that is left out instead is `fix`, the sentence that says what to change (`diagram` is the other); the same page says where it is kept, which passes are shown it and where the owner reads it. `notifyEvent.ts` turns findings into the notifier's counts in one place, `countFindings`.
 Bot commands: cleaned prose never leaves a line that starts (after quote, heading and list markers, and any tab or Unicode space separator such as a no-break space) with `/`, `@`
 or `!` followed by a letter, digit or underscore. `breakCommands` puts a backslash before the mark (`/approve`
 becomes `\/approve`, `!merge` becomes `\!merge`; Markdown still shows the mark) and the validator rejects the
@@ -1730,7 +1730,8 @@ did not run".
 | `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish (not a top-up list: `big_unopened` says what it left unread) | one of the checks did not finish |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
-`partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read,
+`partial` (files read, when something was not) makes a review with nothing to list say what was read instead of that
+nothing has to change,
 also when the safety scan matched and the summary gives no reason.
 The record keeps `coverage.big` (shape, groups, and at most 200 paths each of the files not reached, read in part and skimmed,
 with their counts) for `prowlet findings` and the window; a file is in one of the record's lists only.
@@ -2218,7 +2219,8 @@ A matched commit is never approved and never has changes requested on it. Each p
 | a follow-up of a new commit | a new scan of that commit |
 
 A commit is held when either the stored record or GitHub says so. The record survives a deleted draft, a review that
-wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_LINE`, with the head's marker) survives
+wrote nothing on GitHub and an edited description; the sentence on GitHub (`SCAN_HELD_SENTENCE`, or `SCAN_LINE` as versions up to
+0.1.0-beta.25 wrote it, with the head's marker) survives
 `prowlet reset`, which loses the record. Only a commit whose record is gone and whose draft was deleted is read afresh,
 and a review past the 500 that are read is not seen on GitHub. A record that only says the text was not read whole (a
 `limit` code) is not a match. The owner's notification names the scan also where a matched review stays a private draft
@@ -2345,7 +2347,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`, `false` by default; absent or `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off or absent the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 24c | A note set a finding aside in this review (`heldByNote` above zero), the repository's `note_aside_holds_approval` is true (absent or any value but an explicit `false`; the default), nothing stands that decides the review another way (no blocker, no question, no dropped finding that holds, no lowered one that holds) and every approval gate of row 25 holds, so the note rule is the only thing between this review and an approval. Read the same for a repository that does not post, for a paused queue and for a dry run: the mode is not something else standing, so for a repository that does not post the switches, the opt-in and the gates the decision itself knows (the label, the intent lens, unread files, a sensitive file, unsearched deletions) are looked at, and the gates that need the pull request's state are not (it was never read). A REVISE with only minors that the repository's mode would approve with comments is told the same way when it does not post or the queue is paused (it is a draft only when the mode would not approve the minors anyway). Taken after the held dropped, question and lowered rows and before the rows that post a Comment for a clean PASS | needs-you | `note_set_aside` | with nits or refuted trace candidates left to show, a private draft is written for them (it says a note set a finding aside); otherwise the notice stands alone. Nothing is posted and nothing is approved, and a repository that posts gets no Comment, because one would read as clean while the owner has not looked. The review's own history line says how many findings the owner's notes set aside and the note ids, whatever the setting is; nothing written to GitHub names a note's text or id. Anything else that already keeps the review from approving (approving off in code or by the owner's switch, the repository not opted in, a gate on the pull request or its state, a standing finding, a question, a held dropped or lowered finding) decides as it would without a note, with its own reason, and what is written carries the count sentence. With the setting `false` this row does not apply: the review goes on through the rows below as if no note had set anything aside, and what it writes carries the count sentence |
 | 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one where `lowered_holds_approval` is `true`, no open question (a PASS whose only questions are plain minors is row 23a's), no finding a note set aside unless the repository's `note_aside_holds_approval` is `false` (`heldByNote`; with the setting true the review is row 24c's needs-you instead), and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, every required workflow passed, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
-| 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
+| 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says that only part was read (`N of M files were read in full, the other R only in the diff, so this is not approved.`); a draft repository gets the row 26 or 27 outcome | - | - |
 | 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
@@ -2482,7 +2484,7 @@ so it can only hold an approval back, or leave a minor where the mode already le
         ▼
  panelVerdict: one answer per listed entry (any "yes" wins; "no" only if every member says no)
         ├─► minorsCleared, minorsUnanswered  ──► approvesWithMinors, held approvals
-        └─► fixFirst ids  ──► "Fix before merging (N)" in the review ("Fix first (N)" when it was merged meanwhile)
+        └─► fixFirst ids  ──► "Fix before merging" in the review ("Fix in a follow-up" when it was merged meanwhile)
 ```
 
 Nobody answered, so the finding counts as fix first, when: `must_fix` is missing or not a boolean; it is `false` beside a
@@ -2594,8 +2596,8 @@ waits for them to pass".
  every gate holds                                        ─► approve with comments: `postHeldApproval(withComments)`
 ```
 
-The approval it writes opens with `Approved. A few things worth a look:`, says that what held the approval back has
-cleared (true whichever gate cleared last) and that the comments are in PRowlet's earlier review of the commit, carries
+The approval it writes is titled `✅ Approved`, says that what held the approval back has cleared (true whichever gate
+cleared last) and that the small comments are in the review of this commit above, carries
 no inline comments (they are already on the Comment) and has the head's marker, so a later push withdraws it like any
 other approval. Where the hold ends without an approval, the Comment that was already posted stands and nothing else is
 written to GitHub. The bound is checked first, on every look, right after the head and state: a hold older than it
@@ -2618,11 +2620,12 @@ settle, or `"hold"` (no pass), is counted like this and does not stop the review
 
 **What is posted.** The decision `approve` with reason `approved_with_comments` is one `createApprovalReview` request (the
 same call as a clean approval, event fixed in the writer) that carries the review's comments: the minors
-anchored on a changed line go inline, the rest are listed in the body under "Findings, listed here" with their place, and
-the nits are one line each in the closed section at the end of the body (with `fold_nits = false` they go inline and under
-"Nits, listed here" like the minors). The body opens "Approved. A few things worth a look:", then "N minor findings and M nits;
-comments on the changed lines: K, and the rest are listed below." The head-move pass and the claim of a lost approval
-recognise this heading as PRowlet's own, like "Approved by PRowlet: no blocking findings.", with or without the "Reviewed again at your request." line that opens an approval the owner asked for again (and nothing else, so a review written by hand is never claimed). If the last look refuses the
+anchored on a changed line go inline and are only counted in the body, the rest are listed under `🟡 Can wait` with their
+place and text, and the nits are one line each in the closed section at the end of the body (with `fold_nits = false` they
+go inline and are not listed there). The body is titled `✅ Approved` and its lead says `Looks good.` and how many small
+comments there are. The head-move pass and the claim of a lost approval recognise that title as PRowlet's own, and the
+first lines an approval had in versions up to 0.1.0-beta.25 (and nothing else, so a review written by hand is never
+claimed). If the last look refuses the
 approval, the same review is posted as the Comment that lists the findings. The owner's notice is `approved`, with the
 summary "Approved with N minor findings (balanced mode)." and, when a finding was split, the sentence above. `prowlet
 approvals status` and `prowlet doctor` show a mode that is not `balanced`.
@@ -2709,7 +2712,7 @@ On is not approving everywhere: the policy returns `approve` only when every oth
 has not opted in (or does not post) still gets a draft or the short Comment, whose reason names the gate that stood in
 the way. A draft keeps the exact reason; a posted Comment is read by the pull request's author, so a reason about the
 owner's settings is worded neutrally there (see the gate table). If the switch were false, the policy could not return
-`approve` for any input, and a clean opted-in PASS on a repository that posts would get the short Comment `approval is
+`approve` for any input, and a clean opted-in PASS on a repository that posts would get the Comment `Not approved: approval is
 held by the reviewer's settings` (the exact reason, `approving is not switched on in PRowlet`, goes to the owner's
 notification and the draft).
 A test pins the constant to true, and runs thousands of
@@ -2986,8 +2989,9 @@ the branch the review was made against (the job's `baseRef`); a hold whose base 
 **A hidden character in an added line is never approved.** The scan's `hidden` (see "The pre-trust scan") sets the approval gate
 `hidden_in_code` (9d, after `deletions_unsearched`, before `closed`), in every approval mode and whatever any setting says. It is
 about the change, so a posted Comment keeps its exact sentence, and it is not a lifting reason, so no hold is made for it. The
-review itself goes on as any other: a Comment, or a private draft where a draft is the rule, with one line in the body for each
-place (at most five, then `and N more`): "An invisible character (U+FEFF) is in `path` at line N; write it as an escape." The
+review itself goes on as any other: a Comment, or a private draft where a draft is the rule, titled
+`👀 This needs a person`, with one line under `👀 Where to look` for each place (at most five, then `and N more`):
+"An invisible character (U+FEFF) at <file:line, linked>; write it as an escape." The
 owner's notice says in one line that the change adds invisible characters to code, the review says where, and PRowlet never
 approves it. The publisher's last look reads the same fact again, so an approval is never written for such a change.
 
@@ -3012,7 +3016,10 @@ closed or a draft; a conflict that is `conflicting`, `computing` or `unknown`; c
 `not_reported`, `unreadable` or `unknown`; a required workflow that has not passed; a merge gate; and a branch that is behind (or whose position is unknown) on a base that needs
 an up-to-date branch (or whose rule is unknown). `behind` is a note only where the base does not need an up-to-date branch,
 and an unknown requirement matters only while the branch may be behind. Each blocking note carries a short clause
-(`because`) that a short Comment uses, so it names the real blocker: `Not approved because: the checks have not passed.`
+(`because`) that a short Comment's lead uses, so it names the real blocker: `Not approved: the checks have not passed.`
+(running checks alone: `Not approved yet: the checks are still running. If they pass and nothing else has changed, an
+approval follows.` where an approval is held for them, else `Not approved: the checks are still running.`). The note the lead has already said is not listed again, and where something has to be fixed first
+neither the reason nor any note about approving is written: the title is the reason.
 The stale-approval notes block only where the repository has not accepted the rule (`stateNotes(state, acknowledged)`);
 `stateBlocks(state)` is the state-only list the gate uses.
 
@@ -3025,18 +3032,18 @@ exact clause and text of the second kind. For the first kind it says `approving 
 else:
 
 ```text
- blocking notes                           "Not approved because:" (posted)   bullets (posted)                     notification summary
+ blocking notes                           "Not approved:" (posted lead)      notes (posted)                       notification summary
  only limits                              approving is left to the reviewer  none                                 every limit clause, in order
- only about the pull request              the first note's clause            those notes' texts                   the first note's clause
- both                                     the first pull-request clause      those texts, then "Approving is      every limit clause and the first
+ only about the pull request              the first note's clause            the other notes' texts               the first note's clause
+ both                                     the first pull-request clause      the other texts, then "Approving is  every limit clause and the first
                                                                              left to the reviewer." once          pull-request clause, in the
                                                                                                                   review's order
 ```
 
 `publicNotApprovedSentence` and `publicStateLines` (in `approvalGates.ts`) build the public text; `notApprovedSentence`
-builds the owner's, and a draft lists every note's exact text. When the line after "Not approved because:" is already
-neutral (a reason on the owner's side, such as the approvals switch being off), the bullet "Approving is left to the
-reviewer." is not added beside it. Nothing stores notes: they are rebuilt from the pull request's state at publish.
+builds the owner's, and a draft lists every note's exact text. When the reason in the lead is already neutral (one on
+the owner's side, such as the approvals switch being off), the note "Approving is left to the reviewer." is not added
+beside it. Nothing stores notes: they are rebuilt from the pull request's state at publish.
 Publish input with a note that lacks `ownLimit` or `ownerSide` is refused, so a new note must choose both.
 
 **What stops new approvals and what takes standing ones back.** The switch in code, `prowlet approvals off`, a pause and
@@ -3171,8 +3178,8 @@ not the owner's own. Then `beforeApprove(live)` (the publish step's last look: e
 state database, and only then is the approval posted; a record that cannot be written means no approval (the Comment goes out instead, reason `not_logged`),
 and a head that already has a record is never approved again (`approval_unconfirmed`, nothing written at all). When the last look says no, the same review goes out as the Comment the policy would
 have chosen: the short Comment says why it is not an approval (`notApproved`), and the Comment has its own last look (`beforeSubmit`), which can make it a private draft. The state notes
-the last look read replace the earlier ones in that Comment, so a state that changed is named for what it is. An approval's body starts `Approved by PRowlet: no blocking findings.`, lists every nit
-inline like a Comment, and carries the same footer and marker; the marker is how a later push proves the review is PRowlet's own.
+the last look read replace the earlier ones in that Comment, so a state that changed is named for what it is. An approval's body starts `### ✅ Approved`, carries the same comments on lines and lists as
+a Comment, and carries the same footer and marker; the marker is how a later push proves the review is PRowlet's own.
 
 `postHeldApproval` (in `approvalHolds.ts`, sharing the headline and the footer's first line with this file) is the second way an approval is written: for a review whose approval the head-move pass is giving after the
 what held it back lifted, one `createApprovalReview` pinned to the reviewed head with no inline comments, a fixed body and the head's marker. Right before that call, after the pull
@@ -3186,30 +3193,18 @@ made as a private draft with the drafted footer (`kept_as_draft`; the owner is t
 which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
 reviews for one that carries this head's marker, and one found is the posted Comment.
-Findings above a nit that sit on a changed line go inline, highest first, up to the
-writer's `MAX_COMMENTS` (with `[publishing] fold_nits = false` nits on a changed line go inline too, after them); every nit is otherwise one line in the closed section at the end of the body; the rest, every question (a finding the verifier could not disprove; always shown, worded
-as a question: its heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it
-is a problem) and every finding that cannot be anchored go in the body. A draft also lists the findings the verifier
-dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Refuted (<severity>): <title>`; a Comment
-never lists them. The body starts with the summary line, which counts the
-findings by severity, highest first, then questions, refuted findings (a draft only) and nits: `PRowlet found 2 minor findings and 1 question; comments
-on the changed lines: 1, and the rest are listed below.` (a short Comment, the policy's `no_blocking`, starts
-`No blocking findings. Not approved because: <the first gate that did not hold>.`, for example `approval is held by the reviewer's settings`; a posted Comment carries the neutral clause or an author-side exact sentence, a draft the exact gate sentence). Then, when they apply, one line saying the review
-was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team the reviewer is on`
-when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
-an approval; a posted Comment lists only the notes that block and are about the pull request, never the owner-side stale-approval notes, a draft lists them all). The body ends with the footer, `Posted by
-PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
-reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line about the passes that ran (`lensLine.ts`, chosen by `[publishing] footer_style`: `full`, the default, names each and why it ran; `names` is `Lenses that ran: ...`; `one_line` drops this line and the next), a line `Reviewed from the diff only: ...`
-naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
-opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
-added after all other text is final and is the last non-blank line, which is the only place `readMarker`
-counts it. A body over about 60,000 characters keeps as many full items as fit (questions first, then findings,
-then nits) and lists the rest by title under a fixed line, `N findings are shown by title only because the
-review is too long.`; nothing is cut without saying so. Nits are shortened before anything above them: when the nit
-lines alone overflow, the closed section lists as many nits as fit, in the order given, and ends with `and K more nits`
-(its summary and the first line still count every nit, and the owner's notice and the stored record keep them all). When
-even every title and the footer do not fit, the
-outcome is `review_too_long` and nothing is written.
+Findings above a nit that sit on a changed line get a comment there, highest first, up to the
+writer's `MAX_COMMENTS` (with `[publishing] fold_nits = false` nits on a changed line get one too, after them). The body
+is written by `reviewText.ts` (below): the title, the sentences under it, what to fix before merging, the questions that
+have to be answered first, the other questions, what can wait, the notes, the closed nits, the "About this review" part,
+the footer. A draft also lists, in a closed part, the findings the verifier ruled out; a Comment never lists them. After
+all other text is final the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` is added as the last non-blank line,
+which is the only place `readMarker` counts it (see the marker section above). A body over about 60,000 characters keeps
+as many full items as fit (the request's own first, then questions, findings, ruled-out ones and nits) and lists the rest
+by title, saying how many; nothing is cut without saying so. Nits are shortened before anything above them: when the nit
+lines alone overflow, the fold lists as many as fit, in the order given, and ends with `and K more nits` (its summary
+still counts every nit, and the owner's notice and the stored record keep them all). When even every title and the footer
+do not fit, the outcome is `review_too_long` and nothing is written.
 
 What it never writes: no `dismissReview` (a request for changes is taken back only by the request pass and `withdraw.ts`) and
 no `deletePendingReview`. It writes an approval only for an `approve` decision, which the policy returns only when every gate
@@ -3223,67 +3218,87 @@ table from naming the review calls.
 
 **What a posted review shows of a finding** (`[publishing] fold_nits`, `nit_detail` and `diagrams`; a private draft is not affected):
 
-```
+```text
  a posted Comment or approval, fold_nits = true (default)
 
    ...every other section: findings, questions...
 
    <details>
-   <summary>4 nits</summary>                     nit_detail = "title" (default): one line each
-                                                   - `src/a.ts:20` Rename it to match the file
-   - `src/a.ts:20` Rename it to match the file     - `src/b.ts:9` Unused import. The same problem also shows
-   - `src/b.ts:9` Unused import                      at `src/b.ts:40`.
-   ...                                           "short": the line, then the first sentence, then the folded sentence
-   </details>                                    "full":  the line, then the whole body, then the folded sentence
+   <summary>4 nits</summary>                        nit_detail = "title" (default): one line each
+                                                      - [`a.ts:20`](...) Rename it to match the file
+   - [`a.ts:20`](...) Rename it to match the file
+   ...                                              "short": the line, then the first sentence
+   </details>                                       "full":  the line, then the whole body
 
-   Posted by PRowlet for @owner · reviewed at <head>      the footer
-   Lenses: ...
-   <!-- prowlet:reviewed-head=<head> -->                  the marker, always the last line
- fold_nits = false: the nit is an inline comment (heading, then what nit_detail says) where it anchors, and a list
- item under "Nits, listed here" in the open body where it does not (set `nit_detail = "short"` for the layout before the fold)
- blocking finding or question: heading, body, and diagram (if any and diagrams = true), always
+ fold_nits = false: a nit on a changed line is a comment there (🟡, the title, what nit_detail says)
+ finding above a nit on a changed line: a comment there, and its title and a link in the body
 ```
 
 By default (`fold_nits = true`) no nit is an inline comment and none is in the open part of the body. All of them are
-in one closed `<details>` section, after every other section (the closing line about a redacted marker comes before it)
-and before the footer and the marker, one line each: the place and the title. The summary counts them ("1 nit", "4
-nits"); with none there is no section. The first line of the body says "N nits; listed in the closed section at the end."
-for a Comment with no blocking finding and an approval, and keeps "comments on the changed lines: K, and the rest are
-listed below." where there is a finding above a nit (K counts only those findings: a nit is never inline). A Comment of nits only
-says the same ("PRowlet found 2 nits; listed in the closed section at the end.") instead of counting inline comments. A finding above a
-nit never goes in the section; what is a nit is decided where it was before (the finding's severity). A title is cleaned
-text (`asCleanedFinding` refuses one that would change under cleaning, so a title cannot carry a tag, a comment opening, a
-mention, a link or a line break), and the line is built from it with `inert` and its whitespace made one space, so a
-title cannot close the section, hide a later one, mention anyone or break the marker. The marker stays the last non-blank
-line, so `readMarker` and the head-move pass read it as before.
+in one closed `<details>` section, after every other section and the notes and before the "About this review" part, the
+footer and the marker, one line each: the link to the place and the title. The summary counts them ("1 nit", "4 nits");
+with none there is no section. A finding above a nit never goes in the section; what is a nit is decided where it was
+before (the finding's severity). A title is cleaned text (`asCleanedFinding` refuses one that would change under
+cleaning, so a title cannot carry a tag, a comment opening, a mention, a link or a line break), and the line is built
+from it with `inert` and its whitespace made one space, so a title cannot close the section, hide a later one, mention
+anyone or break the marker. The marker stays the last non-blank line, so `readMarker` and the head-move pass read it as
+before.
 
 `nit_detail` says what follows the title. **The default changed from `"short"` to `"title"`** so that a line stays one
-line: a folded nit's "also shows at" sentence goes on the same line (after a full stop the title does not already end
-with). `"short"` puts the first sentence of the body (cut at the first sentence end outside a code span, or at 200
-characters with an ellipsis, never leaving a code span or escape half open) and the "also shows at" sentence beneath the
-line as indented paragraphs; `"full"` puts the whole body (and the diagram, with `diagrams = true`) there, and is the only
-value whose nits the size ladder may cut to a bare title. A blocking finding and a question always keep their body. A
-nit shown by `"title"` or `"short"` is not counted in the "shown by title only because the review is too long" notice.
+line. `"short"` adds the first sentence of the body (cut at the first sentence end outside a code span, or at 200
+characters with an ellipsis, never leaving a code span or escape half open) and the sentence naming the other places the
+same problem shows; `"full"` adds the whole body (and the diagram, with `diagrams = true`), and is the only value whose
+nits the size ladder may cut to a bare title. A blocking finding and a question always keep their body. A nit shown by
+`"title"` or `"short"` is not counted in the "shown by title only" notice.
 
-`fold_nits = false` posts nits as before: inline where they anchor, the rest under "Nits, listed here" in the open body,
-each as the heading `**nit: title**` and what `nit_detail` says. It is a host-wide `[publishing]` key like the others (the
-table has no per-repository form).
+`fold_nits = false` posts nits as comments on their lines where they anchor, and the closed section lists the others. It
+is a host-wide `[publishing]` key like the others (the table has no per-repository form).
 
 A private draft (and a Comment left as a draft because the last look said no) never folds: it has every nit inline where it
 anchors, and every nit's body and diagram, whatever the settings say. The window's "Post as a Comment review" (`postDraft.ts`)
 submits that very pending review by its id and rebuilds nothing, so the text the owner read is the text that is posted and
 it goes out with its nits inline and in full; only a Comment that PRowlet writes itself is folded. The kept record holds
-the title, body and diagram of every finding. A finding's `suggestion` (replacement code) is never posted.
+the title, body, fix and diagram of every finding. A finding's `suggestion` (replacement code) is never posted.
+
+**A comment on a line** (`lineComment` in `reviewText.ts`; `standingOf` in `reviewTextInput.ts` says how the finding
+stands):
+
+```text
+ 🔴 **A retried refund pays the customer twice**       sign and title
+ This needs a fix before merging.                      how it stands
+                                                       
+ When the bank call times out, the queue tries again.  what happens: the body
+                                                       
+ **What would fix it:** Save an idempotency key first. only when the finding has a fix
+                                                       
+ (diagram)                                             with diagrams on
+                                                       
+ The same goes for a.ts:77, retry.ts:12 and 2 more places.
+```
+
+| Finding | Sign and second line |
+| --- | --- |
+| to fix before merging, or one a request for changes rests on | 🔴 `This needs a fix before merging.` |
+| the same on a pull request merged while it was read | 🔴 `Fix first.` |
+| can wait | 🟡 `This can wait.` |
+| `fix_first = false`, or a serious finding stands and none is named | 💬, no second line |
+| a nit | 🟡, no second line; one sentence with `nit_detail = "short"`, none with `"title"` |
+
+A finding without a comment on its line has the same body, fix, diagram and places under its item in the review. The
+`fix` is checked again at publish time like a title (one line, cleaned, at most `LIMITS.fix`); one that fails is left
+out and the finding stays.
 
 A finding's `diagram` (at most 12 lines of at most 100 characters and 4,000 raw characters, plain ASCII, no HTML comment
 opening or closing, since one could forge PRowlet's marker; its first line keeps its indentation, line ends are made LF and
 tabs two spaces, and trailing space and blank lines at the ends are trimmed; checked by the validator and again by
-`asCleanedFinding`) follows the body (and the folded-places sentence) in a fenced block labelled `text`. The fence is
+`asCleanedFinding`) follows the body and the fix in a fenced block labelled `text`, before the sentence naming the other
+places. The fence is
 `fenceFor(diagram)`: longer than any run of backticks in the diagram, so the diagram cannot close it, and everything in
 it is inert text. For example:
 
 ````
-**major: Two workers can both claim one job**
+🔴 **Two workers can both claim one job**
+This needs a fix before merging.
 
 Both read the count before either writes it, so one increment is lost. Claim the job with an atomic update.
 
@@ -3349,35 +3364,38 @@ is reported as `write_failed`. Over `MAX_COMMENTS` (in `review-writer-types.ts`,
 first ones stay inline and the rest join the body. With nits folded only findings above a nit are ever inline, so the cap
 and the refusal never involve a nit, and the nits are already in the body when the comments move there.
 
-Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one question and one nit becomes
-one inline comment (`**major: <title>**`, a blank line, then the finding's body) plus the body; the nit is in the closed
-section whether or not it could be anchored. Each listed finding shows its body indented beneath it, until the review is
-too long and the rest are listed by title only (a nit is one line already, so under `nit_detail = "full"` it is the nit's
-body that is cut first, inside the section):
+Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one question to answer before
+merging and one nit becomes one comment on the line (`🔴 **<title>**`, `This needs a fix before merging.`, the body) plus
+the body below; the nit is in the closed section whether or not it could be anchored.
 
-```
-PRowlet found 1 major finding, 1 question and 1 nit; comments on the changed lines: 1, and the rest are listed below.
+```text
+### 🛠️ One fix and one question before this merges
 
-- Checks are still running; approval waits for them.
+**🔴 Fix before merging**
 
-**Questions, listed here**
+1. <title>: [`a.ts:11`](https://github.com/o/r/blob/0123...4567/src/a.ts#L11)
 
-- `src/b.ts:3` **Question (minor): <title>**
+**❓ To answer before merging**
 
-  PRowlet could not rule this out. Could you confirm whether it is a problem?
+This one could not be settled from the code, and it decides whether this can merge.
 
-  <body of the question>
+2. <title of the question>: [`b.ts:3`](...)
+   <body of the question>
 
 <details>
 <summary>1 nit</summary>
 
-- `src/a.ts` <title of the nit>
+- [`a.ts`](...) <title of the nit>
 
 </details>
 
-Posted by PRowlet for @owner · reviewed at 0123...4567
-Lenses that ran: `correctness`, `security`.
-Reviewed from the diff only: `logo.png` (binary, not opened).
+<details>
+<summary>About this review · all 2 files read in full</summary>
+...
+</details>
+
+Posted by [PRowlet](...) for @owner · 0123...4567
+**Checked for** bugs (1 found, 1 question, 1 nit), what the description promises (nothing found)
 
 <!-- prowlet:reviewed-head=0123...4567 -->
 ```
@@ -3406,8 +3424,8 @@ entry per linked set.
        │                                                                           { keptId: [absorbed members] }
        └─► each finding's examiner.sameAs, and sameAs from the follow-up check ─► pairs [finding, other]
                                                           │
-  publisher: readInput checks `folded` ─► the entry's text ends with "The same problem also shows at ..."
-             (the count line, the title-only notice and the notification counts count the shorter lists)
+  publisher: readInput checks `folded` ─► the entry's text ends with "The same goes for ..."
+             (the title-only notice and the notification counts count the shorter lists)
 ```
 
 The examiner links findings before the verifier rules, so it cannot know which finding will end as a question (verdict
@@ -3448,33 +3466,35 @@ refuted is one refuted entry (a draft lists it, with no sentence). Unlinked refu
 findings in a draft and never appear in a Comment.
 
 **The sentence.** `foldDuplicates` returns, beside the lists, `folded`: for each kept id, the absorbed members that are
-not refuted. The publisher writes the sentence, after cleaning, from `place()`, the same helper that shows a finding's
-location in the list, so a path is always one plain code span (a backtick in a path becomes `'`, `<` becomes `&lt;`, a
-path of more than 200 characters is cut and ends in `...`). It is not stored in a finding's body, because a code span
-would not survive the body's cleaning. It is added after a blank line to the entry's text, in the review body and in its
-inline comment; an entry shown by title only shows neither the text nor the sentence. `readInput` refuses a `folded` map
-that is not a record, that has a key which is not a listed entry, or whose members are empty or not vouched by the
-cleaning guard (the review is then `bad_input` and nothing is written).
+not refuted. `reviewText.ts` writes the sentence, after cleaning, with the same helper that names a finding's place
+everywhere (its short name, linked at the commit that was read; a name that could read as Markdown is one plain code
+span). It is not stored in a finding's body, because a code span would not survive the body's cleaning. It is added
+after the text, the fix and the diagram, in the comment on the line or under the item in the review; an entry shown by
+title only shows neither the text nor the sentence. `readInput` refuses a `folded` map that is not a record, that has a
+key which is not a listed entry, or whose members are empty or not vouched by the cleaning guard (the review is then
+`bad_input` and nothing is written).
 
-The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by path, then line, then end
-line, written `path:line` or `path:line-end` (a member that partly overlaps the kept lines is named by its whole range):
+The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by path, then
+line, then end line (a member that partly overlaps the kept lines is named by its whole range). Two are named and the
+rest counted:
 
 | places | sentence |
 |---|---|
-| 1 | ``The same problem also shows at `src/a.ts:40`.`` |
-| 2 | ``The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.`` |
-| 3 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.`` |
-| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.`` (``and 1 more place in `src/a.ts` `` for four) |
+| 1 | ``The same goes for `a.ts:40`.`` |
+| 2 | ``The same goes for `a.ts:40` and `a.ts:77`.`` |
+| 3 | ``The same goes for `a.ts:40`, `a.ts:77` and one more place.`` |
+| 5 | ``The same goes for `a.ts:40`, `a.ts:50` and 3 more places.`` |
 
-A real inline comment (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
+A comment on a line (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
 finding at line 13 stayed a separate comment):
 
 ```
-**major: Total is off by one**
+🔴 **Total is off by one**
+This needs a fix before merging.
 
 The loop stops one item early.
 
-The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.
+The same goes for `a.ts:40` and `a.ts:77`.
 ```
 
 What does not fold: a finding the examiner did not link; a finding in no group; the verdict's counts of questions, dropped
@@ -3488,6 +3508,158 @@ nothing compares a verdict count with a posted list's length: the publisher coun
 folded lists are all empty only when the unfolded ones are. The footer counts no findings.
 
 A draft folds the same way as a Comment.
+
+## The text of a review (`reviewText.ts`, `shownText.ts`)
+
+`reviewText.ts` writes a review and its comments on lines from plain data. It decides nothing about what is approved,
+requested or posted. The publisher writes every review with it, and `postHeldApproval` the later approval.
+`reviewTextInput.ts` turns what a review found into its input: which finding is listed where (each once), why one is
+fixed first, how a finding with a comment stands, how much was read, and which state notes stay. `publisher.ts` calls
+`lineComment` for each comment, fits the body under GitHub's limit (full texts give way to titles, nits are counted,
+file names are shortened and, when titles alone still do not fit, no place is linked, which a note says) and puts the
+hidden marker last. `tests/core/reviewTruth.test.ts` writes reviews from random facts and holds every sentence a review
+says of itself against those facts; a new sentence needs its row there.
+
+```text
+ ReviewTextInput ──► reviewBlocks ──► [title, lead, sections, notes, folds, footer] ──► joinReview ──► Markdown
+   (what was found      (words)          a long review can be shortened block by block       (shape)
+    and decided)
+```
+
+```text
+ ### 🛠️ One fix before this merges                       title: the result, with one sign
+ There is also one question, and the rest can wait.      lead
+ **🔴 Fix before merging**        1. Title: file.ts:42   numbered, so an item can be named by its number
+ **❓ To answer before merging**  2. Title: file.sql:3    a question that decides the merge, numbered on
+ **❓ A question**                - Title: file.sql:3    asked once, above the list
+ **🟡 Can wait**                  - Title: routes.ts:18
+ (notes)                                                 visible in every footer style
+ <details> 2 nits </details>
+ <details> About this review · all 12 files read in full </details>
+ Posted by PRowlet for @owner · <commit>
+ **Checked for** bugs (1 found), broken flows, ... (nothing found)
+```
+
+- A question that decides whether this can merge is never listed as a fix: the title counts it apart ("One fix and two
+  questions before this merges"), and on a merged pull request the list is "To answer in a follow-up".
+- A request for changes with more to fix than it rests on counts both and says how many of the first it rests on.
+- The only reason said under the title when something can still wait is why it is not an approved one. Checks still
+  running, when they are all that holds the approval of a posted review that was not asked for again, say that an
+  approval follows only where the publish step keeps a hold that can end in one (`approvalFollows`): not for a review
+  too large to hold, one with a sensitive file, or one a note set a finding aside in while the repository holds an
+  approval for that. With minor findings or questions listed this is the same sentence, not a note at the end.
+- Where not everything was read, the sentences under the title say how much was, whatever else they say, and no
+  title or sentence claims more than that (`Nothing found that has to be fixed first`, `... in what was read`). Of a
+  pull request nothing of which was read, the footer lists no checks.
+- "The problem from last time is gone" is said only when every earlier finding was found fixed; else "One of the
+  problems from last time is gone", followed by how many are still there.
+- In the footer a finding of an extra reading pass counts under security or bugs, by its category. A check whose only
+  finding was folded into another check's says "the same one".
+- A finding with a comment on its line is its title and a link; without one, its text, fix, other places and diagram
+  stand under it. With nothing to fix first, a finding that can wait and has its comment is only counted in the lead.
+- `unranked` is for an owner who does not have PRowlet say what to fix first: the findings above a nit are then
+  `💬 Comments`, counted in the title, all listed, with nothing about what can wait. The reason it is not approved is
+  said as usual, and a merged pull request says how many are worth a follow-up.
+- On a merged pull request a match of the safety scan is said as a match, without `SCAN_HELD_SENTENCE`.
+- The only links are a file at the commit that was read (path encoded) and `prowletAddress`, PRowlet's own page as the
+  package states it: no address of a repository is written in the code that ships. The text of a link is written as
+  it is when nothing in it can read as Markdown or as an address, else in a code span; a name of a file that is no link
+  is always in a code span. A file is named by its last part,
+  with folders when two paths of the review end alike. A deleted file, and a place outside the diff that is no plain
+  file of the commit, are not linked. A place outside the diff with no link is named by its whole path, since what is
+  said of it (no such file, or a folder) is true of that path alone.
+- A deleted file, and an exempt binary file (a picture, a font, audio, video), has nothing to open. It counts neither
+  as read nor as unread: every count of files is of those that can be opened. The About fold names such files in a line
+  of their own, `Nothing to open: ...`, at most ten (fewer when `footer_files` or the size limit say so), then how many
+  more. When every changed file is one of them and there is nothing else to say, the review is `✅ Nothing to fix` and
+  the lead says that the change only deletes files or changes binary ones.
+- A merged pull request with nothing to fix says `Nothing needs a follow-up.` only when it lists no comment, question
+  or nit; else `None of the comments needs a follow-up right away.`
+- Titles, texts and fixes must arrive cleaned for Markdown; paths arrive as the diff names them; reasons, notes and
+  scan words are PRowlet's own sentences. `shownText.ts` (`shown`, `shownKept`, `inert`) is how outside text is
+  written, shared with the publisher.
+- It raises no error. The golden files in `tests/fixtures/review-text/` hold one text for each case
+  (`UPDATE_GOLDEN=1` writes them again).
+
+### How PRowlet knows its own review
+
+The marker says which commit and account; the words say what kind of review it was. Both forms are read, so reviews
+already on pull requests are still known.
+
+| Kind | As `reviewText.ts` writes it | As versions up to 0.1.0-beta.25 wrote it |
+| --- | --- | --- |
+| approval (`isOwnApprovalBody`) | first line `### ✅ Approved` (`APPROVED_TITLE`) | `APPROVED_HEADLINE` or `APPROVED_WITH_COMMENTS_HEADLINE`, after at most the taken-back and asked-again lines |
+| request for changes (`isOwnRequestBody`) | first line `### 🔴 Changes requested` (`REQUESTED_TITLE`) | the headline starting `REQUEST_HEADLINE_PREFIX`, after the same lines |
+| safety scan match (`isScanHeldBody`) | holds `SCAN_HELD_SENTENCE` | holds `SCAN_LINE` |
+
+The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_TO_BETA_25`).
+
+### Where each sentence of the earlier review went
+
+| Today | In `reviewText.ts` |
+| --- | --- |
+| `Approved by PRowlet: no blocking findings.` | title `✅ Approved`, lead `Looks good. ...` |
+| `Approved. A few things worth a look:` and the counts | `✅ Approved`; lead counts the small comments |
+| `PRowlet found 2 minor findings and 1 question` (`countLine`) | the title, the lead and the section headings |
+| `comments on the changed lines: N, and the rest are listed below.` | left out; an item without a comment carries its text |
+| `No blocking findings.` / `PRowlet found no findings.` | `✅ Nothing to fix` and `All N files read, ...` |
+| `Nothing blocking was found in the N files read; ...` | `👀 Nothing found in what was read`; counts on the folded line |
+| `Nothing of this large pull request was looked at.` | `👀 Not read` |
+| `PRowlet read the changes and found nothing.` (own pull request) | `✅ Nothing to fix`, `All N files read, ...` |
+| `Not approved because: ....` | lead `Not approved: ....`; not said when something has to be fixed |
+| second reading did not finish | lead `Not approved: the second, deeper reading did not finish. ...` |
+| second reading never run | lead keeps its own sentence, `... did not run the final, more thorough check ...` |
+| `N changed files were reviewed from the diff only` | lead `N of M files were read in full, ...` |
+| `N nits; listed in the closed section at the end.` | the `N nits` fold |
+| `PRowlet, an automated reviewer working for @owner, found N problems ...` | `🔴 Changes requested`, lead `One problem has to be fixed ...` |
+| `PRowlet's request for changes still stands: ...` | `🔴 The request for changes stands`, how many are still there |
+| `This request goes away once ... dismiss it.` | second sentence of the lead |
+| `PRowlet took back its earlier request for changes: ...` | lead `The earlier request for changes is taken back: ...` |
+| `Reviewed again at your request.` | lead starts `Reviewed again, as asked.` |
+| `This pull request was merged while PRowlet was reading it.` (+ commit) | `👀 Merged while it was being read`, `The review read ...` |
+| `Fix before merging (N)`, `Fix first (N)`, `Also fix before merging`, `What needs a fix` | numbered `🔴 Fix before merging` (`in a follow-up`), `🔴 Also fix ...` |
+| `Why now: ...` and the other reasons a finding is listed first | `why`, under the item |
+| `PRowlet approves nothing above a nit here.` | `why`, under the item |
+| `Can follow later (N)` (`groups`) | `🟡 Can wait` |
+| `Questions, listed here`, `PRowlet could not rule this out. ...` | `❓ A question` / `❓ Questions`, asked once |
+| `Findings, listed here`, `Nits, listed here` | `🟡 Can wait`; the nits fold |
+| `Refuted by the verifier, shown so none is lost` | fold `N looked at and ruled out` |
+| severity words before a title | left out; the section says how urgent |
+| `The same problem also shows at ....` | `The same goes for ....`, two places by name; the finding's own place is never named again |
+| `It clears when the file is changed ...` | under the item, as before |
+| `nitFold` (`<summary>N nits</summary>`) | the same fold |
+| `Since the last review: fixed N, still open M.` (`sinceLines`) | lead `thanks for fixing ...` / `still there`; fixed ones named in About |
+| the lines of open earlier findings | left out: each is already among this review's findings |
+| `Dismissed by ...` with its list | About: `Set aside by @owner: N` (a count, no list) |
+| `Dismissed by ..., but not any more` | About: `Set aside before, and back:`, each with its rating, or that it is a security finding now |
+| findings set aside by the owner's note | About: `Set aside by a note of this repository: N` |
+| a check that found nothing, in a review with findings set aside | footer: `nothing else found` (the check that found the set-aside one is not known) |
+| the scan section (`scanLines`) | `👀 This needs a person`, `👀 Where to look` |
+| hidden characters (`hiddenLines`) | the same section |
+| `N findings are shown by title only ...` | note `This review is long, ...` |
+| `Reviewed because the team team was asked for review.` (`teamLine`) | About: `Asked for: the team team.` |
+| how a big pull request was read (`howReadLines`) | the folded line, and its sentences in About |
+| state notes | notes, visible |
+| `Some text that looked like a secret ...` | note, the same words |
+| `Posted by PRowlet ... reviewed at <sha>` (`footerLines`) | footer line 1, PRowlet linked, no `reviewed at` |
+| `Lenses: ...` / `Lenses that ran: ...` | `**Checked for** ...`; other passes as `Also ran: ...` in About |
+| `Reviewed from the diff only: ...` | About: `Read only in the diff:` by folder |
+| the same line's `(deleted)` and `(binary, not opened)` files | About: `Nothing to open: ...`; not counted as unread |
+
+With the footer styles `names` and `one_line` there is no About fold, so how many files were read (when not all),
+up to three of the files read only in the diff by short name and how many more ("11 of 12 files read in full, not
+`big.ts`."), what was set aside and what was set aside before and is back become visible notes. Where the sentences
+under the title already count the files, the note says only which: "Only in the diff: `a.ts` and `b.ts`."
+
+### Who reads a posted comment
+
+Nothing decides anything from the words of a comment on a line. A review is known by its marker and its first line (the
+table above); the lost-answer lookup and the dismissal of PRowlet's own reviews use those. The passes that look up a
+pull request (`lookupFacts.ts`) and the answers to a question about it (`askContext.ts`) pass the text of comments on as
+it is. `titleInComment` reads the title back out of a comment, in the form written now and in the form written up to
+0.1.0-beta.25 (`**major, fix before merging: Title**`), and is null for any other text; whose comment it is stays the
+caller's to check. The stored copy of a draft keeps the selector that draws 🛠️ and ↩️ at the start of a title line
+(`cleanForRecord`), and no other hidden character.
 
 ## Publishing a review (`publishStep.ts`)
 
@@ -3567,10 +3739,9 @@ decision for your own pull request
 - **Not applied:** "your own review stands", "asked again", being taken off the reviewers, the approval holds, the
   second reading before an approval, outside-contributor and fork rules.
 - **The words.** Nobody can approve it, so nothing posted or notified speaks of approving or asking for changes. The
-  footer begins "PRowlet read this for its author". With nothing above a nit the first line is "PRowlet read the changes
-  and found nothing." (with nits: "found nothing above a nit."), and for a change read in part it says so. No "Not
-  approved because", no pull request state notes (each is about approving), and the headings over earlier findings and
-  the scan's section drop their words about approval. The notice of a posted one is "PRowlet posted its review of your
+  footer begins "Read by PRowlet for its author". With nothing above a nit the title is `✅ Nothing to fix`, and for a
+  change read in part `👀 Nothing found in what was read`. No reason for not approving, no pull request state notes (each
+  is about approving), and the scan's lead drops its words about approval. The notice of a posted one is "PRowlet posted its review of your
   own pull request.", then what to fix first and what the safety rules met.
 - **Safety rules apply.** A scan match is said in the posted Comment as on any pull request. Text the scan could not read
   whole, and a steered tool call, post nothing.
@@ -3705,7 +3876,7 @@ they too follow a next link from a short page and stop at a full page that has n
 
 The owner's notification says it in one fixed sentence: `Not approved because: another reviewer's request for changes
 still stands (hold_for_others = false in this repository's entry of config.toml lets PRowlet approve over it).` The
-posted Comment says `approving is left to the reviewer`, names neither the setting nor the reviewer, and never speaks
+posted Comment says `Not approved: approving is left to the reviewer.`, names neither the setting nor the reviewer, and never speaks
 to the owner. The Comment leaves a hold, so a later pass approves once the reviewer approves or the request is
 dismissed.
 
@@ -3785,7 +3956,7 @@ Known limits:
 - One approval attempt per head: the record is never removed, so after a failure that surely made no review (a refusal, a rate limit) the head is not retried; the owner is told and approves it themselves if they want.
 - The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
-- The footer lists the lenses that ran (the trace and the top-up included, when they ran) and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
+- The footer says in plain words what was checked (`**Checked for** bugs, broken flows, ...`). With the `full` footer style, the closed `About this review` part above it says how many files were read in full, names the other passes that ran, and lists by folder the files read only in the diff (deleted files, exempt media and font files, and required files no Read opened in full): a folder's files by name when three or fewer, else their number. `all N files read in full` means the panel's coverage proof found every required file read in full, not that the text proves it: the list is capped and is not the coverage record. With `names` and `one_line` there is no such part: how many files were read, when not all, stays as a visible line. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
 - A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut it short but starts no new attempt. The step's attempt is its approval record (when it approves), its first write, the retry without inline comments or the draft that stands in for a failed approval, and the reads that confirm an ambiguous failure; the stop is looked at once, before the attempt's first step (`stopGate.ts`). A stop before that sends nothing, writes no approval record, puts the job back to `queued` with no attempt and the day given back (`the review was stopped: back in the queue`, the same history line as any stopped review; `<repo>#<n> was stopped and is back in the queue` on the screen), and the next start reviews it again and posts it once (it looks at the pull request's reviews before it writes, so a review sent earlier is found, never repeated). A stop after that lets the whole attempt finish, the job is recorded `done` and the run then exits; the reads that confirm an ambiguous failure can take longer than the service's `ExitTimeOut`, and an attempt killed there is recovered by the next start the same way. (The attempt the stop interrupted is still counted as a `done` attempt in the usage history, because the review's cost was real and is recorded before the publish step.) The head-move pass looks each time it takes a writer (once for each withdrawal and each held approval): after a stop it is handed none, so a held approval keeps its hold and a withdrawal waits for the next pass.
 - While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or the owner reviewed the pull request themselves; once someone removed the owner without a review of their own, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; a Review again ask is refused while that earlier draft is still pending on GitHub, because a new review would end with the same earlier-draft notice). Deleting PRowlet's own earlier draft is not built yet.
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
@@ -3903,14 +4074,13 @@ of one that may stand.
 
 ### What the author sees
 
-The body, in order: `PRowlet, an automated reviewer working for @<owner>, found N problem(s) it double-checked and requests
-changes.` (a count and the owner's login; nothing from the pull request or the model; this headline is what
-`isOwnRequestBody` tests, after at most the lines "Reviewed again at your request." and "PRowlet took back its earlier request
-for changes..." once each, in either order), the usual findings line, **What needs a fix** (every finding the request rests on:
-an inline one by its place and title, the rest in full, and the last to be shortened when the body is long), a closing
-paragraph that says what takes the request back ("This request goes away once a PRowlet review of a new commit finds none of these problems and nothing new at this level, and @owner can also dismiss it."), then the sections every review has, the footer and the marker as the last
-line. A Comment that says a request still stands opens with "PRowlet's request for changes still stands: the problems below
-are in this commit." and lists what still asks under the same heading.
+The body, in order: the title `🔴 Changes requested` (the first line, which `isOwnRequestBody` tests), a lead with the
+count of problems and what takes the request back ("This request goes away by itself once a review of a new commit finds
+none of these problems and nothing new at this level; @owner can also dismiss it."), **🔴 Fix before merging** (every
+finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
+to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
+A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
+are in the commit ("The 2 problems below are in this commit.") and lists what still asks under the same heading.
 
 ### The command
 
@@ -3968,7 +4138,7 @@ ledger that cannot be read holds the approval too. `viewerHistory` counts a `CHA
 marker as PRowlet's own latest review, so a follow-up keeps standing in for the owner's request.
 
 **When a request is taken back, and only then.** One function, `clearRequest`, reads the reviews once, proves the row, dismisses
-with a fixed message and settles the row. It is called from two places:
+with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) and settles the row. It is called from two places:
 
 | Where | When |
 | --- | --- |
@@ -4800,7 +4970,7 @@ What the new review does at a head PRowlet already wrote on:
 
 - The review posts its own Comment. The marker carries which review of the head it is (see "The hidden marker"): the
   `asked` count of the job. The first review of a head has no count (0); the first ask again writes `again=1`, the next
-  `again=2`. The Comment's first line is "Reviewed again at your request.", and its last look does not refuse it because
+  `again=2`. The lead under the Comment's title starts "Reviewed again, as asked.", and its last look does not refuse it because
   the owner is no longer a requested reviewer, as GitHub dropped them when they reviewed. The review is recorded as
   `posted` (or `approved`, when it approves) with its own review id and a fresh notice.
 - A crash after the Comment went out is safe per ask: the publisher looks for a submitted review of the viewer whose
@@ -4827,7 +4997,9 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`; a pull request the owner opened is marked `(your own)` there (`own` in `--json`) and in `prowlet log`, by the author its job stored, so a closed one whose job the retention sweep has removed loses the mark while its usage rows stay. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `fold_nits` (`true` by default; anything but a boolean is `publishing.fold_nits: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"short"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`), `fix_first` (`true` by default; the same message with `publishing.fix_first`); `footer_style` (`"full"` by default, or `"names"` or `"one_line"`; anything else is `publishing.footer_style: must be "full", "names" or "one_line"`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other five to `publish`. |
-| `lensLine.ts` | The footer's line about the passes. `whyLine` puts the passes that always run under one "(always)" and gives each other pass its reason from the review's own facts: the kinds of risk-listed files changed (scrutiny), and which passes and records it has (top-up, follow-up, reading, tie-break, second trace, the parts of a big pull request). Never a file name or a word of the pull request. `namesLine` is the names alone. |
+| `lensLine.ts` | PRowlet's own words for the passes that ran, which `reviewText.ts` writes: the parts of a big pull request, the reason a pass that only runs when called for ran (top-up, follow-up, tie-break, second trace), the kinds of risk-listed files, and how many of the top-up's lists did not finish. Never a file name or a word of the pull request. |
+| `reviewText.ts` | The words and shape of a review, as blocks and then Markdown; [described above](#the-text-of-a-review-reviewtextts-showntextts). |
+| `shownText.ts` | How a name, a path or a finding's words are written into anything posted. |
 | `askContext.ts`, `askPrompt.ts`, `askReads.ts`, `repoPort.ts` | What a chat question is answered from (see "Chat context"): `buildAskContext` gathers the record, the diff, the conversation and the live state and cuts them by the owner's limits; `renderAskContext` writes the prompt block with every stranger's text in a fenced data block; `askReads.ts` reads the pull request's conversation and line comments; `repoPort.ts` is the core's view of the clone. The engine uses them. |
 | `askRun.ts`, `askAnswer.ts`, `askFailures.ts` | Answering one stored chat question (see "Asking about a pull request"): `answerTurn` gathers the context, runs `claude -p` read-only in a checkout of the changed files, checks and cleans the answer and returns the turn's outcome; `askAnswer.ts` holds the answer's shape, the source checks and the link builder; `askFailures.ts` the closed list of failure reasons and their sentences. |
 | `askWorker.ts`, `command-ask.ts`, `askUsage.ts` | The first thing that asks (see "Asking about a pull request"): `askWorker.ts` is the service's worker, a state machine that claims the oldest stored question, answers it with `answerTurn`, watches for a cancel every two seconds and finishes the row; `command-ask.ts` is `prowlet ask` (`--history`, `--json`), which stores a question and waits for its row; `askUsage.ts` sums what finished questions cost for the `asks` lines of `status` and `usage`. |
@@ -5150,7 +5322,7 @@ dismissals, and `labelsOf` gives every stored finding the findings view's number
 each view entry stands for (`HoldingFinding.storedIds`). A finding the view does not list (a nit, a refuted finding that
 holds nothing under the repository's settings) is named `U1`, `U2`, ... in the record's order; no command accepts a `U`
 name (`isFindingId` is false), so it never borrows a number. A dismissed finding or one a note set aside stays listed, so it
-keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss; `findingsViewOf` gives the sentence without its Markdown escapes. `HoldingFinding.canFollow` marks one that holds nothing under the repository's approval mode and whose whole problem group was answered "no"; `HoldingFinding.holdsNothing` marks one whose group holds nothing although not all of it was answered "no" (only under `lenient`), and every surface then says `HOLDS_NOTHING` and no "fix before merging". `prowlet findings` counts neither as holding and says how many can follow. A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
+keeps its number. `HoldingFinding.countsAsMinor` marks a plain minor question (kind `question`, rated minor, not from the security lens, not the intent lens, not a claim): the window's finding card and the terminal screen's list say it holds the approval only when it must be fixed before merging (under strict, any minor holds it); `HoldingFinding.fixFirst` marks, with its sentence, what to fix before merging (none for a dismissed or set-aside finding), and it keeps its number and its Dismiss; `findingsViewOf` gives the sentence without its Markdown escapes. `HoldingFinding.canFollow` marks one that holds nothing under the repository's approval mode and whose whole problem group was answered "no"; `HoldingFinding.holdsNothing` marks one whose group holds nothing although not all of it was answered "no" (only under `lenient`), and every surface then says `HOLDS_NOTHING` and no "fix before merging". `prowlet findings` counts neither as holding and says how many can follow. `HoldingFinding.fix` is the finding's sentence on what to change, when it has one, without its Markdown escapes: `prowlet findings` and the terminal screen print it under the finding's line as "What would fix it: ...". A stored id such as `F5` is not a name in the chat, so a source that cites it is dropped. A kept finding
 source stores `title` (with GitHub's escaping, as stored), `file` and `numbered`: numbers change when a newer review
 arrives or a finding is dismissed, so an answer read later still says which finding it meant. `prowlet ask` shows the title
 as text (the escaping undone, still cleaned) and, in `--json`, marks a source saved before this existed as
@@ -5924,7 +6096,7 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
         ├─ not reached: stays in its list and holds; panel.dismissedRaised names it
         └─ the record keeps every set-aside finding as it stood (also the ones this review never met again, and on an
             early stop), so an undo makes it hold again
-   the posted text: "Dismissed by you" (a posted Comment: "Dismissed by @owner") lists it with the day (UTC); the
+   the posted text: "Set aside by you: 2" (a posted Comment: "Set aside by @owner: 2") in "About this review"; the
    notice names a blocker or a security finding that was dismissed, and a dismissal that no longer reaches its finding
 ```
 
@@ -5973,7 +6145,7 @@ whether it was a security finding (`isSecurityFinding`: the category is `securit
 `security`) and the head of the record. `dismissalReach` says whether a later finding with the same fingerprint is
 reached: its severity must be the same or lower and it must not be a security finding unless the dismissed one was.
 When it is not reached (a minor dismissed and a major now; a non-security finding dismissed and a security one now) it
-holds as any finding does, is listed under "Dismissed by you, but not any more" with the severity it was dismissed at,
+holds as any finding does, is named under "Set aside before, and back:" with its rating now,
 and the owner's notice says so; dismissing it again revokes the old row and stores one at the present rating.
 Known limit: a different problem with the same title, in the same file and category, rated the same or lower than
 the dismissed finding is set aside by the dismissal, and the posted dismissed list holds only a severity, a path, a title
@@ -6049,12 +6221,10 @@ publication policy and the approval gates never see them. `keptReview.ts` writes
 carry them again. `panelVerdict.ts` turns them into `Since.dismissed` (at most 20 listed, the rest counted; most severe
 first; the title and path cleaned; the day as `YYYY-MM-DD` in UTC), `publisher.ts` re-checks them like every other text
 in a publish input (a note that is not already clean, a date that is not a day, an unknown severity, a list over the
-limit or an empty one is a `bad_input`) and writes them under `**Dismissed by you**, so they do not hold the approval:`
-(a private draft) or `**Dismissed by @<owner>**, ...` (a posted Comment, which the pull request's author reads); the
-notes of a dismissal that no longer reaches its finding come first, under `**Dismissed by you, but not any more**, so they
-hold the approval:`, each with the severity it was dismissed at (or "a security finding now"); past 20 notes the rest are
-counted as `- and N more`. The section stands alone when the pull request had no earlier findings, with no "Since the last
-review" counts. `publishStep.ts` adds sentences to the notice the owner gets: `A finding you dismissed is listed; it does
+limit or an empty one is a `bad_input`). The review counts them in "About this review" (`Set aside by you: 2`, or `Set
+aside by @<owner>: 2` in a posted Comment, which the pull request's author reads), and names those a dismissal no longer
+reaches under `Set aside before, and back:`, each with its rating now or that it is a security finding now.
+`publishStep.ts` adds sentences to the notice the owner gets: `A finding you dismissed is listed; it does
 not hold the approval.`, or `2 findings you dismissed are listed` with, for blockers or security findings, `, including
 2 blockers and 2 security findings`; and for a dismissal that no longer reaches its finding, `You dismissed a finding earlier that this
 review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
@@ -7330,7 +7500,7 @@ would be told (listed or a question, above a nit), set only when the record's po
 from a review of commit abc1234, 12 in all:" (no product name, no mention), then each as `**Major: title** (`path:line`)` and its explanation, a question with the fixed question sentence, an entry that absorbed others with "Also at
 ...". It is cleaned again when made, whatever the store holds: the title and explanation go through the findings cleaner (no live mention, no
 link that hides its target, no bare link, no open code fence, no hidden character, no command line; a text it cannot make safe is replaced by a
-sentence saying so), a diagram is carried apart from the explanation (`DetailFinding.diagram`, with the explanation alone in `explanation`),
+sentence saying so), a finding's `fix` is cleaned again the same way and written after them as "What would fix it: ...", a diagram is carried apart from the explanation (`DetailFinding.diagram`, with the explanation alone in `explanation`),
 passes the cleaner's diagram rule (`diagramFits`, plain ASCII, within the line and width caps, no HTML comment marker) and is written with the
 publisher's own `diagramBlock`, a fenced block no line of it can close; one the rule refuses is replaced by "(A diagram is left out here.)",
 a place goes through `shown`, a severity outside the fixed list reads as a nit, and no HTML comment opening survives; at most
@@ -7912,7 +8082,7 @@ and recorded, the lens record says `tiebreak`, `ran` false, `did not finish`, an
 tie-break pass did not finish, so the findings the lenses rated differently stayed split` to the history line. The hard
 failures end the review as for the trace (`stage` is `tiebreak`): a stop you asked for, an outside read, a forbidden
 tool that was not refused, a prompt too large, a usage limit, a throttle and an administrator's pause. The posted
-footer's "Lenses that ran" lists `tiebreak` when it ran.
+review's "About this review" names `tiebreak` under "Also ran" when it ran.
 
 ## The top-up pass (`topUp.ts`, `panel.ts`)
 
@@ -8107,7 +8277,7 @@ What the pass cannot do:
 
 - The review does not claim to have reviewed what only the pass opened: `PanelResult.openedNotReviewed` holds those
   paths, the gate counts them as read (`unreadFiles` comes from the full coverage), and the verdict's `openedNotReviewed`
-  reaches the footer's "Reviewed from the diff only" line as `path (opened, not reviewed)` through the publish input's
+  reaches the review's "Read only in the diff" list as `name (opened, not reviewed)` through the publish input's
   `openedOnly` (never through `notOpened`, which the last look reads as a hold). The kept review stores them in
   `diffOnly` (not in `readInFull`) and in `openedOnly`, and the window's "Files read" list marks them "opened, not reviewed".
 - It adds no finding and changes no severity: its answer text is not parsed. It is not a lens (it never appears in the
@@ -8279,7 +8449,7 @@ commit that changed neither, stays; a minor in the same position is cleared.
 
 | The check | Earlier finding was | Status | Becomes in this review |
 | --- | --- | --- | --- |
-| `fixed`, cited, file opened (or file deleted by the diff) | a finding or a question | `fixed` | nothing; listed as fixed under "Since the last review" |
+| `fixed`, cited, file opened (or file deleted by the diff) | a finding or a question | `fixed` | nothing; listed as fixed in "About this review" |
 | `fixed`, nothing cited, a citation naming no opened file, or file not opened | a finding | `still` | a blocking finding at its earlier severity |
 | `fixed` without a valid citation | a question | `unsure` | a question |
 | any answer but a valid `fixed` | a refuted finding that holds, or a lowered nit that holds | `still` | a refuted finding in `dropped`, a lowered nit in `nits` |
@@ -8337,12 +8507,25 @@ end the review as for the others (`stage` is `followup`). An answer with a word 
 unusable. An answer for an id that was not asked is ignored, and a finding given two different answers is read as not
 answered.
 
-What is posted. Under "Since the last review: fixed N, still open M." the Comment, the approval and the draft list each
-earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence
-(`Plan.since`, `sinceClause` in `publishStep.ts`; `sinceLines` in `publisher.ts`, which validates every string again). A
+What is posted. One sentence under the review's title says how many problems from last time are gone and how many are
+still there; the fixed ones are named, with the cited place, in "About this review", and the open ones are listed once,
+among this review's findings. The owner's notice says the counts too
+(`Plan.since`, `sinceClause` in `publishStep.ts`; `readSince` in `publisher.ts` validates every string again). A
 verdict is not trusted when an entry is not one of the three statuses, has an empty title, a `fixed` cites nothing, or
 the number of open entries is not the number of findings carried into the review's lists (the check compares counts, not the entries; `panelVerdict` returns no verdict, so the
-policy sends it to the owner). A follow-up pass record never counts toward the two passes a PASS needs
+policy sends it to the owner).
+
+A finding's own words are posted through `posted` (`shownText.ts`): the cleaner has escaped every character that could
+build Markdown, and `withCode` turns a pair of escaped backticks back into a code span when what is between them is
+plain ASCII on one line, at most 120 characters, with no `<!`, and the span touches neither another backtick nor a `$`.
+Inside a code span nothing is read as Markdown, a mention, a reference or HTML. `posted` also escapes what would make
+a heading, behind an indent or list markers too (a line of indented code outside a list is left as it is), and
+`listless` escapes the marker by which a title would open a list. `titleInComment` undoes all of it (`held`), so a
+title read back out of a comment is the one the finding holds.
+
+A title and a citation are kept escaped for Markdown (`amount\_cents`), and a code span shows such a backslash, so
+`shownKept` reads each as it renders before it is put in a span: a name reads as the code writes it, a backtick becomes
+`'`, and nothing in the span notifies or links. A follow-up pass record never counts toward the two passes a PASS needs
 (`inconsistencies`). And the policy treats a verdict without the three counts, or with one
 that is not a whole number, as malformed.
 

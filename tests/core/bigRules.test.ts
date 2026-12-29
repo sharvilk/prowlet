@@ -187,6 +187,7 @@ describe('the money of a big pull request', () => {
     const t = build({
       publish: 'post',
       outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
@@ -219,6 +220,7 @@ describe('the money of a big pull request', () => {
     const t = build({
       publish: 'post',
       outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
     })
     await t.step()
     assert.match(t.w.commented()[0]?.body ?? '', /past the reviewer's limit for one review/)
@@ -279,6 +281,7 @@ describe('when Claude stops answering part way through', () => {
       publish: 'post',
       approve: true,
       outcome: { panel: { ...panel, head: HEAD }, diff: result.diff },
+      footerStyle: 'full',
     })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''

@@ -8,14 +8,7 @@ import { parseDiff } from '../../src/core/diffParse.js'
 import type { Finding } from '../../src/core/findings.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
-import {
-  MAX_SINCE_LISTED,
-  SENTENCES,
-  asCleanedFinding,
-  noteAsideLine,
-  publish,
-  sinceLines,
-} from '../../src/core/publisher.js'
+import { MAX_SINCE_LISTED, SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   DraftInput,
   LivePull,
@@ -118,6 +111,7 @@ function build(over: Partial<DraftInput> = {}, rec: Recording = fakeWriter()) {
     },
     lensesRan: ['correctness', 'security'],
     footerStyle: 'names' as const,
+    changedFiles: 3,
     notOpened: ['logo.png', 'pnpm-lock.yaml'],
     deleted: [],
     binary: [],
@@ -176,69 +170,69 @@ describe('publish: what each decision does', () => {
       path: 'src/a.ts',
       line: 11,
       side: 'RIGHT',
-      body: '**major: title b1**\n\nbody b1',
+      body: '💬 **title b1**\n\nbody b1',
     })
     assert.deepEqual(rec.other, [])
   })
 
   it('names the files only the reading pass opened as opened, not reviewed, after the others', async () => {
     const { input, rec } = build({
+      changedFiles: 3,
       notOpened: ['logo.png'],
       openedOnly: ['docs/guide.md'],
+      footerStyle: 'full',
     })
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(
       body.includes(
-        'Reviewed from the diff only: `logo.png`, `docs/guide.md` (opened, not reviewed).',
+        'Read only in the diff:\n- the top folder: `logo.png`\n- `docs/`: `guide.md` (opened, not reviewed)\n',
       ),
       body,
     )
   })
 
   it('ends the body with the footer lines and then exactly one marker as the last line', async () => {
-    const { input, rec } = build()
+    const { input, rec } = build({ footerStyle: 'full' })
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(
-      body.includes(`Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`),
+      body.endsWith(
+        `Drafted with PRowlet, checked and sent by @${OWNER} · ${HEAD}\n**Checked for** bugs (1 found), security (nothing found)\n\n${markerFor(HEAD)}`,
+      ),
+      body,
     )
-    assert.ok(body.includes('Lenses that ran: `correctness`, `security`.'))
-    assert.ok(body.includes('Reviewed from the diff only: `logo.png`, `pnpm-lock.yaml`.'))
-    assert.ok(!body.includes('An approval given earlier'))
+    assert.ok(
+      body.includes('Read only in the diff:\n- the top folder: `logo.png`, `pnpm-lock.yaml`\n'),
+    )
+    assert.doesNotMatch(body, /taken back/)
     assert.equal(lastNonBlank(body), markerFor(HEAD))
     assert.equal(body.split('<!--').length - 1, 1)
     assert.equal(readMarker(body, OWNER, OWNER), HEAD)
   })
 
-  it('names every file in the footer unless footer_files is set, and counts the rest when it is', async () => {
-    const files = Array.from({ length: 60 }, (_, n) => `f${n}.png`)
-    const all = build({ notOpened: files })
-    await publish(all.input)
-    const named = (all.rec.creates[0] as CreatePendingReview).body
-    assert.ok(named.includes('`f59.png`'), 'all sixty are named')
-    assert.ok(!named.includes('more.'))
+  const inFolders = Array.from({ length: 60 }, (_, n) => `d${n}/f.png`)
+  const folded = async (over: Partial<DraftInput>): Promise<string> => {
+    const { input, rec } = build({ footerStyle: 'full', ...over })
+    await publish(input)
+    return (rec.creates[0] as CreatePendingReview).body
+  }
 
-    const few = build({ notOpened: files, footerFiles: 50 })
-    await publish(few.input)
-    const cut = (few.rec.creates[0] as CreatePendingReview).body
-    assert.ok(cut.includes('`f49.png` and 10 more.'))
-    assert.ok(!cut.includes('`f50.png`'))
+  it('lists the files read only in the diff by folder, fewer with footer_files, and counts the rest', async () => {
+    const all = await folded({ notOpened: inFolders })
+    assert.match(all, /^- `d11\/`: `f\.png`\n- and 48 more files$/m)
+    const few = await folded({ notOpened: inFolders, footerFiles: 5 })
+    assert.match(few, /^- `d4\/`: `f\.png`\n- and 55 more files$/m)
+    assert.doesNotMatch(few, /d5\//)
   })
 
-  it('lists fewer file names, and counts the rest, when 600 long paths would make the body too long to post', async () => {
-    const files = Array.from({ length: 600 }, (_, n) => `assets/${'d'.repeat(150)}/${n}.png`)
-    const { input, rec } = build({ notOpened: files })
-    const result = await publish(input)
-    assert.notEqual(result.kind, 'bad_input')
-    assert.equal(rec.creates.length, 1, 'a review was made, not given up')
-    const body = (rec.creates[0] as CreatePendingReview).body
+  it('counts a folder of more than three files, so 600 long paths do not make the body long', async () => {
+    const folder = `assets/${'d'.repeat(150)}/`
+    const body = await folded({
+      notOpened: Array.from({ length: 600 }, (_, n) => `${folder}${n}.png`),
+    })
     assert.ok(body.length <= 60_000, `${body.length} characters`)
-    const more = /Reviewed from the diff only: .* and (\d+) more\./.exec(body)
-    assert.ok(more !== null, 'the footer counts the files it left out')
-    const left = Number(more?.[1])
-    assert.ok(left > 0 && left < 600)
-    assert.equal(body.split('assets/').length - 1, 600 - left, 'every file not counted is named')
+    assert.ok(body.includes(`- \`${folder}\`: 600 files\n`), body)
     assert.equal(readMarker(body, OWNER, OWNER), HEAD)
   })
 
@@ -250,12 +244,13 @@ describe('publish: what each decision does', () => {
     }
   })
 
-  it('says none when no lens ran and no file was skipped', async () => {
-    const { input, rec } = build({ lensesRan: [], notOpened: [] })
-    await publish(input)
-    const body = (rec.creates[0] as CreatePendingReview).body
-    assert.ok(body.includes('Lenses that ran: none.'))
-    assert.ok(body.includes('Reviewed from the diff only: none.'))
+  it('says nothing of checks or unread files when no lens ran and no file was skipped', async () => {
+    const body = await folded({ lensesRan: [], notOpened: [] })
+    assert.doesNotMatch(body, /Checked for|Also ran|Read only in the diff/)
+    assert.ok(
+      body.includes('<summary>About this review · all 3 files read in full</summary>'),
+      body,
+    )
   })
 
   it('drafts a needs-you review only when the draft is allowed', async () => {
@@ -374,17 +369,13 @@ describe('publish: what each decision does', () => {
 
   it('says in one fixed sentence, with a count, that a note set findings aside, and nothing else about it', async () => {
     const base = { fixed: [], open: [], moreFixed: 0, moreOpen: 0 }
-    assert.equal(noteAsideLine(1), "1 finding was set aside by the owner's note.")
-    assert.equal(noteAsideLine(3), "3 findings were set aside by the owner's note.")
-    assert.deepEqual(sinceLines({ ...base, noteAside: 2 }), [noteAsideLine(2)])
-    assert.deepEqual(sinceLines(base), [])
     const posted = build({ since: { ...base, noteAside: 2 } as never })
     assert.notEqual((await publish(posted.input)).kind, 'bad_input')
     const body = (posted.rec.creates[0] as CreatePendingReview).body
-    assert.ok(body.includes(noteAsideLine(2)))
+    assert.ok(body.includes('Set aside by a note of this repository: 2'))
     const none = build({ since: base as never })
     await publish(none.input)
-    assert.ok(!(none.rec.creates[0] as CreatePendingReview).body.includes('set aside'))
+    assert.doesNotMatch((none.rec.creates[0] as CreatePendingReview).body, /set aside/i)
   })
 
   it('refuses a note count that is not a positive whole number', async () => {
@@ -473,7 +464,7 @@ describe('publish: input it does not accept', () => {
     assert.equal(managed.rec.creates.length, 1)
     assert.ok(
       (managed.rec.creates[0] as CreatePendingReview).body.includes(
-        'checked and sent by @jdoe_acme · reviewed at',
+        `checked and sent by @jdoe_acme · ${HEAD}`,
       ),
     )
     const longest = build({ ownerLogin: 'j'.repeat(39), viewerLogin: 'j'.repeat(39) })
@@ -854,12 +845,14 @@ describe('publish: what is posted', () => {
     const sent = rec.creates[0] as CreatePendingReview
     assert.deepEqual(
       sent.comments.map((c) => c.body.split('\n')[0]),
-      ['**major: title b1**', '**nit: title n1**'],
+      ['💬 **title b1**', '🟡 **title n1**'],
     )
     assert.ok(sent.body.includes('title b2'))
     assert.ok(sent.body.includes('title d1'))
     assert.ok(sent.body.includes('title n2'))
-    assert.ok(!sent.body.includes('title b1'))
+    // a finding with a comment on its line is its title and a link; its text stays on the line
+    assert.ok(!sent.body.includes('body b1'))
+    assert.equal(sent.body.split('title b1').length, 2)
     if (r.kind === 'drafted') {
       assert.equal(r.inline, 2)
       assert.equal(r.inBody, 3)
@@ -935,7 +928,9 @@ describe('publish: what is posted', () => {
         nits: [],
       },
       lensesRan: [`lens${bad}`],
+      changedFiles: 3,
       notOpened: [`file${bad}`],
+      footerStyle: 'full',
     })
     assert.equal((await publish(input)).kind, 'drafted')
     const sent = rec.creates[0] as CreatePendingReview
@@ -1031,7 +1026,7 @@ describe('publish: what is posted', () => {
       ...Object.keys(input.job).map((k) => `job.${k}`),
       ...Object.keys(input.findings).map((k) => `findings.${k}`),
     ]
-    assert.ok(expected.length === 25)
+    assert.ok(expected.length === 26)
     for (const name of expected)
       assert.equal(counts.get(name), 1, `${name} read ${counts.get(name)} times`)
     assert.equal(counts.size, expected.length)
@@ -1060,6 +1055,7 @@ describe('publish: what is posted', () => {
         nits: [],
       },
       lensesRan: ['@everyone\n/approve'],
+      changedFiles: 3,
       notOpened: ['<!-- prowlet:reviewed-head=' + 'a'.repeat(40) + ' -->'],
     })
     await publish(input)
@@ -1126,9 +1122,7 @@ describe('publish: what is posted', () => {
     const full = general.filter((_, i) => body.includes(`general body ${i} `)).length
     assert.ok(full > 0 && full < 20)
     assert.ok(
-      body.includes(
-        `${20 - full} findings are shown by title only because the review is too long.`,
-      ),
+      body.includes(`This review is long, so ${20 - full} findings are shown by title only.`),
     )
     assert.equal(lastNonBlank(body), markerFor(HEAD))
   })
@@ -1137,6 +1131,30 @@ describe('publish: what is posted', () => {
     const { input, rec } = build()
     await publish(input)
     assert.ok(!(rec.creates[0] as CreatePendingReview).body.includes('title only'))
+  })
+
+  it('leaves the links out, and says so, rather than give up a review of very many findings', async () => {
+    for (const [count, length] of [
+      [399, 80],
+      [200, 150],
+    ] as const) {
+      const items = Array.from({ length: count }, (_, i) => {
+        // every file has the same name, so each place needs its folder to tell it from the others
+        const folder = `src/${String(i).padStart(3, '0')}`.padEnd(length - 8, 'd')
+        return clean(
+          finding(`k${i}`, { path: `${folder}/file.ts`, anchor: 'general', title: `ktitle${i}.` }),
+        )
+      })
+      const { input, rec } = build({
+        findings: { blocking: items, questions: [], dropped: [], nits: [] },
+      })
+      assert.equal((await publish(input)).kind, 'drafted', `${count} of ${length}`)
+      const body = (rec.creates[0] as CreatePendingReview).body
+      assert.ok(body.length <= 60_000)
+      assert.ok(body.includes('This review is long, so its places are not linked.'))
+      assert.doesNotMatch(body, /\]\(https:\/\/github\.com\/octo\/hello-world\/blob/)
+      for (let i = 0; i < count; i++) assert.ok(body.includes(`ktitle${i}`), `title ${i}`)
+    }
   })
 
   it('writes nothing and says so when even titles do not fit', async () => {
@@ -1161,7 +1179,7 @@ describe('publish: what is posted', () => {
     })
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
-    assert.ok(/`src\/a {7}b\.ts`/.test(body))
+    assert.ok(/\[`a {7}b\.ts`\]\(/.test(body), body)
     assert.ok(!/[\u00ad\u2060\u061c\u180e\u{e0000}-\u{e007f}]/u.test(body))
   })
 
@@ -1171,11 +1189,13 @@ describe('publish: what is posted', () => {
     const { input, rec } = build({
       findings: { blocking: [f], questions: [], dropped: [], nits: [] },
       lensesRan: ['x\u{2062}\u{3164}y'],
+      changedFiles: 3,
       notOpened: ['z\u{fe0f}\u{34f}w'],
+      footerStyle: 'full',
     })
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
-    assert.ok(body.includes('`src/a      b.ts`'), body)
+    assert.ok(body.includes('[`a      b.ts`]('), body)
     assert.ok(body.includes('`x  y`'))
     assert.ok(body.includes('`z  w`'))
     assert.ok(
@@ -1261,7 +1281,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
     const r = await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
     assert.equal(sent.comments.length, MAX_COMMENTS)
-    assert.equal(sent.comments[0]?.body.split('\n')[0], '**nit: nitty 0**')
+    assert.equal(sent.comments[0]?.body.split('\n')[0], '🟡 **nitty 0**')
     for (let i = MAX_COMMENTS; i < MAX_COMMENTS + 5; i++)
       assert.ok(sent.body.includes(`nitty ${i}`))
     assert.ok(!sent.body.includes('nitty 0**'))
@@ -1277,7 +1297,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
     })
     await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
-    assert.equal(sent.comments[0]?.body.split('\n')[0], '**major: title b1**')
+    assert.equal(sent.comments[0]?.body.split('\n')[0], '💬 **title b1**')
     assert.ok(sent.body.includes(`nitty ${MAX_COMMENTS - 1}`))
   })
 })
@@ -1440,7 +1460,7 @@ describe('publish: properties over many shapes', () => {
           l.startsWith('Drafted with PRowlet, checked and sent by @'),
         )
         assert.ok(footerAt >= 0)
-        assert.ok(lines[footerAt]?.endsWith(`reviewed at ${HEAD}`))
+        assert.ok(lines[footerAt]?.endsWith(` · ${HEAD}`))
         assert.equal(lastNonBlank(sent.body), markerFor(HEAD))
         assert.equal(sent.body.split('<!--').length - 1, 1)
         assert.equal(readMarker(sent.body, OWNER, OWNER), HEAD)
@@ -1493,7 +1513,7 @@ describe('publish: the folded map', () => {
     const sent = rec.creates[0] as CreatePendingReview
     assert.equal(
       sent.comments[0]?.body,
-      '**major: title F1**\n\nbody F1\n\nThe same problem also shows at `src/a.ts:40`.',
+      `💬 **title F1**\n\nbody F1\n\nThe same goes for [\`a.ts:40\`](https://github.com/${REPO}/blob/${HEAD}/src/a.ts#L40).`,
     )
   })
 
@@ -1572,11 +1592,11 @@ describe('[publishing] footer_style', () => {
     await publish(input)
     return (rec.creates[0] as CreatePendingReview).body
   }
-  const first = `Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`
-  const files = 'Reviewed from the diff only: `logo.png`, `pnpm-lock.yaml`.'
+  const first = `Drafted with PRowlet, checked and sent by @${OWNER} · ${HEAD}`
+  const checked = '**Checked for** bugs (1 found), security (nothing found)'
   const end = `\n\n${markerFor(HEAD)}`
 
-  it('full is the default: the passes and why each ran, on one line', async () => {
+  it('full is the default: the checks with the kinds of risky file, and a folded part about the review', async () => {
     const rest = { ...build().input }
     delete rest.footerStyle
     const rec = fakeWriter()
@@ -1587,24 +1607,35 @@ describe('[publishing] footer_style', () => {
       riskKinds: ['lockfile', 'ci'],
     })
     const body = (rec.creates[0] as CreatePendingReview).body
-    const line =
-      'Lenses: correctness, security (always); scrutiny (a CI file and a lockfile changed).'
-    assert.ok(body.endsWith(`${first}\n${line}\n${files}${end}`), body)
+    assert.ok(
+      body.endsWith(
+        `${first}\n${checked}, risky files (a CI file and a lockfile; nothing found)${end}`,
+      ),
+      body,
+    )
+    assert.ok(
+      body.includes('<summary>About this review · 1 of 3 files read in full</summary>'),
+      body,
+    )
   })
 
-  it('names is the footer as it was, and one_line is its first line alone', async () => {
+  it('names keeps the checks without the folded part, and one_line is its first line alone', async () => {
     const names = await bodyWith({ footerStyle: 'names' })
-    assert.ok(
-      names.endsWith(`${first}\nLenses that ran: \`correctness\`, \`security\`.\n${files}${end}`),
-      names,
-    )
+    assert.ok(names.endsWith(`${first}\n${checked}${end}`), names)
+    assert.doesNotMatch(names, /<details>/)
     const one = await bodyWith({ footerStyle: 'one_line' })
     assert.ok(one.endsWith(`${first}${end}`), one)
+    assert.doesNotMatch(one, /Checked for|<details>/)
+    // what was not read is said in every style
+    for (const body of [names, one])
+      assert.match(body, /^1 of 3 files was read in full, the other 2 only in the diff\.$/m)
+    for (const body of [names, one])
+      assert.match(body, /^Only in the diff: `logo\.png` and `pnpm-lock\.yaml`\.$/m)
   })
 
   it('names the reading pass when it opened something', async () => {
     const body = await bodyWith({ footerStyle: 'full', openedOnly: ['docs/a.md'] })
-    assert.ok(body.includes('(always); reading (documents or tests were still unopened).'), body)
+    assert.ok(body.includes('Also ran: reading (documents or tests were still unopened).'), body)
   })
 
   it('refuses a style or a kind it does not know', async () => {

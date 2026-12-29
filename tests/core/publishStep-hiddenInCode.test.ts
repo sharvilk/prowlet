@@ -2,7 +2,6 @@
 // scripted GitHub and a recording writer: the review is posted, never approved, and says where; a hidden character
 // anywhere else, or one that is part of steering text, still hands the pull request to its owner with nothing written.
 
-import { SCAN_LINE } from '../../src/core/approvalGates.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -12,6 +11,7 @@ import { markerFor } from '../../src/core/marker.js'
 import { OWNER } from '../fixtures/github.js'
 import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
+import { SCAN_HELD_SENTENCE, titleLine } from '../../src/core/reviewText.js'
 
 const BOM = String.fromCharCode(0xfeff)
 const ZWSP = String.fromCharCode(0x200b)
@@ -29,8 +29,12 @@ const diffOf = (line: string): string =>
   ].join('\n')
 
 const HIDDEN_DIFF = diffOf(`const BOM = '${BOM}'`)
-const PLACE =
-  'An invisible character (U+FEFF) is in `tests/bom.test.ts` at line 5; write it as an escape.'
+/** The place as the review lists it: the file's short name, linked to the line at the commit read. */
+const PLACE = new RegExp(
+  `\\n- An invisible character \\(U\\+FEFF\\) at \\[\`bom\\.test\\.ts:5\`\\]\\(https://github\\.com/[^)]*/blob/${HEAD}/tests/bom\\.test\\.ts#L5\\); write it as an escape\\.\\n`,
+)
+/** The title and the lead of a posted review of a change that adds an invisible character. */
+const SAID = `${titleLine('👀 This needs a person')}\n\nThe change adds invisible characters to code, so it is not approved.\n`
 const APPROVE: Setup = { publish: 'post', approve: true }
 
 describe('a pull request that adds a hidden character to code', () => {
@@ -40,11 +44,8 @@ describe('a pull request that adds a hidden character to code', () => {
     assert.deepEqual(t.w.approved(), [], 'no approval')
     assert.equal(t.w.commented().length, 1)
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes(`- ${PLACE}`), body)
-    assert.ok(
-      body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.hidden_in_code}.`),
-      body,
-    )
+    assert.match(body, PLACE)
+    assert.ok(body.startsWith(SAID), body)
     assert.equal(step.notification?.kind, 'posted')
     assert.equal(
       step.notification?.summary,
@@ -63,7 +64,7 @@ describe('a pull request that adds a hidden character to code', () => {
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [], 'no approval')
     assert.equal(t.w.commented().length, 1)
-    assert.ok((t.w.commented()[0]?.body ?? '').includes(`- ${PLACE}`))
+    assert.match(t.w.commented()[0]?.body ?? '', PLACE)
     assert.equal(step.notification?.kind, 'posted')
   })
 
@@ -118,7 +119,8 @@ describe('a pull request that adds a hidden character to code', () => {
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes(`- ${PLACE}`), body)
+    assert.match(body, PLACE)
+    assert.ok(body.startsWith(SAID), body)
     assert.ok(step.notification?.summary?.includes(HIDDEN_IN_CODE_NOTICE) ?? false)
   })
 
@@ -128,7 +130,8 @@ describe('a pull request that adds a hidden character to code', () => {
     assert.equal(t.w.created().length, 1)
     assert.deepEqual([t.w.commented(), t.w.approved()], [[], []])
     const body = t.w.created()[0]?.body ?? ''
-    assert.ok(body.includes(`- ${PLACE}`), body)
+    assert.match(body, PLACE)
+    assert.ok(body.startsWith(SAID), body)
     assert.equal(step.notification?.kind, 'draft_ready')
     assert.ok(step.notification?.summary?.includes(HIDDEN_IN_CODE_NOTICE) ?? false)
   })
@@ -143,7 +146,7 @@ describe('a pull request that adds a hidden character to code', () => {
     })
     await t.step()
     assert.equal(t.w.approved().length, 0)
-    assert.ok(t.w.commented()[0]?.body.includes(SCAN_LINE))
+    assert.ok(t.w.commented()[0]?.body.includes(SCAN_HELD_SENTENCE))
   })
 
   it('a hidden character in the description or in a commit message is never approved either', async () => {
@@ -158,7 +161,10 @@ describe('a pull request that adds a hidden character to code', () => {
       })
       await t.step()
       assert.equal(t.w.approved().length, 0)
-      assert.ok(t.w.commented()[0]?.body.includes(SCAN_LINE))
+      const body = t.w.commented()[0]?.body ?? ''
+      assert.ok(body.includes(SCAN_HELD_SENTENCE))
+      // what held it is a hidden character, which the review has to say: nothing there reads like an order
+      assert.match(body, /hidden characters/)
     }
   })
 })

@@ -29,9 +29,19 @@ import { nodeAppletFiles } from './ports/menubar.js'
 import { nodeWindow } from './ports/window.js'
 import { nodeWindowClient } from './ports/windowClient.js'
 
-function version(): string {
-  const manifest = new URL('../package.json', import.meta.url)
-  return (JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }).version
+type Manifest = { version: string; homepage?: string }
+
+function manifest(): Manifest {
+  const file = new URL('../package.json', import.meta.url)
+  return JSON.parse(readFileSync(file, 'utf8')) as Manifest
+}
+
+const version = (): string => manifest().version
+
+/** PRowlet's own page as the package states it, which its reviews link to. */
+function address(): { prowletAddress?: string } {
+  const page = manifest().homepage?.replace(/#readme$/, '')
+  return page === undefined ? {} : { prowletAddress: page }
 }
 
 /**
@@ -117,6 +127,7 @@ export function run(
         nodeVersion: process.versions.node,
         cliPath: fileURLToPath(new URL('../bin/prowlet.mjs', import.meta.url)),
         version: version(),
+        ...address(),
         files: nodeFiles,
         programs: nodeProgramFinder,
         terminal: nodeTerminal(),

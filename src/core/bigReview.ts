@@ -1058,6 +1058,7 @@ export function bigRead(done: BigDone, coverage: Coverage, unchecked: boolean): 
     lines,
     hold: holds.find(([applies]) => applies)?.[1] ?? null,
     partial: partial ? readCount : null,
+    read: { full: counts.full, lightly: counts.lighter, inPart: inPart.length },
     nothingLooked,
     inPart,
     outOfMoney: done.outOfMoney,

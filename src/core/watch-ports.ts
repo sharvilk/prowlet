@@ -168,6 +168,8 @@ export type KeptFinding = {
   endLine: number | null
   /** The finding's title and explanation, cleaned. */
   text: string
+  /** The one sentence that says what to change, cleaned, when the finding had one. It is not part of `text`, so it is in no fingerprint and no comparison of two findings. */
+  fix?: string
   /** The finding's diagram as kept, when it had one; `text` ends with it. It was never escaped for Markdown, so the page does not undo any escaping in it. A record made before this field has the diagram inside `text` only. */
   diagram?: string
   kept: boolean

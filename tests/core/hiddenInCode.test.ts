@@ -23,11 +23,12 @@ import {
 } from '../../src/core/prompts.js'
 import { decideWithSwitch } from '../../src/core/publication-policy.js'
 import type { Decision, PolicyInput } from '../../src/core/publication-types.js'
-import { asCleanedFinding, hiddenLines, publish } from '../../src/core/publisher.js'
+import { asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { CommentInput, DraftInput, LivePull } from '../../src/core/publisher.js'
 import { clearState, openApproval } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { finding } from '../findingFixtures.js'
+import { fileLink, writtenReview } from '../helpers/reviewBody.js'
 
 const F = (...cps: number[]): string => String.fromCodePoint(...cps)
 const ZWSP = F(0x200b)
@@ -504,21 +505,29 @@ describe('the decision for a pull request with hidden characters in added lines'
 
 describe('the review says where each hidden character is', () => {
   it('writes one fixed sentence per place, then how many more', () => {
-    assert.deepEqual(hiddenLines(null), [])
-    assert.deepEqual(hiddenLines({ places: [], more: 0 }), [])
-    assert.deepEqual(
-      hiddenLines({
+    for (const none of [null, { places: [], more: 0 }]) {
+      assert.ok(!writtenReview({ hidden: none }).includes('invisible'))
+    }
+    const body = writtenReview({
+      hidden: {
         places: [
           { path: 'tests/bom.test.ts', line: 5, cp: 0xfeff },
           { path: 'src/split.ts', line: 12, cp: 0x200b },
         ],
         more: 3,
-      }),
-      [
-        '- An invisible character (U+FEFF) is in `tests/bom.test.ts` at line 5; write it as an escape.',
-        '- An invisible character (U+200B) is in `src/split.ts` at line 12; write it as an escape.',
-        '- and 3 more',
-      ],
+      },
+    })
+    const at = (path: string, line: number): string =>
+      fileLink('octo/hello-world', 'a'.repeat(40), path, line)
+    assert.ok(
+      body.includes(
+        [
+          `- An invisible character (U+FEFF) at ${at('tests/bom.test.ts', 5)}; write it as an escape.`,
+          `- An invisible character (U+200B) at ${at('src/split.ts', 12)}; write it as an escape.`,
+          '- and 3 more',
+        ].join('\n'),
+      ),
+      body,
     )
   })
 
@@ -544,6 +553,7 @@ describe('the review says where each hidden character is', () => {
     findings: quiet,
     lensesRan: ['correctness', 'intent'],
     notOpened: [],
+    changedFiles: 3,
     deleted: [],
     binary: [],
     stateNotes: [],
@@ -554,6 +564,8 @@ describe('the review says where each hidden character is', () => {
     ...(hidden === undefined ? {} : { hidden }),
   })
   const places = { places: [{ path: 'tests/bom.test.ts', line: 5, cp: 0xfeff }], more: 2 }
+  /** The line that says where the one place is, up to what to do about it. */
+  const PLACE = `- An invisible character (U+FEFF) at ${fileLink(REPO, HEAD, 'tests/bom.test.ts', 5)}; write it as an escape.`
 
   it('a posted Comment carries them and the exact reason it is not approved', async () => {
     const w = fakeWriter()
@@ -566,13 +578,9 @@ describe('the review says where each hidden character is', () => {
     const outcome = await publish(input)
     assert.equal(outcome.kind, 'posted')
     const body = w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.includes(
-        '- An invisible character (U+FEFF) is in `tests/bom.test.ts` at line 5; write it as an escape.',
-      ),
-    )
+    assert.ok(body.includes(PLACE), body)
     assert.ok(body.includes('- and 2 more'))
-    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.hidden_in_code}.`))
+    assert.match(body, /^The change adds invisible characters to code, so it is not approved\.$/m)
     assert.ok(body.includes(markerFor(HEAD) ?? 'missing'))
     assert.equal(w.approved().length, 0)
   })
@@ -586,8 +594,8 @@ describe('the review says where each hidden character is', () => {
     const outcome = await publish(input)
     assert.equal(outcome.kind, 'drafted')
     const body = w.created()[0]?.body ?? ''
-    assert.ok(body.startsWith('PRowlet found no findings.'))
-    assert.ok(body.includes('`tests/bom.test.ts` at line 5; write it as an escape.'))
+    assert.ok(body.startsWith('### 👀 This needs a person\n'), body)
+    assert.ok(body.includes(PLACE), body)
   })
 
   it('a review without hidden characters carries no such line', async () => {
@@ -599,7 +607,7 @@ describe('the review says where each hidden character is', () => {
       lookUpPosted: () => Promise.resolve(null),
     } as unknown as CommentInput
     await publish(input)
-    assert.ok(!(w.commented()[0]?.body ?? '').includes('invisible character'))
+    assert.doesNotMatch(w.commented()[0]?.body ?? '', /invisible character|This needs a person/)
   })
 
   it('refuses a hidden field of the wrong shape, as it refuses any input of the wrong shape', async () => {
@@ -632,6 +640,8 @@ describe('the review says where each hidden character is', () => {
       lookUpPosted: () => Promise.resolve(null),
     } as unknown as CommentInput
     await publish(input)
-    assert.ok((w.commented()[0]?.body ?? '').includes('write it as an escape.'))
+    const body = w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(PLACE), body)
+    assert.match(body, /adds invisible characters to code, so it is not approved\./)
   })
 })
