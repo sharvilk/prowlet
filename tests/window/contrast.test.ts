@@ -175,8 +175,6 @@ describe('the colours of the window can be read', () => {
       ...marksOf('--mark'),
       ...marksOf('--acc'),
       // the bars and dots of the charts, the severity bars and the edges of the cards
-      'var(--amber-2)',
-      'var(--amber-3)',
       'var(--nit-bar)',
       'var(--bar-neutral)',
       'var(--owl-grey)',

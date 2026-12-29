@@ -207,10 +207,11 @@ flow('open', async ({ page }, step) => {
       'getComputedStyle(document.querySelector("#owl .o-scan")).animationName',
     )
     assert.equal(still, 'none')
-    const all = await page.eval<number>(
-      `[...document.querySelectorAll('*')].filter((e) => getComputedStyle(e).animationName !== 'none').length`,
+    // what stands before and after an element moves on its own, and only this list has it
+    const all = await page.eval<string>(
+      `document.getAnimations().map((a) => (a.animationName ?? a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? '')).join(', ')`,
     )
-    assert.equal(all, 0, 'something still animates under reduced motion')
+    assert.equal(all, '', 'something still moves under reduced motion')
     await page.reducedMotion(false)
   })
 })
@@ -3471,7 +3472,7 @@ flow('window layout', async ({ page, server }, step) => {
   }
 
   await step(
-    'at 200% zoom and in a short window nothing spills, is cut or turns faint',
+    'at 200% zoom, in a short window and at the usual size nothing spills, is cut or turns faint',
     async () => {
       const problems: string[] = []
       const look = async (where: string): Promise<void> => {
@@ -3486,10 +3487,11 @@ flow('window layout', async ({ page, server }, step) => {
         '#/posted/failed',
         '#/memory/acme/api',
       ]
-      // 1280 by 800 at 200% zoom, and the narrowest window at its least height
+      // 1280 by 800 at 200% zoom, the narrowest window at its least height, and the usual window
       for (const [width, height, zoom] of [
         [640, 400, 2],
         [420, 600, 1],
+        [1280, 800, 1],
       ] as const) {
         await page.viewport(width, height, zoom)
         for (const to of every) {

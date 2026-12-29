@@ -65,8 +65,6 @@
   --accent-tonal-bg: #123020; /* Primary button, green tag */
   --accent-tonal-text: #9deab9; /* Text on accent-tonal-bg, additions */
   --amber: #e9c46a; /* Needs you, majors, your call */
-  --amber-2: #b99a52; /* Too big (second amber) */
-  --amber-3: #8e7a48; /* Passes disagreed (third amber) */
   --coral: #ff8faf; /* Blockers, failures, queue growing */
   --blue: #8db8f0; /* Commented, minors, from people */
   --purple: #b9a7ff; /* Questions */
@@ -2032,7 +2030,9 @@ a.strip-cell:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation: none !important;
     transition: none !important;
   }

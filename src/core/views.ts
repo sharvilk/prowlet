@@ -1424,23 +1424,6 @@ export function usageAttemptDocument({
   return { ...attempt, at: iso(attempt.at) }
 }
 
-/** The days `failedByDay` counts. */
-export const FAILED_DAYS = 7
-
-/** Failed reviews per day of the owner's zone, the last `FAILED_DAYS` days, oldest first and today last, from when each failure was recorded. */
-export function failedByDay(
-  failedAt: readonly number[],
-  zone: string,
-  now: number,
-): { day: string; failed: number }[] {
-  const noon = startOfLocalDay(now, zone) + DAY_MS / 2
-  const days = failedAt.map((at) => localDay(at, zone))
-  return Array.from({ length: FAILED_DAYS }, (_, i) => {
-    const day = localDay(noon - (FAILED_DAYS - 1 - i) * DAY_MS, zone)
-    return { day, failed: days.filter((d) => d === day).length }
-  })
-}
-
 // ---------------------------------------------------------------------------------------------
 // settings
 

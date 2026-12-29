@@ -110,7 +110,7 @@ describe('the owl animations', () => {
     const at = css.indexOf('@media (prefers-reduced-motion: reduce)')
     assert.ok(at >= 0, 'a reduced-motion rule exists')
     const reduced = css.slice(at)
-    assert.match(reduced, /\*\s*\{[^}]*animation: none !important;/)
+    assert.match(reduced, /\*,\s*\*::before,\s*\*::after\s*\{[^}]*animation: none !important;/)
     // The sheets after this one add movement of their own; only an !important there could outrank the switch-off.
     const block = /@media \(prefers-reduced-motion: reduce\) \{\s*\*[^}]*\}\s*\}/g
     assert.equal(css.replace(block, '').match(/(animation|transition)[^;{}]*!important/g), null)

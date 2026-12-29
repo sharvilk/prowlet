@@ -3758,16 +3758,8 @@ describe('the figures, authors and failed days of the lists', () => {
     assert.deepEqual(pick((pull['jobs'] as Record<string, unknown>[])[0]), figures)
   })
 
-  it('counts failed reviews by day and says what each listed attempt took', async () => {
-    sent({ kind: 'failed', number: 9, counts: null, reviewId: null, createdAt: T0 - MIN })
-    sent({ kind: 'failed', number: 10, counts: null, reviewId: null, createdAt: T0 - 30 * HOUR })
+  it('says what each listed attempt took', async () => {
     const usage = await get('/api/usage')
-    const days = usage['failedByDay'] as { day: string; failed: number }[]
-    assert.equal(days.length, 7)
-    assert.deepEqual(days.slice(-2), [
-      { day: '2026-11-24', failed: 1 },
-      { day: '2026-11-25', failed: 1 },
-    ])
     const attempts = usage['attempts'] as Record<string, unknown>[]
     assert.equal(attempts[0]?.['tookMs'], 2 * MIN)
     assert.equal('jobId' in (attempts[0] as object), false)

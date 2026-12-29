@@ -9,10 +9,8 @@ import {
 } from '../../src/core/rowFigures.js'
 import type { PassUsage } from '../../src/core/usage.js'
 import { readInbox, usageView } from '../../src/core/views.js'
-import { failedByDay } from '../../src/core/views.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import {
-  LIST_FAILED_SINCE_SQL,
   PULL_AUTHORS_SQL,
   REVIEW_RUN_JOBS_SQL,
   REVIEW_RUN_USAGE_SQL,
@@ -393,24 +391,6 @@ describe('the figures of a listed pull request', () => {
   })
 })
 
-describe('failed reviews per day', () => {
-  it("cuts the days at the owner's midnight, today last", () => {
-    // 2026-11-25 07:59 and 08:01 UTC are either side of midnight in Los Angeles
-    const days = failedByDay(
-      [Date.parse('2026-11-25T07:59:00Z'), Date.parse('2026-11-25T08:01:00Z')],
-      'America/Los_Angeles',
-      NOW,
-    )
-    assert.equal(days.length, 7)
-    assert.deepEqual(days.slice(-2), [
-      { day: '2026-11-24', failed: 1 },
-      { day: '2026-11-25', failed: 1 },
-    ])
-    assert.equal(days[0]?.day, '2026-11-19')
-    assert.equal(days[0]?.failed, 0)
-  })
-})
-
 describe('what the figures read', () => {
   it('follows the rows asked for through indexes, never a scan of a table', async () => {
     const { DatabaseSync } = await import('node:sqlite')
@@ -427,7 +407,6 @@ describe('what the figures read', () => {
           [REVIEW_RUN_JOBS_SQL, '[1]'],
           [REVIEW_RUN_USAGE_SQL, '[1]'],
           [PULL_AUTHORS_SQL, '[["acme/api",1]]'],
-          [LIST_FAILED_SINCE_SQL, 0],
         ] as const) {
           const plan = db
             .prepare(`EXPLAIN QUERY PLAN ${sql}`)

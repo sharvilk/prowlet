@@ -1,7 +1,7 @@
 /**
  * What a page must not do at any size, found on the page as it is drawn: the page itself scrolling, text that spills or
- * is clipped with no ellipsis, text that is off the window with no way to scroll to it, two texts over each other, and
- * text under 4.5:1 against what is behind it. An expression for the page; it gives one line for each finding.
+ * is clipped with no ellipsis, text that is off the window with no way to scroll to it, two texts over each other, text
+ * under 9 px, and text under 4.5:1 against what is behind it. An expression for the page; it gives one line for each finding.
  */
 export const PROBLEMS = `(() => {
   const out = []
@@ -18,6 +18,7 @@ export const PROBLEMS = `(() => {
     if (!own && !e.matches('button,input,select,textarea')) continue
     const s = getComputedStyle(e)
     let r = e.getBoundingClientRect()
+    if (parseFloat(s.fontSize) < 9 && own) out.push('TINY ' + s.fontSize + ' ' + name(e))
     if (r.width <= 1) continue
     if (e.scrollWidth > e.clientWidth + 1 && s.display !== 'inline' && s.textOverflow !== 'ellipsis' && !['auto','scroll'].includes(s.overflowX) && !e.matches('input,textarea,select'))
       out.push('SPILL ' + (e.scrollWidth - e.clientWidth) + ' ' + name(e))

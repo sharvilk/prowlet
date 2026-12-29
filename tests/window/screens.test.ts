@@ -283,6 +283,32 @@ const inboxFor = (over: Row = {}) => ({
   ...over,
 })
 
+describe('Usage: a row of the attempts', () => {
+  it('has when, which pull request, how it ended, output tokens and cost, each under its own heading', () => {
+    const table = flat(screens.usageView(usageDoc(), NOW))
+      .filter((n) => n.tag === 'table')
+      .at(-1)
+    assert.ok(table)
+    const cells = (tag: string) =>
+      flat([table])
+        .filter((n) => n.tag === tag)
+        .map(textOf)
+    assert.deepEqual(cells('th'), ['When', 'Pull request', 'Result', 'Output tokens', 'Cost'])
+    const [when, pull, result, output, cost] = cells('td')
+    assert.match(when ?? '', /ago/)
+    assert.match(pull ?? '', /acme.*api.*#2/)
+    assert.equal(result, 'Completed')
+    assert.deepEqual([output, cost], ['1,200', '$1.50'])
+  })
+
+  it('says the exact date and time of an attempt when the pointer rests on it', () => {
+    const [time] = flat(screens.usageView(usageDoc(), NOW))
+      .filter((n) => n.tag === 'time')
+      .slice(-1)
+    assert.match(String(time?.attrs['title']), /^Dec \d+, 2026, \d+:\d\d.[AP]M$/)
+  })
+})
+
 describe('Activity: a note row', () => {
   it('names the repository alone, never a number, and is not a link', () => {
     const doc = {

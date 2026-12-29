@@ -743,7 +743,7 @@ function attemptsCard(doc, now, keys) {
                 h(
                   'tr',
                   {},
-                  h('td', { class: 'when' }, timeNode(a.at, now, true)),
+                  h('td', { class: 'when' }, timeNode(a.at, now, false)),
                   h(
                     'td',
                     { class: 'att-pull' },

@@ -132,8 +132,6 @@ import {
   newestWithCut,
   usageAttemptDocument,
   usageExtras,
-  failedByDay,
-  FAILED_DAYS,
   usageChartStart,
   attemptsStartingFrom,
   usageView,
@@ -421,7 +419,6 @@ export type ApiStore = Pick<
   | 'listReviewRuns'
   | 'isApprovalSettled'
   | 'listPullAuthors'
-  | 'listFailedSince'
   | 'listSkippedRequests'
 >
 
@@ -1127,12 +1124,6 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           reviewBudgetUsd: config.schedule.reviewBudgetUsd,
           truncated: view.attempts.length > USAGE_ATTEMPTS_SHOWN,
           attempts: attemptRows(store, view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN), now),
-          failedByDay: failedByDay(
-            // a day more than counted, so the oldest day is whole whatever the zone
-            store.listFailedSince(now - (FAILED_DAYS + 1) * DAY_MS),
-            zone,
-            now,
-          ),
           totals: {
             today: view.totals.today,
             last7Days: view.totals.last7Days,

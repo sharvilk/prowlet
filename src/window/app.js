@@ -964,6 +964,8 @@ async function tick() {
       shown = null
       frameShown = null
     }
+    // the status bar follows this very pulse, so the owl and the screen are read with it and say the same
+    if (stoppedOrStarted) reread = true
   } catch (error) {
     if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
     poll = pulseFailed(poll, Date.now())

@@ -970,7 +970,7 @@ describe('the page file', () => {
     assert.equal(/text-shadow|repeating-linear-gradient/.test(css), false)
     assert.match(
       css,
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*\s*\{\s*animation: none !important;/,
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{\s*animation: none !important;/,
     )
   })
 
@@ -3578,7 +3578,7 @@ describe('the frame as built', () => {
       assert.ok(reduced > 0)
       assert.match(
         own.slice(reduced).trim(),
-        /^@media \(prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation: none !important;[^}]*\}\s*\}$/,
+        /^@media \(prefers-reduced-motion: reduce\) \{\s*\*,\s*\*::before,\s*\*::after \{[^}]*animation: none !important;[^}]*\}\s*\}$/,
       )
       // Only an !important of its own could win over that rule, whichever sheet it is in.
       assert.equal(

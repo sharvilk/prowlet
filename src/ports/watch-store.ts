@@ -941,10 +941,6 @@ export const PULL_AUTHORS_SQL = `SELECT json_extract(w.value, '$[0]') AS repo, j
     (SELECT author FROM jobs WHERE repo = json_extract(w.value, '$[0]') AND number = json_extract(w.value, '$[1]')
       ORDER BY id DESC LIMIT 1) AS author
   FROM json_each(?) AS w`
-/** The statement behind `listFailedSince`; exported so a test can read its query plan. */
-export const LIST_FAILED_SINCE_SQL = `SELECT created_at FROM notifications INDEXED BY notifications_by_time
-  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind = 'failed' ORDER BY created_at`
-
 /** When PRowlet first found a pull request (see `pullFirstSeenAt`); the primary key makes it one lookup. */
 export const PULL_FIRST_SEEN_SQL =
   'SELECT first_seen_at AS first_seen FROM pr_checks WHERE repo = ? AND number = ?'
@@ -3850,10 +3846,6 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           ? []
           : [{ repo: String(row['repo']), number: Number(row['number']), author: row['author'] }],
       )
-    },
-
-    listFailedSince(since) {
-      return all(LIST_FAILED_SINCE_SQL, since).map((row) => row['created_at'] as number)
     },
 
     listArrivals(since) {

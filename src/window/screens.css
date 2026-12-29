@@ -201,9 +201,6 @@ a.pbtn {
 .attempts .when {
   white-space: nowrap;
 }
-.attempts .when .abs {
-  display: none;
-}
 .cost-plot {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

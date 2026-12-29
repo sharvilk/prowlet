@@ -1042,8 +1042,6 @@ export type WatchStore = NotificationStore & {
   listPullAuthors(
     pulls: readonly { repo: string; number: number }[],
   ): { repo: string; number: number; author: string }[]
-  /** When each failed review was recorded at or after `since`, oldest first (ms): the rows `countNotificationsSince` counts as failed. */
-  listFailedSince(since: number): number[]
   /** Every stored pass of one job, every attempt, oldest first; read through the job's own key, not the time. */
   listJobUsage(jobId: number): StoredPassUsage[]
   /**

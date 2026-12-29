@@ -286,7 +286,7 @@ export function timeNode(iso, now, withDate) {
   if (words === '') return null
   return h(
     'time',
-    { datetime: iso },
+    { datetime: iso, title: absoluteTime(iso) },
     words,
     withDate ? h('span', { class: 'abs' }, absoluteTime(iso)) : null,
   )

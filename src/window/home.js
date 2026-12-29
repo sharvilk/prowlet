@@ -1283,6 +1283,8 @@ function endedCard(inbox) {
     ([key, words, tone]) => [words, tone, key === 'left' ? left : done[key]],
   )
   const total = rows.reduce((sum, [, , n]) => sum + n, 0)
+  // a review that failed was not finished without its owner: nobody finished it
+  const without = total - left - done.failed
   return h(
     'section',
     {
@@ -1295,9 +1297,7 @@ function endedCard(inbox) {
       'div',
       { class: 'hm-head' },
       h('h2', { id: 'done-h' }, 'Ended today'),
-      total === 0
-        ? null
-        : h('span', { class: 'card-aside' }, `${number(total - left)} without you`),
+      total === 0 ? null : h('span', { class: 'card-aside' }, `${number(without)} without you`),
     ),
     total === 0
       ? h('p', { class: 'hm-quiet' }, 'No review has ended today.')

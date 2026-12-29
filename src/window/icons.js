@@ -42,8 +42,6 @@ const PATHS = {
   chevron: ['m9 6 6 6-6 6'],
 }
 
-export const ICON_NAMES = Object.keys(PATHS)
-
 /** The drawing of `name`, `size` px square; an unknown name draws nothing. */
 export function icon(name, size = 15) {
   return h(
