@@ -1155,3 +1155,21 @@ describe('the palette keys and list', () => {
     assert.ok(said(nodes).includes('<img src=x'))
   })
 })
+
+describe('Settings: reviews at once', () => {
+  it('has a row with the number beside the other schedule settings, 1 when the service sends none', () => {
+    for (const [sent, shown] of [
+      [undefined, '1'],
+      [3, '3'],
+    ] as const) {
+      const doc = settingsDoc()
+      const schedule = sent === undefined ? doc.schedule : { ...doc.schedule, reviewsAtOnce: sent }
+      const rows = byClass(screens.settingsView({ ...doc, schedule }), 'set-row')
+      const row = rows.find((r) => textOf(r).includes('schedule.reviews_at_once'))
+      assert.ok(row, 'no row')
+      assert.ok(textOf(row).includes('Reviews at once'))
+      assert.ok(textOf(row).includes(shown))
+      assert.ok(textOf(row).includes('The most reviews that run at the same time.'))
+    }
+  })
+})

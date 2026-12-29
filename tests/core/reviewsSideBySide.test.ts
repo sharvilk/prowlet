@@ -133,12 +133,27 @@ describe('reviews side by side', () => {
         },
         () => {
           assert.deepEqual(s.numbers(), [1, 3])
+          // kept for "Next in line": which one waits, and behind which
+          const store = w.opened.at(-1)!
+          const id = (n: number): number => store.listPullJobs('acme/api', n, 1)[0]!.id
+          assert.deepEqual(store.getState().bigWait, { behind: id(1), ids: [id(2)] })
           s.at(1).end()
         },
         () => assert.deepEqual(s.numbers(), [2, 3]),
       ],
     )
     assert.equal(s.states(), '#1 done, #2 queued, #3 queued')
+  })
+
+  it('leads a review’s console lines with its pull request, not with an older pass’s summary', async () => {
+    const two = await s.start(placesConfig(2), queue(1, 2), [
+      () => s.at(1).end(),
+      () => s.at(2).end(),
+      nothing,
+    ])
+    const lines = two.out.split('\n').filter((line) => line.includes('review: acme/api#'))
+    assert.ok(lines.length >= 2, two.out)
+    for (const line of lines) assert.match(line, /^review: acme\/api#[12] /)
   })
 
   it('applies a changed config.toml only once nothing is under review, and starts nothing until then', async () => {

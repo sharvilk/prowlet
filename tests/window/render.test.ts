@@ -2621,6 +2621,36 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     })
   })
 
+  describe('several reviews at once', () => {
+    const bar = (over: Record<string, unknown>): string =>
+      build(render.statusBarView({ ...health, ...over })).texts.join('|')
+
+    it('counts them of the places, and says reviews once several were cut off', () => {
+      const queue = { ...health.queue, reviewing: 2 }
+      assert.match(bar({ places: 3, queue }), /\|2 of 3 reviewing/)
+      // a number lowered while they run
+      assert.doesNotMatch(bar({ places: 3, queue: { ...queue, reviewing: 4 } }), / of 3/)
+      assert.doesNotMatch(bar({ queue }), / of /)
+      const stopped = { service: { running: false, pid: null }, interrupted: true, queue }
+      assert.match(bar({ ...stopped, places: 3 }), /stopped while reviews were running/)
+      assert.match(bar(stopped), /stopped while a review was running/)
+    })
+
+    it('adds why a queued review waits', () => {
+      for (const [waits, said] of [
+        ['places', 'waits for a free place'],
+        ['same_pull', 'waits for its review now running'],
+        ['big', 'waits for the big review now running'],
+        ['own_place', 'your own, leaving one place free'],
+      ]) {
+        const review = { state: 'queued', place: 2, waits }
+        assert.equal(render.reviewWords(review), `Queued for review · place 2 · ${said}`)
+      }
+      const unknown = { state: 'queued', place: 2, waits: 'constructor' }
+      assert.equal(render.reviewWords(unknown), 'Queued for review · place 2')
+    })
+  })
+
   describe('the status bar', () => {
     const words = (over: Record<string, unknown>): string =>
       build(render.statusBarView({ ...health, ...over })).texts.join('|')
