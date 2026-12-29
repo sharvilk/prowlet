@@ -84,6 +84,36 @@ describe('reviews side by side', () => {
     assert.ok(sweeps.filter((running) => running === 2).length >= 2, sweeps.join())
   })
 
+  it('sweeps by the retention settings of a changed config.toml that waits for the reviews to end', async () => {
+    const used: string[] = []
+    w.gh.date = () => w.clock.now()
+    const setup = (): void => {
+      queue(1, 2)()
+      const store = w.opened.at(-1)!
+      const set = store.setRetention.bind(store)
+      const sweep = store.sweepRetention.bind(store)
+      let rows: number | null = null
+      store.setRetention = (limits) => {
+        rows = limits.historyRowsKept
+        set(limits)
+      }
+      store.sweepRetention = (at, days) => {
+        used.push(`${days}/${rows}`)
+        return sweep(at, days)
+      }
+    }
+    const changed = `${placesConfig(2)}[rereview]\nkeep_review_days = 30\n[limits]\nhistory_rows_kept = 0\n`
+    await s.start(
+      placesConfig(2),
+      setup,
+      [(booted) => booted.configure(changed), nothing, nothing],
+      {
+        every: 61 * MIN,
+      },
+    )
+    assert.equal(used.at(-1), '30/null', used.join())
+  })
+
   // #1 is posted and then pushed while #2 is still under review; `change` is config.toml from the push on
   for (const [name, change, followsUp] of [
     ['queues a follow-up', (config: string) => config, true],

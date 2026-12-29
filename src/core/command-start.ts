@@ -317,11 +317,17 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   const sweeper = createRetentionSweeper({
     store,
     clock,
-    keepReviewDays: () => state.config.rereview.keepReviewDays,
+    keepReviewDays: () => (deferred ?? state.config).rereview.keepReviewDays,
     say,
     watch: clockWatch,
   })
   let prefix = 'pass: nothing new'
+  // The sweep removes by config.toml as it reads now, also while a change waits for the reviews to end.
+  const sweep = (): void => {
+    if (dry) return
+    store.setRetention((deferred ?? state.config).limits)
+    sweeper.run()
+  }
   // The service log is cut down when the loop first turns and then at most once a day; a failure is told once.
   let nextLogBoundAt = 0
   let logBoundFailed = false
@@ -534,7 +540,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     async watch() {
       // between turns, once GitHub has answered and agrees with the clock; never in a dry run
       // beside reviews under way too: a long queue must not hold it off (retentionSweeper.ts)
-      if (!dry) sweeper.run()
+      sweep()
       await turn()
       await boundLog()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
@@ -548,7 +554,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
       // the responses of this pass may be what made the skew fresh, so a sweep follows them whatever the poll interval
-      if (!dry) sweeper.run()
+      sweep()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
       // Nothing is written under the old pin once config.toml names another account.
