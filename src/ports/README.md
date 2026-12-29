@@ -1239,6 +1239,7 @@ commits uses the same rules. The review runner is its first caller and behaves a
  prepare(owner, name, number, head, base)
     ─► clone folder there? no ─► store at or over its cap ─► refused       gh not found / not a valid login ─► refused
                                ─► git clone --bare --no-tags (temporary sibling, renamed in)
+                               (one at a time for a folder: who waited finds the clone, and makes no other)
     ─► git rev-parse --is-bare-repository      not "true" ─► refused: the clone is damaged, remove it
     ─► cloneUse.enter(clone)                   counts this use; waits if the clone is being tidied
     ─► head in the clone? yes ─► git update-ref refs/prowlet/hold/<id>-pull <head>   (so every object in use is referenced, against a gc that starts later)

@@ -68,19 +68,20 @@ const GIT_PASS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'LOGNAME',
 /** A tidy may take this long; a use of the clone that starts meanwhile waits for it. */
 const TIDY_TIMEOUT_MS = 5 * 60_000
 // Two reviews of one repository fetch the default branch's tip into the same ref, and git refuses the second while the
-// first holds its lock: fetches into one ref of one clone go one at a time, whichever part of the service asks.
-const fetching = new Map<string, { desk: Desk; users: number }>()
+// first holds its lock: fetches into one ref of one clone go one at a time, whichever part of the service asks. Two
+// first reviews of one repository would both clone it and keep one, so making a clone goes in turn too.
+const turns = new Map<string, { desk: Desk; users: number }>()
 
 async function inTurn<T>(into: string, work: () => Promise<T>): Promise<T> {
-  const ref = fetching.get(into) ?? { desk: createDesk(), users: 0 }
-  fetching.set(into, ref)
+  const ref = turns.get(into) ?? { desk: createDesk(), users: 0 }
+  turns.set(into, ref)
   ref.users++
   const release = await ref.desk.take()
   try {
     return await work()
   } finally {
     release()
-    if (--ref.users === 0) fetching.delete(into)
+    if (--ref.users === 0) turns.delete(into)
   }
 }
 
@@ -375,6 +376,65 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     return held.code === 0 ? null : refuse('the commit could not be held in the local clone')
   }
 
+  /** Makes the clone when there is none. Null when there is one now; else why the `prepare` ends here. */
+  const cloneMissing = async (
+    pull: PullCommits,
+    dir: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{ ok: false; failure: RepoFailure } | null> => {
+    if (await isFolder(dir)) return null
+    if (signal?.aborted) return cancelled
+    if (deps.maxClonesBytes !== null) {
+      let used: number
+      try {
+        used = await folderBytes(deps.clonesDir)
+      } catch {
+        return refuse(
+          'the clone store could not be measured: not making a new clone; check that every folder under the clones folder is readable',
+        )
+      }
+      if (used >= deps.maxClonesBytes) {
+        return refuse(
+          `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not making a new clone; raise [clones] max_gib in config.toml or remove clones you no longer need`,
+        )
+      }
+    }
+    const auth = await signIn()
+    if ('refusal' in auth) return refuse(auth.refusal)
+    if (signal?.aborted) return cancelled
+    let aborted = false
+    let made: boolean
+    try {
+      made = await makeClone(deps.clonesDir, dir, async (tempDir, ownerDir) => {
+        const cloned = await git(
+          null,
+          [
+            'clone',
+            '--bare',
+            '--no-tags',
+            '--quiet',
+            '--',
+            remoteUrl(pull.owner.toLowerCase(), pull.name.toLowerCase()),
+            tempDir,
+          ],
+          {
+            ...(signal ? { signal } : {}),
+            credential: auth.args,
+            cwd: ownerDir,
+            timeoutMs: deps.timeouts.cloneMs,
+          },
+        )
+        aborted = cloned.aborted || signal?.aborted === true
+        return !aborted && cloned.code === 0
+      })
+    } catch {
+      return refuse('the clone store could not be prepared')
+    }
+    if (aborted || signal?.aborted) return cancelled
+    if (!made) return refuse('the repository could not be cloned')
+    return null
+  }
+
   const prepareIn = async (
     pull: PullCommits,
     dir: string,
@@ -385,54 +445,10 @@ export function createRepoAccess(deps: RepoAccessDeps): RepoAccess {
     const pullRef = `${HOLD_REFS}/${holdId}-pull`
     const baseRef = `${HOLD_REFS}/${holdId}-base`
     if (!(await isFolder(dir))) {
-      if (deps.maxClonesBytes !== null) {
-        let used: number
-        try {
-          used = await folderBytes(deps.clonesDir)
-        } catch {
-          return refuse(
-            'the clone store could not be measured: not making a new clone; check that every folder under the clones folder is readable',
-          )
-        }
-        if (used >= deps.maxClonesBytes) {
-          return refuse(
-            `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not making a new clone; raise [clones] max_gib in config.toml or remove clones you no longer need`,
-          )
-        }
-      }
-      const auth = await signIn()
-      if ('refusal' in auth) return refuse(auth.refusal)
-      if (signal?.aborted) return cancelled
-      let aborted = false
-      let made: boolean
-      try {
-        made = await makeClone(deps.clonesDir, dir, async (tempDir, ownerDir) => {
-          const cloned = await git(
-            null,
-            [
-              'clone',
-              '--bare',
-              '--no-tags',
-              '--quiet',
-              '--',
-              remoteUrl(pull.owner.toLowerCase(), pull.name.toLowerCase()),
-              tempDir,
-            ],
-            {
-              ...(signal ? { signal } : {}),
-              credential: auth.args,
-              cwd: ownerDir,
-              timeoutMs: deps.timeouts.cloneMs,
-            },
-          )
-          aborted = cloned.aborted || signal?.aborted === true
-          return !aborted && cloned.code === 0
-        })
-      } catch {
-        return refuse('the clone store could not be prepared')
-      }
-      if (aborted || signal?.aborted) return cancelled
-      if (!made) return refuse('the repository could not be cloned')
+      // Looked at again in turn: another review may have cloned it meanwhile, and the size of the store is read
+      // after that clone is written.
+      const stopped = await inTurn(dir, () => cloneMissing(pull, dir, signal))
+      if (stopped !== null) return stopped
     }
 
     const checked = await git(dir, ['rev-parse', '--is-bare-repository'], {
