@@ -93,7 +93,7 @@ const ON_A_PULL = "!!document.querySelector('#screen [role=tablist]')"
 /** Nothing on the screen is wider than the window or runs out of its row. */
 const fits = async (page: Page): Promise<void> => {
   const wide = await page.eval<string[]>(
-    `[document.documentElement, ...document.querySelectorAll('#screen .lrow, #screen .lgroup-h, #screen .chips, #screen .panel')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth).slice(0, 5)`,
+    `[document.documentElement, ...document.querySelectorAll('#screen .lrow, #screen .lgroup-h, #screen .chips, #screen .lcard, #screen .panel')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth).slice(0, 5)`,
   )
   assert.deepEqual(wide, [])
 }
@@ -1328,7 +1328,7 @@ flow(
           `[...document.querySelectorAll('.lgroup .grp-n')].map((e) => e.innerText)`,
         )
         const rows = await page.eval<number[]>(
-          `[...document.querySelectorAll('.lgroup')].map((g) => g.querySelectorAll('.lrows > li').length)`,
+          `[...document.querySelectorAll('.lgroup')].map((g) => g.querySelectorAll('tr.lrow').length)`,
         )
         assert.deepEqual(counts, rows.map(String), 'a group count differs from the rows under it')
       })
@@ -2543,7 +2543,7 @@ flow(
 flow('backlog', async ({ page, server }, step) => {
   const rows = (): Promise<string[]> =>
     page.eval<string[]>(
-      `[...document.querySelectorAll('#screen li.lrow.brow')].map((r) => r.innerText)`,
+      `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText)`,
     )
   await step(
     "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
@@ -2584,7 +2584,6 @@ flow('backlog', async ({ page, server }, step) => {
     async () => {
       const job = server.store.listJobs(['backlog']).find((j) => j.number === NUMBERS.backlog)
       assert.ok(job)
-      await page.click(`summary[data-key="menu-${job.id}"]`)
       await page.click(`button[data-key="review-${job.id}"]`)
       await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
       const dialog = await page.text('#confirm')
@@ -2595,7 +2594,6 @@ flow('backlog', async ({ page, server }, step) => {
         1,
         'cancel changes nothing',
       )
-      await page.click(`summary[data-key="menu-${job.id}"]`)
       await page.click(`button[data-key="review-${job.id}"]`)
       await confirmAndWait(page)
       await waitNotice(page, 'queued')
@@ -2608,7 +2606,7 @@ flow('backlog', async ({ page, server }, step) => {
         1,
       )
       await page.waitFor(
-        `document.querySelectorAll('#screen li.lrow.brow').length === 3`,
+        `document.querySelectorAll('#screen tr.lrow.brow').length === 3`,
         'the row to leave',
       )
       assert.ok(!(await rows()).join('\n').includes(`#${NUMBERS.backlog}`))
@@ -2709,7 +2707,7 @@ flow('window sizes', async ({ page }, step) => {
       await page.shot(`size-${width}-backlog`)
       assert.equal(
         await page.eval<number>(
-          `[...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.scrollWidth > r.clientWidth + 1).length`,
+          `[...document.querySelectorAll('#screen tr.lrow.brow')].filter((r) => r.scrollWidth > r.clientWidth + 1).length`,
         ),
         0,
         'a Backlog row overflows',
@@ -2806,15 +2804,15 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
           titles: string[]
         }>(`(() => {
         const box = (e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right } }
-        const head = [...document.querySelector('#screen li.lhead.brow').children].map(box)
-        const rows = [...document.querySelectorAll('#screen li.lrow.brow')].map((r) => [...r.children].map(box))
-        const clipped = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => w.scrollHeight > w.clientHeight + 1).map((w) => w.title)
-        const outside = [...document.querySelectorAll('#screen li.lrow.brow')].filter((r) => r.querySelector('summary').getBoundingClientRect().right > r.getBoundingClientRect().right - 8).map((r) => r.innerText)
-        const barred = [...document.querySelectorAll('#screen li.lrow.brow .bwhy')].filter((w) => parseFloat(getComputedStyle(w).borderLeftWidth) > 0).length
-        const titles = [...document.querySelectorAll('#screen li.lrow.brow .ttl')].filter((w) => w.scrollHeight > w.clientHeight + 1 || w.scrollWidth > w.clientWidth + 1).map((w) => w.title)
+        const head = [...document.querySelector('#screen tr.lhead.brow').children].map(box)
+        const rows = [...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => [...r.children].map(box))
+        const clipped = [...document.querySelectorAll('#screen tr.lrow.brow .bwhy')].filter((w) => w.scrollHeight > w.clientHeight + 1).map((w) => w.title)
+        const outside = [...document.querySelectorAll('#screen tr.lrow.brow')].filter((r) => r.querySelector('.c-go > :last-child').getBoundingClientRect().right > r.getBoundingClientRect().right - 8).map((r) => r.innerText)
+        const barred = [...document.querySelectorAll('#screen tr.lrow.brow .bwhy')].filter((w) => parseFloat(getComputedStyle(w).borderLeftWidth) > 0).length
+        const titles = [...document.querySelectorAll('#screen tr.lrow.brow .ttl')].filter((w) => w.scrollHeight > w.clientHeight + 1 || w.scrollWidth > w.clientWidth + 1).map((w) => w.title)
         return { head, rows, clipped, outside, barred, titles }
       })()`)
-        assert.equal(grid.head.length, 6)
+        assert.equal(grid.head.length, 4)
         for (const [i, cell] of grid.head.entries())
           for (const row of grid.rows)
             assert.ok(
@@ -2823,7 +2821,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
             )
         assert.deepEqual(grid.clipped, [], `a reason is cut at ${width}`)
         assert.deepEqual(grid.titles, [], `a title is cut at ${width}`)
-        assert.deepEqual(grid.outside, [], `the Actions button leaves its row at ${width}`)
+        assert.deepEqual(grid.outside, [], `a row's buttons leave it at ${width}`)
         assert.equal(grid.barred, 0, 'a reason carries the Needs you reason bar')
         await page.shot(`backlog-${width}`)
       },
@@ -2892,16 +2890,16 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
       },
     )
   }
-  await step('at 1024 the row menu button says Actions and nothing else', async () => {
+  await step('at 1024 a Backlog row says Review now, and names its cells', async () => {
     await page.viewport(1024, 900)
     await go(page, '#/backlog', title('Backlog'))
     const words = await page.eval<string[]>(
-      `[...document.querySelectorAll('#screen li.lrow.brow .row-menu > summary')].map((s) => [...s.childNodes].filter((n) => n.nodeType === 3 || !n.classList.contains('sr') || n.getBoundingClientRect().width > 2).map((n) => n.textContent).join('').replace(/\\s+/g, ' ').trim())`,
+      `[...document.querySelectorAll('#screen tr.lrow.brow button[data-action="review-again"]')].map((s) => s.childNodes[0].textContent.trim())`,
     )
     assert.ok(words.length > 0, 'the Backlog has rows')
-    for (const w of words) assert.equal(w, 'Actions', `the button shows "${w}"`)
+    for (const w of words) assert.equal(w, 'Review now', `the button shows "${w}"`)
     const labelled = await page.eval<string>(
-      `document.querySelector('#screen li.lrow.brow .bwhy').innerText`,
+      `document.querySelector('#screen tr.lrow.brow .bwhy').innerText`,
     )
     assert.match(labelled, /^Why: /, 'the stacked row labels its cells')
   })
@@ -3505,7 +3503,7 @@ flow('window layout', async ({ page, server }, step) => {
     assert.ok(seen.home >= 0 && seen.page === 0, `Home is at ${seen.home}`)
   })
   await step(
-    'a stacked group row is the reference line, the title, the finding and the counts',
+    'a group row is the reference line, the title, the counts with the author, and the finding',
     async () => {
       await page.viewport(1280, 800)
       await show('#/needs-you/blockers')
@@ -3525,7 +3523,7 @@ flow('window layout', async ({ page, server }, step) => {
         lines['title']! > lines['ref']! && lines['counts']! > lines['title']!,
         JSON.stringify(lines),
       )
-      assert.ok(lines['height']! <= 115, `a row is ${lines['height']} px high`)
+      assert.ok(lines['height']! <= 130, `a row is ${lines['height']} px high`)
     },
   )
   await step('View all stays on the first line of the list tabs, five tabs or six', async () => {
@@ -3652,11 +3650,14 @@ flow('bots', async ({ page, server }, step) => {
     skipped('acme/web', 902, 90 * MIN)
     skipped(LONG_REPO, 903, 3000 * MIN)
     await page.click('#refresh')
-    await page.waitFor('document.querySelectorAll("#screen li.botrow").length === 3', 'the rows')
+    await page.waitFor(
+      'document.querySelectorAll("#screen tr.lrow.botrow").length === 3',
+      'the rows',
+    )
     await has(page, 'PRowlet does not review these')
     await has(page, 'a bot opened it')
     assert.equal(
-      await page.eval('document.querySelector("#screen li.botrow a").href'),
+      await page.eval('document.querySelector("#screen tr.lrow.botrow a").href'),
       'https://github.com/acme/api/pull/901',
     )
   })
@@ -3700,13 +3701,13 @@ flow('people', async ({ page, server }, step) => {
     await go(page, '#/people', title('People'))
   })
   await step('a row menu dismisses its pull request after asking', async () => {
-    const rows = (): Promise<number> => page.count('#screen .agroup li.lrow')
+    const rows = (): Promise<number> => page.count('#screen .agroup tr.lrow')
     const before = await rows()
-    await page.click('#screen .agroup li.lrow details.row-menu summary')
-    await page.click('#screen .agroup li.lrow details[open] button[data-action="dismiss"]')
+    await page.click('#screen .agroup tr.lrow details.row-menu summary')
+    await page.click('#screen .agroup tr.lrow details[open] button[data-action="dismiss"]')
     await confirmAndWait(page)
     await page.waitFor(
-      `document.querySelectorAll('#screen .agroup li.lrow').length === ${before - 1}`,
+      `document.querySelectorAll('#screen .agroup tr.lrow').length === ${before - 1}`,
       'the row to leave',
     )
   })
