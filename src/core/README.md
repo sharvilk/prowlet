@@ -592,7 +592,8 @@ when a review last recorded each).
 
 - A retry waits for the reviews that ran beside the failure. A job whose review failed as `ordinary` while others ran
   is not claimed again until all of those have ended (`resting` in `watcher.ts`, kept in memory). Without this, a quick
-  review beside a slow one could use up its three attempts before the slow one had failed once.
+  review beside a slow one could use up its three attempts before the slow one had failed once. A job the start could
+  not put back is not one of those: it stays under review until a later start, so nothing waits for it.
 
 ```text
  2 places, both pull requests fail at once:   A1 counts, B1 noted ─► A2 counts, B2 noted: the 4th, paused

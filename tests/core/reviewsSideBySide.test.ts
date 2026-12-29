@@ -144,6 +144,21 @@ describe('reviews side by side', () => {
     assert.equal(s.states(), '#1 reviewing, #2 queued, #3 done')
   })
 
+  it('tries a failed job again beside one a killed service left, which never ends', async () => {
+    let held = 0
+    const setup = (): void => {
+      s.queued(1)
+      s.queued(2)
+      held = w.opened.at(-1)!.claimNext(T0)!.id
+    }
+    await s.start(
+      placesConfig(3),
+      setup,
+      [() => s.at(2).end(failing('timeout')), () => {}, () => assert.deepEqual(s.numbers(), [2])],
+      { reclaim: () => ({ ...NOTHING_RECLAIMED, heldJobs: [held] }) },
+    )
+  })
+
   it('runs one at a time with one place', async () => {
     const service = s.start(placesConfig(1), queue(1, 2), [], { stopAt: 1 })
     for (const n of [1, 2]) {

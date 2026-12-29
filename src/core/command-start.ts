@@ -281,8 +281,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   forgetIdentity(state)
   const held = await reclaimKilledPasses(state)
-  atOnce.held = held
   releaseInterruptedReviews(state, held)
+  // whatever is still claimed now stays claimed until a later start: a run that may still be going, or an approval
+  atOnce.held = store.listJobs(['reviewing']).map((job) => job.id)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
   // This process holds the lock, so the lock's holder is its own id. `prowlet ask` answers only when the holder is the

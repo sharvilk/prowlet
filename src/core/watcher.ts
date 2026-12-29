@@ -1054,8 +1054,9 @@ function holdOwn(deps: WatchDeps, login: string, now: number): number[] {
  * requests passed over because of it, kept until it ends; `id` counts only while that job is under review. `resting`
  * holds each job whose review failed while others ran, with those others' jobs: it is not claimed again until all of
  * them have ended, so that a retry never runs through a job's attempts while the reviews beside it cannot yet say
- * whether something shared is wrong. `held` is what the start found it could not put back, since a killed service's
- * `claude` run may still be going.
+ * whether something shared is wrong. `held` is what was still under review once the start had put back what it could: a
+ * killed service's `claude` run may still be going, or an approval could not be recorded. Nothing rests until one of
+ * those ends.
  */
 export type AtOnce = {
   id: number | null

@@ -1612,7 +1612,12 @@ export async function claimAndReview(
   }
   const final = store.releaseClaim(job.jobId, now, reason, config.retries.claimAttempts, failed)
   if (final === 'requeued' && aside.atOnce !== undefined) {
-    const others = store.listJobs(['reviewing']).map((other) => other.id)
+    // one the start could not put back never ends here, so nothing waits for it
+    const stuck = aside.atOnce.held
+    const others = store
+      .listJobs(['reviewing'])
+      .map((other) => other.id)
+      .filter((id) => !stuck.includes(id))
     if (others.length > 0) aside.atOnce.resting.set(job.jobId, new Set(others))
   }
   const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${attemptCount(config.retries.claimAttempts)}` : ''}`
