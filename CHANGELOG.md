@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.26] - 2026-12-29
+
 ### Changed
 
 - A point already answered under one of PRowlet's comments gets no second comment when a later review repeats it word
