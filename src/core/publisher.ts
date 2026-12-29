@@ -333,6 +333,8 @@ type Shared = {
   viewerLogin: string
   /** The pull request's state, read at publish time; empty when there is nothing to say. */
   stateNotes: readonly StateNote[]
+  /** An approval is held for when running checks pass; only then does the review say that one follows. */
+  approvalFollows?: true
   /** How the earlier findings stand; absent when the pull request had none. */
   since?: Since
   /** Set when the owner was asked only through a team: that team's plain slug, or null when there is none to name. */
@@ -771,12 +773,14 @@ function bodyFor(input: ReadInput, attempt: Plan, marker: string, posted: boolea
   const everything = render(input, attempt, marker, posted, whole)
   if (everything.length <= MAX_BODY_CHARS) return everything
   // Every finding by title; the count in the notice is the largest it can be, so a budget made with it always holds.
+  let unlinked: { unlinked?: true } = {}
   const titles = (files: number, nitLimit: number): number =>
     render(input, attempt, marker, posted, {
       full: new Set(),
       titlesOnly: candidates(nitLimit).length,
       files,
       nits: nitLimit,
+      ...unlinked,
     }).length
   /** The largest count up to `most` that still fits. */
   const largest = (most: number, size: (count: number) => number): number => {
@@ -790,16 +794,21 @@ function bodyFor(input: ReadInput, attempt: Plan, marker: string, posted: boolea
     return low
   }
   // Nits are shortened first: when the titles alone overflow, the fold lists as many nits as fit and counts the rest.
+  // When even then they do not fit, the same is tried with no place linked, before giving up.
   let nitLimit = Infinity
-  if (input.foldNits && titles(Infinity, Infinity) > MAX_BODY_CHARS) {
-    nitLimit = largest(listedNits.length, (limit) => titles(Infinity, limit))
-    ordered = candidates(nitLimit)
-  }
-  // Many long file names can overflow the body by themselves: list as many as the room allows, and count the rest,
-  // before giving the review up.
   let files = Infinity
+  for (;;) {
+    nitLimit = Infinity
+    if (input.foldNits && titles(Infinity, Infinity) > MAX_BODY_CHARS) {
+      nitLimit = largest(listedNits.length, (limit) => titles(Infinity, limit))
+    }
+    ordered = candidates(nitLimit)
+    // Many long file names can overflow the body by themselves: list as many as the room allows, and count the rest.
+    if (titles(Infinity, nitLimit) <= MAX_BODY_CHARS || titles(0, nitLimit) <= MAX_BODY_CHARS) break
+    if (unlinked.unlinked) return null
+    unlinked = { unlinked: true }
+  }
   if (titles(files, nitLimit) > MAX_BODY_CHARS) {
-    if (titles(0, nitLimit) > MAX_BODY_CHARS) return null
     const named =
       input.notOpened.length +
       input.deleted.length +
@@ -812,6 +821,7 @@ function bodyFor(input: ReadInput, attempt: Plan, marker: string, posted: boolea
     repo: input.job.repo,
     head: input.reviewedHead,
     read: { total: 0, inFull: 0, diffOnly: [] },
+    ...unlinked,
   }
   const size = (item: CleanedFinding, full: boolean): number =>
     detailLength(textFinding(input, item, { full, onLine: false }), at)
@@ -829,6 +839,7 @@ function bodyFor(input: ReadInput, attempt: Plan, marker: string, posted: boolea
       titlesOnly: ordered.length - chosen.length,
       files,
       nits: nitLimit,
+      ...unlinked,
     })
     if (body.length <= MAX_BODY_CHARS) return body
     if (chosen.pop() === undefined) return null
@@ -1140,6 +1151,7 @@ function readInput(given: PublishInput): ReadInput | null {
       nitDetail,
       diagrams,
       stateNotes,
+      approvalFollows,
       since,
       team,
       beforeSubmit,
@@ -1373,6 +1385,7 @@ function readInput(given: PublishInput): ReadInput | null {
       // places that cannot be read are left out; the sentence still stands
       scanHold: scanHold === undefined ? null : { places: readScan(scanHold['places']) },
       stateNotes: notes,
+      ...(approvalFollows === true ? { approvalFollows: true as const } : {}),
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,

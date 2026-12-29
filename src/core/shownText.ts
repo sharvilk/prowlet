@@ -115,12 +115,47 @@ export function withoutCode(text: string): string {
   return out
 }
 
-// A line that would be a heading, or would make one of the line above it.
-const HEADING = /^( {0,3})(#{1,6}(?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$))/gm
+// A list marker and the space after it.
+const MARKER = String.raw`(?:[-+*]|\d{1,9}[.)])[ \t]+`
+// A line that would be a heading, or would make one of the line above it, behind its indent and list markers.
+const HEADING = new RegExp(
+  String.raw`^([ \t]*(?:${MARKER})*[ \t]*)(#{1,6}(?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$))`,
+)
+const LIST_LINE = new RegExp(String.raw`^ {0,3}${MARKER}`)
+
+/** Outside a list a line indented by four or more is code, where a backslash would show; inside one it is not. */
+function withoutHeadings(text: string): string {
+  let inList = false
+  return text
+    .split('\n')
+    .map((line) => {
+      if (LIST_LINE.test(line)) inList = true
+      else if (/^[^ \t]/.test(line)) inList = false
+      const code = !inList && /^(?: {4}|\t)/.test(line)
+      return code ? line : line.replace(HEADING, '$1\\$2')
+    })
+    .join('\n')
+}
 
 /** A cleaned finding's words as they are posted: names as code, no heading of their own, and no HTML comment. */
-export const posted = (text: string): string => inert(withCode(text)).replace(HEADING, '$1\\$2')
+export const posted = (text: string): string => withoutHeadings(inert(withCode(text)))
 
-/** `posted` undone for a title: the words as the finding holds them. */
+// The marker a title would open a list with, at the start of a line of its own.
+const OPENS_LIST = /^([-+]|\d{1,9}(?=[.)]))(?=[.)]?(?:[ \t]|$))/
+
+/** A posted title that starts no list where it starts a line. */
+export const listless = (title: string): string =>
+  title.replace(OPENS_LIST, (mark) => (/\d/.test(mark) ? `${mark}\\` : `\\${mark}`))
+
+const ESCAPED_HEADING = new RegExp(
+  String.raw`^((?:${MARKER})*)\\(?=#{1,6}(?:[ \t]|$)|=+[ \t]*$|-+[ \t]*$)`,
+)
+
+/** `listless(posted(title))` undone: the words as the finding holds them. */
 export const held = (title: string): string =>
-  withoutCode(title.replace(/^\\(?=#{1,6}(?:[ \t]|$))/, ''))
+  withoutCode(
+    title
+      .replace(/^\\(?=[-+](?:[ \t]|$))/, '')
+      .replace(/^(\d{1,9})\\(?=[.)](?:[ \t]|$))/, '$1')
+      .replace(ESCAPED_HEADING, '$1'),
+  )

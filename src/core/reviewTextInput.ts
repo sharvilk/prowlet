@@ -56,6 +56,8 @@ export type TextSource = {
   merged: Merged | null
   headline: Headline
   notApproved: NotApprovedWhy | 'unspecified'
+  /** An approval is held for when running checks pass, and nothing known now ends it otherwise. */
+  approvalFollows?: true
   findings: PublishFindings
   fixFirst: boolean
   foldNits: boolean
@@ -86,6 +88,7 @@ export type Fit = {
   /** The findings shown with their text; every other one is listed by its title. */
   full: ReadonlySet<CleanedFinding>
   titlesOnly: number
+  unlinked?: true
   /** The most file names listed, and the most nits. */
   files: number
   nits: number
@@ -349,6 +352,9 @@ const waitsForChecks = (input: TextSource, posted: boolean): boolean =>
   onlyChecksRunning(input.stateNotes) &&
   (input.again ?? 0) === 0
 
+const checksRunning = (input: TextSource): NotApproved =>
+  input.approvalFollows ? { kind: 'checks_running', follows: true } : { kind: 'checks_running' }
+
 /** Why a Comment is not an approval, in the words its reader may be told; null when it is not to be said. */
 function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): NotApproved | null {
   const why = input.notApproved
@@ -356,7 +362,7 @@ function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): Not
   const second = secondReading(why)
   if (input.headline === 'findings') {
     if (second !== null || fixing) return second
-    if (waitsForChecks(input, posted)) return { kind: 'checks_running' }
+    if (waitsForChecks(input, posted)) return checksRunning(input)
     // asked for again, nothing waits: the checks are the reason and no approval is promised
     const onlyChecks = posted && why === 'state' && onlyChecksRunning(input.stateNotes)
     return onlyChecks ? { kind: 'because', reason: CHECKS_RUNNING_CLAUSE } : null
@@ -369,7 +375,7 @@ function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): Not
   if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
     return { kind: 'unread' }
   }
-  if (waitsForChecks(input, posted)) return { kind: 'checks_running' }
+  if (waitsForChecks(input, posted)) return checksRunning(input)
   return {
     kind: 'because',
     reason: posted
@@ -438,6 +444,17 @@ export function standingOf(input: TextSource, finding: CleanedFinding): Standing
 const bySeverity = (a: CleanedFinding, b: CleanedFinding): number =>
   SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity)
 
+/** The passes the footer names as checks. */
+const CHECK_LENSES: readonly string[] = ['correctness', 'trace', 'intent', 'security', 'scrutiny']
+
+/** The check a finding counts under: its pass, and for one of an extra reading pass security or bugs by its category. */
+function checkOf(finding: CleanedFinding, ran: readonly string[]): string {
+  const { lens } = finding.source
+  if (CHECK_LENSES.includes(lens)) return lens
+  const check = finding.category === 'security' ? 'security' : 'correctness'
+  return ran.includes(check) ? check : lens
+}
+
 export function reviewTextInput(
   input: TextSource,
   onLine: ReadonlySet<CleanedFinding>,
@@ -474,7 +491,10 @@ export function reviewTextInput(
   const lenses = [...new Set(input.lensesRan)]
   if ((input.openedOnly ?? []).length > 0) lenses.push('reading')
   const from = (list: readonly CleanedFinding[], lens: string): number =>
-    list.filter((finding) => finding.source.lens === lens).length
+    list.filter((finding) => checkOf(finding, lenses) === lens).length
+  const folded = [...blocking, ...questions, ...nits].flatMap(
+    (finding) => input.findings.folded?.[finding.id] ?? [],
+  )
   const limit = Math.min(input.footerFiles ?? Infinity, fit.files)
   const shownNits = nits.filter((nit) => input.foldNits || !onLine.has(nit))
   return {
@@ -488,7 +508,9 @@ export function reviewTextInput(
     tookBack: input.tookBack === true,
     fixFirst: requesting.length > 0 ? requesting.map((f) => listed(f)) : marked.map(urgent),
     alsoFixFirst: requesting.length > 0 ? marked.map(urgent) : [],
-    toAnswer: answer.map((f) => listed(f)),
+    toAnswer: answer.map((f) =>
+      listed(f, f.mustFix?.must && f.mustFix.why !== '' ? `Why now: ${f.mustFix.why}` : ''),
+    ),
     questions: questions.filter((f) => !first.has(f.id)).map((f) => listed(f)),
     canWait: (unranked ? [...rest].sort(bySeverity) : rest).map((f) => listed(f)),
     unranked,
@@ -501,6 +523,10 @@ export function reviewTextInput(
         : {
             fixed: since.fixed,
             fixedCount: since.fixed.length + since.moreFixed,
+            allGone:
+              since.open.length + since.moreOpen === 0 &&
+              dismissed.length === 0 &&
+              !since.noteAside,
             // of those beyond the list it is not known which are still there, so then no number is given
             openCount:
               since.moreOpen > 0 ? 0 : since.open.filter((one) => one.status === 'still').length,
@@ -531,6 +557,7 @@ export function reviewTextInput(
       found: from(blocking, lens),
       questions: from(questions, lens),
       nits: from(nits, lens),
+      ...(from(folded, lens) === 0 ? {} : { same: from(folded, lens) }),
     })),
     ...(input.unfinishedLists === undefined ? {} : { unfinishedLists: input.unfinishedLists }),
     riskKinds: input.riskKinds ?? [],
@@ -540,6 +567,7 @@ export function reviewTextInput(
     footerFiles: limit === Infinity ? null : limit,
     notes: notesOf(input, posted, spoken ? lead : null, fixing),
     titlesOnly: fit.titlesOnly,
+    ...(fit.unlinked ? { unlinked: true as const } : {}),
     redacted: fit.redacted,
     prowletAddress: input.prowletAddress,
   }

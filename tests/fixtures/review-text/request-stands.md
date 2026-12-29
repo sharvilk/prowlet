@@ -1,6 +1,6 @@
 ### 🔴 The request for changes stands
 
-One of its problems is still there.
+The 2 problems below are in this commit.
 
 **🔴 Fix before merging**
 

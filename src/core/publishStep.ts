@@ -1878,22 +1878,13 @@ function minorsHeldByChecks(
   return JSON.stringify(held).length > HELD_MINORS_MAX_CHARS ? null : held
 }
 
-export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
-
-/** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
-const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
-
-/** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
-function posted(
+/** The hold a posted Comment leaves for the head-move pass, if any, and the minors it keeps. */
+function keptHold(
   input: PublishStepInput,
   p: Plan,
-  reviewId: number,
-  note = 'posted a Comment review',
-  notApprovedWhy?: NotApprovedWhy,
-  notApprovedText?: string,
-  notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
-  checksRunningOnly = false,
-): PublishStepResult {
+  notApprovedWhy: NotApprovedWhy | undefined,
+  checksRunningOnly: boolean,
+): { holds: boolean; heldMinors: HeldMinors | null } {
   // A clean Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
@@ -1918,6 +1909,38 @@ function posted(
       (!listsMinors &&
         (liftsByItself(notApprovedWhy) ||
           (decision.kind === 'comment' && liftsByItself(decision.notApproved)))))
+  return { holds: holds && p.repositoryId !== null, heldMinors }
+}
+
+/**
+ * Whether checks that are all that holds the approval back will be followed by one: a hold is kept for it, and the
+ * head-move pass would not end that hold for a finding a note set aside (the repository's setting holds those).
+ */
+function approvalFollows(input: PublishStepInput, p: Plan): boolean {
+  const noteHolds =
+    (input.panel.noteAside ?? []).length > 0 &&
+    noteAsideHolds(input.approval.noteAsideHoldsApproval)
+  return !noteHolds && keptHold(input, p, 'state', true).holds
+}
+
+export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
+
+/** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
+const ownPosted = (p: Plan): string => [OWN_POSTED_NOTICE, ...ownMatters(p)].join(' ')
+
+/** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
+function posted(
+  input: PublishStepInput,
+  p: Plan,
+  reviewId: number,
+  note = 'posted a Comment review',
+  notApprovedWhy?: NotApprovedWhy,
+  notApprovedText?: string,
+  notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
+  checksRunningOnly = false,
+): PublishStepResult {
+  const decision = p.decision
+  const { holds, heldMinors } = keptHold(input, p, notApprovedWhy, checksRunningOnly)
   // The Comment words this reason neutrally for the author; the owner is told the exact one. A request that was decided
   // and not made says why in its own words, and a Comment that says a request still stands says so.
   // A second reading that stopped at the budget names the setting here, to the owner alone.
@@ -1943,7 +1966,7 @@ function posted(
                     notApprovedWhy === 'taken_off' ||
                     notRequested === 'taken_off'
                   ? undefined
-                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
+                  : `${REASON_PREFIX}${notApprovedText}${notApprovedWhy === 'request_standing' && holds ? REQUEST_STANDING_WAIT_CLAUSE : ''}${heldMinors !== null && holds && approvalFollows(input, p) ? CHECKS_WAIT_CLAUSE : ''}${sensitiveNote(notApprovedWhy, p)}${notApprovedWhy === 'light_read' && budgetClause !== '' ? `; ${budgetClause}` : ''}.`,
     p,
   )
   // said on its own where the summary is about something else
@@ -2250,6 +2273,7 @@ async function liveEffect(
 
   const shared = {
     reviewedHead: job.headSha,
+    ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
     again: job.asked,
     ...(tookBack ? { tookBack: true as const } : {}),
     job: { repo, number: job.number, head: job.headSha },

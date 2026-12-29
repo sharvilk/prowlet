@@ -275,7 +275,7 @@ describe('the panel verdict', () => {
     await t.step()
     const body = t.w.created()[0]?.body ?? ''
     assert.ok(
-      body.includes('Read only in the diff:\n- `src/`: b.ts (opened, not reviewed)\n'),
+      body.includes('Read only in the diff:\n- `src/`: `b.ts` (opened, not reviewed)\n'),
       body,
     )
   })
@@ -321,7 +321,8 @@ describe('the panel verdict', () => {
       body,
       /^\*\*Checked for\*\* bugs \(1 found\), what the description promises \(nothing found\)$/m,
     )
-    assert.ok(body.includes('\n\n1 of 2 files read in full, not `b.ts`.\n\n'), body)
+    assert.ok(body.includes('1 of 2 files was read in full, the other one only in the diff.'), body)
+    assert.ok(body.includes('\n\nOnly in the diff: `b.ts`.\n\n'), body)
     // which file was not opened has to be said, not only how many
     assert.match(body, /\bb\.ts\b/)
     assert.notEqual(step.notification?.kind, 'needs_you')

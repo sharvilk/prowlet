@@ -314,7 +314,7 @@ describe('a request for changes over its whole life', () => {
     const comment = w.reviews.find((r) => r.state === 'COMMENTED')
     assert.ok(
       comment?.body.startsWith(
-        `${titleLine('🔴 The request for changes stands')}\n\nOne of its problems is still there.`,
+        `${titleLine('🔴 The request for changes stands')}\n\nThe problem below is in this commit.`,
       ),
       JSON.stringify(w.reviews.map((r) => [r.state, r.body.slice(0, 50)])),
     )

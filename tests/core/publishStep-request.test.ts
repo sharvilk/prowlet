@@ -61,7 +61,7 @@ const KEY = fingerprintOf('src/a.ts', 'correctness', 'title b1')
 
 /** The title of a Comment that says an earlier request still stands, and what such a Comment holds. */
 const STANDS = '🔴 The request for changes stands'
-const STANDS_SAID = /request for changes stands|of its problems/
+const STANDS_SAID = /request for changes stands|problems? below/
 
 describe('a review that requests changes', () => {
   it('writes the ledger row, then the one request call, then records the review as the standing request, all in this turn', async () => {
@@ -442,7 +442,7 @@ describe('the ledger', () => {
     assert.equal(t.w.commented().length, 1)
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
-      body.startsWith(`${titleLine(STANDS)}\n\nOne of its problems is still there.\n`),
+      body.startsWith(`${titleLine(STANDS)}\n\nThe problem below is in this commit.\n`),
       body,
     )
     assert.equal(

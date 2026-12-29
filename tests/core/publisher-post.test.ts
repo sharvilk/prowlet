@@ -157,7 +157,7 @@ describe('the body and footer of a posted review', () => {
       [
         '### 💬 Two comments',
         '',
-        'There is also one question.',
+        'There is also one question. No file was read in full.',
         '',
         '**❓ A question**',
         '',
@@ -187,7 +187,7 @@ describe('the body and footer of a posted review', () => {
         '',
         'Nothing to open: `pic.png` (binary), `old.txt` (deleted)',
         'Read only in the diff:',
-        '- the top folder: logo.png',
+        '- the top folder: `logo.png`',
         '',
         '</details>',
         '',
@@ -443,7 +443,7 @@ describe('the last look before the Comment is posted', () => {
     await publish(input)
     const body = bodyOf(w.commented()[0])
     assert.match(body, /^Nothing to open: `assets\/logo\.png` \(binary\), `old\.txt` \(deleted\)$/m)
-    assert.match(body, /^- `src\/`: b\.ts, link\.ts$/m)
+    assert.match(body, /^- `src\/`: `b\.ts`, `link\.ts`$/m)
     assert.doesNotMatch(body, /(logo\.png|old\.txt)[^\n]*\n- |^- [^\n]*(logo\.png|old\.txt)/m)
     assert.ok(
       body.includes(

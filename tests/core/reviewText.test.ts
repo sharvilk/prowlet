@@ -122,7 +122,7 @@ const CLOSED: ReviewTextInput['read']['nothingToOpen'] = [
   { path: 'logo.png', why: 'binary' },
 ]
 
-const CHECKING: ReviewTextInput['notApproved'] = { kind: 'checks_running' }
+const CHECKING: ReviewTextInput['notApproved'] = { kind: 'checks_running', follows: true }
 
 const APPROVED_COMMENTS: Partial<ReviewTextInput> = {
   result: 'approved_with_comments',
@@ -140,6 +140,7 @@ const SECOND: Partial<ReviewTextInput> = {
   since: {
     fixed: [{ title: 'The refund is not logged', cited: 'src/billing/log.ts:4' }],
     fixedCount: 2,
+    allGone: true,
     openCount: 0,
   },
   passes: passes(1, 2),
@@ -470,6 +471,7 @@ function hostile(seed: number): ReviewTextInput {
     since: {
       fixed: [{ title: clean('line'), cited: pick(HOSTILE_PATHS) }],
       fixedCount: pick([0, 1, 4]),
+      allGone: pick([true, false]),
       openCount: pick([0, 1, 4]),
     },
     scan: pick([null, { places: [{ path: pick(HOSTILE_PATHS), line: 2 }], more: 0 }]),

@@ -186,7 +186,7 @@ describe('publish: what each decision does', () => {
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(
       body.includes(
-        'Read only in the diff:\n- the top folder: logo.png\n- `docs/`: guide.md (opened, not reviewed)\n',
+        'Read only in the diff:\n- the top folder: `logo.png`\n- `docs/`: `guide.md` (opened, not reviewed)\n',
       ),
       body,
     )
@@ -202,7 +202,9 @@ describe('publish: what each decision does', () => {
       ),
       body,
     )
-    assert.ok(body.includes('Read only in the diff:\n- the top folder: logo.png, pnpm-lock.yaml\n'))
+    assert.ok(
+      body.includes('Read only in the diff:\n- the top folder: `logo.png`, `pnpm-lock.yaml`\n'),
+    )
     assert.doesNotMatch(body, /taken back/)
     assert.equal(lastNonBlank(body), markerFor(HEAD))
     assert.equal(body.split('<!--').length - 1, 1)
@@ -218,9 +220,9 @@ describe('publish: what each decision does', () => {
 
   it('lists the files read only in the diff by folder, fewer with footer_files, and counts the rest', async () => {
     const all = await folded({ notOpened: inFolders })
-    assert.match(all, /^- `d11\/`: f\.png\n- and 48 more files$/m)
+    assert.match(all, /^- `d11\/`: `f\.png`\n- and 48 more files$/m)
     const few = await folded({ notOpened: inFolders, footerFiles: 5 })
-    assert.match(few, /^- `d4\/`: f\.png\n- and 55 more files$/m)
+    assert.match(few, /^- `d4\/`: `f\.png`\n- and 55 more files$/m)
     assert.doesNotMatch(few, /d5\//)
   })
 
@@ -1131,6 +1133,30 @@ describe('publish: what is posted', () => {
     assert.ok(!(rec.creates[0] as CreatePendingReview).body.includes('title only'))
   })
 
+  it('leaves the links out, and says so, rather than give up a review of very many findings', async () => {
+    for (const [count, length] of [
+      [399, 80],
+      [200, 150],
+    ] as const) {
+      const items = Array.from({ length: count }, (_, i) => {
+        // every file has the same name, so each place needs its folder to tell it from the others
+        const folder = `src/${String(i).padStart(3, '0')}`.padEnd(length - 8, 'd')
+        return clean(
+          finding(`k${i}`, { path: `${folder}/file.ts`, anchor: 'general', title: `ktitle${i}.` }),
+        )
+      })
+      const { input, rec } = build({
+        findings: { blocking: items, questions: [], dropped: [], nits: [] },
+      })
+      assert.equal((await publish(input)).kind, 'drafted', `${count} of ${length}`)
+      const body = (rec.creates[0] as CreatePendingReview).body
+      assert.ok(body.length <= 60_000)
+      assert.ok(body.includes('This review is long, so its places are not linked.'))
+      assert.doesNotMatch(body, /\]\(https:\/\/github\.com\/octo\/hello-world\/blob/)
+      for (let i = 0; i < count; i++) assert.ok(body.includes(`ktitle${i}`), `title ${i}`)
+    }
+  })
+
   it('writes nothing and says so when even titles do not fit', async () => {
     const huge = 'word '.repeat(7000).trim()
     const items = Array.from({ length: 3 }, (_, i) =>
@@ -1602,7 +1628,9 @@ describe('[publishing] footer_style', () => {
     assert.doesNotMatch(one, /Checked for|<details>/)
     // what was not read is said in every style
     for (const body of [names, one])
-      assert.match(body, /^1 of 3 files read in full, not `logo\.png` and `pnpm-lock\.yaml`\.$/m)
+      assert.match(body, /^1 of 3 files was read in full, the other 2 only in the diff\.$/m)
+    for (const body of [names, one])
+      assert.match(body, /^Only in the diff: `logo\.png` and `pnpm-lock\.yaml`\.$/m)
   })
 
   it('names the reading pass when it opened something', async () => {

@@ -162,7 +162,7 @@ async function running(w: World, during: () => Promise<void>): Promise<Boot> {
 }
 
 /** What a review says when an earlier request for changes still stands. */
-const STANDS_SAID = /request for changes stands|of its problems|still stands/
+const STANDS_SAID = /request for changes stands|problems? below|still stands/
 
 describe('a request the owner dismissed by hand on GitHub', () => {
   it('no review follows: the pass settles the row, so nothing lists it as standing, and posts nothing', async () => {
