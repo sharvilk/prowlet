@@ -757,6 +757,22 @@ describe('what the head-move pass saw after the review', () => {
     return pullStory(view, detail, seenOf(view, f, approved, onNewCommits))
   }
 
+  it('does not explain a review dropped by the end of the pull request while one is kept', () => {
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [],
+      jobs: [job({ id: 2, headSha: B, state: 'dropped', failure: 'not_open' })],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    const gone = pullStory(view, detailOf(), seenOf(view, facts(B, 'merged'), approved, true))
+    assert.equal(gone.ended, 'merged')
+    assert.equal(gone.trouble, null)
+  })
+
   it('says merged, and offers no Review', () => {
     const story = storyWith(facts(A, 'merged'))
     assert.equal(story.ended, 'merged')
