@@ -937,8 +937,10 @@ async function claimNextJob(
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
     const passed = [...passedOver(deps.store, beside), ...(atOnce?.passed ?? []), ...resting]
-    const skip = [...waits, ...(takeAny ? [] : later), ...passed, ...own()]
-    const job = deps.store.claimNext(now, skip)
+    const usual = [...waits, ...(takeAny ? [] : later), ...passed, ...own()]
+    const behind = besideOneReadAlone(deps.store, usual, beside, atOnce)
+    if (behind === null) return undefined
+    const job = deps.store.claimNext(now, [...usual, ...behind])
     if (job === undefined) {
       if (beside === undefined && !takeAny && later.length > 0) {
         takeAny = true
@@ -991,8 +993,9 @@ async function claimNextJob(
   if (beside === undefined && later.length > 0) {
     const now = deps.clock.now()
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const skip = [...waits, ...passedOver(deps.store), ...resting, ...own()]
-    const job = deps.store.claimNext(now, skip)
+    const usual = [...waits, ...passedOver(deps.store), ...resting, ...own()]
+    const behind = besideOneReadAlone(deps.store, usual, beside, atOnce)
+    const job = behind === null ? undefined : deps.store.claimNext(now, [...usual, ...behind])
     if (job !== undefined) {
       let large = false
       const ready = await prepareClaimed(deps, job, dry, login, (body) => {
@@ -1053,6 +1056,31 @@ function holdOwn(deps: WatchDeps, login: string, now: number): number[] {
     deps.store.patchState({ ownHeldSince: since })
   }
   return skip
+}
+
+/**
+ * A review the service died in beside others is read on its own (`WatchState.cuts`), so that a death during it is its
+ * own: the queued jobs a claim passes over for that, or null when nothing may be claimed yet. A job that a killed
+ * service left claimed is not waited for.
+ */
+function besideOneReadAlone(
+  store: WatchStore,
+  skip: readonly number[],
+  beside: Beside | undefined,
+  atOnce: AtOnce | undefined,
+): number[] | null {
+  const alone = new Set(store.aloneJobs())
+  if (alone.size === 0) return []
+  // with one place and no big review standing aside, nothing else of this process can be under way
+  const running =
+    beside === undefined && atOnce === undefined
+      ? []
+      : store.listJobs(['reviewing']).filter((job) => !atOnce?.held.includes(job.id))
+  if (running.some((job) => alone.has(job.id))) return null
+  const queued = store.listJobs(['queued'])
+  if (!queued.some((job) => alone.has(job.id) && !skip.includes(job.id))) return []
+  if (running.length > 0) return null
+  return queued.filter((job) => !alone.has(job.id)).map((job) => job.id)
 }
 
 /**

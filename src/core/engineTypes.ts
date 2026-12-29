@@ -50,6 +50,7 @@ export type FailureKind =
   | 'sanitize-failed'
   | 'unreadable-tree'
   | 'files-too-large'
+  | 'low-disk'
   | 'spawn-failed'
   | 'pull-unreadable'
   | 'review-md-hit'

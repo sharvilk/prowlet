@@ -57,6 +57,7 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
     "the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself",
   'files-too-large':
     'the files of this pull request are too large to check out; review it yourself',
+  'low-disk': 'not enough free disk space to check this out',
   'spawn-failed': 'Claude could not be started',
   'pull-unreadable': "the pull request's text could not be read from GitHub for the review",
   'review-md-hit':
@@ -87,7 +88,7 @@ export function engineReason(kind: EngineFailureKind): string {
   return `${ENGINE_REASON}${kind}`
 }
 
-/** The reason stored on a job whose review was running every time the service died. */
+/** The reason stored on a job that was under review, alone, each time the service died, `MAX_INTERRUPTED_STARTS` times. */
 export const INTERRUPTED_REASON = 'interrupted'
 
 /**
@@ -139,7 +140,7 @@ function storedSentence(stored: string | null): string {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
   }
   if (stored === INTERRUPTED_REASON) {
-    return 'PRowlet stopped unexpectedly three times while reviewing it, so it is not started again; review it yourself'
+    return 'PRowlet stopped three times while it was reviewing this, so it is not started again by itself; run `prowlet review` to ask again'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
   const big = BIG_BUDGET_REASON.exec(stored)

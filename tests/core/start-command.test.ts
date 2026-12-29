@@ -1,6 +1,7 @@
 // `prowlet start`, `--dry` and the circuit breaker through the command line: a real in-memory state
 // database, a scripted GitHub, a scripted engine, a fake lock and a sleeper that moves the clock.
 
+import { failureSentence } from '../../src/core/history.js'
 import type { UsagePause } from '../../src/core/usageLimit.js'
 import { runClearCheck } from '../../src/core/runner.js'
 import { ranWith } from '../fixtures/usageLimit.js'
@@ -1849,6 +1850,21 @@ describe('the circuit breaker', () => {
       Promise.resolve(fail('checkout-failed', 'git fetch exited with code 128'))
     for (let n = 0; n < 3; n++) await r.run('run', '--once')
     assert.ok(store.getState().breaker.until !== null, 'tripped')
+  })
+
+  it('too little free disk space is tried again like any other failure, and said in its own words', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(fail('low-disk', 'the files were not checked out'))
+    await r.run('run', '--once')
+    assert.equal(store.listJobs(['queued'])[0]?.attempts, 1)
+    await r.run('run', '--once')
+    await r.run('run', '--once')
+    assert.equal(store.listJobs(['failed'])[0]?.failure, 'engine:low-disk')
+    assert.equal(
+      failureSentence(store.listJobs(['failed'])[0]?.failure ?? null),
+      'not enough free disk space to check this out',
+    )
   })
 
   describe('a pass that opened a path outside its checkout', () => {
@@ -3990,12 +4006,14 @@ describe('the review panel in the run loop', () => {
       enqueue(1)
       r.state.reviewer = (_job, options) => {
         // the head check is the run loop's own, not a setting: it is handed over on every review nobody asked for
-        const { headMoved, pullEnded, wouldApprove, standAside, ...settings } = options
+        const { headMoved, pullEnded, wouldApprove, standAside, onPassStarted, ...settings } =
+          options
         // the hook that lets ordinary reviews pass a big one is the run loop's too, and `run --once` has none
         assert.equal(typeof standAside, command === 'start' ? 'function' : 'undefined')
         assert.equal(typeof headMoved, 'function')
         assert.equal(typeof pullEnded, 'function')
         assert.equal(typeof wouldApprove, 'function')
+        assert.equal(typeof onPassStarted, 'function')
         seen.push(settings)
         return Promise.resolve(panelReview())
       }

@@ -141,6 +141,7 @@ const ENGINE_GROUPS: Record<EngineFailureKind, GroupId> = {
   'review-md-hit': 'untrusted',
   'scan-overflow': 'untrusted',
   'outside-read': 'other',
+  'low-disk': 'other',
 }
 
 describe('the reason of an item through the real inbox path', () => {

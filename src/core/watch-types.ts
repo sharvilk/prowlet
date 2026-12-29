@@ -203,6 +203,8 @@ export type WatchFailure = {
 export type DiscoveryMode = 'notifications' | 'search_only'
 
 /** The watcher's small scalars, kept between passes and between runs. */
+export type ReviewCuts = { n: number; alone?: true; started?: true }
+
 export type WatchState = {
   firstStartAt: number | null
   /** False until the first search has finished and listed what was open at the first start. */
@@ -283,6 +285,12 @@ export type WatchState = {
    * started; no entry for a job that something else queued.
    */
   ownAsks: Readonly<Record<string, number>>
+  /**
+   * The reviews the service died in, by job id; only jobs that are queued or under review have an entry. `n` counts the
+   * times it died while this review ran alone with a pass started, `alone` marks one that was cut beside others and is
+   * read on its own until that ends or is cut again, `started` that the claim under way has started a pass.
+   */
+  cuts: Readonly<Record<string, ReviewCuts>>
   /** The owner paused reviewing (`prowlet pause`): the watcher still queues, nothing is reviewed until `resume`. */
   paused: boolean
   /** When it was paused (ms); null while not paused. */
@@ -446,6 +454,7 @@ export type ReviewJob = {
 
 /** What the watcher knows before it has ever run. */
 export const INITIAL_WATCH_STATE: WatchState = {
+  cuts: {},
   firstStartAt: null,
   baselineDone: false,
   baselineAt: null,

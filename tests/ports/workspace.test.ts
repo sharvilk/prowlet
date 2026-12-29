@@ -1060,9 +1060,9 @@ describe('workspace: names one volume cannot hold side by side', () => {
   const cases: [string, Parameters<typeof treeCommit>[1]][] = [
     ['two files by case', async (b) => file(b, 'A.ts') + file(b, 'a.ts')],
     [
-      'two folders by case',
+      'one name in two folders that differ by case',
       async (b, make) =>
-        folder(await make(file(b, 'x')), 'Dir') + folder(await make(file(b, 'y')), 'dir'),
+        folder(await make(file(b, 'x')), 'Dir') + folder(await make(file(b, 'x')), 'dir'),
     ],
     [
       'a file against a folder',
@@ -1089,6 +1089,26 @@ describe('workspace: names one volume cannot hold side by side', () => {
       )
       assert.equal(kindOf(result), 'unreadable-tree', JSON.stringify(result))
       assert.deepEqual(await readdir(join(temp, WORKSPACE_FOLDER)), [])
+    })
+  }
+
+  for (const [label, one, other] of [
+    ['case', 'Docs', 'docs'],
+    ['Unicode form', `caf${String.fromCharCode(0xe9)}`, `cafe${String.fromCharCode(0x301)}`],
+  ] as const) {
+    it(`two folders that differ by ${label} and lose no file are read`, async () => {
+      const { repo, head } = await treeCommit(
+        `drift-${label.replaceAll(' ', '-')}`,
+        async (b, make) =>
+          folder(await make(file(b, 'a.md')), one) + folder(await make(file(b, 'b.md')), other),
+      )
+      const ws = nodeWorkspace(nodeProcesses, env, join(dir, `temp-drift-${label.length}`))
+      const result = await ws.checkout(join(repo, '.git'), head)
+      assert.ok(result.ok, JSON.stringify(result))
+      for (const path of [`${one}/a.md`, `${other}/b.md`]) {
+        assert.equal((await readFile(join(result.value.root, path), 'utf8')).length, 1000)
+      }
+      await ws.dispose(result.value.root)
     })
   }
 

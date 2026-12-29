@@ -233,6 +233,8 @@ export type PanelOptions = {
    * time limits or money is used. Absent means the review never gives way, and an ordinary review never calls it.
    */
   standAside?: () => Promise<void>
+  /** Called as each pass is about to start its run of `claude`. */
+  onPassStarted?: () => void
   lensTimeoutMs: number
   topupTimeoutMs: number
   crossTimeoutMs: number
@@ -1118,6 +1120,7 @@ async function runPasses(
         : total === null
           ? null
           : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
+    options.onPassStarted?.()
     const ran = await runPass(
       deps,
       claudeFile,

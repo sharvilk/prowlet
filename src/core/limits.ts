@@ -92,8 +92,7 @@ export const DEFAULT_ASKS_PER_DAY = 50
 export const DEFAULT_PROMPT_REPO_MEMORY_CHARS = 24_000
 
 /**
- * The most a checkout may write, whatever the repository: git keeps one blob once however many names it has, so a small
- * pull request can name a tree that fills a disk. A checkout also never takes more than one part in
+ * A checkout is bounded: the most it may write, whatever the repository. It also never takes more than one part in
  * `CHECKOUT_FREE_SPACE_SHARE` of what is free on the volume it writes to.
  */
 export const CHECKOUT_MAX_BYTES = 2 * 1024 ** 3

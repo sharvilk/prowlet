@@ -333,12 +333,12 @@ stays an option until a larger comparison says otherwise.
 
 ### A pull request whose files cannot be checked out as they are is left to you
 
-**Decided.** It is not reviewed when its files come to more than 2 GiB, 200,000 files or a third of the free disk space,
-when two of its names are one on your disk (they differ only in case or Unicode form), or when the disk cannot store a
-name. It is not tried again, and you are told.
+**Decided.** It is not reviewed when its files come to more than 2 GiB or 200,000 files,
+when two of its files, or a file and a folder, are one path on your disk (they differ only in case or Unicode form), or
+when the disk cannot store a name. It is not tried again, and you are told. When the files would take more than a third
+of what is free, that is said as not enough free disk space, and the review is tried again like any other failure.
 
-**Why.** A review of one file in place of another could approve code nobody read, and a small pull request can name far
-more than a disk holds.
+**Why.** A review of one file in place of another could approve code nobody read, and a checkout is bounded.
 
 ### A check is only replaced by the same check run again
 

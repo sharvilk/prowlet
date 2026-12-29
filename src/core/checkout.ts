@@ -218,8 +218,7 @@ export function checkoutRefusal(
   limits: CheckoutLimits,
   freeBytes: number,
   only?: ReadonlySet<string>,
-): 'files-too-large' | 'unreadable-tree' | null {
-  const most = Math.min(limits.maxBytes, freeBytes / CHECKOUT_FREE_SPACE_SHARE)
+): 'files-too-large' | 'low-disk' | 'unreadable-tree' | null {
   let files = 0
   let bytes = 0
   let badName = false
@@ -233,18 +232,35 @@ export function checkoutRefusal(
     // a submodule has no size: it comes out as an empty folder
     bytes += Number(line.slice(0, tab).split(/ +/)[3]) || 0
   }
-  if (files > limits.maxFiles || bytes > most) return 'files-too-large'
+  if (files > limits.maxFiles || bytes > limits.maxBytes) return 'files-too-large'
+  // the machine's doing, not the pull request's: the same commit may fit later
+  if (bytes > freeBytes / CHECKOUT_FREE_SPACE_SHARE) return 'low-disk'
   return badName ? 'unreadable-tree' : null
 }
 
 /**
- * True when a path the checkout wrote is not in the folder under that very name. On a volume that ignores case or
- * Unicode form, two paths of a commit that differ only so, at any part, or a file and a folder of one name, leave
- * one of them in place of the other.
+ * True when a path the checkout wrote is not in the folder under that very name. That alone loses nothing: two folders
+ * that differ only in case or Unicode form become one on a volume that ignores it (see `lostToOneName`).
  */
 export function missingFromDisk(wrote: readonly string[], onDisk: readonly string[]): boolean {
   const present = new Set(onDisk)
   return wrote.some((path) => !present.has(path))
+}
+
+/** What opening a written path finds: the file's identity and whether it is a folder holding something; null, nothing. */
+export type Found = { id: string; filledFolder: boolean } | null
+
+/**
+ * True when a written path lost its file: nothing opens under it, a folder with entries stands there (a submodule
+ * comes out empty), or two written paths open one file.
+ */
+export function lostToOneName(found: readonly Found[]): boolean {
+  const seen = new Set<string>()
+  return found.some((at) => {
+    if (at === null || at.filledFolder || seen.has(at.id)) return true
+    seen.add(at.id)
+    return false
+  })
 }
 
 const MAX_NAME_BYTES = 255

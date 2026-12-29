@@ -24,6 +24,7 @@ import {
   checkoutRefusal,
   commitPresentCommand,
   DEFAULT_CHECKOUT_LIMITS,
+  lostToOneName,
   missingFromDisk,
   treeSizesCommand,
   hasOverlongName,
@@ -35,7 +36,7 @@ import {
   objectsDirCommand,
   pathsInIndex,
 } from '../core/checkout.js'
-import type { CheckoutLimits, GitCommand } from '../core/checkout.js'
+import type { CheckoutLimits, GitCommand, Found } from '../core/checkout.js'
 import { errorCodeOf, fail } from '../core/engineTypes.js'
 import { leavesFolder } from '../core/pathEnv.js'
 import type { ProcessPort } from '../core/ports.js'
@@ -76,6 +77,24 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** Opens each written path, by the name the commit gives it, without following a link at its end. */
+async function foundAt(root: string, paths: readonly string[]): Promise<Found[]> {
+  const found: Found[] = []
+  for (const path of paths) {
+    const full = join(root, path)
+    try {
+      const info = await lstat(full, { bigint: true })
+      found.push({
+        id: `${info.dev}:${info.ino}`,
+        filledFolder: info.isDirectory() && (await readdir(full)).length > 0,
+      })
+    } catch {
+      found.push(null)
+    }
+  }
+  return found
 }
 
 async function walk(root: string, folder: string, out: TreeEntry[]): Promise<void> {
@@ -383,7 +402,7 @@ export function nodeWorkspace(
         const entries: TreeEntry[] = []
         await walk(tree, '', entries)
         const onDisk = entries.map((entry) => entry.path)
-        if (missingFromDisk(written, onDisk)) {
+        if (missingFromDisk(written, onDisk) && lostToOneName(await foundAt(tree, written))) {
           await abandon()
           return fail('unreadable-tree', 'two names of the commit are one on this volume')
         }

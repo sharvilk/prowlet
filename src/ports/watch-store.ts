@@ -84,6 +84,7 @@ import type {
   StoredEvent,
   StoredPassUsage,
   WatchState,
+  ReviewCuts,
 } from '../core/watch-types.js'
 import { asciiLower } from '../core/marker.js'
 import { KEPT_CHARS_IN_ALL, KEPT_PASSES_IN_ALL, KEPT_PASSES_PER_PULL } from '../core/keptPasses.js'
@@ -1723,6 +1724,39 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     return state as WatchState
   }
 
+  /** `WatchState.cuts` alone, so that claiming does not depend on the other values being readable. */
+  const readCuts = (): WatchState['cuts'] => {
+    const row = get(`SELECT value FROM kv WHERE key = 'cuts'`)
+    if (row === undefined) return {}
+    try {
+      return JSON.parse(row['value'] as string) as WatchState['cuts']
+    } catch {
+      throw new StoreError(`the state database holds an unreadable value for 'cuts'`, 'sqlite-11')
+    }
+  }
+  /** Stores `WatchState.cuts`, dropping the entries of jobs that are no longer queued or under review. */
+  const writeCuts = (cuts: WatchState['cuts']): void => {
+    const live = new Set(
+      all(`SELECT id FROM jobs WHERE state IN ('queued', 'reviewing')`).map((row) =>
+        String(row['id']),
+      ),
+    )
+    writeState({ cuts: Object.fromEntries(Object.entries(cuts).filter(([id]) => live.has(id))) })
+  }
+  /** Changes one job's entry, or with undefined removes it; a job with none and nothing to add writes nothing. */
+  const editCuts = (
+    id: number,
+    edit: (entry: ReviewCuts | undefined) => ReviewCuts | undefined,
+  ): void => {
+    const { [id]: entry, ...others } = readCuts()
+    const next = edit(entry)
+    if (entry === undefined && next === undefined) return
+    writeCuts(next === undefined ? others : { ...others, [id]: next })
+  }
+  /** The try under way ended without the service dying: the job runs beside others again, its count stays. */
+  const ended = (entry: ReviewCuts | undefined): ReviewCuts | undefined =>
+    entry === undefined || entry.n === 0 ? undefined : { n: entry.n }
+
   const forgetKept = (repo: string, number: number): void => {
     run('DELETE FROM kept_passes WHERE repo = ? AND number = ?', repo.toLowerCase(), number)
   }
@@ -2081,7 +2115,25 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         now,
         JSON.stringify(skip),
       )
-      return row === undefined ? undefined : toJob(row)
+      if (row === undefined) return undefined
+      // the new claim has started nothing yet
+      editCuts(row['id'] as number, (entry) => {
+        if (entry === undefined) return undefined
+        return { n: entry.n, ...(entry.alone === true ? { alone: true as const } : {}) }
+      })
+      return toJob(row)
+    },
+
+    passStarted(id) {
+      if (readCuts()[id]?.started === true) return
+      editCuts(id, (entry) => ({ ...entry, n: entry?.n ?? 0, started: true }))
+    },
+
+    aloneJobs() {
+      const cuts = readCuts()
+      return all(`SELECT id FROM jobs WHERE state IN ('queued', 'reviewing') ORDER BY id`)
+        .map((row) => row['id'] as number)
+        .filter((id) => cuts[id]?.alone === true)
     },
 
     releaseClaim(id, now, reason, maxAttempts, notification) {
@@ -2102,6 +2154,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           id,
         )
         if (failed && notification !== undefined) insertNotification(notification, null)
+        editCuts(id, failed ? () => undefined : ended)
         return failed ? 'failed' : 'requeued'
       })
     },
@@ -2152,6 +2205,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           now,
           id,
         )
+        if (changed > 0) editCuts(id, () => undefined)
         if (changed === 0 || state !== 'dropped') return
         if (reason !== 'not_open') forgetKeptOfJob(id)
         const job = get('SELECT repo, number, owner_requested FROM jobs WHERE id = ?', id)
@@ -2190,6 +2244,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         // The review is finished, posted or not: a later one of this pull request starts from nothing. One whose
         // commit is no longer the head leaves its passes, for the review of the new one.
         if (changed > 0 && state === 'done' && keepPasses !== true) forgetKeptOfJob(id)
+        if (changed > 0) editCuts(id, () => undefined)
         if (changed > 0 && outcome !== undefined) {
           run(
             `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ? WHERE id = ?`,
@@ -3923,22 +3978,32 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           }
         }
         if (limit !== undefined) {
-          // a review the service dies in is a try like a failed one, so it cannot be started for ever
-          run(`UPDATE jobs SET attempts = attempts + 1 WHERE state = 'reviewing'${except}`)
-          const spent = all(
-            `SELECT id, repo, number, head_sha, title FROM jobs
-             WHERE state = 'reviewing' AND attempts >= ?${except}`,
-            limit.maxAttempts,
+          const rows = all(
+            `SELECT id, repo, number, head_sha, title FROM jobs WHERE state = 'reviewing'${except}`,
           )
-          for (const row of spent) {
+          const cuts = { ...readCuts() }
+          for (const row of rows) {
+            const id = row['id'] as number
+            const entry = cuts[id]
+            if (limit.together) {
+              cuts[id] = { n: entry?.n ?? 0, alone: true }
+              continue
+            }
+            // a death before any pass had started is not this review's doing
+            if (entry?.started !== true) continue
+            if (entry.n + 1 < limit.maxCuts) {
+              cuts[id] = { n: entry.n + 1 }
+              continue
+            }
+            delete cuts[id]
             run(
               `UPDATE jobs SET state = 'failed', failure = ?, updated_at = ? WHERE id = ?`,
               limit.reason,
               now,
-              row['id'] as number,
+              id,
             )
             const job = {
-              jobId: row['id'] as number,
+              jobId: id,
               repo: row['repo'] as string,
               number: row['number'] as number,
               headSha: row['head_sha'] as string,
@@ -3946,6 +4011,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             }
             insertNotification(limit.notification(job), null)
           }
+          writeCuts(cuts)
         }
         return run(
           `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'${except}`,

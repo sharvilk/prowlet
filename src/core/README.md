@@ -532,7 +532,7 @@ over ordinary review failures, below).
 
  a `budget` failure (a pass ended on `review_budget_usd`) never reaches onFailure either: the job ends `failed` at once, with no second attempt and no breaker count, and the owner is told which setting to raise. A `too-big` failure (the diff is over `max_diff_chars` or past the size the pre-trust scan reads, the commit text is past the scan's sizes, or the pull request has more commits than `max_commits`, when that is set) never reaches onFailure: a `prompt-too-large` failure (the stream carried a `prompt_as_file` event) is handled the same way, with its own fixed notification sentence; the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
- and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit or two names the volume keeps as one), a `files-too-large` failure (the tree is past the checkout's size or file limit; see `src/ports/README.md`) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
+ and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit or two files the volume keeps as one), a `files-too-large` failure (the tree is past the checkout's size or file limit; see `src/ports/README.md`) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
 ```
 
@@ -9138,9 +9138,24 @@ There are no leases with an expiry: a claimed job is `reviewing` until its own p
 `run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
-A job is not put back for ever. Each time it is found `reviewing` at a start counts as one of its tries, and at the third
-it ends `failed` with the needs-you notice "PRowlet stopped unexpectedly three times while reviewing it, so it is not
-started again; review it yourself". Asking for the review again starts it with no tries counted.
+A job is not put back for ever, and an interruption is never one of its tries. `releaseInterrupted` keeps what it costs
+in `WatchState.cuts`, by job id, for queued and reviewing jobs only:
+
+```text
+ found reviewing at a start ─► several were under review? ──yes─► marked "read alone", nothing counted
+                                        │ no
+                                        ▼
+                               a pass had started? ──no──► put back, nothing counted
+                                        │ yes
+                                        ▼
+                               counted; the third ends `failed` with a needs-you notice
+```
+
+A claim passes over everything else for a job marked "read alone" and takes nothing beside it (`besideOneReadAlone` in
+`watcher.ts`), until that review has ended or the service dies while it runs by itself. A review that finishes clears its
+count. A job that a killed service left claimed, because its run may still be going, is not counted and not waited for.
+The notice reads "PRowlet stopped three times while it was reviewing this, so it is not started again by itself; run
+`prowlet review` to ask again".
 
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
 the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job

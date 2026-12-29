@@ -829,9 +829,11 @@ would read as "nothing to do" and hide a caller's bug.
 
 `releaseInterrupted(now, dayOf, keep)` puts every job found `reviewing` back to `queued` in one transaction, except the ids in `keep` (jobs the start-up could not close after a possibly-posted approval; they stay `reviewing`, counted); given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
-(its claim time) falls on, never below 0, so a crash does not cost the daily cap. With its `limit` argument each
-interruption also adds one to the job's `attempts`, and a job that reaches 3 (`MAX_INTERRUPTED_STARTS`) ends `failed`
-(`interrupted`) with a needs-you notice instead of going back: a review the service dies in is not started for ever. Both commands call
+(its claim time) falls on, never below 0, so a crash does not cost the daily cap. With its `limit` argument what the
+interruption costs is kept in `kv` under `cuts`, never in the job's `attempts`: several jobs cut together are marked to
+be read one at a time, and one cut alone with a pass started (`passStarted`) is counted; at 3 (`MAX_INTERRUPTED_STARTS`)
+it ends `failed` (`interrupted`) with a needs-you notice. An entry is dropped when its review finishes, is given up or
+dropped, and any entry of a job no longer queued or under review goes at the next write. Both commands call
 `releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no watched
 approval (see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
 `reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move
@@ -1390,17 +1392,20 @@ which the answer engine reads as "no such line". Any other file system error rej
                        └─ cut listing                └─ files-too-large / unreadable-tree       └─ unreadable-tree
 ```
 
-Git keeps one blob once however many names it has, so a few kilobytes of clone can name a tree of any size. Before
-anything is written the sizes and the number of files are added up. More than 2 GiB (`CHECKOUT_MAX_BYTES`), more than
-200,000 files (`CHECKOUT_MAX_FILES`), or more than a third of what is free on the temporary folder's volume ends the
-review as `files-too-large`: one needs-you notice ("the files of this pull request are too large to check out; review it
-yourself"), no retry, the breaker untouched. A partial checkout counts only the files it writes.
+A checkout is bounded. Before
+anything is written the sizes and the number of files are added up. More than 2 GiB (`CHECKOUT_MAX_BYTES`) or more than
+200,000 files (`CHECKOUT_MAX_FILES`) ends the review as `files-too-large`: one needs-you notice ("the files of this pull
+request are too large to check out; review it yourself"), no retry, the breaker untouched. Files that fit those limits
+but would take more than a third of what is free on the temporary folder's volume end it as `low-disk` ("not enough free
+disk space to check this out"): that is the machine's state, so it is tried again like any other failure. A partial
+checkout counts only the files it writes.
 
 A name whose bytes are not UTF-8 ends it as `unreadable-tree`; `ls-tree` is asked with `core.quotepath` on, so the bytes
-can be checked. After the write, every written path must be in the folder under that very name. On a volume that ignores
-case or Unicode form (macOS unless set up otherwise), two paths that differ only so at any part, or a file and a folder
-(`docs` and `Docs/guide.md`), leave one in place of the other: that is `unreadable-tree` too, so no pass reads one file
-for another. A repository that holds such a pair cannot be reviewed there.
+can be checked. After the write, every written path must be in the folder under that very name, or, when it is not, must
+still open a file of its own. On a volume that ignores case or Unicode form (macOS unless set up otherwise), two files,
+or a file and a folder (`docs` and `Docs/guide.md`), can be one path, and one is left in place of the other: that is
+`unreadable-tree` too, so no pass reads one file for another. Folders that differ only so (`Docs/a.md` and `docs/b.md`)
+are one folder there, lose no file and are read.
 
 A name that begins with two dots (`..notes`) is inside the tree; only `..` itself leaves it.
 

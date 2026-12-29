@@ -391,6 +391,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     reviewer: () => async (job, options, signal) => {
       if (dead()) return w.hang()
       w.state.reviewerRuns++
+      options.onPassStarted?.()
       if (w.hit('review')) return w.hang()
       if (w.state.reviewGate !== null) {
         w.state.enteredReview()
