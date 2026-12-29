@@ -455,7 +455,7 @@ function requestLead(input: ReviewTextInput): (string | null)[] {
   }
   return [
     `${n === 1 ? 'One problem has' : `${n === 0 ? 'The' : n} problems have`} to be fixed before this merges.`,
-    `This request goes away by itself once a review of a new commit finds ${plural(n, 'it', 'them')} fixed and nothing new at this level; @${input.ownerLogin} can also dismiss it.`,
+    `This request goes away by itself once a review of a new commit finds none of these problems and nothing new at this level; @${input.ownerLogin} can also dismiss it.`,
   ]
 }
 
