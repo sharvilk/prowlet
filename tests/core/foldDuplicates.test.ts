@@ -570,15 +570,16 @@ describe('folding through the panel verdict', () => {
     }
     const one = await write(true)
     assert.equal(one.comments.length, 1)
-    assert.match(one.body, /1 major finding/)
-    assert.doesNotMatch(one.body, /minor finding/)
+    assert.ok(one.body.startsWith('### 🛠️ One fix before this merges\n'), one.body)
+    assert.doesNotMatch(one.body, /title F1|Can wait/)
     assert.equal(
       one.comments[0]?.body,
       '**major, fix before merging: title F2**\n\nbody F2\n\nThe same problem also shows at `src/a.ts:11`.',
     )
     const two = await write(false)
     assert.equal(two.comments.length, 2)
-    assert.match(two.body, /1 major finding and 1 minor finding|1 major finding, 1 minor finding/)
+    assert.match(two.body, /^\d\. title F2: /m)
+    assert.match(two.body, /title F1: /)
   })
 
   it('keeps a distinct bug in the same range: no link, two entries and both in the review', async () => {
@@ -591,7 +592,7 @@ describe('folding through the panel verdict', () => {
     const text = await posted(panel)
     assert.match(text, /off by one/)
     assert.match(text, /\*\*major, fix before merging: other/)
-    assert.doesNotMatch(text, /The same problem also shows/)
+    assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
 
   it('names a linked member outside the kept lines, with a code span and no escaped backtick', async () => {
@@ -618,9 +619,9 @@ describe('folding through the panel verdict', () => {
       'F1',
     )
     const text = await posted(panel)
-    assert.match(text, /Could you confirm whether it is a problem\?\n\n {2}body F1/)
+    assert.match(text, /This one could not be settled from the code\.\n\n {3}body F1/)
     assert.match(text, /title F2/)
-    assert.doesNotMatch(text, /also shows at/)
+    assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
 
   it('posts a question linked to a blocking finding on its own, and the verdict counts both', async () => {
@@ -642,8 +643,8 @@ describe('folding through the panel verdict', () => {
     const text = await posted(panel)
     assert.match(text, /title F1/)
     assert.match(text, /title F2/)
-    assert.match(text, /Could you confirm whether it is a problem/)
-    assert.doesNotMatch(text, /also shows at/)
+    assert.match(text, /title F2: [^\n]*\n {3}This one could not be settled from the code\./)
+    assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
 
   it('leaves the question when it is not linked', () => {
@@ -690,10 +691,13 @@ describe('folding through the panel verdict', () => {
     assert.deepEqual([v.findings.blocking.length, v.findings.dropped.length], [1, 0])
     assert.deepEqual([v.verdict.blocking, v.verdict.dropped], [1, 1])
     const text = await posted(link(make(), 'F1', 'F2'))
-    assert.doesNotMatch(text, /src\/a\.ts:90|refuted one|Refuted/)
-    assert.doesNotMatch(text, /The same problem also shows/)
+    assert.doesNotMatch(text, /a\.ts:90|refuted one|ruled out/)
+    assert.doesNotMatch(text, SAME_ELSEWHERE)
     const unlinked = await posted(make())
-    assert.match(unlinked, /Refuted \(major\): refuted one/)
+    assert.match(
+      unlinked,
+      /<summary>1 looked at and ruled out<\/summary>\n\n- refuted one: \[`a\.ts:90`\]/,
+    )
   })
 
   it('folds an all-refuted linked set to one refuted entry in a draft, with no sentence', async () => {
@@ -706,7 +710,7 @@ describe('folding through the panel verdict', () => {
     assert.equal(v.verdict.dropped, 2)
     const text = await posted(panel)
     assert.match(text, /first refuted/)
-    assert.doesNotMatch(text, /second refuted|The same problem/)
+    assert.doesNotMatch(text, /second refuted|The same problem|The same goes for/)
   })
 
   it('keeps the record whole: every finding with its group and its link', () => {
@@ -759,14 +763,28 @@ describe('folding through the panel verdict', () => {
     )
     for (let i = 0; i < 12; i++) panel = link(panel, ids[2 * i + 1] as string, ids[2 * i] as string)
     const text = await posted(panel)
-    assert.match(text, /PRowlet found 12 major findings/)
+    assert.match(text, /^### 🛠️ 12 fixes before this merges$/m)
     const notice = /(\d+) findings are shown by title only/.exec(text)
     assert.ok(notice, text.slice(0, 400))
     assert.ok(Number(notice[1]) <= 12)
-    assert.equal((text.match(/^- `src\/a\.ts` \*\*major: /gm) ?? []).length, 12)
-    assert.match(text, /The same problem also shows at `src\/a\.ts`\./)
+    assert.equal((text.match(/^\d+\. t\d+: \[a\.ts\]/gm) ?? []).length, 12)
+    // the other finding of each pair is about the same file as a whole, so no other place is named
+    assert.doesNotMatch(text, SAME_ELSEWHERE)
   })
 })
+
+const SAME_ELSEWHERE = /also shows at|The same goes for/
+
+/** The same places as the review's own text names them: two by their short name, then how many more. */
+function bodySentence(places: string[]): string {
+  const quoted = places.map((p) => `\`${p.slice(p.lastIndexOf('/') + 1)}\``)
+  const more = quoted.length - 2
+  if (more <= 0) return `The same goes for ${quoted.join(' and ')}.`
+  const counted = more === 1 ? 'one more place' : `${more} more places`
+  return `The same goes for ${quoted.slice(0, 2).join(', ')} and ${counted}.`
+}
+
+const unlinkedText = (text: string): string => text.replace(/\[(`[^`\n]*`)\]\([^)\n]*\)/g, '$1')
 
 /** The sentence in a review's text, alone. */
 const sentenceIn = (text: string): string =>
@@ -847,7 +865,7 @@ describe('the review text of folded findings', () => {
 
   it('adds nothing for a member inside the kept range, and names a partial overlap in full', async () => {
     const inside = await render(kept, others([12, 15]))
-    assert.doesNotMatch(inside, /The same problem/)
+    assert.doesNotMatch(inside, SAME_ELSEWHERE)
     const partial = await render(kept, others([14], { endLine: 20 }))
     assert.ok(partial.includes('The same problem also shows at `src/a.ts:14-20`.'), partial)
   })
@@ -1095,7 +1113,12 @@ describe('the same decisions with folding on and off, over many panels', () => {
               const expected = sentence(outside(keeper, members))
               if (expected !== null) {
                 renderedChecks++
-                assert.ok(text.includes(expected), `round ${round} ${publish}: ${expected}`)
+                // a comment on the line says it, or the review's text where there is none
+                assert.ok(
+                  text.includes(expected) ||
+                    unlinkedText(text).includes(bodySentence(outside(keeper, members))),
+                  `round ${round} ${publish}: ${expected}`,
+                )
               }
             }
           }

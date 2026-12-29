@@ -469,6 +469,12 @@ describe('what is said beside the usual sentences', () => {
     assert.match(review({ merged }), /Nothing needs a follow-up\./)
   })
 
+  it('does not name a finding\u2019s own place as another one', () => {
+    const own = { path: 'src/api/routes.ts', line: null, endLine: null }
+    const one = finding('No limit', own.path, null, { onLine: false, also: [own] })
+    assert.doesNotMatch(review({ fixFirst: [one] }), /The same goes for/)
+  })
+
   it('writes no link to a file that the change deletes', () => {
     const gone = { path: 'src/car/brake.ts', why: 'deleted' as const }
     const text = review({

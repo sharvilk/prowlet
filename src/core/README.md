@@ -3585,7 +3585,7 @@ The older form is kept, only to be recognised, in `reviewLines.ts` (`WRITTEN_UP_
 | `Findings, listed here`, `Nits, listed here` | `🟡 Can wait`; the nits fold |
 | `Refuted by the verifier, shown so none is lost` | fold `N looked at and ruled out` |
 | severity words before a title | left out; the section says how urgent |
-| `The same problem also shows at ....` | `The same goes for ....`, two places by name |
+| `The same problem also shows at ....` | `The same goes for ....`, two places by name; the finding's own place is never named again |
 | `It clears when the file is changed ...` | under the item, as before |
 | `nitFold` (`<summary>N nits</summary>`) | the same fold |
 | `Since the last review: fixed N, still open M.` (`sinceLines`) | lead `thanks for fixing ...` / `still there`; fixed ones named in About |

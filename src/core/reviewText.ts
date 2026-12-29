@@ -256,7 +256,9 @@ function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string 
 
 function alsoSentence(finding: TextFinding, at: Places): string | null {
   const also = finding.also ?? []
-  const places = [...new Set(also.map((place) => link(place, at)))]
+  const own = link(finding, at)
+  // another finding of the same file as a whole points at no other place
+  const places = [...new Set(also.map((place) => link(place, at)))].filter((place) => place !== own)
   if (places.length === 0) return null
   const first = places.slice(0, MAX_NAMED_PLACES)
   const more = places.length - first.length
