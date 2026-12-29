@@ -2,6 +2,7 @@
 // session cookie, token), every endpoint's shape against the views, that the GitHub token is in no body, and the
 // once-a-minute refusal log.
 
+import { figuresFrom } from '../../src/core/rowFigures.js'
 import assert from 'node:assert/strict'
 import { pullStory } from '../../src/core/pullStory.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -1352,6 +1353,10 @@ describe('the endpoints', () => {
       events: store.listPullEvents('acme/api', 412, 500),
       state: store.getState(),
       now: T0,
+      figuresOf: figuresFrom(
+        store.listReviewRuns(store.listPullJobs('acme/api', 412, 100).map((j) => j.id)),
+        T0,
+      ),
     })
     assert.equal(
       answer.body,
@@ -1598,7 +1603,12 @@ describe('the endpoints', () => {
       body.attempts,
       view.attempts
         .slice(0, USAGE_ATTEMPTS_SHOWN)
-        .map((a) => ({ ...JSON.parse(JSON.stringify(a)), at: new Date(a.at).toISOString() })),
+        // these attempts have no job in the store, so no clock time is known for one
+        .map(({ jobId: _job, ...a }) => ({
+          ...JSON.parse(JSON.stringify(a)),
+          at: new Date(a.at).toISOString(),
+          tookMs: null,
+        })),
     )
     assert.ok(body.attempts.every((a) => ISO.test(a.at)))
     assert.deepEqual(Object.keys(body.totals), ['today', 'last7Days', 'last30Days'])
@@ -1863,8 +1873,10 @@ describe('the list cache', () => {
     for (let i = 0; i < 5; i++) sent({ number: 500 + i })
     await get(r, NEEDS)
     assert.equal(times(r, 'getLatestRecordFindings'), 5)
+    // the authors and the figures of all the rows are read at once; the inbox behind the list reads its own
+    assert.equal(times(r, 'listPullAuthors'), 1)
+    assert.equal(times(r, 'listReviewRuns'), 2)
     const authors = times(r, 'listPullJobs')
-    assert.ok(authors >= 5)
     await get(r, NEEDS)
     await get(r, NEEDS)
     assert.equal(times(r, 'getLatestRecordFindings'), 5, 'the same document is served')
@@ -3574,5 +3586,130 @@ describe('[notify] headline in the window’s documents', () => {
       undefined,
       undefined,
     ])
+  })
+})
+
+describe('the figures, authors and failed days of the lists', () => {
+  const reviewed = (number: number): number => {
+    enqueue(number)
+    const claimed = store.claimNext(T0 - 4 * MIN)
+    assert.ok(claimed)
+    store.addEvent(
+      {
+        kind: 'review_started',
+        repo: 'acme/api',
+        number,
+        headSha: claimed.headSha,
+        detail: 'review started',
+      },
+      T0 - 4 * MIN,
+    )
+    store.recordUsage(
+      { jobId: claimed.id, repo: 'acme/api', number, outcome: 'done' },
+      [
+        {
+          pass: 'correctness',
+          usage: {
+            inputTokens: 1,
+            outputTokens: 1,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.5,
+            turns: 1,
+            durationMs: 1000,
+            apiDurationMs: 900,
+            models: [
+              {
+                model: 'claude-test',
+                inputTokens: 1,
+                outputTokens: 1,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                costUsd: 0.1,
+              },
+            ],
+          },
+        },
+      ],
+      T0 - 2 * MIN,
+    )
+    store.finish(claimed.id, 'done', T0 - 2 * MIN, 1, false)
+    return claimed.id
+  }
+  const get = async (target: string): Promise<Record<string, unknown>> => {
+    const answer = await rig().handle(request({ target }))
+    assert.equal(answer.status, 200, answer.body)
+    return parse(answer) as Record<string, unknown>
+  }
+  const figures = { waitedMs: MIN, tookMs: 2 * MIN, costUsd: 0.5, costPartial: false }
+  const pick = (row: Record<string, unknown> | undefined) => ({
+    waitedMs: row?.['waitedMs'],
+    tookMs: row?.['tookMs'],
+    costUsd: row?.['costUsd'],
+    costPartial: row?.['costPartial'],
+  })
+
+  beforeEach(() => {
+    const id = reviewed(7)
+    sent({ jobId: id, number: 7, headSha: 'b'.repeat(40), createdAt: T0 - 2 * MIN }, T0 - 2 * MIN)
+  })
+
+  it('puts them on every waiting row, of each list', async () => {
+    const needs = await get('/api/lists/needs-you')
+    assert.deepEqual(pick((needs['rows'] as Record<string, unknown>[])[0]), figures)
+    const group = await get('/api/lists/needs-you/majors')
+    assert.deepEqual(pick((group['rows'] as Record<string, unknown>[])[0]), figures)
+    const people = await get('/api/lists/people')
+    const authors = people['authors'] as { rows: Record<string, unknown>[] }[]
+    assert.deepEqual(pick(authors[0]?.rows[0]), figures)
+  })
+
+  it('totals Needs you by author, the unknown one last', async () => {
+    sent({ kind: 'needs_you', number: 99, counts: null, reviewId: null }, T0 - HOUR)
+    const needs = await get('/api/lists/needs-you')
+    assert.deepEqual(needs['authors'], [
+      { author: 'sam', count: 1 },
+      { author: null, count: 1 },
+    ])
+    const rows = needs['rows'] as Record<string, unknown>[]
+    assert.deepEqual(pick(rows.find((r) => r['number'] === 99)), {
+      waitedMs: null,
+      tookMs: null,
+      costUsd: null,
+      costPartial: false,
+    })
+  })
+
+  it('puts them on a finished row and on each job of the pull request', async () => {
+    const id = reviewed(8)
+    sent(
+      {
+        kind: 'posted',
+        jobId: id,
+        number: 8,
+        headSha: 'b'.repeat(40),
+        createdAt: T0 - 2 * MIN,
+      },
+      T0 - 2 * MIN,
+    )
+    const changes = await get('/api/lists/changes')
+    assert.deepEqual(pick((changes['rows'] as Record<string, unknown>[])[0]), figures)
+    const pull = await get('/api/pull/acme/api/8')
+    assert.deepEqual(pick((pull['jobs'] as Record<string, unknown>[])[0]), figures)
+  })
+
+  it('counts failed reviews by day and says what each listed attempt took', async () => {
+    sent({ kind: 'failed', number: 9, counts: null, reviewId: null, createdAt: T0 - MIN })
+    sent({ kind: 'failed', number: 10, counts: null, reviewId: null, createdAt: T0 - 30 * HOUR })
+    const usage = await get('/api/usage')
+    const days = usage['failedByDay'] as { day: string; failed: number }[]
+    assert.equal(days.length, 7)
+    assert.deepEqual(days.slice(-2), [
+      { day: '2026-11-24', failed: 1 },
+      { day: '2026-11-25', failed: 1 },
+    ])
+    const attempts = usage['attempts'] as Record<string, unknown>[]
+    assert.equal(attempts[0]?.['tookMs'], 2 * MIN)
+    assert.equal('jobId' in (attempts[0] as object), false)
   })
 })

@@ -20,6 +20,7 @@ import type { StoredNotification } from './notifications.js'
 import { requestNowOf } from './requestNow.js'
 import { tilesOf } from './sinceNow.js'
 import type { QueuedJob } from './watch-types.js'
+import type { FiguresOf, RowFigures } from './rowFigures.js'
 import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
 import type { InboxItem, ReviewNow } from './views.js'
@@ -52,6 +53,8 @@ export const BOT_DAYS = 14
 export const PEOPLE_ROWS = 500
 /** The most findings a preview lists; the rest are counted. */
 export const PREVIEW_FINDINGS = 8
+/** The most authors the Needs you document totals. */
+export const LIST_AUTHORS = 30
 /** The most repositories a chip row names. */
 export const LIST_REPOS = 30
 /** The most distinct reasons the Approved list names for a pull request kept from approval. */
@@ -162,11 +165,13 @@ export type ListDeps = {
   authorOf: (repo: string, number: number) => string | null
   /** The job and findings of its newest review record. */
   recordOf: (repo: string, number: number) => RecordFindings | null
+  /** The times and cost of a row's job, read for all the rows at once. */
+  figuresOf: FiguresOf
 }
 
 const iso = (ms: number): string => new Date(ms).toISOString()
 
-export type ListRow = {
+export type ListRow = RowFigures & {
   id: number
   group: HomeGroupKey
   part: 'draft' | 'call'
@@ -201,6 +206,8 @@ export type NeedsYouDocument = {
   /** Every group that has items, in the order the page lists them, with its true count. */
   groups: { key: HomeGroupKey; part: 'draft' | 'call'; count: number }[]
   repos: { repo: string; count: number }[]
+  /** Every waiting item by who wrote its pull request, most first and at most `LIST_AUTHORS`; the items with no recorded author come last, as one. */
+  authors: { author: string | null; count: number }[]
   /** At most `NEEDS_YOU_ROWS` rows: group order, oldest first within a group. */
   rows: ListRow[]
 }
@@ -233,6 +240,33 @@ function reposOf(entries: readonly Entry[]): { repo: string; count: number }[] {
     .slice(0, LIST_REPOS)
 }
 
+/** The author of an item's pull request; null for an item about none, or one with no recorded author. */
+const authorFor = (item: InboxItem, deps: ListDeps): string | null => {
+  if (item.repo === null || item.number === null) return null
+  const author = deps.authorOf(item.repo, item.number)
+  return author === '' ? null : author
+}
+
+function authorsOf(
+  entries: readonly Entry[],
+  deps: ListDeps,
+): { author: string | null; count: number }[] {
+  const counts = new Map<string | null, number>()
+  for (const { item } of entries) {
+    const author = authorFor(item, deps)
+    counts.set(author, (counts.get(author) ?? 0) + 1)
+  }
+  return [...counts]
+    .map(([author, count]) => ({ author, count }))
+    .sort(
+      (a, b) =>
+        Number(a.author === null) - Number(b.author === null) ||
+        b.count - a.count ||
+        ((a.author as string) < (b.author as string) ? -1 : 1),
+    )
+    .slice(0, LIST_AUTHORS)
+}
+
 const recordFor = (item: InboxItem, deps: ListDeps): RecordFindings | null =>
   item.repo !== null && item.number !== null ? deps.recordOf(item.repo, item.number) : null
 
@@ -241,7 +275,6 @@ const topFor = (item: InboxItem, record: RecordFindings | null): TopFinding | nu
   item.kind === 'draft_ready' ? topFindingOf(record) : null
 
 function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | null): ListRow {
-  const pull = item.repo !== null && item.number !== null
   return {
     id: item.id,
     group,
@@ -252,11 +285,12 @@ function rowOf({ item, group }: Entry, deps: ListDeps, record: RecordFindings | 
     why: item.why,
     ...(item.headline === undefined ? {} : { headline: item.headline }),
     counts: item.counts,
-    author: pull ? deps.authorOf(item.repo as string, item.number as number) : null,
+    author: authorFor(item, deps),
     top: topFor(item, record),
     review: item.review,
     at: iso(item.at),
     url: item.url,
+    ...deps.figuresOf(item.jobId, item.raisedAt),
   }
 }
 
@@ -287,6 +321,7 @@ export function needsYouDocument(
     yourCall: entries.filter((e) => e.item.kind === 'needs_you').length,
     groups,
     repos: reposOf(entries),
+    authors: authorsOf(entries, deps),
     rows: ordered.slice(0, NEEDS_YOU_ROWS).map((e) => rowOf(e, deps, recordFor(e.item, deps))),
   }
 }
@@ -319,11 +354,10 @@ export function peopleDocument(
 ): PeopleDocument {
   const waiting = entriesOf(items).sort(oldestFirst)
   const carried = new Set(waiting.slice(0, PEOPLE_ROWS))
-  const written: Written[] = waiting.map((entry) => {
-    const { repo, number } = entry.item
-    const author = repo !== null && number !== null ? deps.authorOf(repo, number) : null
-    return { author: author === '' ? null : author, entry }
-  })
+  const written: Written[] = waiting.map((entry) => ({
+    author: authorFor(entry.item, deps),
+    entry,
+  }))
   const groups = new Map<string | null, Entry[]>()
   for (const { author, entry } of written) {
     const group = groups.get(author)
@@ -416,7 +450,7 @@ export function groupPageDocument(
   }
 }
 
-export type FinishedRow = {
+export type FinishedRow = RowFigures & {
   id: number
   kind: NotifyKind
   repo: string | null
@@ -521,6 +555,7 @@ export function finishedDocument(
   rows: readonly StoredNotification[],
   counts: NotificationCounts,
   authorOf: ListDeps['authorOf'],
+  figuresOf: FiguresOf,
   now: number,
   held?: FinishedDocument['held'],
   sinceOf?: (row: SinceRow & { repo: string; number: number }) => Since | null,
@@ -589,6 +624,7 @@ export function finishedDocument(
           : {}),
         at: iso(item.at),
         url: item.url,
+        ...figuresOf(item.jobId, item.raisedAt),
       }
     }),
     ...(withSince && name === 'approved'

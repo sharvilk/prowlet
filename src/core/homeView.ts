@@ -16,6 +16,7 @@ import {
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { NeedsYouReason } from './publication-types.js'
 import type { ReviewNow } from './views.js'
+import type { FiguresOf, RowFigures } from './rowFigures.js'
 import type { NotificationCounts } from './watch-ports.js'
 import { hourStart, localParts } from './zonedTime.js'
 
@@ -33,10 +34,13 @@ export type HomeItem = {
   counts: FindingCounts | null
   at: number
   url: string | null
+  /** The job whose review wrote the row, and when the row was recorded: what its figures are read by. */
+  jobId: number | null
+  raisedAt: number
 }
 
 /** The hours the chart shows, the last one the hour in progress. */
-export const CHART_HOURS = 7
+export const CHART_HOURS = 11
 /** The window "the queue is growing" looks at, in hours. */
 export const GROWTH_HOURS = 3
 /** Fewest requests in that window before growth is worth saying. */
@@ -56,7 +60,8 @@ export const HOME_FINISHED_ROWS = 10
 export const HOME_REPOS = 50
 
 /** One finished review as Home lists it, with where the pull request's review stands now. */
-export type HomeFinished = HomeItem & { review: ReviewNow | null }
+export type HomeFinished = Omit<HomeItem, 'jobId' | 'raisedAt'> &
+  RowFigures & { review: ReviewNow | null }
 
 /** The five lists of what ended, each the newest rows of its kind in the last 24 hours (`requested` is the requests for changes, never counted as Comments). */
 export type FinishedLists = Record<
@@ -163,7 +168,7 @@ export function groupOf(item: Pick<HomeItem, 'kind' | 'why' | 'counts'>): HomeGr
   return SENTENCE_GROUP.get(item.why) ?? 'other'
 }
 
-export type HomeRow = {
+export type HomeRow = RowFigures & {
   id: number
   repo: string | null
   number: number | null
@@ -190,6 +195,7 @@ export type HomeGroup = {
 export function groupNeedsYou(
   items: readonly HomeItem[],
   authorOf: (repo: string, number: number) => string | null,
+  figuresOf: FiguresOf,
 ): HomeGroup[] {
   const by = new Map<HomeGroupKey, HomeItem[]>()
   for (const item of items) {
@@ -222,6 +228,7 @@ export function groupNeedsYou(
         author: m.repo !== null && m.number !== null ? authorOf(m.repo, m.number) : null,
         at: m.at,
         url: m.url,
+        ...figuresOf(m.jobId, m.raisedAt),
       })),
       more: Math.max(0, members.length - GROUP_ROWS),
     })
@@ -239,7 +246,7 @@ export function median(values: readonly number[]): number | null {
     : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2
 }
 
-export type HomeJob = {
+export type HomeJob = RowFigures & {
   repo: string
   number: number
   title: string
@@ -280,6 +287,7 @@ export type HomeInput = {
   cost: { reviews: number; costUsd: number | null; partial: boolean }
   dailyCap: number | null
   authorOf: (repo: string, number: number) => string | null
+  figuresOf: FiguresOf
 }
 
 export type ChartBucket = {
@@ -471,7 +479,7 @@ export function homeView(input: HomeInput): HomeView {
       failed: e.failed,
     },
     ...reposOf(items, input.finishedByRepo, input.watched),
-    groups: groupNeedsYou(items, input.authorOf),
+    groups: groupNeedsYou(items, input.authorOf, input.figuresOf),
     reviewing: [...input.reviewing],
     next: [...input.next],
     nextMore: input.nextMore,
