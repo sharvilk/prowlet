@@ -36,6 +36,7 @@ const PATHS = {
   clock: ['M 12 4a8 8 0 1 0 .01 0z', 'M 12 8v4l2.5 2'],
   warning: ['M 13 3 5 13.5h6L10 21l8-10.5h-6z'],
   more: ['M 6 12v.1M 12 12v.1M 18 12v.1'],
+  lock: ['M 6 11h12v9H6z', 'M 8.5 11V8a3.5 3.5 0 0 1 7 0v3'],
   chevron: ['m9 6 6 6-6 6'],
 }
 

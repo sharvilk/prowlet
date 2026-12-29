@@ -155,7 +155,7 @@ describe('a figure that is missing', () => {
     const titles: string[] = []
     const visit = (n: Node | string): void => {
       if (typeof n === 'string') return
-      if (n.attrs['class'] === 'kpi') titles.push(String(n.attrs['title']))
+      if (String(n.attrs['class']).split(' ').includes('kpi')) titles.push(String(n.attrs['title']))
       n.children.forEach(visit)
     }
     view.forEach(visit)

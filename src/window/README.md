@@ -605,11 +605,16 @@ not drawn.
 
 ## Activity, Usage, Settings and the command palette
 
-All four are in `screens.js` as pure functions; `app.js` holds the palette's dialog, focus and keys.
+All four are in `screens.js` as pure functions; `app.js` holds the palette's dialog, focus and keys. Each screen starts
+with `pageHead` (title and one sentence); the styles are `screens.css`. A screen with a table is `columns`: the table
+scrolls inside its card with its header row in sight, and the cards beside it explain it. Below 1100 px Activity and
+Usage stack in one column, and below 900 px every one of these screens does and scrolls as one.
 
 **Activity** (`/api/activity`). Every history row the store returned (the newest 200), newest first. Each row shows its
 time in the owner's zone (`zone` in the reply; the words are "5 minutes ago" and the exact date and time beside them), a
-tag for its kind, the pull request when there is one, and PRowlet's fixed sentence. Chips filter by kind and by repository
+label for its kind, the pull request when there is one, and PRowlet's fixed sentence. The time cell reads the clock (with
+the date once the row is not from today) and then how long ago; the full date and time is its title. Beside the table,
+"What it was" counts the rows read by chip, one bar each. Tabs and pills filter by kind and by repository
 and combine; the counts on the chips count the rows the page holds (not the whole history). A row's `kind` falls into a chip:
 
 | Chip | Kinds |
@@ -641,34 +646,42 @@ Holds get an amber bar and tag, failures a coral one. Empty: "Nothing has happen
 "Nothing here matches these filters."; cut at 200: "Older entries are not shown." The chips are kept in the page for
 the life of the address and reset when it changes.
 
-**Usage** (`/api/usage`, and the frame's inbox reply for the limits). A strip of Today, Last 7 days and Last 30 days:
+**Usage** (`/api/usage`, and the frame's inbox reply for the limits). A strip of Today, Last 7 days, Last 30 days and,
+when a cost and a review are known, "A review, on average" (the 30 days' cost and output tokens divided by the reviews
+run in them, marked "(some figures missing)" when the total is). The three periods read:
 the API-equivalent cost, then reviews (attempts that ran to their end), attempts and output tokens; a figure nobody
 reported says "not reported", never zero, and a period with a missing or understated figure says "(some figures
 missing)". The chart has one bar per owner-local day for the last 30 days (the strip's Last 30 days covers the same days, from the start
 of the oldest one, and counts an attempt by when it started, so one that straddles that midnight is left out whole, never
 split), scaled to the tallest day and drawn in steps of 5
-percent, a nonzero share never empty (the page allows no inline style, so a bar's height is a class); each bar has a spoken label ("Mon, Nov 9: $2.00 at
+percent, a nonzero share never empty (the page allows no inline style, so a bar's height is a class), today's in a light
+colour; each bar has a spoken label ("Mon, Nov 9: $2.00 at
 API prices, 1 review, 2 attempts"), also its tooltip. Paler bars are days with a missing figure, and today, which is not over
 ("today so far"). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
 row records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel
 says so. A line above the bars gives the scale (the tallest day, and that the bars start at $0). Below 1100 px the chart, the
 attempts table and the cards stack in one column, and the attempts table scrolls sideways inside its card. Limits, in
 plain sentences: the daily cap on reviews (from the inbox's Today figures) with how many are left today, the spend limit
-per review and the usage-limit state (until a time, or clear); when the inbox could not be read these say "not reported". Then the attempts table (newest 100) with "Older entries are not shown. The totals above count all of
+per review and the usage-limit state (until a time, or clear); when the inbox could not be read these say "not reported".
+Then the attempts table (newest 100), with "Took" (`tookMs`: "7 m", "under 1 m"; the column is left out when no attempt
+was timed), with "Older entries are not shown. The totals above count all of
 them." when cut.
 
-**Settings** (`/api/settings`). Read only. Grouped as `config.toml` is: `[github]`, `[watch]` and `[skip]`, `[schedule]`,
-`[notify]`, `[clones]` and `[window]`, `[repos]`, then the other tables that are set, in two columns of about the same
-length (`twoColumns`: the longest group goes to the shorter column; each column keeps the file's order). Each listed key shows its label, its
-value, its dotted key, Default or Changed (from `changed` in the reply: it differs from an empty file) and a one-line
-meaning; a key without a meaning in the page shows none. A webhook is "Set" or "Not set", never its address. Nothing on the
+**Settings** (`/api/settings`). Read only. Grouped as `config.toml` is: "When it reviews" (`[schedule]`), "What it
+watches" (`[watch]` and `[skip]`), "Repositories" (`[repos]`, a table of what each sets for itself, "Default" for what it
+leaves alone), "Notifications", "Account" (`[github]`), "Other" (`[clones]` and `[window]`), then the other tables that are
+set, in two columns of about the same length (`twoColumns`: the longest group goes to the shorter column; each column
+keeps that order). Each listed key shows its label, its value, its dotted key and a one-line meaning; a green dot before
+the value marks one that was changed (from `changed` in the reply: it differs from an empty file; a screen reader hears
+"Changed" or "Default"), and no key is listed twice. A key without a meaning in the page shows none. A webhook is "Set" or
+"Not set", never its address. Nothing on the
 page changes a setting: "Change settings in the terminal." and "This window only shows them; it never changes a setting."
 
 **The command palette.** The search button or ⌘K (Ctrl+K off macOS) opens a dialog with a search box. Results come in
 sections, built from what the page already holds (no request): *Pull requests* (what waits on you, what finished recently,
 then the open tabs, each once, up to 8; matched on repository, number and title), *For <ref>* (the actions on the
 target), and *Go to* (Home, Needs you, Drafts ready, Blockers, Your call, Approved, Commented, No findings, Failed,
-Activity, Usage, Settings). The target is the pull request on screen, else the selected row of a group's page, else
+People, Bots, Backlog, Activity, Usage, Memory, Settings, and Requested changes among the lists). The target is the pull request on screen, else the selected row of a group's page, else
 (when something is typed) the first matching pull request: what is typed never moves the target off the page or row you are
 on, it only narrows the list and the actions (so the heading "For <ref>" always names the pull request the actions act on).
 Per-action key hints and a "Copy link" action are not in the palette. The search box is borderless with a search icon and
@@ -688,7 +701,12 @@ with no finding focused it offers neither. Focus returns to where it was when th
 `memory.js` (pure functions: data in, nodes out), reading `/api/memory` and `/api/memory/<owner>/<repo>` (see "The Memory
 screen" in `src/core/README.md`). It shows the notes and has two ways to change them, the same two things the terminal
 does: **Keep this note** (`prowlet remember`) and **Remove note** (`prowlet memory remove`); the page says the terminal
-commands are the other way. The list of repositories has no control (a note belongs to one repository's page).
+commands are the other way. The list of repositories has no control (a note belongs to one repository's page): each row
+has the repository, its number of notes, the findings its notes have set aside (`setAside`; the column is left out when
+none is known) and a link, "Open the notes" or "Add the first". Beside it are what a note does and a bar per repository of
+the findings set aside. One repository's page has the field and the notes in one card (each note with its id, origin,
+time written, last given to a review and what it may set aside under its text), and beside it the repository's own files,
+the entries PRowlet does not use and what a note does.
 
 ```
  repository page                          app.js                         local API                       the terminal's command

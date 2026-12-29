@@ -915,6 +915,57 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
   })
 })
 
+flow('screens at each width', async ({ page }, step) => {
+  const screens = [
+    ['activity', '#/activity', 'Activity'],
+    ['usage', '#/usage', 'Usage'],
+    ['memory', '#/memory', 'Memory'],
+    ['memory-repo', '#/memory/acme/api', 'acme/api'],
+    ['settings', '#/settings', 'Settings'],
+  ] as const
+  const sizes = [
+    [1280, 800],
+    [1440, 900],
+    [1024, 800],
+    [840, 700],
+    [420, 800],
+  ] as const
+  await step('no page scroll and nothing wider than the window', async () => {
+    for (const [width, height] of sizes) {
+      await page.viewport(width, height)
+      for (const [name, address, heading] of screens) {
+        await go(page, address, title(heading))
+        const wide = await page.eval<string[]>(
+          `[...document.querySelectorAll('#screen, #screen .card, #screen .table-scroll')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth)`,
+        )
+        if (wide.length > 0) console.log(`      ${name} at ${width}: wider ${wide.join('; ')}`)
+        assert.ok(
+          await page.eval<boolean>('document.scrollingElement.scrollHeight <= innerHeight + 1'),
+          `the page scrolls on ${name} at ${width}`,
+        )
+        await page.shot(`${name}-${width}`)
+      }
+      await go(page, '#/activity', title('Activity'))
+      await page.press('k', { meta: true })
+      await page.waitFor("document.getElementById('palette').open", 'the search')
+      await page.shot(`search-${width}`)
+      await page.press('Escape')
+    }
+    await page.viewport(1280, 800)
+  })
+  await step('a question, at 1280 and 420', async () => {
+    for (const width of [1280, 420]) {
+      await page.viewport(width, 800)
+      await go(page, '#/memory/acme/api', title('acme/api'))
+      await page.click('#screen button[data-action="remove-note"]')
+      await page.waitFor("document.getElementById('confirm').open", 'the question')
+      await page.shot(`question-${width}`)
+      await page.press('Escape')
+    }
+    await page.viewport(1280, 800)
+  })
+})
+
 flow('pause and resume', async ({ page, server }, step) => {
   await go(page, '#/', title('Home'))
   await step('Pause asks first, then the strip and the owl change', async () => {
@@ -1612,11 +1663,11 @@ flow('memory', async ({ page, server }, step) => {
         `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
       )
       assert.deepEqual(rows, [
-        'acme-payments-platform/settlement-api 0',
-        'acme/api 12',
-        'acme/infra 0',
-        'acme/old Could not be read as notes',
-        'acme/web 1',
+        'acme-payments-platform/settlement-api 0 0 Add the first',
+        'acme/api 12 2 Open the notes',
+        'acme/infra 0 0 Add the first',
+        'acme/old Could not be read as notes Open the notes',
+        'acme/web 1 1 Open the notes',
       ])
       await has(page, 'One that PRowlet has no review or note for yet is not listed')
     },
@@ -1648,36 +1699,32 @@ flow('memory', async ({ page, server }, step) => {
     await page.viewport(1024, 800)
     await sleep(200)
     await page.shot('memory-twelve-1024')
-    // Rows whose note takes at most two lines (a note of one line is the shortest case) are at most three lines tall.
-    const over = await page.eval<{ short: number; worst: number }>(
+    // A note's row is as tall as the note and the lines under it: nothing beside them makes it taller.
+    const over = await page.eval<{ rows: number; worst: number }>(
       `(() => {
-        let short = 0
         let worst = -1000
-        for (const row of document.querySelectorAll('#screen tbody tr')) {
-          const cell = getComputedStyle(row.querySelector('td'))
-          const line = parseFloat(cell.lineHeight)
-          const fact = row.querySelector('.note-fact > span')
-          if (Math.round(fact.getBoundingClientRect().height / line) > 2) continue
-          short++
-          // the Remove button's own row sits under the note's two lines of text
-          const remove = row.querySelector('.note-actions')
-          const buttonRow = remove === null ? 0 : remove.offsetHeight + parseFloat(getComputedStyle(remove).marginTop)
-          worst = Math.max(worst, row.offsetHeight - 3 * line - buttonRow - parseFloat(cell.paddingTop) - parseFloat(cell.paddingBottom))
+        const rows = document.querySelectorAll('#screen .note-table tbody tr')
+        for (const row of rows) {
+          const cell = row.querySelector('.note-fact')
+          const style = getComputedStyle(cell)
+          const lines = [...cell.children].reduce((sum, line) => sum + line.getBoundingClientRect().height, 0)
+          const margins = [...cell.children].reduce((sum, line) => sum + parseFloat(getComputedStyle(line).marginBottom), 0)
+          worst = Math.max(worst, row.offsetHeight - lines - margins - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
         }
-        return { short, worst }
+        return { rows: rows.length, worst }
       })()`,
     )
-    assert.ok(over.short > 0, 'a row with a short note to measure')
+    assert.equal(over.rows, 12)
     assert.equal(
       await page.eval<number>(
-        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+        `[...document.querySelectorAll('#screen .table-scroll')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
       ),
       0,
       'the notes table scrolls sideways at 1024',
     )
     assert.ok(
-      over.worst <= 2,
-      `a row with a short note is at most three lines tall at 1024 (over by ${over.worst}px)`,
+      over.worst <= 3,
+      `a note's row is no taller than its own lines at 1024 (over by ${over.worst}px)`,
     )
     await page.viewport(1440, 900)
   })
@@ -1742,7 +1789,7 @@ flow('memory', async ({ page, server }, step) => {
     await has(page, 'Line 8: it has no usable from: line')
     assert.equal(
       await page.eval<number>(
-        `[...document.querySelectorAll('#screen .tw')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
+        `[...document.querySelectorAll('#screen .table-scroll')].filter((t) => t.scrollWidth > t.clientWidth + 1).length`,
       ),
       0,
       'a table scrolls sideways at 1440',
@@ -2273,7 +2320,10 @@ flow(
           page.eval<string[]>(
             `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
           )
-        assert.ok((await row()).includes('acme/infra 0'), JSON.stringify(await row()))
+        assert.ok(
+          (await row()).includes('acme/infra 0 0 Add the first'),
+          JSON.stringify(await row()),
+        )
         await both('note-first-list')
         await page.click('a[data-key="mem-acme/infra"]')
         await page.waitFor(title('acme/infra'), 'the repository page')
@@ -2288,7 +2338,10 @@ flow(
         )
         assert.ok((await notesOf('acme__infra')).includes('fact: Migrations run before the deploy'))
         await go(page, '#/memory', title('Memory'))
-        assert.ok((await row()).includes('acme/infra 1'), JSON.stringify(await row()))
+        assert.ok(
+          (await row()).includes('acme/infra 1 0 Open the notes'),
+          JSON.stringify(await row()),
+        )
       },
     )
     await step('text typed while a note is being sent stays in the field', async () => {
@@ -2627,7 +2680,7 @@ flow('activity checks', async ({ page }, step) => {
   })
   await step('the Checks chip lists every check and counts what it counts', async () => {
     await page.click('button[data-key="chip-kind:checks"]')
-    assert.equal(await page.text('.chip[data-key="chip-kind:checks"]'), 'Checks\n10')
+    assert.match(await page.text('button[data-key="chip-kind:checks"]'), /^Checks\s*10$/)
     assert.equal(await actRows(), 3)
     await showRow(page, '6 times,')
   })

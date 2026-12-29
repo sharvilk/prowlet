@@ -20,6 +20,8 @@ type Doc = {
   createElementNS(namespace: string, tag: string): FakeElement
   querySelector(selector: string): { namespaceURI: string }
   createTextNode(text: string): string
+  createElementNS(namespace: string, tag: string): FakeElement
+  querySelector(selector: string): { namespaceURI: string }
 }
 type FakeElement = Fake & {
   style: { setProperty(name: string, value: string): void }
@@ -910,7 +912,7 @@ describe('the screens', () => {
     for (const part of [
       'octo-owner',
       'acme/*',
-      'publish draft, approve on',
+      'draft|On|Default',
       '22:00 to 07:00',
       'Webhook',
       'Set',
@@ -1959,7 +1961,7 @@ describe('what an action asks and says', () => {
       html,
       /<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">/,
     )
-    assert.match(html, /id="confirm-no" class="btn" autofocus/)
+    assert.match(html, /id="confirm-no" class="pbtn" autofocus/)
     assert.match(html, /<p id="notice" class="notice" hidden><\/p>/)
     const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(app, /dialog\.showModal\(\)/)
