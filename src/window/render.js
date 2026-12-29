@@ -2,6 +2,8 @@
 // touches the page. `toDom` is the only place a node becomes an element, and it sets text with text nodes only, so a
 // pull request title or a repository name from outside can never be read as markup. Links are only ever the ones this
 // file builds (a screen of this page, or a pull request on GitHub made from a repository name and a number).
+import { icon } from './icons.js'
+import { OWL_STATES, owl, owlState } from './owl.js'
 
 const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/
@@ -15,7 +17,9 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
-  'data-keep',
+  'data-scroll',
+  'data-section',
+  'colspan',
   'data-action',
   'data-repo',
   'data-number',
@@ -67,6 +71,33 @@ const ATTRIBUTES = new Set([
   'data-retry',
 ])
 
+/** The drawings the window builds: their elements belong to SVG, and take these attributes besides the ones above. */
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'line', 'rect', 'text'])
+const SVG_ATTRIBUTES = new Set([
+  'viewBox',
+  'preserveAspectRatio',
+  'focusable',
+  'width',
+  'height',
+  'transform',
+  'd',
+  'x',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'x',
+  'y',
+  'text-anchor',
+  'pathLength',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+])
+
 /** What a control of the Ask tab may carry: what it does, and which question and source it means. */
 const ASK_VERB = /^(send|retry|earlier|(starter|again|cancel):\d{1,16}|source:\d{1,16}:\d{1,2})$/
 
@@ -82,9 +113,19 @@ export function h(tag, attrs, ...children) {
 /** Builds the element for a node in `doc`. Text is always a text node; an attribute outside the fixed list, or a link outside the two allowed kinds, is dropped. */
 export function toDom(doc, node) {
   if (typeof node === 'string' || typeof node === 'number') return doc.createTextNode(String(node))
-  const element = doc.createElement(node.tag)
+  const drawing = SVG_TAGS.has(node.tag)
+  const element = drawing
+    ? // the drawing namespace is read from the page's own owl
+      doc.createElementNS(doc.querySelector('svg').namespaceURI, node.tag)
+    : doc.createElement(node.tag)
   for (const [name, value] of Object.entries(node.attrs)) {
-    if (!ATTRIBUTES.has(name) || value === null || value === undefined || value === false) continue
+    if (
+      !(ATTRIBUTES.has(name) || (drawing && SVG_ATTRIBUTES.has(name))) ||
+      value === null ||
+      value === undefined ||
+      value === false
+    )
+      continue
     const text = String(value)
     if (name === 'href' && !safeHref(text)) continue
     if (name === 'target' && text !== '_blank') continue
@@ -111,7 +152,6 @@ export function toDom(doc, node) {
     if (name === 'aria-describedby' && text !== 'note-count') continue
     if (name === 'disabled' && text !== 'true') continue
     if (name === 'rows' && !/^[1-9]$/.test(text)) continue
-    if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -121,8 +161,6 @@ export function toDom(doc, node) {
       continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
-    // the width kept uncut, in characters, as a style property: set through the style object, which the page's policy allows
-    if (name === 'data-keep') element.style.setProperty('--keep', `${text}ch`)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
   for (const child of node.children) element.appendChild(toDom(doc, child))
@@ -248,14 +286,18 @@ export function timeNode(iso, now, withDate) {
   if (words === '') return null
   return h(
     'time',
-    { datetime: iso },
+    { datetime: iso, title: absoluteTime(iso) },
     words,
     withDate ? h('span', { class: 'abs' }, absoluteTime(iso)) : null,
   )
 }
 
 export const number = (n) => new Intl.NumberFormat('en-US').format(n)
-export const dollars = (n) => `$${n.toFixed(2)}`
+const cents = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+export const dollars = (n) => `$${cents.format(n)}`
 
 const KIND_WORDS = {
   draft_ready: 'Draft ready',
@@ -263,7 +305,7 @@ const KIND_WORDS = {
   approved: 'Approved',
   no_findings: 'No findings',
   posted: 'Comment posted',
-  requested: 'Requested changes',
+  requested: 'Changes asked',
   failed: 'Review failed',
   reminder: 'Reminder',
 }
@@ -470,7 +512,9 @@ const REPO_TAIL_MAX = 22
  * in one line; the full name is also in the title of whatever holds it.
  */
 export function repoName(repo) {
-  const { at } = repoSplit(repo)
+  const slash = repo.indexOf('/')
+  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
+  const at = repo.length - keep
   return h(
     'span',
     { class: 'rname' },
@@ -479,18 +523,16 @@ export function repoName(repo) {
   )
 }
 
-/** Where a repository's name is split: the start is at `[0, at)`, the kept end is `repo.length - at` characters. */
-function repoSplit(repo) {
-  const slash = repo.indexOf('/')
-  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
-  return { at: repo.length - keep, keep }
-}
+const oneLine = (text) => text.replace(/\s*\n\s*/g, '')
 
-/** The characters kept uncut in a reference: the end of the repository's name and "#number". */
-function keepOf(repo, num) {
-  if (repo === null || repo === undefined) return null
-  if (num === null || num === undefined) return Math.min(99, repoSplit(repo).keep)
-  return Math.min(99, repoSplit(repo).keep + String(num).length + 1)
+/**
+ * The words to put on the clipboard for a selection that holds drawn names. A name is drawn in parts that give way one
+ * before the other, and a browser copies each part on a line of its own: each name is put back on one line. `names` is
+ * each selected name as the browser would copy it; with `inside` the whole selection is within one name.
+ */
+export function copiedText(selected, names, inside = false) {
+  if (inside) return oneLine(selected)
+  return names.reduce((text, name) => text.replaceAll(name, oneLine(name)), selected)
 }
 
 /**
@@ -502,8 +544,7 @@ export function pullName(repo, num, key) {
   const noNumber = num === null || num === undefined
   const label = repo === null || repo === undefined ? 'PRowlet' : noNumber ? repo : `${repo}#${num}`
   const href = noNumber ? null : pullHref(repo, num)
-  // the middle of a long repository name gives way first when the column is narrow; "#number" is its own part that is
-  // as wide as its own text and never shrinks
+  // the owner gives way first when the column is narrow; "#number" is its own part that never shrinks
   const parts =
     repo === null || repo === undefined
       ? label
@@ -511,12 +552,9 @@ export function pullName(repo, num, key) {
         ? repoName(repo)
         : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
-    ? h('span', { class: 'repo', title: label, 'data-keep': keepOf(repo, num) }, parts)
-    : h(
-        'a',
-        { class: 'repo', href, title: label, 'data-key': key, 'data-keep': keepOf(repo, num) },
-        parts,
-      )
+    ? h('span', { class: 'repo', title: label }, parts)
+    : // drawn in parts, so a screen reader is given the name whole
+      h('a', { class: 'repo', href, title: label, 'aria-label': label, 'data-key': key }, parts)
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -1303,15 +1341,10 @@ export const pullLabel = (repo, num) =>
 /** The name of a pull request as it is drawn in lists: a long repository name is cut in the middle (`repoName`), the number never is. */
 export function pullTag(repo, num, extra = '') {
   const full = pullLabel(repo, num)
-  const attrs = { class: `mono label ${extra}`.trim(), title: full }
+  const attrs = { class: `label ${extra}`.trim(), title: full }
   return repo === null || repo === undefined
     ? h('span', attrs, full)
-    : h(
-        'span',
-        { ...attrs, 'data-keep': keepOf(repo, num) },
-        repoName(repo),
-        h('span', { class: 'rnum' }, `#${num}`),
-      )
+    : h('span', attrs, repoName(repo), h('span', { class: 'rnum' }, `#${num}`))
 }
 
 /** What a list says when its cap cut older entries off. */
@@ -1329,7 +1362,16 @@ export function replacedLine(count) {
 }
 
 /** The lists of the lists panel, in order. */
-export const HOME_LISTS = ['needs', 'changes', 'requested', 'approved', 'none', 'failed', 'own']
+export const HOME_LISTS = [
+  'today',
+  'needs',
+  'changes',
+  'requested',
+  'approved',
+  'none',
+  'failed',
+  'own',
+]
 /** The groups of Needs you, in the order Home lists them. */
 export const HOME_GROUPS = [
   'blockers',
@@ -1362,8 +1404,7 @@ export const MAX_TABS = 8
 /** The most repositories the sidebar lists; the rest are named in one line. */
 export const MAX_SIDE_REPOS = 12
 /** What the two figures after a repository name are; shown once, at the top of the sidebar, where the sidebar's own fold never cuts it. */
-const REPO_LEGEND =
-  'Repositories, further down, show: waiting on you now · finished in the last 24 hours'
+const REPO_LEGEND = 'Repositories show: waiting on you now · finished in the last 24 hours'
 
 /** The pull request a route names as a tab entry, `{ repo, number }`; null for any other screen. */
 export function tabRef(route) {
@@ -1420,22 +1461,11 @@ export function fitTabs(widths, room, active, moreRoom) {
   return shown
 }
 
-/** The top bar's tabs: Home, then one closable tab for each pull request opened, the one on screen marked. */
+/** The pull requests open as tabs, listed in the side menu under "Open"; the one on screen is marked. Nothing with none open. */
 export function tabBarView(hash, tabs = []) {
-  const route = parseRoute(hash)
-  const active = tabRef(route)
-  return [
-    h(
-      'a',
-      {
-        class: 'tab start',
-        href: '#/',
-        'data-key': 'tab-home',
-        'aria-current': route.name === 'home' ? 'page' : null,
-      },
-      'Home',
-    ),
-    ...tabs.map((t) => {
+  const active = tabRef(parseRoute(hash))
+  const open = tabs
+    .map((t) => {
       const href = pullHref(t.repo, t.number)
       if (href === null) return null
       const full = `${t.repo} #${t.number}`
@@ -1451,7 +1481,10 @@ export function tabBarView(hash, tabs = []) {
             'data-key': `tab-${t.repo}#${t.number}`,
             'aria-current': on ? 'page' : null,
           },
-          pullTag(t.repo, t.number),
+          icon('pull', 14),
+          h('span', { class: 'sr' }, `${t.repo.slice(0, t.repo.indexOf('/') + 1)}`),
+          h('span', { class: 'tab-repo cut' }, t.repo.slice(t.repo.indexOf('/') + 1)),
+          h('span', { class: 'rnum' }, `#${t.number}`),
         ),
         h(
           'button',
@@ -1464,11 +1497,12 @@ export function tabBarView(hash, tabs = []) {
             'aria-label': `Close ${full}`,
             title: `Close ${full}`,
           },
-          '×',
+          icon('close', 12),
         ),
       )
-    }),
-  ].filter((n) => n !== null)
+    })
+    .filter((n) => n !== null)
+  return open.length === 0 ? [] : [h('h2', { class: 'sh' }, 'Open'), ...open]
 }
 
 /** The pull request a tab's close button stands for, from its data attributes; null for anything that is not one. */
@@ -1483,11 +1517,11 @@ export function parseClose(data) {
 /** The top bar's right side: Pause or Resume (through the same confirmation as before), from the health reply. */
 export function topActionsView(health) {
   if (health === null) return []
-  return [
-    health.paused === null
-      ? actionButton('pause', TOP_BUTTON_KEY)
-      : actionButton('resume', TOP_BUTTON_KEY),
-  ]
+  const kind = health.paused === null ? 'pause' : 'resume'
+  const button = actionButton(kind, TOP_BUTTON_KEY)
+  button.attrs.class = 'pbtn'
+  button.children.unshift(icon(kind === 'pause' ? 'pause' : 'play', 14))
+  return [button]
 }
 export const TOP_BUTTON_KEY = 'action-top'
 
@@ -1521,34 +1555,32 @@ function isMac() {
 }
 
 /**
- * The owl's state, from the inbox reply: `problem` when reviewing cannot run (the service is stopped, reviews are held
- * after failing in a row, the usage limit is on, or an administrator switched Claude off), `paused`, `reviewing`,
- * `needs` when something waits on you, else `idle`. `unknown` when the inbox could not be read. The status bar always
- * says the same in words.
- */
-export function owlState(inbox) {
-  if (inbox === null) return 'unknown'
-  const health = inbox.health
-  if (
-    !health.service.running ||
-    health.breaker !== null ||
-    health.usageLimit !== null ||
-    health.adminSwitchedOff
-  )
-    return 'problem'
-  if (health.paused !== null) return 'paused'
-  if (health.queue.reviewing > 0) return 'reviewing'
-  return inbox.needsYou.length > 0 ? 'needs' : 'idle'
-}
-
-/**
- * The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause,
- * "Checking" before the first answer, "PRowlet cannot be reached" when a read that was tried failed; empty otherwise.
+ * The word beside the owl: the state the owl shows (owl.js decides it, as the menu bar does), "Checking" before the
+ * first answer and "PRowlet cannot be reached" when a read that was tried failed.
  */
 export function owlWords(inbox, unreachable = false) {
   const state = owlState(inbox)
   if (state === 'unknown') return unreachable ? 'PRowlet cannot be reached' : 'Checking'
-  return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
+  return OWL_STATES[state][0]
+}
+
+/** What the owl's button opens: the ten states, each with its owl and what it means, the one shown now marked. */
+export function owlMenuView(current) {
+  return [
+    h('h2', { class: 'owl-menu-title' }, 'What the owl means'),
+    h(
+      'ul',
+      {},
+      Object.entries(OWL_STATES).map(([state, [word, meaning]]) =>
+        h(
+          'li',
+          { 'aria-current': state === current ? 'true' : null },
+          owl(state, { size: 'small' }),
+          h('p', {}, h('strong', {}, word), h('span', {}, meaning)),
+        ),
+      ),
+    ),
+  ]
 }
 
 /** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, the true counts of the last day's outcomes, and each repository's two counts. */
@@ -1574,7 +1606,7 @@ export function sideCounts(inbox) {
 
 /**
  * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
- * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
+ * count (or none) on the right. `level` indents nested rows; `repository` says the words are a repository's name.
  */
 function sideRow(
   key,
@@ -1582,7 +1614,7 @@ function sideRow(
   words,
   count,
   level,
-  { marker = null, mono = false, hash = '', title = null } = {},
+  { marker = null, repository = false, hash = '', title = null, glyph = null } = {},
 ) {
   return h(
     'li',
@@ -1596,18 +1628,14 @@ function sideRow(
         'aria-current': href !== '#/' && href === hash ? 'page' : null,
         title,
       },
-      marker === null ? null : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' }),
-      mono && typeof words === 'string' && words.includes('/')
-        ? h(
-            'span',
-            {
-              class: 'rlabel grow mono',
-              title: words,
-              'data-keep': Math.min(99, repoSplit(words).keep),
-            },
-            repoName(words),
-          )
-        : h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
+      glyph === null
+        ? marker === null
+          ? null
+          : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' })
+        : h('span', { class: `si ${marker}`, 'aria-hidden': 'true' }, icon(glyph)),
+      repository && typeof words === 'string' && words.includes('/')
+        ? h('span', { class: 'rlabel grow', title: words }, repoName(words))
+        : h('span', { class: 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
     ),
   )
@@ -1652,12 +1680,12 @@ export function sidebarView(inbox, hash = '') {
   const shown = c.repos.slice(0, MAX_SIDE_REPOS)
   const more = c.repos.length - shown.length + c.reposMore
   return [
-    shown.length > 0 ? h('p', { class: 'side-legend' }, REPO_LEGEND) : null,
     ...group(
       'side-wait-h',
       'Waiting on you',
       row('side-needs', LIST_HREF.needs, 'Needs you', `${c.needsYou}${waitCut}`, 0, {
         marker: 'amber',
+        glyph: 'needs',
       }),
       row('side-drafts', LIST_HREF.drafts, 'Drafts ready', `${c.drafts}${waitCut}`, 1, {
         marker: 'green',
@@ -1668,51 +1696,66 @@ export function sidebarView(inbox, hash = '') {
       row('side-call', LIST_HREF.call, 'Your call', `${c.yourCall}${waitCut}`, 1, {
         marker: 'amber',
       }),
+      row('side-people', LIST_HREF.people, 'People', `${c.needsYou}${waitCut}`, 0, {
+        marker: 'blue',
+        glyph: 'people',
+        title: 'The pull requests that need you, grouped by who wrote them.',
+      }),
     ),
     ...group(
       'side-held-h',
-      'Not reviewed yet',
-      row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, { marker: 'grey' }),
-    ),
-    ...group(
-      'side-posted-h',
-      'Finished, last 24 hours',
-      row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
-        marker: 'green',
-      }),
-      row('side-changes', LIST_HREF.changes, 'Commented', String(c.commented), 0, {
-        marker: 'blue',
-      }),
-      ...(c.requested > 0
-        ? [
-            row(
-              'side-requested',
-              LIST_HREF.requested,
-              'Requested changes',
-              String(c.requested),
-              0,
-              {
-                marker: 'purple',
-              },
-            ),
-          ]
-        : []),
-      row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
-      row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, { marker: 'coral' }),
-    ),
-    ...group(
-      'side-author-h',
-      'By author',
-      row('side-people', LIST_HREF.people, 'People', `${c.needsYou}${waitCut}`, 0, {
-        marker: 'blue',
-        title: 'The pull requests that need you, grouped by who wrote them.',
+      'Not reviewed',
+      row('side-backlog', LIST_HREF.backlog, 'Backlog', String(c.backlog), 0, {
+        marker: 'clay',
+        glyph: 'backlog',
       }),
       row('side-bots', LIST_HREF.bots, 'Bots', null, 0, {
         marker: 'grey',
+        glyph: 'bots',
         title: 'Pull requests from bots that asked for your review. PRowlet does not review them.',
       }),
     ),
-    h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
+    ...group(
+      'side-posted-h',
+      'Last 24 hours',
+      row('side-changes', LIST_HREF.changes, 'Commented', String(c.commented), 0, {
+        marker: 'light',
+        glyph: 'commented',
+      }),
+      row('side-approved', LIST_HREF.approved, 'Approved', String(c.approved), 0, {
+        marker: 'green',
+        glyph: 'approved',
+      }),
+      ...(c.requested > 0
+        ? [
+            row('side-requested', LIST_HREF.requested, 'Changes asked', String(c.requested), 0, {
+              marker: 'purple',
+              glyph: 'changes',
+            }),
+          ]
+        : []),
+      row('side-none', LIST_HREF.none, 'No findings', String(c.noFindings), 0, {
+        marker: 'grey',
+        glyph: 'none',
+      }),
+      row('side-failed', LIST_HREF.failed, 'Failed', String(c.failed), 0, {
+        marker: 'coral',
+        glyph: 'failed',
+      }),
+    ),
+    h(
+      'div',
+      { class: 'side-repos' },
+      h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
+      shown.length > 0
+        ? h(
+            'p',
+            { class: 'side-legend', title: REPO_LEGEND },
+            h('span', { 'aria-hidden': 'true' }, 'waiting \u00b7 done'),
+            h('span', { class: 'sr' }, REPO_LEGEND),
+          )
+        : null,
+    ),
     shown.length === 0
       ? h('p', { class: 'side-none' }, 'No repository has anything yet.')
       : h(
@@ -1731,7 +1774,7 @@ export function sidebarView(inbox, hash = '') {
               ),
               0,
               {
-                mono: true,
+                repository: true,
                 title: `${r.repo}: ${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
               },
             ),
@@ -1791,7 +1834,7 @@ function barState(health, unreachable = false) {
   return { word: 'Running', class: 'running' }
 }
 
-const severalCut = (health) => (health.places ?? 1) > 1 && health.queue.reviewing > 1
+const severalCut = (health) => health.queue.reviewing > 1
 
 /**
  * The status bar's count of reviews under way. A service that stopped reviews nothing: what it was on was cut off. One
@@ -1811,14 +1854,18 @@ function reviewingWords(health, fresh, since) {
  * The status bar, from the health reply: the state in words, the queue on the left (a failed job is one PRowlet is not
  * retrying; the Failed list counts reviews that ended badly in the last 24 hours); on the right how fresh it all is,
  * the GitHub requests left (only while PRowlet holds background checks back for them), the zone, the usage-limit state
- * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed }`: when the page last heard from the
- * service, when it last read its documents for good, whether the latest poll failed (`stale`: the service cannot be
+ * and today's cost. `fresh` is `{ now, readAt, fullReadAt, stale, readFailed, needs }`: when the page last heard from the
+ * service, when it last read its documents for good, the owl's word while something waits on you (`needs`), whether the latest poll failed (`stale`: the service cannot be
  * reached) and whether the poll works but the documents could not be read (`readFailed`). A narrow window drops the
  * queue and the requests, and the zone and the last GitHub check as far as the room needs (`fitStatusBar`), never the
  * freshness, the usage-limit state or the cost.
  */
 export function statusBarView(health, fresh = null) {
-  const state = barState(health, fresh !== null && fresh.stale)
+  const bar = barState(health, fresh !== null && fresh.stale)
+  // when something waits on you, a running service's first word is the owl's: that is the news
+  // the owl's words come from the last full read: after one that failed they would claim what may have ended
+  const needs = fresh?.readFailed === true ? null : fresh?.needs
+  const state = bar.class === 'running' && needs ? { word: needs, class: 'needs' } : bar
   const q = health.queue
   const cost = health.today.costUsd
   const seg = (text, cls = 'sb-seg', title = null) => h('span', { class: cls, title }, text)
@@ -1833,7 +1880,7 @@ export function statusBarView(health, fresh = null) {
         ? health.service.running
           ? 'No GitHub check yet'
           : null
-        : `Last GitHub check ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
+        : `GitHub checked ${ageWords(fresh.now - Date.parse(health.lastCheckAt))}`
   const updated =
     fresh === null
       ? null
@@ -1841,7 +1888,7 @@ export function statusBarView(health, fresh = null) {
         ? `Stale: last read ${fresh.fullReadAt === null ? 'never' : ageWords(fresh.now - fresh.fullReadAt)}`
         : fresh.readFailed === true
           ? 'Could not read the page: retrying'
-          : `updated ${ageWords(fresh.now - fresh.readAt)}`
+          : `Updated ${ageWords(fresh.now - fresh.readAt)}`
   return [
     h(
       'span',
@@ -1854,7 +1901,7 @@ export function statusBarView(health, fresh = null) {
     seg(`${q.backlog} backlog`, 'sb-seg q'),
     seg(
       `${q.failed} failed ${q.failed === 1 ? 'job' : 'jobs'}`,
-      'sb-seg q',
+      q.failed > 0 ? 'sb-seg q sb-bad' : 'sb-seg q',
       'Jobs that failed and are not being retried. The Failed list counts reviews that ended in failure in the last 24 hours, so the two can differ.',
     ),
     health.interrupted
@@ -1894,7 +1941,7 @@ export function statusBarView(health, fresh = null) {
     shownZone === undefined ? null : seg(`Times in ${shownZone}`, 'sb-seg sb-zone'),
     seg(
       health.usageLimit === null
-        ? 'Usage limit: clear'
+        ? 'Usage limit clear'
         : `Usage limit: until ${limitEndWords(health)}`,
       health.usageLimit === null ? 'sb-seg sb-clear' : 'sb-seg',
     ),
@@ -1918,9 +1965,9 @@ export function frameErrorView() {
 
 /** The tabs of a pull request screen, in order. */
 export const TABS = ['detail', 'ask']
-export const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
+export const TAB_WORDS = { detail: 'Review', ask: 'Ask' }
 
-/** The tab a name stands for; Detail for anything else. */
+/** The tab a name stands for; Review for anything else. */
 export function parseTab(name) {
   return TABS.includes(name) ? name : 'detail'
 }
@@ -1944,7 +1991,7 @@ export function loadedScreen(route, data, hash) {
   return { route, data, hash }
 }
 
-/** The tab to show after a load: the chosen one while the same address is refreshed, Detail for a new address or none loaded. */
+/** The tab to show after a load: the chosen one while the same address is refreshed, Review for a new address or none loaded. */
 export function tabAfterLoad(last, hash, tab) {
   return last === null || last.hash !== hash ? 'detail' : tab
 }
@@ -2023,14 +2070,6 @@ export async function copyFindings(text, writeText) {
   return { copied: false, say: COPY_FINDINGS_FAILED }
 }
 
-/** The mascot's illustrations the window ships, by the word the stylesheet names them with. */
-export const MASCOTS = ['watching', 'problem']
-
-/** A small decorative illustration (the stylesheet draws it); the words beside it say everything it does. */
-export function mascot(name) {
-  return h('div', { class: `mascot mascot-${name}`, 'aria-hidden': 'true' })
-}
-
 /** The command that gives a signed-out window a new link. */
 export const OPEN_COMMAND = 'prowlet open'
 
@@ -2049,28 +2088,55 @@ export const START_SERVICE = `If it does not come back, run ${STATUS_COMMAND} in
 /** The commands a button can copy, by the value of its `data-copy`. */
 export const COMMANDS = { command: OPEN_COMMAND, status: STATUS_COMMAND }
 
-/** A button that copies one of `COMMANDS`. */
-export const commandButton = (kind) =>
+/** A button that copies one of `COMMANDS`; `attrs` and `children` are for a place that draws it another way. */
+export const commandButton = (kind, attrs = {}, ...children) =>
   h(
     'button',
     {
       type: 'button',
-      class: 'btn small',
+      class: 'pbtn',
       'data-key': kind === 'command' ? 'copy-command' : `copy-${kind}`,
       'data-copy': kind,
+      ...attrs,
     },
-    'Copy command',
+    ...(children.length > 0 ? children : ['Copy command']),
   )
 
-/** The screen of a window whose session ended: what to do, with the command to copy. */
-export function signedOutView() {
+/** One of the two ways back to a signed-in window: its mark, its name, and what to do. */
+const wayBack = (mark, name, what, button = null) =>
+  h(
+    'li',
+    {},
+    h('span', { class: 'way-mark' }, icon(mark, 16)),
+    h('div', {}, h('h2', {}, name), h('p', {}, what)),
+    button,
+  )
+
+/** The screen of a window whose session ended: the two ways back, with the terminal's command to copy. */
+export function signedOutView({ mac = isMac() } = {}) {
   return [
     ...messageView(
       'Open PRowlet again',
-      'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run this in a terminal:',
+      'This window needs a new link. Reviews go on without it: nothing stopped, and nothing you typed is lost.',
+      'idle',
     ),
-    h('p', { class: 'big' }, h('code', {}, OPEN_COMMAND)),
-    h('p', {}, commandButton('command')),
+    h(
+      'ul',
+      { class: 'card reconnect' },
+      // the menu bar exists on macOS only
+      mac ? wayBack('home', 'From the menu bar', 'Click the owl, then Open PRowlet.') : null,
+      wayBack(
+        'activity',
+        'From a terminal',
+        h('code', {}, OPEN_COMMAND),
+        commandButton('command', { 'aria-label': 'Copy command' }, icon('copy', 14), 'Copy'),
+      ),
+    ),
+    h(
+      'p',
+      { class: 'reconnect-after' },
+      'When you come back to this window after that, it carries on where it was.',
+    ),
   ]
 }
 
@@ -2108,7 +2174,11 @@ export function cannotReadView(title, answered) {
     h(
       'p',
       {},
-      h('button', { type: 'button', class: 'btn', 'data-key': 'retry', 'data-retry': '' }, 'Retry'),
+      h(
+        'button',
+        { type: 'button', class: 'pbtn primary', 'data-key': 'retry', 'data-retry': '' },
+        'Retry',
+      ),
     ),
   ]
 }
@@ -2129,10 +2199,10 @@ export function newScrollMemory() {
 /** What the page writes on a history entry it has shown. */
 export const SEEN_ENTRY = Object.freeze({ seen: true })
 
-/** A one-paragraph screen: a title and a sentence, with the problem mascot above them. */
-export function messageView(title, text) {
+/** A one-paragraph screen: a title and a sentence, with the owl above them in the state that fits. */
+export function messageView(title, text, state = 'problem') {
   return [
-    mascot('problem'),
+    h('div', { class: 'message-mark' }, owl(state, { size: 'review' })),
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'lh' }, title),
     h('p', { class: 'big' }, text),
   ]
@@ -2179,11 +2249,11 @@ export const GROUP_TITLES = {
  * and the key of its true count in the document's `outcomes`.
  */
 export const FINISHED_ROUTES = {
-  approved: { api: 'approved', title: 'Approved', tone: 'green', outcome: 'approved' },
-  comments: { api: 'changes', title: 'Commented', tone: 'blue', outcome: 'commented' },
-  requested: { api: 'requested', title: 'Requested changes', tone: 'purple', outcome: 'requested' },
-  'no-findings': { api: 'no-findings', title: 'No findings', tone: 'grey', outcome: 'noFindings' },
-  failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
+  approved: { api: 'approved', title: 'Approved', outcome: 'approved' },
+  comments: { api: 'changes', title: 'Commented', outcome: 'commented' },
+  requested: { api: 'requested', title: 'Changes asked', outcome: 'requested' },
+  'no-findings': { api: 'no-findings', title: 'No findings', outcome: 'noFindings' },
+  failed: { api: 'failed', title: 'Failed', outcome: 'failed' },
 }
 
 const BACKLOG_HASH = '#/backlog'
@@ -2297,7 +2367,18 @@ export function bannerText(state, zone) {
 }
 
 /** The banner's words and the button that copies the command they name. */
-export const bannerView = (text) => [h('span', {}, `${text} `), commandButton('status')]
+export function bannerView(text) {
+  const end = text.indexOf('. ') + 1 || text.length
+  return [
+    h(
+      'div',
+      { class: 'callout' },
+      icon('warning', 17),
+      h('p', {}, h('strong', {}, text.slice(0, end)), `${text.slice(end)} `),
+      commandButton('status'),
+    ),
+  ]
+}
 
 /** What a reply of Home says about the service itself: Running, Paused or Stopped. */
 const serviceWord = (inbox) => stateLine(inbox.health).word

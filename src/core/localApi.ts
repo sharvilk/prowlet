@@ -72,15 +72,18 @@ import { apiTurn } from './askView.js'
 import { ASK_TURNS_SHOWN } from './chatTurns.js'
 import type { CancelResult } from './chatTurns.js'
 import type { ProwletConfig } from './config.js'
+import { attemptsOf } from './usageReport.js'
+import { courseOf, figuresFrom } from './rowFigures.js'
 import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import type { LockPort } from './lockfile.js'
 import { NOTE_ID_PATTERN, repoKey } from './memory.js'
-import type { ApiNotes } from './memoryStore.js'
+import type { ApiNotes, RepoListing } from './memoryStore.js'
 import {
   NOTES_FOLDER_UNREADABLE,
   memoryDocument,
   repoFilesDocument,
+  setAsideTotal,
   unreadableMemoryDocument,
   usedMap,
 } from './memoryView.js'
@@ -133,8 +136,11 @@ import {
   usageChartStart,
   attemptsStartingFrom,
   usageView,
+  standingApprovals,
+  shownTitle,
 } from './views.js'
 import type { InboxView, ReviewNow } from './views.js'
+import type { UsageAttempt } from './usageReport.js'
 import { pullDetail, waitingDraft } from './pullDetail.js'
 import { pullStory, seenOf } from './pullStory.js'
 
@@ -208,6 +214,9 @@ export const PULL_JOBS = 100
 export const PULSE_CACHE_MS = 5000
 /** The most pull request documents kept at once; a window shows a few at a time. */
 export const PULL_CACHE_ENTRIES = 32
+/** The reviews "The last ten took" counts, and how far back it looks for them. */
+const RECENT_TOOK_ROWS = 10
+const RECENT_TOOK_DAYS = 7
 /** The longest author name a list row carries. */
 const LIST_AUTHOR_MAX = 100
 
@@ -228,6 +237,15 @@ export const FONT_LICENCES = ['fonts/LICENSE-Inter.txt', 'fonts/LICENSE-JetBrain
 export const PAGE_FILES = [
   'index.html',
   'window.css',
+  'owl.css',
+  'home.css',
+  'lists.css',
+  'pull.css',
+  'screens.css',
+  'parts.js',
+  'pullStatus.js',
+  'icons.js',
+  'owl.js',
   'app.js',
   'render.js',
   'home.js',
@@ -237,8 +255,6 @@ export const PAGE_FILES = [
   'screens.js',
   'memory.js',
   'favicon.svg',
-  'mascot-watching.svg',
-  'mascot-problem.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
 ] as const
@@ -264,6 +280,15 @@ const fileRoute = (file: PageFile, type: string): [string, PageRoute] => [
 export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageRoute>([
   ['/', { file: 'index.html', type: HTML }],
   ['/window.css', { file: 'window.css', type: CSS }],
+  ['/owl.css', { file: 'owl.css', type: CSS }],
+  ['/home.css', { file: 'home.css', type: CSS }],
+  ['/lists.css', { file: 'lists.css', type: CSS }],
+  ['/pull.css', { file: 'pull.css', type: CSS }],
+  ['/screens.css', { file: 'screens.css', type: CSS }],
+  ['/parts.js', { file: 'parts.js', type: JS }],
+  ['/pullStatus.js', { file: 'pullStatus.js', type: JS }],
+  ['/icons.js', { file: 'icons.js', type: JS }],
+  ['/owl.js', { file: 'owl.js', type: JS }],
   ['/app.js', { file: 'app.js', type: JS }],
   ['/render.js', { file: 'render.js', type: JS }],
   ['/home.js', { file: 'home.js', type: JS }],
@@ -273,8 +298,6 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/screens.js', { file: 'screens.js', type: JS }],
   ['/memory.js', { file: 'memory.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
-  ['/mascot-watching.svg', { file: 'mascot-watching.svg', type: SVG }],
-  ['/mascot-problem.svg', { file: 'mascot-problem.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
 ])
@@ -399,6 +422,9 @@ export type ApiStore = Pick<
   | 'listKnownRepos'
   | 'listTurns'
   | 'listPendingTurns'
+  | 'listReviewRuns'
+  | 'isApprovalSettled'
+  | 'listPullAuthors'
   | 'listSkippedRequests'
 >
 
@@ -898,7 +924,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       ownPostsOf(config.watch),
       config.schedule.reviewsAtOnce,
     )
-    const body = json(inboxDocument(view))
+    const approvals = standingApprovals(view, (jobId) => store.isApprovalSettled(jobId))
+    const body = json(inboxDocument(view, approvals))
     inboxCache = body.status === 200 ? { store, zone, mark, at: now, body, view } : null
     return { body, view }
   }
@@ -931,6 +958,31 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return body
   }
 
+  /** What a list reads about its pull requests, with the authors and the figures of all its rows read at once. */
+  const listDepsFor = (
+    store: ApiStore,
+    rows: readonly { repo: string | null; number: number | null }[],
+    now: number,
+  ): ListDeps => {
+    const pulls = rows.flatMap((r) =>
+      r.repo === null || r.number === null ? [] : [{ repo: r.repo, number: r.number }],
+    )
+    const authors = new Map(
+      store
+        .listPullAuthors(pulls)
+        .map((p) => [`${p.repo}#${p.number}`, cleanText(p.author, LIST_AUTHOR_MAX)]),
+    )
+    return {
+      authorOf: (repo, number) => authors.get(`${repo}#${number}`) ?? null,
+      recordOf: (repo, number) => store.getLatestRecordFindings(repo, number),
+      figuresFor: (listed) =>
+        figuresFrom(
+          store.listReviewRuns(listed.flatMap((r) => (r.jobId === null ? [] : [r.jobId]))),
+          now,
+        ),
+    }
+  }
+
   /** The list screens' answers: Needs you, one group of it, or one list of what ended in the last day. */
   const listAnswer = async (
     match: RegExpExecArray,
@@ -940,16 +992,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     config: ProwletConfig,
   ): Promise<LocalApiResponse> => {
     const [, name, group] = match as unknown as [string, string, string | undefined]
-    const listDeps: ListDeps = {
-      authorOf: (repo, number) => {
-        const author = store.listPullJobs(repo, number, 1)[0]?.author ?? null
-        return author === null ? null : cleanText(author, LIST_AUTHOR_MAX)
-      },
-      recordOf: (repo, number) => store.getLatestRecordFindings(repo, number),
-    }
     if (name === 'needs-you') {
       if (group !== undefined && !isGroupKey(group)) return answer(404, NOT_FOUND)
       const { view } = await inbox(store, zone, now, config)
+      const listDeps = listDepsFor(store, view.needsYou, now)
       return json(
         group === undefined
           ? needsYouDocument(view.needsYou, view.truncated, listDeps, now)
@@ -963,6 +1009,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (name === 'people') {
       if (group !== undefined) return answer(404, NOT_FOUND)
       const { view } = await inbox(store, zone, now, config)
+      const listDeps = listDepsFor(store, view.needsYou, now)
       return json(peopleDocument(view.needsYou, view.truncated, listDeps, now))
     }
     if (name === 'bots') {
@@ -997,12 +1044,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           places: reviewPlaces(config.schedule),
         },
       )
+    const listDeps = listDepsFor(store, rows, now)
     return json(
       finishedDocument(
         name,
         rows,
         counts,
         listDeps.authorOf,
+        listDeps.figuresFor(rows),
         now,
         held,
         sinceOf,
@@ -1039,6 +1088,35 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return body
   }
 
+  /** How long the newest ten finished reviews of the last week took, oldest first; those with no known end are left out. */
+  const recentTook = (store: ApiStore, now: number): number[] => {
+    const since = now - RECENT_TOOK_DAYS * DAY_MS
+    const newest = attemptsOf(attemptsStartingFrom(store.listUsage(since - DAY_MS), since))
+      .filter((a) => a.outcome === 'done')
+      .sort((a, b) => b.at - a.at)
+      .slice(0, RECENT_TOOK_ROWS)
+    const figuresOf = figuresFrom(store.listReviewRuns(newest.map((a) => a.jobId)), now)
+    return newest
+      .reverse()
+      .map((a) => figuresOf(a.jobId, a.at).tookMs)
+      .filter((ms) => ms !== null)
+  }
+
+  /** The attempts as the page lists them, each with the clock time it took. */
+  const attemptRows = (store: ApiStore, attempts: readonly UsageAttempt[], now: number) => {
+    const runs = store.listReviewRuns(attempts.map((a) => a.jobId))
+    const figuresOf = figuresFrom(runs, now)
+    const titles = new Map(runs.jobs.map((job) => [job.id, job.title]))
+    return attempts.map((attempt) => {
+      const title = titles.get(attempt.jobId)
+      return {
+        ...usageAttemptDocument(attempt),
+        ...(title === undefined ? {} : { title: shownTitle(title) }),
+        tookMs: figuresOf(attempt.jobId, attempt.at).tookMs,
+      }
+    })
+  }
+
   const read = async (path: string): Promise<LocalApiResponse> => {
     const { config, store } = deps.read()
     const now = deps.clock.now()
@@ -1065,7 +1143,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           passes: extras.passes,
           reviewBudgetUsd: config.schedule.reviewBudgetUsd,
           truncated: view.attempts.length > USAGE_ATTEMPTS_SHOWN,
-          attempts: view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN).map(usageAttemptDocument),
+          attempts: attemptRows(store, view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN), now),
           totals: {
             today: view.totals.today,
             last7Days: view.totals.last7Days,
@@ -1111,11 +1189,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
    * accepts and that has no file yet (no notes), by name: the places a first note can be kept from the window.
    */
   const withKnownRepos = (
-    withNotes: { repo: string; notes: number | null }[],
+    withNotes: RepoListing[],
     store: ApiStore,
     config: ProwletConfig,
+    used: Used,
   ): RepoListDocument['repositories'] => {
-    const listed = new Map(withNotes.map((r) => [r.repo, r.notes]))
+    const listed = new Map(
+      withNotes.map((r) => [
+        r.repo,
+        { notes: r.notes, setAside: r.notes === null ? null : setAsideTotal(r.ids, used) },
+      ]),
+    )
     let known: string[] = []
     try {
       known = store.listKnownRepos()
@@ -1123,11 +1207,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       // the notes are still listed
     }
     for (const repo of known) {
-      if (!listed.has(repo) && resolveRepo(config.watch, repo).allowed) listed.set(repo, 0)
+      if (!listed.has(repo) && resolveRepo(config.watch, repo).allowed) {
+        listed.set(repo, { notes: 0, setAside: used === null ? null : 0 })
+      }
     }
     return [...listed]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([repository, notes]) => ({ repository, notes }))
+      .map(([repository, figures]) => ({ repository, ...figures }))
   }
 
   /**
@@ -1145,7 +1231,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       let listed: RepoListDocument
       try {
         listed = {
-          repositories: withKnownRepos(await deps.notes.repos(), store, config),
+          repositories: withKnownRepos(await deps.notes.repos(), store, config, noteUse(store)),
           problem: null,
         }
       } catch {
@@ -1224,6 +1310,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       PULL_EVENT_ROWS,
     )
     const jobs = store.listPullJobs(key, number, PULL_JOBS + 1)
+    const runs = store.listReviewRuns(jobs.slice(0, PULL_JOBS).map((j) => j.id))
     const view = pullView({
       repo: key,
       number,
@@ -1238,6 +1325,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       headline: config.notify.headline,
       own: ownModeOf(store, config.watch, key, number),
       places: reviewPlaces(config.schedule),
+      figuresOf: figuresFrom(runs, now),
       findings: findingsViewOf(
         store.getLatestReviewRecord(key, number),
         holdSettingsOf(config, key),
@@ -1270,6 +1358,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
       request: requestStateOf(store.newestChangeRequest(key, number)),
       detail,
+      course: courseOf(runs, newestJob?.id),
+      // only the page of a running review shows how long the others took, so only it reads them
+      ...(newestJob?.state === 'reviewing' ? { recentTookMs: recentTook(store, now) } : {}),
       story: pullStory(
         view,
         detail,
@@ -1278,6 +1369,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           store.pullSince(key, number, record?.jobId ?? null),
           newestOutcome,
           config.rereview.onNewCommits,
+          record !== null && store.isApprovalSettled(record.jobId),
         ),
       ),
       draft:

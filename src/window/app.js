@@ -40,6 +40,7 @@ import {
   FULL_READ_MS,
   FETCH_TIMEOUT_MS,
   fetchJson,
+  copiedText,
   findingsToCopy,
   fitTabs,
   frameErrorView,
@@ -63,7 +64,7 @@ import {
   setServiceRunning,
   signedOutView,
   openTab,
-  owlState,
+  owlMenuView,
   owlWords,
   noticeLifetime,
   parseAction,
@@ -93,6 +94,8 @@ import {
   toDom,
   topActionsView,
 } from './render.js'
+import { icon } from './icons.js'
+import { owl as owlDrawing, owlState } from './owl.js'
 import { pullView } from './pull.js'
 import {
   activityView,
@@ -136,6 +139,7 @@ import {
   askAgainDraft,
   askApiPath,
   askPanel,
+  askSide,
   askRefusal,
   askRefused,
   askRequest,
@@ -154,18 +158,23 @@ import {
   takeAsk,
 } from './ask.js'
 
-const NEEDS_OPEN =
-  'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run "prowlet open" in a terminal.'
+// the menu bar exists on macOS only
+const NEEDS_OPEN = `This window needs a new link. ${
+  /^mac/i.test(window.navigator.platform)
+    ? 'Choose "Open PRowlet" in the owl\'s menu, or run'
+    : 'Run'
+} "prowlet open" in a terminal.`
 const COPIED_LIFETIME_MS = 5000
 const ANOTHER_RUNNING = 'Another action is still running.'
 const VIEWS = {
   home: (doc, now) => homeView(doc, now, homeUi),
-  activity: (doc, now) => activityView(doc, now, activityUi),
+  activity: (doc, now) => activityView(doc, now, activityUi, lastInbox),
   usage: (doc, now) => usageView(doc, now, lastInbox),
   settings: (doc) => settingsView(doc),
   memory: (doc, now, route) =>
     route.repo === undefined ? memoryIndexView(doc) : memoryRepoView(doc, now, { noteDraft }),
-  pull: (doc, now) => pullView(doc, now, tab, askStates.get(askKey(doc.repo, doc.number))),
+  pull: (doc, now) =>
+    pullView(doc, now, tab, askStates.get(askKey(doc.repo, doc.number)), lastInbox),
   needs: (doc, now) => needsYouView(doc, now, listsUi),
   group: (doc, now) => groupPageView(doc, now, listsUi),
   finished: (doc, now, route) => finishedView(doc, now, listsUi, route),
@@ -188,6 +197,17 @@ const statusbar = document.getElementById('statusbar')
 const copyField = document.getElementById('copy-field')
 const topActions = document.getElementById('top-actions')
 const owl = document.getElementById('owl')
+const owlStage = owl.querySelector('.owl-slot')
+const owlButton = owl.querySelector('summary')
+const owlPanel = owl.querySelector('.owl-panel')
+const owlCount = document.getElementById('owl-count')
+const pageSlot = document.getElementById('page-slot')
+const refreshButton = document.getElementById('refresh')
+// the drawings in the frame that never change
+refreshButton.append(toDom(document, icon('refresh', 16)))
+document.getElementById('search').prepend(toDom(document, icon('search', 15)))
+for (const link of document.querySelectorAll('#side nav[aria-label="Screens"] a'))
+  link.prepend(toDom(document, icon(link.dataset.screen)))
 const owlWord = document.getElementById('owl-word')
 const searchButton = document.getElementById('search')
 const gate = newActionGate()
@@ -273,7 +293,7 @@ function takeNewPage() {
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
-  `${signatureOf(data, now)}|${lastInbox === null ? '' : holdWords(lastInbox.health)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
+  `${signatureOf(data, now)}|${lastInbox === null ? '' : holdWords(lastInbox.health)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}|${JSON.stringify(lastInbox?.home.chart ?? null)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body, { timeoutMs } = {}) {
@@ -319,7 +339,7 @@ function signIn(code) {
 }
 
 function markNav(name) {
-  for (const link of document.querySelectorAll('#side nav a')) {
+  for (const link of document.querySelectorAll('#side nav[aria-label="Screens"] a')) {
     if (link.dataset.screen === name) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
@@ -375,13 +395,42 @@ function placeField(element, place) {
   element.scrollLeft = place.left
 }
 
+/** How far each scroller of the screen (`data-scroll`) is scrolled: a redraw makes them anew. */
+const listPlaces = () =>
+  [...screen.querySelectorAll('[data-scroll]')].map((e) => [e.dataset.scroll, e.scrollTop])
+
+function placeListScrolls(places) {
+  for (const [name, top] of places) {
+    const found = screen.querySelector(`[data-scroll="${CSS.escape(name)}"]`)
+    if (found !== null) found.scrollTop = top
+  }
+}
+
+/** Which sections of the screen (`data-section`) are open: a redraw makes them anew, closed as they are first drawn. */
+const foldStates = () =>
+  [...screen.querySelectorAll('[data-section]')].map((e) => [e.dataset.section, e.open])
+
+function placeFolds(states) {
+  for (const [name, open] of states) {
+    const found = screen.querySelector(`[data-section="${CSS.escape(name)}"]`)
+    if (found !== null) found.open = open
+  }
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
-  const inside = focused instanceof HTMLElement && screen.contains(focused)
+  const inside =
+    focused instanceof HTMLElement && (screen.contains(focused) || pageSlot.contains(focused))
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
   const scrolled = askScroll()
+  // a card that scrolls by itself keeps its place when the same screen is drawn again
+  const places = moveFocus ? [] : listPlaces()
+  const folds = moveFocus ? [] : foldStates()
   const elements = nodes.map((node) => toDom(document, node))
+  // a screen's title is its first node: the top bar shows it, beside the search and Pause
+  const head = elements[0]?.classList?.contains('page-head') ? elements.shift() : null
+  pageSlot.replaceChildren(...(head === null ? [] : [head]))
   if (!moveFocus && sameAskTab(elements)) {
     const wanted = document.createElement('div')
     wanted.append(...elements)
@@ -389,12 +438,16 @@ function show(nodes, { moveFocus }) {
     const input = screen.querySelector('#ask-input')
     if (input.value !== askState().draft) input.value = askState().draft
   } else screen.replaceChildren(...elements)
+  // an open section makes its card longer, so they come before the places
+  placeFolds(folds)
+  placeListScrolls(places)
   placeAskScroll(scrolled)
   markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined && !(focused.isConnected && document.activeElement === focused)) {
-    const again = screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    const selector = `[data-key="${CSS.escape(key)}"]`
+    const again = screen.querySelector(selector) ?? pageSlot.querySelector(selector)
     // a button that redraws itself away (Show all) hands focus to the heading, not to the page's body
     ;(again ?? document.getElementById('title'))?.focus()
     placeField(again, place)
@@ -414,30 +467,35 @@ function redraw(container, nodes, fallback) {
   placeField(target, place)
 }
 
-/** Room the "more" button takes at the end of the tab strip. */
-const MORE_ROOM = 92
+/** Room the "more" button takes: across the narrow window's row, and down the side menu. */
+const MORE_WIDE = 92
+const MORE_TALL = 24
+/** The height the open pull requests may take in the side menu: more in a tall window, a few rows in a low one. */
+const tabRoom = () => Math.max(100, Math.min(260, Math.round(window.innerHeight * 0.26)))
 
 /**
- * Shows only whole tabs: when the open tabs do not fit the strip, the ones that do (Home, the selected one, then the
- * rest in order) stay and a "more" button says how many are not shown; it opens the palette, which lists them.
+ * Shows only whole tabs: when the open ones do not fit (down the side menu, or across it in a narrow window), the ones
+ * that do (the selected one, then the rest in order) stay and a "more" button says how many are not shown; it opens the
+ * palette, which lists them.
  */
 function fitTabBar() {
   tabbar.querySelector('.tab-more')?.remove()
-  const topbar = tabbar.parentElement
-  topbar.classList.remove('tight')
   const items = [...tabbar.querySelectorAll('.tab')]
   for (const item of items) {
     item.hidden = false
     item.classList.remove('shrink')
   }
   if (items.length < 2) return
-  const widths = items.map((item) => item.getBoundingClientRect().width)
+  const across = narrow.matches
+  const sizes = items.map((item) => item.getBoundingClientRect()[across ? 'width' : 'height'])
   const active = items.findIndex((item) => item.classList.contains('on'))
-  // a strip too narrow for Home, the open tab and the "more" button takes the search button's words first
-  const needed = widths[0] + (active > 0 ? widths[active] : 0) + MORE_ROOM
-  const total = widths.reduce((sum, width) => sum + width, 0)
-  if (total > tabbar.clientWidth && needed > tabbar.clientWidth) topbar.classList.add('tight')
-  const fits = fitTabs(widths, tabbar.clientWidth, active, MORE_ROOM)
+  // the empty first entry stands for what `fitTabs` always keeps
+  const fits = fitTabs(
+    [0, ...sizes],
+    across ? tabbar.clientWidth : tabRoom(),
+    active + 1,
+    across ? MORE_WIDE : MORE_TALL,
+  ).slice(1)
   const hidden = fits.filter((f) => !f).length
   if (hidden === 0) return
   items.forEach((item, i) => {
@@ -450,7 +508,7 @@ function fitTabBar() {
   more.title = 'More open pages: the command palette lists them'
   more.textContent = `${hidden} more`
   tabbar.append(more)
-  // Home, the open tab and the button may still be wider than the strip: the open tab gives way, keeping its number
+  // the open tab and the button may still be wider than the row: the open tab gives way, keeping its number
   items[active]?.classList.add('shrink')
 }
 
@@ -477,11 +535,14 @@ function drawListsCount(inbox) {
   const verb = words === '1' ? 'needs' : 'need'
   document.getElementById('lists-count-words').textContent =
     words === '' ? '' : `, ${words} ${verb} you`
+  owlCount.textContent = words
+  owlCount.hidden = words === ''
 }
 
 listsToggle.addEventListener('click', () => {
   if (listsOpen()) return setLists(false)
   setLists(true)
+  fitRepoNames()
   ;(sideLists.querySelector('a') ?? sideLists).focus()
 })
 // a choice closes them; one that names the screen already shown moves nothing, so focus goes back to the button
@@ -490,6 +551,24 @@ sideLists.addEventListener('click', (event) => {
   if (link === null || !listsOpen()) return
   if (link.hash === location.hash) dismissLists()
   else setLists(false)
+})
+// A name selected by hand is copied on one line, whatever parts it is drawn in.
+document.addEventListener('copy', (event) => {
+  const selection = window.getSelection()
+  if (selection === null || selection.isCollapsed || event.clipboardData === null) return
+  const names = [
+    ...new Set([...document.querySelectorAll('.rname')].map((part) => part.parentElement)),
+  ].filter((name) => selection.containsNode(name, true))
+  const within = selection.getRangeAt(0).commonAncestorContainer
+  const plain = selection.toString()
+  const text = copiedText(
+    plain,
+    names.map((name) => name.innerText),
+    names.some((name) => name.contains(within)),
+  )
+  if (text === plain) return
+  event.clipboardData.setData('text/plain', text)
+  event.preventDefault()
 })
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !listsOpen()) return
@@ -524,11 +603,46 @@ narrow.addEventListener('change', () => {
   if (narrow.matches && lost && sideLists.contains(lastFocused)) listsToggle.focus()
 })
 
-/** The owl's state and, for a state that holds reviewing back, its words beside it. */
+let owlDrawn = ''
+
+/** How much of the ring is lit while a review runs: its minutes so far, out of an hour. */
+function ringValue(state, inbox) {
+  const since = inbox?.health.reviewingSince
+  if ((state !== 'reviewing' && state !== 'needs-reviewing') || !since) return null
+  return (Date.now() - Date.parse(since)) / 3_600_000
+}
+
+/** The owl in the corner, the word beside it, its menu and the line on top; the face is drawn again only when it changed. */
 function drawOwl(inbox, unreachable = false) {
   owl.dataset.state = owlState(inbox)
   owlWord.textContent = owlWords(inbox, unreachable)
+  const state = owl.dataset.state
+  document.body.dataset.owl = state
+  owlButton.setAttribute('aria-label', `PRowlet: ${owlWord.textContent}. What the owl means`)
+  const value = ringValue(state, inbox)
+  const key = `${state} ${value === null ? '' : Math.floor(value * 60)}`
+  if (key === owlDrawn) return
+  owlDrawn = key
+  owlStage.replaceChildren(toDom(document, owlDrawing(state, { value })))
+  owlPanel.replaceChildren(...owlMenuView(state).map((node) => toDom(document, node)))
 }
+
+/** Closes the owl's menu; focus that was in it goes back to the owl. */
+function closeOwlMenu() {
+  if (!owl.open) return
+  const held = owl.contains(document.activeElement)
+  owl.open = false
+  if (held) owlButton.focus()
+}
+owl.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !owl.open) return
+  event.preventDefault()
+  closeOwlMenu()
+})
+document.addEventListener('click', (event) => {
+  if (owl.open && !owl.contains(event.target)) owl.open = false
+})
+window.addEventListener('hashchange', closeOwlMenu)
 
 /** The status bar, drawn from the latest health (the poll's or the last full read's) and how fresh it is; again only when its words changed. */
 function drawStatus(now) {
@@ -539,6 +653,7 @@ function drawStatus(now) {
     fullReadAt: poll.fullReadAt,
     stale: poll.pulseFailedSince !== null,
     readFailed: poll.pulseFailedSince === null && state.failedSince !== null,
+    needs: owlState(lastInbox).startsWith('needs') ? owlWords(lastInbox) : null,
   })
   const key = JSON.stringify(view)
   if (key === statusShown) return
@@ -549,6 +664,7 @@ function drawStatus(now) {
 
 /** Drops the zone, then the last GitHub check, only as far as the status bar needs room; the freshness and the rest stay. */
 function fitStatusBar() {
+  statusbar.classList.remove('wrap')
   const drop = [
     ...statusbar.querySelectorAll('.sb-zone'),
     ...statusbar.querySelectorAll('.sb-checked'),
@@ -560,6 +676,8 @@ function fitStatusBar() {
     if (statusbar.scrollWidth <= statusbar.clientWidth) return
     seg.hidden = true
   }
+  // beside the side menu the bar can still be short of room: it takes a second row, and nothing is cut
+  if (statusbar.scrollWidth > statusbar.clientWidth) statusbar.classList.add('wrap')
 }
 
 /** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
@@ -574,7 +692,9 @@ function drawFrame(inbox, now) {
     redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
     fitTabBar()
     redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
-    redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
+    redraw(sideLists, frameErrorView(), () =>
+      document.querySelector('#side nav[aria-label="Screens"] a'),
+    )
     drawListsCount(null)
     if (health === null) redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
     else drawStatus(now)
@@ -589,8 +709,29 @@ function drawFrame(inbox, now) {
   redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
   fitTabBar()
   redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
-  redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
+  redraw(sideLists, sidebarView(inbox, location.hash), () =>
+    document.querySelector('#side nav[aria-label="Screens"] a'),
+  )
   drawListsCount(inbox)
+  fitRepoNames()
+}
+
+/**
+ * An ellipsis cuts between letters, which leaves up to a letter's width blank before the repository's own name. Each
+ * shortened owner in the sidebar gets exactly the width of the letters that fit, so the name reads on without a gap.
+ */
+function fitRepoNames() {
+  const pen = document.createElement('canvas').getContext('2d')
+  for (const head of sideLists.querySelectorAll('.rhead')) {
+    head.style.flex = ''
+    if (head.scrollWidth <= head.clientWidth) continue
+    pen.font = window.getComputedStyle(head).font
+    const room = head.getBoundingClientRect().width
+    const width = (letters) => pen.measureText(`${head.textContent.slice(0, letters)}…`).width
+    let letters = head.textContent.length - 1
+    while (letters > 1 && width(letters) > room) letters -= 1
+    head.style.flex = `0 0 ${Math.ceil(width(letters))}px`
+  }
 }
 
 function say(sentences) {
@@ -626,7 +767,12 @@ function showBanner() {
 
 /** The element that scrolls the screen: the screen or one holding it, else the page. It is found, whatever the width. */
 function scroller() {
-  const candidates = [screen, ...screen.children]
+  // the card a screen is about comes first, then any other that scrolls by itself, then the page
+  const main = screen.querySelector('[data-scroll="main"]')
+  const cards = [...screen.querySelectorAll('[data-scroll]')].filter(
+    (card) => card !== main && card.dataset.scroll !== 'side',
+  )
+  const candidates = [...(main === null ? [] : [main]), ...cards, screen, ...screen.children]
   for (let e = screen.parentElement; e !== null; e = e.parentElement) candidates.push(e)
   const found = candidates.find(
     (e) =>
@@ -679,6 +825,7 @@ function stop(message) {
   // the state of the service can no longer be read, so the top bar says nothing about it
   drawOwl(null)
   owlWord.textContent = ''
+  owlCount.hidden = true
   document.title = 'Open PRowlet again - PRowlet'
   show(signedOutView(), { moveFocus: true })
   live.textContent = message
@@ -842,6 +989,8 @@ async function tick() {
       shown = null
       frameShown = null
     }
+    // the status bar follows this very pulse, so the owl and the screen are read with it and say the same
+    if (stoppedOrStarted) reread = true
   } catch (error) {
     if (error instanceof NeedsOpen) return stop(NEEDS_OPEN)
     poll = pulseFailed(poll, Date.now())
@@ -1187,10 +1336,12 @@ tabbar.addEventListener('click', (event) => {
 })
 window.addEventListener('resize', fitTabBar)
 window.addEventListener('resize', fitStatusBar)
+window.addEventListener('resize', fitRepoNames)
 // the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
 document.fonts?.ready.then(() => {
   fitTabBar()
   fitStatusBar()
+  fitRepoNames()
 })
 
 const palette = document.getElementById('palette')
@@ -1552,6 +1703,9 @@ function paintAsk({ fromBottom = null } = {}) {
     const want = next.querySelector(part)
     if (have !== null && want !== null) morph(have, want)
   }
+  const side = screen.querySelector('.ask-side')
+  const nextSide = askSide(last.data, state)
+  if (side !== null && nextSide !== null) morph(side, toDom(document, nextSide))
   if (input !== null) {
     if (input.value !== state.draft) input.value = state.draft
     panelNow
@@ -1741,7 +1895,7 @@ function fillAsk(change) {
   input?.setSelectionRange(input.value.length, input.value.length)
 }
 
-/** Goes to what a source cites on the Detail tab: the finding's card, else the review. */
+/** Goes to what a source cites on the Review tab: the finding's card, else the review. */
 function showSource(source) {
   if (!selectTab('detail')) return
   const cards = [...screen.querySelectorAll('article.finding')]

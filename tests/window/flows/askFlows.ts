@@ -56,7 +56,7 @@ async function signIn(page: Page, server: Server): Promise<void> {
 async function openAsk(page: Page, number: number): Promise<void> {
   await page.eval(`location.hash = '#/pull/acme/api/${number}'`)
   await page.waitFor(
-    `document.querySelector('.crumb')?.innerText.includes('#${number}')`,
+    `document.getElementById('title')?.innerText.includes('#${number}')`,
     'the pull request',
   )
   await page.click('#tab-ask')
@@ -201,7 +201,7 @@ export function askFlows(flow: Register): void {
       assert.match(await page.text('#live'), /PRowlet answered:/)
       assert.equal(await page.eval(STILL), true, 'the screen around the transcript scrolls')
     })
-    await step('a finding source goes to its card on the Detail tab', async () => {
+    await step('a finding source goes to its card on the Review tab', async () => {
       await page.clickText('.ask-sources button', 'Finding F1')
       await page.waitFor(
         "document.activeElement?.classList.contains('finding')",

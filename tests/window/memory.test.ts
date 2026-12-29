@@ -52,8 +52,10 @@ const textOf = (node: Node | string | null): string =>
   node === null ? '' : typeof node === 'string' ? node : node.children.map(textOf).join('')
 const said = (nodes: Node[]): string => nodes.map(textOf).join(' | ')
 
-const doc: Doc = {
+const doc: Doc & { querySelector: () => { namespaceURI: string }; createElementNS: unknown } = {
   createTextNode: (text) => text,
+  querySelector: () => ({ namespaceURI: 'svg' }),
+  createElementNS: (_namespace: string, name: string) => doc.createElement(name),
   createElement: (name) => {
     const element: Fake & Methods = {
       name,
@@ -226,10 +228,10 @@ describe("one repository's notes", () => {
     assert.equal(rows.length, 3)
     const cells = (row: Node): string[] =>
       row.children.filter((c): c is Node => typeof c !== 'string').map((c) => textOf(c))
-    assert.equal(cells(rows[1] as Node)[0], 'm-3f9a1c20')
-    assert.equal(cells(rows[1] as Node)[4], '3')
-    assert.equal(cells(rows[1] as Node)[5], '2')
-    assert.equal(cells(rows[2] as Node)[3], 'Never')
+    assert.ok(cells(rows[1] as Node)[0]?.includes('m-3f9a1c20, kept with'))
+    assert.equal(cells(rows[1] as Node)[1], '3')
+    assert.equal(cells(rows[1] as Node)[2], '2')
+    assert.ok(cells(rows[2] as Node)[0]?.includes('Last given to a review: Never'))
   })
 
   it('says how a note was kept in words, and the raw origin for anything else', () => {
@@ -278,7 +280,8 @@ describe("one repository's notes", () => {
     )
     const row = flat(view).filter((n) => n.tag === 'tr')[1] as Node
     const cells = row.children.filter((c): c is Node => typeof c !== 'string').map((c) => textOf(c))
-    assert.deepEqual(cells.slice(3, 6), ['Unknown', 'Unknown', 'Unknown'])
+    assert.deepEqual(cells.slice(1, 3), ['Unknown', 'Unknown'])
+    assert.ok(cells[0]?.includes('Last given to a review: Unknown'))
   })
 
   it('says how many older notes a long file holds that are not shown', () => {
@@ -488,12 +491,12 @@ describe('a note is text and the screen draws it only as text', () => {
     assert.equal(screen.noteOver('\u{1F600}'.repeat(501)), true)
   })
 
-  it('has the add form inside the panel padding and the button in the primary style', () => {
+  it('has the add form in the notes card and the button in the primary style', () => {
     const view = screen.memoryRepoView(repoDoc(), NOW)
     const form = flat(view).find((n) => String(n.attrs['class']).includes('note-form'))
-    assert.ok(String(form?.attrs['class']).split(' ').includes('panel-text'))
+    assert.ok(form !== undefined)
     const button = flat(view).find((n) => n.attrs['data-action'] === 'add-note')
-    assert.ok(String(button?.attrs['class']).split(' ').includes('pri'))
+    assert.ok(String(button?.attrs['class']).split(' ').includes('primary'))
   })
 
   it('counts characters the way the command does: one for each character, not each code unit', () => {

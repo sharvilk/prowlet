@@ -75,7 +75,7 @@ import type { Clock } from './ports.js'
 import type { PostSettings } from './watch-scope.js'
 import type { WithdrawWriter } from './review-writer-types.js'
 import { withdrawApproval } from './withdraw.js'
-import type { WithdrawReason } from './withdraw.js'
+import { WITHDRAWN_LINES } from './history.js'
 import type {
   GithubHttp,
   StoredApprovalHold,
@@ -245,13 +245,6 @@ const WAIT_LINE = (n: number): string =>
   `head moves: ${n} ${n === 1 ? 're-review waits' : 're-reviews wait'} because PRowlet's earlier draft is still pending`
 const UNREAD_LINE = (n: number): string =>
   `head moves: ${n} ${n === 1 ? 'pull request' : 'pull requests'} could not be checked; tried again at the next pass`
-const WITHDRAWN_LINES: Readonly<Record<WithdrawReason, string>> = {
-  head_moved_approval_proven: 'the head moved after PRowlet approved: its approval was dismissed',
-  stopped_approval_proven:
-    'you told PRowlet to stop approving this pull request: its approval was dismissed',
-  closed_approval_proven:
-    'the pull request was closed without merging: PRowlet dismissed its approval',
-}
 const WITHDRAW_FAILED_LINE =
   'PRowlet could not dismiss its approval on this pull request; it tries again at the next pass'
 const WITHDRAW_FAILED_SENTENCE =

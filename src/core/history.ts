@@ -7,6 +7,7 @@ import type { FailureKind as EngineFailureKind, BigBudget } from './engineTypes.
 import type { PassReport, WatchEvent } from './watcher.js'
 import type { FailureKind, HistoryEvent, SkipReason } from './watch-types.js'
 import { OWN_CANNOT_PREFIX, ownWording } from './ownWords.js'
+import type { WithdrawReason } from './withdraw.js'
 
 const SKIP_SENTENCES: Readonly<Record<SkipReason, string>> = {
   repo_not_allowed: 'the repository is no longer on the allow-list',
@@ -154,6 +155,15 @@ function budgetSentence(stored: string): string | null {
   const dollars = stored.slice(prefix.length)
   if (!BUDGET_DOLLARS.test(dollars)) return null
   return `the review ran past its budget (\`review_budget_usd\` = $${dollars}, shared by its passes): this pull request is too big for it. Raise the budget in config.toml, or review it yourself`
+}
+
+/** The history row of an approval PRowlet took back, by why it did. */
+export const WITHDRAWN_LINES: Readonly<Record<WithdrawReason, string>> = {
+  head_moved_approval_proven: 'the head moved after PRowlet approved: its approval was dismissed',
+  stopped_approval_proven:
+    'you told PRowlet to stop approving this pull request: its approval was dismissed',
+  closed_approval_proven:
+    'the pull request was closed without merging: PRowlet dismissed its approval',
 }
 
 /** The history row for a review the owner asked for that was dropped: a label and the reason's fixed sentence. */

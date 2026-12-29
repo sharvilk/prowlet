@@ -1,0 +1,883 @@
+/* Activity, Usage, Memory, Settings, the command palette and the dialogs. Tokens and shared parts are in window.css. */
+
+/* The one confirmation dialog */
+dialog#confirm {
+  width: min(394px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: var(--space-24);
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--radius-dialog);
+  background: var(--card-fill);
+  box-shadow: var(--card-shadow), var(--shadow-dialog);
+}
+dialog#confirm h2 {
+  margin: 0 0 var(--space-10);
+  font: 600 16px var(--font-sans);
+  letter-spacing: -0.015em;
+  color: var(--text);
+  text-transform: none;
+}
+dialog#confirm p {
+  color: var(--text-2);
+}
+dialog#confirm .facts {
+  margin: 0 0 var(--space-18);
+  border-top: 1px solid var(--line);
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 2fr);
+  gap: var(--space-16);
+  padding: var(--space-8) 0;
+  border-bottom: 1px solid var(--line);
+}
+.facts dt {
+  color: var(--text-2);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dialog#confirm .dialog-field textarea {
+  border-radius: 9px;
+  background: var(--field);
+}
+dialog#confirm .dialog-error {
+  color: var(--coral);
+}
+#confirm-yes:disabled,
+.note-form .pbtn.primary:disabled {
+  cursor: not-allowed;
+  filter: none;
+  opacity: 0.45;
+}
+
+/* A screen's table: it scrolls inside its card, and its header row stays in sight. */
+.table-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.table-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.grid th,
+.grid td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.grid th:first-child,
+.grid td:first-child {
+  padding-left: 15px;
+}
+.grid th:last-child,
+.grid td:last-child {
+  padding-right: 15px;
+}
+.grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card-top);
+}
+.grid tbody tr:last-child td {
+  border-bottom: 0;
+}
+.grid td.num {
+  white-space: nowrap;
+}
+.grid .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.card-line {
+  margin: 0;
+  padding: var(--space-4) 15px var(--space-8);
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.card-line.strong {
+  color: var(--text);
+}
+.card-head + .card-line {
+  padding-top: 0;
+}
+.card-filters .count {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+}
+a.pbtn {
+  text-decoration: none;
+}
+.card-filters {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding: var(--space-10) 15px var(--space-6);
+}
+.sharebars {
+  margin: 0;
+  padding: 0 15px var(--space-10);
+  list-style: none;
+}
+.sharebar {
+  display: grid;
+  grid-template-columns: minmax(0, 104px) minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: var(--space-10);
+  padding: 3px 0;
+}
+.sharebar .pv {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Activity: the time, the label and what happened; a hold and a failure carry a bar at their edge */
+.act .act-row {
+  display: table-row;
+}
+.act .act-time {
+  white-space: nowrap;
+}
+.act .act-time time {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: var(--space-10);
+}
+.act .act-time .abs {
+  color: var(--text);
+  font-size: inherit;
+}
+.act .act-time time {
+  color: var(--text-2);
+}
+.act .act-text {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.act-row.hold td:first-child {
+  box-shadow: inset 3px 0 0 var(--amber);
+}
+.act-row.fail td:first-child {
+  box-shadow: inset 3px 0 0 var(--coral);
+}
+
+/* Usage: the strip of periods, the cost chart, tokens by pass, the limits and the attempts */
+.usage-strip {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-strip .strip-cell p {
+  margin: 0;
+}
+.strip-tokens {
+  display: block;
+}
+.usage-strip .strip-cell {
+  white-space: normal;
+}
+.strip-cell .kpi-n {
+  margin-left: var(--space-8);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.cost-card {
+  flex: none;
+}
+.attempts {
+  min-height: 190px;
+}
+.attempts .when {
+  white-space: nowrap;
+}
+.cost-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-8);
+  margin: var(--space-6) 15px var(--space-4);
+}
+.cost-plot .y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin: -0.5em 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1;
+}
+.cost-card .bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: clamp(96px, 22vh, 190px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 0 / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 33.333% / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 66.667% / 100% 1px no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 100% / 100% 1px no-repeat;
+}
+.cost-card .bars .day {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.cost-card .bars .bar {
+  display: block;
+  width: 100%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(180deg, var(--green), var(--brand-deep));
+}
+.cost-card .bars .bar.partial {
+  opacity: 0.55;
+}
+.cost-card .bars .bar.today {
+  background: var(--primary-fill);
+  opacity: 0.85;
+}
+/* one cell under each bar, so a date stands under its own day; the words run past their cell */
+.cost-plot .axis {
+  grid-column: 2;
+  display: flex;
+  gap: 3px;
+  margin: var(--space-6) 0 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.cost-plot .axis span {
+  flex: 1;
+  min-width: 0;
+}
+.cost-plot .axis span:last-child {
+  display: flex;
+  justify-content: flex-end;
+}
+/* the name's column takes what the figures leave, so the title is what gives way; a narrow card scrolls instead */
+.attempts .grid {
+  min-width: 640px;
+}
+.attempts .att-pull {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attempts .att-title {
+  margin-left: var(--space-8);
+  color: var(--text-2);
+}
+.passbar .track {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+}
+.passbar .track .fill,
+.limit .track .fill {
+  display: block;
+  height: 100%;
+  background: var(--grey);
+}
+.passbar:first-child .track .fill,
+.limit .track .fill {
+  background: var(--green);
+}
+.limits,
+.set-rows,
+.own-files {
+  margin: 0;
+  padding: 0 15px var(--space-6);
+  list-style: none;
+}
+.limit {
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--line);
+}
+.limit p {
+  margin: 0;
+}
+.limit .track {
+  display: block;
+  height: 6px;
+  margin-bottom: var(--space-4);
+  border-radius: 3px;
+  background: var(--track);
+  overflow: hidden;
+}
+.limit-top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-12);
+  margin-bottom: var(--space-4);
+}
+.limit-top .mono {
+  font: 600 13px var(--font-sans);
+  text-align: right;
+}
+.limit-note {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* Settings: how they are changed, then the groups in two columns */
+.set-how {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) 15px;
+}
+.set-how > .ic {
+  color: var(--text-2);
+}
+.set-how p {
+  margin: 0;
+  color: var(--text-2);
+}
+.set-how strong {
+  color: var(--text);
+}
+.set-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: var(--space-10);
+  align-items: start;
+  margin-top: var(--space-10);
+}
+.set-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  min-width: 0;
+}
+.set-group .card-aside {
+  font-family: var(--font-mono);
+}
+ul.set-rows > .set-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--line);
+}
+.set-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.set-meaning {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.set-key {
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+.set-val {
+  flex: none;
+  max-width: 60%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.set-val .set-key {
+  white-space: nowrap;
+}
+.set-status.changed {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: var(--space-6);
+  border-radius: 50%;
+  background: var(--green);
+}
+.grid.set-repos td {
+  overflow-wrap: anywhere;
+}
+/* The smallest widths: a setting's value goes under its name, and a long key wraps. */
+@media (max-width: 560px) {
+  ul.set-rows > .set-row {
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .set-val {
+    max-width: 100%;
+    align-items: flex-start;
+    text-align: left;
+  }
+  .set-val .set-key {
+    white-space: normal;
+  }
+}
+
+/* The command palette */
+dialog.palette {
+  width: min(760px, calc(100% - 32px));
+  max-width: none;
+  margin: 10vh auto auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-dialog);
+  background: var(--card-fill), var(--float);
+  box-shadow: var(--card-shadow), var(--shadow-dialog);
+  overflow: hidden;
+}
+.palette-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--line);
+}
+.palette-icon {
+  flex: none;
+  color: var(--text-2);
+}
+.palette-top input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-4) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 16px var(--font-sans);
+}
+.palette-top input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.palette-top kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line-control);
+  border-radius: 5px;
+  color: var(--text-3);
+  font: 11px var(--font-mono);
+}
+.palette-list {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  padding: var(--space-8);
+}
+dialog.palette h3 {
+  margin: var(--space-10) var(--space-10) var(--space-4);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.palette-item.on {
+  border-color: var(--line-control);
+  background: var(--panel-active);
+}
+.palette-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-none {
+  margin: var(--space-16);
+  color: var(--text-2);
+}
+dialog.palette .palette-keys {
+  margin: 0;
+  padding: var(--space-10) var(--space-16);
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 12px;
+}
+.palette-item .mono {
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.palette-item .mono ~ .palette-title {
+  min-width: 120px;
+}
+.palette-item .tag {
+  flex: none;
+  border: 0;
+  font: 12px var(--font-sans);
+}
+@media (max-width: 560px) {
+  .palette-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-4);
+  }
+  .palette-item > * {
+    max-width: 100%;
+  }
+  .palette-item .mono ~ .palette-title {
+    flex: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .palette-item .tag {
+    white-space: normal;
+  }
+}
+
+/* A palette longer than its box fades at the bottom instead of cutting a row. */
+.palette-list {
+  padding-bottom: var(--space-24);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+/* Memory */
+.mem-totals {
+  padding-top: var(--space-12);
+}
+.mem-totals strong {
+  color: var(--text);
+}
+.mem-repos td {
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.note-form {
+  padding: var(--space-14) 15px var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+.note-form h2,
+.notes-card .card-head h2 {
+  margin: 0 0 var(--space-4);
+  font: 600 13.5px var(--font-sans);
+  letter-spacing: -0.005em;
+  text-transform: none;
+}
+.note-form label {
+  display: block;
+  margin-bottom: var(--space-8);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.note-form textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--line-control);
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--text);
+  font: 13px var(--font-sans);
+}
+.note-form-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  margin-top: var(--space-10);
+}
+.note-form-foot p {
+  margin: 0;
+}
+.note-fact {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.note-text {
+  display: block;
+  margin-bottom: var(--space-2);
+}
+.note-meta {
+  display: block;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.note-meta time,
+.note-meta .abs {
+  display: inline;
+  font-size: inherit;
+}
+.note-meta .abs {
+  margin-left: var(--space-4);
+}
+.note-remove {
+  white-space: nowrap;
+}
+.note-meta.warn {
+  color: var(--amber);
+}
+.own-files li {
+  padding: var(--space-6) 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.file-name,
+.file-what {
+  display: block;
+}
+.file-what {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+/* Where the columns stack, the screen scrolls as one and no card scrolls inside it. */
+@media (max-width: 899px) {
+  main > .columns:has(.scr) {
+    flex: none;
+    grid-template-rows: auto;
+  }
+}
+/* The narrowest widths: a history row is its time and label on one line and the sentence under them. */
+@media (max-width: 640px) {
+  .act thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .act tbody,
+  .act {
+    display: block;
+  }
+  .act .act-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+  }
+  .act .act-row td {
+    border: 0;
+    padding-bottom: 0;
+  }
+  .act .act-row td.act-text {
+    flex-basis: 100%;
+    padding-left: 15px;
+    padding-bottom: 8px;
+  }
+  .act .act-time time {
+    flex-wrap: wrap;
+  }
+  .mem-repos a.pbtn {
+    height: auto;
+    min-height: 30px;
+    white-space: normal;
+  }
+  .grid.mem-repos th,
+  .grid.mem-repos td {
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+}
+@media (max-width: 1099px) {
+  main > .columns:has(.act),
+  main > .columns:has(.attempts) {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+  .attempts {
+    max-height: 420px;
+  }
+  main > .columns:has(.act) .table-card {
+    max-height: 100%;
+    flex: none;
+  }
+  .set-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.column-side:has(.sharebars),
+.column-side:has(.own-files),
+.column-side:has(.limits) {
+  overflow-y: auto;
+}
+.column-side > .card {
+  flex: none;
+}
+@media (max-width: 560px) {
+  .usage-strip {
+    flex-wrap: wrap;
+  }
+  .usage-strip > .strip-cell {
+    flex-basis: 45%;
+  }
+}
+
+/* Home's chart is shorter so its right rail fits a 900 px window. */
+.home .bars {
+  height: 60px;
+}
+
+.cost-card .bars .bar.pct-0 {
+  height: 0%;
+}
+.cost-card .bars .bar.pct-1 {
+  height: 5%;
+}
+.cost-card .bars .bar.pct-2 {
+  height: 10%;
+}
+.cost-card .bars .bar.pct-3 {
+  height: 15%;
+}
+.cost-card .bars .bar.pct-4 {
+  height: 20%;
+}
+.cost-card .bars .bar.pct-5 {
+  height: 25%;
+}
+.cost-card .bars .bar.pct-6 {
+  height: 30%;
+}
+.cost-card .bars .bar.pct-7 {
+  height: 35%;
+}
+.cost-card .bars .bar.pct-8 {
+  height: 40%;
+}
+.cost-card .bars .bar.pct-9 {
+  height: 45%;
+}
+.cost-card .bars .bar.pct-10 {
+  height: 50%;
+}
+.cost-card .bars .bar.pct-11 {
+  height: 55%;
+}
+.cost-card .bars .bar.pct-12 {
+  height: 60%;
+}
+.cost-card .bars .bar.pct-13 {
+  height: 65%;
+}
+.cost-card .bars .bar.pct-14 {
+  height: 70%;
+}
+.cost-card .bars .bar.pct-15 {
+  height: 75%;
+}
+.cost-card .bars .bar.pct-16 {
+  height: 80%;
+}
+.cost-card .bars .bar.pct-17 {
+  height: 85%;
+}
+.cost-card .bars .bar.pct-18 {
+  height: 90%;
+}
+.cost-card .bars .bar.pct-19 {
+  height: 95%;
+}
+.cost-card .bars .bar.pct-20 {
+  height: 100%;
+}
+.fill.pct-0 {
+  width: 0%;
+}
+.fill.pct-1 {
+  width: 5%;
+}
+.fill.pct-2 {
+  width: 10%;
+}
+.fill.pct-3 {
+  width: 15%;
+}
+.fill.pct-4 {
+  width: 20%;
+}
+.fill.pct-5 {
+  width: 25%;
+}
+.fill.pct-6 {
+  width: 30%;
+}
+.fill.pct-7 {
+  width: 35%;
+}
+.fill.pct-8 {
+  width: 40%;
+}
+.fill.pct-9 {
+  width: 45%;
+}
+.fill.pct-10 {
+  width: 50%;
+}
+.fill.pct-11 {
+  width: 55%;
+}
+.fill.pct-12 {
+  width: 60%;
+}
+.fill.pct-13 {
+  width: 65%;
+}
+.fill.pct-14 {
+  width: 70%;
+}
+.fill.pct-15 {
+  width: 75%;
+}
+.fill.pct-16 {
+  width: 80%;
+}
+.fill.pct-17 {
+  width: 85%;
+}
+.fill.pct-18 {
+  width: 90%;
+}
+.fill.pct-19 {
+  width: 95%;
+}
+.fill.pct-20 {
+  width: 100%;
+}
+
+/* A history row's reference stands on the line of its sentence, and a column heading stays on one line. */
+.act .act-text a,
+.act .act-text a > span {
+  display: inline;
+}
+
+/* one line a row: the name, then as much of the title as the column has room for */
+.attempts .att-pull .repo {
+  display: inline-flex;
+  vertical-align: bottom;
+}
+.table-card[aria-label='Repositories'] td :is(a, button) {
+  white-space: nowrap;
+}

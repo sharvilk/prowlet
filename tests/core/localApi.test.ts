@@ -2,6 +2,8 @@
 // session cookie, token), every endpoint's shape against the views, that the GitHub token is in no body, and the
 // once-a-minute refusal log.
 
+import { WITHDRAWN_LINES } from '../../src/core/history.js'
+import { figuresFrom } from '../../src/core/rowFigures.js'
 import assert from 'node:assert/strict'
 import { pullStory } from '../../src/core/pullStory.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -56,6 +58,7 @@ import {
   activityView,
   healthDocument,
   inboxDocument,
+  standingApprovals,
   pullDocument,
   pullView,
   readHealth,
@@ -1047,6 +1050,15 @@ describe('the page', () => {
     const expected: [string, string, string][] = [
       ['/', 'index.html', 'text/html; charset=utf-8'],
       ['/window.css', 'window.css', 'text/css; charset=utf-8'],
+      ['/owl.css', 'owl.css', 'text/css; charset=utf-8'],
+      ['/home.css', 'home.css', 'text/css; charset=utf-8'],
+      ['/lists.css', 'lists.css', 'text/css; charset=utf-8'],
+      ['/pull.css', 'pull.css', 'text/css; charset=utf-8'],
+      ['/screens.css', 'screens.css', 'text/css; charset=utf-8'],
+      ['/parts.js', 'parts.js', 'text/javascript; charset=utf-8'],
+      ['/pullStatus.js', 'pullStatus.js', 'text/javascript; charset=utf-8'],
+      ['/icons.js', 'icons.js', 'text/javascript; charset=utf-8'],
+      ['/owl.js', 'owl.js', 'text/javascript; charset=utf-8'],
       ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
       ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
       ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
@@ -1056,8 +1068,6 @@ describe('the page', () => {
       ['/screens.js', 'screens.js', 'text/javascript; charset=utf-8'],
       ['/memory.js', 'memory.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
-      ['/mascot-watching.svg', 'mascot-watching.svg', 'image/svg+xml'],
-      ['/mascot-problem.svg', 'mascot-problem.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [
         `/${f}`,
@@ -1294,7 +1304,9 @@ describe('the endpoints', () => {
     )
     const answer = await rig().handle(request({ target: '/api/inbox' }))
     assert.equal(answer.status, 200)
-    const expected = JSON.stringify(inboxDocument(readInbox(store, LOCK, 'UTC', T0)))
+    const view = readInbox(store, LOCK, 'UTC', T0)
+    const approvals = standingApprovals(view, (jobId) => store.isApprovalSettled(jobId))
+    const expected = JSON.stringify(inboxDocument(view, approvals))
     assert.equal(answer.body, expected)
     const body = parse(answer) as {
       version: number
@@ -1302,7 +1314,7 @@ describe('the endpoints', () => {
       recent: unknown[]
       home: { kpis: { needsYou: { total: number } } }
     }
-    assert.equal(body.version, 1)
+    assert.equal(body.version, 2)
     assert.equal(body.home.kpis.needsYou.total, 1)
     assert.equal(body.needsYou.length, 1)
     assert.equal(body.recent.length, 1)
@@ -1352,6 +1364,10 @@ describe('the endpoints', () => {
       events: store.listPullEvents('acme/api', 412, 500),
       state: store.getState(),
       now: T0,
+      figuresOf: figuresFrom(
+        store.listReviewRuns(store.listPullJobs('acme/api', 412, 100).map((j) => j.id)),
+        T0,
+      ),
     })
     assert.equal(
       answer.body,
@@ -1360,6 +1376,8 @@ describe('the endpoints', () => {
         author: 'sam',
         request: null,
         detail: null,
+        // a job in line has only arrived
+        course: { arrivedAt: '2026-11-25T20:55:00.000Z', startedAt: null, endedAt: null },
         story: pullStory(expected, null),
         draft: null,
         truncated: false,
@@ -1598,7 +1616,12 @@ describe('the endpoints', () => {
       body.attempts,
       view.attempts
         .slice(0, USAGE_ATTEMPTS_SHOWN)
-        .map((a) => ({ ...JSON.parse(JSON.stringify(a)), at: new Date(a.at).toISOString() })),
+        // these attempts have no job in the store, so no clock time is known for one
+        .map(({ jobId: _job, ...a }) => ({
+          ...JSON.parse(JSON.stringify(a)),
+          at: new Date(a.at).toISOString(),
+          tookMs: null,
+        })),
     )
     assert.ok(body.attempts.every((a) => ISO.test(a.at)))
     assert.deepEqual(Object.keys(body.totals), ['today', 'last7Days', 'last30Days'])
@@ -1612,6 +1635,57 @@ describe('the endpoints', () => {
     assert.equal(
       body.attempts.some((a) => a.repo === 'acme/old'),
       false,
+    )
+  })
+
+  it('/api/usage gives each attempt the title of its job, made safe to show, and none where no job is left', async () => {
+    enqueue(1)
+    const id = store.listPullJobs('acme/api', 1, 1)[0]?.id as number
+    const passes = [
+      {
+        pass: 'correctness' as const,
+        usage: {
+          inputTokens: 3,
+          outputTokens: 10,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd: 1,
+          turns: 1,
+          durationMs: 1000,
+          apiDurationMs: 900,
+          models: [],
+        },
+      },
+    ]
+    store.recordUsage({ jobId: id, repo: 'acme/api', number: 1, outcome: 'done' }, passes, T0 - MIN)
+    store.recordUsage({ jobId: id + 50, repo: 'acme/api', number: 2, outcome: 'done' }, passes, T0)
+    const body = parse(await rig().handle(request({ target: '/api/usage' }))) as {
+      attempts: { number: number; title?: string }[]
+    }
+    assert.deepEqual(
+      body.attempts.map((a) => [a.number, a.title]),
+      [
+        [2, undefined],
+        [1, 'Add retry to the uploader'],
+      ],
+    )
+  })
+
+  it('/api/inbox says when an approval that still stands was given, not when its notice went out', async () => {
+    const stands = store.raiseNotification(
+      row({ kind: 'approved', number: 1, counts: null, createdAt: T0 - 30 * MIN }),
+    ) as number
+    store.markSent(stands, T0 - MIN)
+    sent({ kind: 'posted', number: 2 })
+    const body = parse(await rig().handle(request({ target: '/api/inbox' }))) as {
+      recent: { kind: string; at: string; approvedAt?: string }[]
+    }
+    assert.deepEqual(
+      body.recent.map((i) => [i.kind, i.approvedAt]),
+      [
+        ['approved', new Date(T0 - 30 * MIN).toISOString()],
+        ['posted', undefined],
+      ],
     )
   })
 
@@ -1863,8 +1937,10 @@ describe('the list cache', () => {
     for (let i = 0; i < 5; i++) sent({ number: 500 + i })
     await get(r, NEEDS)
     assert.equal(times(r, 'getLatestRecordFindings'), 5)
+    // the authors and the figures of all the rows are read at once; the inbox behind the list reads its own
+    assert.equal(times(r, 'listPullAuthors'), 1)
+    assert.equal(times(r, 'listReviewRuns'), 2)
     const authors = times(r, 'listPullJobs')
-    assert.ok(authors >= 5)
     await get(r, NEEDS)
     await get(r, NEEDS)
     assert.equal(times(r, 'getLatestRecordFindings'), 5, 'the same document is served')
@@ -3574,5 +3650,171 @@ describe('[notify] headline in the window’s documents', () => {
       undefined,
       undefined,
     ])
+  })
+})
+
+describe('the figures, authors and failed days of the lists', () => {
+  const reviewed = (number: number): number => {
+    enqueue(number)
+    const claimed = store.claimNext(T0 - 4 * MIN)
+    assert.ok(claimed)
+    store.addEvent(
+      {
+        kind: 'review_started',
+        repo: 'acme/api',
+        number,
+        headSha: claimed.headSha,
+        detail: 'review started',
+      },
+      T0 - 4 * MIN,
+    )
+    store.recordUsage(
+      { jobId: claimed.id, repo: 'acme/api', number, outcome: 'done' },
+      [
+        {
+          pass: 'correctness',
+          usage: {
+            inputTokens: 1,
+            outputTokens: 1,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.5,
+            turns: 1,
+            durationMs: 1000,
+            apiDurationMs: 900,
+            models: [
+              {
+                model: 'claude-test',
+                inputTokens: 1,
+                outputTokens: 1,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                costUsd: 0.1,
+              },
+            ],
+          },
+        },
+      ],
+      T0 - 2 * MIN,
+    )
+    store.finish(claimed.id, 'done', T0 - 2 * MIN, 1, false)
+    return claimed.id
+  }
+  const get = async (target: string): Promise<Record<string, unknown>> => {
+    const answer = await rig().handle(request({ target }))
+    assert.equal(answer.status, 200, answer.body)
+    return parse(answer) as Record<string, unknown>
+  }
+  const figures = { waitedMs: MIN, tookMs: 2 * MIN, costUsd: 0.5, costPartial: false }
+  const pick = (row: Record<string, unknown> | undefined) => ({
+    waitedMs: row?.['waitedMs'],
+    tookMs: row?.['tookMs'],
+    costUsd: row?.['costUsd'],
+    costPartial: row?.['costPartial'],
+  })
+
+  beforeEach(() => {
+    const id = reviewed(7)
+    sent({ jobId: id, number: 7, headSha: 'b'.repeat(40), createdAt: T0 - 2 * MIN }, T0 - 2 * MIN)
+  })
+
+  it('puts them on every waiting row, of each list', async () => {
+    const needs = await get('/api/lists/needs-you')
+    assert.deepEqual(pick((needs['rows'] as Record<string, unknown>[])[0]), figures)
+    const group = await get('/api/lists/needs-you/majors')
+    assert.deepEqual(pick((group['rows'] as Record<string, unknown>[])[0]), figures)
+    const people = await get('/api/lists/people')
+    const authors = people['authors'] as { rows: Record<string, unknown>[] }[]
+    assert.deepEqual(pick(authors[0]?.rows[0]), figures)
+  })
+
+  it('totals Needs you by author, the unknown one last', async () => {
+    sent({ kind: 'needs_you', number: 99, counts: null, reviewId: null }, T0 - HOUR)
+    const needs = await get('/api/lists/needs-you')
+    assert.deepEqual(needs['authors'], [
+      { author: 'sam', count: 1 },
+      { author: null, count: 1 },
+    ])
+    const rows = needs['rows'] as Record<string, unknown>[]
+    assert.deepEqual(pick(rows.find((r) => r['number'] === 99)), {
+      waitedMs: null,
+      tookMs: null,
+      costUsd: null,
+      costPartial: false,
+    })
+  })
+
+  it('says that an approval is gone once the pull request was closed without merging', async () => {
+    const id = reviewed(8)
+    const headSha = store.listPullJobs('acme/api', 8, 1)[0]?.headSha ?? ''
+    store.saveReviewRecord({
+      jobId: id,
+      repo: 'acme/api',
+      number: 8,
+      headSha,
+      baseSha: 'b'.repeat(40),
+      gate: 'PASS',
+      reasons: [],
+      findingsText: '',
+      findings: [],
+      draftText: null,
+      coverage: { readInFull: ['src/uploader.ts'], diffOnly: [], deleted: [], binary: [] },
+      lenses: [{ lens: 'correctness', ran: true, findings: 0, why: null }],
+      postedKind: 'approval',
+      reviewId: 7,
+      model: null,
+      costUsd: 0.5,
+      costPartial: false,
+      inputTokens: 1,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      createdAt: T0 - 2 * MIN,
+    })
+    const story = async () =>
+      (await get('/api/pull/acme/api/8'))['story'] as { takenBack: string | null }
+    assert.equal((await story()).takenBack, null)
+    // what the head-move pass does with a closed pull request: the approval ends and its outcome is forgotten
+    store.markApprovalSettled(id, T0 - MIN)
+    store.addEvent(
+      {
+        kind: 'head_move',
+        repo: 'acme/api',
+        number: 8,
+        headSha: null,
+        detail: WITHDRAWN_LINES.closed_approval_proven,
+      },
+      T0 - MIN,
+    )
+    store.forgetOutcomes('acme/api', 8, T0 - MIN)
+    assert.equal(
+      (await story()).takenBack,
+      'The pull request was closed without merging: PRowlet dismissed its approval.',
+    )
+  })
+
+  it('puts them on a finished row and on each job of the pull request', async () => {
+    const id = reviewed(8)
+    sent(
+      {
+        kind: 'posted',
+        jobId: id,
+        number: 8,
+        headSha: 'b'.repeat(40),
+        createdAt: T0 - 2 * MIN,
+      },
+      T0 - 2 * MIN,
+    )
+    const changes = await get('/api/lists/changes')
+    assert.deepEqual(pick((changes['rows'] as Record<string, unknown>[])[0]), figures)
+    const pull = await get('/api/pull/acme/api/8')
+    assert.deepEqual(pick((pull['jobs'] as Record<string, unknown>[])[0]), figures)
+  })
+
+  it('says what each listed attempt took', async () => {
+    const usage = await get('/api/usage')
+    const attempts = usage['attempts'] as Record<string, unknown>[]
+    assert.equal(attempts[0]?.['tookMs'], 2 * MIN)
+    assert.equal('jobId' in (attempts[0] as object), false)
   })
 })

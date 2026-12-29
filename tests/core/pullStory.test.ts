@@ -5,7 +5,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { keyOfKept } from '../../src/core/earlierFindings.js'
-import { budgetReason, engineReason, failureSentence } from '../../src/core/history.js'
+import {
+  WITHDRAWN_LINES,
+  budgetReason,
+  engineReason,
+  failureSentence,
+} from '../../src/core/history.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { PullDetail } from '../../src/core/pullDetail.js'
 import { pullStory, reviewLine, seenOf } from '../../src/core/pullStory.js'
@@ -22,6 +27,7 @@ import type {
 } from '../../src/core/watch-ports.js'
 import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from '../../src/core/publication-policy.js'
 import { pullView } from '../../src/core/views.js'
+import type { PullView } from '../../src/core/views.js'
 
 const NOW = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
@@ -213,6 +219,81 @@ describe('a head that moved during a review', () => {
     assert.equal(story.state?.label, `The new commit ${B.slice(0, 7)} is waiting for you`)
     assert.equal(story.state?.next, 'PRowlet reviews it when you ask.')
     assert.equal(story.state?.review, true)
+  })
+})
+
+describe('an earlier review with something after it', () => {
+  it('says why the newest review failed or was dropped, and only then', () => {
+    const ended = (over: Partial<QueuedJob>, detail: PullDetail | null = detailOf()) =>
+      pullStory(moved(over), detail)
+    const failed = ended({ state: 'failed', failure: 'it ran out of time', attempts: 2 })
+    assert.match(failed.trouble ?? '', /^Why it failed: .*It was tried 2 times\.$/)
+    assert.equal(failed.pending, null, 'a review is kept, so none is missing')
+    assert.match(ended({ state: 'dropped' }).trouble ?? '', /^Why it was dropped: /)
+    assert.equal(ended({ state: 'queued' }).trouble, null)
+    // with no review kept the same words are the reason there is none
+    const alone = ended({ state: 'failed', failure: 'it ran out of time' }, null)
+    assert.match(alone.pending ?? '', /^Why it failed: /)
+    assert.equal(alone.trouble, null)
+  })
+
+  it('says that an approval no longer stands, and why when the history has it', () => {
+    const story = (
+      withdrawn: boolean,
+      detail: string | null,
+      over: { ended?: 'merged' | 'closed'; forgotten?: boolean; at?: number } = {},
+    ) => {
+      const view = moved({ state: 'done' })
+      const approved: PullView = {
+        ...view,
+        // the outcome is forgotten once the pull request is closed
+        outcomes: over.forgotten
+          ? []
+          : [{ kind: 'approved', headSha: A, at: NOW - MIN, withdrawn }],
+        activity:
+          detail === null
+            ? []
+            : [
+                {
+                  id: 1,
+                  at: over.at ?? NOW,
+                  kind: 'other' as never,
+                  repo: 'acme/api',
+                  number: 412,
+                  headSha: null,
+                  detail,
+                },
+              ],
+      }
+      const seen = {
+        since: over.ended === undefined ? null : { word: over.ended, asOf: null },
+        head: null,
+        onNewCommits: false,
+        approvalOver: withdrawn,
+      }
+      return pullStory(approved, detailOf({ postedKind: 'approval' }), seen).takenBack
+    }
+    const line = WITHDRAWN_LINES.head_moved_approval_proven
+    assert.equal(
+      story(true, line),
+      'The head moved after PRowlet approved: its approval was dismissed.',
+    )
+    assert.equal(story(true, null), 'It no longer stands on GitHub.')
+    assert.equal(story(false, line), null)
+    assert.equal(
+      story(true, line, { ended: 'merged' }),
+      null,
+      'an approval that ended with the merge did its work',
+    )
+    assert.equal(
+      story(true, WITHDRAWN_LINES.closed_approval_proven, { ended: 'closed', forgotten: true }),
+      'The pull request was closed without merging: PRowlet dismissed its approval.',
+    )
+    assert.equal(
+      story(true, line, { at: Date.parse(detailOf().reviewedAt) - MIN }),
+      'It no longer stands on GitHub.',
+      'the reason of an approval before this one is not this one’s',
+    )
   })
 })
 

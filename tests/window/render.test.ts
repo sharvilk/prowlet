@@ -8,6 +8,7 @@ import { before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { FONT_FILES } from '../../src/core/localApi.js'
+import { pageCss } from './pageCss.js'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 
@@ -15,7 +16,12 @@ type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | str
 type Fake = { name: string; attrs: Record<string, string>; kids: (Fake | string)[] }
 type Doc = {
   createElement(tag: string): FakeElement
+  // a drawing is made in the namespace of the page's own first one
+  createElementNS(namespace: string, tag: string): FakeElement
+  querySelector(selector: string): { namespaceURI: string }
   createTextNode(text: string): string
+  createElementNS(namespace: string, tag: string): FakeElement
+  querySelector(selector: string): { namespaceURI: string }
 }
 type FakeElement = Fake & {
   style: { setProperty(name: string, value: string): void }
@@ -88,6 +94,7 @@ type Render = {
     now?: number,
   ): { title: string; text: string; facts: [string, string][]; confirm: string }
   actionRequest(action: unknown): { path: string; body: string }
+  copiedText(selected: string, names: string[], inside?: boolean): string
   actionOutcome(
     status: number,
     body: unknown,
@@ -135,7 +142,7 @@ type Render = {
     failed: number
     repos: { repo: string; count: number }[]
   }
-  statusBarView(health: unknown): Node[]
+  statusBarView(health: unknown, fresh?: unknown): Node[]
   isPaletteKey(
     event: Record<string, unknown>,
     options?: { dialogOpen?: boolean; mac?: boolean },
@@ -173,11 +180,15 @@ before(async () => {
   const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
   const pull = await import(pathToFileURL(join(FOLDER, 'pull.js')).href)
   const screens = await import(pathToFileURL(join(FOLDER, 'screens.js')).href)
-  render = { ...shared, ...home, ...pull, ...screens } as Render
+  const owlFile = await import(pathToFileURL(join(FOLDER, 'owl.js')).href)
+  render = { ...shared, ...owlFile, ...home, ...pull, ...screens } as Render
 })
 
 const doc: Doc = {
   createTextNode: (text) => text,
+  // the drawings (icons, the owl) take their namespace from a drawing already in the page
+  querySelector: () => ({ namespaceURI: 'svg' }),
+  createElementNS: (_namespace, name) => doc.createElement(name),
   createElement: (name) => {
     const element: FakeElement = {
       name,
@@ -320,7 +331,7 @@ const inbox = (over: Record<string, unknown> = {}) => {
   const needsYou = (over['needsYou'] ?? [item()]) as TestItem[]
   const home = over['home'] as Record<string, unknown> | undefined
   return {
-    version: 1,
+    version: 2,
     generatedAt: ago(0),
     counts: { needsYou: 1, superseded: 0, replaced: 0 },
     truncated: false,
@@ -640,7 +651,7 @@ describe('words, not glyphs', () => {
     assert.equal(tag('posted', null), 'Comment posted')
     const told = (why: string | null) =>
       build([render.kindTag('posted', null, why) as unknown as Node]).texts.join('')
-    assert.equal(told('Requested changes: 1 blocker.'), 'Requested changes')
+    assert.equal(told('Requested changes: 1 blocker.'), 'Changes asked')
     assert.equal(told('Not approved because: a check is failing.'), 'Comment posted')
     assert.equal(told('Not requested because: requests are turned off.'), 'Comment posted')
     assert.equal(
@@ -669,11 +680,11 @@ describe('words, not glyphs', () => {
           { list, open: null },
         ),
       ).texts.join('|')
-    assert.match(listed('approved'), /Approved\|/)
-    assert.match(listed('failed'), /Review failed/)
+    assert.match(listed('approved'), /\|Approved\|/)
+    assert.match(listed('failed'), /\|Failed\|/)
     assert.match(listed('none'), /No findings\|/)
-    assert.match(listed('changes'), /Comment posted/)
-    assert.match(listed('approved'), /2 hours ago/)
+    assert.match(listed('changes'), /\|Commented\|/)
+    assert.match(listed('approved'), /\|2 h\|/)
     const all = listed('approved') + listed('needs')
     assert.equal(/[✓✔✗✕●○▲]/.test(all), false)
   })
@@ -733,16 +744,16 @@ describe('words, not glyphs', () => {
 })
 
 describe('the screens', () => {
-  it('Home: five numbers, the lists panel and the side panels, with headings', () => {
+  it('Home: the numbers, the table and the side cards, with headings', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Ended today · 0'],
+      ['Home', 'Lists', 'Needs you, reviewing', 'Arrived and reviewed', 'Ended today'],
     )
     const all = texts.join('|')
     assert.ok(all.includes('Needs you'))
-    assert.ok(all.includes('1 draft · 0 your call'))
-    assert.ok(all.includes('Majors'))
+    assert.ok(all.includes('1 draft, 0 your call'))
+    assert.ok(all.includes('Draft ready'))
     assert.ok(all.includes('Nothing is being reviewed right now.'))
     const section = elements.filter((e) => e.name === 'section')
     assert.ok(
@@ -804,7 +815,7 @@ describe('the screens', () => {
     )
     const all = texts.join('|')
     for (const part of [
-      'acme/api #412',
+      'acme|/api| |#412',
       'Why it needs you',
       'The change touches the billing code.',
       'Finished · commit abcdef0',
@@ -814,7 +825,7 @@ describe('the screens', () => {
     ]) {
       assert.ok(all.includes(part), part)
     }
-    assert.ok(elements.some((e) => e.attrs['href'] === '#/'))
+    assert.ok(elements.some((e) => e.attrs['href'] === '#/needs-you'))
   })
 
   it('Pull request: says so when PRowlet has no record of it', () => {
@@ -902,7 +913,7 @@ describe('the screens', () => {
     for (const part of [
       'octo-owner',
       'acme/*',
-      'publish draft, approve on',
+      'draft|On|Default',
       '22:00 to 07:00',
       'Webhook',
       'Set',
@@ -941,15 +952,13 @@ describe('the page file', () => {
 
   it('asks for nothing outside this origin, in the page or its stylesheet and scripts', () => {
     const own = ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']
-    for (const name of [...own, 'mascot-watching.svg', 'mascot-problem.svg']) {
+    for (const name of own) {
       const text = readFileSync(join(FOLDER, name), 'utf8').replace(
         /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g,
         '',
       )
       assert.equal(
-        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/|\/mascot-(?:watching|problem)\.svg))/.test(
-          text,
-        ),
+        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/))/.test(text),
         false,
         name,
       )
@@ -957,16 +966,16 @@ describe('the page file', () => {
   })
 
   it('has no glow or scanlines, and every animation is off when the system asks for less motion', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.equal(/text-shadow|repeating-linear-gradient/.test(css), false)
     assert.match(
       css,
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*\s*\{\s*animation: none !important;/,
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{\s*animation: none !important;/,
     )
   })
 
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
     assert.match(css, /\n#side-lists\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
@@ -985,15 +994,15 @@ describe('the page file', () => {
   })
 
   it('has a banner element that starts hidden, outside the screen that is redrawn', () => {
-    assert.match(html, /<p id="banner" class="banner" hidden><\/p>/)
+    assert.match(html, /<div id="banner" class="banner" hidden><\/div>/)
     assert.ok(html.indexOf('id="banner"') < html.indexOf('<main id="screen"'))
   })
 
   it('hides the frame and Refresh once signed out, and has the frame regions and the owl', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     assert.match(
       css,
-      /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] #refresh[^{]*\{\s*display: none;/,
+      /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] \.topbar,[^{]*\{\s*display: none;/,
     )
     for (const id of [
       'tabbar',
@@ -1450,13 +1459,13 @@ describe('the waiting time and where it sits', () => {
       ),
     )
     const pullWait = pull.elements.find((e) => e.attrs['class'] === 'wait')
-    assert.deepEqual(pullWait?.kids[0], 'Waiting ')
-    assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 minutes')
+    assert.deepEqual(pullWait?.kids[0], 'waiting ')
+    assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 m')
     const fresh = build(render.homeView(inbox({ needsYou: [item({ at: ago(5_000) })] }), NOW))
     assert.ok(fresh.texts.includes('now'))
   })
 
-  it('puts the reference, the title, the author, the age and a menu with Open in GitHub, Review again and Dismiss in every group row', () => {
+  it('puts the reference, the title, the author, the age and a menu with Open in GitHub, Review again and Dismiss in every waiting row', () => {
     const view = render.homeView(
       inbox({
         needsYou: [
@@ -1467,23 +1476,27 @@ describe('the waiting time and where it sits', () => {
       NOW,
     )
     const { elements } = build(view)
-    const rows = elements.filter((e) => e.attrs['class'] === 'grp-row')
+    const rows = elements.filter((e) => e.name === 'tr' && e.attrs['class'] === 'hm-row waits')
     assert.equal(rows.length, 2)
     for (const row of rows) {
+      const inside = walk(row).elements
+      const cells = row.kids.map((k) => (k as Fake).attrs['class'])
+      for (const column of ['hm-c-res', 'hm-c-pr', 'hm-c-why', 'hm-c-age', 'hm-c-menu'])
+        assert.ok(cells.includes(column), column)
+      assert.ok(inside.some((e) => e.attrs['class'] === 'repo'))
+      const pop = inside.find((e) => e.attrs['class'] === 'menu-pop')
       assert.deepEqual(
-        row.kids.map((k) => (k as Fake).attrs['class'] ?? (k as Fake).name),
-        ['repo', 'cut ttl', 'who cut', 'when', 'row-menu'],
-      )
-      const menu = row.kids[4] as Fake
-      const pop = menu.kids[1] as Fake
-      assert.deepEqual(
-        pop.kids.map((k) => (k as Fake).attrs['class']),
+        pop?.kids.map((k) => (k as Fake).attrs['class']),
         ['btn small', 'btn small', 'btn small'],
       )
     }
-    const title = rows[1]?.kids[1] as Fake
-    assert.equal(title.attrs['title'], 'a very long title '.repeat(12))
-    assert.equal((rows[0]?.kids[2] as Fake).kids[0], 'sam')
+    const texts = walk(rows[0] as Fake).texts.join('|')
+    assert.match(texts, /, sam/)
+    assert.match(texts, /2 h/)
+    assert.ok(
+      walk(rows[0] as Fake).texts.includes('a very long title '.repeat(12)) ||
+        walk(rows[1] as Fake).texts.includes('a very long title '.repeat(12)),
+    )
   })
 })
 
@@ -1947,7 +1960,7 @@ describe('what an action asks and says', () => {
       html,
       /<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">/,
     )
-    assert.match(html, /id="confirm-no" class="btn" autofocus/)
+    assert.match(html, /id="confirm-no" class="pbtn" autofocus/)
     assert.match(html, /<p id="notice" class="notice" hidden><\/p>/)
     const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(app, /dialog\.showModal\(\)/)
@@ -2045,10 +2058,10 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     const headings = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
     assert.equal(headings.includes('The draft'), false)
     assert.equal(headings.includes('What was read'), false)
-    assert.deepEqual(headings, ['Why it needs you', 'Timeline'])
+    assert.deepEqual(headings.slice(1), ['Why it needs you', 'Timeline'])
   })
 
-  it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
+  it('has the title and the buttons, then a real tablist of Review and Ask, then the selected tab', () => {
     const nodes = render.pullView(pullDoc(), NOW)
     const [list] = find(nodes, (n) => n.attrs['role'] === 'tablist')
     assert.ok(list)
@@ -2075,20 +2088,19 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
   })
 
   it('draws the same title and buttons above the tabs on both tabs', () => {
+    // the frame's title, then everything of the screen before the tabs
     const above = (nodes: Node[]): Node[] => {
-      const inner = (nodes[0]?.children ?? []) as Node[]
-      return inner.slice(
-        0,
-        inner.findIndex((n) => n.attrs['role'] === 'tablist'),
-      )
+      const screen = (nodes[1]?.children ?? []) as Node[]
+      const tabs = screen.findIndex((n) => n.attrs['class'] === 'pr-tabrow')
+      return [nodes[0] as Node, ...screen.slice(0, tabs)]
     }
     const detail = render.pullView(pullDoc(), NOW, 'detail')
     const ask = render.pullView(pullDoc(), NOW, 'ask')
-    assert.ok(above(detail).length >= 3)
+    assert.ok(above(detail).length >= 2)
     assert.deepEqual(above(detail), above(ask))
   })
 
-  it('shows the conversation and nothing of the Detail tab on the Ask tab', () => {
+  it('shows the conversation and nothing of the Review tab on the Ask tab', () => {
     const all = build(render.pullView(pullDoc(), NOW, 'ask')).texts.join('|')
     assert.equal(all.includes('Why it needs you'), false)
     assert.equal(all.includes('next version'), false)
@@ -2096,7 +2108,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     assert.ok(detail.includes('Why it needs you'))
   })
 
-  it('falls back to Detail for a tab name it does not know', () => {
+  it('falls back to Review for a tab name it does not know', () => {
     assert.equal(render.parseTab('ask'), 'ask')
     assert.equal(render.parseTab('chat'), 'detail')
     assert.equal(render.parseTab(undefined), 'detail')
@@ -2134,11 +2146,14 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
 
   it('wraps a long title on the pull request screen instead of cutting it, and keeps it whole in the title attribute', () => {
     const long = 'a very long title '.repeat(20)
-    const [h1] = find(render.pullView(pullDoc({ title: long }), NOW), (n) => n.tag === 'h1')
-    assert.match(String(h1?.attrs['class']), /\bwrap\b/)
-    assert.doesNotMatch(String(h1?.attrs['class']), /\bcut\b/)
-    assert.equal(h1?.attrs['title'], long)
-    assert.deepEqual(h1?.children, [long])
+    const [title] = find(
+      render.pullView(pullDoc({ title: long }), NOW),
+      (n) => n.tag === 'h2' && String(n.attrs['class']).includes('pr-title'),
+    )
+    assert.match(String(title?.attrs['class']), /\bwrap\b/)
+    assert.doesNotMatch(String(title?.attrs['class']), /\bcut\b/)
+    assert.equal(title?.attrs['title'], long)
+    assert.deepEqual(title?.children, [long])
   })
 
   it('names the pull request in the Copy link button, and builds the address only from a checked repository and number', () => {
@@ -2324,13 +2339,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       assert.deepEqual(
         elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
-        [
-          'Waiting on you',
-          'Not reviewed yet',
-          'Finished, last 24 hours',
-          'By author',
-          'Repositories',
-        ],
+        ['Waiting on you', 'Not reviewed', 'Last 24 hours', 'Repositories'],
       )
       const rows = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
@@ -2340,16 +2349,14 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
           'side-row l1',
           'side-row l2',
           'side-row l1',
-          ...Array.from({ length: 5 }, () => 'side-row l0'),
-          'side-row l0',
-          'side-row l0',
+          ...Array.from({ length: 7 }, () => 'side-row l0'),
           ...Array.from({ length: 3 }, () => 'side-row l0'),
         ],
       )
       const counts = elements
         .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
-      assert.deepEqual(counts.slice(0, 9), ['4', '3', '2', '1', '0', '42', '17', '8', '3'])
+      assert.deepEqual(counts.slice(0, 10), ['4', '3', '2', '1', '4', '0', '17', '42', '8', '3'])
       // a repository says what waits there now and what finished there in the last day, in words for a screen reader too
       for (const both of ['2 · 1', '2 · 0', '0 · 1']) assert.ok(texts.includes(both), both)
       assert.ok(texts.includes('2 waiting, 1 finished'))
@@ -2370,6 +2377,8 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const { elements, texts } = build(view)
       const heads = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
       assert.equal(heads[heads.length - 1], 'Repositories')
+      // the short words are seen beside the heading; the whole sentence is its title and what a screen reader hears
+      assert.ok(texts.includes('waiting \u00b7 done'))
       const nodes = flat(view)
       const legendAt = nodes.findIndex((n) => n.attrs['class'] === 'side-legend')
       const firstRepoAt = nodes.findIndex((n) =>
@@ -2377,7 +2386,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.ok(legendAt >= 0 && legendAt < firstRepoAt, 'the legend comes before the rows')
       assert.equal(texts.filter((t) => t.includes('finished in the last 24 hours')).length, 1)
-      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow mono')
+      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow')
       assert.equal(label.length, 2, 'both repository names are cut in two parts')
       assert.equal(
         label.find((n) => n.attrs['title'] === long)?.attrs['title'],
@@ -2546,14 +2555,13 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.deepEqual(render.fitTabs([60, 300, 50, 50], 400, 0, 90), [true, false, false, false])
     })
 
-    it('draws Home first and a tab with its reference in mono and a close button for each, the open one marked', () => {
+    it('draws one row for each open pull request with its number and a close button, the open one marked, and nothing with none', () => {
       const view = render.tabBarView('#/pull/acme/api/2', [ref(1), ref(2)])
       const { elements, texts } = build(view)
       const links = elements.filter((e) => e.name === 'a')
       assert.deepEqual(
         links.map((e) => [e.attrs['href'], e.attrs['aria-current'] ?? null]),
         [
-          ['#/', null],
           ['#/pull/acme/api/1', null],
           ['#/pull/acme/api/2', 'page'],
         ],
@@ -2572,8 +2580,9 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.equal(elements.filter((e) => e.attrs['class'] === 'tab pr on').length, 1)
       assert.deepEqual(render.unkeyedFocusables(view), [])
-      const home = build(render.tabBarView('#/', [ref(1)])).elements.find((e) => e.name === 'a')
-      assert.equal(home?.attrs['aria-current'], 'page')
+      assert.ok(texts.includes('Open'))
+      assert.ok(texts.includes('api'), 'the repository by its own name')
+      assert.deepEqual(render.tabBarView('#/', []), [])
     })
 
     it('reads a close button only when its data names a pull request', () => {
@@ -2595,6 +2604,29 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     })
   })
 
+  describe('the first word of the status bar', () => {
+    const fresh = { now: NOW, readAt: NOW, fullReadAt: NOW, stale: false, readFailed: false }
+    const first = (over: Record<string, unknown>, needs: string | null): string => {
+      const texts = build(render.statusBarView({ ...health, ...over }, { ...fresh, needs })).texts
+      return texts[0] ?? ''
+    }
+
+    it("is the owl's word while something waits on you, and the service's own when it holds reviews", () => {
+      assert.equal(first({}, null), 'Running')
+      assert.equal(first({}, 'Needs you, reviewing'), 'Needs you, reviewing')
+      assert.equal(first({ paused: { by: 'you', since: null } }, 'Needs you'), 'Paused')
+    })
+
+    it("does not repeat the owl's word from before a read that failed: it says a review runs", () => {
+      const view = render.statusBarView(health, {
+        ...fresh,
+        readFailed: true,
+        needs: 'Needs you, reviewing',
+      })
+      assert.equal(build(view).texts[0], 'Running')
+    })
+  })
+
   describe('the top bar buttons', () => {
     it('offers Pause while reviewing runs and Resume while it is paused, both through the confirmation action', () => {
       const pause = render.topActionsView(health)
@@ -2609,10 +2641,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
 
     it('has a search button that opens the palette, and a palette dialog in the page', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-      assert.match(
-        html,
-        /id="search"[^>]*>\s*<span>Jump to a pull request or run a command<\/span>\s*<kbd>/,
-      )
+      assert.match(html, /id="search"[^>]*>\s*<span>Jump to a pull request<\/span>\s*<kbd>/)
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /function openPalette\(\) \{/)
       assert.match(app, /searchButton\.addEventListener\('click', openPalette\)/)
@@ -2633,7 +2662,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.doesNotMatch(bar({ queue }), / of /)
       const stopped = { service: { running: false, pid: null }, interrupted: true, queue }
       assert.match(bar({ ...stopped, places: 3 }), /stopped while reviews were running/)
-      assert.match(bar(stopped), /stopped while a review was running/)
+      // the number may have been lowered since they started
+      assert.match(bar(stopped), /stopped while reviews were running/)
+      const one = { ...stopped, queue: { ...queue, reviewing: 1 } }
+      assert.match(bar(one), /stopped while a review was running/)
     })
 
     it('adds why a queued review waits', () => {
@@ -2661,7 +2693,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const text = words({})
       assert.equal(
         text,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|Usage limit clear|$1.50 today',
       )
       const cost = build(render.statusBarView(health)).elements.find((e) =>
         e.attrs['class']?.includes('sb-cost'),
@@ -2710,7 +2742,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       })
       assert.equal(
         held,
-        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit: clear|$1.50 today',
+        'Running|1 reviewing|2 queued|0 backlog|0 failed jobs|GitHub requests left: 1,234|Usage limit clear|$1.50 today',
       )
       assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
       assert.ok(
@@ -2735,7 +2767,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   describe('the owl', () => {
     const state = (over: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
       render.owlState(inbox({ ...extra, health: { ...health, ...over } }))
-    const quiet = { needsYou: [] }
+    const quiet = { needsYou: [], counts: { needsYou: 0, superseded: 0, replaced: 0 } }
 
     it('names a state for each health state, the most serious first', () => {
       assert.equal(
@@ -2744,9 +2776,10 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.equal(state({}, quiet), 'reviewing')
       assert.equal(state({ queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 } }), 'needs')
+      assert.equal(state({}), 'needs-reviewing')
       assert.equal(state({ paused: { by: 'you', since: null } }), 'paused')
       assert.equal(state({ breaker: { until: null } }), 'problem')
-      assert.equal(state({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } }), 'problem')
+      assert.equal(state({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } }), 'waiting')
       assert.equal(state({ adminSwitchedOff: true }), 'problem')
       assert.equal(state({ service: { running: false, pid: null } }), 'problem')
       assert.equal(
@@ -2756,33 +2789,28 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.equal(render.owlState(null), 'unknown')
     })
 
-    it('says the state in words beside the owl for a problem or a pause, and nothing otherwise', () => {
-      assert.equal(
-        render.owlWords(inbox({ health: { ...health, paused: { by: 'you', since: null } } })),
-        'Paused',
-      )
-      assert.equal(
-        render.owlWords(inbox({ health: { ...health, breaker: { until: null } } })),
-        'Failing in a row',
-      )
-      assert.equal(render.owlWords(inbox()), '')
+    it('says the state in words beside the owl, and why nothing is known before an answer', () => {
+      const paused = inbox({ health: { ...health, paused: { by: 'you', since: null } } })
+      assert.equal(render.owlWords(paused), 'Paused')
+      const held = inbox({ health: { ...health, breaker: { until: null } } })
+      assert.equal(render.owlWords(held), 'Problem')
+      assert.equal(render.owlWords(inbox()), 'Needs you, reviewing')
       assert.equal(render.owlWords(null), 'Checking')
       assert.equal(render.owlWords(null, true), 'PRowlet cannot be reached')
-      assert.equal(render.owlWords(inbox(), true), '')
     })
 
-    it('is drawn inline in the top bar, and the app sets its state from the inbox', () => {
+    it('stands in the corner with its menu, and the app sets its state from the inbox', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
-      assert.match(html, /<svg\s+id="owl"/)
+      assert.match(html, /<details id="owl" class="owl-menu" data-state="unknown">\s*<summary/)
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
       assert.match(app, /owl\.dataset\.state = owlState\(inbox\)/)
     })
   })
 
-  it('puts the problem mascot above the signed-out message, hidden from assistive technology', () => {
+  it('puts the owl above a full-page message, hidden from assistive technology', () => {
     const { elements, texts } = build(render.messageView('Open PRowlet again', 'Run prowlet open.'))
-    const mascot = elements.find((e) => String(e.attrs['class'] ?? '').includes('mascot-problem'))
-    assert.equal(mascot?.attrs['aria-hidden'], 'true')
+    const stage = elements.find((e) => String(e.attrs['class'] ?? '').startsWith('owl-stage'))
+    assert.equal(stage?.attrs['aria-hidden'], 'true')
     assert.ok(texts.includes('Open PRowlet again'))
     assert.equal(elements.find((e) => e.name === 'h1')?.attrs['class'], 'lh')
   })
@@ -2805,7 +2833,9 @@ describe('empty titles and the wiring of app.js', () => {
         NOW,
       ),
     )
-    const titles = home.elements.filter((e) => e.attrs['class'] === 'cut ttl')
+    const titles = home.elements
+      .filter((e) => e.attrs['class'] === 'row-title cut')
+      .map((e) => e.kids[0] as Fake)
     assert.deepEqual(
       titles.map((e) => [e.kids[0], e.attrs['title']]),
       [['acme/api#412', 'acme/api#412']],
@@ -2843,7 +2873,7 @@ describe('empty titles and the wiring of app.js', () => {
       NOW,
     )
     const h1 = build(pull).elements.find((e) => e.name === 'h1')
-    assert.equal(h1?.kids[0], 'acme/api #412')
+    assert.equal((h1?.kids[0] as Fake).attrs['title'], 'acme/api #412')
   })
 
   it('draws a small error in the frame when the inbox could not be read', () => {
@@ -2965,7 +2995,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
         NOW,
       ),
     )
-    assert.match(one, /· 1 attempt recorded ·/)
+    assert.match(one, /· 1 attempt recorded\|/)
     assert.doesNotMatch(one, /1 attempts/)
     for (const [n, words] of [
       [0, '0 attempts'],
@@ -3391,7 +3421,7 @@ describe('the frame as built', () => {
     const rows = elements.filter((e) => e.name === 'a')
     const marker = (row: Fake): string | null => {
       const mk = row.kids.find(
-        (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.startsWith('mk ') === true,
+        (k): k is Fake => typeof k !== 'string' && /^(mk|si) /.test(k.attrs['class'] ?? ''),
       )
       return mk === undefined ? null : `${mk.attrs['class']}|${mk.attrs['aria-hidden']}`
     }
@@ -3415,16 +3445,18 @@ describe('the frame as built', () => {
         'green',
         'coral',
         'amber',
-        'grey',
+        'clay',
         'green',
-        'blue',
+        'light',
         'grey',
         'coral',
         'blue',
         'grey',
       ],
     )
-    assert.equal(marker(byKey('side-needs')), 'mk amber|true')
+    // a top row shows its icon, a nested row a small square: both in the list's colour and hidden from readers
+    assert.equal(marker(byKey('side-needs')), 'si amber|true')
+    assert.equal(marker(byKey('side-drafts')), 'mk green|true')
     assert.equal(
       marker(rows.find((r) => String(r.attrs['data-key']).startsWith('side-repo-')) as Fake),
       null,
@@ -3434,20 +3466,24 @@ describe('the frame as built', () => {
       ?.kids.find(
         (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.includes('grow') === true,
       )
-    assert.equal(repoWords?.attrs['class'], 'rlabel grow mono', 'repository names are in mono')
+    assert.equal(
+      repoWords?.attrs['class'],
+      'rlabel grow',
+      'repository names are in the interface font',
+    )
   })
 
   describe('the stylesheet', () => {
-    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    const css = pageCss(FOLDER)
     const root = /:root\s*\{([^]*?)\n\}/.exec(css)?.[1] ?? ''
     const token = (name: string): string | undefined =>
       new RegExp(`${name}:\\s*([^;]+);`).exec(root)?.[1]?.trim()
     const media = /@media \(max-width: 899px\) \{([^]*?)\n\}\n/.exec(css)?.[1] ?? ''
 
     it('defines the tokens the frame is laid out with', () => {
-      assert.equal(token('--topbar-height'), '42px')
-      assert.equal(token('--sidebar-width'), '232px')
-      assert.equal(token('--accent'), '#62e08f')
+      assert.equal(token('--topbar-height'), '52px')
+      assert.equal(token('--sidebar-width'), '190px')
+      assert.equal(token('--accent'), '#5fe08c')
       assert.match(token('--font-sans') ?? '', /^'Inter',/)
       assert.match(token('--font-mono') ?? '', /^'JetBrains Mono',/)
       assert.equal(token('--hov'), undefined, 'the unused alias is gone')
@@ -3477,13 +3513,12 @@ describe('the frame as built', () => {
         assert.ok(served.has(u.url ?? ''), `${u.url} is served`)
         assert.equal(existsSync(join(FOLDER, (u.url ?? '').slice(1))), true, `${u.url} exists`)
       }
-      const mascots = [...css.matchAll(/url\('\/mascot-(?:watching|problem)\.svg'\)/g)].length
       // a reference to a shape in the page itself (the owl's mask) loads nothing
       const inPage = [...css.matchAll(/url\(#/g)].length
       assert.equal(
         [...css.matchAll(/url\(/g)].length,
-        used.length + mascots + inPage,
-        'no other url() than the fonts, the mascot pictures and the owl mask',
+        used.length + inPage,
+        'no other url() than the fonts and the owl mask',
       )
       assert.deepEqual([...used.map((u) => u.url)].sort(), [...served].sort())
     })
@@ -3512,7 +3547,7 @@ describe('the frame as built', () => {
           ['2 queued', 'sb-seg q'],
           ['0 backlog', 'sb-seg q'],
           ['0 failed jobs', 'sb-seg q'],
-          ['Usage limit: clear', 'sb-seg sb-clear'],
+          ['Usage limit clear', 'sb-seg sb-clear'],
         ],
       )
     })
@@ -3522,7 +3557,7 @@ describe('the frame as built', () => {
         css,
         /\.tab a:focus-visible,\s*a\.tab:focus-visible,\s*\.tab-x:focus-visible \{\s*outline-offset: -2px;/,
       )
-      assert.match(media, /\.tabbar \{\s*overflow-x: auto;/)
+      assert.match(media, /\.tabbar \{[^}]*overflow-x: auto;/)
     })
 
     it('gives a row menu button (a summary), like every other control, the focus ring, and keeps the tabs whole while the bar scrolls', () => {
@@ -3536,26 +3571,28 @@ describe('the frame as built', () => {
       assert.equal(/h1:focus\s*\{/.test(css), false)
     })
 
-    it('draws the active sidebar item as an inset pill and the brand as wide as the sidebar', () => {
+    it('draws the active sidebar item as an inset pill and the side menu at its width', () => {
       assert.match(
         css,
-        /\.side nav a\[aria-current='page'\] \{[^}]*background: var\(--panel-active\);/,
+        /\.side nav\[aria-label='Screens'\] a\[aria-current='page'\],\s*a\.side-row\[aria-current='page'\] \{\s*box-shadow:/,
       )
       assert.equal(/inset 2px 0 0/.test(css), false, 'no left bar')
-      assert.match(css, /\.side-row \{[^}]*margin: 0 var\(--space-8\);[^}]*border-radius/)
-      assert.match(
-        css,
-        /\.brand \{[^}]*width: var\(--sidebar-width\);[^}]*border-right: 1px solid var\(--line\);/,
-      )
+      assert.match(css, /\.side-row \{[^}]*border-radius/)
+      assert.match(css, /\.side \{[^}]*width: var\(--sidebar-width\);/)
     })
 
-    it('ends with the reduced-motion rule, so nothing after it can move', () => {
-      const reduced = css.lastIndexOf('@media (prefers-reduced-motion: reduce)')
+    it('has a reduced-motion rule that no other rule can outrank, so nothing can move', () => {
+      const own = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+      const reduced = own.lastIndexOf('@media (prefers-reduced-motion: reduce)')
       assert.ok(reduced > 0)
-      assert.equal(css.slice(reduced).match(/@media/g)?.length, 1)
       assert.match(
-        css.slice(reduced).trim(),
-        /^@media \(prefers-reduced-motion: reduce\) \{\s*\* \{[^}]*animation: none !important;[^}]*\}\s*\}$/,
+        own.slice(reduced).trim(),
+        /^@media \(prefers-reduced-motion: reduce\) \{\s*\*,\s*\*::before,\s*\*::after \{[^}]*animation: none !important;[^}]*\}\s*\}$/,
+      )
+      // Only an !important of its own could win over that rule, whichever sheet it is in.
+      assert.equal(
+        css.replace(own.slice(reduced), '').match(/(animation|transition)[^;{}]*!important/g),
+        null,
       )
     })
   })
@@ -3773,5 +3810,16 @@ describe('a page from before an upgrade', () => {
     ]
     for (const [what, over] of free)
       assert.equal(render.holdsReload({ ...idle, ...over }), false, what)
+  })
+})
+
+describe('a name copied by hand', () => {
+  it('stands on one line, alone or among other words', () => {
+    assert.equal(render.copiedText('acme/\napi\n#131', [], true), 'acme/api#131')
+    assert.equal(
+      render.copiedText('acme/\napi\n#131\nAdd retry\n2 h', ['acme/\napi\n#131']),
+      'acme/api#131\nAdd retry\n2 h',
+    )
+    assert.equal(render.copiedText('Add retry\n2 h', []), 'Add retry\n2 h')
   })
 })

@@ -75,30 +75,45 @@ export type Server = {
   close(): Promise<void>
 }
 
+export type ServerOptions = {
+  /** Leaves the state database with nothing in it, as on the first day. */
+  empty?: boolean
+  /** Another day than the flows': what to seed, the pending drafts the fake GitHub knows, and the review budget. */
+  day?: {
+    seed(store: WatchStore, profile: ProfilePort, now: number): Promise<void>
+    drafts: { repo: string; number: number }[]
+    budgetUsd: number
+  }
+}
+
 /** Starts the server over a fresh state folder; the folder is removed if the start fails part way. */
-export async function startServer(): Promise<Server> {
+export async function startServer(options: ServerOptions = {}): Promise<Server> {
   const folder = await mkdtemp(join(tmpdir(), 'prowlet-flows-state-'))
   try {
-    return await startIn(folder)
+    return await startIn(folder, options)
   } catch (error) {
     await rm(folder, { recursive: true, force: true })
     throw error
   }
 }
 
-async function startIn(folder: string): Promise<Server> {
+async function startIn(folder: string, options: ServerOptions): Promise<Server> {
+  const { empty = false, day } = options
   const window = nodeWindow({ folder, files: nodeFiles, pageFolder: PAGE_FOLDER })
   const token = await window.token()
   const pages = await window.pages()
   const store = await openWatchStore(':memory:')
   const now = Date.now()
-  await seed(store, now)
   const profile = nodeProfile(folder, nodeFiles)
-  await seedNotes(profile, store, now)
+  if (day !== undefined) await day.seed(store, profile, now)
+  else if (!empty) {
+    await seed(store, now)
+    await seedNotes(profile, store, now)
+  }
 
   const configText =
     `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n` +
-    `[schedule]\nmax_reviews_per_day = 40\nreview_budget_usd = 3\n`
+    `[schedule]\nmax_reviews_per_day = 40\nreview_budget_usd = ${day?.budgetUsd ?? 3}\n`
   // what a flow adds to config.toml, read by the actions each time
   let limits = ''
   const resolved = resolveConfig(configText, harnessZone(now))
@@ -106,29 +121,30 @@ async function startIn(folder: string): Promise<Server> {
 
   // GitHub as it answers while every seeded draft is still pending at its head.
   const github = new FakeGithub()
-  const pending = [...NUMBERS.drafts, ...Object.values(OWN_PULLS)]
-  const heads = new Map<number, string>(pending.map((n) => [n, headOf(n)]))
+  const pending =
+    day?.drafts ??
+    [...NUMBERS.drafts, ...Object.values(OWN_PULLS)].flatMap((number) => [
+      { repo: 'acme/api', number },
+      { repo: 'acme/web', number },
+    ])
+  const heads = new Map<number, string>(pending.map(({ number }) => [number, headOf(number)]))
   const writer = fakeWriter()
   // Any other pull request: open, no pending review of ours.
   github.on('/repos/', json(200, []))
-  for (const n of pending) {
-    github.on(`/repos/acme/api/pulls/${n}$`, () =>
-      json(200, pullJson({ repo: 'acme/api', number: n, head: heads.get(n) ?? headOf(n) })),
+  for (const { repo, number: n } of pending) {
+    github.on(`/repos/${repo}/pulls/${n}$`, () =>
+      json(200, pullJson({ repo, number: n, head: heads.get(n) ?? headOf(n) })),
     )
-    github.on(`/repos/acme/web/pulls/${n}$`, () =>
-      json(200, pullJson({ repo: 'acme/web', number: n, head: heads.get(n) ?? headOf(n) })),
+    github.on(`/repos/${repo}/pulls/${n}/reviews`, () =>
+      json(200, [
+        {
+          id: draftIdOf(n),
+          user: { login: ME },
+          state: 'PENDING',
+          body: `Findings.\n\n${markerFor(headOf(n))}`,
+        },
+      ]),
     )
-    for (const repo of ['acme/api', 'acme/web'])
-      github.on(`/repos/${repo}/pulls/${n}/reviews`, () =>
-        json(200, [
-          {
-            id: draftIdOf(n),
-            user: { login: ME },
-            state: 'PENDING',
-            body: `Findings.\n\n${markerFor(headOf(n))}`,
-          },
-        ]),
-      )
   }
 
   const base = fakePorts({ clock: { now: () => Date.now() }, rng: { next: () => Math.random() } })

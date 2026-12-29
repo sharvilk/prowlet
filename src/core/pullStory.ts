@@ -11,7 +11,7 @@ import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from './publication-policy.js'
-import { engineReason, failureSentence } from './history.js'
+import { WITHDRAWN_LINES, engineReason, failureSentence } from './history.js'
 import type { NeedsYouReason } from './publication-types.js'
 import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.js'
 import type { StopCard } from './stopCard.js'
@@ -35,6 +35,10 @@ export type PullStory = {
   } | null
   /** Why there is no review to show yet (queued, reviewing, failed, a dry run, never reviewed); null when a review was kept. */
   pending: string | null
+  /** Why the newest review failed or was dropped, while an earlier review is kept and shown; null otherwise. */
+  trouble: string | null
+  /** The approval shown no longer stands and the pull request was not merged with it: why, in a sentence; null otherwise. */
+  takenBack: string | null
   /** The newest commit's review ended for a cause a new review of it meets again; the words for asking anyway, or null. */
   sameStop: string | null
   /** Why the approval was held back, from the notice of the review's own commit (a posted Comment); null when none. */
@@ -63,6 +67,11 @@ export type PullSeen = {
   head: string | null
   /** `[rereview] on_new_commits`: a push brings the pull request back for a follow-up review. */
   onNewCommits: boolean
+  /**
+   * The approval of the kept review is over: taken back, found dismissed, or ended with the pull request. Asked of the
+   * job itself, since the outcome row is forgotten once the pull request is closed.
+   */
+  approvalOver: boolean
 }
 
 /** What the pass last saw, from the store's `pullSince` and the newest outcome (the row the lists' "Now" word is for). */
@@ -71,6 +80,7 @@ export function seenOf(
   facts: PullSince,
   outcome: StoredOutcome | undefined,
   onNewCommits: boolean,
+  approvalOver = false,
 ): PullSeen {
   // With no outcome row (one that was forgotten once the pull request ended) the newest job stands in for it, so a
   // merged or closed pull request is still seen as one.
@@ -91,7 +101,7 @@ export function seenOf(
   const after = Math.max(view.jobs[0]?.at ?? 0, outcome?.outcomeAt ?? 0)
   const seen = facts.seen
   const head = seen !== null && seen.head !== '' && seen.lastReadAt >= after ? seen.head : null
-  return { since, head, onNewCommits }
+  return { since, head, onNewCommits, approvalOver }
 }
 
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -502,6 +512,43 @@ export function pullStory(
     stopped?.why !== undefined &&
     stopped.why !== null &&
     !RAN_SENTENCES.has(stopped.why)
+  const lowerFirst = (text: string): string =>
+    text.replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())
+  // why the newest job ended without a review, whatever an earlier one left
+  const whyEnded =
+    newest?.state === 'failed'
+      ? `Why it failed: ${lowerFirst(
+          reasonOf(
+            (failedNotice?.why ?? newest.failure ?? 'it did not finish').replace(
+              OWN_CANNOT_PREFIX,
+              '',
+            ),
+          ),
+        )}.${newest.attempts > 0 ? ` It was tried ${count(newest.attempts, 'time', 'times')}.` : ''}`
+      : newest?.state === 'dropped'
+        ? `Why it was dropped: ${lowerFirst(reasonOf(newest.failure ?? 'PRowlet gave up on it'))}.`
+        : null
+  // an approval that ended with the merge did what it was for
+  const goneApproval =
+    detail?.postedKind === 'approval' &&
+    ended !== 'merged' &&
+    (seen?.approvalOver === true ||
+      view.outcomes.some(
+        (o) => o.withdrawn && o.headSha.toLowerCase() === detail.headSha.toLowerCase(),
+      ))
+  const goneLine = goneApproval
+    ? view.activity.find(
+        // a row from before this review is about an earlier approval
+        (a) =>
+          Object.values(WITHDRAWN_LINES).includes(a.detail) &&
+          a.at >= Date.parse(detail?.reviewedAt ?? ''),
+      )?.detail
+    : undefined
+  const takenBack = !goneApproval
+    ? null
+    : goneLine === undefined
+      ? 'It no longer stands on GitHub.'
+      : `${goneLine[0]?.toUpperCase()}${goneLine.slice(1)}.`
   const pending =
     detail !== null
       ? null
@@ -509,28 +556,16 @@ export function pullStory(
         ? 'PRowlet has not reviewed this pull request yet.'
         : newest.dry && newest.state === 'done'
           ? 'The last review was a dry run: nothing was kept or posted. Review again runs it for real.'
-          : newest.state === 'failed'
-            ? `Why it failed: ${reasonOf(
-                (failedNotice?.why ?? newest.failure ?? 'it did not finish').replace(
-                  OWN_CANNOT_PREFIX,
-                  '',
-                ),
-              ).replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())}.${
-                newest.attempts > 0
-                  ? ` It was tried ${count(newest.attempts, 'time', 'times')}.`
-                  : ''
-              }`
-            : newest.state === 'dropped'
-              ? `Why it was dropped: ${reasonOf(newest.failure ?? 'PRowlet gave up on it').replace(/^(?!Claude|GitHub|PRowlet)./, (c) => c.toLowerCase())}.`
-              : newest.state === 'done'
-                ? stoppedNeedsYou
-                  ? notRun
-                    ? 'No review ran for this commit: PRowlet stopped before reading it. The reason is above.'
-                    : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
-                      ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
-                      : 'PRowlet kept no review of this commit. The reason is above.'
-                  : keptNoMore(newest, finishedNotice, seen, own)
-                : 'No review has been kept for this commit yet.'
+          : (whyEnded ??
+            (newest.state === 'done'
+              ? stoppedNeedsYou
+                ? notRun
+                  ? 'No review ran for this commit: PRowlet stopped before reading it. The reason is above.'
+                  : stopped.why !== null && RAN_SENTENCES.has(stopped.why)
+                    ? 'The review ran, but PRowlet kept nothing from it. The reason is above.'
+                    : 'PRowlet kept no review of this commit. The reason is above.'
+                : keptNoMore(newest, finishedNotice, seen, own)
+              : 'No review has been kept for this commit yet.'))
   // an own pull request is never approved, and its posted notice repeats the review's own line
   const held =
     detail === null || own
@@ -547,6 +582,8 @@ export function pullStory(
     head,
     state,
     pending,
+    trouble: detail === null ? null : whyEnded,
+    takenBack,
     sameStop: sameStopWords(view, head),
     held,
     notRun,

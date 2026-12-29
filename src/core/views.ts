@@ -26,7 +26,7 @@ import type { WaitsFor } from './queueWaits.js'
 import { describeLinks, describeSettings, resolveUnpinnedConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { failureSentence, watchFailureDetail } from './history.js'
-import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS } from './homeView.js'
+import { HOME_FINISHED_ROWS, homeDocument, homeView, NEXT_JOBS, listedJobIds } from './homeView.js'
 import type { FinishedLists, HomeDocument, HomeFinished, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, DEFAULT_HEADLINE_STYLE, heldHeadline, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, HeadlineStyle, NotifyKind } from './notifyEvent.js'
@@ -38,12 +38,16 @@ import type { StoredReserve } from './reserve.js'
 import { quietUntil, reviewPlaces } from './scheduler.js'
 import type { QuietHours } from './scheduler.js'
 import { conditionKey, conditionStands } from './touched.js'
-import { attemptsOf, totalsOf } from './usageReport.js'
+import { attemptsOf, isPartialAttempt, totalsOf } from './usageReport.js'
+import { NO_FIGURES, figuresFrom, waitingSince } from './rowFigures.js'
+import type { FiguresOf, RowFigures } from './rowFigures.js'
+import type { ReviewRunFacts } from './watch-ports.js'
 import type { UsageAttempt } from './usageReport.js'
 import type { UsageTotals } from './usage.js'
 import type { FindingsView } from './findingDismissals.js'
 import type { NotificationCounts, OwnReview, StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
+  WatchFailure,
   EventKind,
   QueuedJob,
   QueueState,
@@ -54,7 +58,7 @@ import type {
 import { localDay, startOfLocalDay } from './zonedTime.js'
 
 /** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
-export const INBOX_VERSION = 1
+export const INBOX_VERSION = 2
 
 /** One day in milliseconds. */
 export const DAY_MS = 24 * 60 * 60 * 1000
@@ -174,7 +178,7 @@ export type HealthView = {
   /** When the last watch pass ran (ms); null before any. */
   lastCheckAt: number | null
   /** What went wrong in the last watch pass (a rate limit, a sign-in that GitHub refused, no network), in PRowlet's own sentence, and when; null when the last pass worked. */
-  lastFailure: { sentence: string; at: number } | null
+  lastFailure: { sentence: string; at: number; kind: WatchFailure['kind'] } | null
   /** When the oldest review now running was claimed (ms); null when none is running. */
   reviewingSince: number | null
   /** Reviewing is paused: by the owner, or by PRowlet because the usage limit kept coming back. */
@@ -235,7 +239,11 @@ export function healthView(input: HealthInput): HealthView {
     lastFailure:
       state.lastFailure === null
         ? null
-        : { sentence: watchFailureDetail(state.lastFailure), at: state.lastFailure.at },
+        : {
+            sentence: watchFailureDetail(state.lastFailure),
+            at: state.lastFailure.at,
+            kind: state.lastFailure.kind,
+          },
     reviewingSince: jobs
       .filter((j) => j.state === 'reviewing')
       .reduce<number | null>(
@@ -492,6 +500,8 @@ export type HomeSource = {
   dailyCap: number | null
   /** Who wrote a pull request, from its newest job; asked for the rows Home lists only. */
   authorOf: (repo: string, number: number) => string | null
+  /** The times and costs of the jobs behind the rows, read for all of them at once; absent means none is known. */
+  runsOf?: (jobIds: readonly number[]) => ReviewRunFacts
 }
 
 export const NO_NOTIFICATIONS: NotificationCounts = {
@@ -663,6 +673,7 @@ function finishedOf(
   jobs: readonly QueuedJob[],
   hold: 'paused' | 'usage_limit' | null,
   state: WatchState,
+  figuresOf: FiguresOf,
   firstWaits?: ReadonlyMap<number, number>,
 ): FinishedLists {
   const rows = (kind: keyof NonNullable<HomeSource>['finished']): HomeFinished[] =>
@@ -679,6 +690,7 @@ function finishedOf(
         at: item.at,
         url: item.url,
         review: item.review,
+        ...figuresOf(item.jobId, item.raisedAt),
       }
     })
   return {
@@ -748,6 +760,18 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
       : { own: input.ownPosts(r.repo) ? ('post' as const) : ('private' as const) }),
   }))
   const needsYou = live.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, line))
+  const queued = turnOrder(claimOrder(jobs), state, firstWaits ?? new Map(), now)
+  const reviewing = jobs.filter((j) => j.state === 'reviewing')
+  // every row's figures from one read: the jobs behind the waiting items, the finished rows, the line and the owner's own
+  const shownJobs = [
+    ...listedJobIds(needsYou),
+    ...Object.values(source?.finished ?? {}).flatMap((rows) =>
+      rows.slice(0, HOME_FINISHED_ROWS).map((n) => n.jobId),
+    ),
+    ...(input.own ?? []).slice(0, OWN_REVIEWS_MAX).map((r) => r.jobId),
+    ...[...reviewing, ...queued.slice(0, NEXT_JOBS)].map((j) => j.id),
+  ].filter((id): id is number => id !== null)
+  const figuresOf = figuresFrom(source?.runsOf?.(shownJobs) ?? { jobs: [], usage: [] }, now)
   const homeJob = (j: QueuedJob): HomeJob => ({
     repo: cleanRepo(j.repo) ?? j.repo,
     number: j.number,
@@ -755,23 +779,21 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     at: j.state === 'reviewing' ? j.updatedAt : waitingSince(j),
     url: pullRequestLink(j.repo, j.number),
     ...(j.state === 'queued' ? homeWaits(waitingFacts(j, jobs, line)) : {}),
+    ...figuresOf(j.id),
   })
-  const queued = turnOrder(claimOrder(jobs), state, firstWaits ?? new Map(), now)
-  // A promoted job, and a dry-run job queued again for a live run (still marked dry), wait from when they were last put in the queue.
-  const waitingSince = (j: QueuedJob): number => (j.promoted || j.dry ? j.updatedAt : j.createdAt)
   const home = homeView({
     now,
     zone: source?.zone ?? 'UTC',
     needsYou,
     queuedAt: queued.map(waitingSince),
     backlog: jobs.filter((j) => j.state === 'backlog').length,
-    reviewing: jobs.filter((j) => j.state === 'reviewing').map(homeJob),
+    reviewing: reviewing.map(homeJob),
     next: queued.slice(0, NEXT_JOBS).map(homeJob),
     nextMore: Math.max(0, queued.length - NEXT_JOBS),
     arrivedAt: source?.arrivedAt ?? [],
     reviewed: source?.reviewed ?? [],
     outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
-    finished: finishedOf(source, now, jobs, hold, state, input.firstWaits),
+    finished: finishedOf(source, now, jobs, hold, state, figuresOf, input.firstWaits),
     finishedByRepo: (source?.finishedByRepo ?? []).map((r) => ({
       repo: cleanRepo(r.repo) ?? r.repo,
       n: r.n,
@@ -785,6 +807,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
       partial: health.today.partial,
     },
     dailyCap: source?.dailyCap ?? null,
+    figuresOf,
     authorOf: (repo, number) => {
       const author = source?.authorOf(repo, number) ?? null
       return author === null ? null : cleanText(author, LIMITS.repo)
@@ -800,7 +823,9 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
-    ...(own.length === 0 ? {} : { own }),
+    ...(own.length === 0
+      ? {}
+      : { own: own.map((item) => ({ ...item, ...figuresOf(item.jobId) })) }),
     ...((input.own?.length ?? 0) > OWN_REVIEWS_MAX ? { ownTruncated: true as const } : {}),
     needsYou,
     recent: recent.map((n) => itemOf(n, now, jobs, hold, firstWaits, input.headline, line)),
@@ -824,6 +849,7 @@ export type InboxStore = HealthStore &
     | 'countFinishedByRepoSince'
     | 'listNotificationsOfKindSince'
     | 'listPullJobs'
+    | 'listReviewRuns'
   >
 
 /** Home's figures look back this far (the tab counts, the median wait and the chart's data). */
@@ -908,6 +934,7 @@ export function readInbox(
         endedToday: store.countReviewsEndedSince(dayStart),
         dailyCap,
         authorOf: (repo, number) => store.listPullJobs(repo, number, 1)[0]?.author ?? null,
+        runsOf: (ids) => store.listReviewRuns(ids),
       },
     },
     health,
@@ -974,7 +1001,11 @@ export function healthDocument(health: HealthView): HealthDocument {
 
 /** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
 /** An item as `/api/inbox` shows it: the time as ISO 8601 text, and no job. */
-type ItemDocument = Omit<InboxItem, 'at' | 'raisedAt' | 'jobId'> & { at: string }
+type ItemDocument = Omit<InboxItem, 'at' | 'raisedAt' | 'jobId'> & {
+  at: string
+  /** When an approval that still stands was given: only on such a recent item, and only where the reader asked for it. */
+  approvedAt?: string
+}
 
 export type InboxDocument = Omit<
   InboxView,
@@ -987,6 +1018,32 @@ export type InboxDocument = Omit<
   own?: ItemDocument[]
   health: HealthDocument
 }
+
+/**
+ * The recent approvals that still stand, each with the time it was given. That is when its notification was raised, not
+ * when it went out: one that could not be sent goes out later, and the approval is then no news. The menu bar and the
+ * window both say "just approved" from this.
+ */
+export function standingApprovals(
+  view: InboxView,
+  isSettled: (jobId: number) => boolean,
+): ReadonlyMap<number, number> {
+  return new Map(
+    view.recent
+      .filter((item) => item.kind === 'approved' && (item.jobId === null || !isSettled(item.jobId)))
+      .map((item) => [item.id, item.raisedAt]),
+  )
+}
+
+/** A job's title as the Usage attempts show it. */
+export const shownTitle = (title: string): string => cleanText(title, LIMITS.prTitle)
+
+const recentDocument =
+  (approvals: ReadonlyMap<number, number>) =>
+  (i: InboxItem): ItemDocument => {
+    const at = approvals.get(i.id)
+    return at === undefined ? itemDocument(i) : { ...itemDocument(i), approvedAt: iso(at) }
+  }
 
 const itemDocument = (i: InboxItem): ItemDocument => ({
   id: i.id,
@@ -1004,13 +1061,16 @@ const itemDocument = (i: InboxItem): ItemDocument => ({
   ...(i.own === undefined ? {} : { own: i.own }),
 })
 
-export function inboxDocument(view: InboxView): InboxDocument {
+export function inboxDocument(
+  view: InboxView,
+  approvals: ReadonlyMap<number, number> = new Map(),
+): InboxDocument {
   const { own, ...rest } = view
   return {
     ...rest,
     generatedAt: iso(view.generatedAt),
     needsYou: view.needsYou.map(itemDocument),
-    recent: view.recent.map(itemDocument),
+    recent: view.recent.map(recentDocument(approvals)),
     ...(own === undefined ? {} : { own: own.map(itemDocument) }),
     health: healthDocument(view.health),
     home: homeDocument(view.home),
@@ -1041,6 +1101,8 @@ export type PullInput = {
   own?: OwnMode | undefined
   /** `schedule.reviews_at_once`; absent means 1. */
   places?: number
+  /** Each job's times and cost (`figuresFrom`); absent means none is known. */
+  figuresOf?: FiguresOf
 }
 
 export type PullView = {
@@ -1054,7 +1116,7 @@ export type PullView = {
   /** Its review right now: queued (with its place) or being reviewed; null when neither. */
   review: ReviewNow | null
   /** The job states, newest first. */
-  jobs: {
+  jobs: (RowFigures & {
     id: number
     state: QueueState
     headSha: string
@@ -1068,7 +1130,7 @@ export type PullView = {
     findings: number | null
     /** How the job was found: by the first-start search or by a notification. */
     source: QueuedJob['source']
-  }[]
+  })[]
   /** What the finished reviews did, newest first; `withdrawn` is an approval that PRowlet has since taken back or that no longer stands. */
   outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number; withdrawn: boolean }[]
   /** Notifications about it, newest first; `waiting` is true while one still waits on you. */
@@ -1121,6 +1183,7 @@ export function pullView(input: PullInput): PullView {
       dry: j.dry,
       findings: j.findings,
       source: j.source,
+      ...(input.figuresOf?.(j.id) ?? NO_FIGURES),
     })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)
@@ -1303,9 +1366,6 @@ export function attemptsStartingFrom(
   return rows.filter((row) => (started.get(`${row.jobId}:${row.attempt}`) as number) >= since)
 }
 
-const isPartialAttempt = (a: UsageAttempt): boolean =>
-  a.totals.costUsd === null || a.totals.partialPasses > 0 || a.totals.unreportedPasses > 0
-
 /**
  * Reviews per period, cost per owner-local day for the last `USAGE_CHART_DAYS` days (oldest first, today last) and the
  * output tokens per pass; all from the pass rows read, which must reach back that many days.
@@ -1355,9 +1415,12 @@ export function usageExtras(
 }
 
 /** One attempt with its time as ISO 8601 text, as `prowlet usage --json` writes it. */
-export type UsageAttemptDocument = Omit<UsageAttempt, 'at'> & { at: string }
+export type UsageAttemptDocument = Omit<UsageAttempt, 'at' | 'jobId'> & { at: string }
 
-export function usageAttemptDocument(attempt: UsageAttempt): UsageAttemptDocument {
+export function usageAttemptDocument({
+  jobId: _job,
+  ...attempt
+}: UsageAttempt): UsageAttemptDocument {
   return { ...attempt, at: iso(attempt.at) }
 }
 

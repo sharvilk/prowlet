@@ -1,0 +1,876 @@
+/* The list screens: what needs you, what was finished, the backlog, people and bots. Tokens and shared parts are in window.css. */
+
+/* A list screen fills the height under its title: what stands over the columns keeps its size, the columns take the
+   rest, and the rows scroll inside their card under the column headings. */
+main:has(> .columns > .column-main > .lcard),
+main:has(> .split),
+main:has(> .lcard) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+}
+main:has(.lcard) > *,
+main:has(> .split) > * {
+  flex: none;
+  max-width: none;
+}
+main:has(.lcard) > .columns {
+  flex: 1 1 0;
+  min-height: 300px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.lcard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.column-main > .lcard {
+  flex: 0 1 auto;
+}
+.lscroll {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+}
+.column-side {
+  position: relative;
+  overflow-y: auto;
+}
+.column-side > * {
+  flex: none;
+}
+
+h1.lh {
+  margin: 0 0 var(--space-4);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mk.purple {
+  background: var(--purple);
+}
+.mk.nit {
+  background: var(--nit);
+}
+
+/* The tools over the rows: kind, group and repository filters, or the tabs. */
+.ltools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+.ltools.lbare {
+  padding: 0;
+  border: 0;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chips:empty {
+  display: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-2);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.chip:hover {
+  color: var(--text);
+}
+.chip.on,
+.chips > .chip[aria-pressed='true'] {
+  background: var(--primary-fill);
+  color: var(--brand-black);
+  font-weight: 500;
+}
+.track-tabs > .chip.track-tab {
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+}
+.track-tabs > .chip.track-tab[aria-pressed='true'] {
+  background: var(--raised-fill);
+  color: var(--text);
+}
+.chip-n {
+  font-variant-numeric: tabular-nums;
+}
+.chip-author .chip-l {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ftabs a.track-tab {
+  text-decoration: none;
+}
+.ftabs a.track-tab[aria-current='page'] {
+  background: var(--raised-fill);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+.showing {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-2);
+}
+.lquiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lquiet:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+.lnote {
+  margin: 0;
+  padding: var(--space-8) var(--space-14);
+  font-size: 12px;
+}
+.lcard > .lnote {
+  border-top: 1px solid var(--line);
+}
+.lcard > .lnote + .lnote {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* The table of every list. */
+.ltable {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.ltable .c-what {
+  width: 36%;
+}
+.ltable .c-did {
+  width: 22%;
+}
+.ltable .c-now {
+  width: 118px;
+}
+.ltable .c-took {
+  width: 62px;
+}
+.ltable .c-cost {
+  width: 66px;
+}
+.ltable .c-wait {
+  width: 66px;
+}
+.ltable .c-go {
+  width: 204px;
+}
+.ltable .frow .c-go,
+.ltable .lhead.frow .c-go {
+  width: 90px;
+}
+.ltable .lhead.botrow .c-why,
+.ltable .botrow .c-why {
+  width: 40%;
+}
+.ltable .lhead.brow .c-why {
+  width: 30%;
+}
+.ltable .lhead.brow .c-go {
+  width: 150px;
+}
+.ltable th,
+.ltable td {
+  padding: 6px 5px;
+  text-align: left;
+  vertical-align: middle;
+}
+.ltable th:first-child,
+.ltable td:first-child {
+  padding-left: var(--space-14);
+}
+.ltable th:last-child,
+.ltable td:last-child {
+  padding-right: var(--space-12);
+}
+.lhead > th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 29px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.lgroup-h > th {
+  padding-top: 5px;
+  padding-bottom: 5px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+.lgroup-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.lgroup-name {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.grp-n {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.lgroup-bar .grp-meta {
+  flex: 1 1 60px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.lgroup-bar .grp-n + .lquiet,
+.lgroup-bar .agroup-more {
+  margin-left: auto;
+}
+.agroup-more {
+  font-size: 12px;
+}
+.ltable .lrow > td {
+  height: 43px;
+  border-bottom: 1px solid var(--line-row);
+  overflow-wrap: anywhere;
+}
+.ltable .lrow:hover > td {
+  background: rgba(255, 255, 255, 0.028);
+}
+.ltable .lrow > td:empty {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.ttl {
+  font-weight: 500;
+}
+.row-sub {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+}
+.row-sub .who::before {
+  content: ', ';
+}
+.lrow .repo {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.lrow a.repo:hover {
+  color: var(--text-strong);
+}
+/* a name keeps its room, so it is never crushed to its first letters by a long repository name before it */
+.row-sub .who {
+  flex: 0 0 auto;
+  max-width: 45%;
+}
+.lmain {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.sub {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 7px;
+}
+.sub .mk {
+  align-self: center;
+}
+.sub .mk ~ .sub-at {
+  grid-column: 2;
+}
+.sub > .sub-l:only-child {
+  grid-column: 1 / -1;
+}
+.sub-at {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.lrow .when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.c-took,
+.c-cost {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.c-go a.pbtn {
+  text-decoration: none;
+}
+.c-go {
+  white-space: nowrap;
+  text-align: right;
+}
+.ltable td.c-go > * {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 6px;
+}
+.ltable th.c-go {
+  text-align: right;
+}
+.sev {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  white-space: nowrap;
+}
+.sevs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+}
+.did {
+  display: block;
+}
+.did-approved {
+  color: var(--accent);
+}
+.did-failed {
+  color: var(--coral);
+}
+.brow .ttl.cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.frow .sub,
+.bwhy {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.frow .sub {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.frow .sub.cut {
+  white-space: normal;
+}
+.now.cut {
+  white-space: normal;
+}
+.now {
+  display: inline-block;
+}
+.now::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--grey);
+}
+.now::first-letter {
+  text-transform: uppercase;
+}
+.now.quiet {
+  color: var(--text-2);
+}
+.now.quiet::before {
+  content: none;
+}
+.now-merged {
+  color: #c9bbff;
+}
+.now-merged::before {
+  background: var(--violet);
+}
+.now-new-commits-since {
+  color: var(--amber);
+}
+.now-new-commits-since::before {
+  background: var(--amber);
+}
+.now-approved-after-the-fix::before {
+  background: var(--green);
+}
+.now-approval-withdrawn {
+  color: var(--pink);
+}
+.now-approval-withdrawn::before {
+  background: var(--pink-strong);
+}
+.lrow .row-menu > summary {
+  white-space: nowrap;
+}
+/* A row's menu opens beside its button, inside the row: the scroller cannot clip it, on the last row too. */
+.ltable .row-menu,
+.gcards .row-menu {
+  position: relative;
+}
+.ltable .row-menu .menu-pop,
+.gcards .row-menu .menu-pop {
+  top: 50%;
+  right: calc(100% + 4px);
+  bottom: auto;
+  left: auto;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  width: max-content;
+  margin: 0;
+}
+
+/* The tiles over the Approved list. */
+.since-tiles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.since-tiles p {
+  margin: 0;
+}
+.since-tiles .kpi-v.good {
+  color: var(--accent);
+}
+.since-tiles .strip-note {
+  white-space: normal;
+}
+
+/* The side cards. */
+.lwords,
+.lbars,
+.lsince {
+  padding: var(--space-12) var(--space-14);
+}
+.lwords h2,
+.lbars h2,
+.lsince h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-8);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.lwords p {
+  margin: 0 0 var(--space-8);
+  color: var(--text-2);
+}
+.lwords p:last-child {
+  margin: 0;
+}
+.lwords strong {
+  color: var(--text);
+}
+.lbars ul,
+.lsince ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lbars li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(36px, auto);
+  align-items: center;
+  gap: var(--space-10);
+  min-height: 23px;
+}
+.lbar-v {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.lbars .lnote,
+.lsince .lnote {
+  padding: var(--space-6) 0 0;
+}
+.lbars > .quiet {
+  margin: 0 0 var(--space-6);
+}
+.lheld li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 3px;
+  margin-bottom: var(--space-6);
+}
+.lheld .vbar {
+  grid-column: 1 / -1;
+}
+.lsince-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-14);
+}
+.lsince-row ul {
+  flex: 1 1 140px;
+}
+.lsince li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lsince li .lbar-l {
+  flex: 1;
+}
+.lsince li .lbar-l::first-letter {
+  text-transform: uppercase;
+}
+.ring {
+  flex: none;
+  width: 90px;
+  height: 90px;
+}
+.ring .arc {
+  fill: none;
+  stroke: var(--grey);
+  stroke-width: 9;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+.ring text {
+  fill: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+}
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--grey);
+}
+.ring .arc.tone-violet {
+  stroke: var(--violet);
+}
+.ring .arc.tone-green {
+  stroke: var(--green);
+}
+.ring .arc.tone-amber {
+  stroke: var(--amber);
+}
+.ring .arc.tone-pink {
+  stroke: var(--pink-strong);
+}
+.dot.tone-violet {
+  background: var(--violet);
+}
+.dot.tone-green {
+  background: var(--green);
+}
+.dot.tone-amber {
+  background: var(--amber);
+}
+.dot.tone-pink {
+  background: var(--pink-strong);
+}
+
+/* A group's page: its pull requests as cards, and the preview of the selected one. */
+main:has(> .split) > .split {
+  flex: 1 1 0;
+  min-height: 360px;
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-10);
+}
+.gcol {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.gcol > .lnote {
+  padding-inline: var(--space-4);
+}
+.gcol > .lscroll {
+  flex: 0 1 auto;
+}
+.gcards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+.gcards > .lrow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-card);
+  background: var(--card-fill);
+  box-shadow: var(--card-shadow);
+  cursor: pointer;
+}
+.gcards > .lrow.sel {
+  outline: 2px solid var(--text-2);
+  outline-offset: -2px;
+}
+.gtop,
+.gline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.gtop .repo {
+  flex: 1 1 0;
+}
+.gline .who {
+  flex: 1 1 0;
+  text-align: right;
+}
+.gcards .sub {
+  display: flex;
+  gap: 7px;
+}
+.gcards .sub-l {
+  flex: 0 1 auto;
+}
+.gcards .sub-at {
+  flex: 1 1 0;
+}
+.gcards .sevs:empty,
+.gcards .lmain:empty {
+  display: none;
+}
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.pv-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-14) var(--space-18);
+}
+.pv-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.pv-top .tag {
+  max-width: 100%;
+  white-space: normal;
+}
+.pv-name {
+  min-width: 0;
+}
+.pv-age {
+  margin-left: auto;
+}
+.pv-meta {
+  color: var(--text-2);
+  font-size: 12px;
+}
+p.pv-meta {
+  margin: var(--space-12) 0 var(--space-8);
+}
+.preview h2.pv-title {
+  margin: var(--space-10) 0;
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pv-why {
+  margin: 0;
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--radius-code);
+  background: rgba(233, 196, 106, 0.09);
+}
+.pfindings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pfinding {
+  margin: 0 0 var(--space-14);
+  padding-left: var(--space-12);
+  border-left: 3px solid var(--minor);
+  overflow-wrap: anywhere;
+}
+.pfinding:has(.mk.coral) {
+  border-left-color: var(--pink-strong);
+}
+.pfinding:has(.mk.amber) {
+  border-left-color: var(--amber);
+}
+.pfinding p {
+  margin: 0;
+}
+.pf-h {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.pf-h .mk {
+  align-self: center;
+}
+.pf-sev {
+  font-weight: 600;
+}
+.pf-where {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.pf-title {
+  font-weight: 600;
+}
+.pf-by {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.pv-links > a {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  box-sizing: border-box;
+  text-decoration: none;
+}
+.pv-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-18);
+  border-top: 1px solid var(--line);
+}
+
+/* Narrow rows: the columns that explain go first, then a row stacks and each cell names itself. */
+@container (max-width: 700px) {
+  .ltable .c-took,
+  .ltable .c-cost {
+    display: none;
+  }
+  .ltable .c-what {
+    width: 32%;
+  }
+}
+@container (max-width: 640px) {
+  .ltable,
+  .ltable tbody,
+  .ltable tr,
+  .ltable .lgroup-h > th {
+    display: block;
+  }
+  .ltable thead {
+    display: none;
+  }
+  .ltable .lrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px var(--space-8);
+    padding: var(--space-8) var(--space-12);
+    border-bottom: 1px solid var(--line-row);
+  }
+  .ltable .lrow > td,
+  .ltable .lrow > td:first-child,
+  .ltable .lrow > td:last-child {
+    display: block;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .ltable .lrow > td:empty {
+    display: none;
+  }
+  .ltable .lrow > .c-pr {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .ltable .lrow > .c-what,
+  .ltable .lrow > .c-did,
+  .ltable .lrow > .c-why {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .ltable .lrow > .c-go {
+    margin-left: auto;
+  }
+  .ltable .lrow > .c-took,
+  .ltable .lrow > .c-cost {
+    font-size: 12px;
+  }
+  .lrow .sr:is(.c-took *, .c-cost *, .c-wait *, .now *, .bwhy *) {
+    position: static;
+    width: auto;
+    height: auto;
+    margin-right: var(--space-4);
+    overflow: visible;
+    clip-path: none;
+    clip: auto;
+  }
+}
+
+/* Under 900 px the side column goes under the list and the page's own area scrolls them both. */
+@media (max-width: 899px) {
+  main:has(.lcard) > .columns,
+  main:has(> .split) > .split {
+    flex: none;
+    min-height: 0;
+    grid-template-rows: auto;
+  }
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lcard,
+  .lscroll,
+  .column-side,
+  .pv-body {
+    overflow: visible;
+  }
+}

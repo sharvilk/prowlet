@@ -636,6 +636,39 @@ describe('the tarball gate rules', () => {
     }
   })
 
+  it("lets the README show the repository's own pictures by their full address, and nothing that looks like it", () => {
+    const repo = REPO_BASE.replace('https://github.com/', '')
+    const raw = `https://raw.githubusercontent.com/${repo}/main/docs/images`
+    const judge = (path: string, text: string): string[] =>
+      gate.checkPackage(pkg({ files: { [path]: `${text}\n` } }))
+    assert.ok(raw.includes(HANDLE), 'control: the address names the owner handle')
+    assert.deepEqual(
+      judge('README.md', `![The window](${raw}/home.jpg) and ![](${raw}/pull-2.jpg)`),
+      [],
+    )
+    for (const [path, text] of [
+      ['README.md', `[a link](${raw}/home.jpg)`],
+      ['README.md', `${raw}/home.jpg`],
+      ['README.md', `![x](${raw}/home.jpg?a=1)`],
+      ['README.md', `![x](${raw}/../../x.jpg)`],
+      ['README.md', `![x](${raw}/deep/home.jpg)`],
+      ['README.md', `![x](${raw}/notes.md)`],
+      ['README.md', `![x](${raw.replace('/main/', '/other/')}/home.jpg)`],
+      ['README.md', `![x](${raw.replace(repo, `${repo}-private`)}/home.jpg)`],
+      [
+        'README.md',
+        `![x](${raw.replace('raw.githubusercontent', 'rawxgithubusercontent')}/home.jpg)`,
+      ],
+      ['README.md', `![by ${HANDLE}](${raw}/home.jpg)`],
+      ['dist/core/x.js', `// ![x](${raw}/home.jpg)`],
+    ] as const) {
+      assert.ok(
+        judge(path, text).some((p) => p.startsWith('leak:') && p.includes(path)),
+        `${path}: ${text}`,
+      )
+    }
+  })
+
   it('lets exactly those three values through the name and contact rules, nowhere else', () => {
     const text = manifestText({ author: OWNER })
     assert.ok(text.includes(HANDLE), 'control: the manifest text does name the owner handle')
@@ -885,6 +918,14 @@ describe('the staged package', () => {
     for (const file of [
       'index.html',
       'window.css',
+      'owl.css',
+      'home.css',
+      'lists.css',
+      'pull.css',
+      'screens.css',
+      'parts.js',
+      'icons.js',
+      'owl.js',
       'app.js',
       'render.js',
       'home.js',
@@ -894,8 +935,6 @@ describe('the staged package', () => {
       'screens.js',
       'memory.js',
       'favicon.svg',
-      'mascot-watching.svg',
-      'mascot-problem.svg',
       ...FONT_FILES,
       ...FONT_LICENCES,
     ]) {

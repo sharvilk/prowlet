@@ -149,6 +149,8 @@ export function storedTurn(
   store: WatchStore,
   number: number,
   turn: {
+    /** acme/api when absent. */
+    repo?: string
     question: string
     answer?: string | null
     sources?: unknown[]
@@ -159,7 +161,7 @@ export function storedTurn(
   },
 ): void {
   const id = store.enqueueTurn({
-    repo: 'acme/api',
+    repo: turn.repo ?? 'acme/api',
     number,
     headSha: headOf(number),
     question: turn.question,

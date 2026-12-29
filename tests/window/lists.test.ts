@@ -27,6 +27,7 @@ type KeyLike = {
   target?: unknown
 }
 type Lists = {
+  backlogView(doc: unknown, now: number): Node[]
   newListsUi(route: unknown): Ui
   chooseChip(ui: Ui, value: unknown, doc: unknown): Ui
   filterRows(rows: Row[], ui: Ui): Row[]
@@ -225,21 +226,20 @@ const finDoc = (rows: unknown[], over: Record<string, unknown> = {}) => ({
 })
 
 describe('Needs you', () => {
-  it('has a focusable title with the count, and keys every control', () => {
+  it('has a focusable title, and keys every control', () => {
     const view = lists.needsYouView(needsDoc(), NOW)
     const h1 = flat(view).find((n) => n.tag === 'h1')
     assert.equal(h1?.attrs['id'], 'title')
     assert.equal(h1?.attrs['tabindex'], '-1')
     assert.equal(h1?.attrs['data-key'], 'title')
-    assert.equal(textOf(h1 ?? null), 'Needs you 4')
+    assert.equal(textOf(h1 ?? null), 'Needs you')
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
-  it('follows the chosen repository in its heading, says which one is shown, and offers the way back', () => {
+  it('counts the chosen repository on the tabs, says which one is shown, and offers the way back', () => {
     const ui = { ...lists.newListsUi(null), repo: 'acme/web' }
     const view = lists.needsYouView(needsDoc(), NOW, ui)
-    const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Needs you 1')
+    assert.equal(textOf(byClass(view, 'track-tab')[0] ?? null), 'All1')
     const line = byClass(view, 'showing').map(textOf)
     assert.deepEqual(line, ['Showing acme/web · Show all'])
     const back = flat(view).find((n) => n.attrs['data-key'] === 'show-all')
@@ -253,12 +253,12 @@ describe('Needs you', () => {
       'the screen is a list of nodes with no hole in it',
     )
     assert.ok(view.every((n) => n !== null))
-    // a group chosen: that group's true count
+    // a group chosen by a link: only that group's rows
     const group = lists.needsYouView(needsDoc(), NOW, {
       ...lists.newListsUi(null),
       group: 'blockers',
     })
-    assert.equal(textOf(flat(group).find((n) => n.tag === 'h1') ?? null), 'Needs you 2')
+    assert.equal(byClass(group, 'lrow').length, 2)
   })
 
   it('lists Drafts ready and Your call, each by group, with the reference, title, top finding or reason, author, age and menu', () => {
@@ -299,7 +299,7 @@ describe('Needs you', () => {
     assert.deepEqual(byClass(web, 'grp-n').map(textOf), ['1'])
     assert.match(
       words(web),
-      /Everything waiting on you in acme\/web\. .* a private draft for 1 and left 0/,
+      /In acme\/web, PRowlet wrote a private draft for 1 and left 0 for you to decide\./,
     )
     // no repository: the whole list's numbers
     const all = lists.needsYouView(doc, NOW)
@@ -314,17 +314,7 @@ describe('Needs you', () => {
     const chips = byClass(lists.needsYouView(needsDoc(), NOW), 'chip')
     assert.deepEqual(
       chips.map((c) => `${textOf(c)}`),
-      [
-        'All4',
-        'Drafts ready3',
-        'Your call1',
-        'Blockers2',
-        'Majors1',
-        'Sensitive or workflow files1',
-        'All repositories4',
-        'api3',
-        'web1',
-      ],
+      ['All4', 'Drafts ready3', 'Your call1', 'All repositories4', 'api3', 'web1'],
     )
     assert.deepEqual(
       chips.filter((c) => c.attrs['aria-pressed'] === 'true').map((c) => c.attrs['data-chip']),
@@ -337,7 +327,7 @@ describe('Needs you', () => {
         .map((c) => c.attrs['data-chip']),
       ['group:call', 'repo:'],
     )
-    assert.ok(byClass(chosen, 'chip on').length === 0 && byClass(chosen, 'chip').length === 9)
+    assert.ok(byClass(chosen, 'chip on').length === 0 && byClass(chosen, 'chip').length === 6)
   })
 
   it('shows only the rows a chip leaves, and says so when none match', () => {
@@ -373,9 +363,9 @@ describe('Needs you', () => {
       NOW,
     )
     assert.match(words(view), /Nothing needs you right now\./)
-    assert.equal(byClass(view, 'mascot-watching').length, 1)
-    assert.equal(byClass(view, 'mascot-watching')[0]?.attrs['aria-hidden'], 'true')
-    assert.equal(byClass(lists.needsYouView(needsDoc(), NOW), 'mascot-watching').length, 0)
+    assert.equal(byClass(view, 'empty-list').length, 1)
+    assert.ok(flat(view).some((n) => String(n.attrs['class'] ?? '').includes('owl')))
+    assert.equal(byClass(lists.needsYouView(needsDoc(), NOW), 'empty-list').length, 0)
     assert.equal(byClass(view, 'chip').length, 0)
   })
 
@@ -384,10 +374,6 @@ describe('Needs you', () => {
     const text = words(lists.needsYouView(doc, NOW))
     assert.match(text, /Showing 4 of 450\./)
     assert.match(text, /only the newest 1000 are looked at/)
-    assert.match(
-      textOf(flat(lists.needsYouView(doc, NOW)).find((n) => n.tag === 'h1') ?? null),
-      /450\+/,
-    )
   })
 
   it('links each group to its own page', () => {
@@ -455,12 +441,13 @@ describe("a group's page rows", () => {
     }
   })
 
-  it('keeps the way back in the breadcrumb above the title, as the pull request page does', () => {
+  it('keeps the way back to Needs you beside the title, as the pull request page does', () => {
     const view = lists.groupPageView(pageDoc(), NOW)
-    const crumb = byClass(view, 'crumb')[0]
-    assert.equal(textOf(crumb ?? null), 'Needs youBlockers')
+    const back = byClass(view, 'page-back')[0]
+    assert.equal(textOf(back ?? null), 'Needs you')
+    assert.equal(back?.attrs['href'], '#/needs-you')
     assert.equal(
-      flat(view).indexOf(crumb as Node) < flat(view).findIndex((n) => n.tag === 'h1'),
+      flat(view).indexOf(back as Node) < flat(view).findIndex((n) => n.tag === 'h1'),
       true,
     )
   })
@@ -471,7 +458,7 @@ describe('the finished lists have column headings', () => {
   const since = (word: string) => ({ word, asOf: '2026-11-25T20:30:00.000Z' })
   const headings = (view: Node[]): string[] =>
     flat(byClass(view, 'lhead'))
-      .filter((n) => n.attrs['class'] === 'cut')
+      .filter((n) => n.tag === 'th')
       .map(textOf)
 
   it('name each column of the rows, with Author only when a row has one and Now only when a row has a word', () => {
@@ -481,40 +468,37 @@ describe('the finished lists have column headings', () => {
       lists.newListsUi(null),
       route('comments'),
     )
-    assert.deepEqual(headings(plain), ['Pull request', 'Title', 'What PRowlet did', 'When'])
+    assert.deepEqual(headings(plain), ['Pull request', 'What PRowlet did', 'When', 'Actions'])
     const full = lists.finishedView(
       finDoc([fin(1, { author: 'lee-t', since: since('merged') })]),
       NOW,
       lists.newListsUi(null),
       route('approved'),
     )
-    assert.deepEqual(headings(full), [
-      'Pull request',
-      'Title',
-      'What PRowlet did',
-      'Now',
-      'Author',
-      'When',
-    ])
+    assert.deepEqual(headings(full), ['Pull request', 'What PRowlet did', 'Now', 'When', 'Actions'])
   })
 
-  it('are not read aloud, since each cell names itself', () => {
+  it('are column headers of the table, and a stacked row names its own cells', () => {
     const view = lists.finishedView(
       finDoc([fin(1, { author: 'lee-t' })]),
       NOW,
       lists.newListsUi(null),
       route('comments'),
     )
-    assert.equal(byClass(view, 'lhead')[0]?.attrs['aria-hidden'], 'true')
+    assert.ok(
+      flat(byClass(view, 'lhead'))
+        .filter((n) => n.tag === 'th')
+        .every((n) => n.attrs['scope'] === 'col'),
+    )
     assert.match(textOf(byClass(view, 'who')[0] ?? null), /^Author: lee-t$/)
   })
 })
 
 describe("a group's page", () => {
-  it('has a focusable title with the count, a way back, and the table with the first row selected and previewed', () => {
+  it('has a focusable title, a way back, and the table with the first row selected and previewed', () => {
     const view = lists.groupPageView(pageDoc(), NOW)
     const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Blockers 3')
+    assert.equal(textOf(h1 ?? null), 'Blockers')
     assert.equal(h1?.attrs['tabindex'], '-1')
     assert.deepEqual(render.unkeyedFocusables(view), [])
     const rows = byClass(view, 'lrow')
@@ -525,7 +509,7 @@ describe("a group's page", () => {
     )
     assert.match(textOf(rows[0] ?? null), /1 blocker.*2 major/)
     assert.equal(
-      flat(view).find((n) => n.attrs['data-key'] === 'back')?.attrs['href'],
+      flat(view).find((n) => n.attrs['data-key'] === 'page-back')?.attrs['href'],
       '#/needs-you',
     )
   })
@@ -672,14 +656,14 @@ describe('the keyboard on a group page', () => {
 describe('the lists of the last 24 hours', () => {
   const route = (list: string) => render.parseRoute(`#/posted/${list}`)
 
-  it('shows the count in a focusable title, the four tabs with the true counts, and the sentence of the list', () => {
+  it('shows a focusable title, the four tabs with the true counts, and the sentence of the list', () => {
     const doc = finDoc([fin(1), fin(2)], {
       total: 38,
       outcomes: { commented: 38, approved: 27, noFindings: 15, failed: 6 },
     })
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route('comments'))
     const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Commented 38')
+    assert.equal(textOf(h1 ?? null), 'Commented')
     assert.equal(h1?.attrs['tabindex'], '-1')
     const tabs = byClass(view, 'ftab').map((t) => [t.attrs['href'], textOf(t)])
     assert.deepEqual(tabs, [
@@ -813,7 +797,7 @@ describe('the lists of the last 24 hours', () => {
     const view = (rows: unknown[]) =>
       lists.finishedView(finDoc(rows), NOW, lists.newListsUi(null), route('comments'))
     assert.equal(byClass(view([fin(1), fin(2)]), 'who').length, 0)
-    assert.equal(byClass(view([fin(1), fin(2, { author: 'octocat' })]), 'who').length, 2)
+    assert.equal(byClass(view([fin(1), fin(2, { author: 'octocat' })]), 'who').length, 1)
   })
 
   it('leaves out columns the records cannot fill: nothing about what happened since', () => {
@@ -1083,27 +1067,18 @@ describe('a chosen filter that the document no longer lists', () => {
       'All4',
       'Drafts ready3',
       'Your call1',
-      'Blockers2',
-      'Majors1',
-      'Sensitive or workflow files1',
     ])
     const web = lists.chooseChip(ui, 'repo:acme/web', doc)
     assert.deepEqual(kinds(lists.needsYouView(doc, NOW, web)), [
       'All1',
       'Drafts ready1',
       'Your call0',
-      'Blockers1',
-      'Majors0',
-      'Sensitive or workflow files0',
     ])
     const api = lists.chooseChip(ui, 'repo:acme/api', doc)
     assert.deepEqual(kinds(lists.needsYouView(doc, NOW, api)), [
       'All3',
       'Drafts ready2',
       'Your call1',
-      'Blockers1',
-      'Majors1',
-      'Sensitive or workflow files1',
     ])
     // a repository with more items than the page holds of it says so with a plus
     const moreRepos = [
@@ -1111,22 +1086,10 @@ describe('a chosen filter that the document no longer lists', () => {
       { repo: 'acme/web', count: 6 },
     ]
     const cut = lists.needsYouView(needsDoc({ total: 9, repos: moreRepos }), NOW, web)
-    assert.deepEqual(kinds(cut).slice(1), [
-      'Drafts ready1+',
-      'Your call0+',
-      'Blockers1+',
-      'Majors0+',
-      'Sensitive or workflow files0+',
-    ])
+    assert.deepEqual(kinds(cut).slice(1), ['Drafts ready1+', 'Your call0+'])
     // the page is cut, but every row of the chosen repository is on it: the counts are exact
     const whole = lists.needsYouView(needsDoc({ total: 9 }), NOW, web)
-    assert.deepEqual(kinds(whole).slice(1), [
-      'Drafts ready1',
-      'Your call0',
-      'Blockers1',
-      'Majors0',
-      'Sensitive or workflow files0',
-    ])
+    assert.deepEqual(kinds(whole).slice(1), ['Drafts ready1', 'Your call0'])
   })
 
   it('draws no repository chips on Needs you when no repository is listed', () => {
@@ -1264,7 +1227,7 @@ describe('one source for the names', () => {
       assert.equal(read('lists.js').includes(`'${title}'`), false, title)
   })
 
-  it('draws the tabs, the title and the marker of a finished list from the shared table', () => {
+  it('draws the title of a finished list from the shared table', () => {
     const route = (name: string) => render.parseRoute(`#/posted/${name}`)
     for (const [name, list] of Object.entries(render.FINISHED_ROUTES)) {
       const view = lists.finishedView(
@@ -1274,8 +1237,7 @@ describe('one source for the names', () => {
         route(name),
       )
       const h1 = flat(view).find((n) => n.tag === 'h1') as Node
-      assert.match(textOf(h1), new RegExp(`^${list.title} `))
-      assert.ok(String(byClass([h1], 'lh-n')[0]?.attrs['class']).endsWith(` ${list.tone}`))
+      assert.equal(textOf(h1), list.title)
     }
   })
 })
@@ -1329,6 +1291,15 @@ describe('folding a group of Needs you to its heading', () => {
   })
 })
 
+describe('an empty Backlog', () => {
+  it('says once that nothing is in it, and claims no review that never ran', () => {
+    const view = lists.backlogView({ rows: [], total: 0, truncated: false }, NOW)
+    const said = words(view)
+    assert.equal(said.split('Nothing is in the backlog.').length, 2, said)
+    assert.doesNotMatch(said, /reviewed (every|all)|all reviewed|caught up/i)
+  })
+})
+
 describe('what happened since, on Changes asked and Approved', () => {
   const route = (list: string) => render.parseRoute(`#/posted/${list}`)
   const since = (word: string) => ({ word, asOf: '2026-11-25T20:30:00.000Z' })
@@ -1346,26 +1317,22 @@ describe('what happened since, on Changes asked and Approved', () => {
     const cells = byClass(view, 'now')
     assert.match(String(cells[0]?.attrs['title']), /^As PRowlet last read it, /)
     assert.match(String(cells[2]?.attrs['title']), /has not read this pull request/)
-    // three rows and the column headings
-    assert.equal(byClass(view, 'with-now').length, 4)
+    // three rows and the column heading
+    assert.equal(byClass(view, 'c-now').length, 4)
     assert.deepEqual(render.unkeyedFocusables(view), [])
   })
 
-  it('puts the Approved side panel under the rows when there is a Now column, so the row keeps its width', () => {
-    const withNow = lists.finishedView(
-      finDoc([fin(1, { since: since('no change') })]),
+  it('keeps the Approved side panel beside the table, never a column of its rows', () => {
+    const held = { count: 1, cut: false, reasonCount: 0, reasons: [] }
+    const view = lists.finishedView(
+      finDoc([fin(1, { since: since('no change') })], { held }),
       NOW,
       lists.newListsUi(null),
       route('approved'),
     )
-    assert.equal(byClass(withNow, 'stacked').length, 1)
-    const without = lists.finishedView(
-      finDoc([fin(1)]),
-      NOW,
-      lists.newListsUi(null),
-      route('failed'),
-    )
-    assert.equal(byClass(without, 'stacked').length, 0)
+    const side = byClass(view, 'column-side')
+    assert.equal(byClass(side, 'lheld').length, 1)
+    assert.equal(byClass(byClass(view, 'ltable'), 'lheld').length, 0)
   })
 
   it('says in the title of a word that rests on the jobs alone that it has no read time', () => {
@@ -1421,7 +1388,7 @@ describe('what happened since, on Changes asked and Approved', () => {
   it('has no Now cell on a list whose rows carry no word', () => {
     const view = lists.finishedView(finDoc([fin(1)]), NOW, lists.newListsUi(null), route('failed'))
     assert.equal(byClass(view, 'now').length, 0)
-    assert.equal(byClass(view, 'with-now').length, 0)
+    assert.equal(byClass(view, 'c-now').length, 0)
   })
 
   it('shows the Approved tiles from the document: standing, merged, withdrawn and the ones kept from approval', () => {
@@ -1458,7 +1425,7 @@ describe('what happened since, on Changes asked and Approved', () => {
   })
 })
 
-describe('the Requested changes list', () => {
+describe('the Changes asked list', () => {
   const route = () => render.parseRoute('#/posted/requested')
   const request = (stands: boolean) => ({
     stands,
@@ -1487,7 +1454,7 @@ describe('the Requested changes list', () => {
 
   it('is a route of its own, with its own title and tone', () => {
     assert.equal(route()['name'], 'finished')
-    assert.equal(route()['title'], 'Requested changes')
+    assert.equal(route()['title'], 'Changes asked')
     assert.equal(route()['api'], '/api/lists/requested')
     assert.equal(render.FINISHED_ROUTES['requested']?.outcome, 'requested')
     assert.equal(render.LIST_HREF['requested'], '#/posted/requested')
@@ -1496,7 +1463,7 @@ describe('the Requested changes list', () => {
   it('says each row is a request and whether it stands or was taken back, and not a Comment', () => {
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route())
     const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Requested changes 2')
+    assert.equal(textOf(h1 ?? null), 'Changes asked')
     const text = words(view)
     assert.match(text, /Request stands/)
     assert.match(text, /Request taken back/)
@@ -1510,7 +1477,7 @@ describe('the Requested changes list', () => {
     const withRequests = lists.finishedView(doc, NOW, lists.newListsUi(null), route())
     const tabs = byClass(withRequests, 'ftab').concat(byClass(withRequests, 'ftab on'))
     const named = tabs.map((t) => textOf(t))
-    assert.ok(named.includes('Requested changes2'))
+    assert.ok(named.includes('Changes asked2'))
     assert.ok(named.includes('Commented38'))
     const none = lists.finishedView(
       finDoc([fin(1)]),
@@ -1521,7 +1488,7 @@ describe('the Requested changes list', () => {
     const noneTabs = byClass(none, 'ftab')
       .concat(byClass(none, 'ftab on'))
       .map((t) => textOf(t))
-    assert.ok(!noneTabs.some((t) => t.startsWith('Requested changes')))
+    assert.ok(!noneTabs.some((t) => t.startsWith('Changes asked')))
   })
 
   it('tells a Comment row from a request row by its words in the Commented list too', () => {
@@ -1531,6 +1498,6 @@ describe('the Requested changes list', () => {
       lists.newListsUi(null),
       render.parseRoute('#/posted/comments'),
     )
-    assert.doesNotMatch(words(view), /Requested changes/)
+    assert.doesNotMatch(words(view), /Changes asked/)
   })
 })

@@ -123,7 +123,8 @@ export class Page {
 
   async text(selector = 'body'): Promise<string> {
     return this.eval<string>(
-      `(document.querySelector(${JSON.stringify(selector)})?.innerText ?? '')`,
+      // a pull request's name is drawn in parts, which innerText sets on lines of their own: they are joined again
+      `(document.querySelector(${JSON.stringify(selector)})?.innerText ?? '').replace(/\\n(?=\\/|#\\d)/g, '')`,
     )
   }
 
@@ -186,11 +187,12 @@ export class Page {
     await sleep(120)
   }
 
-  async viewport(width: number, height = 800): Promise<void> {
+  /** The window's size in page pixels; `zoom` 2 is what 200% zoom makes of a window twice that size. */
+  async viewport(width: number, height = 800, zoom = 1): Promise<void> {
     await this.send('Emulation.setDeviceMetricsOverride', {
       width,
       height,
-      deviceScaleFactor: 1,
+      deviceScaleFactor: zoom,
       mobile: false,
     })
     await sleep(150)

@@ -155,7 +155,7 @@ describe('a figure that is missing', () => {
     const titles: string[] = []
     const visit = (n: Node | string): void => {
       if (typeof n === 'string') return
-      if (n.attrs['class'] === 'kpi') titles.push(String(n.attrs['title']))
+      if (String(n.attrs['class']).split(' ').includes('kpi')) titles.push(String(n.attrs['title']))
       n.children.forEach(visit)
     }
     view.forEach(visit)
@@ -198,26 +198,6 @@ describe('a pull request reference in a list', () => {
     assert.equal(tail('acme-payments-platform/api'), '/api')
     assert.equal(tail('acme-payments-platform/web'), '/web')
     assert.notEqual(tail('acme-payments-platform/api'), tail('acme-payments-platform/web'))
-  })
-
-  it('sets the width a reference keeps uncut through the style object, only from a small whole number', () => {
-    const set: string[] = []
-    const fake = {
-      createTextNode: (text: string) => text,
-      createElement: () => ({
-        style: { setProperty: (n: string, v: string) => void set.push(`${n}=${v}`) },
-        setAttribute: () => undefined,
-        appendChild: () => undefined,
-      }),
-    }
-    const { toDom } = render
-    toDom(fake, render.pullName('acme-payments-platform/api', 123456, 'k'))
-    // "/api" and "#123456"
-    assert.deepEqual(set, ['--keep=11ch'])
-    set.length = 0
-    toDom(fake, render.h('span', { 'data-keep': 'calc(1px)' }))
-    toDom(fake, render.h('span', { 'data-keep': '0' }))
-    assert.deepEqual(set, [])
   })
 
   it('keeps data-from only when it names the Backlog, and drops any other value', () => {

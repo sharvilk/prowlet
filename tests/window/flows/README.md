@@ -18,6 +18,32 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 `PROWLET_WINDOW_FOLDER` names another copy of `src/window/` for the server to serve, to compare two versions of the page.
 
 
+## The pictures in the documents
+
+`src/window/README.md` shows the window from `docs/images/`. They are made, never taken by hand:
+
+```
+pnpm window:pictures              writes them into docs/images/
+pnpm window:pictures <folder>     writes them into another folder, to look at first
+```
+
+Run it after every change of the window's look, look at each picture, and commit them with the change.
+
+```
+  pictures.ts ──► server.ts, seeded by picturesSeed.ts (one invented good day) ──► chrome.ts / page.ts ──► *.jpg
+```
+
+`picturesSeed.ts` builds the day from the same store calls as the flows' seed (`seedSteps.ts`): three invented
+repositories, pull requests that wait, one running, two in line, every kind of outcome, 20 days of usage with quiet
+weekends, two answered questions and four notes. Times are relative to the start, in the zone that makes it about noon.
+The pictures are JPEG at twice the size, 1280 by 800 except `home` (990 high, so its side column is whole), `usage` (815
+high, so its last row is whole), `narrow` (420 wide) and `owl` (1280 by 220, the window's own `owl.js` and style sheets
+in one row). The run fails, naming the picture, when a screen shows a banner, a notice, a dialog, a screen still loading
+or a console warning or error, or when a picture is over 450 KB. It stops Chrome and the server when it ends or fails.
+The package does not carry `docs/`.
+
+## How the flows are built
+
 ```
   run.ts ──► server.ts ── nodeWindow listener (127.0.0.1, port 0) ── createLocalApi ── store (seed.ts)
      │              │                                                      └─ windowActions ── FakeGithub + fake review writer
@@ -28,7 +54,9 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - `seed.ts` makes every kind of item with invented data: drafts whose worst finding is a blocker, a major, a minor, a nit
   or nothing; one waiting item for each group of reasons (sensitive files, too big, verdict disagreed, fork, other);
   approved, no-findings, Comment and held-approval outcomes; a failure; a running review, a queued job and a backlog
-  entry; usage rows over 20 days; history rows; what the head-move pass last read of four pull requests (merged, open at
+  entry; usage rows over 20 days, and for most reviews the start in the history and one pass, which a
+  row's wait, length and cost are read from (none where the start would fall among the routine checks, so Activity still
+  lists those as one run); history rows; what the head-move pass last read of four pull requests (merged, open at
   the same head, open at a newer head, closed: the "Now" column); and three pull requests only the dismiss flows use
   (a plain one, one with two findings of one title in one file for the same-title box, one a refusal is made on, and one
   whose review left out a finding the owner had dismissed, which the page counts once and draws as its own card),
@@ -153,7 +181,8 @@ three widths` takes the Home, repository, Usage, dismissed-finding and stale sta
 seed's started counter is set from the reviews that ended today, so the counts on a screen agree.
 
 Limits: it needs Chrome at the usual macOS or Linux path; flows run at 1280 by 800 unless one sets a size (`window layout`
-takes every screen at ten widths from 420 to 1920 and at 600 and 800 high);
+takes every screen at ten widths from 420 to 1920 and at 600 and 800 high, then at 200% zoom and in a short narrow window with
+what `layout.ts` looks for: spills, cuts, overlaps, text off the window and text under 4.5:1);
 the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the
 same event the page uses when it comes back to the front); screenshots are for a person to look at, nothing compares
 pixels; headless Chrome does not show the operating system's own focus or notification surfaces.

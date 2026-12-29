@@ -28,7 +28,7 @@ import { progress, shortReason, takePlain } from './progress.js'
 import { isPullPageUrl } from './openLinks.js'
 import { firstReviewWaits } from './firstReviewWait.js'
 import { nextQuietStart } from './scheduler.js'
-import { inboxDocument, readInbox } from './views.js'
+import { inboxDocument, readInbox, standingApprovals } from './views.js'
 
 const SYNOPSIS = 'menubar install|remove|status'
 const MODEL_SYNOPSIS = 'menubar model --json [--states 2]'
@@ -159,14 +159,11 @@ async function model(context: CommandContext, states: StatesVersion): Promise<nu
       undefined,
       config.schedule.reviewsAtOnce,
     )
-    const approvals = view.recent.filter(
-      (item) =>
-        item.kind === 'approved' && (item.jobId === null || !store.isApprovalSettled(item.jobId)),
-    )
+    const approvals = standingApprovals(view, (jobId) => store.isApprovalSettled(jobId))
     const menu = buildMenuModel({
       inbox: inboxDocument(view),
       states,
-      approvals: new Map(approvals.map((item) => [item.id, item.raisedAt])),
+      approvals,
       quietStartsAt: nextQuietStart(now, quietHours, timeZone),
       windowEnabled: config.window.enabled,
       dailyCap: config.schedule.dailyCap,

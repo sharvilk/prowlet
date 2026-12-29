@@ -1,6 +1,7 @@
 // Hand-made data for the terminal UI's pure functions: a snapshot with two items that need you and two recent ones,
 // at a fixed instant, so renders and key presses are the same on every run.
 
+import { NO_FIGURES } from '../src/core/rowFigures.js'
 import { refOf } from '../src/core/findingDismissals.js'
 import { homeView } from '../src/core/homeView.js'
 import { NO_NOTIFICATIONS } from '../src/core/views.js'
@@ -119,6 +120,7 @@ const pull = (repo: string, number: number, title: string): PullView => ({
       dry: false,
       findings: null,
       source: 'notification',
+      ...NO_FIGURES,
     },
   ],
   outcomes: [
@@ -162,7 +164,7 @@ export function snapshot(
   }
   return {
     inbox: {
-      version: 1,
+      version: 2,
       generatedAt: NOW,
       counts: { needsYou: needsYou.length, superseded: 0, replaced: 0 },
       truncated: false,
@@ -190,6 +192,7 @@ export function snapshot(
         cost: { reviews: 0, costUsd: null, partial: false },
         dailyCap: null,
         authorOf: () => null,
+        figuresOf: () => NO_FIGURES,
       }),
     },
     activity: [

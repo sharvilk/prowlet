@@ -23,12 +23,13 @@ type Screens = {
   chipOfRow(row: Row): string
   collapseRows(rows: Row[]): { row: Row; count: number; oldest: string }[]
   hiddenChecks(rows: Row[], ui: Ui): number
-  activityView(doc: unknown, now: number, ui?: Ui): Node[]
+  activityView(doc: unknown, now: number, ui?: Ui, inbox?: unknown): Node[]
   usageView(doc: unknown, now: number, inbox?: unknown): Node[]
   settingsView(doc: unknown): Node[]
   twoColumns(groups: (Node | null)[]): Node[]
   dayWords(day: unknown, today: string): string
   barClass(share: number): string
+  scaleTop(max: number): number
   matchScore(query: string, text: string): number | null
   palettePulls(inbox: unknown, tabs: unknown[], tabsFirst?: boolean): Row[]
   paletteResults(context: unknown, query: string): Results
@@ -113,11 +114,19 @@ describe('Activity', () => {
     })
   })
 
+  it("draws today's hours from the inbox the page already has, and nothing without one", () => {
+    const inbox = { home: { chart: [{ label: '13:00', arrived: 2, reviewed: 1 }] } }
+    const drawn = said(screens.activityView(activityDoc(), NOW, undefined, inbox))
+    assert.match(drawn, /Today, 1.PM/)
+    assert.match(drawn, /2 arrived/)
+    assert.doesNotMatch(said(screens.activityView(activityDoc(), NOW)), /arrived/)
+  })
+
   it('shows every row with its sentence and ref, and the counts of each chip', () => {
     const nodes = screens.activityView(activityDoc(), NOW)
     const text = said(nodes)
     for (let i = 1; i <= 8; i++) assert.ok(text.includes(`sentence ${i}`), `row ${i}`)
-    const chips = byClass(nodes, 'chip').map(textOf)
+    const chips = byClass(nodes, 'track-tab').map(textOf)
     assert.deepEqual(chips.slice(0, 7), [
       'All8',
       'Reviews2',
@@ -132,7 +141,7 @@ describe('Activity', () => {
 
   it('leaves out a kind chip with nothing behind it, unless it is the one chosen', () => {
     const doc = { ...activityDoc(), activity: history.filter((e) => e['kind'] !== 'approvals') }
-    const chips = byClass(screens.activityView(doc, NOW), 'chip').map(textOf)
+    const chips = byClass(screens.activityView(doc, NOW), 'track-tab').map(textOf)
     assert.equal(
       chips.some((c) => c.startsWith('Approvals')),
       false,
@@ -143,7 +152,7 @@ describe('Activity', () => {
       activityDoc(),
     )
     assert.equal(
-      byClass(screens.activityView(doc, NOW, chosen), 'chip').some((c) =>
+      byClass(screens.activityView(doc, NOW, chosen), 'track-tab').some((c) =>
         textOf(c).startsWith('Approvals'),
       ),
       true,
@@ -206,7 +215,7 @@ describe('Activity', () => {
       ),
     )
     assert.equal(
-      byClass(screens.activityView(activityDoc({ activity: [] }), NOW), 'chip').length,
+      byClass(screens.activityView(activityDoc({ activity: [] }), NOW), 'track-tab').length,
       0,
     )
     const none = screens.chooseActivityChip(
@@ -280,6 +289,32 @@ const inboxFor = (over: Row = {}) => ({
   health: { usageLimit: null },
   home: { kpis: { today: { reviews: 3, costUsd: 1, partial: false, dailyCap: 10 } } },
   ...over,
+})
+
+describe('Usage: a row of the attempts', () => {
+  it('has when, which pull request, how it ended, output tokens and cost, each under its own heading', () => {
+    const table = flat(screens.usageView(usageDoc(), NOW))
+      .filter((n) => n.tag === 'table')
+      .at(-1)
+    assert.ok(table)
+    const cells = (tag: string) =>
+      flat([table])
+        .filter((n) => n.tag === tag)
+        .map(textOf)
+    assert.deepEqual(cells('th'), ['When', 'Pull request', 'Result', 'Output tokens', 'Cost'])
+    const [when, pull, result, output, cost] = cells('td')
+    assert.match(when ?? '', /ago/)
+    assert.match(pull ?? '', /acme.*api.*#2/)
+    assert.equal(result, 'Completed')
+    assert.deepEqual([output, cost], ['1,200', '$1.50'])
+  })
+
+  it('says the exact date and time of an attempt when the pointer rests on it', () => {
+    const [time] = flat(screens.usageView(usageDoc(), NOW))
+      .filter((n) => n.tag === 'time')
+      .slice(-1)
+    assert.match(String(time?.attrs['title']), /^Dec \d+, 2026, \d+:\d\d.[AP]M$/)
+  })
 })
 
 describe('Activity: a note row', () => {
@@ -364,9 +399,10 @@ describe('Activity: checks and dropped reviews', () => {
   it('shows every check under the Checks chip without asking, and counts them in the chips', () => {
     const ui = screens.chooseActivityChip(screens.newActivityUi(), 'kind:checks', doc())
     assert.deepEqual(ids(screens.filterActivity(mixed, ui)), [1, 2, 3, 4, 5])
-    const chips = byClass(screens.activityView(doc(), NOW, screens.newActivityUi()), 'chip').map(
-      textOf,
-    )
+    const chips = byClass(
+      screens.activityView(doc(), NOW, screens.newActivityUi()),
+      'track-tab',
+    ).map(textOf)
     assert.ok(chips.includes('All7'))
     assert.ok(chips.includes('Checks5'))
     assert.ok(chips.includes('Notices2'), 'the dropped row counts under Notices')
@@ -428,7 +464,7 @@ describe('Activity: checks and dropped reviews', () => {
     assert.equal((dropped ?? '').match(/Dropped/g)?.length, 1)
     const row = byClass(view, 'act-row').find((n) => textOf(n).includes('closed or merged'))
     assert.match(String(row?.attrs['class']), /hold/, 'the amber bar of an attention row')
-    const tag = byClass(view, 'act-tag').find((n) => textOf(n) === 'Dropped')
+    const tag = byClass(view, 'lbl').find((n) => textOf(n) === 'Dropped')
     assert.ok(tag, 'the tag says Dropped, not Review')
     const link = flat(view).find((n) => n.tag === 'a' && textOf(n).includes('acme/api#107'))
     assert.equal(link?.attrs['href'], '#/pull/acme/api/107')
@@ -454,7 +490,7 @@ describe('Usage', () => {
     assert.match(cells[1] ?? '', /Last 7 days\$12\.005 reviews run · 10 attempts recorded/)
     assert.match(
       cells[2] ?? '',
-      /Last 30 days\$99\.50\(some figures missing\)9 reviews run · 40 attempts recorded/,
+      /Last 30 days\$99\.509 reviews run · 40 attempts recorded · .*some figures missing/,
     )
   })
 
@@ -482,6 +518,34 @@ describe('Usage', () => {
     assert.ok(said(view).includes('1 of 40'))
   })
 
+  it('gives no cost so far beside the chart when nothing is recorded today', () => {
+    const day = { day: '2026-12-07', costUsd: 0, reviews: 0, attempts: 0, partial: false }
+    const view = screens.usageView(usageDoc({ daily: [day] }), NOW)
+    assert.equal(said(view).includes('Today so far'), false)
+  })
+
+  it('has no column for the attempt: the result says it when it was not the first', () => {
+    const doc = usageDoc() as { attempts: Record<string, unknown>[] }
+    const [first] = doc.attempts
+    const view = screens.usageView(
+      usageDoc({
+        attempts: [
+          { ...first, attempt: 1, outcome: 'done' },
+          { ...first, attempt: 2, outcome: 'done' },
+        ],
+      }),
+      NOW,
+    )
+    const words = said(view)
+    assert.equal(words.split(', attempt 2').length - 1, 1)
+    assert.equal(words.includes(', attempt 1'), false)
+    const heads = flat(view)
+      .filter((n) => n.tag === 'th')
+      .map(textOf)
+    assert.ok(heads.includes('Result'))
+    assert.equal(heads.includes('Attempt'), false)
+  })
+
   it('says "not reported" for a cost nobody reported, never zero', () => {
     const doc = usageDoc({
       totals: {
@@ -495,14 +559,14 @@ describe('Usage', () => {
     assert.doesNotMatch(first, /\$0\.00/)
   })
 
-  it('draws one bar per day, tallest at 100 percent, with a spoken label for each', () => {
+  it('draws one bar per day against the top of the scale, with a spoken label for each', () => {
     const nodes = screens.usageView(usageDoc(), NOW)
     const days = byClass(nodes, 'day')
     assert.equal(days.length, 4)
     const heights = byClass(nodes, 'bar').map(
       (b) => String(b.attrs['class']).match(/pct-(\d+)/)?.[1],
     )
-    assert.deepEqual(heights, ['5', '20', '0', '10'])
+    assert.deepEqual(heights, ['4', '17', '0', '8'])
     const spoken = days.map((d) => textOf(d))
     assert.equal(spoken[1], 'Mon, Nov 9: $2.00 at API prices, 1 review, 2 attempts')
     assert.equal(spoken[2], 'Tue, Nov 10: no review ran')
@@ -533,7 +597,7 @@ describe('Usage', () => {
     assert.ok(said(nodes).includes('Paler bars are days with a missing figure'))
   })
 
-  it('keeps a small bar visible and scales to the tallest', () => {
+  it('keeps a bar inside the chart and draws nothing for no share', () => {
     assert.equal(screens.barClass(1), 'pct-20')
     assert.equal(screens.barClass(0), 'pct-0')
     assert.equal(screens.barClass(2), 'pct-20')
@@ -624,10 +688,11 @@ describe('Usage', () => {
     )
   })
 
-  it('puts a scale on the cost chart: the tallest day and that the bars start at zero', () => {
-    const axis = byClass(screens.usageView(usageDoc(), NOW), 'y-axis').map(textOf)
+  it('puts a scale of dollars at the left of the cost chart, from zero in three round steps', () => {
+    const axis = byClass(screens.usageView(usageDoc(), NOW), 'y-axis')
     assert.equal(axis.length, 1)
-    assert.match(axis[0] ?? '', /\$\d.* a day, the tallest bar.*bars start at \$0/)
+    assert.match(textOf(axis[0] as Node), /^\$[\d.,]+\$[\d.,]+\$[\d.,]+\$0(\.00)?$/)
+    assert.deepEqual([75.59, 30, 0].map(screens.scaleTop), [90, 30, 0])
   })
 
   it('says no limit, and does not guess, when there is none or the lists could not be read', () => {
@@ -699,12 +764,12 @@ describe('Settings columns', () => {
     )
     assert.equal(names.flat().length, 7)
     const order = [
-      'Account',
-      'What PRowlet watches',
-      'Schedule',
-      'Notifications',
-      'Other',
+      'When it reviews',
+      'What it watches',
       'Repositories',
+      'Notifications',
+      'Account',
+      'Other',
       'Also set in the file',
     ]
     for (const col of names) {
@@ -739,8 +804,8 @@ describe('Settings', () => {
       [...sections].sort(),
       [
         'Account',
-        'What PRowlet watches',
-        'Schedule',
+        'What it watches',
+        'When it reviews',
         'Notifications',
         'Other',
         'Repositories',
@@ -770,6 +835,17 @@ describe('Settings', () => {
     assert.equal(only.includes('Also set in the file'), false)
   })
 
+  it('lists no key twice, even when the file repeats every one of them', () => {
+    const keys = byClass(screens.settingsView(settingsDoc({ other: [] })), 'set-key').map(textOf)
+    const nodes = screens.settingsView(settingsDoc({ other: keys.map((key) => `${key} = 1`) }))
+    const listed = [
+      ...byClass(nodes, 'set-key').map(textOf),
+      ...byClass(nodes, 'set-name').map(textOf),
+    ].filter((word) => keys.includes(word))
+    assert.ok(keys.includes('github.account'))
+    assert.deepEqual(listed, keys)
+  })
+
   it('says for each setting whether it is the default, and what it means', () => {
     const rows = byClass(screens.settingsView(settingsDoc()), 'set-row').map(textOf)
     const cap = rows.find((r) => r.includes('Reviews per day')) ?? ''
@@ -787,7 +863,11 @@ describe('Settings', () => {
 
   it('shows the repositories listed and the other keys set in the file', () => {
     const text = said(screens.settingsView(settingsDoc()))
-    assert.ok(text.includes('acme/api') && text.includes('publish draft, approve on'))
+    const listed = flat(screens.settingsView(settingsDoc()))
+      .filter((n) => n.tag === 'tr')
+      .map((row) => row.children.map((cell) => textOf(cell as Node)))
+      .find((cells) => cells[0] === 'acme/api')
+    assert.deepEqual(listed?.slice(1, 3), ['draft', 'On'])
     assert.ok(text.includes('limits.pulls_per_pass') && text.includes('5'))
     assert.ok(
       !said(screens.settingsView(settingsDoc({ other: [] }))).includes('Also set in the file'),
@@ -907,7 +987,9 @@ describe('the palette results', () => {
   it('shows pull requests, then the views, with nothing typed', () => {
     const r = screens.paletteResults(ctx(), '')
     assert.deepEqual(titles(r), ['Pull requests', 'Go to'])
-    assert.equal(labels(r, 'Go to').length, 15)
+    assert.equal(labels(r, 'Go to').length, 17)
+    assert.ok(labels(r, 'Go to').includes('view:#/memory'))
+    assert.ok(labels(r, 'Go to').includes('view:#/backlog'))
     assert.deepEqual(labels(r, 'Pull requests').slice(0, 2), [
       'pull:acme/api#301',
       'pull:acme/web#302',

@@ -25,6 +25,30 @@ const code = [...README.matchAll(/```[a-z]*\n([\s\S]*?)```|`([^`\n]+)`/g)]
   .map((m) => m[1] ?? m[2] ?? '')
   .join('\n')
 
+describe('the pictures in the READMEs', () => {
+  const FOLDER = join(ROOT, 'docs', 'images')
+  const WINDOW = readFileSync(join(ROOT, 'src', 'window', 'README.md'), 'utf8')
+  const shown = (text: string): { alt: string; name: string }[] =>
+    [...text.matchAll(/!\[([^\]]*)\]\([^)\s]*docs\/images\/([^)\s]+)\)/g)].map((m) => ({
+      alt: m[1] ?? '',
+      name: m[2] ?? '',
+    }))
+
+  it('are all there, each with words for who cannot see it, and none lies unused', () => {
+    const used = [...shown(README), ...shown(WINDOW)]
+    assert.ok(shown(README).length >= 5, 'control: the README shows pictures')
+    for (const { alt, name } of used) {
+      assert.ok(existsSync(join(FOLDER, name)), `docs/images/${name} is missing`)
+      assert.ok(alt.length > 30, `${name} has no description: "${alt}"`)
+    }
+    const names = new Set(used.map((u) => u.name))
+    assert.deepEqual(
+      readdirSync(FOLDER).filter((name) => !names.has(name)),
+      [],
+    )
+  })
+})
+
 describe('the public README against the command line', () => {
   it('names only commands that exist, and subcommands the command accepts', () => {
     const named = [...code.matchAll(/\bprowlet ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)]

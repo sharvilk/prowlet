@@ -24,6 +24,7 @@
 
 import { isOwnPull } from './publication-policy.js'
 import { shapeSentence } from './bigPlan.js'
+import { REVIEW_STARTED } from './rowFigures.js'
 import { sameLogin } from './account.js'
 import { clearRequest, settleIfGone } from './changeRequests.js'
 import { requestChangesOn } from './requestSwitch.js'
@@ -1036,7 +1037,7 @@ export async function claimAndReview(
   const owned = await notesForReview(context.ports.app.profile, target.repo)
   const notes = owned.ok ? owned.notes.map((note) => shownNote(note, 'repository', owned.repo)) : []
   const started =
-    aside.beside === undefined ? 'review started' : `review started ${BESIDE_A_BIG_ONE}`
+    aside.beside === undefined ? REVIEW_STARTED : `${REVIEW_STARTED} ${BESIDE_A_BIG_ONE}`
   log({
     kind: 'review_started',
     ...target,

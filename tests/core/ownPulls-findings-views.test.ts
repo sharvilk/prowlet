@@ -34,6 +34,7 @@ import type {
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fakePorts, fixedClock } from '../fakes.js'
 import { OWNER, sha } from '../fixtures/github.js'
+import { NO_FIGURES } from '../../src/core/rowFigures.js'
 
 const T0 = Date.parse('2026-12-09T10:05:00Z')
 const HEAD = sha(1)
@@ -262,7 +263,7 @@ async function everyView(mode: string, number: number): Promise<string> {
     story: pullStory(quiet, detail),
   }
   said.push(textOf(pullJs.pullView(quietDoc, T0)))
-  assert.match(textOf(pullJs.pullView(quietDoc, T0)), /and posted nothing/)
+  assert.match(textOf(pullJs.pullView(quietDoc, T0)), /Posted nothing\./)
   assert.match(textOf(page), /Fix before merging: 1 finding/)
   // a page whose cards do not carry the findings draws each one apart, under its own heading
   said.push(textOf(pullJs.pullView({ ...doc, detail: null }, T0)))
@@ -472,7 +473,7 @@ describe('the page of your own, not posted', () => {
   it('has no "Why it needs you" where nothing was to do, and says who pushes next', async () => {
     const { said } = await page('PRowlet posted nothing on your own pull request.', [])
     assert.doesNotMatch(said, /Why it needs you/)
-    assert.match(said, /PRowlet reviewed commit \w{7} and posted nothing\./)
+    assert.match(said, /Your own head\s+\w{7} .*Posted nothing\./s)
     assert.match(said, /unless you push a new commit or you ask for a review/)
   })
 
@@ -654,7 +655,15 @@ describe('"Next in line" in the window', () => {
     const inbox = readInbox(store, { held: false }, 'UTC', T0)
     const doc = inboxDocument(inbox)
     doc.home.next = [
-      { repo: 'acme/api', number: 9, title: 'Add a button', at: '', url: null, own: true },
+      {
+        repo: 'acme/api',
+        number: 9,
+        title: 'Add a button',
+        at: '',
+        url: null,
+        own: true,
+        ...NO_FIGURES,
+      },
     ]
     const row = nodeOf(home.homeView(doc, T0), (n) => n.attrs?.['title'] === 'Add a button')
     assert.equal(textOf(row?.children), 'Add a button')
