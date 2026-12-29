@@ -8,6 +8,7 @@ import { asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { PublishInput } from '../../src/core/publisher.js'
 import { readLivePull } from '../../src/core/publishFacts.js'
 import { STATE_UNREAD_NOTE } from '../../src/core/prState.js'
+import { titleLine } from '../../src/core/reviewText.js'
 import type { Finding } from '../../src/core/findings.js'
 import { finding } from '../findingFixtures.js'
 import { OWNER } from '../fixtures/github.js'
@@ -36,6 +37,7 @@ async function posted(over: object, setup: Setup = {}): Promise<string> {
     findings: none,
     headline: 'short',
     lensesRan: ['bugs'],
+    changedFiles: 3,
     notOpened: [],
     deleted: [],
     binary: [],
@@ -82,6 +84,7 @@ const since = {
 const part = {
   lines: ['Read 10 of 20 files in 2 groups.'],
   notReached: ['src/b.ts'],
+  read: { full: 10, lightly: 0, inPart: 0 },
   outOfMoney: false,
   partial: 10,
   nothingLooked: false,
@@ -91,8 +94,13 @@ const part = {
 describe('a posted review of your own pull request', () => {
   it('says who it was for, and in one sentence that nothing was found', async () => {
     const body = await posted({})
-    assert.equal(body.split('\n')[0], 'PRowlet read the changes and found nothing.')
-    assert.ok(body.includes(`PRowlet read this for its author · reviewed at ${HEAD}`), body)
+    assert.ok(
+      body.startsWith(
+        `${titleLine('✅ Nothing to fix')}\n\nAll 3 files read, and nothing in them has to change.\n\n`,
+      ),
+      body,
+    )
+    assert.ok(body.includes(`\nRead by PRowlet for its author · ${HEAD}\n`), body)
     assert.doesNotMatch(body, FORBIDDEN)
     assert.doesNotMatch(body, /for @/)
   })
@@ -129,11 +137,18 @@ describe('a posted review of your own pull request', () => {
   }
 
   it('does not call a partly read change clean', async () => {
-    const body = await posted({ howRead: part })
-    assert.equal(
-      body.split('\n')[0],
-      'PRowlet found nothing in the 10 files read; the rest of this large pull request was not read.',
+    const body = await posted({ howRead: part, changedFiles: 20 })
+    assert.ok(
+      body.startsWith(
+        `${titleLine('👀 Nothing found in what was read')}\n\n10 of 20 files were read in full.\n\n`,
+      ),
+      body,
     )
+    assert.ok(
+      body.includes('<summary>About this review · 10 of 20 files read in full</summary>'),
+      body,
+    )
+    assert.ok(body.includes('Read 10 of 20 files in 2 groups: `src` 1 of 2.'), body)
   })
 
   it('says it was posted, and how many to fix first', async () => {

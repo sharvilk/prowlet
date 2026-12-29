@@ -313,6 +313,15 @@ describe('the record of a finished review', () => {
     assert.ok(!cleanForRecord(split).includes(TOKEN.slice(6)))
   })
 
+  it('keeps the selector of a review\u2019s own sign at the start of a title line, and nowhere else', () => {
+    const own =
+      '### \u{1F6E0}\u{FE0F} One fix before this merges\n\u{21A9}\u{FE0F} Approval taken back.'
+    assert.equal(cleanForRecord(own), own)
+    const elsewhere =
+      'a \u{1F6E0}\u{FE0F} b\n\u{1F6E0}\u{FE0F}b\n### x\u{FE0F} y\n\u{1F6E0}\u{FE0F}\u{FE0F} z'
+    assert.equal(cleanForRecord(elsewhere), 'a \u{1F6E0} b\n\u{1F6E0}b\n### x y\n\u{1F6E0} z')
+  })
+
   it('marks a cost some pass did not report as partial', () => {
     const { panel } = panelRun()
     const rec = buildReviewRecord({

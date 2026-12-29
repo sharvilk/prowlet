@@ -38,3 +38,25 @@ export function writtenReview(facts: Partial<TextSource>): string {
   }
   return joinReview(reviewBlocks(reviewTextInput(source, new Set(), true, fit)))
 }
+
+/**
+ * The review without the markup PRowlet writes itself (its headings, its bold labels and its links to a file at the
+ * commit that was read), so that a rendering check sees only what came from outside.
+ */
+export function withoutOwnMarkup(body: string, repo: string, head: string): string {
+  const own = `https://github.com/${repo}/blob/${head}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return body
+    .replace(
+      new RegExp(String.raw`\[((?:\x60[^\x60\n]*\x60|[^\]\n])*)\]\(${own}[^)\s]*\)`, 'g'),
+      '$1',
+    )
+    .replace(/^\*\*((?:👀|🔴|❓|🟡|💬) [A-Za-z ]+)\*\*$/gm, '$1')
+    .replace(/\*\*(What would fix it:|Checked for)\*\*/g, '$1')
+}
+
+/** A file and line as the review links them at the commit that was read. */
+export function fileLink(repo: string, head: string, path: string, line?: number): string {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const address = `https://github.com/${repo}/blob/${head}/${path}`
+  return line === undefined ? `[${name}](${address})` : `[\`${name}:${line}\`](${address}#L${line})`
+}

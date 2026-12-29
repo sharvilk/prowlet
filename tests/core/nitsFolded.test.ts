@@ -20,6 +20,7 @@ import type { WriteFailure } from '../../src/core/review-writer-types.js'
 import { finding, scrubbed } from '../findingFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { renderGfm, renderingProblems } from '../gfm.js'
+import { fileLink, withoutOwnMarkup } from '../helpers/reviewBody.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const MARKER = markerFor(HEAD) ?? ''
@@ -122,27 +123,24 @@ async function approval(list: PublishFindings, settings: Settings = {}) {
   return { call, result, w }
 }
 
-const footer = [
-  `Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`,
-  'Lenses that ran: `correctness`.',
-  'Reviewed from the diff only: none.',
+const footer = (checked: string): string[] => [
+  `Posted by PRowlet for @${OWNER} · ${HEAD}`,
+  `**Checked for** bugs (${checked})`,
   '',
   MARKER,
 ]
+
+const at = (path: string, line?: number): string => fileLink(REPO, HEAD, path, line)
+
+/** The list of one comment that is not ranked: a finding whose comment on its line says the rest. */
+const COMMENTS_A = ['**💬 Comments**', '', `- title a: ${at('src/a.ts', 11)}`, '']
 
 const lines = (...text: string[]): string => text.join('\n')
 
 describe('nits in one closed section', () => {
   it('golden: no nit, no section', async () => {
     const { call } = await comment(findings({ blocking: [major('a')] }))
-    assert.equal(
-      call.body,
-      lines(
-        'PRowlet found 1 major finding; comments on the changed lines: 1, and the rest are listed below.',
-        '',
-        ...footer,
-      ),
-    )
+    assert.equal(call.body, lines('### 💬 One comment', '', ...COMMENTS_A, ...footer('1 found')))
     assert.ok(!call.body.includes('<details>'))
   })
 
@@ -151,21 +149,22 @@ describe('nits in one closed section', () => {
     assert.equal(
       call.body,
       lines(
-        'PRowlet found 1 major finding and 1 nit; comments on the changed lines: 1, and the rest are listed below.',
+        '### 💬 One comment',
         '',
+        ...COMMENTS_A,
         '<details>',
         '<summary>1 nit</summary>',
         '',
-        '- `src/a.ts:4` title n',
+        `- ${at('src/a.ts', 4)} title n`,
         '',
         '</details>',
         '',
-        ...footer,
+        ...footer('1 found, 1 nit'),
       ),
     )
     assert.deepEqual(
       call.comments.map((c) => c.body.split('\n')[0]),
-      ['**major: title a**'],
+      ['💬 **title a**'],
     )
   })
 
@@ -184,23 +183,23 @@ describe('nits in one closed section', () => {
         '<details>',
         '<summary>11 nits</summary>',
         '',
-        '- `src/a.ts:1` title n0',
-        '- `src/a.ts:2` title n1',
-        '- `src/a.ts:3` title n2',
-        '- `src/b.ts` title n3',
-        '- `src/a.ts:5` title n4',
-        '- `src/a.ts:6` title n5',
-        '- `src/a.ts:7` title n6',
-        '- `src/b.ts` title n7',
-        '- `src/a.ts:9` title n8',
-        '- `src/a.ts:10` title n9',
-        '- `src/a.ts:11` title n10',
+        `- ${at('src/a.ts', 1)} title n0`,
+        `- ${at('src/a.ts', 2)} title n1`,
+        `- ${at('src/a.ts', 3)} title n2`,
+        `- ${at('src/b.ts')} title n3`,
+        `- ${at('src/a.ts', 5)} title n4`,
+        `- ${at('src/a.ts', 6)} title n5`,
+        `- ${at('src/a.ts', 7)} title n6`,
+        `- ${at('src/b.ts')} title n7`,
+        `- ${at('src/a.ts', 9)} title n8`,
+        `- ${at('src/a.ts', 10)} title n9`,
+        `- ${at('src/a.ts', 11)} title n10`,
         '',
         '</details>',
       ),
     )
     assert.equal(call.comments.length, 1, 'only the major is inline')
-    assert.ok(call.body.includes('PRowlet found 1 major finding and 11 nits;'))
+    assert.match(call.body, /^\*\*Checked for\*\* bugs \(1 found, 11 nits\)$/m)
   })
 
   it('golden: a "No blocking findings" Comment with nits only', async () => {
@@ -212,30 +211,33 @@ describe('nits in one closed section', () => {
     assert.equal(
       call.body,
       lines(
-        "No blocking findings. Not approved because: approval is held by the reviewer's settings.",
-        '2 nits; listed in the closed section at the end.',
+        '### ✅ Nothing to fix',
+        '',
+        "All 3 files read, and nothing in them has to change. Not approved: approval is held by the reviewer's settings.",
         '',
         '<details>',
         '<summary>2 nits</summary>',
         '',
-        '- `src/a.ts:4` title n',
-        '- `src/a.ts` title m',
+        `- ${at('src/a.ts', 4)} title n`,
+        `- ${at('src/a.ts')} title m`,
         '',
         '</details>',
         '',
-        ...footer,
+        ...footer('2 nits'),
       ),
     )
     assert.deepEqual(call.comments, [])
   })
 
-  it('a Comment with only nits points at the closed section, not at comments on the changed lines', async () => {
+  it('a Comment with only nits says nothing has to change and has them in the closed section', async () => {
     const { call } = await comment(findings({ nits: [nit('n'), nit('m')] }))
     assert.ok(
-      call.body.startsWith('PRowlet found 2 nits; listed in the closed section at the end.\n'),
+      call.body.startsWith(
+        '### ✅ Nothing to fix\n\nAll 3 files read, and nothing in them has to change.\n\n<details>\n<summary>2 nits</summary>\n',
+      ),
       call.body,
     )
-    assert.ok(!call.body.includes('comments on the changed lines'))
+    assert.deepEqual(call.comments, [])
   })
 
   it('golden: a clean approval with a nit', async () => {
@@ -243,17 +245,18 @@ describe('nits in one closed section', () => {
     assert.equal(
       call.body,
       lines(
-        'Approved by PRowlet: no blocking findings.',
-        '1 nit; listed in the closed section at the end.',
+        '### ✅ Approved',
+        '',
+        'Looks good. All 3 files read, and nothing in them has to change.',
         '',
         '<details>',
         '<summary>1 nit</summary>',
         '',
-        '- `src/a.ts:4` title n',
+        `- ${at('src/a.ts', 4)} title n`,
         '',
         '</details>',
         '',
-        ...footer,
+        ...footer('1 nit'),
       ),
     )
     assert.deepEqual(call.comments, [])
@@ -265,23 +268,24 @@ describe('nits in one closed section', () => {
     assert.equal(
       call.body,
       lines(
-        'Approved. A few things worth a look:',
-        '1 minor finding and 2 nits; comments on the changed lines: 1, and the rest are listed below.',
+        '### ✅ Approved',
+        '',
+        'Looks good. There is one small comment on the code, and it does not have to hold this up.',
         '',
         '<details>',
         '<summary>2 nits</summary>',
         '',
-        '- `src/a.ts:4` title n',
-        '- `src/a.ts:4` title o',
+        `- ${at('src/a.ts', 4)} title n`,
+        `- ${at('src/a.ts', 4)} title o`,
         '',
         '</details>',
         '',
-        ...footer,
+        ...footer('1 found, 2 nits'),
       ),
     )
     assert.deepEqual(
       call.comments.map((c) => c.body.split('\n')[0]),
-      ['**minor: title m**'],
+      ['🟡 **title m**'],
     )
   })
 
@@ -295,9 +299,10 @@ describe('nits in one closed section', () => {
       }),
     )
     const body = call.body
-    assert.ok(body.indexOf('**Questions, listed here**') < body.indexOf('<details>'))
-    assert.ok(body.indexOf('**Findings, listed here**') < body.indexOf('<details>'))
-    assert.ok(!body.includes('**Nits, listed here**'))
+    for (const heading of ['**❓ A question**', '**💬 Comments**']) {
+      const found = body.indexOf(heading)
+      assert.ok(found >= 0 && found < body.indexOf('<details>'), `${heading}\n${body}`)
+    }
     assert.ok(body.indexOf('</details>') < body.indexOf('Posted by PRowlet'))
     assert.ok(body.trimEnd().endsWith(MARKER))
   })
@@ -307,7 +312,10 @@ describe('nits in one closed section', () => {
     const { call } = await comment(findings({ blocking: [minor], nits: [nit('n')] }))
     const fold = call.body.slice(call.body.indexOf('<details>'))
     assert.ok(!fold.includes('title m'), fold)
-    assert.ok(call.body.includes('**minor: title m**'))
+    assert.ok(
+      call.body.includes(`**🟡 Can wait**\n\n- title m: ${at('src/a.ts')}\n  body m`),
+      call.body,
+    )
   })
 
   it('the marker stays the last line, after the section, and every reader still finds it', async () => {
@@ -328,13 +336,13 @@ describe('nits in one closed section', () => {
     }
   })
 
-  it('the section is made the same way whatever the review is: its count is the count in the first line', async () => {
+  it('the section is made the same way whatever the review is: its count is the one the footer gives', async () => {
     for (const n of [1, 2, 5]) {
       const nits = Array.from({ length: n }, (_, i) => nit(`n${i}`))
       const { call, result } = await comment(findings({ blocking: [major('a')], nits }))
       const word = n === 1 ? 'nit' : 'nits'
       assert.ok(call.body.includes(`<summary>${n} ${word}</summary>`))
-      assert.ok(call.body.includes(`and ${n} ${word};`))
+      assert.ok(call.body.includes(`bugs (1 found, ${n} ${word})`), call.body)
       if (result.kind === 'posted') assert.deepEqual([result.inline, result.inBody], [1, n])
     }
   })
@@ -346,11 +354,11 @@ describe('nit_detail inside the section', () => {
     const other = nit('o', { line: 40 })
     return findings({ blocking: [major('a')], nits: [kept], folded: { n: [other] } })
   }
-  const ALSO = 'The same problem also shows at `src/a.ts:40`.'
+  const ALSO = `The same goes for ${at('src/a.ts', 40)}.`
 
-  it('"title" (the default) is one line, with the folded places on the same line', async () => {
+  it('"title" (the default) is the title, with the folded places under it', async () => {
     const { call } = await comment(folded())
-    assert.ok(call.body.includes(`\n- \`src/a.ts:4\` title n. ${ALSO}\n`), call.body)
+    assert.ok(call.body.includes(`\n- ${at('src/a.ts', 4)} title n\n  ${ALSO}\n`), call.body)
     assert.ok(!call.body.includes('Rename it'))
   })
 
@@ -358,7 +366,7 @@ describe('nit_detail inside the section', () => {
     const { call } = await comment(folded(), { nitDetail: 'short' })
     assert.ok(
       call.body.includes(
-        `- \`src/a.ts:4\` title n\n\n  Rename it to match the file.\n\n  ${ALSO}\n\n</details>`,
+        `- ${at('src/a.ts', 4)} title n\n  Rename it to match the file.\n\n  ${ALSO}\n\n</details>`,
       ),
       call.body,
     )
@@ -369,7 +377,7 @@ describe('nit_detail inside the section', () => {
     const { call } = await comment(folded(), { nitDetail: 'full' })
     assert.ok(
       call.body.includes(
-        `- \`src/a.ts:4\` title n\n\n  Rename it to match the file. The old name still works.\n\n  ${ALSO}\n\n</details>`,
+        `- ${at('src/a.ts', 4)} title n\n  Rename it to match the file. The old name still works.\n\n  ${ALSO}\n\n</details>`,
       ),
       call.body,
     )
@@ -381,12 +389,12 @@ describe('nit_detail inside the section', () => {
       folded: { n: [nit('o', { line: 40 })] },
     })
     const { call } = await comment(f, {}, { kind: 'comment', reason: 'no_blocking' })
-    assert.ok(call.body.includes(`- \`src/a.ts:4\` Is this used? ${ALSO}`), call.body)
+    assert.ok(call.body.includes(`- ${at('src/a.ts', 4)} Is this used?\n  ${ALSO}`), call.body)
   })
 })
 
 describe('a title that ends in an ellipsis or a closing bracket', () => {
-  const ALSO = 'The same problem also shows at `src/a.ts:40`.'
+  const ALSO = `The same goes for ${at('src/a.ts', 40)}.`
   for (const title of ['Rename it\u2026', 'Rename it (the old one)']) {
     it(`takes no extra full stop before the folded places: ${title}`, async () => {
       const f = findings({
@@ -394,13 +402,13 @@ describe('a title that ends in an ellipsis or a closing bracket', () => {
         folded: { n: [nit('o', { line: 40 })] },
       })
       const { call } = await comment(f, {}, { kind: 'comment', reason: 'no_blocking' })
-      assert.ok(call.body.includes(`- \`src/a.ts:4\` ${title} ${ALSO}`), call.body)
+      assert.ok(call.body.includes(`- ${at('src/a.ts', 4)} ${title}\n  ${ALSO}`), call.body)
     })
   }
 })
 
 describe('fold_nits = false', () => {
-  it('golden: posts nits as today, inline where they anchor and in the open body where they do not', async () => {
+  it('golden: a nit with a line is a comment on it, and one without keeps its text in the closed section', async () => {
     const f = findings({
       blocking: [major('a')],
       nits: [nit('n', { line: 20 }), nit('m', { line: null, anchor: 'general' })],
@@ -409,32 +417,36 @@ describe('fold_nits = false', () => {
     assert.equal(
       call.body,
       lines(
-        'PRowlet found 1 major finding and 2 nits; comments on the changed lines: 2, and the rest are listed below.',
+        '### 💬 One comment',
         '',
-        '**Nits, listed here**',
+        ...COMMENTS_A,
+        '<details>',
+        '<summary>1 nit</summary>',
         '',
-        '- `src/a.ts` **nit: title m**',
-        '',
+        `- ${at('src/a.ts')} title m`,
         '  body m.',
         '',
-        ...footer,
+        '</details>',
+        '',
+        ...footer('1 found, 2 nits'),
       ),
     )
     assert.deepEqual(
       call.comments.map((c) => c.body.split('\n')[0]),
-      ['**major: title a**', '**nit: title n**'],
+      ['💬 **title a**', '🟡 **title n**'],
     )
-    assert.ok(!call.body.includes('<details>'))
   })
 
-  it('golden: nits only, as a "No blocking findings" Comment, with the old first line', async () => {
+  it('golden: nits only, all of them comments on their lines: nothing is listed again', async () => {
     const { call } = await comment(
       findings({ nits: [nit('n', { line: 20 })] }),
       { foldNits: false },
       { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
     )
     assert.ok(
-      call.body.includes('1 nit; comments on the changed lines: 1, and the rest are listed below.'),
+      call.body.startsWith(
+        "### ✅ Nothing to fix\n\nAll 3 files read, and nothing in them has to change. Not approved: approval is held by the reviewer's settings.\n\nPosted by",
+      ),
       call.body,
     )
     assert.equal(call.comments.length, 1)
@@ -467,12 +479,11 @@ describe('a private draft', () => {
       { foldNits: true, nitDetail: 'title' as const },
     ]) {
       const call = await drafted(settings, f)
-      assert.ok(!call.body.includes('<details>'), call.body)
       assert.deepEqual(
         call.comments.map((c) => c.body.split('\n')[0]),
-        ['**major: title a**', '**nit: title n**'],
+        ['💬 **title a**', '🟡 **title n**'],
       )
-      assert.ok(call.body.includes('- `src/a.ts` **nit: title m**\n\n  body m.'), call.body)
+      assert.ok(call.body.includes(`- ${at('src/a.ts')} title m\n  body m.`), call.body)
     }
   })
 
@@ -488,7 +499,6 @@ describe('a private draft', () => {
     assert.equal((await publish(input)).kind, 'kept_as_draft')
     const call = w.created()[0]
     assert.ok(call)
-    assert.ok(!call.body.includes('<details>'))
     assert.equal(call.comments.length, 2)
   })
 })
@@ -528,13 +538,14 @@ describe('hostile titles in the section', () => {
         const html = renderGfm(body)
         assert.equal(html.split('<details>').length - 1, 1, html)
         assert.equal(html.split('</details>').length - 1, 1, html)
-        const other = renderingProblems(body.slice(0, body.indexOf('Posted by PRowlet'))).filter(
-          (p) => p !== 'the element details' && p !== 'the element summary',
-        )
+        const outside = withoutOwnMarkup(body, REPO, HEAD)
+        const other = renderingProblems(
+          outside.slice(0, outside.indexOf('Posted by PRowlet')),
+        ).filter((p) => p !== 'the element details' && p !== 'the element summary')
         assert.deepEqual(other, [], `${other.join('; ')}\n${html}`)
         // everything after the closing tag is the footer and the marker
         const after = body.slice(body.indexOf('</details>') + '</details>'.length)
-        assert.equal(after.trim(), lines(...footer).trim())
+        assert.equal(after.trim(), lines(...footer('1 found, 2 nits')).trim())
       }
     })
   }
@@ -567,7 +578,7 @@ describe('the size limit', () => {
     assert.ok(call.body.length <= 60_000, String(call.body.length))
     // every blocker keeps its text; the nits are what was cut
     assert.equal(call.body.split(LONG).length - 1 >= 20, true)
-    const notice = /(\d+) findings are shown by title only because the review is too long\./.exec(
+    const notice = /This review is long, so (\d+) findings are shown by title only\./.exec(
       call.body,
     )
     assert.ok(notice, call.body.slice(0, 400))
@@ -575,8 +586,8 @@ describe('the size limit', () => {
     assert.ok(cut > 0 && cut <= 40)
     const fold = call.body.slice(call.body.indexOf('<details>'), call.body.indexOf('</details>'))
     assert.ok(fold.includes('<summary>40 nits</summary>'), 'the count of nits stays true')
-    assert.equal(fold.split('\n').filter((l) => l.startsWith('- `')).length, 40)
-    assert.ok(call.body.includes('PRowlet found 20 major findings and 40 nits;'))
+    assert.equal(fold.split('\n').filter((l) => l.startsWith('- [')).length, 40)
+    assert.ok(call.body.includes('bugs (20 found, 40 nits)'), call.body.slice(-600))
     assert.equal(
       call.body
         .split('\n')
@@ -600,10 +611,10 @@ describe('the size limit', () => {
       findings({ blocking, nits: Array.from({ length: 150 }, (_, i) => longNit(i)) }),
     )
     assert.ok(call.body.length <= 60_000, String(call.body.length))
-    assert.ok(call.body.includes('PRowlet found 5 major findings and 150 nits;'))
+    assert.ok(call.body.includes('bugs (5 found, 150 nits)'), call.body.slice(-600))
     const fold = call.body.slice(call.body.indexOf('<details>'), call.body.indexOf('</details>'))
     assert.ok(fold.includes('<summary>150 nits</summary>'), 'the count of nits stays true')
-    const listed = fold.split('\n').filter((l) => l.startsWith('- `')).length
+    const listed = fold.split('\n').filter((l) => l.startsWith('- [')).length
     assert.ok(listed > 0 && listed < 150, String(listed))
     assert.ok(fold.includes(`and ${150 - listed} more nits`), fold.slice(-200))
     // the first nits, in the order given, are the ones listed
@@ -654,16 +665,16 @@ describe('a refused inline line', () => {
     const [first, second] = w.commented()
     assert.equal(first?.comments.length, 1)
     assert.equal(second?.comments.length, 0)
-    assert.ok(second?.body.includes('- `src/a.ts:11` **major: title a**'), second?.body)
+    assert.ok(second?.body.includes(`- title a: ${at('src/a.ts', 11)}\n  body a`), second?.body)
     assert.equal(second?.body.split('<details>').length, 2)
     assert.equal(result.kind === 'posted' ? result.inline : -1, 0)
-    assert.ok(second?.body.includes('comments on the changed lines: 0'))
+    assert.doesNotMatch(second?.body ?? '', /comments on the code/)
   })
 
   it('counts the inline comments of blockers only, and stops at the cap with no nit among them', async () => {
     const blocking = Array.from({ length: 70 }, (_, i) => major(`b${i}`, { line: 11 }))
     const { call, result } = await comment(findings({ blocking, nits: [nit('n')] }))
-    assert.ok(call.comments.every((c) => c.body.startsWith('**major')))
+    assert.ok(call.comments.every((c) => c.body.startsWith('💬 **')))
     assert.equal(result.kind === 'posted' ? result.inline : -1, call.comments.length)
   })
 })

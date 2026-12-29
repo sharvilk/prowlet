@@ -35,11 +35,17 @@ describe('a review as it is written now', () => {
   })
 
   it('is a request for changes only when it asks for them', () => {
-    assert.deepEqual(recognised(isOwnRequestBody), ['changes-requested'])
+    assert.deepEqual(recognised(isOwnRequestBody), [
+      'changes-requested',
+      'changes-requested-with-more-to-fix',
+    ])
   })
 
   it('holds the approval only when the safety scan matched', () => {
-    assert.deepEqual(recognised(isScanHeldBody), ['needs-a-person-safety-scan'])
+    assert.deepEqual(recognised(isScanHeldBody), [
+      'needs-a-person-safety-scan',
+      'request-stands-safety-scan',
+    ])
   })
 
   it('is recognised with the line ends GitHub may give back, and not under another line', () => {

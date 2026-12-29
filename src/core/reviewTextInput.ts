@@ -3,16 +3,18 @@
 //
 //   publish input + which findings have a comment on their line ──► reviewTextInput ──► ReviewTextInput
 //
-// A finding is listed once: among what to fix first, among the questions, among the rest, or among the nits.
+// A finding is listed once: among what to fix first, among the questions to answer before merging, among the other
+// questions, among the rest, or among the nits.
 
 import {
+  NOT_APPROVED_SENTENCES,
   notApprovedSentence,
   onlyChecksRunning,
   publicNotApprovedSentence,
   publicStateLines,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
-import { SEVERITIES, isAboveNit, isIntentOrClaimFinding } from './findings.js'
+import { SEVERITIES, isAboveNit } from './findings.js'
 import { codePointLabel } from './pretrust.js'
 import type { ScanStop, ScanStops } from './pretrust.js'
 import { CHECKS_RUNNING_CLAUSE } from './prState.js'
@@ -28,12 +30,14 @@ import type {
 import type { FileKind } from './fileKinds.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import type {
+  ClosedFile,
   DiffOnlyFile,
   NotApproved,
   ReadAmount,
   ReviewResult,
   ReviewTextInput,
   ScanPlaceText,
+  Standing,
   TextFinding,
 } from './reviewText.js'
 
@@ -111,22 +115,18 @@ export function requestingIds(
 }
 
 const STRICT_WHY = 'PRowlet approves nothing above a nit here.'
-const QUESTION_WHY = 'This one could not be settled from the code.'
 
 /**
  * Why an entry has to be fixed first: the sentence its answer gave, else what holds it whatever was answered. A major
  * or a blocker needs none. A minor answered "it can follow" with nothing else to hold it is listed only where nothing
  * above a nit is approved.
  */
-function whyFirst(input: TextSource, finding: CleanedFinding, question: boolean): string {
+function whyFirst(input: TextSource, finding: CleanedFinding): string {
   const { mustFix } = finding
   if (mustFix?.must === true && mustFix.why !== '') return `Why now: ${mustFix.why}`
   if (finding.severity !== 'minor') return ''
   const members = [finding, ...(input.findings.folded?.[finding.id] ?? [])]
   if (members.some((one) => one.source.lens === 'security')) return 'From the security check.'
-  if (question && members.some((one) => isIntentOrClaimFinding(one.source.lens, one.claim))) {
-    return 'It is about what the pull request says it does.'
-  }
   // nothing approves a merged pull request, and nobody their own
   const strict = input.merged === null && !input.own ? STRICT_WHY : ''
   if (input.findings.noneCanFollow === true) return mustFix?.must === true ? '' : strict
@@ -220,6 +220,7 @@ export function textFinding(
       ? finding.body
       : null
   const diagram = !compact && full && input.diagrams ? (finding.diagram ?? null) : null
+  const fix = !compact && full ? (finding.fix ?? null) : null
   const also = compact || full ? otherPlaces(finding, input.findings.folded) : []
   return {
     title: finding.title,
@@ -227,7 +228,7 @@ export function textFinding(
     line: finding.line,
     endLine: finding.endLine,
     text,
-    fix: null,
+    fix,
     onLine,
     ...(why ? { why } : {}),
     ...(also.length === 0
@@ -288,29 +289,35 @@ function scanOf(hold: TextSource['scanHold']): ReviewTextInput['scan'] {
   }
 }
 
-/** Every file read only in the diff, once, with what is to be said of it. */
-function diffOnly(input: TextSource): DiffOnlyFile[] {
+/** The files with nothing to open: the deleted ones and the exempt binary ones, each once. */
+function nothingToOpen(input: TextSource): Map<string, ClosedFile> {
+  const files = new Map<string, ClosedFile>()
+  for (const path of input.binary) files.set(path, { path, why: 'binary' })
+  for (const path of input.deleted) files.set(path, { path, why: 'deleted' })
+  return files
+}
+
+/** Every file that could be opened and was read only in the diff, once, with what is to be said of it. */
+function diffOnly(input: TextSource, closed: ReadonlyMap<string, ClosedFile>): DiffOnlyFile[] {
   const files = new Map<string, DiffOnlyFile>()
-  const add = (paths: readonly string[], mark?: DiffOnlyFile['mark']): void => {
-    for (const path of paths) files.set(path, mark === undefined ? { path } : { path, mark })
-  }
-  add(input.notOpened)
-  add(input.openedOnly ?? [], 'opened')
-  add(input.binary, 'binary')
-  add(input.deleted, 'deleted')
-  return [...files.values()]
+  for (const path of input.notOpened) files.set(path, { path })
+  for (const path of input.openedOnly ?? []) files.set(path, { path, mark: 'opened' })
+  return [...files.values()].filter((file) => !closed.has(file.path))
 }
 
 function readOf(input: TextSource): ReadAmount {
-  const files = diffOnly(input)
+  const closed = nothingToOpen(input)
+  const files = diffOnly(input, closed)
   const big = input.howRead
-  const total = Math.max(input.changedFiles, files.length)
+  const total = Math.max(input.changedFiles - closed.size, files.length)
   const unread = new Set([...files.map((file) => file.path), ...(big?.notReached ?? [])])
+  for (const path of closed.keys()) unread.delete(path)
   return {
     total,
     inFull: big?.read?.full ?? Math.max(0, total - unread.size),
     ...(big?.read === undefined ? {} : { lightly: big.read.lightly, inPart: big.read.inPart }),
     diffOnly: files,
+    nothingToOpen: [...closed.values()],
     ...(big === undefined
       ? {}
       : {
@@ -324,23 +331,45 @@ function readOf(input: TextSource): ReadAmount {
   }
 }
 
+/** The second reading that an approval needs is missing: it either did not finish or was never run. */
+function secondReading(why: TextSource['notApproved']): NotApproved | null {
+  if (why === 'light_read') return { kind: 'second_reading' }
+  if (why !== 'not_reread') return null
+  const reason = `${NOT_APPROVED_SENTENCES.not_reread}. Ask for the review again to run it`
+  return { kind: 'because', reason }
+}
+
+/**
+ * Whether checks still running are all that holds the approval of a posted review, so that one follows. None is held
+ * for a review the owner asked for again.
+ */
+const waitsForChecks = (input: TextSource, posted: boolean): boolean =>
+  posted &&
+  input.notApproved === 'state' &&
+  onlyChecksRunning(input.stateNotes) &&
+  (input.again ?? 0) === 0
+
 /** Why a Comment is not an approval, in the words its reader may be told; null when it is not to be said. */
-function notApprovedOf(input: TextSource, posted: boolean): NotApproved | null {
+function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): NotApproved | null {
   const why = input.notApproved
   if (input.merged !== null || input.own) return null
-  const second = why === 'light_read' || why === 'not_reread'
-  if (input.headline === 'findings') return second ? { kind: 'second_reading' } : null
+  const second = secondReading(why)
+  if (input.headline === 'findings') {
+    if (second !== null || fixing) return second
+    if (waitsForChecks(input, posted)) return { kind: 'checks_running' }
+    // asked for again, nothing waits: the checks are the reason and no approval is promised
+    const onlyChecks = posted && why === 'state' && onlyChecksRunning(input.stateNotes)
+    return onlyChecks ? { kind: 'because', reason: CHECKS_RUNNING_CLAUSE } : null
+  }
   if (input.headline !== 'short') return null
   // with a scan match the reason is said on its own; the owner's own review, or their being taken off the reviewers,
   // is between the owner and PRowlet
   if (input.scanHold !== null || why === 'own_review' || why === 'taken_off') return null
-  if (second) return { kind: 'second_reading' }
+  if (second !== null) return second
   if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
     return { kind: 'unread' }
   }
-  if (posted && why === 'state' && onlyChecksRunning(input.stateNotes)) {
-    return { kind: 'checks_running' }
-  }
+  if (waitsForChecks(input, posted)) return { kind: 'checks_running' }
   return {
     kind: 'because',
     reason: posted
@@ -378,6 +407,34 @@ function resultOf(headline: Headline): ReviewResult {
   return headline
 }
 
+/**
+ * Whether nothing can be said to wait: the owner does not have PRowlet say what to fix first, or a serious finding
+ * stands and none was named.
+ */
+function isUnranked(input: TextSource): boolean {
+  const result = resultOf(input.headline)
+  if (result === 'approved' || result === 'approved_with_comments') return false
+  const first = fixFirstIds(input)
+  const asks = requestingIds(input)
+  return (
+    !input.fixFirst ||
+    (first.size === 0 &&
+      input.findings.blocking.some(
+        (f) => !asks.has(f.id) && (f.severity === 'major' || f.severity === 'blocker'),
+      ))
+  )
+}
+
+/** How a finding with a comment on its line stands, which its comment says in a sign and a sentence. */
+export function standingOf(input: TextSource, finding: CleanedFinding): Standing {
+  if (!isAboveNit(finding.severity)) return 'nit'
+  if (requestingIds(input).has(finding.id) || fixFirstIds(input).has(finding.id)) {
+    return input.merged === null ? 'fix' : 'follow_up'
+  }
+  // an approval leaves nothing unranked, but with the setting off no comment says what can wait
+  return !input.fixFirst || isUnranked(input) ? 'unknown' : 'wait'
+}
+
 const bySeverity = (a: CleanedFinding, b: CleanedFinding): number =>
   SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity)
 
@@ -392,36 +449,26 @@ export function reviewTextInput(
   const first = fixFirstIds(input)
   const asks = requestingIds(input)
   const requesting = blocking.filter((finding) => asks.has(finding.id))
-  const marked = [...blocking, ...questions]
+  const marked = blocking
     .filter((finding) => first.has(finding.id) && !asks.has(finding.id))
     .sort(bySeverity)
-  const asked = new Set(questions)
+  // a question that decides whether this can merge is asked, not listed as a fix
+  const answer = questions.filter((finding) => first.has(finding.id)).sort(bySeverity)
   const listed = (finding: CleanedFinding, why?: string): TextFinding =>
     textFinding(input, finding, {
       full: fit.full.has(finding),
       onLine: onLine.has(finding),
       ...(why === undefined ? {} : { why }),
     })
-  const urgent = (finding: CleanedFinding): TextFinding => {
-    const question = asked.has(finding)
-    const why = [question ? QUESTION_WHY : '', whyFirst(input, finding, question)]
-    return listed(finding, why.filter((part) => part !== '').join(' '))
-  }
-  const approving = result === 'approved' || result === 'approved_with_comments'
+  const urgent = (finding: CleanedFinding): TextFinding => listed(finding, whyFirst(input, finding))
   const rest = blocking.filter((finding) => !asks.has(finding.id) && !first.has(finding.id))
-  // Nothing can be said to wait when the owner does not have PRowlet say what to fix first, or a serious finding
-  // stands and none was named.
-  const unranked =
-    !approving &&
-    (!input.fixFirst ||
-      (first.size === 0 && rest.some((f) => f.severity === 'major' || f.severity === 'blocker')))
+  const unranked = isUnranked(input)
   const fixFirst = requesting.length > 0 ? requesting : marked
-  const lead = notApprovedOf(input, posted)
-  const fixing = fixFirst.length > 0
+  const fixing = fixFirst.length + answer.length > 0
+  const lead = notApprovedOf(input, posted, fixing)
   const read = readOf(input)
   // the lead says the reason only where nothing else takes its place
-  const spoken =
-    !fixing && input.scanHold === null && input.hidden === null && !read.big?.nothingLooked
+  const spoken = !fixing && input.scanHold === null && input.hidden === null
   const since = input.since
   const dismissed: readonly DismissedNote[] = since?.dismissed ?? []
   const lenses = [...new Set(input.lensesRan)]
@@ -441,6 +488,7 @@ export function reviewTextInput(
     tookBack: input.tookBack === true,
     fixFirst: requesting.length > 0 ? requesting.map((f) => listed(f)) : marked.map(urgent),
     alsoFixFirst: requesting.length > 0 ? marked.map(urgent) : [],
+    toAnswer: answer.map((f) => listed(f)),
     questions: questions.filter((f) => !first.has(f.id)).map((f) => listed(f)),
     canWait: (unranked ? [...rest].sort(bySeverity) : rest).map((f) => listed(f)),
     unranked,
@@ -453,7 +501,9 @@ export function reviewTextInput(
         : {
             fixed: since.fixed,
             fixedCount: since.fixed.length + since.moreFixed,
-            openCount: since.open.length + since.moreOpen,
+            // of those beyond the list it is not known which are still there, so then no number is given
+            openCount:
+              since.moreOpen > 0 ? 0 : since.open.filter((one) => one.status === 'still').length,
           },
     setAside: {
       byOwner:

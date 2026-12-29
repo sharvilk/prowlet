@@ -222,6 +222,9 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           h('summary', {}, 'Show explanation'),
           h('p', { class: 'finding-body full' }, finding.body),
         ),
+    typeof finding.fix === 'string' && finding.fix !== ''
+      ? h('p', { class: 'finding-body' }, `What would fix it: ${finding.fix}`)
+      : null,
     finding.tiebreak === null
       ? null
       : h(

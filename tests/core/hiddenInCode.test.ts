@@ -28,7 +28,7 @@ import type { CommentInput, DraftInput, LivePull } from '../../src/core/publishe
 import { clearState, openApproval } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { finding } from '../findingFixtures.js'
-import { writtenReview } from '../helpers/reviewBody.js'
+import { fileLink, writtenReview } from '../helpers/reviewBody.js'
 
 const F = (...cps: number[]): string => String.fromCodePoint(...cps)
 const ZWSP = F(0x200b)
@@ -517,12 +517,13 @@ describe('the review says where each hidden character is', () => {
         more: 3,
       },
     })
-    const where = `https://github.com/octo/hello-world/blob/${'a'.repeat(40)}`
+    const at = (path: string, line: number): string =>
+      fileLink('octo/hello-world', 'a'.repeat(40), path, line)
     assert.ok(
       body.includes(
         [
-          `- An invisible character (U+FEFF) at [bom.test.ts:5](${where}/tests/bom.test.ts#L5); write it as an escape.`,
-          `- An invisible character (U+200B) at [split.ts:12](${where}/src/split.ts#L12); write it as an escape.`,
+          `- An invisible character (U+FEFF) at ${at('tests/bom.test.ts', 5)}; write it as an escape.`,
+          `- An invisible character (U+200B) at ${at('src/split.ts', 12)}; write it as an escape.`,
           '- and 3 more',
         ].join('\n'),
       ),
@@ -552,6 +553,7 @@ describe('the review says where each hidden character is', () => {
     findings: quiet,
     lensesRan: ['correctness', 'intent'],
     notOpened: [],
+    changedFiles: 3,
     deleted: [],
     binary: [],
     stateNotes: [],
@@ -562,6 +564,8 @@ describe('the review says where each hidden character is', () => {
     ...(hidden === undefined ? {} : { hidden }),
   })
   const places = { places: [{ path: 'tests/bom.test.ts', line: 5, cp: 0xfeff }], more: 2 }
+  /** The line that says where the one place is, up to what to do about it. */
+  const PLACE = `- An invisible character (U+FEFF) at ${fileLink(REPO, HEAD, 'tests/bom.test.ts', 5)}; write it as an escape.`
 
   it('a posted Comment carries them and the exact reason it is not approved', async () => {
     const w = fakeWriter()
@@ -574,13 +578,9 @@ describe('the review says where each hidden character is', () => {
     const outcome = await publish(input)
     assert.equal(outcome.kind, 'posted')
     const body = w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.includes(
-        '- An invisible character (U+FEFF) is in `tests/bom.test.ts` at line 5; write it as an escape.',
-      ),
-    )
+    assert.ok(body.includes(PLACE), body)
     assert.ok(body.includes('- and 2 more'))
-    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.hidden_in_code}.`))
+    assert.match(body, /^The change adds invisible characters to code, so it is not approved\.$/m)
     assert.ok(body.includes(markerFor(HEAD) ?? 'missing'))
     assert.equal(w.approved().length, 0)
   })
@@ -594,8 +594,8 @@ describe('the review says where each hidden character is', () => {
     const outcome = await publish(input)
     assert.equal(outcome.kind, 'drafted')
     const body = w.created()[0]?.body ?? ''
-    assert.ok(body.startsWith('PRowlet found no findings.'))
-    assert.ok(body.includes('`tests/bom.test.ts` at line 5; write it as an escape.'))
+    assert.ok(body.startsWith('### 👀 This needs a person\n'), body)
+    assert.ok(body.includes(PLACE), body)
   })
 
   it('a review without hidden characters carries no such line', async () => {
@@ -607,7 +607,7 @@ describe('the review says where each hidden character is', () => {
       lookUpPosted: () => Promise.resolve(null),
     } as unknown as CommentInput
     await publish(input)
-    assert.ok(!(w.commented()[0]?.body ?? '').includes('invisible character'))
+    assert.doesNotMatch(w.commented()[0]?.body ?? '', /invisible character|This needs a person/)
   })
 
   it('refuses a hidden field of the wrong shape, as it refuses any input of the wrong shape', async () => {
@@ -640,6 +640,8 @@ describe('the review says where each hidden character is', () => {
       lookUpPosted: () => Promise.resolve(null),
     } as unknown as CommentInput
     await publish(input)
-    assert.ok((w.commented()[0]?.body ?? '').includes('write it as an escape.'))
+    const body = w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(PLACE), body)
+    assert.match(body, /adds invisible characters to code, so it is not approved\./)
   })
 })

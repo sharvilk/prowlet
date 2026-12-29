@@ -15,7 +15,8 @@ import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
 import { HEAD, blocker, build, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { sha } from '../fixtures/github.js'
-import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { FOLLOWS, finding } from '../findingFixtures.js'
+import { APPROVED_TITLE, titleLine } from '../../src/core/reviewText.js'
 
 const KEY = 'src/a.ts|correctness|the old problem'
 const KEY2 = 'src/b.ts|correctness|the other problem'
@@ -53,6 +54,9 @@ const ROW: StoredChangeRequest = {
 /** A repository that approves and asks for changes, with the request standing. */
 const APPROVE: Setup = { publish: 'post', approve: true, requestChanges: true }
 
+/** How the lead of a review that also takes a request back opens. */
+const TOOK_BACK = 'The earlier request for changes is taken back: '
+
 describe('an approval while a request of PRowlet’s own stands', () => {
   it('waits: a Comment goes out that says why, and leaves a hold the head-move pass lifts when the request is gone', async () => {
     const t = build({
@@ -65,7 +69,10 @@ describe('an approval while a request of PRowlet’s own stands', () => {
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.logs.length, 0, 'no approval record')
     assert.equal(t.w.commented().length, 1)
-    assert.match(t.w.commented()[0]?.body ?? '', /still stands/)
+    assert.match(
+      t.w.commented()[0]?.body ?? '',
+      /request for changes on this pull request still stands\./,
+    )
     assert.equal(
       step.notification?.summary,
       `Not approved because: ${NOT_APPROVED_SENTENCES.request_standing}${REQUEST_STANDING_WAIT_CLAUSE}.`,
@@ -151,8 +158,9 @@ describe('an approval while a request of PRowlet’s own stands', () => {
 
 describe('the line about the second reading under a findings headline', () => {
   const kept = outcomeOf({ kept: [blocker()] })
+  const waits = outcomeOf({ kept: [finding('mi1', { severity: 'minor', mustFix: FOLLOWS })] })
   const rows = [
-    ['failed', 'Not approved: the final, more thorough check of this commit did not finish.'],
+    ['failed', 'Not approved: the second, deeper reading did not finish.'],
     ['done', null],
   ] as const
   for (const [deepTrace, line] of rows) {
@@ -160,15 +168,28 @@ describe('the line about the second reading under a findings headline', () => {
       const t = build({
         publish: 'post',
         approve: true,
-        outcome: { ...kept, panel: { ...kept.panel, deepTrace } },
+        outcome: { ...waits, panel: { ...waits.panel, deepTrace } },
       })
       await t.step()
-      const body = t.w.commented()[0]?.body ?? ''
-      assert.match(body, /PRowlet found 1 blocker/)
-      if (line === null) assert.doesNotMatch(body, /more thorough check/)
+      // with the reading done nothing holds the minor finding back, so the review approves
+      const body = (line === null ? t.w.approved() : t.w.commented())[0]?.body ?? ''
+      assert.match(body, line === null ? /### ✅ Approved/ : /### 🟡 Nothing has to be fixed first/)
+      if (line === null) assert.doesNotMatch(body, /deeper reading/)
       else assert.ok(body.includes(line), body)
     })
   }
+
+  it('is not said under something to fix first: the title is the reason', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      outcome: { ...kept, panel: { ...kept.panel, deepTrace: 'failed' } },
+    })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.match(body, /One fix before this merges/)
+    assert.doesNotMatch(body, /Not approved|deeper reading/)
+  })
 })
 
 describe('what a review that goes out on its findings keeps of the fixed problems', () => {
@@ -274,8 +295,10 @@ describe('a review that shows the problems gone takes the request back first', (
     )
     const [approval] = t.w.approved()
     assert.ok(approval, 'approved in the same review')
-    assert.ok(approval.body.startsWith(WRITTEN_UP_TO_BETA_25.tookBack), approval.body)
-    assert.ok(approval.body.includes(WRITTEN_UP_TO_BETA_25.approved), approval.body)
+    assert.ok(
+      approval.body.startsWith(`${titleLine(APPROVED_TITLE)}\n\n${TOOK_BACK}`),
+      approval.body,
+    )
     assert.ok(t.tookBackLines.some((e) => e.includes('took back its request for changes')))
     assert.ok(!step.events.some((e) => e.includes('took back its request for changes')))
   })
@@ -290,14 +313,16 @@ describe('a review that shows the problems gone takes the request back first', (
     })
     await t.step()
     assert.equal(t.cleared.length, 1)
-    assert.ok((t.w.commented()[0]?.body ?? '').startsWith(WRITTEN_UP_TO_BETA_25.tookBack))
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.startsWith('### '), body)
+    assert.ok(body.split('\n')[2]?.startsWith(TOOK_BACK), body)
   })
 
   it('a review that does not take one back does not say so', async () => {
     const t = build({ ...APPROVE, requestRow: null })
     await t.step()
     assert.equal(t.cleared.length, 0)
-    assert.ok(!(t.w.approved()[0]?.body ?? '').includes(WRITTEN_UP_TO_BETA_25.tookBack))
+    assert.ok(!(t.w.approved()[0]?.body ?? '').includes(TOOK_BACK))
   })
 
   const stays: [string, Setup][] = [
@@ -334,10 +359,7 @@ describe('a review that shows the problems gone takes the request back first', (
       assert.equal(t.cleared.length, 1, answer.kind)
       assert.deepEqual(t.w.approved(), [], answer.kind)
       assert.equal(t.w.commented().length, 1, answer.kind)
-      assert.ok(
-        !(t.w.commented()[0]?.body ?? '').includes(WRITTEN_UP_TO_BETA_25.tookBack),
-        answer.kind,
-      )
+      assert.ok(!(t.w.commented()[0]?.body ?? '').includes(TOOK_BACK), answer.kind)
       assert.deepEqual(t.tookBackLines, [], answer.kind)
       assert.ok(!step.events.some((e) => e.includes('took back')), answer.kind)
     }

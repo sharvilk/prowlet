@@ -209,6 +209,7 @@ function laterApproval(input: HeldApproval, prowletAddress: string | null): Revi
     tookBack: false,
     fixFirst: [],
     alsoFixFirst: [],
+    toAnswer: [],
     questions: [],
     canWait: [],
     nits: [],

@@ -1,14 +1,15 @@
 ### 👀 Nothing found in what was read
 
-12 of 20 files were read in full, the other 8 only in the diff, so this is not approved.
+12 of 19 files were read in full, the other 7 only in the diff, so this is not approved.
 
 <details>
-<summary>About this review · 12 of 20 files read in full</summary>
+<summary>About this review · 12 of 19 files read in full</summary>
 
 Asked for: the engineering team. 7 passes in 3 minutes.
+Nothing to open: `src/billing/types.ts` (deleted)
 Read only in the diff:
 - `tests/billing/`: 5 files
-- `src/billing/`: README.md, types.ts (deleted), index.ts
+- `src/billing/`: README.md, index.ts
 
 </details>
 

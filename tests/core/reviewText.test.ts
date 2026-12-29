@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { isScanHeldBody } from '../../src/core/approvalGates.js'
 import { scrubText } from '../../src/core/findings.js'
 import {
   REDACTED_NOTE,
@@ -26,7 +27,8 @@ const finding = (
   line: number | null,
   more: Partial<TextFinding> = {},
 ): TextFinding => ({
-  title,
+  // as a finding arrives: cleaned, with its backticks and underscores escaped
+  title: scrubText(title, 'line')?.text ?? title,
   path,
   line,
   endLine: null,
@@ -78,6 +80,7 @@ const base: ReviewTextInput = {
   tookBack: false,
   fixFirst: [],
   alsoFixFirst: [],
+  toAnswer: [],
   questions: [],
   canWait: [],
   nits: [],
@@ -104,15 +107,20 @@ const review = (more: Partial<ReviewTextInput>): string =>
   joinReview(reviewBlocks({ ...base, ...more }))
 
 const SOME_UNREAD: ReviewTextInput['read'] = {
-  total: 20,
+  total: 19,
   inFull: 12,
   diffOnly: [
     ...['a', 'b', 'c', 'd', 'e'].map((n) => ({ path: `tests/billing/${n}.test.ts` })),
     { path: 'src/billing/README.md' },
-    { path: 'src/billing/types.ts', mark: 'deleted' },
     { path: 'src/billing/index.ts' },
   ],
+  nothingToOpen: [{ path: 'src/billing/types.ts', why: 'deleted' }],
 }
+
+const CLOSED: ReviewTextInput['read']['nothingToOpen'] = [
+  { path: 'src/old.ts', why: 'deleted' },
+  { path: 'logo.png', why: 'binary' },
+]
 
 const CHECKING: ReviewTextInput['notApproved'] = { kind: 'checks_running' }
 
@@ -193,6 +201,11 @@ const CASES: Readonly<Record<string, string>> = {
     fixFirst: [TWICE],
     alsoFixFirst: [LIMIT],
   }),
+  'request-stands-safety-scan': review({
+    result: 'request_stands',
+    fixFirst: [TWICE],
+    scan: { places: null, more: 0 },
+  }),
   'comments-not-ranked': review({
     unranked: true,
     canWait: [NEGATIVE, LIMIT, finding('The retry has no limit', 'src/billing/retry.ts', 12)],
@@ -219,13 +232,42 @@ const CASES: Readonly<Record<string, string>> = {
     passes: passes(1, 2),
   }),
   'merged-with-later-commits': review({ merged: { laterHead: true } }),
+  'merged-with-small-findings': review({
+    merged: { laterHead: false },
+    canWait: [LIMIT],
+    nits: NITS,
+  }),
+  'merged-read-in-part': review({ merged: { laterHead: false }, read: SOME_UNREAD }),
+  'merged-large-nothing-read': review({
+    merged: { laterHead: false },
+    read: {
+      ...BIG,
+      inFull: 0,
+      lightly: 0,
+      inPart: 0,
+      big: { ...BIG.big!, lines: ['Claude stopped answering.'], unread: [], nothingLooked: true },
+    },
+    passes: [],
+    run: null,
+  }),
+  'merged-with-hidden-characters': review({
+    merged: { laterHead: false },
+    hidden: { places: [{ character: 'U+202E', path: 'src/a.ts', line: 3 }], more: 0 },
+  }),
+  'nothing-to-open-beside-read-files': review({
+    read: { ...read(3), nothingToOpen: CLOSED },
+  }),
+  'only-deletes-and-binaries': review({ read: { ...read(0), nothingToOpen: CLOSED } }),
   'asked-for-again': review({ askedAgain: true, result: 'approved' }),
   'request-taken-back-in-a-review': review({ tookBack: true, canWait: [LIMIT] }),
   'set-aside': review({
     setAside: {
       byOwner: 2,
       byNote: 1,
-      cameBack: [{ title: 'The limit counts refused refunds too', severity: 'major' }],
+      cameBack: [
+        { title: 'The limit counts refused refunds too', severity: 'major', raised: 'severity' },
+        { title: 'A token is written to the log', severity: 'minor', raised: 'security' },
+      ],
     },
     canWait: [LIMIT],
   }),
@@ -263,6 +305,37 @@ const CASES: Readonly<Record<string, string>> = {
     read: SOME_UNREAD,
     fixFirst: [TWICE],
     setAside: { byOwner: 2, byNote: 0, cameBack: [] },
+  }),
+  'questions-to-answer-before-merging': review({
+    toAnswer: [TABLE, AMOUNT],
+    canWait: [LIMIT],
+  }),
+  'a-fix-and-questions-to-answer': review({
+    fixFirst: [TWICE],
+    toAnswer: [TABLE, AMOUNT],
+    canWait: [NEGATIVE],
+    passes: passes(1),
+  }),
+  'changes-requested-with-more-to-fix': review({
+    result: 'changes_requested',
+    fixFirst: [TWICE],
+    alsoFixFirst: [NEGATIVE, LIMIT],
+    toAnswer: [TABLE],
+    passes: passes(3),
+  }),
+  'merged-with-a-question-to-answer': review({
+    merged: { laterHead: false },
+    fixFirst: [TWICE],
+    toAnswer: [TABLE],
+  }),
+  'footer-names-some-unread': review({
+    footerStyle: 'names',
+    read: {
+      total: 12,
+      inFull: 11,
+      diffOnly: [{ path: 'src/big.ts' }],
+    },
+    canWait: [LIMIT],
   }),
   'two-files-of-one-name': review({
     fixFirst: [
@@ -389,6 +462,7 @@ function hostile(seed: number): ReviewTextInput {
     footerStyle: pick(['full', 'names', 'one_line']),
     fixFirst: many(),
     alsoFixFirst: many(),
+    toAnswer: many(),
     questions: many(),
     canWait: many(),
     nits: many(),
@@ -434,12 +508,62 @@ describe('a review that does not say what to fix first', () => {
 })
 
 describe('what is said beside the usual sentences', () => {
+  it('says that the scan matched in whatever is posted on an open pull request, and only then', () => {
+    const lists = [{}, { fixFirst: [TWICE] }, { toAnswer: [TABLE] }, { canWait: [LIMIT] }]
+    for (const result of ['comment', 'changes_requested', 'request_stands'] as const) {
+      for (const more of [...lists, { unranked: true, canWait: [LIMIT] }, { read: SOME_UNREAD }]) {
+        const text = (scan: ReviewTextInput['scan']): string =>
+          review({ result, tookBack: true, askedAgain: true, ...more, scan })
+        const said = `${result} ${JSON.stringify(more)}`
+        assert.ok(isScanHeldBody(text({ places: null, more: 0 })), said)
+        assert.ok(isScanHeldBody(text({ places: [{ path: 'a.ts', line: 1 }], more: 2 })), said)
+        assert.equal(isScanHeldBody(text(null)), false, said)
+      }
+    }
+  })
+
   it('names the reading lists that did not finish', () => {
     const text = review({
       passes: [{ lens: 'top-up', found: 0, questions: 0, nits: 0 }],
       unfinishedLists: 2,
     })
     assert.match(text, /top-up \(files were still unread; 2 lists did not finish\)/)
+  })
+
+  it('never says a merged pull request needs no follow-up above a list', () => {
+    const merged = { laterHead: false }
+    for (const listed of [{ canWait: [LIMIT] }, { nits: NITS }, { questions: [TABLE] }]) {
+      const text = review({ merged, ...listed })
+      assert.match(text, /None of the comments needs a follow-up right away\./)
+      assert.doesNotMatch(text, /Nothing needs a follow-up/)
+    }
+    assert.match(review({ merged }), /Nothing needs a follow-up\./)
+  })
+
+  it('does not name a finding\u2019s own place as another one', () => {
+    const own = { path: 'src/api/routes.ts', line: null, endLine: null }
+    const one = finding('No limit', own.path, null, { onLine: false, also: [own] })
+    assert.doesNotMatch(review({ fixFirst: [one] }), /The same goes for/)
+  })
+
+  it('writes no link to a file that the change deletes', () => {
+    const gone = { path: 'src/car/brake.ts', why: 'deleted' as const }
+    const text = review({
+      read: { ...read(1), nothingToOpen: [gone] },
+      canWait: [finding('The caller is left behind', gone.path, 4, { onLine: false })],
+    })
+    assert.match(text, /^- The caller is left behind: `brake\.ts:4`$/m)
+  })
+
+  it('names a few of the files with nothing to open and counts the rest', () => {
+    const many = Array.from({ length: 12 }, (_, n) => ({
+      path: `old/${n}.ts`,
+      why: 'deleted' as const,
+    }))
+    const text = review({ read: { ...read(1), nothingToOpen: many } })
+    assert.match(text, /^Nothing to open: .*`old\/9\.ts` \(deleted\), and 2 more files$/m)
+    const short = review({ read: { ...read(1), nothingToOpen: many }, footerFiles: 0 })
+    assert.match(short, /^Nothing to open: 12 files$/m)
   })
 
   it('says of a merged pull request that the safety scan matched', () => {

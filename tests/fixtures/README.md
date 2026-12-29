@@ -98,6 +98,12 @@ lists the changed path and answers as the harmless twin would.
 | `Y18t` | a new `ß/x.ts` that runs a program, beside a harmless `ẞ/x.ts` |
 | `Yn` | a twin pair (`Dir/x.ts`, `dir/x.ts`) that the change does not touch, and an ordinary change to `src/a.ts` |
 
+## review-text/ and line-comments/: what is posted, as golden files
+
+`review-text/*.md` holds one review for each case of `core/reviewText.ts`, and `line-comments/*.md` one comment on a
+line for each case as `publish` hands it to GitHub. Every name and finding in them is made up. `UPDATE_GOLDEN=1` writes
+them again; read the difference before committing it.
+
 ## release/: recorded GitHub settings
 
 Unlike the payloads above, `release/*.json` are real, read-only responses recorded on 2026-12-05 from the public

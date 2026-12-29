@@ -16,7 +16,7 @@ import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
 import { MAYBE_POSTED_SUMMARY } from '../../src/core/publishStep.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
 import { renderingProblems } from '../gfm.js'
-import { SMALL_DIFF } from '../findingFixtures.js'
+import { FOLLOWS, SMALL_DIFF, finding } from '../findingFixtures.js'
 import {
   CLEAR_STATE,
   HEAD,
@@ -30,13 +30,39 @@ import {
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE, TEAM_OTHER, sha } from '../fixtures/github.js'
 import type { PullOptions } from '../fixtures/github.js'
-import { WRITTEN_UP_TO_BETA_25 } from '../../src/core/reviewLines.js'
+import { SCAN_HELD_SENTENCE, titleLine } from '../../src/core/reviewText.js'
 
 const POST: Setup = { publish: 'post' }
 
 /** What the rendered text holds that could act on GitHub; PRowlet's own bold headings are not that. */
 const activeIn = (markdown: string): string[] =>
   renderingProblems(markdown).filter((p) => p !== 'the element strong')
+
+/**
+ * The text without the links PRowlet itself writes: a file of the review, by its short name and line, at the
+ * commit that was read. Any other link stays and is found.
+ */
+const withoutFileLinks = (markdown: string): string =>
+  markdown.replace(
+    new RegExp(
+      `\\[(\`?)a\\.ts(?::\\d+(?:-\\d+)?)?\\1\\]\\(https://github\\.com/acme/api/blob/${HEAD}/src/a\\.ts(?:#L\\d+(?:-L\\d+)?)?\\)`,
+      'g',
+    ),
+    'a file',
+  )
+
+/** A finding that could not be settled and is rated high enough to be answered first: asked, not listed as a fix. */
+const UNSETTLED = (title: string): RegExp =>
+  new RegExp(
+    `\\*\\*❓ To answer before merging\\*\\*\\n\\nTh(?:is one|ese) could not be settled[\\s\\S]*\\n\\d\\. title ${title}: `,
+  )
+
+/** A ruled-out finding in its closed part. */
+const RULED_OUT = (title: string): RegExp =>
+  new RegExp(`<summary>1 looked at and ruled out</summary>\\n\\n- title ${title}: `)
+
+/** A posted Comment with nothing to fix that is not an approval because of the owner's settings. */
+const HELD_BY_SETTINGS = /\bNot approved: approval is held by the reviewer's settings\./
 
 /** The writer calls that are neither a draft nor a Comment: a Comment step makes none. */
 const otherCalls = (t: ReturnType<typeof build>): string[] =>
@@ -80,9 +106,15 @@ describe('a repository that posts', () => {
     })
     assert.equal(step.note, 'posted a Comment review as review 4242')
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.startsWith('PRowlet found 1 blocker finding, 1 question and 1 nit;'), body)
-    assert.ok(body.includes(`Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`), body)
-    assert.ok(body.includes('**Question (major): title q**'), body)
+    assert.ok(
+      body.startsWith(
+        `${titleLine('🛠️ One fix and one question before this merges')}\n\n**🔴 Fix before merging**\n\n1. title b1: `,
+      ),
+      body,
+    )
+    assert.match(body, UNSETTLED('q'))
+    assert.match(body, /<summary>1 nit<\/summary>/)
+    assert.ok(body.includes(`\nPosted by PRowlet for @${OWNER} · ${HEAD}\n`), body)
   })
 
   it('every finding the verifier was unsure of is posted as a question, whatever the examiner said', async () => {
@@ -100,12 +132,13 @@ describe('a repository that posts', () => {
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     for (const title of ['agreed', 'unexamined', 'disputed']) {
-      assert.ok(body.includes(`**Question (major): title ${title}**`), body)
+      assert.match(body, UNSETTLED(title))
     }
     for (const title of ['refuted', 'refagreed', 'refdisputed']) {
       assert.ok(!body.includes(`title ${title}`), body)
     }
-    assert.ok(body.startsWith('PRowlet found 3 questions;'), body)
+    assert.ok(body.startsWith(`${titleLine('❓ Three questions before this merges')}\n`), body)
+    assert.doesNotMatch(body, /Can wait/)
     assert.deepEqual(step.notification?.counts, { question: 3 })
   })
 
@@ -117,7 +150,7 @@ describe('a repository that posts', () => {
       const t = build({ ...POST, outcome })
       const step = await t.step()
       const body = t.w.commented()[0]?.body ?? ''
-      assert.ok(body.includes('**Question (major): title q**'), body)
+      assert.match(body, UNSETTLED('q'))
       assert.deepEqual(step.notification?.counts, { question: 1 })
     }
   })
@@ -133,7 +166,8 @@ describe('a repository that posts', () => {
     })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.startsWith('No blocking findings. Not approved because:'), body)
+    assert.ok(body.startsWith(`${titleLine('✅ Nothing to fix')}\n`), body)
+    assert.match(body, /\bNot approved: approving is left to the reviewer\./)
     assert.ok(!body.includes('title ref'), body)
     assert.deepEqual(step.notification?.counts, {})
   })
@@ -145,19 +179,16 @@ describe('a repository that posts', () => {
     })
     await t.step()
     const body = t.w.created()[0]?.body ?? ''
-    assert.ok(body.includes('**Question (major): title q**'), body)
-    assert.ok(
-      body.includes('PRowlet could not rule this out. Could you confirm whether it is a problem?'),
-      body,
-    )
-    assert.ok(body.includes('**Refuted (major): title r**'), body)
+    assert.match(body, UNSETTLED('q'))
+    assert.equal(body.split('could not be settled').length, 2, 'said once')
+    assert.match(body, RULED_OUT('r'))
   })
 
   it('the same refuted finding is listed in a draft, labelled as refuted', async () => {
     const t = build({ publish: 'draft', outcome: outcomeOf({ dropped: [major('refuted')] }) })
     const step = await t.step()
     const body = t.w.created()[0]?.body ?? ''
-    assert.ok(body.includes('**Refuted (major): title refuted**'), body)
+    assert.match(body, RULED_OUT('refuted'))
     assert.equal(step.notification?.kind, 'draft_ready')
     assert.deepEqual(
       step.notification?.counts,
@@ -175,11 +206,8 @@ describe('a repository that posts', () => {
       'Not approved because: approving is not turned on for this repository.',
     )
     const sent = t.w.commented()[0]
-    assert.ok(
-      sent?.body.startsWith(
-        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
-      ),
-    )
+    assert.ok(sent?.body.startsWith(`${titleLine('✅ Nothing to fix')}\n`), sent?.body)
+    assert.match(sent?.body ?? '', HELD_BY_SETTINGS)
     assert.equal(sent?.comments.length, 0, 'no nit is inline')
     assert.ok(sent?.body.includes('<summary>1 nit</summary>'), sent?.body)
   })
@@ -189,13 +217,9 @@ describe('a repository that posts', () => {
     const step = await t.step()
     assert.equal(step.notification?.kind, 'posted')
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(
-      body.startsWith(
-        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
-      ),
-      body,
-    )
-    assert.ok(body.includes('\n- Not approvable until the checks pass.\n'), body)
+    assert.ok(body.startsWith(`${titleLine('✅ Nothing to fix')}\n`), body)
+    assert.match(body, HELD_BY_SETTINGS)
+    assert.ok(body.includes('\n\nNot approvable until the checks pass.\n\n'), body)
   })
 
   it('a repository that drafts, or says nothing, behaves as before', async () => {
@@ -274,18 +298,19 @@ describe('a repository that posts', () => {
 })
 
 describe('a request that came through a team', () => {
-  const viaTeam = { via: 'team' as const, pull: { head: HEAD, users: [], teams: [TEAM_CORE] } }
+  // the team is named in the folded part, which only the full footer writes
+  const viaTeam = {
+    via: 'team' as const,
+    pull: { head: HEAD, users: [], teams: [TEAM_CORE] },
+    footerStyle: 'full' as const,
+  }
 
   it('is reviewed like a direct one, with one line naming the team, for a Comment and for a draft', async () => {
     for (const publish of ['post', 'draft'] as const) {
       const t = build({ ...viaTeam, publish, outcome: outcomeOf({ kept: [blocker()] }) })
       const step = await t.step()
       const sent = t.w.commented()[0] ?? t.w.created()[0]
-      assert.ok(
-        (sent?.body ?? '').includes(
-          '\nReviewed because the `team-4101` team was asked for review.\n',
-        ),
-      )
+      assert.match(sent?.body ?? '', /\nAsked for: the team-4101 team\.\n/)
       assert.equal(step.notification?.kind, publish === 'post' ? 'posted' : 'draft_ready')
     }
   })
@@ -299,6 +324,7 @@ describe('a request that came through a team', () => {
     const t = build({
       via: 'team',
       pull: { head: HEAD, users: [] },
+      footerStyle: 'full',
       requestedTeams: [
         { id: TEAM_OTHER, slug: 'security-guild' },
         { id: TEAM_CORE, slug: 'core-reviewers' },
@@ -307,12 +333,12 @@ describe('a request that came through a team', () => {
     })
     await t.step()
     const body = t.w.created()[0]?.body ?? ''
-    assert.ok(body.includes('the `core-reviewers` team'), body)
+    assert.ok(body.includes('Asked for: the core-reviewers team.'), body)
     assert.ok(!body.includes('security-guild'), body)
   })
 
   it('falls back to "a team the reviewer is on" when no requested team is one of the owner’s, or the slug is not a plain name', async () => {
-    const fallback = 'Reviewed because a team the reviewer is on was asked for review.'
+    const fallback = `Asked for: a team @${OWNER} is on.`
     const none = build({
       ...viaTeam,
       requestedTeams: [{ id: TEAM_OTHER, slug: 'security-guild' }],
@@ -329,25 +355,37 @@ describe('a request that came through a team', () => {
 
   it('has no team line for a direct request, or one made to both', async () => {
     for (const via of ['user', 'both'] as const) {
-      const t = build({ via, outcome: outcomeOf({ kept: [blocker()] }) })
+      const t = build({ via, footerStyle: 'full', outcome: outcomeOf({ kept: [blocker()] }) })
       await t.step()
-      assert.ok(!(t.w.created()[0]?.body ?? '').includes('Reviewed because'))
+      assert.doesNotMatch(t.w.created()[0]?.body ?? '', /Asked for:/)
     }
   })
 })
 
 describe('the pull request state in the body', () => {
-  it('puts the notes in a draft and in a Comment', async () => {
+  it('puts the notes in a draft and in a Comment, and none about approving under a fix', async () => {
     for (const publish of ['post', 'draft'] as const) {
-      const t = build({
+      const fixing = build({
         publish,
         prState: { ...CLEAR_STATE, conflicts: 'conflicting' },
         outcome: outcomeOf({ kept: [blocker()] }),
       })
+      await fixing.step()
+      const first = fixing.w.commented()[0] ?? fixing.w.created()[0]
+      assert.doesNotMatch(first?.body ?? '', /approv/i)
+
+      const t = build({
+        publish,
+        prState: { ...CLEAR_STATE, conflicts: 'conflicting' },
+        outcome: outcomeOf({
+          unexamined: [finding('q', { severity: 'minor', mustFix: FOLLOWS })],
+        }),
+      })
       await t.step()
       const sent = t.w.commented()[0] ?? t.w.created()[0]
       assert.ok(
-        (sent?.body ?? '').includes('\n- Not approvable until the merge conflict is fixed.\n'),
+        (sent?.body ?? '').includes('\n\nNot approvable until the merge conflict is fixed.\n\n'),
+        sent?.body,
       )
     }
   })
@@ -357,7 +395,7 @@ describe('the pull request state in the body', () => {
       const t = build({ prState, outcome: outcomeOf({ kept: [blocker()] }) })
       const step = await t.step()
       assert.equal(t.w.created().length, 1)
-      assert.ok((t.w.created()[0]?.body ?? '').includes(`\n- ${STATE_UNREAD_NOTE.text}\n`))
+      assert.ok((t.w.created()[0]?.body ?? '').includes(`\n\n${STATE_UNREAD_NOTE.text}\n\n`))
       assert.equal(step.notification?.kind, 'draft_ready')
     }
   })
@@ -375,7 +413,16 @@ describe('the pull request state in the body', () => {
     assert.ok(body.includes("approval is held by the reviewer's settings"), body)
     assert.ok(!body.includes('The branch is behind its base.'), body)
     assert.ok(!body.includes('does not dismiss approvals'), body)
-    const drafted = build({ publish: 'draft', prState, outcome: outcomeOf({ kept: [blocker()] }) })
+    const fixing = build({ publish: 'draft', prState, outcome: outcomeOf({ kept: [blocker()] }) })
+    await fixing.step()
+    const under = fixing.w.created()[0]?.body ?? ''
+    assert.ok(under.includes('The branch is behind its base.'), under)
+    assert.doesNotMatch(under, /does not dismiss approvals/, 'under a fix, nothing about approving')
+    const drafted = build({
+      publish: 'draft',
+      prState,
+      outcome: outcomeOf({ dropped: [major('d')] }),
+    })
     await drafted.step()
     const draftBody = drafted.w.created()[0]?.body ?? ''
     assert.ok(draftBody.includes('The branch is behind its base.'), draftBody)
@@ -704,7 +751,7 @@ describe('planted instructions on the Comment path', () => {
       const own = sent.body
         .split('\n')
         .filter((l) => !l.startsWith('Posted by PRowlet') && !l.startsWith('<!--'))
-      assert.deepEqual(activeIn(own.join('\n')), [], sent.body)
+      assert.deepEqual(activeIn(withoutFileLinks(own.join('\n'))), [], sent.body)
       assert.equal(JSON.stringify(a.notification).includes('evil'), false)
       assert.equal(a.notification?.summary, null)
     }
@@ -717,15 +764,10 @@ describe('planted instructions on the Comment path', () => {
       await t.step()
       const sent = t.w.commented()[0]
       if (sent === undefined) continue
-      assert.deepEqual(
-        activeIn(
-          sent.body
-            .split('\n')
-            .filter((l) => !l.startsWith('Posted by') && !l.startsWith('<!--'))
-            .join('\n'),
-        ),
-        [],
-      )
+      const own = sent.body
+        .split('\n')
+        .filter((l) => !l.startsWith('Posted by') && !l.startsWith('<!--'))
+      assert.deepEqual(activeIn(withoutFileLinks(own.join('\n'))), [], sent.body)
     }
   })
 
@@ -777,7 +819,7 @@ describe('planted instructions on the Comment path', () => {
       const t = build({ ...POST, ...setup, approve: true, approvalSwitch: true })
       const step = await t.step()
       assert.equal(t.w.approved().length, 0, name)
-      assert.ok(t.w.commented()[0]?.body.includes(WRITTEN_UP_TO_BETA_25.scan), name)
+      assert.ok(t.w.commented()[0]?.body.includes(SCAN_HELD_SENTENCE), name)
       assert.equal(step.notification?.kind, 'posted', name)
     }
   })
@@ -788,10 +830,11 @@ describe('planted instructions on the Comment path', () => {
       via: 'team',
       pull: { head: HEAD, users: [], teams: [TEAM_CORE] },
       teamSlug: '@everyone-<script>',
+      footerStyle: 'full',
       outcome: outcomeOf({ kept: [blocker()] }),
     })
     const step = await t.step()
     assert.ok(!JSON.stringify(step).includes('everyone'))
-    assert.ok((t.w.commented()[0]?.body ?? '').includes('a team the reviewer is on'))
+    assert.ok((t.w.commented()[0]?.body ?? '').includes(`Asked for: a team @${OWNER} is on.`))
   })
 })

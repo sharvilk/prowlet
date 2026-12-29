@@ -25,6 +25,7 @@ import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
   CATEGORIES,
+  LIMITS,
   NO_SIGNALS,
   SEVERITIES,
   isAboveNit,
@@ -71,6 +72,8 @@ export type EarlierFinding = {
   wasOutside?: true
   title: string
   body: string
+  /** The one sentence that says what to change, when that review kept one. Of two findings joined into one, only the kept one's. */
+  fix?: string
   lens: LensName
   /** It said the change does not do what the pull request claims. */
   claim: boolean
@@ -143,6 +146,12 @@ function prose(text: string, fallback: string): string {
 const KIND_RANK: Record<EarlierKind, number> = { blocking: 3, refuted: 2, lowered: 1, question: 0 }
 const LENS_WEIGHT = (lens: LensName): number =>
   lens === 'security' ? 2 : lens === 'intent' ? 1 : 0
+
+/** A stored fix read again as it may be shown; absent when the record has none that can be. */
+function storedFix(fix: unknown): { fix?: string } {
+  const text = typeof fix === 'string' ? (scrubText(fix, 'line')?.text ?? '') : ''
+  return text === '' || text.length > LIMITS.fix ? {} : { fix: text }
+}
 
 /** A body with its whitespace collapsed, for telling a repeated finding from another problem under the same title. */
 const bodyWords = (body: string): string => body.replace(/\s+/g, ' ').trim()
@@ -319,6 +328,7 @@ export function earlierFindingsOf(
         : {}),
       title,
       body: prose(rest.join('\n').trim() === '' ? first : rest.join('\n').trim(), FALLBACK_BODY),
+      ...storedFix(kept.fix),
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
       claim: kept.claim === true,
       verified: verdictsKept && kept.verdict === 'confirmed',
@@ -458,22 +468,24 @@ export function joinLinkedEarlier(
 
 /** What the follow-up pass is shown of each earlier finding. */
 export const forFollowup = (earlier: readonly EarlierFinding[]): EarlierForPrompt[] =>
-  earlier.map(({ id, severity, category, path, title, body, outside, parts }) => ({
+  earlier.map(({ id, severity, category, path, title, body, fix, outside, parts }) => ({
     id,
     severity,
     category,
     path,
     title,
     body,
+    ...(fix === undefined ? {} : { fix }),
     ...(outside === undefined ? {} : { file: outsideFileNote(outside) }),
     ...(parts === undefined
       ? {}
       : {
-          also: parts.slice(1).map(({ severity, path, title, body, outside }) => ({
+          also: parts.slice(1).map(({ severity, path, title, body, fix, outside }) => ({
             severity,
             path,
             title,
             body,
+            ...(fix === undefined ? {} : { fix }),
             ...(outside === undefined ? {} : { file: outsideFileNote(outside) }),
           })),
         }),
@@ -839,6 +851,7 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     endLine: null,
     title: earlier.title,
     body: earlier.body,
+    ...(earlier.fix === undefined ? {} : { fix: earlier.fix }),
     evidence: null,
     suggestion: null,
     ...(earlier.claim ? { claim: true } : {}),

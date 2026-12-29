@@ -1,6 +1,6 @@
 ### 👀 This needs a person
 
-Some text in this pull request reads like an order to an AI reviewer, so it is not approved. Most such matches are ordinary words.
+Some text in this pull request reads like an order to an AI reviewer or holds hidden characters, so it is not approved. Most such matches are ordinary words.
 
 **👀 Where to look**
 
