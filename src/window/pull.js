@@ -545,10 +545,19 @@ function figures(doc) {
   const attempt = detail?.attempt ?? null
   const cells = compact([
     typeof job?.waitedMs === 'number'
-      ? { label: 'Waited', value: durationWords(job.waitedMs), note: 'request to start' }
+      ? {
+          label: 'Waited',
+          value: durationWords(job.waitedMs),
+          // a job still in line has not started, so its wait is still growing
+          note: ['queued', 'backlog'].includes(job.state) ? 'so far' : 'request to start',
+        }
       : null,
     typeof job?.tookMs === 'number'
-      ? { label: 'Took', value: durationWords(job.tookMs), note: 'start to end' }
+      ? {
+          label: 'Took',
+          value: durationWords(job.tookMs),
+          note: job.state === 'reviewing' ? 'so far' : 'start to end',
+        }
       : null,
     cost === null
       ? null
@@ -558,7 +567,7 @@ function figures(doc) {
       : {
           label: 'Output',
           value: number(tokens),
-          note: attempt === null ? 'output tokens' : `output tokens, attempt ${attempt}`,
+          note: attempt === null ? 'output tokens' : `tokens, attempt ${attempt}`,
         },
     tokens === null && attempt !== null ? { label: 'Attempt', value: String(attempt) } : null,
   ])
@@ -647,7 +656,7 @@ function filesPanel(detail) {
     shareBar(shares, total),
     h(
       'ul',
-      { class: 'legend' },
+      { class: 'file-legend' },
       shares.map(([tone, words, n]) =>
         h(
           'li',

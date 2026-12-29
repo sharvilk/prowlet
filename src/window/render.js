@@ -77,6 +77,7 @@ const SVG_ATTRIBUTES = new Set([
   'height',
   'transform',
   'd',
+  'x',
   'x1',
   'y1',
   'x2',

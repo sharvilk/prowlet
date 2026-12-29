@@ -128,6 +128,32 @@ main > .page-head:has(+ .pull-screen) .page-title {
   min-width: 0;
 }
 
+/* The chips under the title read as the table labels do */
+.pull-screen .meta .tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 21px;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: 6px;
+  font: 500 11.5px var(--font-sans);
+}
+
+/* Dismiss and Remember are quiet beside the finding they are about */
+.pull-screen .finding-actions {
+  gap: 2px;
+  margin: 7px 0 0 calc(-1 * var(--space-8));
+}
+.pull-screen .finding-actions .btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+.pull-screen .finding-actions .btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
 /* The main card */
 .pr-main {
   min-width: 0;
@@ -488,18 +514,18 @@ main > .page-head:has(+ .pull-screen) .page-title {
   fill: var(--pink-strong);
   background: var(--pink-strong);
 }
-.legend {
+.file-legend {
   list-style: none;
   margin: var(--space-8) 0 0;
   padding: 0 15px;
 }
-.legend li {
+.file-legend li {
   display: flex;
   align-items: center;
   gap: var(--space-8);
   padding: 2px 0;
 }
-.legend li b {
+.file-legend li b {
   margin-left: auto;
   font-weight: 500;
 }

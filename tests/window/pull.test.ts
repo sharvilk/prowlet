@@ -1736,3 +1736,44 @@ describe('a large review on the page', () => {
     assert.ok(!read().includes('earlier review'))
   })
 })
+
+describe('the figures beside a review', () => {
+  const figures = (job: Record<string, unknown>): string => {
+    const nodes = view({ jobs: [{ id: 1, headSha: HEAD, at: '2026-11-25T20:36:00.000Z', ...job }] })
+    return textOf(nodesOf(nodes, (n) => n.attrs['aria-label'] === 'This review')[0] as Node)
+  }
+
+  it('says how long the job waited and took by the clock, and what it cost', () => {
+    const said = figures({
+      state: 'done',
+      waitedMs: 720_000,
+      tookMs: 540_000,
+      costUsd: 3.88,
+      costPartial: true,
+    })
+    assert.ok(said.includes('Waited12 minutesrequest to start'), said)
+    assert.ok(said.includes('Took9 minutesstart to end'), said)
+    assert.ok(said.includes('$3.88+'), said)
+  })
+
+  it('says a figure of a job still under way is so far, and leaves out one that was not recorded', () => {
+    const said = figures({ state: 'reviewing', waitedMs: null, tookMs: 360_000 })
+    assert.ok(said.includes('Took6 minutesso far'), said)
+    assert.equal(said.includes('Waited'), false)
+  })
+
+  it('draws what would fix a finding after its explanation, when the record kept it', () => {
+    const finding = (detail().findings as Record<string, unknown>[])[0]
+    const card = (fix: unknown): string =>
+      textOf(
+        nodesOf(
+          view({ detail: detail({ findings: [{ ...finding, fix }] }) }),
+          (n) => n.tag === 'article',
+        )[0] as Node,
+      )
+    assert.ok(
+      card('Stop after three tries.').includes('What would fix it: Stop after three tries.'),
+    )
+    assert.equal(card(undefined).includes('What would fix it'), false)
+  })
+})
