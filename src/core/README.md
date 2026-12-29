@@ -7940,6 +7940,10 @@ still shows unread is asked for once more.
 | asks for one file (`TOPUP_MAX_ASKS`) | 2 | a model that skipped a file twice is unlikely to open it a third time |
 | failed passes in a row (`TOPUP_FAILURES_IN_A_ROW`) | 2 | something is wrong with the engine or the machine, and each try costs time and money |
 
+Under `for_approval` a major or a blocker that a list itself reports ends the reading too, although the verifier, which
+runs afterwards, may yet lower or drop it: the review then ends with the files it had not opened named, and is not
+approved.
+
 Under `for_approval` every pass first asks whether an approval can still come of it. It cannot once a file that has
 been asked for twice is still unread, or once the passes left cannot hold what is unread, and then no pass starts; in a
 large review no other part's lists start either. Documents and tests that the reading pass could still open (at most
@@ -7985,8 +7989,9 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
   list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
 - What counts as read comes from the Reads alone. A file a pass opened without being asked counts too, and is dropped
   from the lists still to run.
-- A failed pass costs coverage, not the review: its files are asked for again if they have not been asked for twice, else
-  they stay reported as read from the diff only. The job is not retried, so the lenses are not paid for twice. The failed
+- A failed pass costs coverage, not the review: its files are asked for again if the top-up gets to its second set of
+  lists (it does not after two failed lists in a row, a list that ran out of money, or once no approval or no money is
+  left for more), else they stay reported as read from the diff only. The job is not retried, so the lenses are not paid for twice. The failed
   pass is still charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole
   share; with no budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
   still counts toward `forbidden_tool_attempt` and ends the top-up.
