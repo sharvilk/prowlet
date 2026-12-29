@@ -12,12 +12,13 @@ import {
   onlyChecksRunning,
   publicNotApprovedSentence,
   publicStateLines,
+  saysWhyHeld,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { SEVERITIES, isAboveNit } from './findings.js'
 import { codePointLabel } from './pretrust.js'
 import type { ScanStop, ScanStops } from './pretrust.js'
-import { CHECKS_RUNNING_CLAUSE } from './prState.js'
+import { CHECKS_RUNNING_CLAUSE, withoutWait } from './prState.js'
 import type { StateNote } from './prState.js'
 import type {
   CleanedFinding,
@@ -58,6 +59,8 @@ export type TextSource = {
   merged: Merged | null
   headline: Headline
   notApproved: NotApprovedWhy | 'unspecified'
+  /** The first approval gate that does not hold, for a review whose decision gave no reason. */
+  heldBy?: NotApprovedWhy
   /** An approval is held for when running checks pass, and nothing known now ends it otherwise. */
   approvalFollows?: true
   findings: PublishFindings
@@ -359,6 +362,23 @@ const waitsForChecks = (input: TextSource, posted: boolean): boolean =>
 const checksRunning = (input: TextSource): NotApproved =>
   input.approvalFollows ? { kind: 'checks_running', follows: true } : { kind: 'checks_running' }
 
+/** The gate's reason as a Comment says it: in the author's words when it is posted, in the owner's in a draft. */
+function gateReason(
+  input: TextSource,
+  posted: boolean,
+  why: NotApprovedWhy | 'unspecified',
+): NotApproved {
+  if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
+    return { kind: 'unread' }
+  }
+  return {
+    kind: 'because',
+    reason: posted
+      ? publicNotApprovedSentence(why, input.stateNotes, input.howRead?.outOfMoney)
+      : notApprovedSentence(why, input.stateNotes),
+  }
+}
+
 /** Why a Comment is not an approval, in the words its reader may be told; null when it is not to be said. */
 function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): NotApproved | null {
   const why = input.notApproved
@@ -368,24 +388,21 @@ function notApprovedOf(input: TextSource, posted: boolean, fixing: boolean): Not
     if (second !== null || fixing) return second
     if (waitsForChecks(input, posted)) return checksRunning(input)
     // asked for again, nothing waits: the checks are the reason and no approval is promised
-    const onlyChecks = posted && why === 'state' && onlyChecksRunning(input.stateNotes)
-    return onlyChecks ? { kind: 'because', reason: CHECKS_RUNNING_CLAUSE } : null
+    if (posted && why === 'state' && onlyChecksRunning(input.stateNotes)) {
+      return { kind: 'because', reason: CHECKS_RUNNING_CLAUSE }
+    }
+    const held = why === 'unspecified' ? input.heldBy : why
+    return posted && held !== undefined && saysWhyHeld(held)
+      ? gateReason(input, posted, held)
+      : null
   }
   if (input.headline !== 'short') return null
   // with a scan match the reason is said on its own; the owner's own review, or their being taken off the reviewers,
   // is between the owner and PRowlet
   if (input.scanHold !== null || why === 'own_review' || why === 'taken_off') return null
   if (second !== null) return second
-  if ((why === 'unread' || why === 'big_unopened') && input.notOpened.length > 0) {
-    return { kind: 'unread' }
-  }
   if (waitsForChecks(input, posted)) return checksRunning(input)
-  return {
-    kind: 'because',
-    reason: posted
-      ? publicNotApprovedSentence(why, input.stateNotes, input.howRead?.outOfMoney)
-      : notApprovedSentence(why, input.stateNotes),
-  }
+  return gateReason(input, posted, why)
 }
 
 /**
@@ -406,8 +423,16 @@ function notesOf(
     if (lead?.kind === 'checks_running') return note.because !== CHECKS_RUNNING_CLAUSE
     return note.because === undefined || !said.split('; ').includes(note.because)
   })
-  if (!posted) return kept.map((note) => note.text)
-  const lines = publicStateLines(kept, said)
+  // an approval follows a short Comment the state alone holds back; no other review may say that one waits
+  const waits =
+    posted &&
+    input.headline === 'short' &&
+    input.notApproved === 'state' &&
+    input.approvalFollows === true &&
+    (input.again ?? 0) === 0
+  const notes = waits ? kept : kept.map((note) => ({ ...note, text: withoutWait(note.text) }))
+  if (!posted) return notes.map((note) => note.text)
+  const lines = publicStateLines(notes, said)
   return fixing ? lines.filter((line) => !/approv/i.test(line)) : lines
 }
 

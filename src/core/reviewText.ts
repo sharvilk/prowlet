@@ -214,7 +214,7 @@ export const REDACTED_NOTE =
 const UNLINKED_NOTE = 'This review is long, so its places are not linked.'
 /** The words with which the sentences under the title count what was read. */
 const IN_FULL = 'read in full'
-const COUNTS_READ = /read in full|nothing of it was read/
+const COUNTS_READ = /read in full|nothing of it was read|read only in the diff\./
 const MAX_FOLDERS = 12
 const MAX_NAMED_IN_FOLDER = 3
 const MAX_NAMED_PLACES = 2
@@ -489,6 +489,18 @@ function lastTime(since: ReviewTextInput['since']): string | null {
   return still === null ? gone : `${gone} ${still}`
 }
 
+/** That files left to the diff hold the approval, with how many where they can be counted. */
+function unreadSentence({ total, inFull, big, nothingToOpen }: ReadAmount): string {
+  const only = total - inFull
+  if (big !== undefined || only <= 0) {
+    return 'Not approved: some changed files were reviewed from the diff only.'
+  }
+  if (inFull === 0) return 'Not approved: no changed file was read in full.'
+  // files with nothing to open are changed ones too, and are not among these
+  const files = nothingToOpen?.length ? 'files' : 'changed files'
+  return `Not approved: ${only} of the ${total} ${files} ${plural(only, 'was', 'were')} read only in the diff.`
+}
+
 function notApprovedSentences(input: ReviewTextInput): string | null {
   const why = input.notApproved
   // nobody can approve their own pull request, and a merged or approved one has nothing left to say of it
@@ -501,9 +513,7 @@ function notApprovedSentences(input: ReviewTextInput): string | null {
   if (why.kind === 'second_reading') {
     return 'Not approved: the second, deeper reading did not finish. Ask for the review again to run it.'
   }
-  if (why.kind === 'unread') {
-    return 'Not approved: some changed files were reviewed from the diff only.'
-  }
+  if (why.kind === 'unread') return unreadSentence(input.read)
   return `Not approved: ${why.reason}.`
 }
 

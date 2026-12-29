@@ -398,7 +398,14 @@ describe('an approval with comments', () => {
     })
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
-    assert.ok(t.w.commented()[0]?.body.startsWith(ONE_CAN_WAIT), t.w.commented()[0]?.body)
+    assert.ok(
+      t.w
+        .commented()[0]
+        ?.body.startsWith(
+          `${ONE_CAN_WAIT.trimEnd()} Not approved: approving is left to the reviewer.\n\n`,
+        ),
+      t.w.commented()[0]?.body,
+    )
     assert.match(step.notification?.summary ?? '', /Not approved because/)
     assert.equal(step.outcome?.holdsApproval, undefined)
   })

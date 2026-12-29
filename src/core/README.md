@@ -3020,6 +3020,33 @@ and an unknown requirement matters only while the branch may be behind. Each blo
 (running checks alone: `Not approved yet: the checks are still running. If they pass and nothing else has changed, an
 approval follows.` where an approval is held for them, else `Not approved: the checks are still running.`). The note the lead has already said is not listed again, and where something has to be fixed first
 neither the reason nor any note about approving is written: the title is the reason.
+
+**A Comment that lists findings and has nothing to fix first** names what holds its approval too, so its author does not
+wait for one that cannot come:
+
+```text
+ the decision gave a reason ──────────────────────────────┐
+ it gave none ──► approvalWhy (the same gates) ─► heldBy ─┴─► saysWhyHeld? ─► "Not approved: ..." under the title
+                                                                                and, for heldBy, the owner's notice
+```
+
+| Reason | What a posted Comment with findings says |
+| --- | --- |
+| `unread`, `big_unopened` | `Not approved: 5 of the 22 changed files were read only in the diff.`, which takes the place of the sentence that counts the files read (a large pull request: the sentence for its reason) |
+| `label`, `closed`, `base_moved`, `head_moved`, `request_standing` | the reason's own sentence |
+| `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
+| the other `big_*` | what a short Comment says of a large pull request |
+| `light_read`, `not_reread` | the second-reading sentences, where the decision itself gave the reason |
+| `state` | checks alone: the checks sentence; otherwise the state notes are listed |
+| `scan_signal`, `hidden_in_code` | the review opens with them |
+| `switch_off`, `owner_switch_off`, `not_opted_in`, `not_posting`, `paused`, `skipped`, `stale_rule`, `own_review`, `taken_off` | nothing: these are the owner's own matters |
+
+`heldBy` only words the review and the notice (`Not approved because: ...`, after what the line says otherwise). It
+decides nothing: no verdict, hold or request reads it.
+
+A state note that says an approval waits (`; approval waits for them.`) keeps those words only under a short Comment
+that the state alone holds back and an approval follows. Everywhere else, a draft included, the claim is cut
+(`withoutWait` in `prState.ts`).
 The stale-approval notes block only where the repository has not accepted the rule (`stateNotes(state, acknowledged)`);
 `stateBlocks(state)` is the state-only list the gate uses.
 
@@ -8932,6 +8959,8 @@ letters, digits, `.`, `_` and `-` (any other name reads "a required workflow").
 | `behind` unknown, unless `requiresUpToDate` is `no` | `Whether the branch is behind its base could not be read.` |
 | `requiresUpToDate` unknown | `Whether the base requires an up-to-date branch could not be read.` |
 | `staleApprovalRule` `off` / `unreadable` | `The base branch does not dismiss approvals when new commits are pushed.` / `Whether the base branch dismisses approvals on new commits could not be read.` |
+The words `; approval waits for ...` are written only where an approval follows; see "A Comment that lists findings and
+has nothing to fix first".
 
 ### Worked example
 

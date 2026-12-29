@@ -279,7 +279,9 @@ and the same sentence stood under every open question. So:
 - The reason it is not approved is said once, in the sentence under the title, and not at all where something has to be
   fixed first: then the title is the reason.
 - It never says "I". The review is posted in your name, and PRowlet read the code.
-- It never promises an approval, and it never says an approval waits while something has to be fixed.
+- It never promises an approval. It says an approval waits only where one will follow.
+- A review with nothing to fix that is not approved says why, so its author does not wait for an approval that cannot
+  come. The owner's own settings are not named.
 
 **Turned down.** A severity word on every line: the section a finding stands in already says how urgent it is, and a
 reader acts on that. A list of every check with its zeros ("security: 0"): the footer says in words what was checked,

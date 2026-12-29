@@ -340,6 +340,8 @@ type Shared = {
   stateNotes: readonly StateNote[]
   /** An approval is held for when running checks pass; only then does the review say that one follows. */
   approvalFollows?: true
+  /** The first approval gate that does not hold, for a review whose decision gave no reason. */
+  heldBy?: NotApprovedWhy
   /** How the earlier findings stand; absent when the pull request had none. */
   since?: Since
   /** Set when the owner was asked only through a team: that team's plain slug, or null when there is none to name. */
@@ -1170,6 +1172,7 @@ function readInput(given: PublishInput): ReadInput | null {
       diagrams,
       stateNotes,
       approvalFollows,
+      heldBy,
       since,
       team,
       beforeSubmit,
@@ -1405,6 +1408,9 @@ function readInput(given: PublishInput): ReadInput | null {
       scanHold: scanHold === undefined ? null : { places: readScan(scanHold['places']) },
       stateNotes: notes,
       ...(approvalFollows === true ? { approvalFollows: true as const } : {}),
+      ...(NOT_APPROVED_WHY.includes(heldBy as NotApprovedWhy)
+        ? { heldBy: heldBy as NotApprovedWhy }
+        : {}),
       ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,

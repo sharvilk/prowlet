@@ -154,6 +154,17 @@ function facts(): Facts {
         ] as const)
       : 'unspecified',
     ...(chance(0.5) ? { approvalFollows: true as const } : {}),
+    // the gate holds on unread files only where some were left unread
+    ...(chance(0.4)
+      ? {
+          heldBy: pick([
+            skipped.length > 0 ? 'unread' : 'lens',
+            'label',
+            'state',
+            'not_opted_in',
+          ] as const),
+        }
+      : {}),
     findings: {
       blocking,
       questions,
@@ -441,6 +452,14 @@ const SENTENCES: Row[] = [
     /^Not approved: some changed files were reviewed from the diff only\.$/,
     (t) => notApproved(t) && !t.readAll,
   ],
+  [
+    /^Not approved: (\d+) of the (\d+) (?:changed )?files (?:was|were) read only in the diff\.$/,
+    (t, m) =>
+      notApproved(t) &&
+      num(m[1] as string) === t.total - t.inFull &&
+      num(m[2] as string) === t.total,
+  ],
+  [/^Not approved: no changed file was read in full\.$/, (t) => notApproved(t) && t.inFull === 0],
   [/^Not approved: .+\.$/, (t) => notApproved(t)],
   [/^Looks good\.$/, (t) => t.source.headline.startsWith('approved')],
   [
@@ -646,8 +665,18 @@ const LINES: Row[] = [
     (t) => !t.readAll,
   ],
   [
-    /^(?:Checks are still running; approval waits for them\.|Not approvable until the merge conflict is fixed\.)$/,
+    /^(?:Checks are still running\.|Not approvable until the merge conflict is fixed\.)$/,
     (t) => t.source.stateNotes.length > 0,
+  ],
+  // that an approval waits is said only of a short Comment the state holds back and an approval follows
+  [
+    /^Checks are still running; approval waits for them\.$/,
+    (t) =>
+      t.posted &&
+      t.source.headline === 'short' &&
+      t.source.notApproved === 'state' &&
+      t.source.approvalFollows === true &&
+      (t.source.again ?? 0) === 0,
   ],
   [/^- `Old \d+`.*$/, () => true],
 ]
@@ -722,7 +751,9 @@ describe('every sentence of a review is true of its facts', () => {
       const lead = blocks.find((b) => b.kind === 'lead')
       if (
         !t.readAll &&
-        !/read in full|nothing of it was read/.test(lead?.kind === 'lead' ? lead.text : '')
+        !/read in full|read only in the diff|nothing of it was read/.test(
+          lead?.kind === 'lead' ? lead.text : '',
+        )
       ) {
         fail(
           `not said that not all was read: ${one.source.headline}${t.merged ? ' merged' : ''}`,

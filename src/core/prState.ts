@@ -305,6 +305,10 @@ const CONFLICT_NOTES: Readonly<Record<Exclude<Conflicts, 'clean'>, StateNote>> =
   ),
 }
 
+/** A state note's sentence without its claim that an approval waits, for a review no approval follows. */
+export const withoutWait = (text: string): string =>
+  text.replace(/; approval waits for (?:them|it)\.$/, '.')
+
 /** The clause of the note for checks that are still running; a Comment whose only blocking note says exactly this waits for them. */
 export const CHECKS_RUNNING_CLAUSE = 'the checks are still running'
 

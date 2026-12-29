@@ -82,14 +82,18 @@ import {
   REQUEST_STANDING_WAIT_CLAUSE,
   approvalBlock,
   approvalFactsNow,
+  notApprovedSentence,
   onSkipList,
+  saysWhyHeld,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
+import { fixFirstIds } from './reviewTextInput.js'
 import {
   FORBIDDEN_TOOL_REASON,
   NEEDS_YOU_SUMMARIES,
   decideWithSwitch,
+  approvalWhy,
   isOwnPull,
   heldByScan,
   noteAsideHolds,
@@ -695,6 +699,18 @@ function mayApprove(p: Plan, settings: DecisionInput['approval']): boolean {
   return why !== undefined && (liftsByItself(why) || why === 'unreadable')
 }
 
+/** What holds the approval of findings the decision gave no reason for; it only words the review and the notice. */
+function heldByOf(
+  decision: Decision,
+  policyInput: PolicyInput,
+  approvalEnabled: boolean,
+): { heldBy?: NotApprovedWhy } {
+  if (decision.kind !== 'comment' || decision.reason !== 'findings') return {}
+  if (decision.notApproved !== undefined) return {}
+  const why = approvalWhy(policyInput, approvalEnabled)
+  return why === null ? {} : { heldBy: why }
+}
+
 type Plan = {
   decision: Decision
   /** The pull request is the owner's own, by the queued job's author or by the one GitHub gives now. */
@@ -740,6 +756,8 @@ type Plan = {
   merged?: boolean
   /** The review's verdict, which a hold that waits for running checks keeps to decide the minors rule again. */
   verdict?: ReviewVerdict
+  /** The first approval gate that does not hold, for a Comment that lists findings and was given no reason. */
+  heldBy?: NotApprovedWhy
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
@@ -985,6 +1003,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
     ...(own && scanVerdict(preTrust) === 'unread' ? { scanUnread: true as const } : {}),
     // no second reading is paid for a review that may only comment, and that is then what is said of it
     ...(details.pull.merged ? { merged: true } : {}),
+    ...heldByOf(settled, policyInput, codeSwitch(input.approval.switchOverride)),
     ...(details.pull.merged || details.pull.headSha === job.headSha
       ? {}
       : { headMoved: true as const }),
@@ -1941,6 +1960,17 @@ function approvalFollows(input: PublishStepInput, p: Plan): boolean {
   return !noteHolds && keptHold(input, p, 'state', true).holds
 }
 
+/** The owner's words for what holds a Comment with nothing to fix first; empty where the Comment names nothing. */
+function heldClause(input: PublishStepInput, p: Plan): string {
+  if (p.heldBy === undefined || !saysWhyHeld(p.heldBy)) return ''
+  const fix = fixFirstIds({
+    fixFirst: input.fixFirst !== false,
+    headline: 'findings',
+    findings: p.findings,
+  })
+  return fix.size > 0 ? '' : `${REASON_PREFIX}${notApprovedSentence(p.heldBy, [])}.`
+}
+
 export const OWN_POSTED_NOTICE = 'PRowlet posted its review of your own pull request.'
 
 /** The notice for a posted review of the owner's own: that it was posted, what to fix first and what the safety rules met. */
@@ -1988,10 +2018,13 @@ function posted(
     p,
   )
   // said on its own where the summary is about something else
-  const told =
+  const finished =
     budgetClause === '' || said?.includes(budgetClause) === true
       ? said
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
+  // the reason the Comment itself names where the decision gave none follows what the line says otherwise
+  const held = notApprovedText === undefined ? heldClause(input, p) : ''
+  const told = held === '' ? finished : wholeWords([finished, held].filter(Boolean).join(' '))
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -2321,6 +2354,7 @@ async function liveEffect(
     ...(answers === undefined ? {} : { answers }),
     reviewedHead: job.headSha,
     ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
+    ...(p.heldBy === undefined ? {} : { heldBy: p.heldBy }),
     again: job.asked,
     ...(tookBack ? { tookBack: true as const } : {}),
     job: { repo, number: job.number, head: job.headSha },

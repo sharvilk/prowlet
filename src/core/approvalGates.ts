@@ -219,6 +219,24 @@ export const NOT_APPROVED_VOICE: Readonly<
   approval_failed: 'left_to_reviewer',
 }
 
+/** Reasons a Comment that lists findings leaves unsaid: the owner's private matters, and those it says another way. */
+const UNSAID: ReadonlySet<NotApprovedWhy> = new Set<NotApprovedWhy>([
+  'own_review',
+  'taken_off',
+  // each says itself: the scan and the hidden characters open the review, the state notes are listed under it
+  'scan_signal',
+  'hidden_in_code',
+  'state',
+  // said only where the reading is what holds the approval, which the decision then says itself
+  'light_read',
+  'not_reread',
+  'unspecified',
+])
+
+/** Whether a Comment that lists findings, none of which must be fixed, names this as what holds its approval. */
+export const saysWhyHeld = (why: NotApprovedWhy): boolean =>
+  NOT_APPROVED_VOICE[why] !== 'settings' && !UNSAID.has(why)
+
 export type ApprovalGateFacts = {
   /** The switch in code, or the override a test passes. */
   codeSwitch: boolean
