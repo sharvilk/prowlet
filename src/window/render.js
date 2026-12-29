@@ -1863,8 +1863,9 @@ function reviewingWords(health, fresh, since) {
 export function statusBarView(health, fresh = null) {
   const bar = barState(health, fresh !== null && fresh.stale)
   // when something waits on you, a running service's first word is the owl's: that is the news
-  const state =
-    bar.class === 'running' && fresh?.needs ? { word: fresh.needs, class: 'needs' } : bar
+  // the owl's words come from the last full read: after one that failed they would claim what may have ended
+  const needs = fresh?.readFailed === true ? null : fresh?.needs
+  const state = bar.class === 'running' && needs ? { word: needs, class: 'needs' } : bar
   const q = health.queue
   const cost = health.today.costUsd
   const seg = (text, cls = 'sb-seg', title = null) => h('span', { class: cls, title }, text)
@@ -2112,7 +2113,7 @@ const wayBack = (mark, name, what, button = null) =>
   )
 
 /** The screen of a window whose session ended: the two ways back, with the terminal's command to copy. */
-export function signedOutView() {
+export function signedOutView({ mac = isMac() } = {}) {
   return [
     ...messageView(
       'Open PRowlet again',
@@ -2122,7 +2123,8 @@ export function signedOutView() {
     h(
       'ul',
       { class: 'card reconnect' },
-      wayBack('home', 'From the menu bar', 'Click the owl, then Open PRowlet.'),
+      // the menu bar exists on macOS only
+      mac ? wayBack('home', 'From the menu bar', 'Click the owl, then Open PRowlet.') : null,
       wayBack(
         'activity',
         'From a terminal',

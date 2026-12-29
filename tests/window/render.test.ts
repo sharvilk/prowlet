@@ -2616,6 +2616,15 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.equal(first({}, 'Needs you, reviewing'), 'Needs you, reviewing')
       assert.equal(first({ paused: { by: 'you', since: null } }, 'Needs you'), 'Paused')
     })
+
+    it("does not repeat the owl's word from before a read that failed: it says a review runs", () => {
+      const view = render.statusBarView(health, {
+        ...fresh,
+        readFailed: true,
+        needs: 'Needs you, reviewing',
+      })
+      assert.equal(build(view).texts[0], 'Running')
+    })
   })
 
   describe('the top bar buttons', () => {
@@ -2986,7 +2995,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
         NOW,
       ),
     )
-    assert.match(one, /· 1 attempt recorded ·/)
+    assert.match(one, /· 1 attempt recorded\|/)
     assert.doesNotMatch(one, /1 attempts/)
     for (const [n, words] of [
       [0, '0 attempts'],

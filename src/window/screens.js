@@ -22,6 +22,7 @@ import {
   pullName,
   timeNode,
 } from './render.js'
+import { chartCard } from './home.js'
 import { icon } from './icons.js'
 import { card, chip, columns, emptyList, pageHead, pills, tabTrack, valueBar } from './parts.js'
 
@@ -270,7 +271,7 @@ function whatItWas(all) {
 }
 
 /** The Activity screen from `/api/activity`: the kind and repository chips, then every row, holds and failures marked. */
-export function activityView(doc, now, ui = newActivityUi()) {
+export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
   const all = doc.activity
   const shown = filterActivity(all, ui)
   const hidden = hiddenChecks(all, ui)
@@ -343,7 +344,14 @@ export function activityView(doc, now, ui = newActivityUi()) {
   )
   return [
     pageHead('Activity', 'Everything PRowlet did, newest first.'),
-    all.length === 0 ? history : columns([history], [whatItWas(all)], 'What these rows were'),
+    all.length === 0
+      ? history
+      : columns(
+          [history],
+          // Home's hours, from the inbox this page already reads
+          [inbox === null ? null : chartCard(inbox), whatItWas(all)],
+          'The hours of today, and what these rows were',
+        ),
   ]
 }
 
@@ -395,15 +403,23 @@ function periodCell(label, t, reviews, window) {
     window,
     cost,
     silent ? 'Claude Code did not report it' : null,
-    [
-      `${plural(reviews, 'review', 'reviews')} run`,
-      `${plural(t.attempts, 'attempt', 'attempts')} recorded`,
+    periodUnder(
+      `${plural(reviews, 'review', 'reviews')} run · ${plural(t.attempts, 'attempt', 'attempts')} recorded`,
       tokens,
-    ]
-      .filter((part) => part !== null)
-      .join(' · ') + (!silent && partialTotals(t) ? ', some figures missing' : ''),
+      !silent && partialTotals(t) ? ', some figures missing' : '',
+    ),
   )
 }
+
+/** A period's second line: the counts, then the tokens on a line of their own. The dot between is only read out. */
+const periodUnder = (counts, tokens, missing) =>
+  tokens === null
+    ? `${counts}${missing}`
+    : [
+        h('span', {}, counts),
+        h('span', { class: 'sr' }, ' · '),
+        h('span', { class: 'strip-tokens' }, `${tokens}${missing}`),
+      ]
 
 /** One part of the strip over Usage. */
 const periodPart = (label, window, value, note, under, kind = 'kpi') =>

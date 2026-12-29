@@ -140,12 +140,11 @@ export function valueBar(value, max, tone = 'green') {
     'svg',
     {
       class: `vbar tone-${tone}`,
-      viewBox: '0 0 100 6',
-      preserveAspectRatio: 'none',
       'aria-hidden': 'true',
     },
-    h('rect', { class: 'vbar-track', width: '100', height: '6', rx: '3' }),
-    h('rect', { class: 'vbar-fill', width: String(Math.round(share * 100)), height: '6', rx: '3' }),
+    // no viewBox: a scaled drawing would stretch the round ends with the bar's width
+    h('rect', { class: 'vbar-track', width: '100%', height: '6', rx: '3' }),
+    h('rect', { class: 'vbar-fill', width: `${Math.round(share * 100)}%`, height: '6', rx: '3' }),
   )
 }
 

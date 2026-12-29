@@ -1922,19 +1922,21 @@ say it has true colour gets the nearest 256-colour palette.
 
 `prowlet open` opens the PRowlet window: a page that your own PRowlet service serves on your Mac, in Chrome or Microsoft
 Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It is a
-page in OLED black, laid out like a console, with Inter and JetBrains Mono bundled into the package (nothing is loaded
-from another host), and shows what the terminal's `prowlet inbox`, `prowlet tui` and `prowlet usage` show. A top bar
-holds the PRowlet owl, a Home tab and one closable tab for each pull request you open (up to 8), a search button that is
-the place the command palette will go (⌘K), and Pause or Resume. A sidebar on the left holds the screens (Home,
-Activity, Usage, Settings) and counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call), what
-PRowlet **finished** in the last 24 hours (Approved, Commented, No findings, Failed), **People** and **Bots** under "By
-author", and the repositories, every count read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
-by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl blinks when idle, scans while
-a review runs, pulses when something needs you, closes its eyes when paused and is still for a problem; with "reduce
-motion" set in the system nothing moves, and the state is always in words too. The top bar, the sidebar and the status
-bar stay in place: the sidebar scrolls on its own when its lists are long and so does the main area. In a window
-narrower than about 900 pixels the sidebar sits above the content and tables scroll sideways. Long titles and repository names in lists are cut with an ellipsis, with the full text on
-hover; the pull request heading wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the heading).
+dark page, with Inter and JetBrains Mono bundled into the package (nothing is loaded from another host), and shows what
+the terminal's `prowlet inbox`, `prowlet tui` and `prowlet usage` show. A sidebar on the left holds the PRowlet owl, the
+screens (Home, Activity, Usage, Memory, Settings), the pull requests you have open (up to 8, each closable) and the
+counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call, People), what is **not reviewed**
+(Backlog, Bots), what **finished** in the last 24 hours (Commented, Approved, Changes asked, No findings, Failed) and the
+repositories, every count read from the same inbox as Home. Across the top are a search button that opens the command
+palette (⌘K, or Ctrl+K off macOS), Refresh, and Pause or Resume. A status bar along the bottom says whether PRowlet is
+running, paused, stopped, held by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl
+blinks when idle, looks about while a review runs, pulses when something needs you, closes its eyes when paused and is
+still for a problem; with "reduce motion" set in the system nothing moves, and the state is always in words too. The
+sidebar, the top and the status bar stay in place: the sidebar and the main area scroll on their own. In a window
+narrower than about 900 pixels the sidebar's lists fold behind a **Lists** button and wide tables scroll sideways. Long
+titles and repository names in lists are cut with an ellipsis, with the full text on hover; the pull request heading
+wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the
+heading).
 
 - **The lists**: **Needs you** (everything waiting, in Drafts ready and Your call, by group, with filters), a group's page
   such as **Blockers** with a preview of the selected pull request's findings, and **Commented**, **Approved**,
@@ -1956,12 +1958,12 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
 - **A pull request**: its title, who wrote it, the head commit, its state, and four buttons (**Open in GitHub**, **Copy
-  link**, **Review again**, **Dismiss**; **Post as a Comment review** appears in the draft's block, not here), then two tabs. **Detail** shows why it needs you; the newest review PRowlet kept,
+  link**, **Review again**, **Dismiss**, and **Post as a Comment review** while a private draft waits), then two tabs. **Review** shows why it needs you; the newest review PRowlet kept,
   with each finding as a card (severity, file and line, title, the explanation, which passes found it and what the verifier
   said; a finding the verifier refuted sits in a closed list below); **The review panel**, one row per pass with what it
   found, how long it took and what it cost, then the gate and what PRowlet did about it; what the review used; the files
-  it read; and its reviews, what PRowlet did on GitHub, its notices and its history. While a private draft waits, **Post as
-  a Comment review** sits beside it (below). A value PRowlet did not store is left out, never guessed: there is no code
+  it read; and its reviews, what PRowlet did on GitHub, its notices and its history. **Post as a Comment review** is
+  described below. A value PRowlet did not store is left out, never guessed: there is no code
   excerpt on a finding, no per-pass result for the trace, top-up and follow-up passes, and no changed-line counts.
   **Findings holding the approval** lists, below the review, each finding of the newest review that stops PRowlet
   approving, and each that can follow later and says so, with **Dismiss finding** (a dialog asks why, and names any findings with the same title in the same file that
@@ -1973,7 +1975,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   and Shift+Enter for a new line. While a question is pending it shows the stage and a counter, and **Cancel**; you can
   type the next question but not send it. A failed or cancelled question says why in the same sentence `prowlet ask`
   prints, with **Ask again**, which puts it back in the input. One quiet line says that asking uses your Claude seat and
-  what the last answer cost. A source that is a finding goes to it on **Detail**; a file and line opens at the reviewed
+  what the last answer cost. A source that is a finding goes to it on **Review**; a file and line opens at the reviewed
   commit on GitHub, and a comment opens there. A pull request with no review has no input: it says a review must exist
   first, with **Review again**. The tab also says when the pull request is closed, or has commits newer than the review the
   answers are about. A question you typed and did not send stays for that pull request until you send it or close the

@@ -23,7 +23,7 @@ type Screens = {
   chipOfRow(row: Row): string
   collapseRows(rows: Row[]): { row: Row; count: number; oldest: string }[]
   hiddenChecks(rows: Row[], ui: Ui): number
-  activityView(doc: unknown, now: number, ui?: Ui): Node[]
+  activityView(doc: unknown, now: number, ui?: Ui, inbox?: unknown): Node[]
   usageView(doc: unknown, now: number, inbox?: unknown): Node[]
   settingsView(doc: unknown): Node[]
   twoColumns(groups: (Node | null)[]): Node[]
@@ -112,6 +112,14 @@ describe('Activity', () => {
       notification: 'notices',
       some_future_kind: 'notices',
     })
+  })
+
+  it("draws today's hours from the inbox the page already has, and nothing without one", () => {
+    const inbox = { home: { chart: [{ label: '13:00', arrived: 2, reviewed: 1 }] } }
+    const drawn = said(screens.activityView(activityDoc(), NOW, undefined, inbox))
+    assert.match(drawn, /Today, 1.PM/)
+    assert.match(drawn, /2 arrived/)
+    assert.doesNotMatch(said(screens.activityView(activityDoc(), NOW)), /arrived/)
   })
 
   it('shows every row with its sentence and ref, and the counts of each chip', () => {

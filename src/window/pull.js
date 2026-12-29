@@ -529,7 +529,7 @@ export function passPanel(detail) {
       { class: 'gate' },
       h(
         'span',
-        { class: 'gate-word' },
+        { class: `gate-word${GATE_TONES[detail.postedKind] ?? ''}` },
         h('span', { class: 'sr' }, 'Gate: '),
         `${detail.gate.charAt(0)}${detail.gate.slice(1).toLowerCase()}`,
       ),
@@ -601,6 +601,9 @@ function fileShares(detail) {
     ['left', 'Not reached', big?.notReachedCount ?? 0],
   ].filter(([, , n]) => n > 0)
 }
+
+/** The colour of the gate's word where it went well or asked for changes; amber otherwise. */
+const GATE_TONES = { approved: ' approved', changes_requested: ' changes' }
 
 /** The shares as one bar; the legend under it says the same in words. */
 function shareBar(shares, total) {

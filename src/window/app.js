@@ -158,13 +158,17 @@ import {
   takeAsk,
 } from './ask.js'
 
-const NEEDS_OPEN =
-  'This window needs a new link. Choose "Open PRowlet" in the owl\'s menu, or run "prowlet open" in a terminal.'
+// the menu bar exists on macOS only
+const NEEDS_OPEN = `This window needs a new link. ${
+  /^mac/i.test(window.navigator.platform)
+    ? 'Choose "Open PRowlet" in the owl\'s menu, or run'
+    : 'Run'
+} "prowlet open" in a terminal.`
 const COPIED_LIFETIME_MS = 5000
 const ANOTHER_RUNNING = 'Another action is still running.'
 const VIEWS = {
   home: (doc, now) => homeView(doc, now, homeUi),
-  activity: (doc, now) => activityView(doc, now, activityUi),
+  activity: (doc, now) => activityView(doc, now, activityUi, lastInbox),
   usage: (doc, now) => usageView(doc, now, lastInbox),
   settings: (doc) => settingsView(doc),
   memory: (doc, now, route) =>
@@ -288,7 +292,7 @@ function takeNewPage() {
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
-  `${signatureOf(data, now)}|${lastInbox === null ? '' : holdWords(lastInbox.health)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
+  `${signatureOf(data, now)}|${lastInbox === null ? '' : holdWords(lastInbox.health)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}|${JSON.stringify(lastInbox?.home.chart ?? null)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body, { timeoutMs } = {}) {
@@ -537,6 +541,7 @@ function drawListsCount(inbox) {
 listsToggle.addEventListener('click', () => {
   if (listsOpen()) return setLists(false)
   setLists(true)
+  fitRepoNames()
   ;(sideLists.querySelector('a') ?? sideLists).focus()
 })
 // a choice closes them; one that names the screen already shown moves nothing, so focus goes back to the button
@@ -707,6 +712,25 @@ function drawFrame(inbox, now) {
     document.querySelector('#side nav[aria-label="Screens"] a'),
   )
   drawListsCount(inbox)
+  fitRepoNames()
+}
+
+/**
+ * An ellipsis cuts between letters, which leaves up to a letter's width blank before the repository's own name. Each
+ * shortened owner in the sidebar gets exactly the width of the letters that fit, so the name reads on without a gap.
+ */
+function fitRepoNames() {
+  const pen = document.createElement('canvas').getContext('2d')
+  for (const head of sideLists.querySelectorAll('.rhead')) {
+    head.style.flex = ''
+    if (head.scrollWidth <= head.clientWidth) continue
+    pen.font = window.getComputedStyle(head).font
+    const room = head.getBoundingClientRect().width
+    const width = (letters) => pen.measureText(`${head.textContent.slice(0, letters)}…`).width
+    let letters = head.textContent.length - 1
+    while (letters > 1 && width(letters) > room) letters -= 1
+    head.style.flex = `0 0 ${Math.ceil(width(letters))}px`
+  }
 }
 
 function say(sentences) {
@@ -1311,10 +1335,12 @@ tabbar.addEventListener('click', (event) => {
 })
 window.addEventListener('resize', fitTabBar)
 window.addEventListener('resize', fitStatusBar)
+window.addEventListener('resize', fitRepoNames)
 // the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
 document.fonts?.ready.then(() => {
   fitTabBar()
   fitStatusBar()
+  fitRepoNames()
 })
 
 const palette = document.getElementById('palette')
