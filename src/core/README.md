@@ -7975,7 +7975,8 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
 ## The read pass (`docsAndTests.ts`, `panel.ts`)
 
 The top-up decides before the verifier, on a guess at what an approval could carry, and a model told to open a file
-sometimes does not. What is left after every pass is often a documentation file or a test file that nobody opened, and
+sometimes does not. It is still needed beside the top-up's lists: it runs for a finding the verifier has since refuted
+or lowered, which had stopped the top-up, and under `topup = "never"`. What is left after every pass is often a documentation file or a test file that nobody opened, and
 that alone holds an approval (`approve_requires_full_read`). The read pass is the last chance for exactly that case.
 It runs after the tie-break and the owner's dismissals and notes, when the findings that stand are known, and before the
 final coverage is worked out.
@@ -7994,7 +7995,8 @@ final coverage is worked out.
    readTargets(coverage, every changed file) ─ null ─► skip      (the guard holds as today)
                                       │ the files to open
                                       ▼
-                    ONE pass `reading` (fixed 2 minutes, its own process group)
+              one pass `reading` (fixed 2 minutes, its own process group), and once more for what
+              it left unread (not after it ran out of money or made a refused call)
                     ┌─────────┴───────────────────────┐
                  answered                    failed (time-out, unusable stream, cannot start)
         its Reads join the coverage       charged, recorded as a pass, its Reads dropped:

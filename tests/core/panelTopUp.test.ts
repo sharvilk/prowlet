@@ -294,3 +294,56 @@ describe('the top-up, whatever the model does', () => {
     }
   })
 })
+
+describe('the reading pass asks a second time', () => {
+  const paths = ['src/a.ts', 'docs/a.md', 'docs/b.md']
+  const onlyCode = { lensReads: [{ path: 'src/a.ts' }], options: { topup: 'never' as const } }
+  const first = (listed: string[]): Turn => ({
+    reads: listed.slice(0, 1).map((path) => ({ path })),
+  })
+
+  it('lists what the first try left unread, and only that', async () => {
+    const { result, seen } = await review(paths, openingAll, { ...onlyCode, reading: first })
+    assert.deepEqual(seen.reading, [['docs/a.md', 'docs/b.md'], ['docs/b.md']])
+    const panel = panelOf(result)
+    assert.equal(unread(panel), 0)
+    assert.deepEqual(panel.openedNotReviewed, ['docs/a.md', 'docs/b.md'])
+  })
+
+  it('stops after the second try', async () => {
+    const { result, seen } = await review(paths, openingAll, onlyCode)
+    assert.equal(seen.reading.length, 2)
+    assert.equal(unread(panelOf(result)), 2)
+  })
+
+  it('runs once when the first try opens everything', async () => {
+    const { seen } = await review(paths, openingAll, {
+      ...onlyCode,
+      reading: (listed) => ({ reads: listed.map((path) => ({ path })) }),
+    })
+    assert.equal(seen.reading.length, 1)
+  })
+
+  it('tries again after a failure, but not after one that ran out of money or made a refused call', async () => {
+    for (const [fail, tries] of [
+      ['timeout', 2],
+      ['budget', 1],
+      ['refused', 1],
+    ] as const) {
+      const { seen } = await review(paths, openingAll, {
+        ...onlyCode,
+        reading: () => ({ fail }),
+      })
+      assert.equal(seen.reading.length, tries, fail)
+    }
+  })
+
+  it('does not try again once the money is spent', async () => {
+    const { seen } = await review(paths, openingAll, {
+      ...onlyCode,
+      options: { topup: 'never', totalBudgetUsd: 1 },
+      reading: () => ({ cost: 2 }),
+    })
+    assert.equal(seen.reading.length, 1)
+  })
+})
