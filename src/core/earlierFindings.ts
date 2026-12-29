@@ -206,7 +206,9 @@ export type HoldSettings = {
 }
 
 /** The fingerprint a stored finding has among the findings that hold an approval (the same one `earlierFindingsOf` gives it). */
-export function keyOfKept(kept: StoredReviewRecord['findings'][number]): string {
+export function keyOfKept(
+  kept: Pick<StoredReviewRecord['findings'][number], 'file' | 'category' | 'text'>,
+): string {
   const category = CATEGORIES.find((candidate) => candidate === kept.category) ?? FALLBACK_CATEGORY
   const [first = ''] = kept.text.split('\n')
   return fingerprintOf(kept.file, category, line(first, FALLBACK_TITLE))
