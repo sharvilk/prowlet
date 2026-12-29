@@ -243,9 +243,10 @@ are one closed list, and one mistake in several files is one finding.
 ### An answered point gets no second comment, and stays
 
 **Decided.** When the author, or somebody who works on the repository, has replied under one of PRowlet's comments and a
-later review finds the same thing, it is not commented on again: the review lists it with a link to the thread. The
-reply clears nothing. The finding counts as before until the code changes or the owner dismisses it, and one to fix
-before merging is commented on again.
+later review repeats it word for word, it is not commented on again: the review lists it with a link to the thread.
+Other words, a new place, one more of it, a finding settled as fixed that has come back, a more severe one and one to
+fix before merging are all commented on. The reply clears nothing. The finding counts as before until the code changes
+or the owner dismisses it.
 
 **Not yet released.**
 
@@ -253,6 +254,11 @@ before merging is commented on again.
 pull request, which never steers a review, and nothing can check that an explanation is right. Measured on one person's
 reviews on 2026-12-28, 16 pull requests: 151 of 188 comment threads had an answer, about 65 of them an explanation
 without a change.
+
+**Turned down.** Recognising the same point under other words, by its title alone or through the "same problem" links
+between findings. Measured on one person's reviews: of 997 findings that a later review repeated with the same file and
+title, 994 had exactly the same words, and the other 3 were a new problem under an old title. Matching more loosely
+would have saved almost nothing and let new problems pass without a comment.
 
 **Turned down.** Letting a check close a point as explained when it quotes a place in the code: it can show that the
 place was read, not that it proves anything, so a true place that proves nothing would have cleared a finding.

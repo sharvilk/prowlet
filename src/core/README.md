@@ -3662,7 +3662,8 @@ caller's to check. The stored copy of a draft keeps the selector that draws 🛠
 
 ## The author's answers (`threadReads.ts`, `authorAnswers.ts`, `answeredComments.ts`)
 
-A point already answered under PRowlet's own comment gets no second comment. An answer is for stopping a repeat only:
+A point already answered under PRowlet's own comment gets no second comment when a later review repeats it word for
+word. An answer is for stopping a repeat only:
 no verdict, approval, request for changes, hold or count reads it, no model is shown it, and what a reply says is never
 read.
 
@@ -3676,9 +3677,9 @@ read.
  GET pulls/{n}/comments, newest first ──threadReads──► first lines and who, never a reply's text
       │ not known, or not all of it ──► every comment is posted; one history line
       ▼
- answeredComments ──► answeredPoints: an answered thread of PRowlet's ──► { key, severity, path, ids, by, linkedKeys }
-      │               answeredFor: same file, category and title (its own or a linked finding's), one point only,
-      │               no more severe, not one to fix before merging
+ answeredComments ──► answeredPoints: an answered thread of PRowlet's ──► { thread, what the comment stood for }
+      │               answeredFor: the entry and what is folded into it repeat that word for word, no more of them
+      │               than then, none more severe, none to fix before merging, none settled as fixed since
       ▼
  the comment is left out ──► the text lists title, link to the code and the thread ──► record: `answered`
 ```
@@ -3697,12 +3698,22 @@ not answers. A deleted account never counts.
 
 **Which finding a thread is about** comes from that review's record: the same file and the same title, read from the
 first line of the comment (`titleInComment` of `reviewText.ts`, which knows both the present heading and the one up to
-0.1.0-beta.25). No match, or two findings with that file and title, is not answered. The newest 100 answered threads are
-used; threads on one finding are one point at the highest severity it was answered at, with at most 5 ids.
+0.1.0-beta.25). Only findings that had a comment there are looked at. Where several of them go by one title, their words
+must be the same and as many of their threads answered; otherwise nothing is. What the comment stood for is its finding
+and the findings folded into it, as the record was written up (`postedView`, with the `fold_duplicates` setting the
+record kept; a record that kept none counts as not folded). The newest 100 answered threads are used.
 
-**The same thing under other words** is recognised through a link: the follow-up check's or the cross-examiner's "same
-problem" between this review's finding and another (`linkedFindings`), or one a stored record holds (`linkedKeys`). A
-finding that fits two answered points fits none.
+**Word for word** means the file (or the name it had before this change renamed it), the title, the body with its
+diagram, and the sentence that says what would fix it, each as the record stores them (`recordedWords`). The link
+between a finding and another one (the cross-examiner's or the follow-up check's "same problem") joins nothing here.
+An entry loses its comment only when all of this holds:
+
+1. it says what one answered comment was written for;
+2. each finding folded into it is one that same comment stood for, so one new place keeps the comment;
+3. the review holds no more findings with these words in this file than that review did, else all of them are
+   commented on;
+4. no later review's follow-up check, and not this one's, settled a finding with this file and title as fixed;
+5. nothing in it is more severe than it was then, or to be fixed before merging.
 
 **Always commented on:** a blocker, anything PRowlet marks to fix before merging (`fixFirst`, what a request rests on,
 a "must" answer, whatever `fix_first` says), and a finding more severe than it was answered at. Comments only ever get
@@ -3714,8 +3725,8 @@ thanks. Still open, so it is listed here without a new comment." It is said only
 line because a reply that counts stands under an earlier one. The address is made of the job's repository and numbers.
 
 A worked example: the review of one commit comments `**The limit counts refused refunds**` on `src/routes.ts`, and the
-author replies under it. A later review finds a `minor` of the same category and title there, which may wait: it gets no
-comment. Found as `major`, or as one to fix before merging, it does.
+author replies under it. A later review finds a `minor` with that title and those words there, which may wait: it gets
+no comment. Found in other words, at a second place as well, as `major`, or as one to fix before merging, it does.
 
 **When something fails.** `readReviewThreads` never throws for GitHub: it answers `{ known: false, why }`, and the review
 is posted as ever, with one `prowlet log` line: "the answers in the review threads could not all be read (`why`): every
@@ -3730,9 +3741,10 @@ comment is posted". A list cut at five pages says `there are too many of them`.
 | `bad_request`, `bad_response` | GitHub refused the request, or sent something that is not a list |
 
 **Limits.** A point without a comment on a line cannot be answered: a question, a finding outside the diff, one folded
-into the review's text. A finding reported again under other words, another category or another file, with no link, is
-not recognised; a renamed file is, through its former name. On a pull request with more than 500 line comments nothing
-counts as answered. A review whose record the store no longer holds answers nothing.
+into the review's text. The same problem in other words, in another file, or folded into a comment as another finding's
+place and now on its own, is commented on again. A comment the owner rewrote below its title before sending it still
+counts by the words the record holds. On a pull request with more than 500 line comments nothing counts as answered. A
+review whose record the store no longer holds answers nothing.
 
 ## Publishing a review (`publishStep.ts`)
 
