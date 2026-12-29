@@ -203,8 +203,7 @@ body {
 code,
 pre,
 kbd,
-.mono,
-.repo {
+.mono {
   font-variant-ligatures: none;
 }
 .sr {
@@ -251,8 +250,7 @@ dialog:focus-visible,
 .wrap {
   overflow-wrap: anywhere;
 }
-.mono,
-.repo {
+.mono {
   font: 12px var(--mono);
   color: var(--hd);
 }
@@ -541,9 +539,9 @@ a.side-row[aria-current='page'] {
   height: 7px;
   margin-right: 0;
 }
-.side-row .mono {
-  font: inherit;
-  color: inherit;
+/* in the side menu a repository reads as one quiet run of the row's own text */
+.side-row .rtail {
+  font-weight: inherit;
 }
 /* the start of a long repository name keeps room for a letter and the ellipsis */
 .side-row .rhead {

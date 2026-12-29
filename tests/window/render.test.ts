@@ -650,7 +650,7 @@ describe('words, not glyphs', () => {
     assert.equal(tag('posted', null), 'Comment posted')
     const told = (why: string | null) =>
       build([render.kindTag('posted', null, why) as unknown as Node]).texts.join('')
-    assert.equal(told('Requested changes: 1 blocker.'), 'Requested changes')
+    assert.equal(told('Requested changes: 1 blocker.'), 'Changes asked')
     assert.equal(told('Not approved because: a check is failing.'), 'Comment posted')
     assert.equal(told('Not requested because: requests are turned off.'), 'Comment posted')
     assert.equal(
@@ -2387,7 +2387,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
       assert.ok(legendAt >= 0 && legendAt < firstRepoAt, 'the legend comes before the rows')
       assert.equal(texts.filter((t) => t.includes('finished in the last 24 hours')).length, 1)
-      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow mono')
+      const label = nodes.filter((n) => n.attrs['class'] === 'rlabel grow')
       assert.equal(label.length, 2, 'both repository names are cut in two parts')
       assert.equal(
         label.find((n) => n.attrs['title'] === long)?.attrs['title'],
@@ -3455,7 +3455,11 @@ describe('the frame as built', () => {
       ?.kids.find(
         (k): k is Fake => typeof k !== 'string' && k.attrs['class']?.includes('grow') === true,
       )
-    assert.equal(repoWords?.attrs['class'], 'rlabel grow mono', 'repository names are in mono')
+    assert.equal(
+      repoWords?.attrs['class'],
+      'rlabel grow',
+      'repository names are in the interface font',
+    )
   })
 
   describe('the stylesheet', () => {

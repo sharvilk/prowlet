@@ -2963,31 +2963,24 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
         await page.shotOf(`long-name-${width}-sidebar`, '#side')
         await page.eval(`document.getElementById('side').scrollTop = 0`)
         await go(page, '#/backlog', title('Backlog'))
-        // the ellipsis sits against the kept end: the start's box is a whole number of characters wide
+        // the ellipsis sits against the kept end: nothing stands between the start's box and the end's
         const gaps = await page.eval<{ where: string; gap: number }[]>(`(() => {
         const out = []
         for (const e of document.querySelectorAll('#side .rlabel, #screen .repo')) {
           if (!e.title.includes(${JSON.stringify(LONG_REPO)})) continue
           const head = e.querySelector('.rhead')
           if (head.scrollWidth <= head.clientWidth) continue
-          const probe = document.createElement('span')
-          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre'
-          probe.textContent = '0'.repeat(100)
-          head.appendChild(probe)
-          const ch = probe.getBoundingClientRect().width / 100
-          head.removeChild(probe)
-          const chars = head.getBoundingClientRect().width / ch
-          out.push({ where: e.closest('#side') ? 'sidebar' : 'list', gap: chars - Math.floor(chars + 0.02) })
+          const tail = e.querySelector('.rtail')
+          out.push({ where: e.closest('#side') ? 'sidebar' : 'list', gap: tail.getBoundingClientRect().left - head.getBoundingClientRect().right })
         }
         return out
       })()`)
         assert.ok(gaps.length > 0, 'a long name is cut on the Backlog or in the sidebar')
-        if (width === 1280 || width === 1440)
-          for (const g of gaps)
-            assert.ok(
-              g.gap < 0.5,
-              `${g.where}: a gap of ${g.gap.toFixed(2)} characters after the ellipsis at ${width}`,
-            )
+        for (const g of gaps)
+          assert.ok(
+            g.gap < 1,
+            `${g.where}: a gap of ${g.gap.toFixed(1)}px after the ellipsis at ${width}`,
+          )
         if (width === 1280 || width === 1440)
           await page.shotOf(`round3-ellipsis-${width}`, `#screen .repo[title*="${LONG_REPO}"]`, 4)
         await page.shot(`long-name-${width}-backlog`)
@@ -3113,7 +3106,7 @@ flow('requests for changes', async ({ page, server }, step) => {
   const commentedTab = (): Promise<string> =>
     page.eval<string>(`document.querySelector('[data-list="changes"]')?.innerText ?? ''`)
   let commentedBefore = ''
-  await step('before any request, Home has no Requested changes tab', async () => {
+  await step('before any request, Home has no Changes asked tab', async () => {
     await page.viewport(1400, 900)
     await go(page, '#/', title('Home'))
     commentedBefore = await commentedTab()
@@ -3122,14 +3115,14 @@ flow('requests for changes', async ({ page, server }, step) => {
       await page.eval<boolean>(`document.querySelector('[data-list="requested"]') === null`),
       true,
     )
-    await hasNot(page, 'Requested changes')
+    await hasNot(page, 'Changes asked')
   })
   await step('two requests are seeded', async () => {
     seedRequests(server.store, Date.now())
     await page.eval('location.reload()')
     await page.waitFor(
       title('Home') + ' && document.querySelector(\'[data-list="requested"]\') !== null',
-      'the Requested changes tab',
+      'the Changes asked tab',
     )
   })
   for (const width of [1400, 420]) {
@@ -3154,7 +3147,7 @@ flow('requests for changes', async ({ page, server }, step) => {
     )
     await step(`${width}: the list says which request stands`, async () => {
       await page.viewport(width, 900)
-      await go(page, '#/posted/requested', title('Requested changes'))
+      await go(page, '#/posted/requested', title('Changes asked'))
       await page.waitFor(
         `document.querySelector('#screen').innerText.includes('Request stands')`,
         'the ledger words',
@@ -3182,7 +3175,7 @@ flow('requests for changes', async ({ page, server }, step) => {
         )
         await page.waitFor(`document.body.innerText.includes('Request stands')`, 'the request line')
         await has(page, 'Request stands')
-        await has(page, 'Requested changes')
+        await has(page, 'Changes asked')
         assert.equal(
           await page.eval<number>(
             `[...document.querySelectorAll('#screen .finding-note')].filter((n) => n.innerText.includes('request for changes on this pull request rests on this finding')).length`,

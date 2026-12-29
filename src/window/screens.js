@@ -18,7 +18,7 @@ import {
   parseAction,
   plural,
   pullHref,
-  pullLabel,
+  pullTag,
   pullName,
   timeNode,
 } from './render.js'
@@ -1027,7 +1027,7 @@ export const PALETTE_VIEWS = [
   ['Your call', LIST_HREF.call],
   ['Approved', LIST_HREF.approved],
   ['Commented', LIST_HREF.changes],
-  ['Requested changes', LIST_HREF.requested],
+  ['Changes asked', LIST_HREF.requested],
   ['No findings', LIST_HREF.none],
   ['Failed', LIST_HREF.failed],
   ['People', LIST_HREF.people],
@@ -1269,7 +1269,7 @@ export function paletteView(results, index) {
           },
           item.kind === 'pull'
             ? [
-                h('span', { class: 'mono' }, pullLabel(item.repo, item.number)),
+                pullTag(item.repo, item.number),
                 h('span', { class: 'palette-title' }, item.label ?? ''),
                 item.item === null
                   ? null

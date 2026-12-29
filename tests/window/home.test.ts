@@ -472,7 +472,7 @@ describe('the lists panel', () => {
     ])
   })
 
-  it('adds a Requested changes tab with its own count only when a request finished in the last 24 hours', () => {
+  it('adds a Changes asked tab with its own count only when a request finished in the last 24 hours', () => {
     const data = inbox(
       {},
       { outcomes24h: { commented: 11, requested: 3, approved: 7, noFindings: 3, failed: 1 } },
@@ -1085,7 +1085,7 @@ describe('done today', () => {
     )
   })
 
-  it('adds a Requested changes row, apart from Commented, only when a request ended today', () => {
+  it('adds a Changes asked row, apart from Commented, only when a request ended today', () => {
     const asked = {
       commented: 4,
       requested: 2,

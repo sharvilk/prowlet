@@ -50,7 +50,7 @@ const outcomeWords = (o, doc) =>
         doc.notifications.some(
           (n) => n.commit === o.headSha && shownKind(n.kind, n.why) === 'requested',
         )
-      ? 'Requested changes on GitHub'
+      ? 'Changes asked on GitHub'
       : (OUTCOME_WORDS[o.kind] ?? 'Did something')
 /** A notice in words: a held item's own headline where it has one. */
 const noticeWords = (n) => n.headline ?? kindWords(n.kind, n.why)

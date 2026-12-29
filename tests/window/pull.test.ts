@@ -1640,7 +1640,7 @@ describe('a request for changes on the page', () => {
       ],
     })
     const text = allText(asRequest)
-    assert.ok(text.includes('Requested changes on GitHub'), text)
+    assert.ok(text.includes('Changes asked on GitHub'), text)
     assert.ok(!text.includes('Posted a comment review'), text)
     const asComment = view({
       outcomes: [{ kind: 'posted', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],

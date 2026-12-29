@@ -49,6 +49,7 @@ import {
   pullHref,
   pullLabel,
   pullName,
+  pullTag,
   replacedLine,
   shownKind,
 } from './render.js'
@@ -1049,8 +1050,10 @@ function oneReview(inbox, now, state, owlIs) {
           h(
             'p',
             { class: 'hm-job-s' },
-            pullLabel(job.repo, job.number),
-            state.cut || state.lost ? null : `, since ${clockTime(Date.parse(job.at))}`,
+            pullTag(job.repo, job.number),
+            state.cut || state.lost
+              ? null
+              : h('span', { class: 'hm-since' }, `, since ${clockTime(Date.parse(job.at))}`),
           ),
         ),
   ]
@@ -1091,9 +1094,11 @@ function severalReviews(inbox, now, state, owlIs) {
             ),
             h(
               'span',
-              { class: 'hm-job-s cut' },
-              pullLabel(j.repo, j.number),
-              state.cut || state.lost ? null : `, ${compactDuration(now - Date.parse(j.at))}`,
+              { class: 'hm-job-s' },
+              pullTag(j.repo, j.number),
+              state.cut || state.lost
+                ? null
+                : h('span', { class: 'hm-since' }, `, ${compactDuration(now - Date.parse(j.at))}`),
             ),
           ),
         ),

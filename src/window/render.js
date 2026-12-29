@@ -17,7 +17,6 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
-  'data-keep',
   'data-scroll',
   'colspan',
   'data-action',
@@ -152,7 +151,6 @@ export function toDom(doc, node) {
     if (name === 'aria-describedby' && text !== 'note-count') continue
     if (name === 'disabled' && text !== 'true') continue
     if (name === 'rows' && !/^[1-9]$/.test(text)) continue
-    if (name === 'data-keep' && !/^[1-9][0-9]?$/.test(text)) continue
     if (name === 'open' && text !== 'open') continue
     if (
       (name === 'aria-expanded' || name === 'aria-pressed') &&
@@ -162,8 +160,6 @@ export function toDom(doc, node) {
       continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
-    // the width kept uncut, in characters, as a style property: set through the style object, which the page's policy allows
-    if (name === 'data-keep') element.style.setProperty('--keep', `${text}ch`)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
   for (const child of node.children) element.appendChild(toDom(doc, child))
@@ -304,7 +300,7 @@ const KIND_WORDS = {
   approved: 'Approved',
   no_findings: 'No findings',
   posted: 'Comment posted',
-  requested: 'Requested changes',
+  requested: 'Changes asked',
   failed: 'Review failed',
   reminder: 'Reminder',
 }
@@ -511,27 +507,15 @@ const REPO_TAIL_MAX = 22
  * in one line; the full name is also in the title of whatever holds it.
  */
 export function repoName(repo) {
-  const { at } = repoSplit(repo)
+  const slash = repo.indexOf('/')
+  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
+  const at = repo.length - keep
   return h(
     'span',
     { class: 'rname' },
     h('span', { class: 'rhead' }, repo.slice(0, at)),
     h('span', { class: 'rtail' }, repo.slice(at)),
   )
-}
-
-/** Where a repository's name is split: the start is at `[0, at)`, the kept end is `repo.length - at` characters. */
-function repoSplit(repo) {
-  const slash = repo.indexOf('/')
-  const keep = slash < 0 ? Math.min(repo.length, 12) : Math.min(repo.length - slash, REPO_TAIL_MAX)
-  return { at: repo.length - keep, keep }
-}
-
-/** The characters kept uncut in a reference: the end of the repository's name and "#number". */
-function keepOf(repo, num) {
-  if (repo === null || repo === undefined) return null
-  if (num === null || num === undefined) return Math.min(99, repoSplit(repo).keep)
-  return Math.min(99, repoSplit(repo).keep + String(num).length + 1)
 }
 
 /**
@@ -543,8 +527,7 @@ export function pullName(repo, num, key) {
   const noNumber = num === null || num === undefined
   const label = repo === null || repo === undefined ? 'PRowlet' : noNumber ? repo : `${repo}#${num}`
   const href = noNumber ? null : pullHref(repo, num)
-  // the middle of a long repository name gives way first when the column is narrow; "#number" is its own part that is
-  // as wide as its own text and never shrinks
+  // the owner gives way first when the column is narrow; "#number" is its own part that never shrinks
   const parts =
     repo === null || repo === undefined
       ? label
@@ -552,12 +535,8 @@ export function pullName(repo, num, key) {
         ? repoName(repo)
         : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
-    ? h('span', { class: 'repo', title: label, 'data-keep': keepOf(repo, num) }, parts)
-    : h(
-        'a',
-        { class: 'repo', href, title: label, 'data-key': key, 'data-keep': keepOf(repo, num) },
-        parts,
-      )
+    ? h('span', { class: 'repo', title: label }, parts)
+    : h('a', { class: 'repo', href, title: label, 'data-key': key }, parts)
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -1344,15 +1323,10 @@ export const pullLabel = (repo, num) =>
 /** The name of a pull request as it is drawn in lists: a long repository name is cut in the middle (`repoName`), the number never is. */
 export function pullTag(repo, num, extra = '') {
   const full = pullLabel(repo, num)
-  const attrs = { class: `mono label ${extra}`.trim(), title: full }
+  const attrs = { class: `label ${extra}`.trim(), title: full }
   return repo === null || repo === undefined
     ? h('span', attrs, full)
-    : h(
-        'span',
-        { ...attrs, 'data-keep': keepOf(repo, num) },
-        repoName(repo),
-        h('span', { class: 'rnum' }, `#${num}`),
-      )
+    : h('span', attrs, repoName(repo), h('span', { class: 'rnum' }, `#${num}`))
 }
 
 /** What a list says when its cap cut older entries off. */
@@ -1614,7 +1588,7 @@ export function sideCounts(inbox) {
 
 /**
  * One sidebar row: a link, an optional coloured square marker (the words still carry the meaning), its words, and a
- * count (or none) on the right. `level` indents nested rows; `mono` sets the words in the code font (repositories).
+ * count (or none) on the right. `level` indents nested rows; `repository` says the words are a repository's name.
  */
 function sideRow(
   key,
@@ -1622,7 +1596,7 @@ function sideRow(
   words,
   count,
   level,
-  { marker = null, mono = false, hash = '', title = null, glyph = null } = {},
+  { marker = null, repository = false, hash = '', title = null, glyph = null } = {},
 ) {
   return h(
     'li',
@@ -1641,17 +1615,9 @@ function sideRow(
           ? null
           : h('span', { class: `mk ${marker}`, 'aria-hidden': 'true' })
         : h('span', { class: `si ${marker}`, 'aria-hidden': 'true' }, icon(glyph)),
-      mono && typeof words === 'string' && words.includes('/')
-        ? h(
-            'span',
-            {
-              class: 'rlabel grow mono',
-              title: words,
-              'data-keep': Math.min(99, repoSplit(words).keep),
-            },
-            repoName(words),
-          )
-        : h('span', { class: mono ? 'cut grow mono' : 'cut grow' }, words),
+      repository && typeof words === 'string' && words.includes('/')
+        ? h('span', { class: 'rlabel grow', title: words }, repoName(words))
+        : h('span', { class: 'cut grow' }, words),
       count === null ? null : h('span', { class: 'n' }, count),
     ),
   )
@@ -1790,7 +1756,7 @@ export function sidebarView(inbox, hash = '') {
               ),
               0,
               {
-                mono: true,
+                repository: true,
                 title: `${r.repo}: ${plural(r.waiting, 'item', 'items')} waiting on you now${waitCut === '' ? '' : ' (more may be cut off)'}; ${plural(r.finished, 'review', 'reviews')} finished in the last 24 hours. Opens what waits on you in this repository.`,
               },
             ),
@@ -2252,7 +2218,7 @@ export const GROUP_TITLES = {
 export const FINISHED_ROUTES = {
   approved: { api: 'approved', title: 'Approved', tone: 'green', outcome: 'approved' },
   comments: { api: 'changes', title: 'Commented', tone: 'blue', outcome: 'commented' },
-  requested: { api: 'requested', title: 'Requested changes', tone: 'purple', outcome: 'requested' },
+  requested: { api: 'requested', title: 'Changes asked', tone: 'purple', outcome: 'requested' },
   'no-findings': { api: 'no-findings', title: 'No findings', tone: 'grey', outcome: 'noFindings' },
   failed: { api: 'failed', title: 'Failed', tone: 'coral', outcome: 'failed' },
 }

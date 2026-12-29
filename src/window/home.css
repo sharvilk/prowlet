@@ -249,23 +249,27 @@ main > .home {
   white-space: nowrap;
   line-height: 1.35;
 }
-/* the reference stays one run of text; in a narrow cell the owner's name gives way first, "#number" never does */
-.home .hm-table td.hm-c-pr {
-  container-type: inline-size;
+/* the reference and the author on one line; the name gives way as it does everywhere */
+.home .hm-table .row-sub:has(> .repo) {
+  display: flex;
 }
 .home .hm-table .row-sub .repo {
   position: relative;
-  display: inline;
-  font: inherit;
   color: var(--text-2);
-  text-decoration: none;
 }
-.home .hm-table .row-sub a.repo:hover {
-  color: var(--text);
-  text-decoration: underline;
+.home .hm-table .hm-who {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.home .hm-table .row-sub .rhead {
-  max-width: calc(100cqw - var(--keep, 0ch) - 14px);
+.home .hm-job-s {
+  display: flex;
+  min-width: 0;
+}
+.home .hm-since {
+  flex: none;
+  white-space: pre;
 }
 .home .hm-reason {
   color: var(--text-2);
@@ -799,32 +803,54 @@ main > .home {
   color: var(--text-3);
   font-size: 12px;
 }
-.repo,
 .rlabel,
-.label {
-  display: block;
+.rname {
+  display: flex;
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
+  white-space: pre;
 }
-.rhead {
-  display: inline-block;
-  max-width: calc(100% - var(--keep, 0ch));
+/* A pull request's name, the same everywhere: the owner quiet, the repository heavy, then the number. When there is
+   little room the owner is cut first, the repository's own name only after it, the number never. */
+.repo,
+.label {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--hd);
+  white-space: pre;
+}
+a.repo {
+  text-decoration: none;
+}
+a.repo:hover,
+a.repo:focus-visible {
+  text-decoration: underline;
+}
+.rhead,
+.rtail {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: bottom;
 }
-@supports (width: round(down, 10px, 1px)) {
-  .rhead {
-    max-width: round(down, calc(100% - var(--keep, 0ch)), 1ch);
-  }
+/* the owner takes all of a shortfall: with a smaller share the name's own end would lose a hair and show an ellipsis */
+.rhead {
+  flex: 0 1000000 auto;
+  color: var(--text-3);
+  font-weight: 400;
+}
+.rtail {
+  flex: 0 1 auto;
+  font-weight: 600;
+}
+.rname + .rnum {
+  flex: none;
+  margin-left: 0.35em;
 }
 .tw td .repo {
   max-width: 320px;
-}
-.tw a.repo .rhead,
-.lrow .repo:hover .rhead {
-  text-decoration: underline;
 }
 .who {
   color: var(--text-2);

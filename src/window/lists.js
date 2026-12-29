@@ -978,7 +978,7 @@ function postedCell(row) {
       : row.kind === 'posted'
         ? shownKind(row.kind, row.why) === 'requested'
           ? severities.length === 0
-            ? 'Requested changes'
+            ? 'Changes asked'
             : null
           : severities.length === 0
             ? 'Comment posted'
@@ -1578,7 +1578,6 @@ function githubName(repo, num) {
       target: '_blank',
       title: `${label} (opens GitHub in a new window)`,
       'data-key': `bot-${label}`,
-      'data-keep': label.length - label.indexOf('/'),
     },
     repoName(repo),
     h('span', { class: 'rnum' }, `#${num}`),

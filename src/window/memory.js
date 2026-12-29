@@ -8,6 +8,7 @@ import {
   agoWords,
   compact,
   h,
+  pullName,
   removeNoteButton,
   charCount,
   countWords,
@@ -104,7 +105,7 @@ function reposCard(repos) {
             h(
               'tr',
               {},
-              h('td', { class: 'mono' }, r.repository),
+              h('td', {}, pullName(r.repository, null)),
               h(
                 'td',
                 { class: 'num' },

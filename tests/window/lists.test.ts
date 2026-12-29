@@ -1452,7 +1452,7 @@ describe('what happened since, on Changes asked and Approved', () => {
   })
 })
 
-describe('the Requested changes list', () => {
+describe('the Changes asked list', () => {
   const route = () => render.parseRoute('#/posted/requested')
   const request = (stands: boolean) => ({
     stands,
@@ -1481,7 +1481,7 @@ describe('the Requested changes list', () => {
 
   it('is a route of its own, with its own title and tone', () => {
     assert.equal(route()['name'], 'finished')
-    assert.equal(route()['title'], 'Requested changes')
+    assert.equal(route()['title'], 'Changes asked')
     assert.equal(route()['api'], '/api/lists/requested')
     assert.equal(render.FINISHED_ROUTES['requested']?.outcome, 'requested')
     assert.equal(render.LIST_HREF['requested'], '#/posted/requested')
@@ -1490,7 +1490,7 @@ describe('the Requested changes list', () => {
   it('says each row is a request and whether it stands or was taken back, and not a Comment', () => {
     const view = lists.finishedView(doc, NOW, lists.newListsUi(null), route())
     const h1 = flat(view).find((n) => n.tag === 'h1')
-    assert.equal(textOf(h1 ?? null), 'Requested changes 2')
+    assert.equal(textOf(h1 ?? null), 'Changes asked 2')
     const text = words(view)
     assert.match(text, /Request stands/)
     assert.match(text, /Request taken back/)
@@ -1504,7 +1504,7 @@ describe('the Requested changes list', () => {
     const withRequests = lists.finishedView(doc, NOW, lists.newListsUi(null), route())
     const tabs = byClass(withRequests, 'ftab').concat(byClass(withRequests, 'ftab on'))
     const named = tabs.map((t) => textOf(t))
-    assert.ok(named.includes('Requested changes2'))
+    assert.ok(named.includes('Changes asked2'))
     assert.ok(named.includes('Commented38'))
     const none = lists.finishedView(
       finDoc([fin(1)]),
@@ -1515,7 +1515,7 @@ describe('the Requested changes list', () => {
     const noneTabs = byClass(none, 'ftab')
       .concat(byClass(none, 'ftab on'))
       .map((t) => textOf(t))
-    assert.ok(!noneTabs.some((t) => t.startsWith('Requested changes')))
+    assert.ok(!noneTabs.some((t) => t.startsWith('Changes asked')))
   })
 
   it('tells a Comment row from a request row by its words in the Commented list too', () => {
@@ -1525,6 +1525,6 @@ describe('the Requested changes list', () => {
       lists.newListsUi(null),
       render.parseRoute('#/posted/comments'),
     )
-    assert.doesNotMatch(words(view), /Requested changes/)
+    assert.doesNotMatch(words(view), /Changes asked/)
   })
 })
