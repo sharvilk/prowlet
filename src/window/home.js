@@ -903,7 +903,8 @@ function tableCard(inbox, now, ui) {
         : h(
             'a',
             { class: 'hm-view-all', href: LIST_HREF[list], 'data-key': 'view-all' },
-            `View all ${listCount(inbox, list)}`,
+            h('span', { class: 'hm-view-word' }, 'View '),
+            `all ${listCount(inbox, list)}`,
             h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}`),
           ),
     ),

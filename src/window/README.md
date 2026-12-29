@@ -468,8 +468,8 @@ the last.
 
 **The Actions menu of a row.** A native `details` element. Its open state is kept by the summary's key in the page's
 Home state (`setMenu`), so the redraw each minute draws it open again; Escape closes the open menu and puts focus back on
-its Actions button, and a click anywhere outside it closes it. Home has no breadcrumb row: its title is there for a
-screen reader and is not drawn. The tab link for Home is `tab start`, and the screen's own rule is `main > .home`, so the
+its Actions button, and a click anywhere outside it closes it. Home's title and its one
+sentence come first (`pageHead`), for the frame's top bar. The tab link for Home is `tab start`, and the screen's own rule is `main > .home`, so the
 two never share a class.
 
 **Ended today.** A ring with the total in it and a list beside it, for every review that ended since the owner's day began: Commented, Left to you, Approved, Changes asked (a row only when one ended), No findings and Failed (the
