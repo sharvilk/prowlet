@@ -365,6 +365,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let broke = false
   /** The same of the part that is running. */
   let partBroke = false
+  /** A part's top-up left unread what an approval needs: no later part's could change anything. */
+  let approvalLost = false
 
   const tally = (lens: LensName): Tally => {
     const known = tallies.get(lens) ?? { findings: 0, costUsd: 0, readCalls: 0, ran: 0 }
@@ -479,10 +481,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (!ctx.topUp) return null
     const own = new Set(files.map((f) => comparablePath(f.path)))
     let ended: BigStop | null = null
-    await inBatches({
+    const lost = await inBatches({
       approval: ctx.forApproval,
       unread: () => topUpTargets(ctx.coverage()).filter((t) => own.has(comparablePath(t.path))),
-      gainless: async () => stopped || partSpent() || (await ctx.readingGainsNothing()),
+      gainless: async () =>
+        stopped || approvalLost || partSpent() || (await ctx.readingGainsNothing()),
       ask: async (batch, left) => {
         const before = partBroke
         partBroke = false
@@ -502,6 +505,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         return overCap ? 'stop' : 'failed'
       },
     })
+    approvalLost ||= lost
     return ended
   }
 

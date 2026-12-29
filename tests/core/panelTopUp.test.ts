@@ -52,7 +52,7 @@ describe('the top-up reads in batches until the files are read', () => {
   })
 
   it('asks a second time for what a batch left unread, and no third time (1 of 44)', async () => {
-    const { result, seen } = await review(namesOf(44), opening(1))
+    const { result, seen } = await review(namesOf(44), opening(1), { options: { topup: 'always' } })
     assert.equal(seen.asked.length, 11)
     assert.ok([...timesAsked(seen.asked).values()].every((times) => times <= 2))
     assert.equal(panelOf(result).coverage.filesCovered.length, 11)
@@ -65,13 +65,13 @@ describe('the top-up reads in batches until the files are read', () => {
   })
 
   it('gets further with a model that opens 4 of each list (29 files)', async () => {
-    const { result, seen } = await review(namesOf(29), opening(4))
+    const { result, seen } = await review(namesOf(29), opening(4), { options: { topup: 'always' } })
     assert.deepEqual(sizes(seen.asked), [8, 8, 8, 5, 8, 5])
     assert.equal(panelOf(result).coverage.filesCovered.length, 24)
   })
 
   it('stops after two asks of every file when nothing is ever opened', async () => {
-    const { result, seen } = await review(namesOf(12), () => ({}))
+    const { result, seen } = await review(namesOf(12), () => ({}), { options: { topup: 'always' } })
     assert.deepEqual(sizes(seen.asked), [8, 4, 8, 4])
     assert.equal(unread(panelOf(result)), 12)
     const verdict = panelVerdict(panelOf(result))
@@ -206,6 +206,17 @@ describe('the top-up stops when nothing more can be gained', () => {
   it('stops once the passes left cannot hold what is unread', async () => {
     const { seen } = await review(namesOf(99), opening(4))
     assert.equal(seen.asked.length, 8)
+  })
+
+  it('stops once a file asked for twice is still unread', async () => {
+    const never: Model = (asked) => ({
+      reads: asked.filter(({ path }) => path !== nameOf(1)).map(({ path }) => ({ path })),
+    })
+    const { result, seen } = await review(namesOf(20), never)
+    assert.deepEqual(sizes(seen.asked), [8, 8, 4, 1])
+    assert.equal(unread(panelOf(result)), 1)
+    const nothing = await review(namesOf(20), () => ({}))
+    assert.deepEqual(sizes(nothing.seen.asked), [8, 8, 4, 8])
   })
 
   it('stops after a refused forbidden tool', async () => {

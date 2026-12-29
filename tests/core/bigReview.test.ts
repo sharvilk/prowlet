@@ -304,9 +304,13 @@ describe('the top-up of a part of a big pull request', () => {
     groups: [{ name: 'api', files: FILES.map(([path]) => path) }],
   })
   /** The finders open nothing; each top-up pass is answered by `topUp`. */
-  const run = async (topUp: (listed: string[], at: number) => Answer, lens: Answer = {}) => {
+  const run = async (
+    topUp: (listed: string[], at: number) => Answer,
+    lens: Answer = {},
+    topup: 'for_approval' | 'always' = 'for_approval',
+  ) => {
     const asked: string[][] = []
-    const { result } = await review(FILES, BIG_OPTIONS, (pass, prompt) => {
+    const { result } = await review(FILES, { ...BIG_OPTIONS, topup }, (pass, prompt) => {
       if (pass === 'diagnosis') return { text: onePart }
       if (pass === 'top-up') {
         asked.push(listedFiles(prompt))
@@ -340,9 +344,25 @@ describe('the top-up of a part of a big pull request', () => {
   })
 
   it('asks a second time for what stays unread, and no third time', async () => {
-    const { panel, asked } = await run((listed) => ({ reads: listed.slice(0, 2) }))
+    const { panel, asked } = await run((listed) => ({ reads: listed.slice(0, 2) }), {}, 'always')
     assert.deepEqual(sizes(asked), [8, 8, 4, 8, 6])
     assert.equal(panel.coverage.filesCovered.length, 10)
+  })
+
+  it('stops at the first list of the second round that leaves a file unread', async () => {
+    const { asked } = await run((listed) => ({ reads: listed.slice(0, 2) }))
+    assert.deepEqual(sizes(asked), [8, 8, 4, 8])
+  })
+
+  it('opens nothing of a later part once a file of an earlier one is out of reach', async () => {
+    const lists: string[] = []
+    await review(TWO_GROUPS, BIG_OPTIONS, (pass, prompt) => {
+      if (pass === 'diagnosis') return { text: plan }
+      if (pass === 'top-up') lists.push(...listedFiles(prompt))
+      return { reads: [] }
+    })
+    // the first group's file, asked for twice and never opened, ends the reading for the whole review
+    assert.deepEqual(lists, ['api/a.ts', 'api/a.ts'])
   })
 
   it('reads nothing more once a finding surely holds', async () => {
