@@ -94,6 +94,7 @@ type Render = {
     now?: number,
   ): { title: string; text: string; facts: [string, string][]; confirm: string }
   actionRequest(action: unknown): { path: string; body: string }
+  copiedText(selected: string, names: string[], inside?: boolean): string
   actionOutcome(
     status: number,
     body: unknown,
@@ -3797,5 +3798,16 @@ describe('a page from before an upgrade', () => {
     ]
     for (const [what, over] of free)
       assert.equal(render.holdsReload({ ...idle, ...over }), false, what)
+  })
+})
+
+describe('a name copied by hand', () => {
+  it('stands on one line, alone or among other words', () => {
+    assert.equal(render.copiedText('acme/\napi\n#131', [], true), 'acme/api#131')
+    assert.equal(
+      render.copiedText('acme/\napi\n#131\nAdd retry\n2 h', ['acme/\napi\n#131']),
+      'acme/api#131\nAdd retry\n2 h',
+    )
+    assert.equal(render.copiedText('Add retry\n2 h', []), 'Add retry\n2 h')
   })
 })

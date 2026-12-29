@@ -1193,6 +1193,34 @@ flow('tabs at 1024', async ({ page }, step) => {
   await page.viewport(1280)
 })
 
+flow('a name selected by hand', async ({ page }, step) => {
+  /** What the clipboard would hold after selecting what \`selector\` draws and copying it. */
+  const copied = (selector: string): Promise<string> =>
+    page.eval<string>(`(() => {
+      const range = document.createRange()
+      range.selectNodeContents(document.querySelector(${JSON.stringify(selector)}))
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+      const data = new DataTransfer()
+      const event = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })
+      document.body.dispatchEvent(event)
+      return event.defaultPrevented ? data.getData('text/plain') : getSelection().toString()
+    })()`)
+  await step(
+    'is copied on one line, in a list, in a whole row and on the pull request',
+    async () => {
+      await go(page, '#/needs-you', title('Needs you'))
+      const name = '#screen a.repo[title="acme/api#101"]'
+      assert.equal(await copied(name), 'acme/api#101')
+      const row = await copied('#screen tr:has(a.repo[title="acme/api#101"])')
+      assert.ok(row.includes('acme/api#101'), JSON.stringify(row))
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      assert.equal(await copied('#page-slot .repo[title="acme/api #101"]'), 'acme/api#101')
+      await page.eval('getSelection().removeAllRanges()')
+    },
+  )
+})
+
 flow('references', async ({ page }, step) => {
   type Cut = { head: boolean; tail: boolean; num: boolean; numInside: boolean; text: string }
   /** Draws rows through the page's own render code into the list's own row class, and measures what is cut. */

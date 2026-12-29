@@ -518,6 +518,18 @@ export function repoName(repo) {
   )
 }
 
+const oneLine = (text) => text.replace(/\s*\n\s*/g, '')
+
+/**
+ * The words to put on the clipboard for a selection that holds drawn names. A name is drawn in parts that give way one
+ * before the other, and a browser copies each part on a line of its own: each name is put back on one line. `names` is
+ * each selected name as the browser would copy it; with `inside` the whole selection is within one name.
+ */
+export function copiedText(selected, names, inside = false) {
+  if (inside) return oneLine(selected)
+  return names.reduce((text, name) => text.replaceAll(name, oneLine(name)), selected)
+}
+
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
  * stable place in its screen, so keyboard focus survives the screen being drawn again.
