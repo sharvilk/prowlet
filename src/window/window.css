@@ -55,7 +55,7 @@
   --text-strong: #ffffff; /* Link hover */
   --text-sidebar: #a3aca8; /* Sidebar items, secondary rows */
   --text-2: #a3aca8; /* Secondary text, refs */
-  --text-3: #858f8a; /* Meta, labels, counts */
+  --text-3: #909b96; /* Meta, labels, counts */
   --brand-black: #0b0e14; /* The owl's ink and the favicon tile */
   --brand-green: #5cf25c; /* The owl: phosphor green */
   --brand-mid: #2fb84a;
@@ -71,8 +71,8 @@
   --blue: #8db8f0; /* Commented, minors, from people */
   --purple: #b9a7ff; /* Questions */
   --nit: #98a39e; /* Nits */
-  --bot: #8c9792; /* From bots, no findings */
-  --bar-neutral: #44504a; /* Arrived bars, skipped passes */
+  --bot: #909b96; /* From bots, no findings */
+  --bar-neutral: #677169; /* Arrived bars, skipped passes */
   --track: #1e2321; /* Progress track */
   --track-2: #181c1a; /* Outcome bar track */ /* The one alert */ /* Alert edge */ /* Alert text */ /* Alert buttons */
   --status-bg: #0c2616; /* Status bar */ /* Status bar text */ /* Amber tag */ /* Coral tag, highlighted code line */ /* Blue tag */ /* Grey tag */ /* Purple tag */ /* Added line */ /* Removed line */
@@ -145,7 +145,7 @@
   --light: #e6ece9;
   --grey: var(--bot);
   --minor: var(--nit);
-  --nit-bar: #4c5551;
+  --nit-bar: #677169;
   --owl-grey: #8d96a3;
   --owl-problem: #ff3d77;
   --owl-track: #262c29;

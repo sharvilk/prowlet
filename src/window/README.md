@@ -63,6 +63,10 @@ request; on Home they are the same reply). The frame is dark only (`color-scheme
 radius tokens are CSS custom properties at the top of `window.css`. Every control has a 2 px accent focus ring (inside
 the edge in the side menu, so nothing clips it), and focus moved by a script, to the page or its heading, shows it too.
 
+Every colour a text is drawn in reads at 4.5:1 or more on every surface, and every mark that carries meaning at 3:1
+or more on a panel. `tests/window/contrast.test.ts` measures both from the style sheets themselves; a colour that
+fails is changed at its token, not at the place that uses it.
+
 ```text
 +--------------+----------------------------------------------------------------------+
 | (owl) PRowlet| #page-slot: the screen's title      [Jump to ... K] (refresh) [Pause]|  52 px
