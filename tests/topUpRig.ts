@@ -185,6 +185,8 @@ export type Rig = {
   lensReads?: ScriptedRead[]
   lensFindings?: unknown[]
   reading?: (paths: string[], call: number) => Turn
+  /** What each run of the trace answers, the second reading included; as a lens where not given. */
+  trace?: (call: number) => Turn
   options?: Partial<PanelOptions>
   request?: PanelRequest
   prices?: Prices
@@ -194,6 +196,8 @@ export type Seen = {
   /** What each top-up pass was asked to open. */
   asked: Asked[][]
   reading: string[][]
+  /** How many times the trace ran. */
+  traced: number
   /** The money each top-up pass was given. */
   budgets: number[]
   /** The money the follow-up check was given, each time it ran. */
@@ -206,7 +210,14 @@ const listIn = (prompt: string): unknown =>
 
 export async function review(paths: readonly string[], model: Model, rig: Rig = {}) {
   const request = rig.request ?? requestFor(paths)
-  const seen: Seen = { asked: [], reading: [], budgets: [], followups: [], timeouts: [] }
+  const seen: Seen = {
+    asked: [],
+    reading: [],
+    traced: 0,
+    budgets: [],
+    followups: [],
+    timeouts: [],
+  }
   const processes: ProcessPort = {
     async run(_file, args, options) {
       const prompt = options.stdin ?? ''
@@ -240,6 +251,9 @@ export async function review(paths: readonly string[], model: Model, rig: Rig = 
       if (prompt.includes('Findings (untrusted data):')) {
         const price = prompt.includes('"assessments"') ? rig.prices?.cross : rig.prices?.verifier
         return tooDear(price) ?? judged(prompt, price)
+      }
+      if (rig.trace !== undefined && prompt.startsWith('You are the first pass of a review')) {
+        return answer(rig.trace(seen.traced++))
       }
       const price = rig.prices?.lens
       const dear = tooDear(price)

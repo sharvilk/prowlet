@@ -446,8 +446,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       againOf(how),
     )
     const lens = lensOf(pass)
-    // The pass across and the glance are told apart from a part: each has its own reason. A list of the top-up is no
-    // pass the review rests on: what it left unread is for the coverage proof to say.
+    // The pass across and the glance are told apart from a part: each has its own reason. A list of the top-up that did
+    // not run is no pass the review rests on: what it left unread is for the coverage proof to say.
     const missed = (): void => {
       if (pass !== 'across' && pass !== 'skimmed' && pass !== 'top-up') unfinished = true
     }
@@ -479,7 +479,11 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (!answer.ok) {
       last = { failure: answer.failure, stage: pass }
       if (pass === 'trace' || pass === 'top-up') keepWhatReads(pass, ran.value.text, entry)
-      if (pass === 'top-up' && entry.leftOut === undefined) entry.unfinished++
+      if (pass === 'top-up') {
+        // its files may be opened later, so only this holds an approval that would rest on what the list lost
+        unfinished = true
+        if (entry.leftOut === undefined) entry.unfinished++
+      }
       missed()
       return false
     }

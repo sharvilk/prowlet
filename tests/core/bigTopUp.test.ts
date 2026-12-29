@@ -169,7 +169,7 @@ describe('a list of a large review that fails', () => {
     let lists = 0
     const { result } = await review(files, withBudget(30), (pass) => {
       if (pass === 'diagnosis') return { text: planOf(files) }
-      if (pass === 'top-up') return lists++ === 0 ? { text: 'not json' } : {}
+      if (pass === 'top-up') return lists++ === 0 ? { over: { timedOut: true } } : {}
       return { reads: [] }
     })
     assert.equal(lists, 2)

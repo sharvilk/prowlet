@@ -400,6 +400,32 @@ describe('the top-up of a part of a big pull request', () => {
       ],
     })
 
+  const lossy = JSON.stringify({
+    findings: [
+      {
+        id: 'f2',
+        severity: 'blocker',
+        category: 'security',
+        path: 'api/f10.ts',
+        line: 'two',
+        title: 'paid twice',
+        body: 'a body',
+      },
+    ],
+  })
+
+  for (const [name, text] of [
+    ['lost a finding', lossy],
+    ['could not be used', 'not json'],
+  ] as const) {
+    it(`is not approved when one list ${name} and the rest are clean`, async () => {
+      const { panel } = await run((_listed, at) => (at === 0 ? { text } : {}))
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.equal(verdict.verdict.bigHold, 'big_pass_failed')
+    })
+  }
+
   it('asks in short lists until the part is read', async () => {
     const { panel, asked } = await run(() => ({}))
     assert.deepEqual(sizes(asked), [8, 8, 4])

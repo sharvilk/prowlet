@@ -13,7 +13,8 @@ import {
   TRIGGERED,
   listed,
   unfinishedLists,
-  unreadSentence as unreadAnswerSentence,
+  unreadCount,
+  unreadSentences,
 } from './lensLine.js'
 import type { UnreadAnswer } from './lensLine.js'
 import { OUTSIDE_CLEARS, OUTSIDE_PLACE_CLEARS, fileAddress, outsideLabel } from './outsideDiff.js'
@@ -991,7 +992,7 @@ function aboutFold(input: ReviewTextInput): Block[] {
   const lines = [
     [teamSentence(input), runSentence(input.run)].filter((s) => s !== null).join(' '),
     otherPasses(input) ?? '',
-    ...(input.unreadAnswers ?? []).map(unreadAnswerSentence),
+    ...unreadSentences(input.unreadAnswers ?? []),
     ...bigLines(input.read),
     ...setAsideLines(input),
     ...cameBackLines(input),
@@ -1017,6 +1018,18 @@ function aboutFold(input: ReviewTextInput): Block[] {
 
 type Check = { name: string; kinds: string; said: string }
 
+/** The check the readings of the change count for, so a lost finding of theirs is its to say. */
+const READINGS_CHECK = 'trace'
+const readingsOfCheck = (input: ReviewTextInput): UnreadAnswer[] =>
+  (input.unreadAnswers ?? []).filter((one) => one.reading !== 'extra')
+
+/** The losses no check of the footer says: said in a note where there is no folded part. */
+function unsaidLosses(input: ReviewTextInput): UnreadAnswer[] {
+  const inFooter =
+    input.footerStyle === 'names' && input.passes.some((pass) => pass.lens === READINGS_CHECK)
+  return (input.unreadAnswers ?? []).filter((one) => !inFooter || one.reading === 'extra')
+}
+
 function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
   return Object.keys(CHECKS).flatMap((lens) => {
     const passes = input.passes.filter((pass) => pass.lens === lens)
@@ -1037,6 +1050,8 @@ function checksOf(input: ReviewTextInput, compact: boolean): Check[] {
     if (counts.length === 0 && same > 0) {
       counts.push(`the same ${plural(same, 'one', 'ones')}`)
     }
+    const lost = lens === READINGS_CHECK ? unreadCount(readingsOfCheck(input)) : ''
+    if (lost !== '') counts.push(lost)
     const kinds =
       lens !== 'scrutiny' || compact
         ? []
@@ -1131,6 +1146,7 @@ function notes(input: ReviewTextInput, said: string, at: Places): Block[] {
   const kept = unfolded
     ? [
         ...(amount === null ? [] : [amount]),
+        ...unreadSentences(unsaidLosses(input)),
         ...setAsideLines(input).map((line) => `${line}.`),
         // one note, so that the list stays a list
         ...[cameBackLines(input).join('\n')].filter((text) => text !== ''),

@@ -1386,6 +1386,8 @@ async function runPasses(
     big !== null ? [] : risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
+  /** The trace or a list of the top-up lost a finding, or its answer could not be used: no approval rests on that. */
+  let readingLost = false
   const authorText = {
     ...input,
     paths,
@@ -1446,6 +1448,7 @@ async function runPasses(
       signals = addSignals(signals, answer.value.signals)
       // a pass that lost a finding proves no file read: what it opened is opened again, as after one that did not finish
       if (answer.leftOut === undefined) coverageCalls.push(...ran.value.toolCalls)
+      else readingLost = true
       const traced = keepNotesPrivate(answer.value.findings)
       found.push({ lens: 'trace', findings: traced })
       lensRecords.push({
@@ -1462,6 +1465,7 @@ async function runPasses(
         forbiddenRefused += ran.forbiddenRefused
         passRecords.push(ran.record)
       }
+      readingLost ||= answer?.ok === false
       lensRecords.push({
         lens: 'trace',
         ran: false,
@@ -1613,16 +1617,6 @@ async function runPasses(
     if ('stop' in done) return { ok: false, ...done.stop }
     bigDone = done
   }
-  // What an approval needs read deeply and was not: the whole diff where no trace as deep as that finished, or each such
-  // part of a big review.
-  // A trace that lost a finding did not read for an approval: the deeper reading runs, as after one that did not finish.
-  const traced = lensRecords.some(
-    (one) => one.lens === 'trace' && one.ran && one.leftOut === undefined,
-  )
-  const deepReads =
-    options.wouldApprove === undefined
-      ? []
-      : (bigDone?.deepReads ?? (traced && traceIsDeep ? [] : [wholeTrace()]))
   /** The text a pass that judges is given: for a big review only the diff of the files it is asked about. */
   const judging = (named: readonly string[]): typeof authorText =>
     big === null ? authorText : { ...authorText, diff: judgeDiff(big, named) }
@@ -1686,6 +1680,7 @@ async function runPasses(
               { pass: 'reviewer', lens: 'top-up' },
               inCommit,
             )
+            readingLost ||= !kept.ok || kept.leftOut !== undefined
             if (kept.ok) return { ok: true as const, value: kept }
             unusable = kept.unusable
             return fail('bad-findings', kept.unusable)
@@ -1740,6 +1735,15 @@ async function runPasses(
       })
     }
   }
+
+  // What an approval needs read deeply and was not: the whole diff where no trace as deep as that finished, or each such
+  // part of a big review. A trace or a list of the top-up that lost a finding makes the whole diff due, whatever the
+  // efforts and settings; a big review is held by its own hold for that (`big_pass_failed`).
+  const traced = lensRecords.some((one) => one.lens === 'trace' && one.ran)
+  const deepReads =
+    options.wouldApprove === undefined
+      ? []
+      : (bigDone?.deepReads ?? (traced && traceIsDeep && !readingLost ? [] : [wholeTrace()]))
 
   // The findings are numbered before the follow-up check, which may name one as the same problem as an earlier one.
   const work = shuffled(itemsOf(found), deps.rng)

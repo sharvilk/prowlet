@@ -56,10 +56,32 @@ export function unreadAnswers(lenses: readonly LensRecord[]): UnreadAnswer[] {
   )
 }
 
-export const unreadSentence = ({ reading, count }: UnreadAnswer): string =>
-  count === undefined
-    ? `The ${reading} reading's answer could not be used, so this review rests on the other passes.`
-    : `${count} of the ${reading} reading's findings ${UNREADABLE}.`
+/** One sentence for each reading not read whole; readings with no usable answer at all share one. */
+export function unreadSentences(answers: readonly UnreadAnswer[]): string[] {
+  const unusable = answers.flatMap(({ reading, count }) => (count === undefined ? [reading] : []))
+  const whose =
+    unusable.length === 1
+      ? `${unusable[0]} reading's answer`
+      : `${listed(unusable)} readings' answers`
+  return [
+    ...(unusable.length === 0
+      ? []
+      : [`The ${whose} could not be used, so this review rests on the other passes.`]),
+    ...answers.flatMap(({ reading, count }) =>
+      count === undefined ? [] : [`${count} of the ${reading} reading's findings ${UNREADABLE}.`],
+    ),
+  ]
+}
+
+/** What a check says of the findings of its readings that could not be read; empty when none was lost. */
+export function unreadCount(answers: readonly UnreadAnswer[]): string {
+  const lost = answers.reduce((total, { count }) => total + (count ?? 0), 0)
+  const unusable = answers.filter(({ count }) => count === undefined).length
+  return [
+    ...(lost > 0 ? [`${lost} ${UNREADABLE}`] : []),
+    ...(unusable > 0 ? [`${unusable} ${unusable === 1 ? 'answer' : 'answers'} ${UNREADABLE}`] : []),
+  ].join(', ')
+}
 
 const PASS_NAMES: Readonly<Record<keyof typeof READINGS, string>> = {
   trace: 'the trace pass',
