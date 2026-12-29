@@ -10,6 +10,30 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- Reviews are written in a new shape: a title that says the result, one short lead, what to fix first as a
+  numbered list, then questions, what can wait, nits and a folded part about the review. A finding is listed once, its
+  text stands on its line when it has a comment there, and nothing says an approval waits while something has to be
+  fixed first. What is approved, requested, posted and when has not changed. Reviews written by earlier versions are
+  still recognised.
+- The message GitHub shows beside an approval or a request for changes that PRowlet takes back is one short line, for
+  example "↩️ Approval taken back: there are new commits since."
+- A deleted file, or a picture, font, audio or video file, is no longer counted among the files that were not read. The
+  folded part names these as having nothing to open.
+- A comment on a line says the finding, whether it has to be fixed before merging or can wait, what happens and what
+  would fix it; the severity word is gone. A question that decides the merge is asked in a list of its own and counted in
+  the title, checks still running are said once under the title, and the short footer styles name what was not read.
+- A name that a finding sets in backticks, as in `amount_cents`, is shown as code in a review and in its comments on
+  lines. It used to stand there with its backticks showing.
+- A review says that an approval follows running checks only when one is held for them. Where not everything was
+  read, the sentences under the title say how much was. A request for changes that stands says that the problems listed
+  are in the commit. The footer counts what every pass found, and a file name that is not a link is shown as code.
+- A review with very many findings is written without links rather than not at all, and a finding's words can no
+  longer open a heading or a list of their own.
+- On a merged pull request a review that lists small comments says that none of them needs a follow-up right away,
+  instead of saying that nothing needs one.
+
 ### Fixed
 
 - A list of the extra reading pass that did not finish, beside others that answered, is now named in the footer and on
@@ -25,6 +49,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
     cannot be opened or stayed unread, or, in a large review, a pass that did not finish.
 - Extra reading passes that fail no longer end a large review early, and no longer hold its approval when every file was
   read in the end.
+- A posted review's "since the last review" and dismissed lists no longer show a stray backslash in a finding's title or
+  citation, as in `amount\_cents`.
 - A review whose only open points are minor questions, posted while the pull request's checks still run, now waits for
   them: the notice says so, and PRowlet approves the commit once they pass and every gate holds. Before, it stayed a
   Comment for ever. It waits at most 6 hours, as a review with minor findings does.

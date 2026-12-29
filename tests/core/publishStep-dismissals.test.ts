@@ -6,7 +6,6 @@ import { describe, it } from 'node:test'
 
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
-import { noteAsideLine } from '../../src/core/publisher.js'
 import { FOLLOWS, finding } from '../findingFixtures.js'
 import { CLEAR_STATE, build, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
@@ -52,7 +51,7 @@ describe('a finding an owner’s note set aside, through the publish step', () =
   const aside = [
     { finding: finding('F1', { title: 'Column read before it exists' }), noteId: 'm-3f9a1c20' },
   ]
-  const LABEL = noteAsideLine(1)
+  const LABEL = 'Set aside by a note of this repository: 1'
   /** Everything written to GitHub for the step: Comments, approvals and drafts. */
   const written = (t: ReturnType<typeof build>): string =>
     JSON.stringify([...t.w.commented(), ...t.w.approved(), ...t.w.created()])
@@ -208,10 +207,14 @@ describe('a finding an owner’s note set aside, through the publish step', () =
       const one = build({ ...OFF, outcome: outcomeOf({ noteAside: aside }) })
       await one.step()
       assert.equal(one.w.approved().length, 1)
-      assert.ok((one.w.approved()[0]?.body ?? '').includes(noteAsideLine(1)))
+      assert.ok(
+        (one.w.approved()[0]?.body ?? '').includes('Set aside by a note of this repository: 1'),
+      )
       const both = build({ ...OFF, outcome: outcomeOf({ noteAside: two }) })
       await both.step()
-      assert.ok((both.w.approved()[0]?.body ?? '').includes(noteAsideLine(2)))
+      assert.ok(
+        (both.w.approved()[0]?.body ?? '').includes('Set aside by a note of this repository: 2'),
+      )
     })
 
     it('approves with comments and says so', async () => {

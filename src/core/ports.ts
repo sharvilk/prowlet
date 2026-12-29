@@ -456,6 +456,8 @@ export type SetupPorts = {
   cliPath: string
   /** The version of the PRowlet that is running (from its package.json). */
   version: string
+  /** PRowlet's own page as the package states it, which a review's footer links to. */
+  prowletAddress?: string
   files: FilePort
   programs: ProgramFinder
   terminal: Terminal

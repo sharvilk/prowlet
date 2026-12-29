@@ -694,6 +694,7 @@ function findingLines(
     ...findings.holding.map((f) => ({
       id: f.id,
       what: `${f.severity}  ${placeWords(f.path, f.outside)}  ${plainTitle(f.title)}`,
+      fix: f.fix,
       countsAsMinor: f.countsAsMinor,
       fixFirst: f.fixFirst,
       canFollow: f.canFollow === true,
@@ -705,6 +706,7 @@ function findingLines(
     ...findings.gone.map((f) => ({
       id: f.id,
       what: `${plainTitle(f.title)}  (not in the newest review)`,
+      fix: undefined,
       dismissed: { reason: f.reason, at: f.at },
       setAsideByNote: null,
       countsAsMinor: false,
@@ -720,6 +722,11 @@ function findingLines(
       span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
       span(safe(`${entry.id}  ${entry.what}`), 'text'),
     ])
+    if (entry.fix !== undefined) {
+      lines.push(
+        ...paragraph(`What would fix it: ${safe(entry.fix)}`, 'normal', width, `${MARGIN}      `),
+      )
+    }
     if (entry.fixFirst !== null) {
       const why = entry.fixFirst.why === '' ? '' : `: ${safe(entry.fixFirst.why)}`
       lines.push(...paragraph(`fix before merging${why}`, 'normal', width, `${MARGIN}      `))

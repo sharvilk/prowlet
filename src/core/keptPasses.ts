@@ -135,6 +135,7 @@ type KeptFinding = {
   body: string
   evidence?: string
   suggestion?: string
+  fix?: string
   diagram?: string
   claim?: true
   note?: string
@@ -173,6 +174,7 @@ function keptFinding(finding: Finding): KeptFinding {
     body,
     ...(finding.evidence === null ? {} : { evidence: finding.evidence }),
     ...(finding.suggestion === null ? {} : { suggestion: finding.suggestion }),
+    ...(finding.fix === undefined ? {} : { fix: finding.fix }),
     ...(finding.diagram ? { diagram: finding.diagram } : {}),
     ...(finding.claim === true ? { claim: true as const } : {}),
     ...(finding.note === undefined ? {} : { note: finding.note }),
@@ -389,6 +391,7 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
           f.body,
           f.evidence ?? '',
           f.suggestion ?? '',
+          f.fix ?? '',
           f.diagram ?? '',
           f.note ?? '',
         ])

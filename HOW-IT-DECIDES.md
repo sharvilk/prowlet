@@ -228,7 +228,8 @@ A pull request from a fork, or from an author who is not a member, owner or coll
 ### The author reads first what has to be fixed
 
 **Released in 0.1.0-beta.22.** A review starts with "Fix before merging", with the reason a finding cannot wait where there
-is one, and then says what can follow later.
+is one, and then says what can follow later. **Not yet released:** a question that holds is asked in a list of its own,
+"To answer before merging", since nobody can fix what is not yet known to be wrong.
 
 **Why.** Twenty findings in one list hide the one that matters.
 
@@ -238,6 +239,27 @@ is one, and then says what can follow later.
 
 **Released in 0.1.0-beta.9:** a title is one line, a body at most three short sentences. **Released in 0.1.0-beta.14:** nits
 are one closed list, and one mistake in several files is one finding.
+
+### One standard for everything PRowlet posts
+
+**Decided.** Every review and every comment on a line has one shape: a title that says the result with one sign, one or
+two sentences in the words of a colleague, then what has to be done, most urgent first. A comment on a line says the
+problem, whether it has to be fixed before merging or can wait, what happens and what would fix it.
+
+**Not yet released.**
+
+**Why.** Reviews read badly when they repeat themselves: the same finding was written two to four times in one review,
+and the same sentence stood under every open question. So:
+
+- A finding is written once. With a comment on its line the review holds the title and a link; without one, the text.
+- The reason it is not approved is said once, in the sentence under the title, and not at all where something has to be
+  fixed first: then the title is the reason.
+- It never says "I". The review is posted in your name, and PRowlet read the code.
+- It never promises an approval, and it never says an approval waits while something has to be fixed.
+
+**Turned down.** A severity word on every line: the section a finding stands in already says how urgent it is, and a
+reader acts on that. A list of every check with its zeros ("security: 0"): the footer says in words what was checked,
+and says together the checks that found nothing.
 
 ## Safety
 

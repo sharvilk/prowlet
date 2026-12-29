@@ -23,6 +23,7 @@ import {
   world,
 } from '../crashRig.js'
 import type { World } from '../crashRig.js'
+import { APPROVED_TITLE, REQUESTED_TITLE, titleLine } from '../../src/core/reviewText.js'
 import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
 
@@ -68,7 +69,10 @@ describe('a request for changes, end to end', () => {
     assert.equal(row?.reviewId, w.reviews[0]?.id)
     assert.equal(row?.headSha, HEAD1)
     assert.equal(w.reviews[0]?.state, 'CHANGES_REQUESTED')
-    assert.match(w.reviews[0]?.body ?? '', /^PRowlet, an automated reviewer working for @/)
+    const sent = w.reviews[0]?.body ?? ''
+    assert.ok(sent.startsWith(`${titleLine(REQUESTED_TITLE)}\n`), sent)
+    assert.match(sent, /can also dismiss it\./)
+    assert.match(sent, /\nPosted by PRowlet for @/)
     assert.deepEqual(
       second.store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
       [['posted', w.reviews[0]?.id]],
@@ -288,7 +292,11 @@ describe('a request for changes over its whole life', () => {
     assert.equal(w.writes.createApprovalReview, 1, 'the approval followed in the same review')
     assert.ok(
       w.reviews.some(
-        (r) => r.state === 'APPROVED' && r.body.startsWith('PRowlet took back its earlier request'),
+        (r) =>
+          r.state === 'APPROVED' &&
+          r.body.startsWith(
+            `${titleLine(APPROVED_TITLE)}\n\nThe earlier request for changes is taken back: `,
+          ),
       ),
       JSON.stringify(w.reviews.map((r) => [r.state, r.body.slice(0, 60)])),
     )
@@ -305,7 +313,9 @@ describe('a request for changes over its whole life', () => {
     assert.equal(w.writes.createChangesReview, 1, 'no second request')
     const comment = w.reviews.find((r) => r.state === 'COMMENTED')
     assert.ok(
-      comment?.body.startsWith("PRowlet's request for changes still stands:"),
+      comment?.body.startsWith(
+        `${titleLine('🔴 The request for changes stands')}\n\nThe problem below is in this commit.`,
+      ),
       JSON.stringify(w.reviews.map((r) => [r.state, r.body.slice(0, 50)])),
     )
     assert.equal(second.store.liveChangeRequest('acme/api', 1)?.state, 'standing')

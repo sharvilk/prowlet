@@ -6,11 +6,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { NO_SIGNALS } from '../../src/core/findings.js'
-import { REDACTED_LINE } from '../../src/core/publisher.js'
 import { redactionClause } from '../../src/core/publishStep.js'
 import { finding } from '../findingFixtures.js'
 import { blocker, build, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
+import { REDACTED_NOTE } from '../../src/core/reviewText.js'
 
 const SIGNALS = { ...NO_SIGNALS, secrets: 2, redactionKinds: { secret: 2 } }
 const redacted = (kept: ReturnType<typeof blocker>[] = []) => outcomeOf({ kept, signals: SIGNALS })
@@ -30,7 +30,7 @@ describe('a redacted review posts with markers', () => {
     const t = build({ ...POST, outcome: redacted([SHOWN('s1')]) })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.equal(body.split(REDACTED_LINE).length - 1, 1, body)
+    assert.equal(body.split(REDACTED_NOTE).length - 1, 1, body)
     assert.ok(!KIND_WORDS.test(body), body)
     assert.equal(step.notification?.kind, 'posted')
     assert.equal(
@@ -43,7 +43,7 @@ describe('a redacted review posts with markers', () => {
     const t = build({ ...APPROVE, nitDetail: 'short', outcome: redacted([SHOWN_NIT('n1')]) })
     const step = await t.step()
     assert.equal(t.w.approved().length, 1)
-    assert.ok(t.w.approved()[0]?.body.includes(REDACTED_LINE))
+    assert.ok(t.w.approved()[0]?.body.includes(REDACTED_NOTE))
     assert.equal(step.notification?.kind, 'approved')
     assert.equal(
       step.notification?.summary,
@@ -61,7 +61,7 @@ describe('a redacted review posts with markers', () => {
     const t = build({ outcome: redacted([SHOWN('s1')]) })
     const step = await t.step()
     assert.equal(t.w.created().length, 1)
-    assert.ok(t.w.created()[0]?.body.includes(REDACTED_LINE))
+    assert.ok(t.w.created()[0]?.body.includes(REDACTED_NOTE))
     assert.equal(step.notification?.kind, 'draft_ready')
     assert.ok(step.notification?.summary?.includes('replaced with markers (secret ×2)'))
   })
@@ -71,7 +71,7 @@ describe('a redacted review posts with markers', () => {
     const step = await t.step()
     const posted = t.w.commented()[0]
     assert.ok(posted !== undefined)
-    assert.ok(!posted.body.includes(REDACTED_LINE), posted.body)
+    assert.ok(!posted.body.includes(REDACTED_NOTE), posted.body)
     assert.ok(!/REDACTED-[a-z]/.test(posted.body), posted.body)
     assert.equal(step.notification?.kind, 'posted')
     assert.ok(step.notification?.summary?.includes('replaced with markers (secret ×2)'))
@@ -83,13 +83,13 @@ describe('a redacted review posts with markers', () => {
     const posted = t.w.commented()[0]
     assert.ok(posted !== undefined)
     assert.ok(posted.comments.some((c) => c.body.includes('REDACTED-secret')))
-    assert.ok(posted.body.includes(REDACTED_LINE))
+    assert.ok(posted.body.includes(REDACTED_NOTE))
   })
 
   it('a review with nothing replaced has neither the line nor the clause', async () => {
     const t = build({ ...POST, outcome: outcomeOf({ kept: [blocker()] }) })
     const step = await t.step()
-    assert.ok(!(t.w.commented()[0]?.body ?? '').includes(REDACTED_LINE))
+    assert.ok(!(t.w.commented()[0]?.body ?? '').includes(REDACTED_NOTE))
     assert.ok(!step.notification?.summary)
   })
 })

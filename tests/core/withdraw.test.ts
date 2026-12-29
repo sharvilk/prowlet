@@ -4,7 +4,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { WITHDRAW_MESSAGES, withdrawApproval } from '../../src/core/withdraw.js'
+import {
+  REQUEST_WITHDRAW_MESSAGES,
+  WITHDRAW_MESSAGES,
+  withdrawApproval,
+} from '../../src/core/withdraw.js'
 import type { WithdrawReason } from '../../src/core/withdraw.js'
 import type { DismissReview, WithdrawWriter } from '../../src/core/review-writer-types.js'
 
@@ -42,9 +46,18 @@ describe('withdrawing an approval', () => {
     const messages = Object.values(WITHDRAW_MESSAGES)
     assert.equal(new Set(messages).size, 3)
     for (const message of messages) {
-      assert.match(message, /^PRowlet withdrew its approval because /)
+      assert.match(message, /^↩️ Approval taken back: /)
       assert.doesNotMatch(message, /\byou\b/i)
       assert.doesNotMatch(message, /\breviewer\b/i)
+    }
+  })
+
+  it('takes a request for changes back in its own words, one sentence for each reason', () => {
+    const messages = Object.values(REQUEST_WITHDRAW_MESSAGES)
+    assert.equal(new Set(messages).size, 4)
+    for (const message of messages) {
+      assert.match(message, /^↩️ Request for changes taken back: /)
+      assert.doesNotMatch(message, /\byou\b|\breviewer\b/i)
     }
   })
 

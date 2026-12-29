@@ -2270,6 +2270,7 @@ async function runPasses(
         endLine: member.endLine,
         title: member.title,
         body: member.body,
+        ...(member.fix === undefined ? {} : { fix: member.fix }),
       })),
     }))
     // A tie-break that does not finish leaves every split as it was, counted at its higher severity, as with

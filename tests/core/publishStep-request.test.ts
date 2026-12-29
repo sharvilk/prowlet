@@ -3,6 +3,7 @@
 // reason, a request that already stands and every refusal leaves the Comment the review would have been; and a request an
 // earlier attempt wrote is found and recorded, never made twice. Each rule is shown both ways.
 
+import { titleLine } from '../../src/core/reviewText.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -18,12 +19,15 @@ import {
   requestLook,
 } from '../../src/core/publishStep.js'
 import { MAYBE_REQUESTED_SUMMARY, REQUEST_UNCONFIRMED_SUMMARY } from '../../src/core/publishStep.js'
-import { requestHeadline } from '../../src/core/publisher.js'
 import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
 import { finding } from '../findingFixtures.js'
 import { HEAD, REVIEWS, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, sha } from '../fixtures/github.js'
+
+/** A request's first line as versions up to 0.1.0-beta.25 wrote it, for reviews already on a pull request. */
+const oldRequestHeadline = (login: string, problems: number): string =>
+  `PRowlet, an automated reviewer working for @${login}, found ${problems} problem it double-checked and requests changes.`
 
 /** A confirmed security finding at major: it asks at its default level. */
 const security = (id = 's1'): Finding => finding(id, { severity: 'major', category: 'security' })
@@ -55,6 +59,10 @@ const ROW: StoredChangeRequest = {
 
 const KEY = fingerprintOf('src/a.ts', 'correctness', 'title b1')
 
+/** The title of a Comment that says an earlier request still stands, and what such a Comment holds. */
+const STANDS = '🔴 The request for changes stands'
+const STANDS_SAID = /request for changes stands|problems? below/
+
 describe('a review that requests changes', () => {
   it('writes the ledger row, then the one request call, then records the review as the standing request, all in this turn', async () => {
     const t = build(ASKS)
@@ -65,7 +73,7 @@ describe('a review that requests changes', () => {
     assert.equal(t.w.changed().length, 1)
     assert.deepEqual([t.w.commented(), t.w.approved(), t.w.created()], [[], [], []])
     assert.equal(t.w.changed()[0]?.commitId, HEAD)
-    assert.ok(t.w.changed()[0]?.body.startsWith(requestHeadline('riley-owner', 1).slice(0, 40)))
+    assert.ok(t.w.changed()[0]?.body.startsWith('### 🔴 Changes requested\n'))
     assert.equal(step.notification?.kind, 'posted')
     assert.equal(step.notification?.summary, 'Requested changes: 1 blocker.')
     assert.deepEqual(
@@ -141,13 +149,11 @@ describe('a review that requests changes', () => {
   })
 
   it('a team request may be asked for changes, like it may be commented on, and the body says the team asked', async () => {
-    const t = build({ ...ASKS, via: 'team', teamSlug: 'core' })
+    // the team is named in the folded part, which only the full footer writes
+    const t = build({ ...ASKS, via: 'team', teamSlug: 'core', footerStyle: 'full' })
     await t.step()
     assert.equal(t.w.changed().length, 1)
-    assert.match(
-      t.w.changed()[0]?.body ?? '',
-      /Reviewed because the `core` team was asked for review\./,
-    )
+    assert.match(t.w.changed()[0]?.body ?? '', /\nAsked for: the core team\.\n/)
   })
 
   it('an approval and a request never stand together: a repository that also approves gets the request and no approval', async () => {
@@ -435,7 +441,10 @@ describe('the ledger', () => {
     assert.deepEqual([t.w.changed(), t.order], [[], []])
     assert.equal(t.w.commented().length, 1)
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.startsWith("PRowlet's request for changes still stands:"), body)
+    assert.ok(
+      body.startsWith(`${titleLine(STANDS)}\n\nThe problem below is in this commit.\n`),
+      body,
+    )
     assert.equal(
       step.notification?.summary,
       'A request for changes of yours from c3c3c3c still stands: 1 problem is in this commit.'.replace(
@@ -450,14 +459,14 @@ describe('the ledger', () => {
     const t = build({ ...ASKS, requestRow: { ...ROW, state: 'writing', reviewId: null } })
     await t.step()
     assert.deepEqual([t.w.changed(), t.order], [[], []])
-    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /still stands/)
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', STANDS_SAID)
   })
 
   it('a ledger that cannot be read asks for nothing and claims nothing', async () => {
     const t = build({ ...ASKS, requestRow: 'throws' })
     await t.step()
     assert.deepEqual([t.w.changed(), t.order], [[], []])
-    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /still stands/)
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', STANDS_SAID)
   })
 
   it('a row that appears between the decision and the last look stops the request', async () => {
@@ -484,7 +493,7 @@ describe('the ledger', () => {
       REQUEST_DISMISSED_SENTENCE,
       "PRowlet's request for changes here was dismissed on GitHub, so this review is a Comment. Ask for a review again to let it request changes.",
     )
-    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', /still stands/)
+    assert.doesNotMatch(t.w.commented()[0]?.body ?? '', STANDS_SAID)
     // not dismissed by them: the request goes out
     const fine = build({ ...ASKS, ownerDismissed: false })
     await fine.step()
@@ -583,7 +592,7 @@ describe('an answer that was lost or refused', () => {
       id: 91,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     }
     const t = build({
       ...ASKS,
@@ -683,7 +692,7 @@ describe('an answer that was lost or refused', () => {
     t.w.commentWith(() => ({ ok: false, kind: 'rate_limited', message: 'y', retryAfterMs: 1000 }))
     const step = await t.step()
     assert.deepEqual([t.notMades, t.w.created().length], [['settled'], 0])
-    assert.match(step.draftText ?? '', /found 1 blocker finding|blocker/i)
+    assert.match(step.draftText ?? '', /One fix before this merges\n[\s\S]*\n1\. title b1: /)
     assert.equal(
       step.notification?.summary,
       "PRowlet could not post this review: GitHub was limiting writes. Its findings are on this pull request's page in the window (`prowlet open`); post them or review the pull request yourself.",
@@ -695,7 +704,7 @@ describe('an answer that was lost or refused', () => {
     t.w.createWith(() => ({ ok: false, kind: 'rate_limited', message: 'y', retryAfterMs: 1000 }))
     const step = await t.step()
     assert.equal(step.notification?.summary, MAYBE_REQUESTED_SUMMARY)
-    assert.match(step.draftText ?? '', /blocker/i)
+    assert.match(step.draftText ?? '', /Changes requested\n[\s\S]*\n1\. title b1: /)
   })
 
   describe('right before a request is written, the whole reviews list is read for one that no record has', () => {
@@ -704,7 +713,7 @@ describe('an answer that was lost or refused', () => {
       id,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(head)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(head)}`,
     })
 
     it('a request of PRowlet’s own that is the owner’s latest opinion and in no row is the live request: none is made, the review is a Comment', async () => {
@@ -832,7 +841,7 @@ describe('an answer that was lost or refused', () => {
       id: 91,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     }
     const t = build({
       ...ASKS,
@@ -850,7 +859,7 @@ describe('an answer that was lost or refused', () => {
       id,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     })
     const t = build({
       ...ASKS,
@@ -886,7 +895,7 @@ describe('an answer that was lost or refused', () => {
       id: 91,
       state: 'CHANGES_REQUESTED',
       user: { login: OWNER },
-      body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+      body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
     }
     const found = build({
       ...ASKS,
@@ -924,7 +933,7 @@ describe('an answer that was lost or refused', () => {
 })
 
 describe('a request an earlier attempt wrote and did not record', () => {
-  const body = (head = HEAD, lead = requestHeadline('riley-owner', 1)) =>
+  const body = (head = HEAD, lead = oldRequestHeadline('riley-owner', 1)) =>
     `${lead}\n\nx\n\n${markerFor(head)}`
   const requested = (
     over: Partial<{ id: number; state: string; user: string; body: string }> = {},
@@ -994,7 +1003,7 @@ describe('a request recorded just before its outcome was', () => {
     id: 91,
     state: 'CHANGES_REQUESTED',
     user: { login: OWNER },
-    body: `${requestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
+    body: `${oldRequestHeadline('riley-owner', 1)}\n\nx\n\n${markerFor(HEAD)}`,
   }
   const standing: StoredChangeRequest = {
     ...ROW,

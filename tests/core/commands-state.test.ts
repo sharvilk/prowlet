@@ -1,6 +1,7 @@
 // The stateful commands against a real in-memory state database, a scripted GitHub, a scripted
 // engine and a fake lock: what each prints, what it exits with, what it writes.
 
+import { SCAN_HELD_SENTENCE } from '../../src/core/reviewText.js'
 import { NOTHING_RECLAIMED } from '../../src/core/passRecovery.js'
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -2531,7 +2532,7 @@ describe('prowlet run --once', () => {
       store.requestReview('acme/api', 1, T0 + 3)
       h.setReviewer(() => Promise.resolve(okResult(0)))
       await h.run('run', '--once')
-      assert.match(h.writer.created()[0]?.body ?? '', /does not approve this commit/)
+      assert.match(h.writer.created()[0]?.body ?? '', new RegExp(SCAN_HELD_SENTENCE))
       // the new record keeps the places, so a third look is held too
       assert.equal(store.getLatestReviewRecord('acme/api', 1)?.coverage.scan?.total, 1)
     })

@@ -56,7 +56,7 @@ describe('GitHub limits the writes', () => {
     const record = later.store.getLatestReviewRecord('acme/api', 1)
     assert.match(
       record?.draftText ?? '',
-      /found 1 blocker finding/,
+      /One fix before this merges\n[\s\S]*\n1\. title f1: /,
       'the text survived the restart',
     )
     assert.ok(
