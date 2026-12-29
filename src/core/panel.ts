@@ -1710,6 +1710,7 @@ async function runPasses(
         ran: true,
         ...total,
         ...(unfinished === 0 ? {} : { unfinished }),
+        ...(unusable === undefined ? {} : { unusable }),
         ...(lost === undefined ? {} : { leftOut: lost }),
       })
     } else if (asked > 0) {

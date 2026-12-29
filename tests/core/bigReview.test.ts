@@ -328,7 +328,10 @@ describe('a top-up list of a large review that fails', () => {
       footerStyle: 'full',
     })
     await t.step()
-    assert.match(t.w.commented()[0]?.body ?? '', /top-up[^.\n]*1 list did not finish/)
+    assert.match(
+      t.w.commented()[0]?.body ?? '',
+      /top-up[^.\n]*1 list did not finish or could not be read/,
+    )
   })
 })
 
@@ -427,6 +430,17 @@ describe('the top-up of a part of a big pull request', () => {
       assert.equal(verdict.verdict.bigHold, 'big_unopened')
     })
   }
+
+  it('is not approved when a list lost a finding and later lists read every file', async () => {
+    const all = (at: number, listed: string[]): Answer =>
+      at === 0 ? { text: lossy } : { reads: listed }
+    const { panel, asked } = await run((listed, at) => all(at, listed), {}, 'always')
+    assert.ok(asked.length > 1)
+    assert.equal(panel.coverage.filesCovered.length, FILES.length)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.bigHold, 'big_pass_failed')
+  })
 
   it('lists once what two lists that each lost one both reported, and counts their reads', async () => {
     const kept = (JSON.parse(finding('minor')) as { findings: unknown[] }).findings[0] as object

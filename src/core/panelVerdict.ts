@@ -385,7 +385,7 @@ function readLightly({ deepTrace, lenses }: PanelResult): boolean {
     lenses.some(
       (record) =>
         (record.lens === 'trace' || record.lens === 'top-up') &&
-        (record.leftOut !== undefined || (!record.ran && record.unusable !== undefined)),
+        (record.leftOut !== undefined || record.unusable !== undefined),
     )
   )
 }

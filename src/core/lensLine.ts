@@ -12,11 +12,11 @@ export const PART_LABELS: Readonly<Record<string, string>> = {
   across: 'across the parts',
 }
 
-export const unfinishedLists = (count: number): string =>
-  `${count} ${count === 1 ? 'list' : 'lists'} did not finish`
-
 const UNUSABLE = 'answer could not be used'
 const UNREADABLE = 'could not be read'
+
+export const unfinishedLists = (count: number): string =>
+  `${count} ${count === 1 ? 'list' : 'lists'} did not finish or ${UNREADABLE}`
 
 const findingsWord = (count: number): string => (count === 1 ? 'finding' : 'findings')
 

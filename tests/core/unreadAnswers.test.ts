@@ -30,7 +30,7 @@ describe('what is kept of why an answer was not read', () => {
     assert.deepEqual(records.map(lensWhy), [
       'its answer could not be used (not-an-object)',
       '2 findings could not be read (bad-line)',
-      '1 list did not finish; 1 finding could not be read (bad-line)',
+      '1 list did not finish or could not be read; 1 finding could not be read (bad-line)',
       'did not finish',
     ])
   })

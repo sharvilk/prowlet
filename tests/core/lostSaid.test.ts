@@ -5,6 +5,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { notApprovedSentence, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
+import type { LensRecord, PanelResult } from '../../src/core/panelResult.js'
+import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { writtenReview } from '../helpers/reviewBody.js'
 import { HEAD, build } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
@@ -100,6 +102,61 @@ describe('a trace that lost a finding, where nothing asks whether to read again'
     assert.equal(panel.deepTrace, undefined)
     assert.deepEqual(w.approved(), [])
   })
+})
+
+describe('a list that could not be used beside others that answered', () => {
+  it('is kept on the record and holds the approval where nothing asks to read again', async () => {
+    let lists = 0
+    const { result } = await review(
+      namesOf(40),
+      (asked) =>
+        lists++ === 0 ? { fail: 'garbage' } : { reads: asked.map(({ path }) => ({ path })) },
+      { options: { topup: 'always' } },
+    )
+    const panel = { ...panelOf(result), head: HEAD }
+    assert.ok(lists > 1)
+    const record = panel.lenses.find((lens) => lens.lens === 'top-up')
+    assert.ok(record?.ran === true)
+    assert.equal(record.unusable, 'not-json')
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.lightRead, true)
+  })
+})
+
+describe('the verdict of a trace or a list that was not read whole', () => {
+  const base = async (): Promise<PanelResult> =>
+    panelOf((await review(namesOf(1), () => ({}))).result)
+  const figures = { findings: 0, costUsd: 0, readCalls: 0 }
+  const leftOut = { count: 1, reason: 'bad-line' as const }
+  const unusable = 'not-json' as const
+
+  for (const lens of ['trace', 'top-up'] as const) {
+    const records: [string, LensRecord][] = [
+      ['lost a finding', { lens, ran: true, ...figures, leftOut }],
+      [
+        'had an answer that could not be used',
+        { lens, ran: false, why: 'did not finish', unusable },
+      ],
+      ['had one such answer among others', { lens, ran: true, ...figures, unusable }],
+    ]
+    for (const [name, record] of records) {
+      for (const deepTrace of [undefined, 'done', 'failed', 'not_run'] as const) {
+        it(`${lens} ${name}, second reading ${deepTrace ?? 'not asked for'}`, async () => {
+          const panel = await base()
+          const verdict = panelVerdict({
+            ...panel,
+            head: HEAD,
+            lenses: [record],
+            ...(deepTrace === undefined ? {} : { deepTrace }),
+          })
+          assert.ok(verdict.ok)
+          assert.equal(verdict.verdict.lightRead === true, deepTrace !== 'done')
+          assert.equal(verdict.verdict.unfinishedRead === true, deepTrace === 'failed')
+        })
+      }
+    }
+  }
 })
 
 describe('the title and the lead where a finding is lost', () => {

@@ -8176,7 +8176,7 @@ fixed is kept on its row for the next one.
 
 | What happens | `deepTrace` | What a person sees |
 | --- | --- | --- |
-| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out or exceeds the budget (an answer of the trace itself that was not read whole is said as such instead, as above) | `failed` | the Comment says "Not approved: the final, more thorough check of this commit did not finish. Ask for the review again to retry it.", under "No blocking findings." or under the findings headline; the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
+| the second trace, or a check of what it found (cross-examination, refuter, tie-break), fails, times out or exceeds the budget (an answer of the trace itself that was not read whole is said as such instead, as above) | `failed` | the Comment says "Not approved: the second, deeper reading did not finish. Ask for the review again to run it." in the sentences under the title (not where something has to be fixed first); the notice says "Not approved because: the final, more thorough check of this commit did not finish" and, when it was the budget, "it stopped at the budget: this review had $X left for it of `review_budget_usd` = $Y"; the history line adds "the deeper second reading did not finish, so this review does not approve". A check that failed leaves what the trace found as unverified findings, which block |
 | the head moved before or during it | `failed` | nothing is posted; the notice says the pull request changed after the review read it, as for any review of an older head |
 | the review became approvable only after `wouldApprove` answered (approvals switched on, a pause lifted) | `not_run` | "Not approved: this review did not run the final, more thorough check that an approval needs. Ask for the review again to run it." |
 | a stop, a read outside the checkout, a forbidden tool that was not refused, a usage limit, a throttle, an administrator's pause | none: the review ends | as from any pass: nothing is posted, and the job goes back to the queue where the pass before would put it |
@@ -8324,7 +8324,7 @@ Each list is a pass of its own: it is paid for, timed out and recorded like any 
 pull request's page say "top-up" once, with the findings, cost and Reads of the lists that answered added up; `prowlet
 usage` counts every pass. Where one list
 did not finish and others answered, the record carries how many (`unfinished`), its cost includes theirs, the footer
-reads `top-up (files were still unread; 1 list did not finish)` and the page says `2 found; 1 list did not finish`. A
+reads `top-up (files were still unread; 1 list did not finish or could not be read)` and the page says `2 found; 1 list did not finish or could not be read`. A
 list that answered with bad entries counts as answered for its findings and as failed for its files ("An answer that is
 not read whole"). With a money limit each list takes its share of what is left, which keeps the shares of the
 cross-examination and the verifier. The first list of a review runs whenever a pass can; no later one starts where it

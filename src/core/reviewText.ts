@@ -450,8 +450,8 @@ function title(input: ReviewTextInput): string {
   if (canWait.length > 0) {
     if (!input.unranked) {
       return readAll(read)
-        ? '🟡 Nothing has to be fixed first'
-        : '🟡 Nothing found that has to be fixed first'
+        ? `🟡 Nothing ${lostAny(input) ? 'else ' : ''}has to be fixed first`
+        : `🟡 Nothing ${lostAny(input) ? 'else ' : ''}found that has to be fixed first`
     }
     const n = canWait.length
     return `💬 ${capital(inWords(n))} ${plural(n, 'comment', 'comments')}`
@@ -578,12 +578,12 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
     const said =
       q === 0
         ? `${comments} that can wait.`
-        : `${comments}${asked}, and nothing has to be fixed${where}.`
+        : `${comments}${asked}, and nothing ${lostAny(input) ? 'else ' : ''}has to be fixed${where}.`
     return [said, lastTime(input.since), reason]
   }
   if (q > 0) {
     return [
-      `Nothing has to be fixed as far as ${readAll(read) ? 'the code' : 'what was read'} shows.`,
+      `Nothing ${lostAny(input) ? 'else ' : ''}has to be fixed as far as ${readAll(read) ? 'the code' : 'what was read'} shows.`,
       `Could you check ${q === 1 ? 'this one' : `these ${inWords(q)}`}? ${plural(q, 'It', 'They')} could not be settled from it.`,
       lastTime(input.since),
       reason,
@@ -634,7 +634,9 @@ function approvedLead(input: ReviewTextInput): (string | null)[] {
     const all = readAll(input.read)
     return [
       'Looks good.',
-      all ? allRead(input) : 'Nothing in what was read has to change.',
+      all
+        ? allRead(input)
+        : `Nothing ${lostAny(input) ? 'else ' : ''}in what was read has to change.`,
       lastTime(input.since),
     ]
   }
