@@ -187,11 +187,12 @@ export class Page {
     await sleep(120)
   }
 
-  async viewport(width: number, height = 800): Promise<void> {
+  /** The window's size in page pixels; `zoom` 2 is what 200% zoom makes of a window twice that size. */
+  async viewport(width: number, height = 800, zoom = 1): Promise<void> {
     await this.send('Emulation.setDeviceMetricsOverride', {
       width,
       height,
-      deviceScaleFactor: 1,
+      deviceScaleFactor: zoom,
       mobile: false,
     })
     await sleep(150)

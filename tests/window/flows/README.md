@@ -155,7 +155,8 @@ three widths` takes the Home, repository, Usage, dismissed-finding and stale sta
 seed's started counter is set from the reviews that ended today, so the counts on a screen agree.
 
 Limits: it needs Chrome at the usual macOS or Linux path; flows run at 1280 by 800 unless one sets a size (`window layout`
-takes every screen at ten widths from 420 to 1920 and at 600 and 800 high);
+takes every screen at ten widths from 420 to 1920 and at 600 and 800 high, then at 200% zoom and in a short narrow window with
+what `layout.ts` looks for: spills, cuts, overlaps, text off the window and text under 4.5:1);
 the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the
 same event the page uses when it comes back to the front); screenshots are for a person to look at, nothing compares
 pixels; headless Chrome does not show the operating system's own focus or notification surfaces.
