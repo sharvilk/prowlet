@@ -36,7 +36,11 @@
 // the request with the writer it is handed here, and only withdraw.ts dismisses), and every sentence is PRowlet's own:
 // nothing from the model, the pull request or GitHub reaches one.
 
+import { postedReviewIds } from './authorAnswers.js'
+import type { AnsweredMark, Answers } from './answeredComments.js'
 import { changedFilesOf } from './changedFiles.js'
+import { parseDiff } from './diffParse.js'
+import type { ThreadRead } from './threadReads.js'
 import { stillRequests } from './changeRequest.js'
 import type { Clock } from './ports.js'
 import type { RequestLevels } from './changeRequest.js'
@@ -146,7 +150,13 @@ import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter, RequestWriter } from './review-writer-types.js'
 import { HELD_MINORS_MAX_CHARS } from './watch-ports.js'
 import type { HeldMinors } from './watch-ports.js'
-import type { GithubHttp, NewOutcome, StoredChangeRequest, StoredDismissal } from './watch-ports.js'
+import type {
+  GithubHttp,
+  NewOutcome,
+  StoredChangeRequest,
+  StoredReviewRecord,
+  StoredDismissal,
+} from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState, CommentOnlyWhy } from './watch-types.js'
 import type {
   ApprovalMode,
@@ -256,6 +266,12 @@ export type PublishStepInput = {
   earlierScan?: () => ScanStops | null
   /** The description and commit messages the panel's reviewer read, uncut: scanned as well as the fresh read. */
   pullText?: { body: string; commitMessages: readonly string[] }
+  /** The pull request's stored reviews and its line comments, so an answered point gets no second comment. Absent reads nothing. */
+  answers?: {
+    reviews: () => readonly StoredReviewRecord[]
+    /** Through the port the request reserve guards, with a time limit. */
+    read: () => Promise<ThreadRead>
+  }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
   footerFiles: number | null
   /** PRowlet's own page as the package states it, which the review's footer links to. */
@@ -338,6 +354,8 @@ export type PublishStepResult = {
   scan?: ScanStops
   /** The scan matched this commit's text, in this review or in an earlier one of it. */
   scanHeld?: true
+  /** The findings the written review left without a comment because their points were answered. For the review record only. */
+  answered?: readonly AnsweredMark[]
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -2221,6 +2239,33 @@ type Trace = {
   posted?: boolean
   body?: string
   scanHeld?: boolean
+  answered?: readonly AnsweredMark[]
+}
+
+/**
+ * What the publisher needs to leave an answered point without a comment, or undefined when PRowlet wrote no review here:
+ * then there is no thread of its own to read. The threads are read once however often the publisher asks.
+ */
+function answersFor(input: PublishStepInput): Answers | undefined {
+  const { answers } = input
+  if (answers === undefined) return undefined
+  let reviews: readonly StoredReviewRecord[]
+  try {
+    reviews = answers.reviews()
+  } catch {
+    return undefined
+  }
+  if (postedReviewIds(reviews).size === 0) return undefined
+  let read: Promise<ThreadRead> | undefined
+  const renames = parseDiff(input.diff).files.flatMap((file) =>
+    file.oldPath === null || file.oldPath === file.path ? [] : [[file.path, file.oldPath] as const],
+  )
+  return {
+    read: () => (read ??= answers.read()),
+    reviews,
+    renames: new Map(renames),
+    panel: input.panel,
+  }
 }
 
 async function liveEffect(
@@ -2271,7 +2316,9 @@ async function liveEffect(
     return quiet(`nothing was written (${reasonOf(decision)})`)
   }
 
+  const answers = answersFor(input)
   const shared = {
+    ...(answers === undefined ? {} : { answers }),
     reviewedHead: job.headSha,
     ...(approvalFollows(input, p) ? { approvalFollows: true as const } : {}),
     again: job.asked,
@@ -2461,6 +2508,7 @@ async function liveEffect(
     result = await publish({ ...shared, decision, writer: input.writer() })
   }
   if ('body' in result && result.body !== undefined) trace.body = result.body
+  if ('answered' in result && result.answered !== undefined) trace.answered = result.answered
   // merged since the step's first read: every notice from here says so
   if ('merged' in result && result.merged !== undefined) p.merged = true
   switch (result.kind) {
@@ -2697,7 +2745,8 @@ async function decideAndWrite(input: PublishStepInput): Promise<PublishStepResul
         // the keys are only a help for the next review: the row is as it was
       }
     }
-    const held = trace.scanHeld === true ? { ...step, scanHeld: true as const } : step
+    const marked = trace.answered === undefined ? step : { ...step, answered: trace.answered }
+    const held = trace.scanHeld === true ? { ...marked, scanHeld: true as const } : marked
     return trace.body === undefined ? held : { ...held, draftText: trace.body }
   } catch {
     return unexpected(input, trace)

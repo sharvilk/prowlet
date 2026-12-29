@@ -958,6 +958,18 @@ every earlier finding as still open. At most 50 earlier findings, the most sever
 are carried without asking, and the list of fixed ones names at most 50 and says "and N more".
 A finding you dismissed on that pull request (see [Dismissing a finding](#dismissing-a-finding)) is left out of all of this: it is not asked about and not carried.
 
+**A point you already answered gets no second comment.** When the author, or somebody who works on the repository,
+replied under one of PRowlet's comments on a line, and a later review repeats it word for word (the same file, title and
+text), the review posts no new comment for it: its text lists the title and the file with "Answered before in this
+thread, thanks. Still open, so it is listed here without a new comment." and a link to the thread, with the other
+places it goes for, and `prowlet findings` and the window say "answered before" on it. An answer does only that. The
+finding still counts exactly as it did: the same verdict, approval, request for changes, holds and counts, whatever the
+reply says, and no model is shown it. You still get a comment for the same problem said in other words, for a new place of it, for one
+more of it, for one that was settled as fixed and has come back, for a finding to fix before merging, a blocker, and one
+that became more severe. To end a hold you disagree with, [dismiss the finding](#dismissing-a-finding). Points that had
+no comment (questions, findings outside the diff) cannot be answered this way. When the threads cannot all be read,
+every comment is posted and `prowlet log` says so.
+
 Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
 second opinion. At an unchanged commit a serious finding cannot clear by asking again, because nothing changed; if you
 disagree with it, [dismiss it](#dismissing-a-finding) (an edit of the title or description can still clear one about
