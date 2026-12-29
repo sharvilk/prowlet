@@ -2260,6 +2260,19 @@ describe('the request reserve', () => {
     )
   })
 
+  it('gives the places of holds_per_pass to pull requests that are not under review', async () => {
+    const r = rig()
+    r.pulls.set(3, { head: OLD })
+    r.pulls.set(2, { head: NEW })
+    speak(3, 'posted', OLD, { hold: true, at: T0 - 3 * 60 * 60_000 })
+    speak(2, 'needs_you', OLD, { unconfirmed: true })
+    await holding(r)
+    const limits = { ...NO_LIMITS, holdsPerPass: 1 }
+    await headMovePass({ ...r.deps, limits, leave: [{ repo: 'acme/api', number: 3 }] })
+    assert.ok(r.gh.paths('/repos/acme/api/pulls/2').length > 0, 'read by the first pass')
+    assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/3'), [])
+  })
+
   it('does not let stale held approvals crowd an unconfirmed one out of a capped pass', async () => {
     const r = rig()
     r.pulls.set(3, { head: OLD })

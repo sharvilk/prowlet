@@ -912,9 +912,15 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   try {
     login = store.getState().login
     const { pullsPerPass, reservedNonApprovalPulls, holdsPerPass } = deps.limits
-    pulls = store.listOutcomePulls(pullsPerPass, reservedNonApprovalPulls ?? 0, onNewCommits)
+    // those under review are taken out before each limit, so that they cost others no place
+    pulls = store.listOutcomePulls(
+      pullsPerPass,
+      reservedNonApprovalPulls ?? 0,
+      onNewCommits,
+      deps.leave,
+    )
     if (deps.approval !== undefined) {
-      holds = store.listApprovalHolds(holdsPerPass, clock.now())
+      holds = store.listApprovalHolds(holdsPerPass, clock.now(), deps.leave)
       // a pull request with a hold but no approved or needs-you outcome is looked at too
       const seen = new Set(pulls.map((p) => `${asciiLower(p.repo)}#${p.number}`))
       for (const hold of holds) {
@@ -925,7 +931,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         }
       }
       // a pull request with a live request for changes of PRowlet's own is looked at too, and first: it must never wait
-      requestRows = store.listLiveChangeRequests(pullsPerPass, clock.now())
+      requestRows = store.listLiveChangeRequests(pullsPerPass, clock.now(), deps.leave)
       const have = new Set(pulls.map((p) => `${asciiLower(p.repo)}#${p.number}`))
       const fresh = requestRows
         .filter((row) => !have.has(`${asciiLower(row.repo)}#${row.number}`))
@@ -978,9 +984,6 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         }
 
   for (const [at, { repo, number }] of pulls.entries()) {
-    const left = (l: { repo: string; number: number }): boolean =>
-      asciiLower(l.repo) === asciiLower(repo) && l.number === number
-    if (deps.leave?.some(left) === true) continue
     report.pulls++
     try {
       const outcomes = store.listOutcomes(repo, number)

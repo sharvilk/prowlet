@@ -289,6 +289,14 @@ describe('the request ledger', () => {
       'standing lists every live row, due or not',
     )
     assert.throws(() => store.listLiveChangeRequests(0, T0), StoreError)
+    // one left alone takes no place under the limit, however its repository is written
+    const [first] = store.listLiveChangeRequests(1, T0 + 1000)
+    assert.ok(first)
+    const leave = [{ repo: first.repo.toUpperCase(), number: first.number }]
+    assert.deepEqual(
+      store.listLiveChangeRequests(1, T0 + 1000, leave).map((r) => r.jobId),
+      [a],
+    )
     store.close()
   })
 

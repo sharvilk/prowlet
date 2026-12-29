@@ -587,12 +587,12 @@ async function confirmAll(
   fail: (e: unknown) => boolean,
 ): Promise<boolean> {
   const { store } = deps
-  const batch = store.listPending(deps.limits.confirmationsPerPass)
+  // those left alone are taken out before the limit, so that they cost others no place
+  const batch = store.listPending(deps.limits.confirmationsPerPass, deps.leave)
   // What the limit held back, counted before the pass changes anything: a pull request still pending
   // because its read failed is waiting for another reason and is not counted.
-  const heldBack = store.countPending() - batch.length
+  const heldBack = store.countPending(deps.leave) - batch.length
   for (const p of batch) {
-    if (deps.leave?.some((l) => l.repo === p.repo && l.number === p.number) === true) continue
     if (await confirmOne(deps, viewer, p, report, fail)) return true
   }
   if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
