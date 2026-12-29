@@ -2034,13 +2034,6 @@ a.strip-cell:focus-visible {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 /* A figure's words wrap inside their cell: at 200% zoom a cell is narrower than the longest of them. */
 .strip-cell .strip-label {
   white-space: normal;
@@ -2084,4 +2077,11 @@ a.strip-cell:focus-visible {
 .page-back {
   flex: none;
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

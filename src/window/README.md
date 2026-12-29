@@ -63,7 +63,7 @@ request; on Home they are the same reply). The frame is dark only (`color-scheme
 radius tokens are CSS custom properties at the top of `window.css`. Every control has a 2 px accent focus ring (inside
 the edge in the side menu, so nothing clips it), and focus moved by a script, to the page or its heading, shows it too.
 
-```
+```text
 +--------------+----------------------------------------------------------------------+
 | (owl) PRowlet| #page-slot: the screen's title      [Jump to ... K] (refresh) [Pause]|  52 px
 | state word   +----------------------------------------------------------------------+
@@ -79,7 +79,7 @@ the edge in the side menu, so nothing clips it), and focus moved by a script, to
   190 px. A 2 px line in the owl's colour lies along the top of the window.
 ```
 
-```
+```text
   below 900 px                                        below 720 px
 +---------------------------------------------+     +-----------------------------+
 | owl  Home Activity Usage ...      [Lists 3] |     | the screen's title          |
@@ -501,7 +501,7 @@ line below. Under 900 px a row of Home's lists gives the title a line of its own
 
 ## The pull request page
 
-```
+```text
  Home > owner/repo #n                                   (the screen's title; "Needs you" when something waits)
  The request's title                                    [Post as a Comment review] [Open] [copy] [Review again] [Dismiss]
  chip  author  commit  state  Waiting 24 minutes
