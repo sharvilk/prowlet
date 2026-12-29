@@ -884,8 +884,10 @@ export const LIST_OWN_REVIEWS_SQL = `SELECT id, repo, number, title, findings, o
 /** The statements behind `listArrivals`, `listFinishedReviews` and `countNotificationsSince`; exported so a test can read their query plans. */
 export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
-export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, created_at, revived_at, asked, promoted
-   FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
+export const LIST_FINISHED_REVIEWS_SQL = `SELECT j.updated_at AS at, j.created_at, j.revived_at, j.asked, j.promoted,
+     (SELECT MAX(e.at) FROM events AS e WHERE e.repo = j.repo AND e.number = j.number AND e.kind = 'review_started'
+        AND e.head_sha = j.head_sha AND e.at <= j.updated_at) AS started
+   FROM jobs AS j WHERE j.state = 'done' AND j.dry = 0 AND j.updated_at >= ? ORDER BY j.updated_at, j.id`
 /** Leaves out the notices that only say nothing was posted on the owner's own pull request: they are left to nobody. */
 const NOT_IDLE_OWN_SQL = `(kind <> 'needs_you' OR summary IS NULL OR (summary NOT IN (${OWN_IDLE_SUMMARIES.map(
   (said) => `'${said.replaceAll("'", "''")}'`,
@@ -3860,8 +3862,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           asked: row['asked'] as number,
           promoted: row['promoted'] === 1,
         })
-        const at = row['at'] as number
-        return { at, waitMs: requested === null ? null : Math.max(0, at - requested) }
+        const started = (row['started'] as number | null) ?? null
+        const waitMs =
+          requested === null || started === null ? null : Math.max(0, started - requested)
+        return { at: row['at'] as number, waitMs }
       })
     },
 

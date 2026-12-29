@@ -39,6 +39,7 @@ import {
   HOME_LISTS,
   holdWords,
   isConnectionLost,
+  kindTag,
   LIST_HREF,
   OWN_WAITS_WORDS,
   waitsWords,
@@ -201,7 +202,7 @@ export function kpiStrip(inbox, now) {
       : {
           label: 'Median wait',
           value: compactDuration(k.wait.medianMs),
-          note: `${plural(k.wait.reviews, 'review', 'reviews')}, last 24 hours`,
+          note: `to start, ${plural(k.wait.reviews, 'review', 'reviews')}, last 24 hours`,
         },
     {
       label: 'Started today',
@@ -360,6 +361,15 @@ function figuresOf({ waitedMs, tookMs, costUsd, costPartial }) {
   }
 }
 
+/** The words of an own row: green says nothing was found; a row with findings, or one that does not say, is neutral. */
+export function ownTag(item) {
+  const found = item.why === null ? null : item.why.toLowerCase()
+  const words = found === null ? 'Not posted' : `Not posted · ${found}`
+  return found === 'no findings'
+    ? kindTag(item.kind, null, null, words)
+    : h('span', { class: 'tag t-neu' }, words)
+}
+
 /** The repository, number and author under a title. The reference is the row's link to the pull request. */
 const subLine = (repo, num, author, key) => [
   pullName(repo, num, key),
@@ -489,9 +499,9 @@ function finishedView(item, now, menu) {
 /** A row of the owner's own pull request that was reviewed and not posted. */
 function ownView(item, now, menu) {
   return {
-    label: chip('queued', 'Not posted'),
+    label: chip('queued', 'Your own'),
     name: titleCell(item, `ref-${item.id}`, null),
-    why: reason(item.why, item.why?.toLowerCase() === 'no findings' ? 'good' : ''),
+    why: ownTag(item),
     figures: figuresOf(item),
     age: ageCell(item.at, now),
     menu: rowMenu(item.repo, item.number, item.id, {
@@ -504,12 +514,17 @@ function ownView(item, now, menu) {
   }
 }
 
+/** A figure of a job still going is exact as of the reply; the page adds the time since it was read. */
+const goingOn = (job, field, read) =>
+  Number.isFinite(job[field]) ? { ...job, [field]: job[field] + read } : job
+
 /** A job being reviewed; a stopped or lost service's job is neither timed nor said to be under way. */
 function reviewingView(job, index, now, state) {
   const since = `since ${clockTime(Date.parse(job.at))}`
-  const figures = figuresOf(job)
-  if (!state.cut && !state.lost) figures.took ??= compactDuration(now - Date.parse(job.at))
-  else figures.took = null
+  const timed = !state.cut && !state.lost
+  const figures = figuresOf(goingOn(job, 'tookMs', state.read))
+  if (!timed) figures.took = null
+  else figures.took ??= compactDuration(now - Date.parse(job.at))
   return {
     tone: 'running',
     label: chip(
@@ -528,9 +543,9 @@ const jobWords = (job) =>
   [job.own === true ? OWN_WAITS_WORDS : null, waitsWords(job)].filter((w) => w !== null)
 
 /** A job in line. */
-function lineView(job, index, now, lost) {
-  const figures = figuresOf(job)
-  if (!lost) figures.waited ??= compactDuration(now - Date.parse(job.at))
+function lineView(job, index, now, state) {
+  const figures = figuresOf(state.lost ? job : goingOn(job, 'waitedMs', state.read))
+  if (!state.lost) figures.waited ??= compactDuration(now - Date.parse(job.at))
   const words = jobWords(job)
   return {
     label: chip('queued', `In line, ${index + 1}`),
@@ -688,10 +703,12 @@ function flatNeeds(inbox, now, menu) {
 const body = (rows, extra = {}) => h('tbody', { role: 'rowgroup', ...extra }, rows)
 
 /** What the service says is under review and in line, and whether it can still be said. */
-function running(inbox) {
+function running(inbox, now) {
   const jobs = inbox.home.reviewing
   return {
     jobs,
+    // how long ago the reply was made
+    read: Math.max(0, now - Date.parse(inbox.generatedAt)) || 0,
     // a stopped service reviews nothing: the job it was on is cut off
     cut: !inbox.health.service.running && jobs.length > 0,
     // with the service out of reach, what was running may have ended since
@@ -708,12 +725,12 @@ const finishedRows = (inbox) =>
 /** Today: what needs the owner first, then what is being reviewed, what is in line, and what ended. */
 function todayBodies(inbox, now, ui) {
   const home = inbox.home
-  const state = running(inbox)
+  const state = running(inbox, now)
   const total = home.kpis.needsYou.total
   const folded = total > FOLD_ABOVE
   const places = inbox.health.places ?? 1
   const finished = finishedRows(inbox)
-  const lineRows = home.next.map((j, i) => tableRow(lineView(j, i, now, state.lost)))
+  const lineRows = home.next.map((j, i) => tableRow(lineView(j, i, now, state)))
   const bodies = []
   if (folded) {
     bodies.push(
@@ -947,6 +964,7 @@ function nextInLine(inbox, now, state) {
             },
             j.title === '' ? pullLabel(j.repo, j.number) : j.title,
           ),
+          jobWords(j).map((words) => h('span', { class: 'hm-next-why' }, words)),
           state.lost
             ? null
             : h(
@@ -956,7 +974,6 @@ function nextInLine(inbox, now, state) {
                 compactDuration(now - Date.parse(j.at)),
                 h('span', { class: 'sr' }, ' ago'),
               ),
-          jobWords(j).map((words) => h('span', { class: 'hm-next-why' }, words)),
         ),
       ),
     ),
@@ -1087,7 +1104,7 @@ function severalReviews(inbox, now, state, owlIs) {
 
 /** The owl with what it is doing and what is next. */
 function owlCard(inbox, now) {
-  const state = running(inbox)
+  const state = running(inbox, now)
   const owlIs = state.lost ? 'unknown' : owlState(inbox)
   return h(
     'section',

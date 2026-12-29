@@ -5572,7 +5572,9 @@ meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its
   The read is two statements whatever the number of rows (`REVIEW_RUN_JOBS_SQL`, `REVIEW_RUN_USAGE_SQL`): the jobs by
   id with their history through `events_by_pull`, and the pass rows through the unique key on (job, attempt, pass).
   Authors for the lists are one statement too (`PULL_AUTHORS_SQL`).
-- The median wait is `updated_at - created_at` of jobs finished `done` (to the review's end, where a row's `waitedMs` stops at its start); a job the owner asked to be reviewed again
+- The median wait is from `created_at` to the start of the review (the newest `review_started` row of the job's commit),
+  of jobs finished `done`: the same wait a row's `waitedMs` is. A job with no recorded start has none;
+  a job the owner asked to be reviewed again
   (`asked > 0`) or promoted from the backlog (`promoted`) has no wait, because its creation is not the request. A dry-run job
   queued again for a live run (`requeueDryReviews`) records `revived_at`, and its wait counts from then. It is
   over the last 24 hours, rolling. The same jobs are measured in the queue from their last update (when they were asked

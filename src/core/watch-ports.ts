@@ -1044,8 +1044,8 @@ export type WatchStore = NotificationStore & {
   listArrivals(since: number): number[]
   /**
    * The jobs that finished `done` at or after `since`, oldest first, dry runs left out: when each finished, and how long it
-   * had waited (from the job's creation to its end); `waitMs` is null for a job the owner asked for or promoted from the
-   * backlog, whose wait is not from the request. Reads the `(state, updated_at)` index.
+   * had waited (from the job's creation to the start of its review); `waitMs` is null for a job the owner asked for or
+   * promoted from the backlog, whose wait is not from the request, and for one with no recorded start. Reads the `(state, updated_at)` index.
    */
   listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
   /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */

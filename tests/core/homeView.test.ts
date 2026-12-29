@@ -758,6 +758,17 @@ describe('readInbox: Home over a real store', () => {
     addJob(newJob({ number: 1 }), NOW - 50 * MIN)
     addJob(newJob({ number: 2, headSha: 'c'.repeat(40) }), NOW - 40 * MIN)
     const wet = store.claimNext(NOW - 30 * MIN)
+    // the start the wait is counted to
+    store.addEvent(
+      {
+        kind: 'review_started',
+        repo: wet!.repo,
+        number: wet!.number,
+        headSha: wet!.headSha,
+        detail: '',
+      },
+      NOW - 30 * MIN,
+    )
     store.finish(wet!.id, 'done', NOW - 25 * MIN, 0, false)
     const dry = store.claimNext(NOW - 20 * MIN)
     store.finish(dry!.id, 'done', NOW - 15 * MIN, 0, true)

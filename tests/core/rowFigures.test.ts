@@ -277,8 +277,8 @@ describe('the figures of a listed pull request', () => {
     assert.deepEqual([row?.waitedMs, row?.tookMs, row?.costUsd], [10 * MIN, 5 * MIN, 0.25])
     assert.deepEqual([home.reviewing[0]?.waitedMs, home.reviewing[0]?.tookMs], [20 * MIN, 10 * MIN])
     assert.deepEqual([home.next[0]?.waitedMs, home.next[0]?.tookMs], [20 * MIN, null])
-    // the median on Home starts from the same request
-    assert.equal(home.kpis.wait.medianMs, 15 * MIN)
+    // the median on Home is of the same wait, request to start
+    assert.equal(home.kpis.wait.medianMs, row?.waitedMs)
   })
 
   it('names the authors of many pull requests at once, the newest job of each', () => {
