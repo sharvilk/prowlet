@@ -191,6 +191,8 @@ export type KeptFinding = {
   lowered?: boolean
   /** Set when other lenses reported on overlapping lines of the same path: the group's id, shared by every member. Posting folds only the members of a group that the examiner linked as one problem; the record keeps every finding. */
   group?: string
+  /** Set when the review posted no comment for it because the point was already answered in a thread of the pull request. It changes nothing about what the finding holds. */
+  answered?: true
   /** Set when the cross-examiner said this finding reports the same problem as another one: that finding's id. Only linked findings of one group are posted as one entry. */
   sameAs?: string
   /** Set when the tie-break settled this finding's unit: the severity it chose and its reason, cleaned. */

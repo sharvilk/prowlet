@@ -48,6 +48,20 @@ export function cleanForRecord(text: string): string {
   return redactHomePaths(redactSecrets(stripped).text).text
 }
 
+/** A finding's words as a record stores them: the title with the body and diagram under it, and the fix. */
+export function recordedWords(finding: {
+  title: string
+  body: string
+  diagram?: string | null | undefined
+  fix?: string | undefined
+}): { text: string; fix?: string } {
+  const drawn = finding.diagram == null ? '' : `\n${finding.diagram}`
+  return {
+    text: cleanForRecord(`${finding.title}\n${finding.body}${drawn}`),
+    ...(finding.fix === undefined ? {} : { fix: cleanForRecord(finding.fix) }),
+  }
+}
+
 /** The finding this one is linked to: by the follow-up check, else by the cross-examiner. */
 const sameAsOf = (finding: PanelFinding): string | null | undefined =>
   finding.sameAs ?? finding.examiner?.sameAs
@@ -70,10 +84,7 @@ function keptFinding(
     file: cleanForRecord(finding.path),
     line: finding.line,
     endLine: finding.endLine,
-    text: cleanForRecord(
-      `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
-    ),
-    ...(finding.fix === undefined ? {} : { fix: cleanForRecord(finding.fix) }),
+    ...recordedWords(finding),
     ...(finding.diagram == null ? {} : { diagram: cleanForRecord(finding.diagram) }),
     kept,
     ...(dismissed ? { dismissed: true as const } : {}),
@@ -109,10 +120,14 @@ function keptFinding(
   }
 }
 
-function findingsOf(panel: PanelResult): KeptFinding[] {
+function findingsOf(panel: PanelResult, answered: ReadonlySet<string>): KeptFinding[] {
+  const standing = (f: PanelFinding): KeptFinding => ({
+    ...keptFinding(panel, f, true),
+    ...(answered.has(f.id) ? { answered: true as const } : {}),
+  })
   return [
-    ...panel.blocking.map((f) => keptFinding(panel, f, true)),
-    ...panel.nits.map((f) => keptFinding(panel, f, true)),
+    ...panel.blocking.map(standing),
+    ...panel.nits.map(standing),
     ...panel.dropped.map((f) => keptFinding(panel, f, false)),
     // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
     ...(panel.dismissed ?? []).map((d) =>
@@ -174,11 +189,14 @@ function followUpOf(panel: PanelResult): { followUp?: FixedCounts } {
   return checked === undefined ? {} : { followUp: { ...checked } }
 }
 
-/** The keys of the earlier findings this review's follow-up check answered fixed; nothing when none. */
-function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
-  const keys = (panel.earlier?.entries ?? [])
+/** The keys of the earlier findings this review's follow-up check answered fixed. */
+export const fixedKeysOf = (panel: PanelResult): string[] =>
+  (panel.earlier?.entries ?? [])
     .filter((entry) => entry.status === 'fixed')
     .flatMap((entry) => [entry.key, ...(entry.alsoKeys ?? [])])
+
+function answeredFixedOf(panel: PanelResult): { answeredFixed?: string[] } {
+  const keys = fixedKeysOf(panel)
   return keys.length === 0 ? {} : { answeredFixed: keys }
 }
 
@@ -291,6 +309,8 @@ export type BuildRecordInput = {
     outcome?: NewOutcome
     draftText?: string
     scan?: ScanStops
+    /** The findings the review left without a comment because their points were answered. */
+    answered?: readonly { id: string }[]
     /** The pre-trust scan matched this commit's text. */
     scanHeld?: true
     notification?: Pick<NewNotification, 'kind'>
@@ -304,7 +324,7 @@ export type BuildRecordInput = {
 
 export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
   const { job, panel, step } = input
-  const findings = findingsOf(panel)
+  const findings = findingsOf(panel, new Set((step.answered ?? []).map((mark) => mark.id)))
   const totals = sumUsage(input.passUsage.map((p) => p.usage))
   return {
     jobId: job.jobId,

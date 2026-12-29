@@ -3661,6 +3661,94 @@ it is. `titleInComment` reads the title back out of a comment, in the form writt
 caller's to check. The stored copy of a draft keeps the selector that draws 🛠️ and ↩️ at the start of a title line
 (`cleanForRecord`), and no other hidden character.
 
+## The author's answers (`threadReads.ts`, `authorAnswers.ts`, `answeredComments.ts`)
+
+A point already answered under PRowlet's own comment gets no second comment when a later review repeats it word for
+word. An answer is for stopping a repeat only:
+no verdict, approval, request for changes, hold or count reads it, no model is shown it, and what a reply says is never
+read.
+
+```text
+ publishStep: a stored review of PRowlet's has a review id? no ──► nothing is read
+      │ yes
+      ▼
+ publisher: the review is to be posted, and a comment could be left out? no ──► nothing is read
+      │ yes   (before the last looks, once per attempt, through the guarded port, at most 15 s)
+      ▼
+ GET pulls/{n}/comments, newest first ──threadReads──► first lines and who, never a reply's text
+      │ not known, or not all of it ──► every comment is posted; one history line
+      ▼
+ answeredComments ──► answeredPoints: an answered thread of PRowlet's ──► { thread, what the comment stood for }
+      │               answeredFor: the entry and what is folded into it repeat that word for word, no more of them
+      │               than then, none more severe, none to fix before merging, none settled as fixed since
+      ▼
+ the comment is left out ──► the text lists title, link to the code and the thread ──► record: `answered`
+```
+
+**The read** (`readReviewThreads`, timed by `timedThreadRead`) asks for the newest comments first, 100 a page, at most
+`ANSWER_PAGES` (5): one request on a pull request with up to 100 line comments, never more than five, and none when
+nothing could be left out. It goes through the port the request reserve guards, so several reviews at once share the
+reserve. `THREAD_READ_LIMIT_MS` (15 s) and the review's stop signal end it, and its timer and listener are given back
+either way. Of a comment that starts a thread it keeps the first line, cut at 1,000 characters; of a reply, no text at
+all.
+
+**A thread counts** when its first comment is by the account PRowlet posts as, in a review a stored record names, and a
+reply under it is by the pull request's author, or by somebody GitHub calls an owner, member or collaborator. A bot
+counts only as the author. So does the account PRowlet posts as: its owner's notes on somebody else's pull request are
+not answers. A deleted account never counts.
+
+**Which finding a thread is about** comes from that review's record: the same file and the same title, read from the
+first line of the comment (`titleInComment` of `reviewText.ts`, which knows both the present heading and the one up to
+0.1.0-beta.25). Only findings that had a comment there are looked at. Where several of them go by one title, their words
+must be the same and as many of their threads answered; otherwise nothing is. What the comment stood for is its finding
+and the findings folded into it, as the record was written up (`postedView`, with the `fold_duplicates` setting the
+record kept; a record that kept none counts as not folded). The newest 100 answered threads are used.
+
+**Word for word** means the file (or the name it had before this change renamed it), the title, the body with its
+diagram, and the sentence that says what would fix it, each as the record stores them (`recordedWords`). The link
+between a finding and another one (the cross-examiner's or the follow-up check's "same problem") joins nothing here.
+An entry loses its comment only when all of this holds:
+
+1. it says what one answered comment was written for;
+2. each finding folded into it is one that same comment stood for, so one new place keeps the comment;
+3. the review holds no more findings with these words in this file than that review did, else all of them are
+   commented on;
+4. no later review's follow-up check, and not this one's, settled a finding with this file and title as fixed;
+5. nothing in it is more severe than it was then, or to be fixed before merging.
+
+**Always commented on:** a blocker, anything PRowlet marks to fix before merging (`fixFirst`, what a request rests on,
+a "must" answer, whatever `fix_first` says), and a finding more severe than it was answered at. Comments only ever get
+fewer: one left out does not make room for another past the cap, and when the text with the links would not fit, the
+review is posted as if nothing had been answered. A private draft keeps every comment.
+
+**The posted line:** "Answered before in [this thread](https://github.com/<owner>/<repo>/pull/<number>#discussion_r<id>),
+thanks. Still open, so it is listed here without a new comment." It is said only of a finding that got no comment on its
+line because a reply that counts stands under an earlier one. The address is made of the job's repository and numbers.
+The places folded into the finding follow it ("The same goes for ..."), since the rule compares words and not lines: the
+answered comment may name a line that has moved since, or only say how many places there were.
+
+A worked example: the review of one commit comments `**The limit counts refused refunds**` on `src/routes.ts`, and the
+author replies under it. A later review finds a `minor` with that title and those words there, which may wait: it gets
+no comment. Found in other words, at a second place as well, as `major`, or as one to fix before merging, it does.
+
+**When something fails.** `readReviewThreads` never throws for GitHub: it answers `{ known: false, why }`, and the review
+is posted as ever, with one `prowlet log` line: "the answers in the review threads could not all be read (`why`): every
+comment is posted". A list cut at five pages says `there are too many of them`.
+
+| `why` | When |
+| --- | --- |
+| `auth`, `forbidden` | the token is refused, or may not see the comments (a 404 too) |
+| `token_unavailable`, `account_unavailable` | there is no token |
+| `rate_limited` | GitHub's limit, or the request reserve |
+| `server`, `network` | GitHub or the network failed, the 15 s ran out, or the review was stopped |
+| `bad_request`, `bad_response` | GitHub refused the request, or sent something that is not a list |
+
+**Limits.** A point without a comment on a line cannot be answered: a question, a finding outside the diff, one folded
+into the review's text. The same problem in other words, in another file, or folded into a comment as another finding's
+place and now on its own, is commented on again. A comment the owner rewrote below its title before sending it still
+counts by the words the record holds. On a pull request with more than 500 line comments nothing counts as answered. A
+review whose record the store no longer holds answers nothing.
+
 ## Publishing a review (`publishStep.ts`)
 
 This is where `prowlet run --once` and `prowlet start` meet the publisher. After a review ends well,

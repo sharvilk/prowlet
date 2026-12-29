@@ -70,6 +70,7 @@ import {
   wouldApprove,
 } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import { timedThreadRead } from './threadReads.js'
 import { earlierFindingsOf, joinLinkedEarlier, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
 import type { FixedCounts } from './panelResult.js'
@@ -1261,6 +1262,25 @@ export async function claimAndReview(
       diff: record.diff,
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       ...facts,
+      // an answered point gets no second comment; read through the guarded port, so several reviews share the reserve
+      answers: {
+        reviews: () => store.listReviewRecords(target.repo, job.number),
+        read: async () => {
+          const threads = await timedThreadRead(deps.http, target.repo, job.number, {
+            sleep: (ms, signal) => context.ports.deadlines.sleep(ms, signal),
+            stop,
+          })
+          if (!threads.known || !threads.complete) {
+            const why = threads.known ? 'there are too many of them' : threads.why
+            log({
+              kind: 'review_done',
+              ...target,
+              detail: `the answers in the review threads could not all be read (${why}): every comment is posted`,
+            })
+          }
+          return threads
+        },
+      },
       footerFiles: config.limits.footerFiles,
       ...(context.ports.setup.prowletAddress === undefined
         ? {}

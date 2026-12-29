@@ -266,6 +266,7 @@ export function findingCard(finding, hold = null, repo = null, pathAbove = false
           '.',
         )
       : null,
+    finding.answered === true ? h('p', { class: 'finding-note' }, ANSWERED_WORDS) : null,
     hold === null ? null : holdNotes(hold, dismissed),
   )
 }
@@ -316,6 +317,8 @@ function holdNotes({ f, doc, head, now }, dismissed) {
     ),
   ]
 }
+
+const ANSWERED_WORDS = 'Answered before on the pull request, so it got no new comment.'
 
 const FOLLOWS_WORDS = 'Can follow later: it does not hold the approval.'
 

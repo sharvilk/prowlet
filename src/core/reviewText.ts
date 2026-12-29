@@ -44,6 +44,8 @@ export type TextFinding = TextPlace & {
   also?: readonly (TextPlace & { outside?: OutsideDiff })[]
   diagram?: string | null
   outside?: OutsideDiff
+  /** The thread's address when the point was already answered there: it gets no new comment and is listed with that. */
+  answered?: string
 }
 
 export type NotApproved =
@@ -316,8 +318,22 @@ function explanation(finding: TextFinding, at: Places): (string | null)[] {
   ]
 }
 
+/**
+ * What stands under a finding whose point was answered, in place of saying it again. It is true only of a finding that
+ * gets no comment on its line because somebody who may answer did so, in the thread the address names.
+ */
+const answeredSentence = (address: string): string =>
+  `Answered before in [this thread](${address}), thanks. Still open, so it is listed here without a new comment.`
+
 /** What a finding says under its line: nothing when a comment on the changed line says it. */
 function detailOf(finding: TextFinding, at: Places, severityIsNit: boolean): string | null {
+  if (finding.answered !== undefined) {
+    // the answered comment may name other places than these, or only count them
+    const also = alsoSentence(finding, at)
+    return also === null
+      ? answeredSentence(finding.answered)
+      : `${answeredSentence(finding.answered)}\n\n${also}`
+  }
   const parts: (string | null)[] = [finding.why ? posted(finding.why) : null]
   if (!finding.onLine) {
     parts.push(

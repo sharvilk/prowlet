@@ -1333,6 +1333,12 @@ describe('a finding one of the owner’s notes set aside', () => {
     assert.equal(text.includes('No finding stood after the verifier.'), false)
   })
 
+  it('says on the card that a finding was answered before and got no new comment', () => {
+    const words = 'Answered before on the pull request, so it got no new comment.'
+    assert.ok(textOf(pull.findingCard(finding({ answered: true }))).includes(words))
+    assert.ok(!textOf(pull.findingCard(finding())).includes(words))
+  })
+
   it('links the note id on a set-aside card to that repository on the Memory screen, as the only link', () => {
     const aside = finding({ id: 'F2', posted: 'set-aside', setAsideByNote: 'm-3f9a1c20' })
     const card = pull.findingCard(aside, null, 'acme/api')
