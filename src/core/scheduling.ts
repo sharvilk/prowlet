@@ -27,7 +27,8 @@
 //                                                                         caller releases the claim as usual
 //
 // With two or more places reviews overlap: a success clears only what was recorded before it began, and failures of
-// reviews that ran together count once (reviewOrder.ts).
+// reviews that ran together count once (reviewOrder.ts). The breaker still notes the others, so that an outage that
+// ends every review pauses before any job has used up its attempts (breaker.ts).
 //
 // It reads what it needs from the state database and the clock and asks the session detector
 // (the one effect) only when everything else would let a review start.
@@ -560,14 +561,21 @@ export function createScheduling(deps: {
       if (failure.kind === 'usage-limit' && hit === undefined) return 'ordinary'
       if (failure.kind !== 'usage-limit' || hit === undefined) {
         const breaker = readBreaker(store.getState().breaker)
+        const beside = ranBeside('breaker', ticket)
         let tripped: boolean
-        if (ranBeside('breaker', ticket)) {
+        if (beside && breaker.until !== null) {
           // after a trip every counted failure trips again, so a set end says the last one tripped
-          tripped = breaker.until !== null
+          tripped = true
         } else {
-          const result = breakerFailure(breaker, jobId, now)
+          // the failing job is still under review here, so it is one of the open ones
+          const open = several ? store.listJobs(['queued', 'reviewing']).length : 0
+          const together = several
+            ? { beside, most: Math.min(reviewPlaces(config), open) }
+            : undefined
+          const result = breakerFailure(breaker, jobId, now, together)
           store.patchState({ breaker: result.state })
-          stamp('breaker')
+          // a trip is recorded now too: a review that was running then lifts nothing of it
+          if (!beside || result.tripped) stamp('breaker')
           alert ||= result.newEpisode
           tripped = result.tripped
         }

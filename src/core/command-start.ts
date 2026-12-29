@@ -64,7 +64,7 @@ import { reviewOptionsFor, reviewPlaces } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
-import type { Beside, OneBig, WatchDeps } from './watcher.js'
+import type { Beside, AtOnce, WatchDeps } from './watcher.js'
 import { usage } from './command-common.js'
 import type { State } from './command-common.js'
 import { attemptGate } from './stopGate.js'
@@ -188,10 +188,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
   let scheduling = build()
   let unreadable = false
-  // The reviews running beside the loop, the settings read while they ran and not yet in force, and the big one.
+  // The reviews running beside the loop, the settings read while they ran and not yet in force, and what their claims
+  // keep between them.
   let underWay = 0
   let deferred: ProwletConfig | null = null
-  const oneBig: OneBig = { id: null, passed: new Set() }
+  const atOnce: AtOnce = { id: null, passed: new Set(), resting: new Map() }
   const turn = async (): Promise<void> => {
     const read = await reread(state)
     if (read.kind !== 'text') {
@@ -587,7 +588,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         // no pass summary: beside other reviews it would be an old one in front of this one's lines
         return await claimAndReview(state, deps, scheduling, '', place.stop, dry, observed, {
           away: place.away,
-          oneBig,
+          atOnce,
         })
       } finally {
         underWay--

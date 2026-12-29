@@ -1193,7 +1193,8 @@ says so with an event tagged `prompt_as_file`; PRowlet fails closed on that tag 
 again) and never posts or approves. The one exception is a stream that also holds a forbidden tool call the sandbox did
 not refuse: that ends as a forbidden tool and is retried through the circuit breaker. Any other failure of the engine is an ordinary failure: retried up to
 `claim_attempts` times, and three in a row from at least two pull requests pause reviews for 15 minutes, then 30, then
-60 (the circuit breaker).
+60 (the circuit breaker). With several reviews at once, failures of reviews that ran together count once, and reviews
+still pause after no more failed reviews than three plus `reviews_at_once`.
 
 Each clone is a full bare clone of the repository, and a review adds nothing lasting to it: the copies of a pull request
 a review fetched are dropped when the review ends, and git tidies the clone (never while a review is reading it).

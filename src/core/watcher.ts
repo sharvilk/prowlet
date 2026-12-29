@@ -889,10 +889,10 @@ export async function claimReviewJob(
   deps: WatchDeps,
   dry = false,
   beside?: Beside,
-  oneBig?: OneBig,
+  atOnce?: AtOnce,
 ): Promise<ReviewJob | undefined> {
   try {
-    return await claimNextJob(deps, dry, beside, oneBig)
+    return await claimNextJob(deps, dry, beside, atOnce)
   } finally {
     forgetHeld(deps.store)
   }
@@ -912,11 +912,12 @@ async function claimNextJob(
   deps: WatchDeps,
   dry: boolean,
   beside: Beside | undefined,
-  oneBig: OneBig | undefined,
+  atOnce: AtOnce | undefined,
 ): Promise<ReviewJob | undefined> {
   const bigRuns =
-    oneBig !== undefined && deps.store.listJobs(['reviewing']).some((job) => job.id === oneBig.id)
-  if (oneBig !== undefined && !bigRuns) oneBig.passed.clear()
+    atOnce !== undefined && deps.store.listJobs(['reviewing']).some((job) => job.id === atOnce.id)
+  if (atOnce !== undefined && !bigRuns) atOnce.passed.clear()
+  const resting = atOnce === undefined ? [] : stillResting(deps.store, atOnce.resting)
   const sweep = deps.limits.claimSweepJobs ?? Infinity
   // Nothing is claimed under a login that has not been checked against the pin: a pass checks `/user` first.
   const login = deps.store.getState().login
@@ -936,7 +937,7 @@ async function claimNextJob(
     const now = deps.clock.now()
     // a dry run never waits; a first review whose head has not stood still yet stays in the queue; decided again from stored times at every claim
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const passed = [...passedOver(deps.store, beside), ...(oneBig?.passed ?? [])]
+    const passed = [...passedOver(deps.store, beside), ...(atOnce?.passed ?? []), ...resting]
     const skip = [...waits, ...(takeAny ? [] : later), ...passed, ...own()]
     const job = deps.store.claimNext(now, skip)
     if (job === undefined) {
@@ -966,11 +967,11 @@ async function claimNextJob(
     // One big review at a time: while one is under way another big one waits, asked for or not.
     if (large && bigRuns) {
       deps.store.unclaim(job.id, now)
-      oneBig.passed.add(job.id)
+      atOnce.passed.add(job.id)
       // only the views read this
-      if (oneBig.id !== null) {
+      if (atOnce.id !== null) {
         deps.store.patchState({
-          bigWait: { behind: oneBig.id, ids: [...oneBig.passed].slice(-100) },
+          bigWait: { behind: atOnce.id, ids: [...atOnce.passed].slice(-100) },
         })
       }
       continue
@@ -982,18 +983,19 @@ async function claimNextJob(
       later.push(job.id)
       continue
     }
-    if (large && oneBig !== undefined) oneBig.id = job.id
+    if (large && atOnce !== undefined) atOnce.id = job.id
     return ready
   }
   // Nothing was claimed while large ones wait (the sweep limit ran out): the first is claimed rather than nothing.
   if (beside === undefined && later.length > 0) {
     const now = deps.clock.now()
     const waits = dry ? [] : firstReviewWaits(deps.store, deps.config, now).ids
-    const job = deps.store.claimNext(now, [...waits, ...passedOver(deps.store), ...own()])
+    const skip = [...waits, ...passedOver(deps.store), ...resting, ...own()]
+    const job = deps.store.claimNext(now, skip)
     if (job !== undefined) {
       const ready = (await prepareClaimed(deps, job, dry, login)) ?? undefined
       // only large ones are left to this claim
-      if (ready !== undefined && oneBig !== undefined) oneBig.id = job.id
+      if (ready !== undefined && atOnce !== undefined) atOnce.id = job.id
       return ready
     }
   }
@@ -1050,10 +1052,24 @@ function holdOwn(deps: WatchDeps, login: string, now: number): number[] {
 }
 
 /**
- * With two or more places: the big review under way, and the large pull requests a claim has passed over because of
- * it, kept until it ends. `id` counts only while that job is under review.
+ * What claims keep between them with two or more places. `id` is the big review under way and `passed` the large pull
+ * requests passed over because of it, kept until it ends; `id` counts only while that job is under review. `resting`
+ * holds each job whose review failed while others ran, with those others' jobs: it is not claimed again until all of
+ * them have ended, so that a retry never runs through a job's attempts while the reviews beside it cannot yet say
+ * whether something shared is wrong.
  */
-export type OneBig = { id: number | null; passed: Set<number> }
+export type AtOnce = { id: number | null; passed: Set<number>; resting: Map<number, Set<number>> }
+
+/** Drops what has ended from the jobs that rest; only a claim makes a job `reviewing`, so none is missed. */
+function stillResting(store: WatchStore, resting: AtOnce['resting']): number[] {
+  if (resting.size === 0) return []
+  const running = new Set(store.listJobs(['reviewing']).map((job) => job.id))
+  for (const [id, beside] of resting) {
+    for (const other of beside) if (!running.has(other)) beside.delete(other)
+    if (beside.size === 0) resting.delete(id)
+  }
+  return [...resting.keys()]
+}
 
 /** What a claim beside a big review that stands aside passes over, kept between its claims. */
 export type Beside = {

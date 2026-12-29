@@ -282,6 +282,26 @@ describe('one outage counts once', () => {
     assert.equal(scheduling.takeBreakerAlert(), false)
   })
 
+  it('pauses once enough reviews that ran together fail from a second pull request on', () => {
+    for (let n = 1; n <= 4; n++) put(store, n)
+    const { scheduling } = rig(store, { reviewsAtOnce: 2 })
+    const fail = (one: ReturnType<typeof begin>) => {
+      const outcome = scheduling.onFailure(one.id, one.ticket, ordinary)
+      if (outcome === 'ordinary') store.releaseClaim(one.id, T0, 'timeout', 3)
+      return outcome
+    }
+    const [first, second] = [begin(scheduling), begin(scheduling)]
+    assert.equal(fail(first), 'ordinary')
+    assert.equal(fail(second), 'ordinary')
+    assert.equal(held().breaker.mixed, true)
+    const [third, fourth] = [begin(scheduling), begin(scheduling)]
+    assert.equal(fail(third), 'ordinary')
+    // the fourth ran beside the third and is the threshold plus the other place
+    assert.equal(fail(fourth), 'tripped')
+    assert.equal(held().breaker.trips, 1)
+    assert.equal(held().breaker.beside, undefined)
+  })
+
   it('counts the next failure after a success cleared the count, whenever it began', () => {
     for (let n = 1; n <= 4; n++) put(store, n)
     const { scheduling } = rig(store, { reviewsAtOnce: 3 })

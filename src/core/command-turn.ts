@@ -83,7 +83,7 @@ import type { Scheduling } from './scheduling.js'
 import type { Away } from './reviewPool.js'
 import type { StandAside } from './loop.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
-import type { Beside, OneBig, WatchDeps } from './watcher.js'
+import type { Beside, AtOnce, WatchDeps } from './watcher.js'
 import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo, ownPullRequestsFor } from './watch-scope.js'
@@ -966,8 +966,8 @@ export async function claimAndReview(
     beside?: Beside
     /** With two or more places: leaves the desk for the checkout and the passes (reviewPool.ts). */
     away?: Away
-    /** With two or more places: keeps a second big review from starting. */
-    oneBig?: OneBig
+    /** With two or more places: what claims keep between them (one big review, retries after the others). */
+    atOnce?: AtOnce
   } = {},
 ): Promise<TurnResult> {
   const { config, store, context } = state
@@ -978,7 +978,7 @@ export async function claimAndReview(
 
   let job
   try {
-    job = await claimReviewJob(deps, dry, aside.beside, aside.oneBig)
+    job = await claimReviewJob(deps, dry, aside.beside, aside.atOnce)
   } catch (error) {
     let kind: FailureKind
     if (error instanceof GithubError) kind = error.kind
@@ -1010,7 +1010,8 @@ export async function claimAndReview(
       return { code: STOPPED, ran: false }
     }
     // beside a big review, finding nothing that may run now is the ordinary end of a gap
-    if (aside.beside === undefined && (aside.oneBig?.passed.size ?? 0) === 0)
+    const heldBack = (aside.atOnce?.passed.size ?? 0) + (aside.atOnce?.resting.size ?? 0)
+    if (aside.beside === undefined && heldBack === 0)
       say(`${prefix}; no review: the queued pull requests are no longer to be reviewed`)
     return { code: EXIT_OK, ran: false }
   }
@@ -1610,6 +1611,10 @@ export async function claimAndReview(
     return { code: EXIT_FAILED, ran: true }
   }
   const final = store.releaseClaim(job.jobId, now, reason, config.retries.claimAttempts, failed)
+  if (final === 'requeued' && aside.atOnce !== undefined) {
+    const others = store.listJobs(['reviewing']).map((other) => other.id)
+    if (others.length > 0) aside.atOnce.resting.set(job.jobId, new Set(others))
+  }
   const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${attemptCount(config.retries.claimAttempts)}` : ''}`
   log({ kind: 'review_failed', ...target, detail })
   say(

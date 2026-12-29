@@ -574,6 +574,19 @@ when a review last recorded each).
   counted takes no further step of the throttle or the breaker and does not trip it again. A throttled job goes back with
   no attempt. Another failure goes the way the counted one went: its claim is released by the caller as `ordinary`, or,
   when that one tripped the breaker, it is given back by the breaker's rules.
+- An outage that ends every review still pauses in time. The breaker notes the failures it does not count (`beside` in
+  its state), and one from a second job shows the fault is not one pull request's. Reviews pause once the failures of
+  both sorts since the last success reach 3 plus the reviews that can run beside one (`reviews_at_once`, or fewer pull
+  requests, less one). So 2 places pause at the 4th failure and 4 places at the 6th at the latest.
+- A retry waits for the reviews that ran beside the failure. A job whose review failed as `ordinary` while others ran
+  is not claimed again until all of those have ended (`resting` in `watcher.ts`, kept in memory). Without this, a quick
+  review beside a slow one could use up its three attempts before the slow one had failed once.
+
+```text
+ 2 places, both pull requests fail at once:   A1 counts, B1 noted ─► A2 counts, B2 noted: the 4th, paused
+ 2 places, A fails in seconds, B in minutes:  A1 counts, A rests ─► B1 noted, A rests no more ─► A2, B2: paused
+ 4 places, one blip ends all four:            1 counts, 3 noted; 4 is under 6: they are tried again
+```
 - With one place neither rule applies: every review that works clears everything and every failure counts. Only a big
   review that stands aside overlaps others then, and one that works also clears a limit met in its gaps.
 
@@ -916,6 +929,8 @@ to `breakerFailure`:
             -> 'tripped', or 'given-up' when it ended
             the first trip of an episode (raised was false) is reported once through takeBreakerAlert()
  a review that works (recordSuccess): the whole state back to the start
+ with two or more places a success clears only what was counted before it began, and failures of reviews that ran
+ together count once, with the rest noted (see "With two or more places" above)
 ```
 
 Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, and `sanitize-failed` when instruction files were left) never reach it. The state is
@@ -1098,6 +1113,8 @@ With one place nothing of this is used. With more:
   and is not tried again until that one has ended. A big review is offered no gap.
 - A usage limit, a throttle, the circuit breaker, a pause and quiet hours start nothing new; the running reviews go on.
 - A pull request that moved holds the next claim until the next poll. It holds back no running review.
+- A job that failed while others ran waits for them before its next attempt. It stays queued; the other queued jobs
+  are claimed meanwhile.
 - A stop reaches every review: each puts its job back, or finishes the publish attempt it had begun. Only the holder of
   the desk can have begun one, so a stop takes no longer than with one place. A holder that never gives the desk back
   keeps the others waiting until the service manager ends the process; the next start puts their jobs back.

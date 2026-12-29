@@ -1,6 +1,7 @@
 // Random runs of reviews that start, work and fail, with 1 to 4 places and a clock that moves both ways. With one
 // place the stored state is what the one-review-at-a-time rule gives after every step. With more, a success never
-// removes something recorded after its review began, and reviews that ran together take one step between them.
+// removes something recorded after its review began, and reviews that ran together take one step between them, unless
+// there are so many of them that reviews pause.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -112,6 +113,7 @@ async function run(seed: number, places: number): Promise<void> {
         const failure = roll(3) === 0 ? undefined : FAILURES[roll(FAILURES.length)]
         const before = stored()
         const now = clock.now()
+        const most = Math.min(places, store.listJobs(['queued', 'reviewing']).length)
         if (failure === undefined) {
           scheduling.recordSuccess(done.ticket)
           store.finish(done.id, 'done', now)
@@ -153,13 +155,22 @@ async function run(seed: number, places: number): Promise<void> {
           if (!toBreaker) assert.deepEqual(after.breaker, before.breaker, where)
           else if (at.breaker > done.began) {
             seen.together++
-            assert.deepEqual(after.breaker, before.breaker, `${where}: a second step`)
+            if (before.breaker.until !== null) {
+              assert.deepEqual(after.breaker, before.breaker, `${where}: a second trip`)
+            } else {
+              const together = { beside: true, most }
+              const expect = breakerFailure(before.breaker, done.id, now, together)
+              assert.deepEqual(after.breaker, expect.state, `${where}: not noted`)
+              if (expect.tripped) at.breaker = step
+              else assert.equal(after.breaker.failures, before.breaker.failures, `${where}: a step`)
+            }
           } else {
             seen.counted++
             at.breaker = step
+            const together = { beside: false, most }
             assert.deepEqual(
               after.breaker,
-              breakerFailure(before.breaker, done.id, now).state,
+              breakerFailure(before.breaker, done.id, now, together).state,
               `${where}: not counted`,
             )
           }
