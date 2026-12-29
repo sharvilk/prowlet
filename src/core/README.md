@@ -1627,10 +1627,11 @@ cross-examination, verifier, tie-break, dismissals, notes, the gate) is the same
     │                     small groups joined; risk groups first; large generated files last;
     │                     data the change names, then skimmed files it asks for (one group at most), go last
     │                     (bigSplit: a diff longer than a pass is cut into pieces, over several groups)
-    ├─ each group: trace, correctness, intent, security, scrutiny (risk files), then top-up
-    ├─ lighter batches: the lighter pass (with trace and intent when there is no code), top-up
+    ├─ each group: trace, correctness, intent, security, scrutiny (risk files)
+    ├─ lighter batches: the lighter pass (with trace and intent when there is no code)
     ├─ skimmed: one pass with no tools: names, sizes, samples
-    └─ across: the judge model; the findings, and the names each group changes (no diff)
+    ├─ across: the judge model; the findings, and the names each group changes (no diff)
+    └─ top-up: each part's lists, for what no pass opened of its files
     │
  the shared tail: the passes that judge are given only the diff of the files their findings name
 ```
@@ -1664,6 +1665,11 @@ checks. `least` is `min($6, review_budget_usd)` (`PART_LEAST_USD`: about one rea
 `min(review_budget_usd, max(least, left for parts / parts still to run))`, never more than what is left; after the first
 part, none starts with less than `least`. So $30 runs about three parts of code. The glance is the exception: it takes
 what is left for the parts, or $0.30 from what is kept aside (`GLANCE_LEAST_USD`) while the whole review still has that.
+The top-up's lists come after every part and the pass across, so that they take no money from a part's passes and ask
+for nothing any pass opened. They share what the parts left of their money, the quarter kept aside not counted: each
+part with something unread gets an equal share of what remains, and never more than `review_budget_usd` leaves after
+that part's passes. Under `for_approval` none runs when a file was not reached or a changed line was shown to no pass,
+because nothing can then approve the change.
 Inside a part the passes share its cap by weight (`budget.ts`); a pass that hits its share ends alone, the part ends
 when its cap is spent, and a pass with no reported cost is charged its share. Coverage leaves the skimmed files out, so they are not
 "unread".
@@ -1897,8 +1903,8 @@ nothing here can stop a review or change what it decides.
 
 With one place reviews run one at a time, and a big one can take an hour. So that an ordinary pull request that arrives meanwhile
 waits for the part that is running and not for the rest, the loop hands the review it starts a hook, and a big review
-calls it in three places: between two parts (the glance over skimmed files counts as a part), before the pass across,
-and before each deep reading an approval needs. An ordinary review never calls it.
+calls it in four places: between two parts (the glance over skimmed files counts as a part), before the pass across,
+before the top-up lists of each part, and before each deep reading an approval needs. An ordinary review never calls it.
 
 ```text
  big review:  diagnosis ─► part 1 ─► gap ─► part 2 ─► gap ─► pass across ─► checks ─► gap ─► deep reading ─► ...
@@ -7934,7 +7940,7 @@ still shows unread is asked for once more.
 
 Under `for_approval` every pass first asks whether an approval can still come of it. It cannot once a file that has
 been asked for twice is still unread, or once the passes left cannot hold what is unread, and then no pass starts; in a
-large review no later part's top-up starts either. Documents and tests that the reading pass could still open (at most
+large review no other part's lists start either. Documents and tests that the reading pass could still open (at most
 8, in an ordinary review) do not count. With more than 128 other unread files, which takes a `big_min_files` raised
 above its default, not one pass runs. Under `always` the passes run until every file was asked for twice or the limit
 of passes is reached.
@@ -7990,7 +7996,8 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
   - the outside-read tripwire and `prompt-too-large` end the job and notify the owner: they are never retried (a
     `prompt_as_file` stream that also holds an unrefused forbidden call ends as `forbidden-tool` instead).
 - Its budget is not reserved ahead of the lenses: each pass takes its weight's share of what is left when it starts.
-- A large review runs the same lists for the files of each part, after that part's passes, inside the part's money.
+- A large review runs the same lists for the files of each part, after all the parts and the pass across, from what the
+  parts left of their money ("Money" under large pull requests).
 
 ## The read pass (`docsAndTests.ts`, `panel.ts`)
 

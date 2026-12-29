@@ -1050,7 +1050,7 @@ what matters: the callers, the code a changed line calls, the models and the sib
 pass; `[review] trace = false` leaves it out and `trace_model` picks its model. If some files or changed lines are still
 unopened after the lenses, short top-up passes open just those, at most 8 files each, and ask once more for what is
 still unread or read in part (at most 16 passes in a review, or in a part of a large one: enough for every file of the largest ordinary review; where an approval is what the reading is for, they stop, or never start, once a file asked for twice is still unread or the passes left cannot hold what is), so a review with many unread
-files costs more and takes longer. What the
+files costs more and takes longer. A large review runs these passes after all its parts, from the money the parts left, and for an approval none when a file was not reached. What the
 reviewer opened never sends a review to you: the footer says which files were reviewed from the diff only, and only an
 approval needs every required file read in full (`approve_requires_full_read`, default `true`; otherwise the review
 posts as a Comment with one line saying why it was not approved). The top-up runs only where an approval could

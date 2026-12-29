@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import type { PanelOptions, PanelReviewResult } from '../../src/core/panel.js'
+import type { PanelResult } from '../../src/core/panelResult.js'
+import { BIG_OPTIONS, listedFiles, passOf, review } from '../bigRig.js'
+import type { Answer, Call, Sized } from '../bigRig.js'
+
+const panelOf = (result: PanelReviewResult): PanelResult => {
+  assert.ok(result.ok, JSON.stringify(result))
+  return result.panel
+}
+
+/** `parts` folders of `files` files, each folder a group of its own. */
+const folders = (parts: number, files: number, lines: number): Sized[] =>
+  Array.from({ length: parts }, (_, p) =>
+    Array.from({ length: files }, (_, f): Sized => [`g${p}/f${f + 10}.ts`, lines]),
+  ).flat()
+const planOf = (files: readonly Sized[]): string => {
+  const names = [...new Set(files.map(([path]) => path.split('/')[0]!))]
+  return JSON.stringify({
+    shape: 'parts',
+    groups: names.map((name) => ({
+      name,
+      files: files.map(([path]) => path).filter((path) => path.startsWith(`${name}/`)),
+    })),
+  })
+}
+const withBudget = (budgetUsd: number): PanelOptions => ({
+  ...BIG_OPTIONS,
+  totalBudgetUsd: null,
+  big: { ...BIG_OPTIONS.big!, budgetUsd },
+})
+const listsIn = (calls: readonly Call[]): string[][] =>
+  calls.filter((call) => passOf(call.prompt) === 'top-up').map((call) => listedFiles(call.prompt))
+/** The passes of the parts open nothing and cost `partUsd`; a list opens all it is given. */
+const priced =
+  (files: readonly Sized[], partUsd: number, listUsd = 0.2) =>
+  (pass: string): Answer => {
+    if (pass === 'diagnosis') return { text: planOf(files) }
+    if (pass === 'top-up') return { cost: listUsd }
+    return pass === 'across' ? { reads: [] } : { reads: [], cost: partUsd }
+  }
+
+describe('the lists of a large review run after every part', () => {
+  const files = folders(6, 40, 30)
+
+  it('takes no money from a later part: every file is reached', async () => {
+    const { calls, result } = await review(files, withBudget(30), priced(files, 0.7))
+    assert.deepEqual(panelOf(result).big?.notReached, [])
+    const passes = calls.map((call) => passOf(call.prompt))
+    assert.ok(passes.includes('top-up'))
+    assert.ok(passes.indexOf('top-up') > passes.lastIndexOf('correctness'), passes.join())
+    assert.ok(passes.indexOf('top-up') > passes.indexOf('across'), passes.join())
+  })
+
+  it('runs none when a file was not reached, unless the top-up is set to always run', async () => {
+    const short = await review(files, withBudget(10), priced(files, 0.7))
+    assert.ok((panelOf(short.result).big?.notReached.length ?? 0) > 0)
+    assert.equal(listsIn(short.calls).length, 0)
+    const always = await review(files, { ...withBudget(10), topup: 'always' }, priced(files, 0.7))
+    assert.ok(listsIn(always.calls).length > 0)
+  })
+})

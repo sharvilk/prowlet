@@ -54,6 +54,7 @@ import {
   scrutinyPrompt,
   securityPrompt,
   topUpPrompt,
+  type TopUpTarget,
   tracePrompt,
 } from './prompts.js'
 import type { IntentInput, PromptNote } from './prompts.js'
@@ -491,14 +492,20 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   const partSpent = (): boolean =>
     big.scope !== null && ctx.spentUsd() - big.scope.startSpent >= big.scope.totalUsd - SPENT_USD
 
-  /** Opens what the part's passes left unread of its files, as the ordinary review's top-up does (topUp.ts). */
-  async function topUp(files: readonly BigFile[], diff: string): Promise<BigStop | null> {
-    if (!ctx.topUp) return null
+  /** A part whose passes ran: what its lists are about, and what those passes cost. */
+  type ReadPart = { files: readonly BigFile[]; diff: string; spentUsd: number }
+
+  const unreadOf = (files: readonly BigFile[]): TopUpTarget[] => {
     const own = new Set(files.map((f) => comparablePath(f.path)))
+    return topUpTargets(ctx.coverage()).filter((t) => own.has(comparablePath(t.path)))
+  }
+
+  /** Opens what every pass left unread of a part's files, as the ordinary review's top-up does (topUp.ts). */
+  async function topUp({ files, diff }: ReadPart): Promise<BigStop | null> {
     let ended: BigStop | null = null
     const lost = await inBatches({
       approval: ctx.forApproval,
-      unread: () => topUpTargets(ctx.coverage()).filter((t) => own.has(comparablePath(t.path))),
+      unread: () => unreadOf(files),
       gainless: async () =>
         stopped || approvalLost || partSpent() || (await ctx.readingGainsNothing()),
       ask: async (batch, left) => {
@@ -531,6 +538,39 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     })
     approvalLost ||= lost
     return ended
+  }
+
+  /**
+   * The lists of every part, once all the parts have had their passes: a list takes no money from a part, and asks
+   * for nothing any pass opened. They share what the parts left of their money (`spentByParts`), each part no more
+   * than its own limit leaves; the share kept for what follows the parts stays. None runs for an approval when some
+   * of the change was never shown, for nothing can then approve it.
+   */
+  async function openTheRest(
+    read: readonly ReadPart[],
+    spentByParts: number,
+    notWhole: boolean,
+  ): Promise<BigStop | null> {
+    if (!ctx.topUp || (ctx.forApproval !== undefined && notWhole)) return null
+    const start = ctx.spentUsd()
+    for (const [index, part] of read.entries()) {
+      if (stopped || approvalLost || (await ctx.readingGainsNothing())) return null
+      if (unreadOf(part.files).length === 0) continue
+      const waiting = read.slice(index).filter((one) => unreadOf(one.files).length > 0).length
+      const spent = ctx.spentUsd()
+      const caps = [
+        big.groupUsd === null ? null : Math.max(0, big.groupUsd - part.spentUsd),
+        big.totalUsd === null
+          ? null
+          : Math.max(0, big.totalUsd * (1 - BIG_RESERVE_SHARE) - spentByParts - (spent - start)) /
+            waiting,
+      ].filter((cap): cap is number => cap !== null)
+      big.scope = caps.length === 0 ? null : { totalUsd: Math.min(...caps), startSpent: spent }
+      await ctx.standAside()
+      const stop = await topUp(part)
+      if (stop !== null) return stop
+    }
+    return null
   }
 
   /** The glance: what is left for the parts, or its least from what is kept aside. It costs little. */
@@ -655,6 +695,8 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   let partCap = 0
   const inPart = new Set<string>()
   const deepReads: string[] = []
+  /** The parts that were read, in order, for the lists that come after them all. */
+  const readParts: ReadPart[] = []
 
   /** The passes of a part, with the prompt each is given. */
   function asksOf(part: Part): Ask[] {
@@ -763,6 +805,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       if (part.kind !== 'skimmed') partCap = Math.max(partCap, big.scope?.totalUsd ?? 0)
     }
     partBroke = false
+    const spentBefore = ctx.spentUsd()
     const diff = diffOf(part.files)
     const paths = [...new Set(part.files.filter((f) => f.status !== 'deleted').map((f) => f.path))]
     let read = 0
@@ -803,10 +846,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         const about = { ...author, diff, paths, notes: ctx.notes, repoMemory: ctx.memory }
         deepReads.push(tracePrompt(about) + map)
       }
-      // a part that was taken whole has no share yet; a top-up of it is paid like any other
-      if (!owes && !startPart(toPay(index) + 1, paid === 0)) noMoney()
-      const stop = await topUp(part.files, diff)
-      if (stop !== null) return stop
+      readParts.push({ files: part.files, diff, spentUsd: ctx.spentUsd() - spentBefore })
     }
   }
 
@@ -814,6 +854,7 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
   if (partsRan === 0 && parts.some((part) => part.kind !== 'skimmed')) return nothingRead()
 
   big.scope = null
+  const spentByParts = ctx.spentUsd()
   let acrossDone = false
   // Over skimmed files alone there is nothing to read together.
   if (finished > 0 && parts.some((part) => part.kind !== 'skimmed')) {
@@ -828,6 +869,16 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
     if (typeof ran === 'object') return ran
     acrossDone = ran
   }
+
+  const cut = new Set(
+    [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()]
+      .filter((f) => f.cut === true)
+      .map((f) => f.path),
+  )
+  const notWhole = unshown.size > 0 || cut.size > 0 || (plan.skimmed.length > 0 && !skimmedSeen)
+  const ended = await openTheRest(readParts, spentByParts, notWhole)
+  if (ended !== null) return ended
+  big.scope = null
 
   const order: LensName[] = [
     'trace',
@@ -850,11 +901,6 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
         : { lens, ran: false, why: 'did not finish' },
     )
   }
-  const cut = new Set(
-    [...plan.groups.flatMap((g) => g.files), ...plan.lighter.flat()]
-      .filter((f) => f.cut === true)
-      .map((f) => f.path),
-  )
   return {
     plan,
     notReached: [...unshown].filter((path) => !shown.has(path)),

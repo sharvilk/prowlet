@@ -580,9 +580,22 @@ describe('what taking a pass must not change', () => {
       pass === 'across' ? LIMIT : /^\+\+\+ b\/a\//m.test(prompt) ? { reads: [] } : {}
     await turn(kept, { options, reply: unopened })
     const run = await turn(kept, { options })
-    assert.equal(run.passes[0], 'top-up a')
+    // the pass across is never kept, and the lists come after it
+    assert.deepEqual(run.passes.slice(0, 2), ['across', 'top-up a'])
     // the parts' share of the money, not the whole review's
-    assert.ok(budgetOf(run.calls[0]) <= 22.5, run.calls[0]?.args.join(' '))
+    assert.ok(budgetOf(run.calls[1]) <= 22.5, run.calls[1]?.args.join(' '))
+  })
+
+  it('opens the files of parts all taken, after a list met the usage limit', async () => {
+    const options: PanelOptions = { ...BUDGET(30), topup: 'always' }
+    const first = await turn(kept, {
+      options,
+      reply: (pass) => (pass === 'top-up' ? LIMIT : pass === 'across' ? {} : { reads: [] }),
+    })
+    assert.ok(!first.result.ok)
+    const run = await turn(kept, { options })
+    assert.deepEqual(run.passes.slice(0, 4), ['across', 'top-up a', 'top-up b', 'top-up c'])
+    assert.equal(panelOf(run.result).coverage.filesCovered.length, 3)
   })
 
   it('counts three failures in a row also with a taken pass between them', async () => {
