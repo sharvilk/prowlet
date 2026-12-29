@@ -1726,7 +1726,7 @@ did not run".
 | `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
 | `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
 | `big_installed` | a changed path under `node_modules` | it changes installed packages |
-| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish | one of the checks did not finish |
+| `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish (not a top-up list: `big_unopened` says what it left unread) | one of the checks did not finish |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
 `partial` (files read, when something was not) replaces "No blocking findings" in the posted summary with what was read,
@@ -1739,7 +1739,7 @@ with their counts) for `prowlet findings` and the window; a file is in one of th
 | The diagnosis fails or answers nonsense | grouped by folder |
 | A finder pass fails, times out, spends its share or answers badly | the review goes on; not approved; files no pass read are named |
 | Three failed passes in a row, none about money, with nothing read yet | a failed review, tried again |
-| A list of a part's top-up fails | not counted in that row: the top-up stops by its own count, and the later parts and the pass across still run |
+| A list of a part's top-up fails | not counted in that row: the top-up stops by its own count. It holds no approval by itself: once every required file is read, the review can be approved |
 | The same after something was read | no more parts or glance start; the pass across and the checks run; posted with the files not reached named, never approved (`big_stopped`) |
 | No part finished, and no pass ran out of money | a failed review, tried again |
 | No part finished, and a pass ran out of money | `budget`: failed at once, the owner told once, never queued again by itself |

@@ -71,3 +71,20 @@ describe('the lists of a large review run after every part', () => {
     assert.equal(listsIn(roomy.calls).length, 5)
   })
 })
+
+describe('a list of a large review that fails', () => {
+  const files = folders(1, 8, 400)
+
+  it('does not rule out the approval once every file is read', async () => {
+    let lists = 0
+    const { result } = await review(files, withBudget(30), (pass) => {
+      if (pass === 'diagnosis') return { text: planOf(files) }
+      if (pass === 'top-up') return lists++ === 0 ? { text: 'not json' } : {}
+      return { reads: [] }
+    })
+    assert.equal(lists, 2)
+    const panel = panelOf(result)
+    assert.equal(panel.coverage.filesCovered.length, 8)
+    assert.equal(panel.big?.hold, null)
+  })
+})

@@ -21,7 +21,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   reading pass for documents and tests gets the same second try. A review with many unread files now costs more and
   takes longer. A large review no longer opens a part's unread files once a finding that holds, or a file that cannot
   be opened, has ruled an approval out. Reading lists that fail no
-  longer count toward the three failed passes in a row that stop a large review's later parts and its pass across.
+  longer count toward the three failed passes in a row that stop a large review's later parts and its pass across, and
+  no longer hold the approval of a large review whose files were all read in the end.
 - A review whose only open points are minor questions, posted while the pull request's checks still run, now waits for
   them: the notice says so, and PRowlet approves the commit once they pass and every gate holds. Before, it stayed a
   Comment for ever. It waits at most 6 hours, as a review with minor findings does.

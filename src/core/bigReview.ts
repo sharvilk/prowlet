@@ -410,9 +410,10 @@ export async function runBigFinders(ctx: BigContext): Promise<BigDone | BigStop>
       againOf(how),
     )
     const lens = lensOf(pass)
-    // The pass across and the glance are told apart from a part: each has its own reason.
+    // The pass across and the glance are told apart from a part: each has its own reason. A list of the top-up is no
+    // pass the review rests on: what it left unread is for the coverage proof to say.
     const missed = (): void => {
-      if (pass !== 'across' && pass !== 'skimmed') unfinished = true
+      if (pass !== 'across' && pass !== 'skimmed' && pass !== 'top-up') unfinished = true
     }
     // What ran is named by the pass itself, so a lighter or skimming pass is not called a correctness one.
     const entry = tally(pass as LensName)
