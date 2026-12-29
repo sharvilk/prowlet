@@ -3018,7 +3018,7 @@ an up-to-date branch (or whose rule is unknown). `behind` is a note only where t
 and an unknown requirement matters only while the branch may be behind. Each blocking note carries a short clause
 (`because`) that a short Comment's lead uses, so it names the real blocker: `Not approved: the checks have not passed.`
 (running checks alone: `Not approved yet: the checks are still running. If they pass and nothing else has changed, an
-approval follows.`). The note the lead has already said is not listed again, and where something has to be fixed first
+approval follows.` where an approval is held for them, else `Not approved: the checks are still running.`). The note the lead has already said is not listed again, and where something has to be fixed first
 neither the reason nor any note about approving is written: the title is the reason.
 The stale-approval notes block only where the repository has not accepted the rule (`stateNotes(state, acknowledged)`);
 `stateBlocks(state)` is the state-only list the gate uses.
@@ -3515,8 +3515,10 @@ A draft folds the same way as a Comment.
 requested or posted. The publisher writes every review with it, and `postHeldApproval` the later approval.
 `reviewTextInput.ts` turns what a review found into its input: which finding is listed where (each once), why one is
 fixed first, how a finding with a comment stands, how much was read, and which state notes stay. `publisher.ts` calls
-`lineComment` for each comment, fits the body under GitHub's limit (nits counted, then file names, then titles alone)
-and puts the hidden marker last.
+`lineComment` for each comment, fits the body under GitHub's limit (full texts give way to titles, nits are counted,
+file names are shortened and, when titles alone still do not fit, no place is linked, which a note says) and puts the
+hidden marker last. `tests/core/reviewTruth.test.ts` writes reviews from random facts and holds every sentence a review
+says of itself against those facts; a new sentence needs its row there.
 
 ```text
  ReviewTextInput ──► reviewBlocks ──► [title, lead, sections, notes, folds, footer] ──► joinReview ──► Markdown
@@ -3541,9 +3543,18 @@ and puts the hidden marker last.
 - A question that decides whether this can merge is never listed as a fix: the title counts it apart ("One fix and two
   questions before this merges"), and on a merged pull request the list is "To answer in a follow-up".
 - A request for changes with more to fix than it rests on counts both and says how many of the first it rests on.
-- The only reason said under the title when something can still wait is why it is not an approved one; checks still
+- The only reason said under the title when something can still wait is why it is not an approved one. Checks still
   running, when they are all that holds the approval of a posted review that was not asked for again, say that an
-  approval follows. With minor findings or questions listed this is the same sentence, not a note at the end.
+  approval follows only where the publish step keeps a hold that can end in one (`approvalFollows`): not for a review
+  too large to hold, one with a sensitive file, or one a note set a finding aside in while the repository holds an
+  approval for that. With minor findings or questions listed this is the same sentence, not a note at the end.
+- Where not everything was read, the sentences under the title say how much was, whatever else they say, and no
+  title or sentence claims more than that (`Nothing found that has to be fixed first`, `... in what was read`). Of a
+  pull request nothing of which was read, the footer lists no checks.
+- "The problem from last time is gone" is said only when every earlier finding was found fixed; else "One of the
+  problems from last time is gone", followed by how many are still there.
+- In the footer a finding of an extra reading pass counts under security or bugs, by its category. A check whose only
+  finding was folded into another check's says "the same one".
 - A finding with a comment on its line is its title and a link; without one, its text, fix, other places and diagram
   stand under it. With nothing to fix first, a finding that can wait and has its comment is only counted in the lead.
 - `unranked` is for an owner who does not have PRowlet say what to fix first: the findings above a nit are then
@@ -3551,8 +3562,9 @@ and puts the hidden marker last.
   said as usual, and a merged pull request says how many are worth a follow-up.
 - On a merged pull request a match of the safety scan is said as a match, without `SCAN_HELD_SENTENCE`.
 - The only links are a file at the commit that was read (path encoded) and `prowletAddress`, PRowlet's own page as the
-  package states it: no address of a repository is written in the code that ships. A name is written as
-  it is when nothing in it can read as Markdown or as an address, else in a code span. A file is named by its last part,
+  package states it: no address of a repository is written in the code that ships. The text of a link is written as
+  it is when nothing in it can read as Markdown or as an address, else in a code span; a name of a file that is no link
+  is always in a code span. A file is named by its last part,
   with folders when two paths of the review end alike. A deleted file, and a place outside the diff that is no plain
   file of the commit, are not linked. A place outside the diff with no link is named by its whole path, since what is
   said of it (no such file, or a folder) is true of that path alone.
@@ -4067,7 +4079,7 @@ none of these problems and nothing new at this level; @owner can also dismiss it
 finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
 to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
 A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
-are still there and lists what still asks under the same heading.
+are in the commit ("The 2 problems below are in this commit.") and lists what still asks under the same heading.
 
 ### The command
 
@@ -8480,8 +8492,10 @@ policy sends it to the owner).
 A finding's own words are posted through `posted` (`shownText.ts`): the cleaner has escaped every character that could
 build Markdown, and `withCode` turns a pair of escaped backticks back into a code span when what is between them is
 plain ASCII on one line, at most 120 characters, with no `<!`, and the span touches neither another backtick nor a `$`.
-Inside a code span nothing is read as Markdown, a mention, a reference or HTML. `titleInComment` undoes it
-(`withoutCode`), so a title read back out of a comment is the one the finding holds.
+Inside a code span nothing is read as Markdown, a mention, a reference or HTML. `posted` also escapes what would make
+a heading, behind an indent or list markers too (a line of indented code outside a list is left as it is), and
+`listless` escapes the marker by which a title would open a list. `titleInComment` undoes all of it (`held`), so a
+title read back out of a comment is the one the finding holds.
 
 A title and a citation are kept escaped for Markdown (`amount\_cents`), and a code span shows such a backslash, so
 `shownKept` reads each as it renders before it is put in a span: a name reads as the code writes it, a backtick becomes
