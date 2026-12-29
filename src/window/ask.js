@@ -356,7 +356,7 @@ const COMMENT_WORDS = {
   'pullrequestreview-': 'A review',
 }
 
-/** What a source says and where it goes: `href` opens GitHub, `detail` goes to the Detail tab, neither is plain text. */
+/** What a source says and where it goes: `href` opens GitHub, `detail` goes to the Review tab, neither is plain text. */
 export function sourceView(repo, number, turn, source) {
   if (source.kind === 'file' && typeof source.path === 'string') {
     const line = Number.isSafeInteger(source.line) ? `:${source.line}` : ''
@@ -397,7 +397,7 @@ const plainTitle = (title) =>
     .toLowerCase()
 
 /**
- * Which of the Detail tab's cards (`{ id, title, where }`) a finding source means: the one with its title, else the one
+ * Which of the Review tab's cards (`{ id, title, where }`) a finding source means: the one with its title, else the one
  * with its number, else the first in its file; -1 when none is.
  */
 export function findingCardIndex(cards, source) {
@@ -785,7 +785,7 @@ function aboutCard(doc) {
       ? h(
           'p',
           { class: 'panel-text quiet' },
-          `${kept.length - ABOUT_SHOWN} more on the Detail tab.`,
+          `${kept.length - ABOUT_SHOWN} more on the Review tab.`,
         )
       : null,
   )

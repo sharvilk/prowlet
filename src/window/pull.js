@@ -1260,7 +1260,7 @@ function quietWhy(doc) {
 }
 
 /**
- * The Detail tab: why it needs you, the review and the timeline in the main card, which scrolls; the review's figures,
+ * The Review tab: why it needs you, the review and the timeline in the main card, which scrolls; the review's figures,
  * how it was read and the files beside it.
  */
 function detailPanels(doc, now, empty, waiting) {

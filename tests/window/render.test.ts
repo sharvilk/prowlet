@@ -94,6 +94,7 @@ type Render = {
     now?: number,
   ): { title: string; text: string; facts: [string, string][]; confirm: string }
   actionRequest(action: unknown): { path: string; body: string }
+  copiedText(selected: string, names: string[], inside?: boolean): string
   actionOutcome(
     status: number,
     body: unknown,
@@ -2060,7 +2061,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     assert.deepEqual(headings.slice(1), ['Why it needs you', 'Timeline'])
   })
 
-  it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
+  it('has the title and the buttons, then a real tablist of Review and Ask, then the selected tab', () => {
     const nodes = render.pullView(pullDoc(), NOW)
     const [list] = find(nodes, (n) => n.attrs['role'] === 'tablist')
     assert.ok(list)
@@ -2099,7 +2100,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     assert.deepEqual(above(detail), above(ask))
   })
 
-  it('shows the conversation and nothing of the Detail tab on the Ask tab', () => {
+  it('shows the conversation and nothing of the Review tab on the Ask tab', () => {
     const all = build(render.pullView(pullDoc(), NOW, 'ask')).texts.join('|')
     assert.equal(all.includes('Why it needs you'), false)
     assert.equal(all.includes('next version'), false)
@@ -2107,7 +2108,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     assert.ok(detail.includes('Why it needs you'))
   })
 
-  it('falls back to Detail for a tab name it does not know', () => {
+  it('falls back to Review for a tab name it does not know', () => {
     assert.equal(render.parseTab('ask'), 'ask')
     assert.equal(render.parseTab('chat'), 'detail')
     assert.equal(render.parseTab(undefined), 'detail')
@@ -3797,5 +3798,16 @@ describe('a page from before an upgrade', () => {
     ]
     for (const [what, over] of free)
       assert.equal(render.holdsReload({ ...idle, ...over }), false, what)
+  })
+})
+
+describe('a name copied by hand', () => {
+  it('stands on one line, alone or among other words', () => {
+    assert.equal(render.copiedText('acme/\napi\n#131', [], true), 'acme/api#131')
+    assert.equal(
+      render.copiedText('acme/\napi\n#131\nAdd retry\n2 h', ['acme/\napi\n#131']),
+      'acme/api#131\nAdd retry\n2 h',
+    )
+    assert.equal(render.copiedText('Add retry\n2 h', []), 'Add retry\n2 h')
   })
 })

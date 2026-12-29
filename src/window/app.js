@@ -40,6 +40,7 @@ import {
   FULL_READ_MS,
   FETCH_TIMEOUT_MS,
   fetchJson,
+  copiedText,
   findingsToCopy,
   fitTabs,
   frameErrorView,
@@ -530,6 +531,24 @@ sideLists.addEventListener('click', (event) => {
   if (link === null || !listsOpen()) return
   if (link.hash === location.hash) dismissLists()
   else setLists(false)
+})
+// A name selected by hand is copied on one line, whatever parts it is drawn in.
+document.addEventListener('copy', (event) => {
+  const selection = window.getSelection()
+  if (selection === null || selection.isCollapsed || event.clipboardData === null) return
+  const names = [
+    ...new Set([...document.querySelectorAll('.rname')].map((part) => part.parentElement)),
+  ].filter((name) => selection.containsNode(name, true))
+  const within = selection.getRangeAt(0).commonAncestorContainer
+  const plain = selection.toString()
+  const text = copiedText(
+    plain,
+    names.map((name) => name.innerText),
+    names.some((name) => name.contains(within)),
+  )
+  if (text === plain) return
+  event.clipboardData.setData('text/plain', text)
+  event.preventDefault()
 })
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !listsOpen()) return
@@ -1831,7 +1850,7 @@ function fillAsk(change) {
   input?.setSelectionRange(input.value.length, input.value.length)
 }
 
-/** Goes to what a source cites on the Detail tab: the finding's card, else the review. */
+/** Goes to what a source cites on the Review tab: the finding's card, else the review. */
 function showSource(source) {
   if (!selectTab('detail')) return
   const cards = [...screen.querySelectorAll('article.finding')]

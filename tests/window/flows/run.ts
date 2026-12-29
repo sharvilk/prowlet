@@ -23,6 +23,7 @@ import { KEEP_RUNS, leftCopies, nodeCopyFolder, pruneRuns } from './leftovers.js
 import type { CopyFolder } from './leftovers.js'
 import type { Chrome } from './chrome.js'
 import { noticeWaiter } from './notices.js'
+import { PROBLEMS } from './layout.js'
 import { Page } from './page.js'
 import { LONG_REPO, MIN, NUMBERS, OWN_PULLS, REQUEST_PULLS, headOf, seedRequests } from './seed.js'
 import { startServer } from './server.js'
@@ -1266,6 +1267,34 @@ flow('tabs at 1024', async ({ page }, step) => {
     assert.ok(strip.moreIn, `the more button is not inside the tab bar: ${JSON.stringify(strip)}`)
   })
   await page.viewport(1280)
+})
+
+flow('a name selected by hand', async ({ page }, step) => {
+  /** What the clipboard would hold after selecting what \`selector\` draws and copying it. */
+  const copied = (selector: string): Promise<string> =>
+    page.eval<string>(`(() => {
+      const range = document.createRange()
+      range.selectNodeContents(document.querySelector(${JSON.stringify(selector)}))
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+      const data = new DataTransfer()
+      const event = new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true })
+      document.body.dispatchEvent(event)
+      return event.defaultPrevented ? data.getData('text/plain') : getSelection().toString()
+    })()`)
+  await step(
+    'is copied on one line, in a list, in a whole row and on the pull request',
+    async () => {
+      await go(page, '#/needs-you', title('Needs you'))
+      const name = '#screen a.repo[title="acme/api#101"]'
+      assert.equal(await copied(name), 'acme/api#101')
+      const row = await copied('#screen tr:has(a.repo[title="acme/api#101"])')
+      assert.ok(row.includes('acme/api#101'), JSON.stringify(row))
+      await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+      assert.equal(await copied('#page-slot .repo[title="acme/api #101"]'), 'acme/api#101')
+      await page.eval('getSelection().removeAllRanges()')
+    },
+  )
 })
 
 flow('references', async ({ page }, step) => {
@@ -3369,6 +3398,47 @@ flow('window layout', async ({ page, server }, step) => {
       assert.deepEqual(problems.slice(0, 6), [])
     })
   }
+
+  await step(
+    'at 200% zoom and in a short window nothing spills, is cut or turns faint',
+    async () => {
+      const problems: string[] = []
+      const look = async (where: string): Promise<void> => {
+        problems.push(...(await page.eval<string[]>(PROBLEMS)).map((p) => `${where}: ${p}`))
+      }
+      const every = [
+        ...screens,
+        LONG_PULL,
+        '#/posted/commented',
+        '#/posted/requested',
+        '#/posted/no-findings',
+        '#/posted/failed',
+        '#/memory/acme/api',
+      ]
+      // 1280 by 800 at 200% zoom, and the narrowest window at its least height
+      for (const [width, height, zoom] of [
+        [640, 400, 2],
+        [420, 600, 1],
+      ] as const) {
+        await page.viewport(width, height, zoom)
+        for (const to of every) {
+          await show(to)
+          await look(`${width}x${height} ${to}`)
+        }
+        await page.shot(`layout-zoom-${width}-memory`)
+        await show('#/')
+        await page.press('k', { meta: true })
+        await look(`${width}x${height} the palette`)
+        await page.press('Escape')
+        await show('#/pull/acme/api/101')
+        await page.click('button[data-action="review-again"]')
+        await page.waitFor("document.getElementById('confirm').open", 'the question')
+        await look(`${width}x${height} a question`)
+        await page.press('Escape')
+      }
+      assert.deepEqual(problems.slice(0, 8), [])
+    },
+  )
 
   for (const width of [420, 700, 899, 900, 1280, 1920]) {
     await step(

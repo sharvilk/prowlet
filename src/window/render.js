@@ -518,6 +518,18 @@ export function repoName(repo) {
   )
 }
 
+const oneLine = (text) => text.replace(/\s*\n\s*/g, '')
+
+/**
+ * The words to put on the clipboard for a selection that holds drawn names. A name is drawn in parts that give way one
+ * before the other, and a browser copies each part on a line of its own: each name is put back on one line. `names` is
+ * each selected name as the browser would copy it; with `inside` the whole selection is within one name.
+ */
+export function copiedText(selected, names, inside = false) {
+  if (inside) return oneLine(selected)
+  return names.reduce((text, name) => text.replaceAll(name, oneLine(name)), selected)
+}
+
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
  * stable place in its screen, so keyboard focus survives the screen being drawn again.
@@ -1947,9 +1959,9 @@ export function frameErrorView() {
 
 /** The tabs of a pull request screen, in order. */
 export const TABS = ['detail', 'ask']
-export const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
+export const TAB_WORDS = { detail: 'Review', ask: 'Ask' }
 
-/** The tab a name stands for; Detail for anything else. */
+/** The tab a name stands for; Review for anything else. */
 export function parseTab(name) {
   return TABS.includes(name) ? name : 'detail'
 }
@@ -1973,7 +1985,7 @@ export function loadedScreen(route, data, hash) {
   return { route, data, hash }
 }
 
-/** The tab to show after a load: the chosen one while the same address is refreshed, Detail for a new address or none loaded. */
+/** The tab to show after a load: the chosen one while the same address is refreshed, Review for a new address or none loaded. */
 export function tabAfterLoad(last, hash, tab) {
   return last === null || last.hash !== hash ? 'detail' : tab
 }
