@@ -1512,6 +1512,58 @@ flow('keyboard only', async ({ page }, step) => {
     const bare = seen.filter((s) => !s.ring).map((s) => `${s.tag} ${s.text}`)
     assert.deepEqual(bare, [], `controls reached by Tab with no focus ring: ${bare.join(' ; ')}`)
   })
+  for (const [to, heading] of [
+    ['#/', 'Home'],
+    ['#/posted/approved', 'Approved'],
+    ['#/pull/acme/api/101', 'Add retry to the uploader'],
+  ] as const) {
+    await step(
+      `${heading}: Tab stops at every control of the screen, in view, and leaves it`,
+      async () => {
+        await go(page, to, title(heading))
+        // what a person can use with a mouse on the screen itself, numbered in the order it stands in
+        const count = await page.eval<number>(`(() => {
+        const usable = [...document.querySelectorAll('#screen :is(a[href], button, summary, input, select, textarea, [tabindex="0"])')]
+          .filter((e) => !e.disabled && e.tabIndex >= 0 && e.checkVisibility({ visibilityProperty: true }))
+        usable.forEach((e, i) => { e.dataset.stop = String(i) })
+        document.getElementById('title').focus()
+        return usable.length
+      })()`)
+        assert.ok(count > 3, `${count} controls`)
+        const stops: number[] = []
+        const hidden: string[] = []
+        for (let i = 0; i < count + 30; i++) {
+          await page.press('Tab')
+          const at = await page.eval<{
+            stop: string | null
+            inView: boolean
+            name: string
+          }>(`(() => {
+          const e = document.activeElement
+          const r = e.getBoundingClientRect()
+          const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+          return {
+            stop: e.dataset?.stop ?? null,
+            inView: r.top >= 0 && r.bottom <= innerHeight + 1 && over !== null && (e.contains(over) || over.contains(e)),
+            name: (e.innerText || e.getAttribute('aria-label') || e.id || e.tagName).slice(0, 40),
+          }
+        })()`)
+          if (at.stop === null) {
+            if (stops.length > 0) break
+            continue
+          }
+          stops.push(Number(at.stop))
+          if (!at.inView) hidden.push(at.name)
+        }
+        assert.deepEqual(hidden, [], 'Tab stopped where it cannot be seen')
+        assert.deepEqual(
+          stops,
+          Array.from({ length: count }, (_, i) => i),
+          'each control once, in the order it stands in',
+        )
+      },
+    )
+  }
   await step('the live region speaks a manual refresh and a moved selection', async () => {
     await page.eval('document.getElementById("live").textContent = ""')
     await page.eval('document.getElementById("refresh").focus()')
@@ -3508,6 +3560,10 @@ flow('window layout', async ({ page, server }, step) => {
         await page.waitFor("document.getElementById('confirm').open", 'the question')
         await look(`${width}x${height} a question`)
         await page.press('Escape')
+        await show('#/pull/acme/api/113')
+        await page.click('#tab-ask')
+        await page.waitFor("document.querySelectorAll('.ask-turn').length === 6", 'the questions')
+        await look(`${width}x${height} Ask`)
       }
       assert.deepEqual(problems.slice(0, 8), [])
     },
