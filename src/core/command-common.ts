@@ -2,7 +2,7 @@
 // turn what can go wrong into one fixed stderr line and an exit code. A command's own work runs
 // inside `withState`, which closes the database afterwards.
 
-import { lookAt } from './lastLook.js'
+import { scrubRaw } from './redact.js'
 import { describeIssue, resolveConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
@@ -85,7 +85,7 @@ export async function withState(
     store = await context.ports.app.openStore()
   } catch (error) {
     if (error instanceof Error && error.name === 'StoreError') {
-      context.io.err(`prowlet: ${lookAt(error.message).text}\n`)
+      context.io.err(`prowlet: ${scrubRaw(error.message)}\n`)
     } else {
       context.io.err(`prowlet: the state database could not be opened (${errorCodeOf(error)})\n`)
     }

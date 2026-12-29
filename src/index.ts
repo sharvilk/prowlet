@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { EXIT, main } from './core/cli.js'
 import { factsOf, useThisComputer } from './core/localFacts.js'
-import { lookAt } from './core/lastLook.js'
+import { scrubRaw } from './core/redact.js'
 import { LOOKUP_COMMAND, LOOKUP_HISTORY_ENV, LOOKUP_TOOLS_ENV } from './core/lookups.js'
 import type { Io } from './core/commands.js'
 import { nodeApp, StateHomeError, stateFolder } from './ports/app.js'
@@ -124,7 +124,7 @@ export function run(
   // an error nothing caught is one line with no path of this computer, never a stack trace
   const uncaught = (error: unknown): number => {
     const message = error instanceof Error ? error.message : String(error)
-    io.err(`prowlet: ${lookAt(message).text}\n`)
+    io.err(`prowlet: ${scrubRaw(message)}\n`)
     return EXIT.failed
   }
   return main(

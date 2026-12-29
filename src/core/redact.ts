@@ -131,7 +131,7 @@ const RULES: readonly Rule[] = [
     // and a path), so a password that is only digits up to a "/" is left alone. A raw "@" in a password
     // is not covered: the first "@" ends it.
     kind: 'url-credentials',
-    pattern: /(?<=:\/\/)[^\s/:@]{1,256}:(?!\d{1,5}(?:\/|$))[^\s@]{1,2000}(?=@)/g,
+    pattern: /(?<=:\/\/)[^\s/:@]{1,256}:(?!\d{1,5}(?:\/|$))(?:(?!:\/\/)[^\s@]){1,2000}(?=@)/g,
   },
 ]
 
@@ -272,22 +272,26 @@ function replaceAll(text: string, { pattern, kind, needsTail }: Rule): Redacted 
   return { text: out, count, kinds: count === 0 ? {} : { [kind]: count } }
 }
 
-function redactSecretsOnce(input: string): Redacted {
-  let text = input
+/** The token shapes: the AWS pair first, while the key id that locates the secret is still in the text. */
+function redactShapesOnce(input: string): Redacted {
   let count = 0
   let kinds: RedactionKinds = {}
-  const add = (done: Redacted) => {
-    text = done.text
-    count += done.count
-    kinds = addKinds(kinds, done.kinds)
-  }
-  // First, while the key id that locates the secret is still in the text.
-  text = text.replace(AWS_PAIR, (_all, key: string) => {
+  let text = input.replace(AWS_PAIR, (_all, key: string) => {
     count++
     kinds = addKinds(kinds, { 'aws-secret-key': 1 })
     return key + mark('aws-secret-key')
   })
-  for (const rule of RULES) add(replaceAll(text, rule))
+  for (const rule of RULES) {
+    const done = replaceAll(text, rule)
+    text = done.text
+    count += done.count
+    kinds = addKinds(kinds, done.kinds)
+  }
+  return { text, count, kinds }
+}
+
+function redactSecretsOnce(input: string): Redacted {
+  let { text, count, kinds } = redactShapesOnce(input)
   text = text.replace(
     PASSCODE_ASSIGNMENT,
     (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {
@@ -339,17 +343,14 @@ function redactSecretsOnce(input: string): Redacted {
   return { text, count, kinds }
 }
 
-/**
- * Removes secret shapes and credentials; the text keeps its shape around each marker. A marker can leave
- * the pieces of another secret next to each other (`aws_key=<40>=<40>`), so it repeats until the text
- * stops changing.
- */
-export function redactSecrets(input: string): Redacted {
+// A marker can leave the pieces of another secret next to each other (`aws_key=<40>=<40>`), so a redaction
+// repeats until the text stops changing.
+function untilStable(input: string, once: (text: string) => Redacted): Redacted {
   let text = input
   let count = 0
   let kinds: RedactionKinds = {}
   for (let round = 0; round < 5; round++) {
-    const done = redactSecretsOnce(text)
+    const done = once(text)
     count += done.count
     kinds = addKinds(kinds, done.kinds)
     if (done.text === text) break
@@ -357,6 +358,19 @@ export function redactSecrets(input: string): Redacted {
   }
   return { text, count, kinds }
 }
+
+/** Removes secret shapes and credentials; the text keeps its shape around each marker. */
+export const redactSecrets = (input: string): Redacted => untilStable(input, redactSecretsOnce)
+
+/**
+ * Removes only the values that are secrets by their own shape (tokens, keys, a password in an address), never
+ * what a name before a `:` or `=` makes one. This is for finished text: PRowlet's own links and titles read
+ * like `auth: ...`, and each field was already cleaned by name when it was read.
+ */
+export const redactShapes = (input: string): Redacted => untilStable(input, redactShapesOnce)
+
+/** Text a program wrote (an error, a failure's tail) with no secret and nothing of this computer. */
+export const scrubRaw = (input: string): string => redactHomePaths(redactSecrets(input).text).text
 
 /** True when the text names something local: a path in a home folder, or another fact of a computer. */
 export function hasHomePath(text: string): boolean {

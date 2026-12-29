@@ -29,7 +29,7 @@
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
 
-import { lookAt } from './lastLook.js'
+import { scrubRaw } from './redact.js'
 import { standingSentence } from './changeRequests.js'
 import { describeLinks, describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
@@ -381,7 +381,7 @@ async function report({ config, store, context }: State): Promise<number> {
     lines.push(
       row(
         'last error',
-        `${formatLocal(failure.at, zone)}  ${failure.job}  ${lookAt(first).text.slice(0, 120) || `(no text; ${failure.tail.exit})`}`,
+        `${formatLocal(failure.at, zone)}  ${failure.job}  ${scrubRaw(first).slice(0, 120) || `(no text; ${failure.tail.exit})`}`,
       ),
     )
   }

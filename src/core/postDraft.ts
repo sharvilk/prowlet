@@ -159,7 +159,7 @@ export async function postDraftCommand(context: CommandContext, from: PostedFrom
       body = undefined
     }
     if (body === undefined) return refuse(POST_REFUSALS.unreadable)
-    if (body !== null && Object.keys(lookAt(body).kinds).length > 0)
+    if (body !== null && Object.keys(lookAt(body, repo).kinds).length > 0)
       return refuse(POST_REFUSALS.local)
 
     const writer = app.submitWriter({ admit: () => true })

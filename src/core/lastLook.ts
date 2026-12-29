@@ -3,24 +3,49 @@
 // cannot carry a secret or a fact of this computer out. `ports/app.ts` wraps the one writer it builds in it.
 //
 //   publisher ─► lastLook ─► githubWriter ─► GitHub
-//                  body, each comment's body, the dismissal message: secrets and local facts become markers
-//                  a comment's path holding one: the write is refused (a path cannot be rewritten)
+//                  body, each comment's body, the dismissal message: token shapes and local facts become markers
+//                  PRowlet's own links to files at a commit: left as they are (GitHub already shows the file)
+//                  a comment's rooted path: the write is refused (a path cannot be rewritten)
 
-import { addKinds, redactHomePaths, redactSecrets } from './redact.js'
+import { addKinds, redactHomePaths, redactShapes } from './redact.js'
 import type { RedactionKinds } from './redact.js'
 import type { CreatePendingReview, ReviewWriter, WriteFailure } from './review-writer-types.js'
 
 export const LAST_LOOK_REFUSED =
-  'a file name in the review held something of this computer or a secret, so nothing was sent to GitHub'
+  'a comment in the review was on a full path of a computer, so nothing was sent to GitHub'
+
+/**
+ * A path no diff holds: a repository's own paths are relative. Only such a comment path refuses a write; any
+ * other is a file of the pull request, which GitHub already shows.
+ */
+export const refusedPath = (path: string): boolean => /^(?:\/|[A-Za-z]:\\)/.test(path)
 
 /** The pull request a write was for. */
 export type LookedAt = { repo: string; number: number }
 
-/** A text as it may leave, with what was taken out of it by kind. */
-export function lookAt(text: string): { text: string; kinds: RedactionKinds } {
-  const secrets = redactSecrets(text)
-  const local = redactHomePaths(secrets.text)
-  return { text: local.text, kinds: addKinds(secrets.kinds, local.kinds) }
+/** The links PRowlet writes to a file at a commit of the reviewed repository, label and address. */
+const ownLinks = (repo: string): RegExp => {
+  const name = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(
+    String.raw`(\[(?:[^[\]\n]|\[[^[\]\n]*\]){0,1100}\]\(https://github\.com/${name}/blob/[0-9a-f]{40}/(?:[^\s()]|\([^\s()]*\))*\))`,
+  )
+}
+
+/**
+ * A finished text as it may leave, with what was taken out of it by kind: values that are secrets by their own
+ * shape, and this computer's facts. With `repo`, PRowlet's links into that repository are left as they are.
+ */
+export function lookAt(text: string, repo?: string): { text: string; kinds: RedactionKinds } {
+  let kinds: RedactionKinds = {}
+  const look = (part: string): string => {
+    const secrets = redactShapes(part)
+    const local = redactHomePaths(secrets.text)
+    kinds = addKinds(kinds, addKinds(secrets.kinds, local.kinds))
+    return local.text
+  }
+  // splitting on a capturing group puts the links at the odd places
+  const parts = repo === undefined ? [text] : text.split(ownLinks(repo))
+  return { text: parts.map((part, i) => (i % 2 === 1 ? part : look(part))).join(''), kinds }
 }
 
 const held = (kinds: RedactionKinds): boolean => Object.keys(kinds).length > 0
@@ -35,14 +60,13 @@ export function lastLook(
     (input: CreatePendingReview): Promise<T | WriteFailure> => {
       let kinds: RedactionKinds = {}
       const clean = (text: string): string => {
-        const looked = lookAt(text)
+        const looked = lookAt(text, input.repo)
         kinds = addKinds(kinds, looked.kinds)
         return looked.text
       }
-      const paths = input.comments.map((c) => lookAt(c.path))
-      if (paths.some((p) => held(p.kinds))) {
-        const all = paths.reduce<RedactionKinds>((sum, p) => addKinds(sum, p.kinds), {})
-        onFound(input, all, true)
+      const rooted = input.comments.filter((c) => refusedPath(c.path))
+      if (rooted.length > 0) {
+        onFound(input, { 'home-path': rooted.length }, true)
         return Promise.resolve({ ok: false, kind: 'bad_request', message: LAST_LOOK_REFUSED })
       }
       const next = {

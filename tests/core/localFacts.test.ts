@@ -41,7 +41,12 @@ const LEAKS: Record<string, string[]> = {
     'file /private/tmp/prowlet-abc123/out.log',
     '/tmp/claude-501/abc123/x',
   ],
-  volume: ['under /Volumes/Acme/work/x.ts', 'cd /Volumes/Acme Disk/work', 'file:///Volumes/Acme/x'],
+  volume: [
+    'cd /Volumes/Acme Disk/work',
+    'file:///Volumes/Acme%20Disk/x',
+    'under /Volumes/Rileys Disk/work/x.ts',
+    "cd /Volumes/Riley's Disk/work",
+  ],
   computer: [
     'on Rileys-MacBook-Pro today',
     'on rileys-macbook-pro.local today',
@@ -52,7 +57,7 @@ const LEAKS: Record<string, string[]> = {
     'ssh riley@Rileys-MacBook-Pro',
     'host Rileys-MacBook-Air.local',
     'mail riley@buildbox.local',
-    'HOSTNAME=riley-buildbox',
+    'HOSTNAME=Rileys-MacBook-Pro',
   ],
   claudeFolder: [
     '~/.claude/projects/-Users-riley-work-shop-api/x.jsonl',
@@ -78,10 +83,9 @@ const LEAKS: Record<string, string[]> = {
     'LOGNAME="riley"',
     '/tmp/riley/cache',
     '~riley',
+    '"user":"riley"',
   ],
   other: [
-    'uid=501(morgan)',
-    'USER=morgan',
     '/Users/morgan/x',
     '-Users-morgan-work',
     'Morgans-MacBook-Pro',
@@ -108,6 +112,18 @@ const KEPT = [
   '/private/tmp/x',
   'api/Volumes/3',
   'db@svc.cluster.local',
+  'uid=1001(jenkins)',
+  'ENV USER=appuser',
+  'LOGNAME=git HOSTNAME=redis',
+  'admin@example.local',
+  'postgres://app@db.local/app',
+  'hdiutil detach /Volumes/Installer',
+  'class="col -Users-tab"',
+  'images/tests-iMac-24.png',
+  '/tmp/claude-test',
+  'src/Users/riley/index.ts',
+  'src/app/private/riley.ts',
+  '"user":"morgan"',
 ]
 
 describe('what this computer is never leaves it', () => {

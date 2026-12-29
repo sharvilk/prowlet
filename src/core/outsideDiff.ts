@@ -83,7 +83,7 @@ export function outsideMarkdown(
   repo: string,
   commit: string,
 ): string {
-  const linked = finding.outside.exists === true && isPlainPath(finding.path)
+  const linked = finding.outside.exists === true && isPlainPath(finding.path, true)
   return `${outsideLabel(finding.outside)} ${linked ? `[${shownPath}](${fileAddress(repo, commit, finding.path)})` : shownPath}`
 }
 
@@ -101,7 +101,8 @@ export function outsidePath(
   inCommit?: ReadonlySet<string>,
 ): string | null {
   const plain = comparablePath(path)
-  if (/^[~/]|[:\\\p{Cc}\u{2028}\u{2029}]/u.test(plain) || !isPlainPath(plain)) return null
+  const listed = inCommit?.has(plain) === true
+  if (/^[~/]|[:\\\p{Cc}\u{2028}\u{2029}]/u.test(plain) || !isPlainPath(plain, listed)) return null
   const parts = plain.split('/')
   const bad = (part: string): boolean =>
     part === '' || part !== part.trim() || ['.', '..', '.git'].includes(part.toLowerCase())
@@ -111,9 +112,8 @@ export function outsidePath(
     .flatMap((file) => [file.path, file.oldPath ?? file.path])
     .map((name) => comparablePath(name).toLowerCase())
   const ends = (long: string, short: string): boolean => long.endsWith(`/${short}`)
-  const real = inCommit?.has(plain) === true
   const near = (name: string): boolean =>
-    name === key || (!real && key.includes('/') && (ends(name, key) || ends(key, name)))
+    name === key || (!listed && key.includes('/') && (ends(name, key) || ends(key, name)))
   return changed.some(near) ? null : plain
 }
 

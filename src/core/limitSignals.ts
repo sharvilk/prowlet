@@ -16,7 +16,7 @@
 
 import type { Ran } from './ports.js'
 import { stripHidden } from './markup.js'
-import { lookAt } from './lastLook.js'
+import { scrubRaw } from './redact.js'
 import type { UnrecognisedFailure } from './watch-types.js'
 
 export type Signals = {
@@ -126,7 +126,7 @@ export type FailureTail = {
  */
 function scrub(text: string): string {
   // A carriage return would send the cursor back to the start of the line on a terminal; it becomes a line break.
-  return lookAt(stripHidden(text.replace(/\r\n?/g, '\n')).text).text
+  return scrubRaw(stripHidden(text.replace(/\r\n?/g, '\n')).text)
 }
 
 /** The last `limit` characters of the cleaned text. */
