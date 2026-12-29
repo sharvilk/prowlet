@@ -62,6 +62,22 @@ describe('the lists of a large review run after every part', () => {
     assert.ok(listsIn(always.calls).length > 0)
   })
 
+  it('gives each part its share of what the parts left, within the limit of one review', async () => {
+    const two: Sized[] = [
+      ['g0/a.ts', 1600, WIDE],
+      ['g1/b.ts', 1600, WIDE],
+    ]
+    const capOfFirst = async (options: PanelOptions): Promise<number> => {
+      const { calls } = await review(two, options, priced(two, 0.5))
+      const args = calls.find((call) => passOf(call.prompt) === 'top-up')!.args
+      return Number(args[args.indexOf('--max-budget-usd') + 1])
+    }
+    // 22.50 for the parts, less their eight passes: half for each part, and half of that for its one list
+    assert.equal(await capOfFirst(withBudget(30)), 4.62)
+    // `review_budget_usd` = 5: the part's passes spent 2.00 of it
+    assert.equal(await capOfFirst({ ...BIG_OPTIONS, big: withBudget(30).big! }), 1.5)
+  })
+
   it('starts no list after the first once the checks would be left too little', async () => {
     const one = folders(1, 40, 80)
     const { calls } = await review(one, withBudget(3), priced(one, 0.3))
