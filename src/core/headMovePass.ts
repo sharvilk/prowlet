@@ -21,7 +21,7 @@
 //                      head has been the head for `quiet_minutes` (from when this pass first saw it)
 //        needs_you ──► one notification per record, fixed sentence
 //        wait, none ─► nothing
-//        withdraw ───► dismiss the approval (head moved, told to stop, closed unmerged); a failed dismissal raises a
+//        withdraw ───► dismiss the approval (head or base branch moved, told to stop, closed unmerged); a failed dismissal raises a
 //                      needs-you notification and is tried again at the next pass; a closed pull request is then forgotten
 //        (no forget at all while the pull request has an open hold whose approval may be live, due or not)
 //
@@ -100,6 +100,8 @@ export type HeadMovePassDeps = {
     | 'listOutcomePulls'
     | 'listOutcomes'
     | 'forgetOutcomes'
+    | 'requeueForNewBase'
+    | 'restartQuiet'
     | 'listApprovalHolds'
     | 'hasLiveApprovalHold'
     | 'settleApprovalHold'
@@ -253,6 +255,8 @@ const NO_WRITER_LINE =
   'head moves: a withdrawal was asked for, and this run has no writer to carry it out'
 const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
 const FOLLOW_UP_LINE = 'queued a follow-up review: new commits since the last review'
+const BASE_QUEUED_LINE =
+  'the base branch changed after PRowlet approved: a fresh review of the same commit is queued'
 const LISTED_LINE =
   'new commits on a pull request of yours reviewed before own_pull_requests was turned on: it is in the backlog'
 const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
@@ -273,6 +277,7 @@ function toRecord(o: StoredOutcome): HeadMoveRecord {
     kind: o.kind,
     reviewId: o.reviewId,
     postedHead: o.postedHead,
+    baseRef: o.baseRef,
     postedAt: Number.isFinite(o.outcomeAt) ? new Date(o.outcomeAt).toISOString() : '',
   }
 }
@@ -286,6 +291,7 @@ function toFacts(pull: PullFacts): HeadMoveFacts | null {
     state: pull.merged ? 'merged' : pull.state,
     isDraft: pull.draft,
     headSha: pull.headSha,
+    baseRef: pull.baseRef,
     reviews: [],
   }
 }
@@ -428,6 +434,9 @@ function logOnce(c: PullContext, head: string, detail: string, tag = ''): void {
 }
 
 /**
+ * `newBase` is a head that did not move on another base branch: the job that approved it is queued again (there is one
+ * job per head), once its approval is over.
+ *
  * `own` is a request for changes of PRowlet's own that stands: the job that wrote it is the one this follows, and the
  * follow-up is made whatever `[rereview] on_new_commits` says, since the request itself took the owner off the reviewers.
  */
@@ -436,6 +445,7 @@ async function queueReReview(
   head: string,
   record: HeadMoveRecord,
   own?: { jobId: number },
+  newBase = false,
 ): Promise<void> {
   if (own === undefined && isOwnPull(c.pull.author.login, c.login)) {
     queueOwnFollowUp(c, head, record)
@@ -444,14 +454,12 @@ async function queueReReview(
   const { store, clock } = c.deps
   const { repo, number, pull } = c
   const existing = c.allJobs()
-  // Any job for this head, in any state, means it was asked for or done: never queued again.
-  if (
-    existing.some(
-      (j) => asciiLower(j.repo) === asciiLower(repo) && j.number === number && j.headSha === head,
-    )
-  ) {
-    return
-  }
+  const sameHead = existing.filter(
+    (j) => asciiLower(j.repo) === asciiLower(repo) && j.number === number && j.headSha === head,
+  )
+  // Any job for this head, in any state, means it was asked for or done: never queued again, but for another base.
+  const again = newBase ? sameHead.find((j) => j.id === jobIdOf(c, record)) : undefined
+  if (newBase ? again?.state !== 'done' : sameHead.length > 0) return
   if (!(await reReviewAllowed(c, record, head))) return
   // The job the record came from (never a superseded one; a record whose job is gone proves nothing).
   const earlierId = own?.jobId ?? jobIdOf(c, record)
@@ -489,6 +497,18 @@ async function queueReReview(
   }
   if (c.deps.dry) {
     c.report.wouldQueue++
+    return
+  }
+  if (again !== undefined) {
+    const requeued = store.requeueForNewBase({
+      id: again.id,
+      baseRef: pull.baseRef,
+      baseSha: pull.baseSha,
+      now: clock.now(),
+    })
+    if (!requeued) return
+    c.report.queued++
+    c.log({ repo, number, headSha: head, detail: BASE_QUEUED_LINE })
     return
   }
   const previous = store.getCheck(repo, number)
@@ -628,7 +648,13 @@ async function apply(c: PullContext, decision: HeadMoveDecision): Promise<void> 
       }
       return
     case 're_review':
-      await queueReReview(c, decision.head, decision.record)
+      await queueReReview(
+        c,
+        decision.head,
+        decision.record,
+        undefined,
+        decision.reason === 'base_moved',
+      )
       return
     case 'needs_you':
       // nobody's review of the owner's own pull request is waited for
@@ -672,20 +698,33 @@ async function applyAll(
 ): Promise<void> {
   let unresolved = keep
   let closedWithdrawn = false
+  let quietAgain = false
   for (const decision of decisions) {
     if (decision.kind !== 'withdraw') continue
     const done = await applyWithdraw(c, decision)
     if (!done) unresolved = true
     else if (decision.reason === 'closed_approval_proven' && !c.deps.dry) closedWithdrawn = true
+    else if (decision.reason === 'base_moved_approval_proven') quietAgain = restartQuiet(c)
   }
   for (const decision of decisions) {
     if (decision.kind === 'withdraw') continue
     if (decision.kind === 'forget' && unresolved) continue
+    if (decision.kind === 're_review' && quietAgain) continue
     await apply(c, decision)
   }
   if (closedWithdrawn && !unresolved) {
     c.deps.store.forgetOutcomes(c.repo, c.number, c.deps.clock.now())
   }
+}
+
+/**
+ * With follow-ups on, a change of base waits out the quiet period like a new commit, counted from now; the head did not
+ * move, so its own time says nothing. Whether the re-review is to wait.
+ */
+function restartQuiet(c: PullContext): boolean {
+  if (!c.onNewCommits || (c.deps.quietMinutes ?? 0) <= 0 || c.deps.dry) return false
+  c.deps.store.restartQuiet(c.repo, c.number, c.pull.headSha, c.deps.clock.now())
+  return true
 }
 
 /** A notification for a job with a fixed sentence; one episode, so a later pass that fails the same way raises nothing more. */
@@ -791,7 +830,11 @@ async function withApprovalFacts(
     stop = settings !== null && toldToStop(pull, settings)
   }
   const pending = approved.filter((o) => !o.approvalSettled)
-  const moved = pending.some((o) => asciiLower(o.postedHead) !== asciiLower(pull.headSha))
+  const moved = pending.some(
+    (o) =>
+      asciiLower(o.postedHead) !== asciiLower(pull.headSha) ||
+      (o.baseRef !== '' && o.baseRef !== pull.baseRef),
+  )
   const synthetic: HeadMoveReview[] = approved
     .filter((o) => o.approvalSettled && o.reviewId !== null)
     .map((o) => ({ id: o.reviewId as number, authorLogin: login, state: 'DISMISSED', body: null }))

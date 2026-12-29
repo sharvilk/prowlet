@@ -868,7 +868,7 @@ function toReviewRecord(row: Row): StoredReviewRecord {
 }
 
 /** The statements behind `listOutcomes` and `forgetOutcomes`; exported so a test can read their query plans. */
-export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, repository_id, outcome_at, approval_settled_at FROM jobs
+export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, base_ref, repository_id, outcome_at, approval_settled_at FROM jobs
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
 
@@ -1232,6 +1232,7 @@ function toOutcome(row: Row): StoredOutcome {
     kind: row['outcome'] as OutcomeKind,
     reviewId: (row['review_id'] as number | null) ?? null,
     postedHead: row['posted_head'] as string,
+    baseRef: row['base_ref'] as string,
     repositoryId: row['repository_id'] as string,
     outcomeAt: row['outcome_at'] as number,
     approvalSettled:
@@ -2192,7 +2193,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (changed > 0 && state === 'done' && keepPasses !== true) forgetKeptOfJob(id)
         if (changed > 0 && outcome !== undefined) {
           run(
-            `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ? WHERE id = ?`,
+            `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ?, approval_settled_at = NULL WHERE id = ?`,
             outcome.kind,
             outcome.reviewId,
             outcome.postedHead,
@@ -2612,7 +2613,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       return transaction(() => {
         const changed = run(
-          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?
+          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?, approval_settled_at = NULL
            WHERE id = ? AND outcome IN ('posted', 'needs_you') AND outcome_forgotten_at IS NULL
              AND (review_id IS NULL OR review_id <> ?)`,
           reviewId,
@@ -3464,6 +3465,51 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
       if (row === undefined || row['state'] !== 'done' || row['dry'] === 1) return null
       return row['outcome'] === 'approved' ? null : (row['head_sha'] as string)
+    },
+
+    setJobBase(id, baseRef, baseSha) {
+      run('UPDATE jobs SET base_ref = ?, base_sha = ? WHERE id = ?', baseRef, baseSha, id)
+    },
+
+    requeueForNewBase({ id, baseRef, baseSha, now }) {
+      checkNow(now)
+      return transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, rereview = 1, base_ref = ?, base_sha = ?,
+             last_failed_at = NULL, gave_back = 0, updated_at = ?, revived_at = ?
+           WHERE id = ? AND state = 'done' AND dry = 0 AND outcome = 'approved' AND approval_settled_at IS NOT NULL`,
+          baseRef,
+          baseSha,
+          now,
+          now,
+          id,
+        )
+        if (changed === 0) return false
+        run(
+          `DELETE FROM approval_log WHERE (repo, number, head_sha) IN (SELECT repo, number, head_sha FROM jobs WHERE id = ?)`,
+          id,
+        )
+        run(
+          'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
+          now,
+          id,
+        )
+        noteOwnAsk(id, null)
+        return true
+      })
+    },
+
+    restartQuiet(repo, number, head, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      run(
+        'UPDATE head_seen SET first_seen_at = ? WHERE repo = ? AND number = ? AND head_sha = ?',
+        now,
+        repo.toLowerCase(),
+        number,
+        head,
+      )
     },
 
     requestReview(repo, number, now, draft, ownAsk = false) {

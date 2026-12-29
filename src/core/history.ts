@@ -160,6 +160,8 @@ function budgetSentence(stored: string): string | null {
 /** The history row of an approval PRowlet took back, by why it did. */
 export const WITHDRAWN_LINES: Readonly<Record<WithdrawReason, string>> = {
   head_moved_approval_proven: 'the head moved after PRowlet approved: its approval was dismissed',
+  base_moved_approval_proven:
+    'the base branch changed after PRowlet approved: its approval was dismissed',
   stopped_approval_proven:
     'you told PRowlet to stop approving this pull request: its approval was dismissed',
   closed_approval_proven:

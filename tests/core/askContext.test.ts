@@ -102,6 +102,7 @@ const store = (
       jobId: 1,
       repo: REPO,
       number: NUMBER,
+      baseRef: 'main',
       outcomeAt: Date.parse('2026-12-01T10:05:00Z'),
       approvalSettled: false,
     },

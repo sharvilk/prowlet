@@ -402,6 +402,113 @@ describe('withdrawing an approval', () => {
   })
 })
 
+describe('the base branch changed', () => {
+  const moved = { head: OLD, baseRef: 'release' }
+  const job = () => store.listJobs().filter((j) => j.number === 1)
+
+  /** An approved pull request with its approval record, as a posted approval leaves it. */
+  function approvedOn(r: Rig, pull: Pull = moved): number {
+    r.pulls.set(1, pull)
+    r.reviews.set(1, [approvedReview()])
+    store.logApproval(REPO, 1, OLD, T0 - 45_000)
+    return speak(1, 'approved', OLD)
+  }
+
+  it('dismisses the approval with its own sentence and queues the same head again against the new base', async () => {
+    const r = rig()
+    const id = approvedOn(r)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(r.w.dismissed(), [
+      {
+        repo: REPO,
+        number: 1,
+        reviewId: 4242,
+        message: WITHDRAW_MESSAGES.base_moved_approval_proven,
+      },
+    ])
+    assert.match(WITHDRAW_MESSAGES.base_moved_approval_proven, /the base branch changed/)
+    assert.deepEqual([report.withdrawn, report.queued, report.notified], [1, 1, 0])
+    assert.ok(
+      store
+        .listEvents(20)
+        .some(
+          (e) =>
+            e.detail ===
+            'the base branch changed after PRowlet approved: its approval was dismissed',
+        ),
+    )
+    assert.deepEqual(
+      job().map((j) => [j.id, j.state, j.headSha, j.baseRef, j.rereview, j.asked]),
+      [[id, 'queued', OLD, 'release', true, 0]],
+    )
+    assert.equal(store.approvalLogged(REPO, 1, OLD), false, 'the approval is over')
+    await headMovePass(r.deps)
+    assert.equal(r.w.dismissed().length, 1)
+    assert.equal(job().length, 1)
+    assert.deepEqual([r.w.approved(), r.w.commented(), r.w.created()], [[], [], []])
+  })
+
+  it('the new review can approve the head again, and that approval is taken back on the next change', async () => {
+    const r = rig()
+    const id = approvedOn(r)
+    await headMovePass(r.deps)
+    assert.equal(store.claimNext(T0)?.id, id)
+    store.finish(id, 'done', T0, 0, false, undefined, {
+      kind: 'approved',
+      reviewId: 4343,
+      postedHead: OLD,
+      repositoryId: '5001',
+    })
+    r.pulls.set(1, { head: OLD, baseRef: 'main' })
+    r.reviews.set(1, [approvedReview(4343)])
+    assert.equal((await headMovePass(r.deps)).withdrawn, 1)
+    assert.deepEqual(
+      r.w.dismissed().map((d) => d.reviewId),
+      [4242, 4343],
+    )
+  })
+
+  it('waits out the quiet period, counted from when the change was noticed', async () => {
+    const r = rig()
+    store.noteHeadSeen(REPO, 1, OLD, T0 - 60 * 60_000, 'open')
+    approvedOn(r, { ...moved, users: [] })
+    const deps = { ...r.deps, onNewCommits: true, quietMinutes: 10 }
+    const first = await headMovePass(deps)
+    assert.deepEqual([first.withdrawn, first.queued], [1, 0])
+    const soon = await headMovePass({ ...deps, clock: fixedClock(T0 + 9 * 60_000) })
+    assert.equal(soon.queued, 0)
+    const later = await headMovePass({ ...deps, clock: fixedClock(T0 + 10 * 60_000) })
+    assert.equal(later.queued, 1)
+  })
+
+  it('moved and moved back before the pass looked: nothing happens', async () => {
+    const r = rig()
+    approvedOn(r, { head: OLD })
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.withdrawn, report.queued, r.w.dismissed()], [0, 0, []])
+    assert.equal(store.approvalLogged(REPO, 1, OLD), true)
+  })
+
+  it('a failed dismissal queues nothing and keeps the approval record', async () => {
+    const r = rig()
+    approvedOn(r)
+    r.w.writer.dismissReview = () =>
+      Promise.resolve({ ok: false as const, kind: 'server' as const, message: 'x' })
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.withdrawn, report.queued, report.notified], [0, 0, 1])
+    assert.equal(job()[0]?.state, 'done')
+    assert.equal(store.approvalLogged(REPO, 1, OLD), true)
+  })
+
+  it('a pull request closed meanwhile is handled as closed, and nothing is queued', async () => {
+    const r = rig()
+    approvedOn(r, { ...moved, state: 'closed' })
+    const report = await headMovePass(r.deps)
+    assert.equal(r.w.dismissed()[0]?.message, WITHDRAW_MESSAGES.closed_approval_proven)
+    assert.equal(report.queued, 0)
+  })
+})
+
 describe('a stop asked for before the pass writes', () => {
   /** What `app.approvalWriter` does for the pass once a stop was asked for: it hands out no writer. */
   const refused = (): never => {

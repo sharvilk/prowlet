@@ -49,6 +49,7 @@ export async function keptStore(): Promise<Kept> {
     clock: { now: 1_000_000_000 },
     settings: (over) => ({
       version: '1.0.0',
+      base: 'main',
       now: () => kept.clock.now,
       find: (hash) => kept.store.findKeptPass(REPO, NUMBER, hash, kept.clock.now),
       save: (row) => kept.store.saveKeptPass(REPO, NUMBER, row),

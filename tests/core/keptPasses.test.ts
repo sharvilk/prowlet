@@ -390,7 +390,13 @@ describe('what is not kept', () => {
   ): number => {
     let rows = 0
     const keeper: PassKeeper = createPassKeeper({
-      settings: { version: '1', now: () => 0, find: () => null, save: () => void rows++ },
+      settings: {
+        version: '1',
+        base: 'main',
+        now: () => 0,
+        find: () => null,
+        save: () => void rows++,
+      },
       hash: () => 'h',
       commit: sha(1),
       roots: ['/checkout'],
@@ -491,6 +497,7 @@ describe('what a kept pass gives back', () => {
       createPassKeeper({
         settings: {
           version: '1',
+          base: 'main',
           now: () => 0,
           find: () => row && { ...row, body: (over.spoil ?? String)(row.body) },
           save: (saved) => void (row = saved),
@@ -529,5 +536,34 @@ describe('what a kept pass gives back', () => {
     assert.ok(await again([]))
     const spoil = (body: string): string => body.replace('"major"', '"enormous"')
     assert.equal(await again([], { spoil }), null)
+  })
+})
+
+describe('the base branch and a kept pass', () => {
+  it('a pass kept against one base is not found when the review reads against another', async () => {
+    const hashes: string[] = []
+    for (const base of ['main', 'release']) {
+      const keeper = createPassKeeper({
+        settings: { version: '1', base, now: () => 0, find: () => null, save: () => undefined },
+        hash: (text) => {
+          hashes.push(text)
+          return text
+        },
+        commit: sha(1),
+        roots: ['/checkout'],
+        diff: parseDiff(''),
+        inCommit: new Set(),
+        approving: true,
+      })
+      await keeper.take({
+        pass: 'security',
+        same: 'prompt',
+        model: null,
+        effort: 'high',
+        tools: [],
+      })
+    }
+    assert.equal(hashes.length, 2)
+    assert.notEqual(hashes[0], hashes[1])
   })
 })
