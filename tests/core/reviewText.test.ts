@@ -36,7 +36,10 @@ const finding = (
   ...more,
 })
 
-const TWICE = finding('A retried refund pays the customer twice', 'src/billing/refund.ts', 42)
+const TWICE = finding('A retried refund pays the customer twice', 'src/billing/refund.ts', 42, {
+  text: 'The comment on the line says this, so the review does not.',
+  fix: 'The same for the fix.',
+})
 const NEGATIVE = finding('`amount_cents` can be negative', 'src/billing/refund.ts', 61)
 const LIMIT = finding('The limit counts refused refunds too', 'src/api/routes.ts', 18)
 const TABLE = finding('The job may start before its table is there', 'db/20261228_refunds.sql', 3, {
@@ -173,6 +176,11 @@ const CASES: Readonly<Record<string, string>> = {
   'not-everything-read': review({
     read: SOME_UNREAD,
     notApproved: { kind: 'because', reason: 'some changed files were reviewed from the diff only' },
+  }),
+  'something-to-fix-while-checks-run': review({
+    fixFirst: [TWICE],
+    notApproved: CHECKING,
+    passes: passes(1),
   }),
   'changes-requested': review({
     result: 'changes_requested',
@@ -409,6 +417,25 @@ describe('a review written from hostile findings', () => {
         assert.ok(address === PROWLET_ADDRESS || address.startsWith(files), `${address}\n${text}`)
       }
     }
+  })
+
+  it('writes every address of a file with its path encoded', () => {
+    const address = new RegExp(
+      `^https://github\\.com/[\\w./-]+/blob/${HEAD}/[\\w.%~!'*/-]+(#L\\d+(-L\\d+)?)?$`,
+    )
+    for (const { text } of made) {
+      for (const [, target = ''] of text.matchAll(/`?\]\((https:\/\/[^\n]*?)\)(?=[ ,.\n;]|$)/g)) {
+        if (target !== PROWLET_ADDRESS) assert.match(target, address, text)
+      }
+    }
+  })
+
+  it('opens no HTML comment, whatever a text it is given holds', () => {
+    const text = review({
+      canWait: [finding('a <!-- b', 'a.ts', 1, { onLine: false, text: 'c <!-- d', fix: 'e <!--' })],
+      notes: ['f <!-- g'],
+    })
+    assert.doesNotMatch(text, /<!--/)
   })
 
   it('holds no HTML but the folds, and mentions nobody but the owner', () => {
