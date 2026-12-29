@@ -411,7 +411,9 @@ function commentLead(input: ReviewTextInput): (string | null)[] {
         ? 'No file was read in full'
         : `${read.inFull} of ${read.total} files ${plural(read.inFull, 'was', 'were')} read in full`
     const other =
-      read.big === undefined && read.inFull > 0 ? `, the other ${rest} only in the diff` : ''
+      read.big === undefined && read.inFull > 0
+        ? `, the other ${inDigits(rest)} only in the diff`
+        : ''
     if (reason !== null && input.notApproved?.kind === 'unread') {
       return [`${counts}${other}, so this is not approved.`, lastTime(input.since)]
     }
