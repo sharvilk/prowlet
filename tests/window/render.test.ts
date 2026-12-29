@@ -331,7 +331,7 @@ const inbox = (over: Record<string, unknown> = {}) => {
   const needsYou = (over['needsYou'] ?? [item()]) as TestItem[]
   const home = over['home'] as Record<string, unknown> | undefined
   return {
-    version: 1,
+    version: 2,
     generatedAt: ago(0),
     counts: { needsYou: 1, superseded: 0, replaced: 0 },
     truncated: false,

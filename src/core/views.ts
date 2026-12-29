@@ -58,7 +58,7 @@ import type {
 import { localDay, startOfLocalDay } from './zonedTime.js'
 
 /** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
-export const INBOX_VERSION = 1
+export const INBOX_VERSION = 2
 
 /** One day in milliseconds. */
 export const DAY_MS = 24 * 60 * 60 * 1000

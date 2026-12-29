@@ -2,7 +2,7 @@
 // queue, what was decided about each pull request and a few small values. Schema changes are
 // numbered migrations tracked in `PRAGMA user_version`; a file from a newer PRowlet is refused.
 
-import { requestedAt } from '../core/rowFigures.js'
+import { REVIEW_STARTED, requestedAt } from '../core/rowFigures.js'
 import type { ReviewRunJob } from '../core/watch-ports.js'
 import { OWN_DISMISSED_SINCE, OWN_IDLE_SUMMARIES } from '../core/ownWords.js'
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
@@ -886,7 +886,7 @@ export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
 export const LIST_FINISHED_REVIEWS_SQL = `SELECT j.updated_at AS at, j.created_at, j.revived_at, j.asked, j.promoted,
      (SELECT MAX(e.at) FROM events AS e WHERE e.repo = j.repo AND e.number = j.number AND e.kind = 'review_started'
-        AND e.head_sha = j.head_sha AND e.at <= j.updated_at) AS started
+        AND e.detail LIKE '${REVIEW_STARTED}%' AND e.head_sha = j.head_sha AND e.at <= j.updated_at) AS started
    FROM jobs AS j WHERE j.state = 'done' AND j.dry = 0 AND j.updated_at >= ? ORDER BY j.updated_at, j.id`
 /** Leaves out the notices that only say nothing was posted on the owner's own pull request: they are left to nobody. */
 const NOT_IDLE_OWN_SQL = `(kind <> 'needs_you' OR summary IS NULL OR (summary NOT IN (${OWN_IDLE_SUMMARIES.map(
@@ -929,9 +929,11 @@ export const LIST_JOB_USAGE_SQL = 'SELECT * FROM pass_usage WHERE job_id = ? ORD
  * follows the jobs named: the jobs by their id with each pull request's history through `events_by_pull`, and the pass
  * rows through the unique key on (job, attempt, pass). Exported so a test can read their query plans.
  */
-export const REVIEW_RUN_JOBS_SQL = `SELECT j.id, j.title, j.state, j.created_at, j.updated_at, j.revived_at, j.asked, j.promoted, j.dry, e.at AS started
+export const REVIEW_RUN_JOBS_SQL = `SELECT j.id, j.title, j.state, j.created_at, j.updated_at, j.revived_at, j.asked, j.promoted, j.dry,
+    j.entered_backlog, e.kind AS happened, e.at AS happened_at
   FROM json_each(?) AS w CROSS JOIN jobs AS j ON j.id = w.value
-  LEFT JOIN events AS e ON e.repo = j.repo AND e.number = j.number AND e.kind = 'review_started' AND e.head_sha = j.head_sha`
+  LEFT JOIN events AS e ON e.repo = j.repo AND e.number = j.number AND e.head_sha = j.head_sha
+    AND (e.kind = 'requested' OR (e.kind = 'review_started' AND e.detail LIKE '${REVIEW_STARTED}%'))`
 export const REVIEW_RUN_USAGE_SQL =
   'SELECT u.* FROM json_each(?) AS w CROSS JOIN pass_usage AS u ON u.job_id = w.value'
 /** The statement behind `listPullAuthors`, given `[repo, number]` pairs as one JSON list; exported so a test can read its query plan. */
@@ -3829,11 +3831,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             asked: row['asked'] as number,
             promoted: row['promoted'] === 1,
             dry: row['dry'] === 1,
+            enteredBacklog: row['entered_backlog'] === 1,
             starts: [],
+            asks: [],
           }
           jobs.set(id, job)
         }
-        if (row['started'] !== null) job.starts.push(row['started'] as number)
+        if (row['happened'] === 'review_started') job.starts.push(row['happened_at'] as number)
+        if (row['happened'] === 'requested') job.asks.push(row['happened_at'] as number)
       }
       return { jobs: [...jobs.values()], usage: all(REVIEW_RUN_USAGE_SQL, ids).map(toPassUsage) }
     },
@@ -3864,8 +3869,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           promoted: row['promoted'] === 1,
         })
         const started = (row['started'] as number | null) ?? null
+        // a start before the request is a clock that was set back
         const waitMs =
-          requested === null || started === null ? null : Math.max(0, started - requested)
+          requested === null || started === null || started < requested ? null : started - requested
         return { at: row['at'] as number, waitMs }
       })
     },

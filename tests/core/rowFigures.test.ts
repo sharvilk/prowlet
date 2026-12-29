@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { NO_FIGURES, figuresFrom, requestedAt, waitingSince } from '../../src/core/rowFigures.js'
+import {
+  NO_FIGURES,
+  REVIEW_STARTED,
+  figuresFrom,
+  requestedAt,
+  waitingSince,
+} from '../../src/core/rowFigures.js'
 import type { PassUsage } from '../../src/core/usage.js'
 import { readInbox, usageView } from '../../src/core/views.js'
 import { failedByDay } from '../../src/core/views.js'
@@ -86,7 +92,7 @@ describe('the figures of a listed pull request', () => {
         repo: job.repo,
         number: job.number,
         headSha: job.headSha,
-        detail: 'review started',
+        detail: REVIEW_STARTED,
       },
       at,
     )
@@ -131,6 +137,86 @@ describe('the figures of a listed pull request', () => {
       costUsd: 0.75,
       costPartial: false,
     })
+  })
+
+  const happened = (kind: 'review_started' | 'requested', at: number, detail: string): void => {
+    store.addEvent({ kind, repo: 'acme/api', number: 1, headSha: HEAD, detail }, at)
+  }
+
+  it('a big review that stood aside for others: its start is when it began, not when it went on', () => {
+    found(1, NOW - 65 * MIN)
+    const id = claim(NOW - 60 * MIN)
+    happened(
+      'review_started',
+      NOW - 49 * MIN,
+      'the large review goes on: it stood aside for 2 reviews',
+    )
+    used(id, 1, NOW - 44 * MIN, 0.5)
+    store.finish(id, 'done', NOW - 44 * MIN, 1, false)
+    const { waitedMs, tookMs } = figures([id])(id, NOW - 44 * MIN)
+    assert.deepEqual([waitedMs, tookMs], [5 * MIN, 16 * MIN])
+    assert.deepEqual(
+      store.listFinishedReviews(0).map((r) => r.waitMs),
+      [5 * MIN],
+    )
+  })
+
+  it('one asked for again: the row of the review before keeps its wait, its length and its cost', () => {
+    found(1, NOW - 60 * MIN)
+    const id = claim(NOW - 50 * MIN)
+    used(id, 1, NOW - 42 * MIN, 1)
+    store.finish(id, 'done', NOW - 42 * MIN, 1, false)
+    const before = figures([id])(id, NOW - 42 * MIN)
+    assert.deepEqual(before, {
+      waitedMs: 10 * MIN,
+      tookMs: 8 * MIN,
+      costUsd: 1,
+      costPartial: false,
+    })
+    assert.equal(store.requestReview('acme/api', 1, NOW - 30 * MIN), 'again')
+    // without the history of the ask it is not known which run came before it
+    assert.equal(figures([id])(id, NOW - 42 * MIN).waitedMs, null)
+    happened('requested', NOW - 30 * MIN, 'you asked for a review again: queued')
+    assert.equal(claim(NOW - 20 * MIN), id)
+    used(id, 1, NOW - 15 * MIN, 2)
+    store.finish(id, 'done', NOW - 15 * MIN, 1, false)
+    assert.deepEqual(figures([id])(id, NOW - 42 * MIN), before)
+    assert.deepEqual(figures([id])(id, NOW - 15 * MIN), {
+      waitedMs: null,
+      tookMs: 5 * MIN,
+      costUsd: 3,
+      costPartial: false,
+    })
+  })
+
+  it('one that came from the backlog has no wait, also in the row before it was asked for again', () => {
+    const base = {
+      id: 1,
+      title: '',
+      state: 'done' as const,
+      createdAt: NOW - 60 * MIN,
+      updatedAt: NOW,
+      revivedAt: null,
+      asked: 1,
+      promoted: true,
+      dry: false,
+      starts: [NOW - 50 * MIN],
+      asks: [NOW - 30 * MIN],
+    }
+    const waited = (enteredBacklog: boolean): number | null =>
+      figuresFrom({ jobs: [{ ...base, enteredBacklog }], usage: [] }, NOW)(1, NOW - 40 * MIN)
+        .waitedMs
+    assert.equal(waited(true), null)
+    assert.equal(waited(false), 10 * MIN)
+  })
+
+  it('a clock set back gives no wait and no length, not none at all', () => {
+    found(1, NOW - 10 * MIN)
+    const id = claim(NOW - 20 * MIN)
+    used(id, 1, NOW - 25 * MIN, 0.5)
+    store.finish(id, 'done', NOW - 5 * MIN, 1, false)
+    const { waitedMs, tookMs } = figures([id])(id)
+    assert.deepEqual([waitedMs, tookMs], [null, null])
   })
 
   it('one in line has waited until now, took nothing and has cost nothing known', () => {

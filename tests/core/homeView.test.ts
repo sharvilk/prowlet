@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { REVIEW_STARTED } from '../../src/core/rowFigures.js'
 import { engineReason, failureSentence } from '../../src/core/history.js'
 import {
   CHART_HOURS,
@@ -765,7 +766,7 @@ describe('readInbox: Home over a real store', () => {
         repo: wet!.repo,
         number: wet!.number,
         headSha: wet!.headSha,
-        detail: '',
+        detail: REVIEW_STARTED,
       },
       NOW - 30 * MIN,
     )
@@ -800,10 +801,10 @@ describe('readInbox: Home over a real store', () => {
     assert.deepEqual(read().home.kpis.wait, { medianMs: null, reviews: 0 })
   })
 
-  it('keeps the inbox document at version 1 with the home block in it', () => {
-    assert.equal(INBOX_VERSION, 1)
+  it('keeps the inbox document at version 2 with the home block in it', () => {
+    assert.equal(INBOX_VERSION, 2)
     const doc = inboxDocument(read())
-    assert.equal(doc.version, 1)
+    assert.equal(doc.version, 2)
     assert.ok(doc.home.kpis.needsYou !== undefined && doc.home.kpis.queue !== undefined)
   })
 

@@ -15,7 +15,7 @@ export type RowFigures = {
   waitedMs: number | null
   /** From the review's start to its end; for one being reviewed, so far. */
   tookMs: number | null
-  /** The sum of every pass row of the job, every attempt. */
+  /** The sum of every pass row of the job, every attempt, up to the moment the row is about. */
   costUsd: number | null
   /** Some of that cost was not reported. */
   costPartial: boolean
@@ -52,6 +52,29 @@ export function waitingSince(job: {
   return job.promoted || job.dry ? job.updatedAt : job.createdAt
 }
 
+/**
+ * What the history row of a review's start begins with. A big review that stood aside writes another row of that kind
+ * when it goes on, in other words: it is the same review, so it is no start.
+ */
+export const REVIEW_STARTED = 'review started'
+
+/** Null when either end is not known, or when the clock was set back between them. */
+const between = (from: number | null, to: number): number | null =>
+  from === null || to < from ? null : to - from
+
+/**
+ * When the wait of the run that started at `start` began. A job asked for again keeps its row, marked as asked for and
+ * promoted, so a run before the ask still waited since the request: known only when the history has every ask and the
+ * job never was in the backlog.
+ */
+function requestedFor(job: ReviewRunJob, start: number): number | null {
+  const beforeEveryAsk =
+    job.asked > 0 && job.asks.length >= job.asked && job.asks.every((at) => at > start)
+  return requestedAt(
+    beforeEveryAsk && !job.enteredBacklog ? { ...job, asked: 0, promoted: false } : job,
+  )
+}
+
 const newestUpTo = (times: readonly number[], limit: number): number | null => {
   let newest: number | null = null
   for (const at of times) if (at <= limit && (newest === null || at > newest)) newest = at
@@ -67,9 +90,8 @@ function liveTimes(job: ReviewRunJob, now: number): Times {
   }
   if (job.state !== 'reviewing') return { waitedMs: null, tookMs: null }
   // the claim is the job's last change while it is being reviewed
-  const requested = requestedAt(job)
   return {
-    waitedMs: requested === null ? null : Math.max(0, job.updatedAt - requested),
+    waitedMs: between(requestedFor(job, job.updatedAt), job.updatedAt),
     tookMs: Math.max(0, now - job.updatedAt),
   }
 }
@@ -78,12 +100,11 @@ function liveTimes(job: ReviewRunJob, now: number): Times {
 function finishedTimes(job: ReviewRunJob, ends: readonly number[], limit: number): Times {
   const start = newestUpTo(job.starts, limit)
   if (start === null) return { waitedMs: null, tookMs: null }
-  const requested = requestedAt(job)
   const end = newestUpTo(ends, limit)
   return {
-    waitedMs: requested === null ? null : Math.max(0, start - requested),
+    waitedMs: between(requestedFor(job, start), start),
     // a run that recorded no pass has no known end
-    tookMs: end === null || end < start ? null : end - start,
+    tookMs: end === null ? null : between(start, end),
   }
 }
 
@@ -104,7 +125,8 @@ export function figuresFrom(facts: ReviewRunFacts, now: number): FiguresOf {
   return (jobId, until) => {
     const job = jobId === null ? undefined : jobs.get(jobId)
     if (job === undefined) return NO_FIGURES
-    const attempts = attemptsOf(usage.get(job.id) ?? [])
+    const limit = until ?? Number.POSITIVE_INFINITY
+    const attempts = attemptsOf((usage.get(job.id) ?? []).filter((row) => row.at <= limit))
     const costUsd = totalsOf(attempts).costUsd
     const live = job.state === 'queued' || job.state === 'reviewing' || job.state === 'backlog'
     return {
@@ -113,7 +135,7 @@ export function figuresFrom(facts: ReviewRunFacts, now: number): FiguresOf {
         : finishedTimes(
             job,
             attempts.map((a) => a.at),
-            until ?? Number.POSITIVE_INFINITY,
+            limit,
           )),
       costUsd,
       costPartial: costUsd !== null && attempts.some(isPartialAttempt),

@@ -33,8 +33,12 @@ export type ReviewRunJob = {
   asked: number
   promoted: boolean
   dry: boolean
+  /** Whether it was found while the backlog took what came. */
+  enteredBacklog: boolean
   /** When the history says a review of the job's commit started, in any order. */
   starts: number[]
+  /** When the history says the owner asked for that commit to be reviewed, in any order. */
+  asks: number[]
 }
 
 export type ReviewRunFacts = { jobs: ReviewRunJob[]; usage: StoredPassUsage[] }
@@ -1030,7 +1034,7 @@ export type WatchStore = NotificationStore & {
   listUsage(since: number | null): StoredPassUsage[]
   /**
    * For every job named at once: what its times are worked out from (the job row and each time its history says a
-   * review of its commit started) and all its pass rows. Two statements whatever the number of jobs, each through an
+   * review of its commit started or was asked for) and all its pass rows. Two statements whatever the number of jobs, each through an
    * index; a job that is not there is left out.
    */
   listReviewRuns(jobIds: readonly number[]): ReviewRunFacts

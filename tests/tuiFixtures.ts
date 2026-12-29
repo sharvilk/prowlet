@@ -164,7 +164,7 @@ export function snapshot(
   }
   return {
     inbox: {
-      version: 1,
+      version: 2,
       generatedAt: NOW,
       counts: { needsYou: needsYou.length, superseded: 0, replaced: 0 },
       truncated: false,

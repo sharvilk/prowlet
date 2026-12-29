@@ -1312,7 +1312,7 @@ describe('the endpoints', () => {
       recent: unknown[]
       home: { kpis: { needsYou: { total: number } } }
     }
-    assert.equal(body.version, 1)
+    assert.equal(body.version, 2)
     assert.equal(body.home.kpis.needsYou.total, 1)
     assert.equal(body.needsYou.length, 1)
     assert.equal(body.recent.length, 1)

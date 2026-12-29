@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { REVIEW_STARTED } from '../../src/core/rowFigures.js'
 import { noFindingsNotification, publisherNotification } from '../../src/core/notifications.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import type { NewNotification } from '../../src/core/notifications.js'
@@ -4343,7 +4344,7 @@ describe('what Home reads of the last day (migration 20)', () => {
       [2, 7000],
     ])
       raw.exec(`INSERT INTO events (at, kind, repo, number, head_sha, detail)
-        SELECT ${at}, 'review_started', repo, number, head_sha, '' FROM jobs WHERE id = ${id}`)
+        SELECT ${at}, 'review_started', repo, number, head_sha, '${REVIEW_STARTED}' FROM jobs WHERE id = ${id}`)
     assert.deepEqual(store.listFinishedReviews(0), [
       { at: 4000, waitMs: 500 },
       { at: 8000, waitMs: 2000 },
@@ -4367,7 +4368,10 @@ describe('what Home reads of the last day (migration 20)', () => {
     assert.equal(store.requeueDryReviews(50_000), 1)
     assert.equal(store.claimNext(50_100)?.id, claimed.id)
     const { repo, number, headSha } = claimed
-    store.addEvent({ kind: 'review_started', repo, number, headSha, detail: '' }, 53_000 - 100)
+    store.addEvent(
+      { kind: 'review_started', repo, number, headSha, detail: REVIEW_STARTED },
+      53_000 - 100,
+    )
     store.finish(claimed.id, 'done', 53_000, 1, false)
     const [review] = store.listFinishedReviews(0)
     assert.deepEqual(review, { at: 53_000, waitMs: 2900 })

@@ -174,7 +174,7 @@ const baseHome = () => ({
 type Home = ReturnType<typeof baseHome>
 
 const inbox = (over: Record<string, unknown> = {}, home: Partial<Home> = {}) => ({
-  version: 1,
+  version: 2,
   generatedAt: ago(0),
   counts: { needsYou: 5, superseded: 0, replaced: 0 },
   truncated: false,
