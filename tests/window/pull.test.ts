@@ -802,9 +802,20 @@ describe('the page kept readable', () => {
       ).includes('It was tried 2 times.'),
     )
     assert.ok(
-      pending({ ...base, pending: 'PRowlet has not reviewed this pull request yet.' }, [
-        { ...job, state: 'queued' },
-      ]).includes('has not reviewed this pull request yet'),
+      pending({ ...base, pending: 'PRowlet has not reviewed this pull request yet.' }, []).includes(
+        'has not reviewed this pull request yet',
+      ),
+    )
+    // in line, what happened so far says it
+    assert.ok(
+      pending(
+        {
+          ...base,
+          pending: 'No review has been kept for this commit yet.',
+          happened: 'PRowlet has not reviewed it yet.',
+        },
+        [{ ...job, state: 'queued' }],
+      ).includes('PRowlet has not reviewed it yet.'),
     )
   })
 

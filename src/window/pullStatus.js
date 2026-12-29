@@ -113,10 +113,11 @@ export function statusOf(doc, { waiting, gate, short, draft }) {
     bold = review.line === 'Approved' ? 'Approved on GitHub.' : sentence(review.line)
   } else if (state !== null) {
     bold = sentence(state.label)
-    // that nothing was kept yet is what `happened` says too, a few words on
+    // that no review was kept yet is what `happened` says too
     parts.push(state.next)
   } else {
-    bold = story.pending ?? story.happened ?? 'Nothing is recorded yet.'
+    const waits = situation?.name === 'queued' || situation?.name === 'backlog'
+    bold = (waits ? null : story.pending) ?? story.happened ?? 'Nothing is recorded yet.'
   }
   if (!failed && review !== null) {
     parts.push(story.held, gate)
