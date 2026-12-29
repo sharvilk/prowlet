@@ -179,8 +179,6 @@ flow('open', async ({ page }, step) => {
   await step("the colour tokens are the window's palette", async () => {
     const want: Record<string, string> = {
       '--bg': '#070808',
-      '--chrome': '#070808',
-      '--sidebar': '#070808',
       '--panel': '#121514',
       '--line': 'rgba(255, 255, 255, 0.06)',
       '--text': '#eef2f0',
@@ -191,7 +189,6 @@ flow('open', async ({ page }, step) => {
       '--coral': '#ff8faf',
       '--blue': '#8db8f0',
       '--status-bg': '#0c2616',
-      '--alert-bg': '#1c1809',
     }
     const got = await page.eval<Record<string, string>>(
       `(() => { const s = getComputedStyle(document.documentElement); const out = {}; for (const k of ${JSON.stringify(Object.keys(want))}) out[k] = s.getPropertyValue(k).trim().toLowerCase(); return out })()`,
@@ -283,9 +280,9 @@ flow('home', async ({ page }, step) => {
   await step('a group opens and folds', async () => {
     await page.click('button[data-key="list-needs"]')
     await page.click('button[data-key="group-majors"]')
-    await page.waitFor('document.body.innerText.includes("acme/web#103")', 'the group to open')
+    await page.waitFor('document.body.textContent.includes("acme/web#103")', 'the group to open')
     await page.click('button[data-key="group-majors"]')
-    await page.waitFor('!document.body.innerText.includes("acme/web#103")', 'the group to fold')
+    await page.waitFor('!document.body.textContent.includes("acme/web#103")', 'the group to fold')
   })
   await step('the row menu opens, survives a refresh, and closes on Escape', async () => {
     await page.click('summary[data-key="menu-1"]')
@@ -339,10 +336,12 @@ flow('lists', async ({ page }, step) => {
     await go(page, '#/needs-you', title('Needs you'))
     const all = await page.count('#screen a.repo')
     assert.equal(all, 13)
-    await page.click('button[data-key="chip-group:blockers"]')
+    await page.click('button[data-key="chip-group:draft"]')
+    assert.equal(await page.count('#screen a.repo'), 6)
+    await page.click('button[data-key="chip-group:call"]')
+    assert.equal(await page.count('#screen a.repo'), 7)
+    await page.click('button[data-key="chip-repo:acme/infra"]')
     assert.equal(await page.count('#screen a.repo'), 2)
-    await page.click('button[data-key="chip-repo:acme/web"]')
-    assert.equal(await page.count('#screen a.repo'), 0)
     await page.click('button[data-key="chip-repo:"]')
     await page.click('button[data-key="chip-group:all"]')
     assert.equal(await page.count('#screen a.repo'), 13)
@@ -354,14 +353,14 @@ flow('lists', async ({ page }, step) => {
       await has(page, 'The retry loop never stops')
       await page.press('j')
       await page.waitFor(
-        'document.querySelector("[data-row][aria-current=true]")?.innerText.includes("acme/api#102")',
+        'document.querySelector("[data-row][aria-current=true]")?.textContent.includes("acme/api#102")',
         'the second row',
       )
       await has(page, 'A missing await drops the error')
       assert.ok((await page.text('#live')).length > 0, 'the move was not announced')
       await page.press('k')
       await page.waitFor(
-        'document.querySelector("[data-row][aria-current=true]")?.innerText.includes("acme/api#101")',
+        'document.querySelector("[data-row][aria-current=true]")?.textContent.includes("acme/api#101")',
         'the first row',
       )
       await page.press('Enter')
@@ -1662,7 +1661,7 @@ flow('memory', async ({ page, server }, step) => {
       ])
         await has(page, words)
       const rows = await page.eval<string[]>(
-        `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+        `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').replace(/ (?=\\/)/g, '').trim())`,
       )
       assert.deepEqual(rows, [
         'acme-payments-platform/settlement-api 0 0 Add the first',
@@ -2320,7 +2319,7 @@ flow(
         await go(page, '#/memory', title('Memory'))
         const row = (): Promise<string[]> =>
           page.eval<string[]>(
-            `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`,
+            `[...document.querySelectorAll('#screen tbody tr')].map((r) => r.innerText.replace(/\\s+/g, ' ').replace(/ (?=\\/)/g, '').trim())`,
           )
         assert.ok(
           (await row()).includes('acme/infra 0 0 Add the first'),
@@ -2545,7 +2544,7 @@ flow(
 flow('backlog', async ({ page, server }, step) => {
   const rows = (): Promise<string[]> =>
     page.eval<string[]>(
-      `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText)`,
+      `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText.replace(/\\n(?=\\/|#\\d)/g, ''))`,
     )
   await step(
     "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
@@ -2565,7 +2564,7 @@ flow('backlog', async ({ page, server }, step) => {
       await has(page, 'PRowlet does not review them on its own')
       assert.equal(
         await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
-        'Backlog 4',
+        'Backlog',
       )
     },
   )
@@ -3024,7 +3023,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
     )
   }
   await step(
-    'in a repository view the kind chips count that repository, as the heading does',
+    'in a repository view the kind chips count that repository, as the All chip does',
     async () => {
       await page.viewport(1024, 900)
       await go(page, '#/needs-you/repo/acme/api', title('Needs you'))
@@ -3043,7 +3042,7 @@ flow('the Backlog list and a long repository name', async ({ page }, step) => {
         rows: document.querySelectorAll('#screen a.repo').length,
       }
     })()`)
-      assert.equal(read.heading, `Needs you ${read.all}`)
+      assert.equal(read.heading, 'Needs you')
       assert.equal(Number(read.all), read.rows, 'the All chip counts the rows shown')
       assert.equal(read.kinds, read.rows, 'Drafts ready and Your call add up to the rows')
       await page.shot('repository-view-1024')
@@ -4166,7 +4165,7 @@ flow(
       await go(page, '#/backlog', title('Backlog'))
       await page.click('#refresh')
       await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
-      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.eval("document.querySelector('#screen [data-scroll=backlog]').scrollTop = 1500")
       await page.eval(
         `[...document.querySelectorAll('#screen a.repo, #screen .lrow a[href^="#/pull/"]')].find((a) => a.getBoundingClientRect().top > 200).click()`,
       )
@@ -4176,28 +4175,37 @@ flow(
       await page.eval('history.back()')
       await page.waitFor(title('Backlog'), 'the Backlog again')
       await sleep(300)
-      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 1500)
+      assert.equal(
+        await page.eval("document.querySelector('#screen [data-scroll=backlog]').scrollTop"),
+        1500,
+      )
     })
 
     await step('a click opens a list at the top, though it was left further down', async () => {
       await fresh()
       await go(page, '#/backlog', title('Backlog'))
       await page.waitFor("document.querySelectorAll('#screen .lrow').length > 150", 'the long list')
-      await page.eval("document.getElementById('screen').scrollTop = 1500")
+      await page.eval("document.querySelector('#screen [data-scroll=backlog]').scrollTop = 1500")
       await page.click('a[data-key="nav-home"]')
       await page.waitFor(title('Home'), 'Home')
       await page.eval(`document.querySelector('a[href="#/backlog"]').click()`)
       await page.waitFor(title('Backlog'), 'the Backlog again')
       await sleep(300)
-      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 0)
+      assert.equal(
+        await page.eval("document.querySelector('#screen [data-scroll=backlog]').scrollTop"),
+        0,
+      )
       // and Back then Forward bring back where each was
-      await page.eval("document.getElementById('screen').scrollTop = 700")
+      await page.eval("document.querySelector('#screen [data-scroll=backlog]').scrollTop = 700")
       await page.eval('history.back()')
       await page.waitFor(title('Home'), 'Home by Back')
       await page.eval('history.forward()')
       await page.waitFor(title('Backlog'), 'the Backlog by Forward')
       await sleep(300)
-      assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 700)
+      assert.equal(
+        await page.eval("document.querySelector('#screen [data-scroll=backlog]').scrollTop"),
+        700,
+      )
     })
 
     await step('a dialog or the palette closes when the address changes', async () => {

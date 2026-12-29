@@ -123,7 +123,8 @@ export class Page {
 
   async text(selector = 'body'): Promise<string> {
     return this.eval<string>(
-      `(document.querySelector(${JSON.stringify(selector)})?.innerText ?? '')`,
+      // a pull request's name is drawn in parts, which innerText sets on lines of their own: they are joined again
+      `(document.querySelector(${JSON.stringify(selector)})?.innerText ?? '').replace(/\\n(?=\\/|#\\d)/g, '')`,
     )
   }
 

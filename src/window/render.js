@@ -536,7 +536,8 @@ export function pullName(repo, num, key) {
         : [repoName(repo), h('span', { class: 'rnum' }, `#${num}`)]
   return href === null
     ? h('span', { class: 'repo', title: label }, parts)
-    : h('a', { class: 'repo', href, title: label, 'data-key': key }, parts)
+    : // drawn in parts, so a screen reader is given the name whole
+      h('a', { class: 'repo', href, title: label, 'aria-label': label, 'data-key': key }, parts)
 }
 
 export function githubLink(repo, num, key, primary = false) {
