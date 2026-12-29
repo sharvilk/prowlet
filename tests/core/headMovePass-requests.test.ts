@@ -331,6 +331,10 @@ describe('a pull request that closed or merged', () => {
     assert.deepEqual([dismissals(r), r.mutable.writerBuilds], [[], 0])
     assert.equal(rowOf(1), null)
     assert.ok(store.listEvents(20).some((e) => e.detail.includes('stayed closed')))
+    assert.deepEqual(
+      notices().map((n) => n.summary),
+      [REQUEST_NOTICES.stayed_closed],
+    )
   })
 
   it('with a retention of 0 days the row is kept for as long as it is closed', async () => {

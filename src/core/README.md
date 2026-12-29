@@ -4288,6 +4288,11 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 | the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
 
+**The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
+the record is kept, marked `requestIntent`, as soon as the ledger row is written and before the request is sent. The
+finished review's record replaces it. A death after the send therefore leaves both the row, which the pass reconciles,
+and the findings a later review needs to show them fixed.
+
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
 the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
 review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
@@ -4332,7 +4337,7 @@ budget, the notice names the setting to raise and says it once per pull request.
 **A closed pull request.** The request stays on it and the row stays at the slow pace. It ends on a merge, on a
 dismissal (by hand on GitHub, or of its findings), on a fix a stored review already shows, or after the pull request has
 stayed closed for `keep_review_days` (the time the retention sweep stamped in `pull_retention`; 0 keeps the row for
-ever). At that last end nothing is written on GitHub: the history says PRowlet stopped watching, and the request is the
+ever). At that last end nothing is written on GitHub: a needs-you notice and the history say PRowlet stopped watching, and the request is the
 owner's to dismiss if the pull request is opened again. Reopened before that at the same commit, the request still stands
 and nothing new is posted. An approval of PRowlet's own is different: it is still dismissed when the pull request closes.
 

@@ -391,6 +391,7 @@ export async function stepRequest(
         if (env.dry) return 'done'
         if (env.store.settleChangeRequest(row.jobId, step.why, env.clock.now())) {
           if (step.why === 'closed') {
+            notice(env, row, pull, REQUEST_NOTICES.stayed_closed, `request_closed:${row.jobId}`)
             env.log({
               repo: row.repo,
               number: row.number,

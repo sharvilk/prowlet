@@ -2885,10 +2885,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         // A job the owner asked to have reviewed again keeps one record, the newest; for any other job a second record
         // is refused. A head-move re-review (`rereview` without an ask) is a job of its own for the new head, so it
         // never writes a second record and does not get this allowance.
-        const reviewedAgain =
-          get('SELECT 1 AS found FROM jobs WHERE id = ? AND asked > 0', record.jobId) !== undefined
+        const replaces =
+          get('SELECT 1 AS found FROM jobs WHERE id = ? AND asked > 0', record.jobId) !==
+            undefined ||
+          get(
+            `SELECT 1 AS found FROM review_records WHERE job_id = ? AND json_extract(coverage, '$.requestIntent') = 1`,
+            record.jobId,
+          ) !== undefined
         run(
-          `INSERT ${reviewedAgain ? 'OR REPLACE ' : ''}INTO review_records
+          `INSERT ${replaces ? 'OR REPLACE ' : ''}INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
               posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

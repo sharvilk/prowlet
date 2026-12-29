@@ -13,7 +13,7 @@ import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { nodeHistory } from '../../src/ports/history.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { MIN, REQUESTS, T0, boot, enqueue, newFolder, world } from '../crashRig.js'
+import { MIN, REQUESTS, T0, boot, enqueue, killAt, newFolder, world } from '../crashRig.js'
 import type { Boot, EarlierAsked, World } from '../crashRig.js'
 import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
@@ -96,6 +96,17 @@ class Life {
     await this.b.start(this.config, 2)
   }
 
+  /** The first review's request reaches GitHub and the service dies before anything more is stored; then it starts again. */
+  async beginCut(first: Found[]): Promise<void> {
+    const both = () => panelReview({ kept: first })
+    const seed = await boot(this.w, { reviewer: both })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    await killAt(this.w, 'after-request', this.config, 1, both)
+    this.b = await boot(this.w, { reviewer: both })
+    await this.b.start(this.config, 4)
+  }
+
   /** A push, and the follow-up review of it. */
   async push(review: ReturnType<typeof follow>): Promise<void> {
     this.pushes++
@@ -123,6 +134,16 @@ class Life {
 const rests = (...found: Found[]): string[] => found.map(keyOf).sort()
 
 describe('a request whose problems are fixed over several pushes', () => {
+  it('the service died just after the request was sent: a later fix still takes it back', async () => {
+    const life = new Life(APPROVES)
+    await life.beginCut([f1])
+    assert.equal(life.row?.state, 'standing')
+    await life.push(follow([]))
+    assert.equal(life.row, null, 'the row is settled')
+    assert.equal(life.w.writes.dismissReview, 1)
+    assert.equal(life.w.writes.createChangesReview, 1)
+  })
+
   it('f1 fixed, then f2: the request stands in between and is taken back with the last one', async () => {
     const life = new Life(APPROVES)
     await life.begin([f1, f2])

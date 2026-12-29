@@ -1354,7 +1354,7 @@ export async function claimAndReview(
         log: ({ repositoryId, findingKeys, headSha }) => {
           // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
           if (!gate.admit()) throw new Error('a stop was requested')
-          return store.logChangeRequest({
+          const logged = store.logChangeRequest({
             jobId: job.jobId,
             repo: target.repo,
             number: job.number,
@@ -1363,6 +1363,24 @@ export async function claimAndReview(
             now: clock.now(),
             findingKeys,
           })
+          // A death after the request is sent must leave the findings it rests on, or no later review is asked about them.
+          if (logged === 'logged') {
+            settle(() => {
+              const kept = buildReviewRecord({
+                job,
+                panel: record.panel,
+                passUsage: result.passUsage ?? [],
+                step: {},
+                foldDuplicates: config.publishing.foldDuplicates,
+                now: clock.now(),
+              })
+              store.saveReviewRecord({
+                ...kept,
+                coverage: { ...kept.coverage, requestIntent: true },
+              })
+            })
+          }
+          return logged
         },
         record: (reviewId) => store.recordChangeRequest(job.jobId, reviewId, clock.now()),
         notMade: () => store.settleChangeRequest(job.jobId, 'not_found', clock.now()),

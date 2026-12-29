@@ -14,7 +14,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A request for changes of PRowlet's own stays on a pull request that is closed without merging. It ends on a merge, your
   dismissal, a fix, or once the pull request has stayed closed for `keep_review_days`, when PRowlet stops watching and
-  leaves the request for you to dismiss.
+  tells you and leaves the request for you to dismiss.
 
 ### Security
 
@@ -24,7 +24,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- Two check runs of one name no longer count as one, so a failure stays a failure.
+- Two check runs of one name are counted apart, so a failure stays a failure.
 - A commit with two files the disk keeps as one, or with a name it cannot store, is left to you as unreadable.
 - A file whose name begins with two dots is checked out like any other.
 - Installed packages hold an approval of a large pull request whatever the case of `node_modules`.
@@ -32,6 +32,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   interruption never uses one of its tries.
 - A request for changes that stays because the second, deeper reading did not finish is said to stay, with what ends
   it, on the request, in the Comment and in your notice.
+- A request for changes sent just before the service died is taken back like any other once its problems are fixed.
 - Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
   settled and nothing else at that level is there.
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the

@@ -100,7 +100,7 @@ and nothing new at that level. **Decided**, for the next release: a second, deep
 nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Decided**, for
 the next release: closing the pull request without merging does not take it back: a closed pull request cannot
 merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
-`keep_review_days`, PRowlet stops watching and leaves the request there for you to dismiss.
+`keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss.
 
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 

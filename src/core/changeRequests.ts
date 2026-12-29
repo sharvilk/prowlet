@@ -646,6 +646,8 @@ export const REQUEST_NOTICES = {
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   unprovable:
     'This pull request is no longer in the repository PRowlet requested changes in, so it needs your own look.',
+  stayed_closed:
+    'PRowlet stopped watching its request for changes: the pull request stayed closed. The request is still on it, so dismiss it yourself if the pull request is opened again.',
 } as const
 
 /** The pull requests' standing requests as `owner/repo#12, ...`: at most ten, then `and N more`. */
