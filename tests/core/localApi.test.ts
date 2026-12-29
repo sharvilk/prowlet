@@ -1570,16 +1570,32 @@ describe('the endpoints', () => {
     enqueueHead(412, 'b'.repeat(40))
     const newer = store.claimNext(T0 - 40 * MIN)
     assert.ok(newer)
-    store.retire(newer.id, 'dropped', 'the pull request is closed or merged', T0 - 30 * MIN)
-    const times = async (): Promise<{ startedAt: string | null }> =>
-      (
-        parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
-          course: { startedAt: string | null }
-        }
-      ).course
-    assert.equal((await times()).startedAt, null, 'open: the dropped review never began')
-    store.noteHeadSeen('acme/api', 412, 'b'.repeat(40), T0 - 20 * MIN, 'merged')
-    assert.equal((await times()).startedAt, new Date(T0 - 3 * HOUR).toISOString())
+    // a third commit waits while the second is read, and the end of the pull request drops the one that waits
+    enqueueHead(412, 'c'.repeat(40))
+    store.saveCheck({
+      repo: 'acme/api',
+      number: 412,
+      seenUpdatedAt: null,
+      verdict: 'skipped',
+      reason: 'not_open',
+      baseline: false,
+      checkedAt: T0 - 35 * MIN,
+      fingerprint: null,
+      detail: null,
+    })
+    const page = async (): Promise<{ jobs: string[]; startedAt: string | null }> => {
+      const body = parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
+        jobs: { state: string }[]
+        course: { startedAt: string | null }
+      }
+      return { jobs: body.jobs.map((j) => j.state), startedAt: body.course.startedAt }
+    }
+    const kept = new Date(T0 - 3 * HOUR).toISOString()
+    assert.deepEqual(await page(), { jobs: ['dropped', 'reviewing', 'done'], startedAt: null })
+    store.noteHeadSeen('acme/api', 412, 'c'.repeat(40), T0 - 20 * MIN, 'merged')
+    assert.notEqual((await page()).startedAt, kept, 'the second review still runs')
+    store.retire(newer.id, 'dropped', 'the pull request is closed or merged', T0 - 15 * MIN)
+    assert.deepEqual(await page(), { jobs: ['dropped', 'dropped', 'done'], startedAt: kept })
   })
 
   it('/api/pull and /api/inbox say a pull request is queued with its place, then reviewing now', async () => {

@@ -1366,8 +1366,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         record !== null && store.isApprovalSettled(record.jobId),
       ),
     )
-    // a newer review dropped because the pull request ended leaves the kept one to speak, so the times are its own
-    const keptSpeaks = newestJob?.state === 'dropped' && story.ended !== null && record !== null
+    // a newer review dropped because the pull request ended leaves the kept one to speak, so the times are its own;
+    // one that still runs speaks for itself
+    const keptSpeaks =
+      view.review === null &&
+      newestJob?.state === 'dropped' &&
+      story.ended !== null &&
+      record !== null
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),

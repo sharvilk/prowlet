@@ -529,10 +529,9 @@ export function pullStory(
         newest?.state === 'dropped' && !(ended !== null && detail !== null)
         ? `Why it was dropped: ${lowerFirst(reasonOf(newest.failure ?? 'PRowlet gave up on it'))}.`
         : null
-  // an approval that ended with the merge did what it was for
+  // a merge ends no approval, so one that is over was taken back before it, and the page says so after it too
   const goneApproval =
     detail?.postedKind === 'approval' &&
-    ended !== 'merged' &&
     (seen?.approvalOver === true ||
       view.outcomes.some(
         (o) => o.withdrawn && o.headSha.toLowerCase() === detail.headSha.toLowerCase(),

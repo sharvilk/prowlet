@@ -208,17 +208,18 @@ flow('open', async ({ page }, step) => {
     )
     assert.equal(still, 'none')
     // what stands before and after an element moves on its own, and only this list has it
-    const moves = (): Promise<string> =>
-      page.eval<string>(
-        `document.getAnimations().map((a) => (a.animationName ?? a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? '')).join(', ')`,
+    const moves = (): Promise<string[]> =>
+      page.eval<string[]>(
+        `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? ''))`,
       )
-    // a short transition that had begun may end; what repeats is still there after two seconds
+    // a transition that had begun before may end, for two seconds; a named animation may not run at all
     let all = await moves()
-    for (let i = 0; all !== '' && i < 20; i++) {
+    for (let i = 0; i < 20 && all.length > 0; i++) {
+      if (!all.every((one) => one.startsWith('transition of '))) break
       await sleep(100)
       all = await moves()
     }
-    assert.equal(all, '', `still moves under reduced motion: ${all}`)
+    assert.deepEqual(all, [], `still moves under reduced motion: ${all.join(', ')}`)
     await page.reducedMotion(false)
   })
 })
