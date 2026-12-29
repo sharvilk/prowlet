@@ -4445,7 +4445,8 @@ flow(
 
     await step('"N more in this group" is a link to the group', async () => {
       await fresh()
-      for (let n = 1500; n < 1506; n++) tooBig(n, `Rewrite every module, part ${n}`)
+      // up to ten waiting items are all listed, so a group leaves some out only above that
+      for (let n = 1500; n < 1512; n++) tooBig(n, `Rewrite every module, part ${n}`)
       await page.click('#refresh')
       await page.click('button[data-key="list-needs"]')
       await screenSays('too big to review in full')
