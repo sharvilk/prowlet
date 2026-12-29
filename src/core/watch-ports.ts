@@ -20,6 +20,23 @@ import type {
   WatchState,
 } from './watch-types.js'
 
+/** What one job's waiting and running times are worked out from. */
+export type ReviewRunJob = {
+  id: number
+  state: QueueState
+  createdAt: number
+  updatedAt: number
+  /** When a finished dry run was queued again; null otherwise. */
+  revivedAt: number | null
+  asked: number
+  promoted: boolean
+  dry: boolean
+  /** When the history says a review of the job's commit started, in any order. */
+  starts: number[]
+}
+
+export type ReviewRunFacts = { jobs: ReviewRunJob[]; usage: StoredPassUsage[] }
+
 /** A pull request a check left alone: which one, and when it was read. */
 export type SkippedCheck = { repo: string; number: number; checkedAt: number }
 import type {
@@ -1005,6 +1022,18 @@ export type WatchStore = NotificationStore & {
   ): number
   /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
   listUsage(since: number | null): StoredPassUsage[]
+  /**
+   * For every job named at once: what its times are worked out from (the job row and each time its history says a
+   * review of its commit started) and all its pass rows. Two statements whatever the number of jobs, each through an
+   * index; a job that is not there is left out.
+   */
+  listReviewRuns(jobIds: readonly number[]): ReviewRunFacts
+  /** Who wrote each pull request named, by its newest job, in one statement; a pull request with no job is left out. */
+  listPullAuthors(
+    pulls: readonly { repo: string; number: number }[],
+  ): { repo: string; number: number; author: string }[]
+  /** When each failed review was recorded at or after `since`, oldest first (ms): the rows `countNotificationsSince` counts as failed. */
+  listFailedSince(since: number): number[]
   /** Every stored pass of one job, every attempt, oldest first; read through the job's own key, not the time. */
   listJobUsage(jobId: number): StoredPassUsage[]
   /**

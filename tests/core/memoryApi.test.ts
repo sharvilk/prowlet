@@ -118,8 +118,8 @@ describe('GET /api/memory', () => {
     })
     assert.deepEqual(await some.json<RepoListDocument>('/api/memory'), {
       repositories: [
-        { repository: 'acme/api', notes: 2 },
-        { repository: 'zed/web', notes: 1 },
+        { repository: 'acme/api', notes: 2, setAside: 0 },
+        { repository: 'zed/web', notes: 1, setAside: 0 },
       ],
       problem: null,
     })
@@ -143,8 +143,8 @@ describe('GET /api/memory', () => {
       ),
     }
     assert.deepEqual((await json<RepoListDocument>('/api/memory')).repositories, [
-      { repository: 'acme/api', notes: 1 },
-      { repository: 'acme/web', notes: 0 },
+      { repository: 'acme/api', notes: 1, setAside: 0 },
+      { repository: 'acme/web', notes: 0, setAside: 0 },
     ])
   })
 
@@ -155,8 +155,20 @@ describe('GET /api/memory', () => {
     })
     const listed = await json<RepoListDocument>('/api/memory')
     assert.deepEqual(listed.repositories, [
-      { repository: 'acme/api', notes: 1 },
-      { repository: 'acme/old', notes: null },
+      { repository: 'acme/api', notes: 1, setAside: 0 },
+      { repository: 'acme/old', notes: null, setAside: null },
+    ])
+  })
+
+  it("counts what each repository's notes have set aside", async () => {
+    const { json } = rigOf({
+      [path('acme/api')]: fileOf('acme/api', note('m-00000002', 'a'), note('m-00000003', 'b')),
+      [path('zed/web')]: fileOf('zed/web', note('m-00000001', 'one')),
+    })
+    store.markNotesSetAside(['m-00000002', 'm-00000003', 'm-00000003', 'm-99999999'], T0)
+    assert.deepEqual((await json<RepoListDocument>('/api/memory')).repositories, [
+      { repository: 'acme/api', notes: 2, setAside: 3 },
+      { repository: 'zed/web', notes: 1, setAside: 0 },
     ])
   })
 

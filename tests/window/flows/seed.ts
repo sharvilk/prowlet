@@ -215,6 +215,30 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
     const claimed = store.claimNext(now - spec.ageMin * MIN - 4 * MIN)
     if (claimed === undefined || claimed.number !== spec.n)
       throw new Error(`seed: claimed the wrong job for ${spec.n}`)
+    // What a row's wait, length and cost are read from: the start in the history and the passes of the run. A start
+    // that would fall among the routine checks of 50 to 80 minutes ago is left out, so Activity still lists them as
+    // one run; those rows show the unknown wait and length.
+    const startedAgo = spec.ageMin + 4
+    if (startedAgo < 50 || startedAgo > 80) {
+      store.addEvent(
+        {
+          kind: 'review_started',
+          repo: claimed.repo,
+          number: claimed.number,
+          headSha: claimed.headSha,
+          detail: 'review started',
+        },
+        now - startedAgo * MIN,
+      )
+    }
+    // the big one records its own passes
+    if (spec.n !== 101) {
+      store.recordUsage(
+        { jobId: claimed.id, repo: claimed.repo, number: claimed.number, outcome: 'done' },
+        [{ pass: 'correctness', usage: { ...NO_USAGE, costUsd: 0.3, durationMs: 61_000 } }],
+        now - spec.ageMin * MIN,
+      )
+    }
     return claimed.id
   }
   const record = (

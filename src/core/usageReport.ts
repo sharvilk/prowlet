@@ -11,6 +11,7 @@ import { NO_TOTALS, addKnown, isPartialUsage } from './usage.js'
 import type { UsageTotals } from './usage.js'
 
 export type UsageAttempt = {
+  jobId: number
   at: number
   repo: string
   number: number
@@ -36,6 +37,10 @@ function reportedNothing(r: StoredPassUsage): boolean {
   )
 }
 
+/** Whether an attempt's cost is not all there: none reported, or a pass of it unreported or cut off. */
+export const isPartialAttempt = (a: UsageAttempt): boolean =>
+  a.totals.costUsd === null || a.totals.partialPasses > 0 || a.totals.unreportedPasses > 0
+
 /** One record per job and attempt, newest first (ties by job, then attempt, descending). */
 export function attemptsOf(rows: readonly StoredPassUsage[]): UsageAttempt[] {
   const byKey = new Map<string, StoredPassUsage[]>()
@@ -55,6 +60,7 @@ export function attemptsOf(rows: readonly StoredPassUsage[]): UsageAttempt[] {
       for (const m of row.models) if (!models.includes(m.model)) models.push(m.model)
     }
     attempts.push({
+      jobId: first.jobId,
       at: Math.max(...list.map((r) => r.at)),
       repo: first.repo,
       number: first.number,

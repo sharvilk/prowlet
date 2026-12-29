@@ -434,11 +434,11 @@ item's pull request page. There is no "Post all": bulk posting was not chosen.
 claim order with "and N more queued" ("Reviews are paused." beside the heading while paused). PRowlet records each pass
 when a review ends, so the pass in progress is not shown and the panel says so. Empty: "Nothing is being reviewed right now." With the service stopped the heading is "Interrupted", the job has no running time and a line says it runs again once PRowlet is started. With the service out of reach the heading is "Reviewing when last read", with no running time.
 
-**Arrived vs reviewed.** Seven hourly bars on the owner's clock (the last hour in progress). The bars are plain elements
+**Arrived vs reviewed.** Eleven hourly bars on the owner's clock (the last hour in progress). The bars are plain elements
 with a height class in steps of 5% of the largest count (the page's content policy forbids inline styles); a count above
 zero is at least one step tall, so a small hour is still seen. The bars are hidden from a screen reader; each hour has
 hidden text "Arrived 3, reviewed 2 at 14:00", and the hour in progress adds ", hour still in progress" and is drawn
-fainter. Every other hour carries its label. The legend says "Arrived" and "Reviewed". With nothing in the seven hours it
+fainter. Every other hour carries its label. The legend says "Arrived" and "Reviewed". With nothing in the eleven hours it
 says so instead of drawing bars.
 
 **The Actions menu of a row.** A native `details` element. Its open state is kept by the summary's key in the page's
