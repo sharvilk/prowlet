@@ -53,14 +53,39 @@ describe('a quote of a note', () => {
     assert.equal(without([f], ['run pnpm install now']).changed, 0, 'four words')
   })
 
-  it('leaves findings that do not hold a note the same objects, and treats regular expression characters as text', () => {
+  it('leaves findings that do not hold a note the same objects', () => {
     const f = finding('f1', { title: 'plain', body: 'a b' })
-    const out = without([f], ['a.b (x)', '  '])
+    const out = without([f], [FACT, '  '])
     assert.equal(out.changed, 0)
     assert.equal(out.findings[0], f)
-    const g = finding('f2', { title: 'axb (x)' })
-    assert.equal(without([g], ['a.b (x)']).changed, 0)
     assert.equal(without([], [FACT]).changed, 0)
+  })
+
+  it('removes a note with signs, a link, a home path or an emoji from text already cleaned', () => {
+    for (const note of [
+      'Zephyr & Quill share one ledger key',
+      'keep retries < five for Zephyr always',
+      'orders -> ledger -> bank for Zephyr nightly',
+      'See https://wiki.example.test/zephyr for how refunds work',
+      'logs live in /Users/zed/ledger on Zephyr box',
+      'Zephyr pays late \u26a0\ufe0f never chase them',
+      'Zephyr is on a legacy plan \u2014 never touch billing',
+    ]) {
+      const body = scrubText(`This breaks: ${note}. Then`, 'prose')?.text ?? ''
+      assert.equal(left(body, [note]), `This breaks: ${NOTE_REMOVED}. Then`, note)
+      assert.equal(
+        left(body, [note], [note]),
+        body.includes('REDACTED') || body.includes('link-')
+          ? `This breaks: ${NOTE_REMOVED}. Then`
+          : body,
+        `public: ${note}`,
+      )
+    }
+    const closed = 'It is on a legacy plan\u2014never touch billing.'
+    assert.equal(
+      left(closed, ['on a legacy plan \u2013 never touch billing']),
+      `It is ${NOTE_REMOVED}.`,
+    )
   })
 
   it('takes a note id out of every text field of a finding, even with only a short note to hide', () => {

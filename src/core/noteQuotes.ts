@@ -1,11 +1,12 @@
 // The owner's notes are private: a finding that repeats one would put it on the pull request. Before a finding goes any
 // further, a quote is taken out of its text: six words of one note in a row (or the whole of a note of five), whatever
-// the case, the punctuation, the Markdown and the line breaks between them. A word is what stands between two spaces, so
-// a path or a command is one word. What the pull request says itself is not private and stays.
+// the case, the punctuation, the Markdown and the line breaks between them. A word is what stands between two spaces or
+// long dashes, so a path or a command is one word. What the pull request says itself is not private and stays.
 //
 // A note put in other words is not recognised, nor is a name out of it. No rule about words tells the first from a
 // finding that applies the note, which is what a note is for, and none tells a host or an amount from code.
 
+import { scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 
 /** What replaces a quote. */
@@ -19,11 +20,15 @@ export const MIN_STRIPPED_WORDS = 5
 
 type Word = { word: string; start: number; end: number }
 
-/** The words of a text with the signs around and inside them left out, and where each one's letters start and end. */
+/**
+ * The words of a text with the signs around and inside them left out, and where each one's letters start and end. A sign
+ * that cleaned text writes as `&lt;` is still a sign.
+ */
 function wordsOf(text: string): Word[] {
   const words: Word[] = []
-  for (const piece of text.matchAll(/\S+/gu)) {
-    const letters = [...piece[0].matchAll(/[\p{L}\p{N}\p{M}]+/gu)]
+  const signs = text.replace(/&(?:lt|gt|amp|quot|#39);/g, (sign) => '&'.repeat(sign.length))
+  for (const piece of signs.matchAll(/[^\s\u2013\u2014]+/gu)) {
+    const letters = [...piece[0].matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu)]
     const last = letters.at(-1)
     if (letters[0] === undefined || last === undefined) continue
     words.push({
@@ -73,7 +78,8 @@ export function createNoteGuard(
 ): NoteGuard {
   if (facts.length === 0) return (findings) => ({ findings: [...findings], changed: 0 })
   const quotes = new Map<number, Set<string>>()
-  for (const fact of facts) {
+  // as written, and as a finding's cleaned text holds it: without its links and home paths
+  for (const fact of facts.flatMap((one) => [one, scrubText(one, 'prose')?.text ?? one])) {
     const words = wordsOf(fact)
     const size = Math.min(QUOTE_WORDS, words.length)
     if (size < MIN_STRIPPED_WORDS) continue
@@ -82,11 +88,17 @@ export function createNoteGuard(
   // a pull request's text can be long, so it is read only once a finding holds a quote
   let allowed: Set<string> | null = null
   const mayBeSaid = (run: string): boolean => {
-    allowed ??= new Set(
-      pullTexts
-        .map(wordsOf)
-        .flatMap((words) => [...quotes.keys()].flatMap((size) => runsOf(words, size))),
-    )
+    if (allowed === null) {
+      allowed = new Set()
+      for (const words of pullTexts.map(wordsOf)) {
+        for (const [size, runs] of quotes) {
+          for (let i = 0; i + size <= words.length; i++) {
+            const said = runAt(words, i, size)
+            if (runs.has(said)) allowed.add(said)
+          }
+        }
+      }
+    }
     return allowed.has(run)
   }
 

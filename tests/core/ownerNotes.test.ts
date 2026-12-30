@@ -284,7 +284,11 @@ const shownIn = (prompt: string, tag: string): { id: string; severity: string }[
 /** A review that runs all ten passes, and the prompt each one was given, by name. */
 async function recordedReview(
   notes?: readonly OwnerNote[],
-  leak?: { title: string; onQuoted: (n: number) => void; dismissed?: true },
+  leak?: {
+    title: string
+    onQuoted: (n: number) => void
+    known?: 'dismissed' | 'earlier' | 'said'
+  },
 ): Promise<Record<string, string>> {
   const seen: Record<string, string> = {}
   const raw = (severity: string, category: string) => ({
@@ -401,14 +405,15 @@ async function recordedReview(
         file: 'src/a.ts',
         line: 11,
         endLine: null,
-        text: 'Problem number 1\nThe code does the wrong thing.',
+        text: `${leak?.known === 'earlier' ? leak.title : 'Problem number 1'}\nThe code does the wrong thing.`,
         kept: true,
         lens: 'correctness',
         verdict: 'confirmed',
       },
     ],
   })
-  const result = await runPanel(deps, request, {
+  const about = leak?.known === 'said' ? { ...request, body: `As agreed: ${leak.title}` } : request
+  const result = await runPanel(deps, about, {
     ...DEFAULT_PANEL_OPTIONS,
     trace: true,
     lensesDisagree: 'tiebreak',
@@ -423,7 +428,7 @@ async function recordedReview(
           },
         }),
     ...(leak === undefined ? {} : { onNoteQuoted: leak.onQuoted }),
-    ...(leak?.dismissed !== true
+    ...(leak?.known !== 'dismissed'
       ? {}
       : {
           dismissed: new Map(
@@ -483,12 +488,19 @@ describe('the owner’s notes in a review', () => {
     }
   })
 
-  it('leaves the title of a finding the owner dismissed, so the dismissal still reaches it', async () => {
+  it('leaves the title of a finding made before, by which it is known again, and what the pull request says', async () => {
     const title = `Careful: ${FACT} is a risk`
-    const seen = await recordedReview([NOTE], { title, onQuoted: () => {}, dismissed: true })
-    const [first] = shownIn(seen['cross'] ?? '', 'Findings') as { title?: string; body?: string }[]
-    assert.match(first?.title ?? '', /SQL migrations are applied by hand/)
-    assert.match(first?.body ?? '', /\[removed\]/)
+    for (const [known, bodyToo] of [
+      ['dismissed', false],
+      ['earlier', false],
+      ['said', true],
+    ] as const) {
+      const seen = await recordedReview([NOTE], { title, onQuoted: () => {}, known })
+      const shown = shownIn(seen['cross'] ?? '', 'Findings') as { title?: string; body?: string }[]
+      const one = shown.find((f) => f.title?.includes('applied by hand'))
+      assert.ok(one, `${known}: the title stays`)
+      assert.equal(one.body?.includes('applied by hand'), bodyToo, known)
+    }
   })
 
   it('never puts a note’s from line or time into any prompt', async () => {
