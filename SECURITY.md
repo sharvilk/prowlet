@@ -95,24 +95,30 @@ request that PRowlet refuses with a clear message.
 ## What is taken out of everything that leaves
 
 A review is written by a model that reads files on your Mac, so what it writes can name your Mac. PRowlet replaces the
-following with `REDACTED-<kind>` in every finding, again in every string it is about to write to GitHub, and in webhooks,
+following with `REDACTED-<kind>` in every finding, again in what it is about to write to GitHub, and in webhooks,
 notifications, kept failure output, `prowlet log`, `prowlet status` and `prowlet doctor --share`:
 
 - secrets in the shapes it knows (keys and tokens of common services, private keys, passwords in `name = value` form);
-- home-folder, temporary-folder and volume paths, and PRowlet's state and config folders;
-- your computer's name, your account name where it is plainly the account (a path, `uid=`, `USER=`, before `@host`),
-  and the folder names Claude Code makes from paths. A computer name that is an ordinary word, a Mac's model or a single
-  word is replaced only where it is plainly a host (`user@name`, `name.local`, `HOSTNAME=name`).
+- your home folder, your temporary folder and PRowlet's state and config folders, wherever one of two parts or more
+  stands, and the folder names Claude Code makes from them;
+- home-folder paths of any computer (`/Users/<name>`, `/home/<name>`, `~/...`), macOS temporary folders,
+  `-Users-<name>-...` folder names and a name such as `<Name>s-MacBook-Pro`;
+- a volume one of those folders of yours lies on, or one whose first word holds your account name;
+- your computer's name, when it is somebody's (it holds your account name, it is a possessive before a Mac's model, or
+  it holds what looks like a serial number); any other name only as `user@name`, `name.local`, `HOSTNAME=name` or
+  `"hostname":"name"`;
+- your account name in `USER=`, `LOGNAME=`, `uid=501(name)` and before `@` of your computer or of a `.local` host.
 
-A file of a review's checkout is named by its path in the repository. Files the pull request changes or its commit holds
-are named as GitHub already shows them, and so are PRowlet's links to them. When a finding names some other file and that
-name holds one of the things above, the finding is kept and the name is replaced by `path-not-kept`.
+Your account name alone in a sentence is not searched for, and neither is your computer's name unless it is somebody's.
 
-The limit: these are lists of this Mac's own facts and of known shapes, not a proof. A fact of another machine, or a
-secret, in a shape that is not listed passes, and so can text that is encoded in an unusual way or written with
-look-alike characters. A short or ordinary account name is not searched for by itself. Posting a draft you edited on
-GitHub checks its body, not its line comments.
-A way to get any of the listed things out of PRowlet is in scope.
+A file of a review's checkout is named by its path in the repository. The path a finding is on, when the change or its
+commit holds that file, and PRowlet's own links to files, stay as GitHub already shows them; the same words written in a
+sentence are replaced. Such a replacement rejects no review and holds no approval back.
+
+The limit: these are your Mac's own facts and known shapes, not a proof. A fact or a secret in a shape that is not
+listed passes, and so can text that is encoded in an unusual way or written with look-alike characters. Posting a draft
+you edited on GitHub checks its body for secrets, not its line comments. A way to get any of the listed things out of
+PRowlet is in scope.
 
 ## The local API
 

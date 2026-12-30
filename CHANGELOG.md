@@ -19,10 +19,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Changed
 
 - What names your Mac is replaced by `REDACTED-...` markers in reviews, webhooks, notifications, kept failure output,
-  `prowlet log` and `prowlet status`: temporary, volume and home paths, the computer's name, your account name in a path
-  and Claude's folder names. A file of a review's checkout is named as the repository names it. Everything about to be
-  written to GitHub is looked at once more, and what that finds is listed in `prowlet log`. Posting a waiting draft is
-  refused when its text holds such a thing. `SECURITY.md` says what this covers and where it stops.
+  `prowlet log` and `prowlet status`: your home, temporary and PRowlet folders, home paths, the folder names Claude
+  Code makes from them, your volume, and your account name after `USER=`, `LOGNAME=`, `uid=` or before `@` of your Mac.
+  Your computer's name is replaced wherever it stands when it is somebody's (it holds your account name, such as
+  `Rileys-MacBook-Pro`, or a serial number), and otherwise only where it is plainly a host. Neither name is searched for
+  in an ordinary sentence otherwise. A file of a review's checkout is named as the repository names it. What the last
+  look before a GitHub write takes out is listed in `prowlet log`. Posting a waiting draft is refused when its text
+  holds what looks like a secret. `SECURITY.md` says what this covers and where it stops.
 - A drawing in a review that holds a line a bot could read as a command is shown with `| ` before every line.
 
 ### Fixed
