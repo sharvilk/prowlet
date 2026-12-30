@@ -4016,14 +4016,12 @@ describe('the review panel in the run loop', () => {
       enqueue(1)
       r.state.reviewer = (_job, options) => {
         // the head check is the run loop's own, not a setting: it is handed over on every review nobody asked for
-        const { headMoved, pullEnded, wouldApprove, standAside, onPassStarted, ...settings } =
-          options
+        const { headMoved, pullEnded, wouldApprove, standAside, ...settings } = options
         // the hook that lets ordinary reviews pass a big one is the run loop's too, and `run --once` has none
         assert.equal(typeof standAside, command === 'start' ? 'function' : 'undefined')
         assert.equal(typeof headMoved, 'function')
         assert.equal(typeof pullEnded, 'function')
         assert.equal(typeof wouldApprove, 'function')
-        assert.equal(typeof onPassStarted, 'function')
         seen.push(settings)
         return Promise.resolve(panelReview())
       }

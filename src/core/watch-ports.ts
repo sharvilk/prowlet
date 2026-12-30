@@ -58,12 +58,7 @@ import type { Severity } from './findings.js'
 import type { ReviewVerdict } from './publication-types.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
-import type {
-  NewNotification,
-  NotifiedJob,
-  StoredNotification,
-  WaitingNotification,
-} from './notifications.js'
+import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
 import type { UsagePause } from './usageLimit.js'
 import type { NotifyKind } from './notifyEvent.js'
 
@@ -1092,26 +1087,13 @@ export type WatchStore = NotificationStore & {
    * count, the day its claim fell on, as an aborted review is: a crash does not cost the cap. A job
    * that crashed between its claim and its count takes back a count it never made, which can cost
    * another review of that day its count (never below 0). A job whose id is in `keep` stays `reviewing`, and its count
-   * stays on the day. With `limit`, what the interruption costs is kept in `WatchState.cuts`, never in the job's
-   * attempts: cut beside others (`together` says several jobs were under review), each is marked to be read alone; cut
-   * alone with a pass started, it is counted, and a job counted `maxCuts` times ends `failed` with `reason` and its
-   * notice, not put back; those are not in the number returned.
+   * stays on the day.
    */
   releaseInterrupted(
     now: number,
     dayOf?: (claimedAt: number) => string,
     keep?: readonly number[],
-    limit?: {
-      maxCuts: number
-      together: boolean
-      reason: string
-      notification: (job: NotifiedJob) => NewNotification
-    },
   ): number
-  /** Notes that a pass of the review of this job has started under its claim. */
-  passStarted(id: number): void
-  /** The queued and reviewing jobs that are to be read one at a time: see `WatchState.cuts`. */
-  aloneJobs(): number[]
   /**
    * Puts back to `queued`, with attempts at 0, the job of each pull request that finished `done` in a
    * dry run and is still its newest job that was not superseded, so a live run reviews it. Returns how

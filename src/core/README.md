@@ -9149,25 +9149,6 @@ There are no leases with an expiry: a claimed job is `reviewing` until its own p
 `run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
-A job is not put back for ever, and an interruption is never one of its tries. `releaseInterrupted` keeps what it costs
-in `WatchState.cuts`, by job id, for queued and reviewing jobs only:
-
-```text
- found reviewing at a start ─► several were under review? ──yes─► marked "read alone", nothing counted
-                                        │ no
-                                        ▼
-                               a pass had started? ──no──► put back, nothing counted
-                                        │ yes
-                                        ▼
-                               counted; the third ends `failed` with a needs-you notice
-```
-
-A claim passes over everything else for a job marked "read alone" and takes nothing beside it (`besideOneReadAlone` in
-`watcher.ts`), until that review has ended or the service dies while it runs by itself. A review that finishes clears its
-count. A job that a killed service left claimed, because its run may still be going, is not counted and not waited for.
-The notice reads "PRowlet stopped three times while it was reviewing this, so it is not started again by itself; run
-`prowlet review` to ask again".
-
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
 the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job
 put back in the queue would be dropped at the claim (GitHub removed the owner from the requested reviewers when their

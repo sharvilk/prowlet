@@ -829,11 +829,7 @@ would read as "nothing to do" and hide a caller's bug.
 
 `releaseInterrupted(now, dayOf, keep)` puts every job found `reviewing` back to `queued` in one transaction, except the ids in `keep` (jobs the start-up could not close after a possibly-posted approval; they stay `reviewing`, counted); given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
-(its claim time) falls on, never below 0, so a crash does not cost the daily cap. With its `limit` argument what the
-interruption costs is kept in `kv` under `cuts`, never in the job's `attempts`: several jobs cut together are marked to
-be read one at a time, and one cut alone with a pass started (`passStarted`) is counted; at 3 (`MAX_INTERRUPTED_STARTS`)
-it ends `failed` (`interrupted`) with a needs-you notice. An entry is dropped when its review finishes, is given up or
-dropped, and any entry of a job no longer queued or under review goes at the next write. Both commands call
+(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands call
 `releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no watched
 approval (see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
 `reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move

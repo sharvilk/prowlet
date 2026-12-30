@@ -43,9 +43,7 @@ import {
   failureSentence,
   shortSha,
   watchFailureDetail,
-  INTERRUPTED_REASON,
 } from './history.js'
-import { MAX_INTERRUPTED_STARTS } from './giveUp.js'
 import { headWatch } from './headWatch.js'
 import { APPROVAL_UNRECORDED_SENTENCE, approvalWatchedAtHead } from './approvalHolds.js'
 import {
@@ -526,37 +524,16 @@ export function releaseInterruptedReviews(
 ): UnrecordedApproval[] {
   const { config, store, context } = state
   const now = context.ports.clock.now()
-  // asked first: the steps below close some of the jobs that were under review when the service died
-  const together = store.listJobs(['reviewing']).length > 1
   const late = noticeForClosedJobs(state, now)
   const { finished: unconfirmed, unrecorded: fresh } = finishLoggedApprovals(state, now)
   const { finished: requesting, keep } = finishLoggedRequests(state, now)
   const unrecorded = [...late, ...fresh]
   const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep, ...held]
-  let givenUp = 0
   const interrupted = store.releaseInterrupted(
     now,
     (at) => localDay(at, config.schedule.timeZone),
     stuck,
-    {
-      maxCuts: MAX_INTERRUPTED_STARTS,
-      together,
-      reason: INTERRUPTED_REASON,
-      notification: (job) => {
-        givenUp++
-        return needsYouNotification(job, failureSentence(INTERRUPTED_REASON), now, false)
-      },
-    },
   )
-  if (givenUp > 0) {
-    logEvent(state, {
-      kind: 'review_failed',
-      repo: null,
-      number: null,
-      headSha: null,
-      detail: `${givenUp} ${givenUp === 1 ? 'review' : 'reviews'} given up: PRowlet stopped ${MAX_INTERRUPTED_STARTS} times while reviewing it`,
-    })
-  }
   if (unconfirmed > 0) {
     logEvent(state, {
       kind: 'review_requeued',
@@ -1046,7 +1023,7 @@ export async function claimAndReview(
     }
     // beside a big review, finding nothing that may run now is the ordinary end of a gap
     const heldBack = (aside.atOnce?.passed.size ?? 0) + (aside.atOnce?.resting.size ?? 0)
-    if (aside.beside === undefined && heldBack === 0 && store.aloneJobs().length === 0)
+    if (aside.beside === undefined && heldBack === 0)
       say(`${prefix}; no review: the queued pull requests are no longer to be reviewed`)
     return { code: EXIT_OK, ran: false }
   }
@@ -1149,7 +1126,6 @@ export async function claimAndReview(
       job,
       {
         ...scheduling.panelOptions(),
-        onPassStarted: () => settle(() => store.passStarted(job.jobId)),
         keptPasses: {
           version: context.ports.setup.version,
           now: () => clock.now(),

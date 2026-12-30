@@ -28,8 +28,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A commit with two files the disk keeps as one, or with a name it cannot store, is left to you as unreadable.
 - A file whose name begins with two dots is checked out like any other.
 - Installed packages hold an approval of a large pull request whatever the case of `node_modules`.
-- A review is given up, with a notice, after the service has stopped three times while that review ran alone. An
-  interruption never uses one of its tries.
 - A request for changes that stays because the second, deeper reading did not finish is said to stay, with what ends
   it, on the request, in the Comment and in your notice.
 - A request for changes sent just before the service died is taken back like any other once its problems are fixed.

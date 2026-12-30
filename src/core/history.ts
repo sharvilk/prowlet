@@ -88,9 +88,6 @@ export function engineReason(kind: EngineFailureKind): string {
   return `${ENGINE_REASON}${kind}`
 }
 
-/** The reason stored on a job that was under review, alone, each time the service died, `MAX_INTERRUPTED_STARTS` times. */
-export const INTERRUPTED_REASON = 'interrupted'
-
 /**
  * The reason stored on a job whose review ran past its budget: `engine:budget:<dollars>` with the budget
  * that was set, so the sentence can name it and a changed budget is told from the one that failed. No
@@ -138,9 +135,6 @@ function storedSentence(stored: string | null): string {
   if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
   if (stored === APPROVAL_UNRECORDED_REASON || stored === APPROVAL_UNTOLD_REASON) {
     return 'PRowlet stopped while approving this commit, may have approved it, and cannot watch that approval; open the pull request (the needs-you notice says what to do)'
-  }
-  if (stored === INTERRUPTED_REASON) {
-    return 'PRowlet stopped three times while it was reviewing this, so it is not started again by itself; run `prowlet review` to ask again'
   }
   if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
   const big = BIG_BUDGET_REASON.exec(stored)
