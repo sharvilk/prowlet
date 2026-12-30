@@ -1567,12 +1567,12 @@ function recorded(
   }
 }
 
-/** How a review took the request back: its problems are gone, or what is left of them can follow. */
+/** How a review took the request back: its problems are gone, or none of them is a reason to ask now. */
 type TookBack = 'gone' | 'can_follow'
 
-/** The history sentence of a review that took PRowlet's own request for changes back because what is left can follow. */
+/** The history sentence of a review that took PRowlet's own request for changes back because nothing it listed still asks. */
 const TOOK_BACK_LATER_EVENT =
-  'took back its request for changes: what is left of the problems it listed can follow after the merge'
+  'took back its request for changes: none of the problems it listed is a reason to ask for changes now'
 
 /** The history sentence of a review that took PRowlet's own request for changes back first. */
 const TOOK_BACK_EVENT =

@@ -15,8 +15,8 @@
 //   closed, not merged                 kept (it cannot merge); clear on a fix or your dismissal; after it has stayed
 //                                      closed for the retention time, settle the row and leave the review on GitHub
 //   told to stop (setting off, skip)   clear (stopped); settings unreadable: wait
-//   the newest review lets go          clear (fixed; can_follow when a later review answers that what is left can
-//                                      follow; owner_dismissed for your dismissals alone): see `mayTakeBack`
+//   the newest review lets go          clear (fixed; can_follow when a later review lists a problem as one that
+//                                      can follow and none asks; owner_dismissed for your dismissals alone): see `mayTakeBack`
 //   the head moved                     one re-review of the new head, after the quiet wait
 //   otherwise                          keep
 
@@ -472,7 +472,7 @@ export const CLEARED_LINES: Readonly<Record<ClearWhy, string>> = {
   owner_dismissed:
     'PRowlet took back its request for changes: you dismissed the findings it rested on',
   can_follow:
-    'PRowlet took back its request for changes: what is left of the problems it listed can follow after the merge',
+    'PRowlet took back its request for changes: none of the problems it listed is a reason to ask for changes now',
   stopped:
     'PRowlet took back its request for changes: it was told to stop requesting changes on this pull request',
 }

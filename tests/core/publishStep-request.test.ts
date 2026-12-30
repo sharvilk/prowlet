@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { ACCEPTED_RISK_SENTENCE } from '../../src/core/changeRequest.js'
+import { CLEARED_LINES } from '../../src/core/changeRequests.js'
+import { REQUEST_WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -1183,4 +1185,47 @@ describe('the accepted risk is named as the reason only when it is the reason', 
       assert.ok(!step.note.includes(ACCEPTED_RISK_SENTENCE.slice(0, -1)))
     })
   }
+})
+
+describe('a request taken back because nothing listed still asks', () => {
+  const KEY = fingerprintOf('src/a.ts', 'correctness', 'old problem')
+  const NOT_NOW = 'none of the problems it listed is a reason to ask for changes now'
+
+  it('says that, and not that they can follow the merge, above a list of what to fix first', async () => {
+    const t = build({
+      ...ASKS,
+      requestRow: { ...ROW, findingKeys: [KEY] },
+      outcome: outcomeOf({
+        kept: [
+          finding('o1', {
+            severity: 'major',
+            title: 'old problem',
+            mustFix: { must: false, why: 'x' },
+          }),
+        ],
+        earlier: {
+          entries: [
+            {
+              key: KEY,
+              title: 'old problem',
+              path: 'src/a.ts',
+              severity: 'major',
+              status: 'still',
+              cited: '',
+            },
+          ],
+        },
+      }),
+    })
+    await t.step()
+    assert.deepEqual(
+      t.cleared.map((c) => c.why),
+      ['can_follow'],
+    )
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`is taken back: ${NOT_NOW}.`), body)
+    assert.ok(t.tookBackLines.every((said) => said.endsWith(NOT_NOW)))
+    assert.ok(CLEARED_LINES.can_follow.endsWith(NOT_NOW))
+    assert.ok(REQUEST_WITHDRAW_MESSAGES.request_can_follow.includes(NOT_NOW))
+  })
 })

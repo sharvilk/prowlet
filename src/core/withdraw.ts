@@ -33,7 +33,7 @@ export const REQUEST_WITHDRAW_MESSAGES: Readonly<Record<RequestWithdrawReason, s
   request_owner_dismissed: takenBack('request', 'its owner dismissed the findings'),
   request_can_follow: takenBack(
     'request',
-    'what is left of its problems can follow after the merge',
+    'none of the problems it listed is a reason to ask for changes now',
   ),
   request_stopped: takenBack('request', 'it was told to stop'),
 }

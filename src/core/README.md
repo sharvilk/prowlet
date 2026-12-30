@@ -4517,7 +4517,7 @@ transaction). Until then nothing calls the review unposted: the page's detail ha
 author and no "the author has not seen it", and says PRowlet may have requested changes.
 
 **A listed problem that can follow.** A problem a later review still lists, answered "it can follow", is settled too,
-and the take-back says so (`can_follow`: "what is left of its problems can follow after the merge") in the dismissal,
+and the take-back says so (`can_follow`: "none of the problems it listed is a reason to ask for changes now") in the dismissal,
 the history, the next review's first lines and the request's row. "Nothing new at this level" is judged by the rule for
 making a request, so a new finding with no "must" does not hold a request.
 

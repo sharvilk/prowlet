@@ -771,7 +771,7 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
 const TOOK_BACK_LINES = {
   gone: 'The earlier request for changes is taken back: the problems it listed are not in this commit.',
   later:
-    'The earlier request for changes is taken back: what is left of the problems it listed can follow after the merge.',
+    'The earlier request for changes is taken back: none of the problems it listed is a reason to ask for changes now.',
 }
 
 function lead(input: ReviewTextInput): string {
