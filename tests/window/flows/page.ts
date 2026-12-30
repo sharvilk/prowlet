@@ -204,6 +204,17 @@ export class Page {
     })
   }
 
+  /**
+   * Switches reduced motion off and on once more. Beside other browsers Chrome now and then answers the media query
+   * with "reduce" and lets the animations that ran before go on; a rule missing from the style sheet fails both times.
+   */
+  async reducedMotionAgain(): Promise<void> {
+    await this.reducedMotion(false)
+    await sleep(150)
+    await this.reducedMotion(true)
+    await sleep(150)
+  }
+
   /** A screenshot of one element, scaled up, for looking at small drawings. */
   async shotOf(name: string, selector: string, scale = 1): Promise<void> {
     const box = await this.eval<{ x: number; y: number; width: number; height: number }>(

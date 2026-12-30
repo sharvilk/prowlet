@@ -213,11 +213,19 @@ flow('open', async ({ page }, step) => {
         `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? ''))`,
       )
     // a transition that had begun before may end, for two seconds; a named animation may not run at all
-    let all = await moves()
-    for (let i = 0; i < 20 && all.length > 0; i++) {
-      if (!all.every((one) => one.startsWith('transition of '))) break
-      await sleep(100)
-      all = await moves()
+    const settled = async (): Promise<string[]> => {
+      let all = await moves()
+      for (let i = 0; i < 20 && all.length > 0; i++) {
+        if (!all.every((one) => one.startsWith('transition of '))) break
+        await sleep(100)
+        all = await moves()
+      }
+      return all
+    }
+    let all = await settled()
+    if (all.length > 0) {
+      await page.reducedMotionAgain()
+      all = await settled()
     }
     assert.deepEqual(all, [], `still moves under reduced motion: ${all.join(', ')}`)
     await page.reducedMotion(false)
@@ -1765,11 +1773,16 @@ flow('brand', async ({ page }, step) => {
     await page.waitFor(`document.querySelector('#owl .owl-stage') !== null`, 'the page to open')
     for (const state of states) {
       await shapeOf(state)
-      await page
-        .waitFor(
+      const still = (): Promise<void> =>
+        page.waitFor(
           `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
           `the ${state} owl to stand still under reduced motion`,
         )
+      await still()
+        .catch(async () => {
+          await page.reducedMotionAgain()
+          await still()
+        })
         .catch(async (error: Error) => {
           const moving = await page.eval<string>(
             `matchMedia('(prefers-reduced-motion: reduce)').matches + ' ' + document.getElementById('owl').getAnimations({ subtree: true }).map((a) => (a.animationName ?? a.transitionProperty) + ' ' + a.playState + ' on ' + (a.effect.target.getAttribute('class') ?? '')).join(', ')`,
