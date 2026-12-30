@@ -383,6 +383,18 @@ describe('which findings a request rests on are settled, by the newest stored re
       ...(fixed.length === 0 ? {} : { coverage: answered(...fixed) }),
     })
 
+  it('only a later record lets a listed problem that can follow go', () => {
+    const follows = kept('A', { mustFix: { must: false, why: '' } })
+    for (const [jobId, standing] of [
+      [3, { open: 1, fixed: 0 }],
+      [7, { open: 1, fixed: 0 }],
+      [9, { open: 0, fixed: 0, later: 1 }],
+    ] as const) {
+      const row = { jobId: 7, findingKeys: [keyOf(follows)] }
+      assert.deepEqual(requestStandingFromRecord(row, record([follows], { jobId }), []), standing)
+    }
+  })
+
   it('a key an earlier review answered fixed counts as fixed when a checked later review no longer lists it', () => {
     const remembered = { ...own(a, b), fixedKeys: [keyOf(a)] }
     assert.deepEqual(requestStandingFromRecord(remembered, later([], true, b), []), {
@@ -629,6 +641,27 @@ describe('which findings a request rests on are settled, by the review being pub
       )
       assert.deepEqual(requestStandingFromPanel(remembered, panel), { open: 1, fixed: 1 })
     }
+  })
+
+  it('a key answered fixed and raised again is judged as the finding it is, not as fixed', () => {
+    const again = (mustFix?: { must: boolean; why: string }) => ({
+      earlier: { entries: [entry(key, 'fixed')] },
+      blocking: [
+        { id: 'F1', path: 'src/a.ts', category: 'security', title: 'a thing', mustFix } as never,
+      ],
+    })
+    const follows = again({ must: false, why: '' })
+    assert.deepEqual(fixedKeysAfter(rows(key), follows), [])
+    assert.deepEqual(requestStandingFromPanel(rows(key), follows), { open: 0, fixed: 0, later: 1 })
+    assert.deepEqual(requestStandingFromPanel(rows(key), again()), { open: 1, fixed: 0 })
+    // one the verifier refuted is not there again
+    const refuted = {
+      earlier: { entries: [entry(key, 'fixed')] },
+      dropped: [
+        { path: 'src/a.ts', category: 'security', title: 'a thing', verdict: 'refuted' } as never,
+      ],
+    }
+    assert.deepEqual(requestStandingFromPanel(rows(key), refuted), { open: 0, fixed: 1 })
   })
 
   it('only keys the request rests on are kept', () => {

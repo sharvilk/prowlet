@@ -528,6 +528,12 @@ describe('what a kept pass gives back', () => {
     assert.deepEqual((await again(calls))?.toolCalls, calls)
   })
 
+  it('the reads alone of a pass that also wrote a call to no tool', async () => {
+    const reads = [call('a/f.ts')]
+    const slip = { tool: 'json', path: null, offset: null, limit: null, ok: false, slip: true }
+    assert.deepEqual((await again([...reads, slip as ToolCall]))?.toolCalls, reads)
+  })
+
   it('nothing when a file it asked for and was not given has changed', async () => {
     const calls = [call('a/gone.ts', { ok: false })]
     assert.ok(await again(calls, { changed: ['b/f.ts'] }))

@@ -10,6 +10,7 @@ import { describe, it } from 'node:test'
 import { ACCEPTED_RISK_SENTENCE } from '../../src/core/changeRequest.js'
 import { CLEARED_LINES } from '../../src/core/changeRequests.js'
 import { REQUEST_WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -1168,9 +1169,12 @@ describe('the accepted risk is named as the reason only when it is the reason', 
   const cases: [string, Setup][] = [
     ['the owner turned requesting changes off', { requestSwitch: false }],
     ['it was turned off while the review ran', { requestSwitchLater: false }],
+    ['it was turned on while the review ran', { requestSwitch: false, requestSwitchLater: true }],
     ['an earlier request could not be taken back', { requestStuck: true }],
     ['the owner dismissed its request by hand', { ownerDismissed: true }],
     ['the repository does not ask for changes', { requestChanges: false }],
+    ['a request already stands', { requestRow: ROW }],
+    ['a request may be on its way', { requestRow: { ...ROW, state: 'writing', reviewId: null } }],
     [
       'the change adds a hidden character',
       { outcome: { ...outcomeOf({ kept: [accepted()] }), diff: hidden } },
@@ -1227,5 +1231,20 @@ describe('a request taken back because nothing listed still asks', () => {
     assert.ok(t.tookBackLines.every((said) => said.endsWith(NOT_NOW)))
     assert.ok(CLEARED_LINES.can_follow.endsWith(NOT_NOW))
     assert.ok(REQUEST_WITHDRAW_MESSAGES.request_can_follow.includes(NOT_NOW))
+  })
+})
+
+describe('a Comment held by a standing request', () => {
+  it('says that it stands once', async () => {
+    const t = build({
+      ...ASKS,
+      approve: true,
+      approvalSwitch: true,
+      requestRow: ROW,
+      outcome: outcomeOf({ kept: [nit()] }),
+    })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.equal(body.split(NOT_APPROVED_SENTENCES.request_standing).length, 2, body)
   })
 })

@@ -704,6 +704,9 @@ describe('a call to a name that is no tool', () => {
       ...known.map((name) => name.toLowerCase()),
       ...['mcp__x__y', 'MCP__json', 'run_command', 'Deploy', 'read', 'grep', 'web-search'],
       ...['Bash(json)', '{"Write"}', 'json.Bash', 'ls ', 'a1b', 'x'.repeat(41), '}'.repeat(41)],
+      // short names, a name spelt in pieces and one in another script may all be a tool
+      ...['sh', 'rm', 'cd', 'go', 'ba sh', 'B.a.s.h', 'W-r-i-t-e', 'json_output'],
+      ...['\u0438\u0441\u043f\u043e\u043b\u043d\u0438\u0442\u044c', 'x', 'json.sh', '\u0412ash'],
     ]
     for (const name of names) {
       assert.equal(forbiddenIn(name, unavailable(name)), 1, name)
@@ -737,6 +740,15 @@ describe('a call to a name that is no tool', () => {
     if (r.ok) return
     assert.equal(r.failure.toolCalls?.[0]?.slip, true)
     assert.equal(r.failure.toolCalls?.[0]?.forbidden, undefined)
+  })
+
+  it('is no slip in such a stream once any result of its id says the call worked', () => {
+    const rest = `${answered('t1', 'done', false)}\n${answered('t1', unavailable('json'))}`
+    const r = parseStream(ran(`${use('t1', 'json')}\n${rest}\n`))
+    assert.ok(!r.ok)
+    if (r.ok) return
+    assert.equal(r.failure.toolCalls?.[0]?.slip, undefined)
+    assert.equal(r.failure.toolCalls?.[0]?.forbidden, true)
   })
 })
 

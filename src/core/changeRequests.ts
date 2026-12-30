@@ -386,7 +386,7 @@ export function requestStandingFromRecord(
         : 'open'
     }
     if (found.every((finding) => setAside(finding, dismissal, noteIds))) return 'aside'
-    return record.jobId !== row.jobId && answeredLater(found, record.findings) ? 'later' : 'open'
+    return later && answeredLater(found, record.findings) ? 'later' : 'open'
   })
 }
 
@@ -427,7 +427,8 @@ export function requestStandingFromPanel(
 
 /**
  * Which of the findings a request rests on are fixed once this review is in: the ones it answered fixed with a cited fix,
- * and the ones an earlier review did, unless this review shows the finding again. A review is asked only about what the
+ * and the ones an earlier review did, unless this review shows the finding again (one it answered fixed and raised
+ * again under the same title is not fixed either). A review is asked only about what the
  * one before still listed, so without the earlier answers a problem fixed in one push would read as open after the next.
  */
 export function fixedKeysAfter(
@@ -440,14 +441,19 @@ export function fixedKeysAfter(
     ...(entry.alsoKeys ?? []),
   ]
   const answered = new Set(entries.filter((entry) => entry.status === 'fixed').flatMap(keysOf))
+  const found = [panel.blocking, panel.dropped, panel.nits].flatMap((list) => list ?? [])
+  const keyOf = (finding: (typeof found)[number]): string =>
+    fingerprintOf(finding.path, finding.category, finding.title)
   const shown = new Set([
     ...entries.filter((entry) => entry.status !== 'fixed').flatMap(keysOf),
-    ...[panel.blocking, panel.dropped, panel.nits]
-      .flatMap((list) => list ?? [])
-      .map((finding) => fingerprintOf(finding.path, finding.category, finding.title)),
+    ...found.map(keyOf),
   ])
+  // raised again by this very review and not refuted: it is judged as the finding it is, never as fixed
+  const again = new Set(found.filter((finding) => finding.verdict !== 'refuted').map(keyOf))
   return row.findingKeys.filter(
-    (key) => answered.has(key) || (row.fixedKeys?.includes(key) === true && !shown.has(key)),
+    (key) =>
+      (answered.has(key) && !again.has(key)) ||
+      (row.fixedKeys?.includes(key) === true && !shown.has(key)),
   )
 }
 

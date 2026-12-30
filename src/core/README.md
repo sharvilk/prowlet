@@ -1670,9 +1670,9 @@ stream shape, the per-pass 32 MiB output cap, the coverage rules and every failu
 
 A call to a name that is no tool at all is a **slip**, not a refused tool. Claude sometimes writes its answer as a
 call to `json` or `},{`; Claude Code answers "No such tool available" and the model goes on. It is a slip only when
-that is the answer and every run of letters and digits in the name is shorter than three characters or one of `json`,
-`xml`, `yaml`, `text`, `answer` or `output`; a name that begins `mcp__`, is over 40 characters, holds a known tool's
-name or names a lookup tool of the pass is not one. A slip holds nothing and is counted on the pass (`slips`). Any
+that is the answer and every run of letters and digits in the name (in any script) is one of `json`, `xml`, `yaml`,
+`text`, `answer` or `output`, or it has no such run; so `sh`, `ba sh` or a name in another script is a refused tool. A
+name over 40 characters, or one that names a lookup tool of the pass, is not a slip either. A slip holds nothing and is counted on the pass (`slips`). Any
 other call to a tool the pass was not given stays as above.
 
 The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPayload.ts`, `reminder.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
