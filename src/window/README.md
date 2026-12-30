@@ -139,8 +139,11 @@ a key will move, and each screen moved differently, so there is one rule for all
 
 - **What may scroll by itself:** the side menu as a whole when the window is too short for it, an open dialog, menu,
   the owl's panel or the narrow window's lists, a text field, and code, drawings and wide tables sideways.
-- **Side column.** Where it stands beside the main column and is no higher than what is left of the page, it stays in
-  view (`fitSide` in `app.js`, again when its height or the window changes); a higher one goes with the page.
+- **Side column.** Where it stands beside the main column and, with its folds closed, is no higher than what is left of
+  the page, it stays in view (`fitSide` in `app.js`, again when its height or the window changes); a higher one goes
+  with the page. A list opened in it (such as "List the files") does not send it away: what was clicked stays where it
+  is, and the list's end comes into view as the page is scrolled to its end. Near the end of the page the row is made
+  long enough for the opened column (`held`), so the page grows below instead of pushing the column up.
 - **Preview** of a group's page: it stays in view and is never higher than the page. What does not fit is cut, faded,
   with "The rest is on the pull request page." over its buttons (`fitPreview`).
 - **Where the page is.** A screen opens at its top, Back and Forward return to where it was left, and a live update

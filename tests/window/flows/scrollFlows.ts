@@ -307,6 +307,65 @@ export function scrollFlows(flow: Register): void {
         // and the check of the side column had long pages of every kind to look at
         assert.ok(stayed.size >= 6, `side columns that stayed in view: ${[...stayed].join(', ')}`)
       })
+      await step('a fold opened or closed in the side column stays under the pointer', async () => {
+        const wrong: string[] = []
+        let checked = 0
+        for (const [width, height] of SCROLL_SIZES.filter(([w]) => w >= 1024)) {
+          await page.viewport(width, height)
+          for (const [files, at_] of [
+            ['3 files', SCROLL_PULLS.asked],
+            ['45 files', SCROLL_PULLS.files],
+          ] as const) {
+            for (const place of ['900', '1e6']) {
+              // another screen in between, so that the page is new and its folds are closed
+              await show(page, '#/usage')
+              await show(page, pull(at_))
+              await page.eval(`document.getElementById('screen').scrollTop = ${place}`)
+              await sleep(100)
+              const where = `(() => {
+                const main = document.getElementById('screen').getBoundingClientRect()
+                const top = document.querySelector('#screen [data-section="files"] > summary').getBoundingClientRect().top
+                return [Math.round(top), top >= main.top && top < main.bottom - 10]
+              })()`
+              const [before, inView] = await page.eval<[number, boolean]>(where)
+              if (!inView) continue
+              checked += 1
+              const name = `${width}x${height}, ${files}, scrolled to ${place}`
+              for (const what of ['opened', 'drawn again', 'closed']) {
+                if (what === 'drawn again') {
+                  await page.eval(`(() => {
+                    document.querySelector('#screen > *').dataset.drawnBefore = 'yes'
+                    const real = Date.now.real ?? Date.now
+                    const ahead = (Date.now.ahead ?? 0) + 60000
+                    Date.now = Object.assign(() => real() + ahead, { real, ahead })
+                    document.dispatchEvent(new Event('visibilitychange'))
+                  })()`)
+                  await page.waitFor(`!document.querySelector('[data-drawn-before]')`, 'a redraw')
+                } else await click(page, '#screen [data-section="files"] > summary')
+                await sleep(200)
+                const [after] = await page.eval<[number, boolean]>(where)
+                if (Math.abs(after - before) > 4)
+                  wrong.push(`${name}: ${what}, the summary went from ${before} to ${after}`)
+                if (what !== 'drawn again') continue
+                // and the end of the open column can be reached
+                const under = await page.eval<number>(`(() => {
+                  const main = document.getElementById('screen')
+                  const was = main.scrollTop
+                  main.scrollTop = main.scrollHeight
+                  const side = main.querySelector('.column-side')
+                  const by = side.lastElementChild.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom
+                  main.scrollTop = was
+                  return Math.round(by)
+                })()`)
+                if (under > 1) wrong.push(`${name}: ${under} px of the column cannot be reached`)
+              }
+            }
+          }
+        }
+        if (wrong.length > 0) console.log(wrong.map((w) => `      ${w}`).join('\n'))
+        assert.equal(wrong.length, 0, `${wrong.length} problems, the first: ${wrong[0]}`)
+        assert.ok(checked >= 8, `only ${checked} places had the summary in view`)
+      })
       await step('a live update moves neither the page nor the side column', async () => {
         let ahead = 0
         let rows = 0

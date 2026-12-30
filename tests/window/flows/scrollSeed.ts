@@ -28,6 +28,7 @@ export const SCROLL_PULLS = {
   asked: { repo: 'acme/api', number: 1001 },
   draft: { repo: 'acme/api', number: 1002 },
   questions: { repo: 'acme/api', number: 1003 },
+  files: { repo: 'acme/api', number: 1004 },
 }
 
 export const SCROLL_DRAFTS = [
@@ -132,6 +133,24 @@ export async function seedScroll(
     },
     NEEDS_YOU_SUMMARIES.sensitive_files,
     QUESTIONS_REVIEW,
+  )
+  // enough files read that the side column's list is far higher than any window here
+  needsYou(
+    {
+      ...SCROLL_PULLS.files,
+      n: 1004,
+      title: 'Move the order steps into their own files',
+      author: 'riley',
+      ageMin: 53,
+      coverage: {
+        readInFull: Array.from({ length: 45 }, (_, i) => `src/orders/steps/step${i}.ts`),
+        diffOnly: [],
+        deleted: [],
+        binary: [],
+      },
+    },
+    NEEDS_YOU_SUMMARIES.sensitive_files,
+    MIXED_REVIEW,
   )
   draft(
     { repo: 'acme/api', n: 1002, title: 'Keep the cart after sign-in', author: 'noor', ageMin: 41 },

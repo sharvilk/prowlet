@@ -399,19 +399,47 @@ function placeField(element, place) {
 }
 
 /**
- * Lets the side column stay in view while the page scrolls, where it stands beside the main column and is no higher than
- * what is left of the page under a pull request's tabs; a higher one goes with the page. It never scrolls by itself.
+ * Lets the side column stay in view while the page scrolls, where it stands beside the main column and, with its folds
+ * closed, is no higher than what is left of the page under a pull request's tabs; a higher one goes with the page. It
+ * never scrolls by itself, and a list the reader opens in it does not send it away: what is below the foot of the
+ * window comes into view as the page reaches its end.
+ *
+ *   held: where a click on a fold found the column, from the top of the two columns. Near the end of the page a column
+ *   that grows would be pushed up; the row is made long enough instead, so the page grows below it.
  */
+let held = null
 function fitSide() {
+  const columns = screen.querySelector('.columns')
   const side = screen.querySelector('.column-side')
   const main = screen.querySelector('.column-main')
   if (side === null || main === null) return
   const stuck = screen.querySelector('.pr-tabrow')?.offsetHeight ?? 0
+  const opened = [...side.querySelectorAll('details[open]')].reduce(
+    (sum, fold) => sum + fold.offsetHeight - fold.querySelector('summary').offsetHeight,
+    0,
+  )
   const stays =
-    side.offsetLeft > main.offsetLeft && side.offsetHeight + stuck <= screen.clientHeight - 8
+    side.offsetLeft > main.offsetLeft &&
+    side.offsetHeight - opened + stuck <= screen.clientHeight - 8
   side.classList.toggle('stays', stays)
   side.style.top = stays ? `${stuck}px` : ''
+  columns.style.gridTemplateRows =
+    stays && held !== null ? `minmax(${held + side.offsetHeight}px, auto)` : ''
 }
+// before the fold opens or closes, so that the column is measured where the reader sees it
+screen.addEventListener(
+  'click',
+  (event) => {
+    const summary = event.target instanceof window.Element && event.target.closest('summary')
+    const side = summary ? summary.closest('.column-side') : null
+    if (side === null) return
+    held = side.getBoundingClientRect().top - side.parentElement.getBoundingClientRect().top
+  },
+  true,
+)
+window.addEventListener('resize', () => {
+  held = null
+})
 // what a screen holds changes its height without a redraw (a fold opened, a window resized)
 const sideWatch = new window.ResizeObserver(() => fitSide())
 function watchSide() {
@@ -471,12 +499,12 @@ function show(nodes, { moveFocus }) {
     const input = screen.querySelector('#ask-input')
     if (input.value !== askState().draft) input.value = askState().draft
   } else screen.replaceChildren(...elements)
-  // an open section makes the page longer, so they come before the place
+  // an open section and a held side column make the page longer, so they come before the place
   placeFolds(folds)
+  watchSide()
   if (!moveFocus) screen.scrollTop = top
   placeAskScroll(scrolled)
   const placed = screen.scrollTop
-  watchSide()
   fitPreview()
   markBusy()
   if (moveFocus) {
@@ -1081,6 +1109,7 @@ async function navigate() {
   closeOverlays()
   if (drawnHash !== null) scrolls.leave(drawnHash, screen.scrollTop)
   drawnHash = null
+  held = null
   // only Back and Forward bring a screen back where it was left; a click opens it at the top
   restore = scrolls.arrive(location.hash, history.state)
   history.replaceState(SEEN_ENTRY, '')
@@ -1292,6 +1321,7 @@ function showTabFromItsStart() {
 function selectTab(name) {
   if (!canSelectTab(last, location.hash, tab, name)) return false
   tab = name
+  held = null
   showNotice(null)
   copyField.hidden = true
   const now = Date.now()
