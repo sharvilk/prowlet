@@ -99,7 +99,8 @@ const FINDERS = ['trace', 'correctness', 'intent', 'security', 'scrutiny']
 const OTHERS = ['topup', 'followup', 'cross', 'verifier', 'tiebreak']
 
 // The sha-256 of each prompt as it was before the notes existed, for the inputs above. The follow-up prompt has
-// changed since on its own account, and its value with it; so have the prompts that carry the shape of a finding.
+// changed since on its own account, and its value with it; so have the prompts that carry the shape of a finding, and
+// the refuter's when what it is told a finding rests on changed.
 const BEFORE: Record<string, string> = {
   trace: '1e81af18ebb5ff97390194e2bff45a808ea07f46295e0e9a6b0620c3cd0ce3f6',
   correctness: '6bf55023308c5ae04bda387b47c88ecd8c053d06a51fb1d2bb4fe561876adea7',
@@ -107,9 +108,9 @@ const BEFORE: Record<string, string> = {
   security: 'df7aa505deffec5733651142ad72f3f33f69db2cc2a660fde137fdaf08cb0589',
   scrutiny: 'db0dc1419fcf3e0fe97d98fb602310ca328b3ff2dba573b7c18243a26e77804f',
   topup: 'c243e2142b25e1e87791477b0eee5fb737a0d4f8370e399fa1fdae1aa73ba878',
-  followup: '189909181e7b8e2b14b9f2e4876e770ae6bdbe759978fa7b8b30d750ab9ea763',
+  followup: '6d4062f0ad8b7b27b77ed22e3c178e93e7c7a287d3d1ec2f3f7076121d7d411e',
   cross: '980494b43448c4eddf6ab31336e023de1b81bd03e152ef00bba87785cb36e22a',
-  verifier: '02cfb600fe0e9abe229b25f4f388c71d1bb49b0b6aec4f1f8f98afa9c3d33b4d',
+  verifier: 'bf6335d794359379bd45c42d2c75a9afbc576167dd76cef0ba336fcd7fe03b59',
   tiebreak: 'ea9657fc73716c062b12910538313906d324a459e364836b86fd3e668e81d4d5',
 }
 const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
