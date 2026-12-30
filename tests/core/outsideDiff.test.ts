@@ -337,8 +337,7 @@ describe('a whole review with a finding outside the diff', () => {
       (posted.comments ?? []).map((c) => c.path),
       ['src/a.ts'],
     )
-    assert.match(posted.body, /: No such file at this commit$/m)
-    assert.doesNotMatch(posted.body, /docs\/missing/, 'a name the commit lacks is not repeated')
+    assert.match(posted.body, /No such file at this commit: `docs\/missing\.md`$/m)
     assert.doesNotMatch(posted.body, /blob\/[0-9a-f]+\/docs/)
   })
 
@@ -349,6 +348,7 @@ describe('a whole review with a finding outside the diff', () => {
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(body.includes('The new page is missing'), body)
+    assert.match(body, /: No such file at this commit$/m)
     assert.ok(!body.includes(words), body)
   })
 
@@ -357,8 +357,7 @@ describe('a whole review with a finding outside the diff', () => {
     const t = build({ publish: 'draft', outcome: { panel: run.panel, diff: run.diff } })
     await t.step()
     const draft = t.w.created()[0]
-    assert.match(draft?.body ?? '', /: No such file at this commit$/m)
-    assert.doesNotMatch(draft?.body ?? '', /docs\/missing/)
+    assert.match(draft?.body ?? '', /No such file at this commit: `docs\/missing\.md`$/m)
     assert.deepEqual(draft?.comments ?? [], [])
   })
 
@@ -417,8 +416,7 @@ describe('reading the record of a finding outside the diff', () => {
     const text = detail?.forAuthor ?? ''
     const link = fileAddress('acme/api', HEAD, 'docs/guide.md')
     assert.ok(text.includes(`(Not in the changed files: [\`docs/guide.md\`](${link}))`), text)
-    assert.ok(text.includes('(No such file at this commit)'), text)
-    assert.ok(!text.includes('docs/missing'), text)
+    assert.ok(text.includes('(No such file at this commit: `docs/missing.md`)'), text)
     assert.equal(authorMarkdown(detail?.findings ?? [], HEAD, 'acme/api'), text)
   })
 
@@ -696,9 +694,10 @@ describe('a path that is nearly a changed file, or names nothing', () => {
     const t = build({ publish: 'post', outcome: { panel: result.panel, diff: result.diff } })
     await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    // three names the commit lacks: said as missing, and the names (in the titles only) not repeated as places
-    assert.equal(body.split(': No such file at this commit\n').length - 1, 3, body)
     for (const words of [
+      'No such file at this commit: `a.ts`\n',
+      'No such file at this commit: `Docs/Guide.md`\n',
+      'No such file at this commit: `docs/gu\u0456de.md`\n',
       'A folder, not a file: `docs`\n',
       'Not in the changed files: [guide.md](',
     ]) {

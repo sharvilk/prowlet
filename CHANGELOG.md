@@ -61,9 +61,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A diff with very many files is read much sooner.
 
-- A finding about a file the commit does not have no longer repeats the name in the review or in the text for the author:
-  it says "No such file at this commit". The name is the model's own words; `prowlet findings` and the window still
-  show it.
+- A finding whose place is no file's name but a sentence no longer repeats it in the review or in the text for the
+  author: it says "No such file at this commit". `prowlet findings` and the window still show it.
 
 - A review asks Claude to run without your hooks (`disableAllHooks` in the settings it passes), which would otherwise
   run your commands inside the pull request's checkout. Hooks your organisation manages still run.

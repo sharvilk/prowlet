@@ -40,12 +40,19 @@ export function outsideLabel(outside: OutsideDiff): string {
   return outside.folder === true ? 'A folder, not a file:' : 'No such file at this commit:'
 }
 
+/** A name as files are named: letters, digits and the marks paths use, with no space. */
+const FILE_NAME = /^[\p{L}\p{N}_.@+~#=,()[\]/-]{1,300}$/u
+
 /**
- * Whether the path may be said where others read it: the commit holds a file or folder of that name, or the diff
- * does. Any other is only the model's words, which need not be a path at all, and is left out.
+ * Whether the path may be said where others read it: the commit holds a file or folder of that name, or the diff does,
+ * or it is a file's name, as in a finding that says a file is missing. Any other is only the model's words, a
+ * sentence perhaps, and is left out.
  */
-export const placeNamed = (outside: OutsideDiff): boolean =>
-  outside.exists || outside.folder === true || outside.deleted === true
+export const placeNamed = (path: string, outside: OutsideDiff): boolean =>
+  outside.exists ||
+  outside.folder === true ||
+  outside.deleted === true ||
+  (FILE_NAME.test(path) && isPlainPath(path))
 
 /** What a posted text says instead of a place whose name is left out. */
 export const NO_PLACE = 'No such file at this commit'
@@ -99,7 +106,7 @@ export function outsideMarkdown(
   repo: string,
   commit: string,
 ): string {
-  if (!placeNamed(finding.outside)) return NO_PLACE
+  if (!placeNamed(finding.path, finding.outside)) return NO_PLACE
   const linked = finding.outside.exists === true && isPlainPath(finding.path)
   return `${outsideLabel(finding.outside)} ${linked ? `[${shownPath}](${fileAddress(repo, commit, finding.path)})` : shownPath}`
 }

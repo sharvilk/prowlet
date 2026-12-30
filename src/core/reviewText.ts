@@ -285,8 +285,8 @@ type Places = {
 /** A file and its lines, linked to them at the commit that was read when there is such a file there. */
 function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string {
   const { path, line, endLine, outside } = place
-  // a name neither the commit nor the diff holds is not repeated
-  if (outside !== undefined && !placeNamed(outside)) return NO_PLACE
+  // words that are no file's name are not repeated as a place
+  if (outside !== undefined && !placeNamed(path, outside)) return NO_PLACE
   const end = line !== null && endLine !== null && endLine > line ? endLine : null
   const lines = line === null ? '' : `:${line}${end === null ? '' : `-${end}`}`
   const text = named(`${at.name(path)}${lines}`)

@@ -8117,9 +8117,10 @@ change. Such a finding is kept beside the others.
    nothing ─► "No such file at this commit: <path>"  (another case or look-alike letters included)
 ```
 
-In a posted or pasted text (a review's body, the text for the author) the path is said only when the reviewed commit
-holds a file or folder of that name, or the diff does (it deletes the file). Any other is only the model's words, which
-need not be a path at all: the finding stays and reads "No such file at this commit", with no name. The owner's own
+In a posted or pasted text (a review's body, the text for the author) the path is said when the reviewed commit holds a
+file or folder of that name, when the diff does (it deletes the file), or when it is written as a file's name, with no
+space (`placeNamed`), as in a finding that says a file is missing. Any other is only the model's words, a sentence
+perhaps: the finding stays and reads "No such file at this commit", with no name. The owner's own
 views (`prowlet findings`, the terminal screen, the window) and the record keep the name.
 
 A plain path is relative and inside the repository: no `.`, `..`, `.git`, empty or space-padded segment, no `\`, `:`,
