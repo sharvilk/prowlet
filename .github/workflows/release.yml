@@ -18,7 +18,7 @@ name: Release
 #     |                         |
 #     +------------+------------+--> publish needs all three (ci-gate, release-gate, verify)
 #
-# `ci-gate` reads the check runs of the tagged commit and fails unless the latest run of each of the four CI checks
+# `ci-gate` reads the check runs of the tagged commit and fails unless the latest GitHub Actions run of each of the four CI checks
 # (Node 22 and 24 on Linux, macOS, the leak scan) succeeded: macOS is not a required check for a merge, so this is
 # where a release insists on it. When the macOS check is missing or was starved of a runner, start it on the tag
 # (`gh workflow run macos.yml --ref <tag>`) and, once it passed, re-run the failed release job. It uses no checkout and no dependency.
@@ -65,9 +65,10 @@ jobs:
         run: |
           # A cancelled run says nothing about the commit: macOS starts again when GitHub had no Mac free, and such a
           # run may end after one that passed. A failure still counts, and with cancelled runs alone the check is missing.
+          # Only GitHub Actions' own check runs count: any app with checks access can post one under the same name.
           gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" > "$RUNNER_TEMP/checks.json"
           for name in "build & test (node 22)" "build & test (node 24)" "build & test (macOS)" "leak scan (tracked files)"; do
-            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed" and .conclusion != "cancelled")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
+            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .app.slug == "github-actions" and .status == "completed" and .conclusion != "cancelled")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
             if [ "$conclusion" != success ]; then
               echo "::error::the check \"$name\" is $conclusion on $SHA, not success: fix or re-run it on that commit (macOS: gh workflow run macos.yml --ref <this tag>), then re-run this job"
               exit 1

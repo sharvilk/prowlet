@@ -11,7 +11,7 @@ npm command for a normal release. The pipeline is `.github/workflows/release.yml
                                                       │
                           git tag v<version> <merge sha>, pushed
                                                       │
- ci-gate (checks: read)         the latest run of each CI check on the tagged commit is a success, macOS included;
+ ci-gate (checks: read)         the latest GitHub Actions run of each CI check on the commit passed, macOS included;
                                 publish needs it
  release-gate (contents: read)  the `release` environment has the owner as its only required reviewer (self-review
                                 allowed), no admin bypass,

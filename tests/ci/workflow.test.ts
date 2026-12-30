@@ -810,7 +810,7 @@ describe('release.yml', () => {
     }
     assert.match(
       gate,
-      /select\(\.name == \$n and \.status == "completed" and \.conclusion != "cancelled"\)\] \| sort_by\(\.completed_at\) \| last/,
+      /select\(\.name == \$n and \.app\.slug == "github-actions" and \.status == "completed" and \.conclusion != "cancelled"\)\] \| sort_by\(\.completed_at\) \| last/,
     )
     assert.match(gate, /if \[ "\$conclusion" != success \]; then/)
     for (const line of runScripts(code(gate))) assert.doesNotMatch(line, /\$\{\{/, line)
@@ -821,8 +821,19 @@ describe('release.yml', () => {
     const MAC = 'build & test (macOS)'
     const others = ['build & test (node 22)', 'build & test (node 24)', 'leak scan (tracked files)']
 
-    /** The gate's exit code and words when macOS ended as `mac` says, in that order. */
-    async function judged(mac: (string | null)[]) {
+    type CheckRun = { name: string; conclusion: string | null; app: { slug: string } }
+    // a real, recorded answer of GitHub for a commit of main, cut to the fields the gate reads and their neighbours
+    const REAL = (
+      JSON.parse(
+        readFileSync(join(ROOT, 'tests', 'fixtures', 'release', 'check-runs.json'), 'utf8'),
+      ) as { check_runs: CheckRun[] }
+    ).check_runs
+
+    /**
+     * The gate's exit code and words when macOS ended as `mac` says, in that order; `answer` replaces the whole list
+     * of check runs.
+     */
+    async function judged(mac: (string | null)[], answer?: unknown[]) {
       const dir = mkdtempSync(join(tmpdir(), 'prowlet-ci-gate-'))
       try {
         const run = (name: string, conclusion: string | null, minute: number) => ({
@@ -830,12 +841,13 @@ describe('release.yml', () => {
           status: conclusion === null ? 'in_progress' : 'completed',
           conclusion,
           completed_at: conclusion === null ? null : `2026-01-01T00:${10 + minute}:00Z`,
+          app: { slug: 'github-actions' },
         })
         const check_runs = [
           ...others.map((name) => run(name, 'success', 0)),
           ...mac.map((conclusion, at) => run(MAC, conclusion, at + 1)),
         ]
-        writeFileSync(join(dir, 'answer'), JSON.stringify({ check_runs }))
+        writeFileSync(join(dir, 'answer'), JSON.stringify({ check_runs: answer ?? check_runs }))
         writeFileSync(join(dir, 'gh'), '#!/bin/bash\ncat "$RUNNER_TEMP/answer"\n', { mode: 0o755 })
         const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
           cwd: dir,
@@ -861,6 +873,31 @@ describe('release.yml', () => {
         ['success', null],
       ])
         assert.equal((await judged(mac)).code, 0, String(mac))
+    })
+
+    it('passes the recorded answer, whose check runs all come from GitHub Actions', async () => {
+      const { code: exit, said } = await judged([], REAL)
+      assert.equal(exit, 0, said)
+      assert.equal(said.match(/: success$/gm)?.length, 4)
+    })
+
+    it('counts no check run of another app, whatever its name and however late it passed', async () => {
+      // made up: the same names, all passing, posted by an app that is not GitHub Actions
+      const forged = REAL.map((run) => ({
+        ...run,
+        conclusion: 'success',
+        completed_at: '2030-01-01T00:00:00Z',
+        app: { slug: 'some-other-app' },
+      }))
+      const alone = await judged([], forged)
+      assert.equal(alone.code, 1)
+      assert.match(alone.said, /is missing/)
+      const failed = REAL.map((run) =>
+        run.name === MAC && run.conclusion === 'success' ? { ...run, conclusion: 'failure' } : run,
+      )
+      const over = await judged([], [...failed, ...forged])
+      assert.equal(over.code, 1)
+      assert.match(over.said, /macOS\)\\?" is failure/)
     })
 
     it('refuses when macOS is missing, only cancelled, or failed last', async () => {
