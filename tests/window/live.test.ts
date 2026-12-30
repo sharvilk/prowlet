@@ -219,15 +219,15 @@ describe('the status bar says how fresh it is', () => {
     assert.equal(render.ageWords(2 * 3_600_000), '2 h ago')
   })
 
-  it('shows the last GitHub check and when the window last heard from the service', () => {
+  it('shows the last GitHub check, and nothing about the age of the page while it is current', () => {
     const text = bar({}, { now: NOW, readAt: NOW - 3000, stale: false })
-    assert.match(text, /GitHub checked 40 s ago\|Updated just now/)
-    assert.doesNotMatch(text, /Stale/)
+    assert.match(text, /GitHub checked 40 s ago/)
+    assert.doesNotMatch(text, /Updated|Not up to date|Could not read/)
   })
 
-  it('says stale, with the age of the last read, once a poll failed', () => {
+  it('says it is not up to date, with the age of the last read, once a poll failed', () => {
     const text = bar({}, { now: NOW, readAt: NOW, fullReadAt: NOW - 24_000, stale: true })
-    assert.match(text, /GitHub checked 40 s ago\|Stale: last read 24 s ago/)
+    assert.match(text, /GitHub checked 40 s ago\|Not up to date: last read 24 s ago/)
     const node = find(
       render.statusBarView(health, {
         now: NOW,
@@ -240,10 +240,10 @@ describe('the status bar says how fresh it is', () => {
     assert.match(String(node?.attrs['class']), /sb-warn/)
   })
 
-  it('keeps the stale age of the last full read, whatever a poll since then moved', () => {
+  it('keeps the age of the last full read, whatever a poll since then moved', () => {
     const view = { now: NOW, readAt: NOW - 1000, fullReadAt: NOW - 90_000, stale: true }
-    assert.match(bar({}, view), /Stale: last read 1 min ago/)
-    assert.match(bar({}, { ...view, fullReadAt: null }), /Stale: last read never/)
+    assert.match(bar({}, view), /Not up to date: last read 1 min ago/)
+    assert.match(bar({}, { ...view, fullReadAt: null }), /Not up to date: last read never/)
     let poll = render.readSucceeded(render.newPoll(), NOW - 90_000)
     poll = render.pulseSucceeded(poll, 'm1', NOW - 1000).poll
     assert.equal(poll.fullReadAt, NOW - 90_000)
@@ -260,8 +260,8 @@ describe('the status bar says how fresh it is', () => {
     }
     const words = bar({}, fresh)
     assert.match(words, /^Running\|/)
-    assert.doesNotMatch(words, /Not reachable|Stale/)
-    assert.match(words, /Could not read the page: retrying/)
+    assert.doesNotMatch(words, /Not reachable|Not up to date/)
+    assert.match(words, /Could not read this page, trying again/)
     const node = find(render.statusBarView(health, fresh), 'sb-fresh')
     assert.match(String(node?.attrs['class']), /sb-warn/)
     // the poll failing outranks it
@@ -273,14 +273,14 @@ describe('the status bar says how fresh it is', () => {
       now: NOW,
       readAt: NOW,
       fullReadAt: NOW,
-      stale: false,
+      stale: true,
     })
     const classes = (node: Node | undefined) => String(node?.attrs['class'])
     assert.equal(classes(find(view, 'sb-fresh')).includes('sb-checked'), false)
     assert.match(classes(find(view, 'sb-checked')), /sb-checked/)
   })
 
-  it('says "Not reachable" in amber instead of "Running" while the last poll failed, and keeps the stale age', () => {
+  it('says "Not reachable" in amber instead of "Running" while the last poll failed, and keeps the age of the page', () => {
     const stale = { now: NOW, readAt: NOW, fullReadAt: NOW - 24_000, stale: true }
     const view = render.statusBarView(health, stale)
     const state = find(view, 'sb-state')
@@ -288,7 +288,7 @@ describe('the status bar says how fresh it is', () => {
     const words = bar({}, stale)
     assert.match(words, /^Not reachable\|/)
     assert.doesNotMatch(words, /Running/)
-    assert.match(words, /Stale: last read 24 s ago/)
+    assert.match(words, /Not up to date: last read 24 s ago/)
     // a fresh read, or no freshness at all, still says what the health block says
     assert.match(bar({}, { now: NOW, readAt: NOW - 1000, stale: false }), /^Running\|/)
     assert.match(bar({}, null), /^Running\|/)
@@ -306,18 +306,10 @@ describe('the status bar says how fresh it is', () => {
     assert.doesNotMatch(off, /GitHub check/)
   })
 
-  it('names a failed job as one that is not retried, and the sentence says how it differs from the Failed list', () => {
-    const text = bar({ queue: { reviewing: 0, queued: 0, backlog: 0, failed: 2 } }, null)
-    assert.match(text, /2 failed jobs/)
-    assert.match(
-      bar({ queue: { reviewing: 0, queued: 0, backlog: 0, failed: 1 } }, null),
-      /1 failed job(?!s)/,
-    )
-    const seg = render
-      .statusBarView({ ...health, queue: { reviewing: 0, queued: 0, backlog: 0, failed: 2 } })
-      .find((n) => typeof n !== 'string' && texts([n]).join('') === '2 failed jobs') as Node
-    assert.match(String(seg.attrs['title']), /not being retried/)
-    assert.match(String(seg.attrs['title']), /last 24 hours/)
+  it('counts what is in line, and no failed jobs: the Failed list counts those of the last 24 hours', () => {
+    const text = bar({ queue: { reviewing: 0, queued: 3, backlog: 9, failed: 8 } }, null)
+    assert.match(text, /3 in line/)
+    assert.doesNotMatch(text, /failed|backlog/i)
   })
 
   it('says a running review is running, and since when', () => {

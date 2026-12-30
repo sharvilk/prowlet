@@ -1196,10 +1196,11 @@ const FINISHED_FIGURES = {
   comments: (doc) => {
     const each = newestOfEach(doc.rows)
     const is = (word) => each.filter((r) => r.since?.word === word).length
-    const open = each.filter((r) => r.since && !SETTLED.has(r.since.word))
+    // one PRowlet has not looked at again is open as far as anything says: it was when it was reviewed
+    const open = each.filter((r) => !SETTLED.has(r.since?.word))
     const fix = open.filter((r) => mustFix(r.counts) > 0).length
     return [
-      { label: 'Still open', value: number(open.length), note: 'commented, not merged yet' },
+      { label: 'Still open', value: number(open.length), note: 'not seen merged or closed' },
       { label: 'Merged', value: number(is('merged')), note: 'since the comments' },
       {
         label: 'Approved since',
@@ -1234,7 +1235,7 @@ const FINISHED_FIGURES = {
       },
       {
         label: 'To fix first',
-        value: number(doc.rows.reduce((sum, r) => sum + mustFix(r.counts), 0)),
+        value: number(each.reduce((sum, r) => sum + mustFix(r.counts), 0)),
         note: 'blockers and majors found',
       },
     ]
@@ -1243,7 +1244,6 @@ const FINISHED_FIGURES = {
 
 /** The figures of a list that says nothing of what happened since: how much there is and what it took. */
 function plainFigures(doc) {
-  const costs = doc.rows.flatMap((r) => (typeof r.costUsd === 'number' ? [r.costUsd] : []))
   return [
     { label: 'Reviews', value: number(doc.total), note: 'in the last 24 hours' },
     {
@@ -1256,12 +1256,27 @@ function plainFigures(doc) {
       value: number(distinct(doc.rows, (r) => r.repo)),
       note: 'they are in',
     },
-    {
-      label: 'Used',
-      value: dollars(costs.reduce((sum, c) => sum + c, 0)),
-      note: 'at API prices, not a bill',
-    },
+    usedFigure(doc),
   ]
+}
+
+/** What the listed reviews cost: a plus when it is at least that much, and a dash when no cost is known at all. */
+function usedFigure(doc) {
+  const costs = doc.rows.flatMap((r) => (typeof r.costUsd === 'number' ? [r.costUsd] : []))
+  if (doc.rows.length > 0 && costs.length === 0)
+    return { label: 'Used', value: '–', note: 'no cost was reported' }
+  const unreported = costs.length < doc.rows.length || doc.rows.some((r) => r.costPartial === true)
+  const why = unreported
+    ? 'Claude did not report the cost of every step.'
+    : doc.truncated
+      ? 'only the listed reviews are counted.'
+      : null
+  return {
+    label: 'Used',
+    value: `${dollars(costs.reduce((sum, c) => sum + c, 0))}${why === null ? '' : '+'}`,
+    note: 'at API prices, not a bill',
+    title: why === null ? null : `At least this much: ${why}`,
+  }
 }
 
 const finishedStrip = (list, doc) =>

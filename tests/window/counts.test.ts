@@ -1,5 +1,5 @@
 // What the window's labels and counts say: the repository rows in the sidebar open what waits in them, a list row says
-// when its pull request is queued or being reviewed again, Activity says its chips count only the newest rows, and a
+// when its pull request is queued or being reviewed again, Activity says when it holds only the newest entries, and a
 // missing figure says why it is missing.
 
 import assert from 'node:assert/strict'
@@ -103,21 +103,18 @@ describe('Activity', () => {
     detail: 'x',
   })
 
-  it('says what its chips count, and that only the newest rows were read when older ones were left out', () => {
+  it('says these are the newest entries when older ones were left out, and only then', () => {
     const cut = said(
       screens.activityView({ zone: 'UTC', activity: [act(1), act(2)], truncated: true }, NOW),
     )
-    assert.match(
-      cut,
-      /Only the newest 2 rows are read, and each chip counts its rows among those\./,
-    )
+    assert.match(cut, /These are the newest 2 entries\./)
+    assert.match(cut, /All2/)
+    assert.match(cut, /in the newest 2 entries/)
     const whole = said(
       screens.activityView({ zone: 'UTC', activity: [act(1)], truncated: false }, NOW),
     )
-    assert.match(whole, /Each chip counts its rows among the 1 read\./)
-    assert.match(whole, /A dropped review counts under Notices\./)
-    assert.match(cut, /A dropped review counts under Notices\./)
-    assert.doesNotMatch(whole, /Only the newest/)
+    assert.match(whole, /All1/)
+    assert.doesNotMatch(whole, /These are the newest/)
   })
 })
 
@@ -145,9 +142,9 @@ describe('a figure that is missing', () => {
   it('says nothing ran when no attempt did, and that Claude Code did not report it when attempts ran without a figure', () => {
     const none = said(screens.usageView(doc(totals()), NOW))
     assert.match(none, /Todaynone yet/)
-    assert.doesNotMatch(none, /Claude Code did not report it/)
+    assert.doesNotMatch(none, /Todaynot reported|tokens not reported/)
     const silent = said(screens.usageView(doc(totals({ attempts: 2 })), NOW))
-    assert.match(silent, /Todaynot reportedClaude Code did not report it/)
+    assert.match(silent, /Todaynot reported0 reviews · tokens not reported/)
   })
 
   it('gives each period its window in a tooltip', () => {
@@ -155,7 +152,8 @@ describe('a figure that is missing', () => {
     const titles: string[] = []
     const visit = (n: Node | string): void => {
       if (typeof n === 'string') return
-      if (String(n.attrs['class']).split(' ').includes('kpi')) titles.push(String(n.attrs['title']))
+      if (String(n.attrs['class']).split(' ').includes('strip-cell'))
+        titles.push(String(n.attrs['title']))
       n.children.forEach(visit)
     }
     view.forEach(visit)

@@ -125,19 +125,13 @@ describe('the list of repositories', () => {
       problem: null,
     })
     const text = said(view)
-    assert.ok(text.includes('told to every review of its repository'))
+    assert.ok(text.includes('Every review of the repository is told its notes.'))
     assert.ok(
-      text.includes('It may set a finding aside, but never one about security.'),
-      'the first sentence',
+      text.includes('A note can set a finding aside, but never one about security.'),
+      'what a note cannot do',
     )
-    assert.ok(
-      text.includes(
-        'That includes findings on security-sensitive files, and in any file where the same review found a security problem.',
-      ),
-      'the second sentence',
-    )
+    assert.ok(text.includes('Open a repository to add or remove its notes.'))
     assert.ok(text.includes('prowlet remember <owner/repo> "<fact>"'))
-    assert.ok(text.includes('prowlet memory remove <id>'))
     const links = flat(view).filter((n) => n.tag === 'a')
     assert.deepEqual(
       links.map((a) => a.attrs['href']),
@@ -146,7 +140,7 @@ describe('the list of repositories', () => {
     assert.ok(text.includes('Could not be read as notes'))
   })
 
-  it('lists a repository with no notes yet with 0, linked to its page, and says a repository with no review or note stays a terminal job', () => {
+  it('lists a repository with no notes yet with 0, linked to its page, and says one that is not listed needs a terminal', () => {
     const view = screen.memoryIndexView({
       repositories: [{ repository: 'acme/new', notes: 0 }],
       problem: null,
@@ -161,11 +155,7 @@ describe('the list of repositories', () => {
         .map((a) => a.attrs['href']),
       ['#/memory/acme/new'],
     )
-    assert.ok(
-      text.includes(
-        'One that PRowlet has no review or note for yet is not listed; keep its first note in a terminal',
-      ),
-    )
+    assert.ok(text.includes('For one that is not listed yet, use a terminal'))
   })
 
   it('has an empty state that says how to add the first note', () => {

@@ -528,7 +528,7 @@ describe('the lists of the last 24 hours', () => {
       reasonCount: 1,
       reasons: [
         {
-          sentence: `${REASON_PREFIX}another reviewer asked for changes.`,
+          sentence: 'Another reviewer asked for changes',
           count: 2,
           pulls: ['acme/api#3', 'acme/api#2'],
         },

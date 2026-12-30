@@ -100,20 +100,20 @@ describe('the Backlog list', () => {
     assert.match(first, /Pull 5/)
     assert.match(first, /Why: Open at the first start/)
     assert.match(first, /Author: sam/)
-    assert.match(first, /Waiting 5 h/)
+    assert.match(first, /Here for 5 h/)
     assert.match(textOf(rows[1] ?? null), /Found later, but already open before the first start/)
   })
 
-  it('words the Held back time in the page’s zone, not the computer’s', () => {
+  it('words the time a row entered the backlog in the page’s zone, not the computer’s', () => {
     const at = '2026-12-07T07:00:00.000Z'
     const held = (): string => {
       const time = flat(lists.backlogView(doc([row(1, { at })]), NOW)).find((n) => n.tag === 'time')
       return String(time?.attrs['title'])
     }
     assert.equal(render.setShownZone('Asia/Kolkata'), true)
-    assert.match(held(), /^Held back Dec 7, 2026, 12:30.PM$/)
+    assert.match(held(), /^In the backlog since Dec 7, 2026, 12:30.PM$/)
     assert.equal(render.setShownZone('America/Los_Angeles'), true)
-    assert.match(held(), /^Held back Dec 6, 2026, 11:00.PM$/)
+    assert.match(held(), /^In the backlog since Dec 6, 2026, 11:00.PM$/)
   })
 
   it('offers Review now in each row’s menu, as the existing review-again action, and no Dismiss', () => {
@@ -141,13 +141,13 @@ describe('the Backlog list', () => {
       attrs: {},
       children: lists.backlogView(doc([row(1)], { total: 250, truncated: true }), NOW),
     })
-    assert.match(cut, /Showing the oldest 1 of 250\./)
+    assert.match(cut, /These are the oldest 1 of 250\./)
     const empty = textOf({
       tag: 'x',
       attrs: {},
       children: lists.backlogView(doc([], { total: 0 }), NOW),
     })
-    assert.match(empty, /already waiting for your review when PRowlet first started/)
+    assert.match(empty, /open before PRowlet first started, so it did not start on them by itself/)
     assert.match(empty, /Nothing is in the backlog\./)
   })
 })

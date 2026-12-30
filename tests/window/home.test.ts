@@ -207,22 +207,22 @@ describe('the five numbers', () => {
     }))
   const amber = (data: unknown) => byClass([render.kpiStrip(data, NOW)], 'strip-value waits')
 
-  it('shows Needs you in colour with its drafts and your call, and the new items of the last hour only when there are some', () => {
+  it('shows Needs you in colour with its drafts and your call, and says nothing waits on you when nothing does', () => {
     const [needs] = amber(inbox())
     assert.equal(textOf(needs ?? null), '5')
     const text = cells(inbox())[0]?.text ?? ''
     assert.match(text, /3 drafts, 2 your call/)
-    assert.doesNotMatch(text, /new in the last hour/)
-    const fresh = inbox(
+    const none = inbox(
       {},
       {
         kpis: {
           ...baseHome().kpis,
-          needsYou: { total: 5, drafts: 3, yourCall: 2, newLastHour: 2 },
+          needsYou: { total: 0, drafts: 0, yourCall: 0, newLastHour: 0 },
         },
       },
     )
-    assert.match(cells(fresh)[0]?.text ?? '', /2 new in the last hour/)
+    assert.match(cells(none)[0]?.text ?? '', /Needs you0nothing waits on you/)
+    assert.equal(amber(none).length, 0)
     assert.match(
       cells(inbox({ truncated: true }))[0]?.text ?? '',
       /5\+/,
@@ -237,7 +237,7 @@ describe('the five numbers', () => {
 
   it('gives the queue with its oldest waiting age, the backlog apart, and says nothing waits when nothing does', () => {
     const queue = cells(inbox())[1]?.text ?? ''
-    assert.match(queue, /Queue.*4.*oldest waiting 50 m/)
+    assert.match(queue, /In line.*4.*longest waits 50 m/)
     const backlog = inbox(
       {},
       { kpis: { ...baseHome().kpis, queue: { queued: 0, backlog: 12, oldestQueuedAt: null } } },
@@ -248,28 +248,37 @@ describe('the five numbers', () => {
       (n) => n.attrs['data-key'] === 'kpi-backlog',
     )
     assert.equal(link?.attrs['href'], '#/backlog', 'the backlog figure opens the Backlog list')
-    assert.match(text, /nothing is waiting/)
+    const idle = inbox(
+      {},
+      { kpis: { ...baseHome().kpis, queue: { queued: 0, backlog: 0, oldestQueuedAt: null } } },
+    )
+    assert.match(cells(idle)[1]?.text ?? '', /In line0nothing waits/)
   })
 
   it('gives the reviews run in the last hour with the requests that arrived, and that reviews run one at a time', () => {
     const text = cells(inbox())[2]?.text ?? ''
-    assert.match(text, /Reviewed, last hour.*2.*3 arrived, one at a time/)
+    assert.match(text, /Reviewed, last hour.*2.*3 asked, one at a time/)
   })
 
   it('gives the median wait with the window it is over, and leaves it out when no review has a wait', () => {
     const text = cells(inbox())[3]?.text ?? ''
-    assert.match(text, /Median wait.*1 h 37 m.*6 reviews, last 24 hours/)
+    assert.match(text, /Usual wait.*1 h 37 m.*before a review starts/)
+    const cell = (render.kpiStrip(inbox(), NOW).children as Node[])[3]
+    assert.equal(
+      cell?.attrs['title'],
+      'Half of the 6 reviews of the last 24 hours started sooner, half later.',
+    )
     const none = inbox({}, { kpis: { ...baseHome().kpis, wait: { medianMs: null, reviews: 0 } } })
     assert.equal(
-      cells(none).some((c) => c.label === 'Median wait'),
+      cells(none).some((c) => c.label === 'Usual wait'),
       false,
     )
     assert.equal(cells(none).length, 5)
   })
 
   it("gives today's cost with the reviews against the cap, and leaves it out when no cost was reported", () => {
-    assert.match(cells(inbox())[4]?.text ?? '', /Started today.*9.*no daily cap/)
-    assert.match(cells(inbox())[5]?.text ?? '', /Today, API prices.*\$12\.35.*at API prices/)
+    assert.match(cells(inbox())[4]?.text ?? '', /Started today.*9.*no daily limit/)
+    assert.match(cells(inbox())[5]?.text ?? '', /Used today\$12\.35at API prices, not a bill/)
     const capped = inbox(
       {},
       {
@@ -280,8 +289,13 @@ describe('the five numbers', () => {
       },
     )
     const text = cells(capped)[4]?.text ?? ''
-    assert.match(text, /Started today.*9.*of 40 allowed/)
-    assert.match(cells(capped)[5]?.text ?? '', /some figures missing/)
+    assert.match(text, /Started today.*9.*of 40 a day/)
+    // a partial figure shows a plus, and its cell says why
+    assert.match(cells(capped)[5]?.text ?? '', /\$3\.00\+/)
+    assert.match(
+      String((render.kpiStrip(capped, NOW).children as Node[])[5]?.attrs['title']),
+      /At least this much: Claude did not report the cost of every step\./,
+    )
     const none = inbox(
       { health: { ...health, today: { ...health.today, attempts: 0, costUsd: null } } },
       {
@@ -319,7 +333,7 @@ describe('the five numbers', () => {
         },
       },
     )
-    assert.match(cells(withCap)[4]?.text ?? '', /Started today.*12.*of 40 allowed/)
+    assert.match(cells(withCap)[4]?.text ?? '', /Started today.*12.*of 40 a day/)
     assert.equal(cells(withCap).length, 5)
   })
 
@@ -537,9 +551,9 @@ describe('the lists panel', () => {
     assert.doesNotMatch(approved, /Done 2/)
     assert.match(
       words(render.homeView(data, NOW, { list: 'none', open: null })),
-      /Nothing finished here in the last 24 hours\./,
+      /Nothing here in the last 24 hours\./,
     )
-    assert.doesNotMatch(approved, /Showing the newest/)
+    assert.doesNotMatch(approved, /These are the newest/)
   })
 
   it('says how many of a tab are listed when its count is larger than the rows Home keeps', () => {
@@ -555,10 +569,10 @@ describe('the lists panel', () => {
         },
       },
     )
-    assert.match(
-      words(render.homeView(data, NOW, { list: 'approved', open: null })),
-      /Showing the newest 1 of 37\./,
-    )
+    const view = render.homeView(data, NOW, { list: 'approved', open: null })
+    assert.match(words(view), /These are the newest 1\. See all 37/)
+    const link = flat(view).find((n) => n.attrs['data-key'] === 'see-all')
+    assert.equal(link?.attrs['href'], '#/posted/approved')
   })
 
   it('tags a finished row whose pull request is queued or being reviewed again', () => {
@@ -806,7 +820,7 @@ describe('Needs you, grouped by reason', () => {
       byClass(render.homeView(data(total), NOW), 'hm-grp-name').length
     assert.equal(groupsShown(10), 0)
     assert.equal(groupsShown(11), 9)
-    assert.match(words(render.homeView(data(11), NOW)), /folded by reason.*All 11/)
+    assert.match(words(render.homeView(data(11), NOW)), /grouped by reason.*All 11/)
   })
 
   it('says what Other and the unrated group hold, and leaves the groups that name themselves unexplained', () => {
@@ -894,9 +908,9 @@ describe('Needs you, grouped by reason', () => {
   it('says older items are not shown, and how many were replaced, only when so', () => {
     assert.match(
       words(render.homeView(inbox({ truncated: true }), NOW)),
-      /only the newest 1000 are looked at/,
+      /Only the newest 1,000 that wait on you are read, so older ones are not here\./,
     )
-    assert.doesNotMatch(words(render.homeView(inbox(), NOW)), /only the newest 1000/)
+    assert.doesNotMatch(words(render.homeView(inbox(), NOW)), /newest 1,000/)
     assert.match(
       words(render.homeView(inbox({ counts: { needsYou: 1, superseded: 2, replaced: 2 } }), NOW)),
       /2 older items were replaced/,
@@ -1020,7 +1034,7 @@ describe('what is being reviewed', () => {
     const text = words(view)
     assert.match(text, /Next in line\. Reviewing is paused\./)
     assert.match(text, /NextJob 8found 30 m ago.*NextJob 9found 10 m ago/)
-    assert.match(text, /and 5 more queued/)
+    assert.match(text, /and 5 more in line/)
     assert.doesNotMatch(
       words(render.homeView(inbox({}, { next: [job(8, ago(MIN))] }), NOW)),
       /paused/,
@@ -1041,11 +1055,11 @@ describe('arrived against reviewed', () => {
   it('speaks each hour in words from its own counts', () => {
     assert.match(
       render.chartWords({ arrived: 3, reviewed: 2, label: '14:00', partial: false }),
-      /^Arrived 3, reviewed 2 at 2:00.PM$/,
+      /^Asked 3, reviewed 2 at 2:00.PM$/,
     )
     assert.match(
       render.chartWords({ arrived: 1, reviewed: 0, label: '15:00', partial: true }),
-      /^Arrived 1, reviewed 0 at 3:00.PM, hour still in progress$/,
+      /^Asked 1, reviewed 0 at 3:00.PM, hour still in progress$/,
     )
     const view = render.homeView(
       inbox(
@@ -1065,11 +1079,11 @@ describe('arrived against reviewed', () => {
       NOW,
     )
     const spoken = flat(view)
-      .filter((n) => n.tag === 'li' && /^Arrived/.test(textOf(n)))
+      .filter((n) => n.tag === 'li' && /^Asked/.test(textOf(n)))
       .map(textOf)
     assert.equal(spoken.length, 7)
-    assert.match(spoken[0] ?? '', /^Arrived 3, reviewed 2 at 8:00.AM$/)
-    assert.match(spoken[6] ?? '', /^Arrived 5, reviewed 3 at 2:00.PM, hour still in progress$/)
+    assert.match(spoken[0] ?? '', /^Asked 3, reviewed 2 at 8:00.AM$/)
+    assert.match(spoken[6] ?? '', /^Asked 5, reviewed 3 at 2:00.PM, hour still in progress$/)
   })
 
   const rects = (view: Node[]) => flat(view).filter((n) => n.tag === 'rect')
@@ -1093,16 +1107,16 @@ describe('arrived against reviewed', () => {
       NOW,
     )
     const list = flat(view).find((n) =>
-      String(n.attrs['aria-label']).startsWith('Arrived and reviewed per hour'),
+      String(n.attrs['aria-label']).startsWith('Asked and reviewed'),
     )
-    assert.equal(list?.attrs['aria-label'], 'Arrived and reviewed per hour, last 3 hours')
+    assert.equal(list?.attrs['aria-label'], 'Asked and reviewed in each of the last 3 hours')
     assert.equal(byClass(view, 'hm-chart')[0]?.attrs['aria-hidden'], 'true')
     assert.deepEqual(
       rects(view).map((r) => r.attrs['height']),
       [110, 22],
       'an hour with no request has no bar',
     )
-    assert.match(words(view), /2 arrived.*10 reviewed/, 'the hour in progress, in words')
+    assert.match(words(view), /2 asked.*10 reviewed/, 'the hour in progress, in words')
   })
 
   it('draws a count above zero tall enough to see, and picks a round top for the scale', () => {
@@ -1132,10 +1146,10 @@ describe('arrived against reviewed', () => {
     assert.equal(byClass(view, 'hm-bar current').length, 1)
   })
 
-  it('draws no bars, and says so, when nothing arrived and nothing was reviewed', () => {
+  it('draws no bars, and says so, when nobody asked and nothing was reviewed', () => {
     const view = render.homeView(inbox(), NOW)
     assert.equal(byClass(view, 'hm-chart').length, 0)
-    assert.match(words(view), /No request arrived and no review finished in the last 7 hours\./)
+    assert.match(words(view), /Nobody asked and no review finished in the last 7 hours\./)
   })
 })
 
@@ -1152,9 +1166,8 @@ describe('done today', () => {
       ['Left to you', '3'],
       ['Approved', '3'],
       ['No findings', '1'],
-      ['Failed', '0'],
     ])
-    assert.match(words(view), /Ended today8 without you/)
+    assert.match(words(view), /Finished today8 without you/)
     assert.match(words(view), /Waiting on you now: 3 drafts, 2 your call\./)
     assert.equal(textOf(byClass(view, 'hm-total')[0] ?? null), '11')
     assert.deepEqual(
@@ -1202,7 +1215,16 @@ describe('done today', () => {
     }
     const view = render.homeView(inbox({}, { endedToday: zero }), NOW)
     assert.equal(endedRows(view).length, 0)
-    assert.match(words(view), /No review has ended today\./)
+    assert.match(words(view), /No review has finished today\./)
+  })
+
+  it('leaves the line of what waits now out when nothing does', () => {
+    const idle = {
+      ...baseHome().kpis,
+      needsYou: { total: 0, drafts: 0, yourCall: 0, newLastHour: 0 },
+    }
+    const view = render.homeView(inbox({}, { kpis: idle }), NOW)
+    assert.doesNotMatch(words(view), /Waiting on you now/)
   })
 })
 

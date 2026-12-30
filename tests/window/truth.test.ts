@@ -126,7 +126,7 @@ describe('why no review is starting', () => {
     assert.match(render.holdWords(health({ usageLimit: limit })) ?? '', /until .* or sooner\.$/)
     const bar = (over: Record<string, unknown>): string =>
       words(render.statusBarView(health({ usageLimit: limit, ...over })))
-    assert.match(bar({}), /Usage limit: until .* or sooner/)
+    assert.match(bar({}), /Claude usage limit until .* or sooner/)
     assert.doesNotMatch(bar(stopped), /or sooner/, 'stopped, nothing keeps checking')
     assert.equal(render.holdWords(health({ paused })), 'Reviewing is paused.')
     assert.match(render.holdWords(health({ breaker: { until: null } })) ?? '', /in a row/)
@@ -156,7 +156,7 @@ describe('why no review is starting', () => {
             health({ usageLimit: { until, nextCheckAt: '2026-12-07T18:37:00.000Z' } }),
           ),
         ),
-        /Usage limit: until Dec 7, 12:52.PM PST · next check 10:37.AM PST/,
+        /Claude usage limit until Dec 7, 12:52.PM PST · next check 10:37.AM PST/,
       )
     } finally {
       render.setShownZone(Intl.DateTimeFormat().resolvedOptions().timeZone)
