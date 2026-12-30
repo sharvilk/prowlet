@@ -13,6 +13,8 @@ type Step = (name: string, body: () => Promise<void>) => Promise<void>
 type Register = (
   name: string,
   run: (ctx: { page: Page; server: Server }, step: Step) => Promise<void>,
+  /** The banner's step stops the server, which the browser logs as failed requests. */
+  expectNetworkErrors?: boolean,
 ) => void
 
 export const SCROLL_SIZES = [
@@ -323,63 +325,70 @@ async function signIn(page: Page, server: Server): Promise<void> {
 }
 
 export function scrollFlows(flow: Register): void {
-  flow('one scroll for the whole page', async ({ page, server }, step) => {
-    const full = await scrollServer()
-    try {
-      await signIn(page, full)
-      await step("only the page's main part scrolls, at five window sizes", async () => {
-        const found: string[] = []
-        const stayed = new Set<string>()
-        for (const [width, height] of SCROLL_SIZES)
-          for (const problem of await problemsAt(page, width, height, stayed))
-            found.push(`${width}x${height} ${problem}`)
-        if (found.length > 0) console.log(found.map((f) => `      ${f}`).join('\n'))
-        assert.equal(found.length, 0, `${found.length} problems, the first: ${found[0]}`)
-        // and the check of the side column had long pages of every kind to look at
-        assert.ok(stayed.size >= 6, `side columns that stayed in view: ${[...stayed].join(', ')}`)
-      })
-      await step('a fold opened or closed in the side column stays under the pointer', async () => {
-        const wrong: string[] = []
-        let checked = 0
-        for (const [width, height] of SCROLL_SIZES.filter(([w]) => w >= 1024)) {
-          await page.viewport(width, height)
-          for (const [files, at_] of [
-            ['3 files', SCROLL_PULLS.asked],
-            ['45 files', SCROLL_PULLS.files],
-          ] as const) {
-            for (const place of ['900', '1e6']) {
-              // another screen in between, so that the page is new and its folds are closed
-              await show(page, '#/usage')
-              await show(page, pull(at_))
-              await page.eval(`document.getElementById('screen').scrollTop = ${place}`)
-              await sleep(100)
-              const where = `(() => {
+  flow(
+    'one scroll for the whole page',
+    async ({ page, server }, step) => {
+      const full = await scrollServer()
+      try {
+        await signIn(page, full)
+        await step("only the page's main part scrolls, at five window sizes", async () => {
+          const found: string[] = []
+          const stayed = new Set<string>()
+          for (const [width, height] of SCROLL_SIZES)
+            for (const problem of await problemsAt(page, width, height, stayed))
+              found.push(`${width}x${height} ${problem}`)
+          if (found.length > 0) console.log(found.map((f) => `      ${f}`).join('\n'))
+          assert.equal(found.length, 0, `${found.length} problems, the first: ${found[0]}`)
+          // and the check of the side column had long pages of every kind to look at
+          assert.ok(stayed.size >= 6, `side columns that stayed in view: ${[...stayed].join(', ')}`)
+        })
+        await step(
+          'a fold opened or closed in the side column stays under the pointer',
+          async () => {
+            const wrong: string[] = []
+            let checked = 0
+            for (const [width, height] of SCROLL_SIZES.filter(([w]) => w >= 1024)) {
+              await page.viewport(width, height)
+              for (const [files, at_] of [
+                ['3 files', SCROLL_PULLS.asked],
+                ['45 files', SCROLL_PULLS.files],
+              ] as const) {
+                for (const place of ['900', '1e6']) {
+                  // another screen in between, so that the page is new and its folds are closed
+                  await show(page, '#/usage')
+                  await show(page, pull(at_))
+                  await page.eval(`document.getElementById('screen').scrollTop = ${place}`)
+                  await sleep(100)
+                  const where = `(() => {
                 const main = document.getElementById('screen').getBoundingClientRect()
                 const top = document.querySelector('#screen [data-section="files"] > summary').getBoundingClientRect().top
                 return [Math.round(top), top >= main.top && top < main.bottom - 10]
               })()`
-              const [before, inView] = await page.eval<[number, boolean]>(where)
-              if (!inView) continue
-              checked += 1
-              const name = `${width}x${height}, ${files}, scrolled to ${place}`
-              for (const what of ['opened', 'drawn again', 'closed']) {
-                if (what === 'drawn again') {
-                  await page.eval(`(() => {
+                  const [before, inView] = await page.eval<[number, boolean]>(where)
+                  if (!inView) continue
+                  checked += 1
+                  const name = `${width}x${height}, ${files}, scrolled to ${place}`
+                  for (const what of ['opened', 'drawn again', 'closed']) {
+                    if (what === 'drawn again') {
+                      await page.eval(`(() => {
                     document.querySelector('#screen > *').dataset.drawnBefore = 'yes'
                     const real = Date.now.real ?? Date.now
                     const ahead = (Date.now.ahead ?? 0) + 60000
                     Date.now = Object.assign(() => real() + ahead, { real, ahead })
                     document.dispatchEvent(new Event('visibilitychange'))
                   })()`)
-                  await page.waitFor(`!document.querySelector('[data-drawn-before]')`, 'a redraw')
-                } else await click(page, '#screen [data-section="files"] > summary')
-                await sleep(200)
-                const [after] = await page.eval<[number, boolean]>(where)
-                if (Math.abs(after - before) > 4)
-                  wrong.push(`${name}: ${what}, the summary went from ${before} to ${after}`)
-                if (what !== 'drawn again') continue
-                // and the end of the open column can be reached
-                const under = await page.eval<number>(`(() => {
+                      await page.waitFor(
+                        `!document.querySelector('[data-drawn-before]')`,
+                        'a redraw',
+                      )
+                    } else await click(page, '#screen [data-section="files"] > summary')
+                    await sleep(200)
+                    const [after] = await page.eval<[number, boolean]>(where)
+                    if (Math.abs(after - before) > 4)
+                      wrong.push(`${name}: ${what}, the summary went from ${before} to ${after}`)
+                    if (what !== 'drawn again') continue
+                    // and the end of the open column can be reached
+                    const under = await page.eval<number>(`(() => {
                   const main = document.getElementById('screen')
                   const was = main.scrollTop
                   main.scrollTop = main.scrollHeight
@@ -388,307 +397,321 @@ export function scrollFlows(flow: Register): void {
                   main.scrollTop = was
                   return Math.round(by)
                 })()`)
-                if (under > 1) wrong.push(`${name}: ${under} px of the column cannot be reached`)
+                    if (under > 1)
+                      wrong.push(`${name}: ${under} px of the column cannot be reached`)
+                  }
+                }
               }
             }
-          }
-        }
-        if (wrong.length > 0) console.log(wrong.map((w) => `      ${w}`).join('\n'))
-        assert.equal(wrong.length, 0, `${wrong.length} problems, the first: ${wrong[0]}`)
-        assert.ok(checked >= 8, `only ${checked} places had the summary in view`)
-      })
-      await step('the keyboard never lands under what sticks', async () => {
-        await page.send('Emulation.setFocusEmulationEnabled', { enabled: true })
-        const hidden: string[] = []
-        let stops = 0
-        for (const [width, height] of [
-          [1280, 800],
-          [420, 800],
-        ] as const) {
-          await page.viewport(width, height)
-          for (const [name, hash] of [
-            ['memory of a repository', '#/memory/acme/api'],
-            ['activity', '#/activity'],
-            ['a long pull request', pull(SCROLL_PULLS.asked)],
-            ['ask', pull(SCROLL_PULLS.asked)],
+            if (wrong.length > 0) console.log(wrong.map((w) => `      ${w}`).join('\n'))
+            assert.equal(wrong.length, 0, `${wrong.length} problems, the first: ${wrong[0]}`)
+            assert.ok(checked >= 8, `only ${checked} places had the summary in view`)
+          },
+        )
+        await step('the keyboard never lands under what sticks', async () => {
+          await page.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+          const hidden: string[] = []
+          let stops = 0
+          for (const [width, height] of [
+            [1280, 800],
+            [420, 800],
           ] as const) {
-            await show(page, '#/usage')
-            await show(page, hash)
-            if (name === 'ask') {
-              await page.clickText('#screen [role=tab]', 'Ask')
-              await page.waitFor(
-                "document.getElementById('screen').innerText.includes('12. Why can')",
-                'the conversation',
-              )
-            }
-            for (const back of [false, true]) {
-              await page.eval(`((m) => {
+            await page.viewport(width, height)
+            for (const [name, hash] of [
+              ['memory of a repository', '#/memory/acme/api'],
+              ['activity', '#/activity'],
+              ['a long pull request', pull(SCROLL_PULLS.asked)],
+              ['ask', pull(SCROLL_PULLS.asked)],
+            ] as const) {
+              await show(page, '#/usage')
+              await show(page, hash)
+              if (name === 'ask') {
+                await page.clickText('#screen [role=tab]', 'Ask')
+                await page.waitFor(
+                  "document.getElementById('screen').innerText.includes('12. Why can')",
+                  'the conversation',
+                )
+              }
+              for (const back of [false, true]) {
+                await page.eval(`((m) => {
                 document.activeElement.blur()
                 m.scrollTop = ${back ? 'm.scrollHeight' : '0'}
                 m.focus({ preventScroll: true })
               })(document.getElementById('screen'))`)
-              // from the screen itself, or from the end of the window, until the focus leaves the screen
-              if (back)
-                await page.eval(
-                  `document.querySelector('#statusbar').setAttribute('tabindex', '0'), document.querySelector('#statusbar').focus({ preventScroll: true })`,
-                )
-              let entered = false
-              for (let i = 0; i < 500; i++) {
-                await tab(page, back)
-                const at_ = await page.eval<Focused>(UNDER)
-                if (at_ === null) {
-                  if (entered) break
-                  continue
-                }
-                entered = true
-                stops += 1
-                if (at_.under > 3)
-                  hidden.push(
-                    `${width} ${name} ${back ? 'back' : 'on'}: ${at_.name}, ${at_.under} px`,
+                // from the screen itself, or from the end of the window, until the focus leaves the screen
+                if (back)
+                  await page.eval(
+                    `document.querySelector('#statusbar').setAttribute('tabindex', '0'), document.querySelector('#statusbar').focus({ preventScroll: true })`,
                   )
+                let entered = false
+                for (let i = 0; i < 500; i++) {
+                  await tab(page, back)
+                  const at_ = await page.eval<Focused>(UNDER)
+                  if (at_ === null) {
+                    if (entered) break
+                    continue
+                  }
+                  entered = true
+                  stops += 1
+                  if (at_.under > 3)
+                    hidden.push(
+                      `${width} ${name} ${back ? 'back' : 'on'}: ${at_.name}, ${at_.under} px`,
+                    )
+                }
+                await page.eval(`document.querySelector('#statusbar').removeAttribute('tabindex')`)
               }
-              await page.eval(`document.querySelector('#statusbar').removeAttribute('tabindex')`)
             }
           }
-        }
-        if (hidden.length > 0)
-          console.log(
-            hidden
-              .slice(0, 30)
-              .map((h) => `      ${h}`)
-              .join('\n'),
+          if (hidden.length > 0)
+            console.log(
+              hidden
+                .slice(0, 30)
+                .map((h) => `      ${h}`)
+                .join('\n'),
+            )
+          assert.equal(
+            hidden.length,
+            0,
+            `${hidden.length} stops under a sticky part, the first: ${hidden[0]}`,
           )
-        assert.equal(
-          hidden.length,
-          0,
-          `${hidden.length} stops under a sticky part, the first: ${hidden[0]}`,
-        )
-        assert.ok(stops > 300, `${stops} stops`)
-      })
-      await step('what sticks can be used without the page moving', async () => {
-        await page.viewport(1280, 800)
-        await show(page, '#/usage')
-        await show(page, pull(SCROLL_PULLS.asked))
-        const top = `Math.round(document.getElementById('screen').scrollTop)`
-        const to = async (): Promise<number> => {
-          await page.eval(`document.getElementById('screen').scrollTop = 600`)
-          await sleep(100)
-          return page.eval<number>(top)
-        }
-        let before = await to()
-        await page.eval(`document.querySelector('#screen [role=tab][aria-selected=true]').focus()`)
-        assert.equal(await page.eval<number>(top), before, 'focus on the stuck tabs')
-        await page.clickText('#screen [role=tab]', 'Ask')
-        await page.waitFor(
-          "document.getElementById('screen').innerText.includes('12. Why can')",
-          'the conversation',
-        )
-        before = await to()
-        await page.eval(`document.querySelector('#ask-input').focus()`)
-        assert.equal(await page.eval<number>(top), before, 'focus on the writing field')
-        await page.type('why is that so')
-        await sleep(200)
-        assert.equal(await page.eval<number>(top), before, 'typing in the writing field')
-        await page.send('Input.insertText', { text: '\nand a second line\nand a third' })
-        await sleep(200)
-        assert.equal(await page.eval<number>(top), before, 'a second line in the writing field')
-        await page.eval(
-          `((i) => { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) })(document.querySelector('#ask-input'))`,
-        )
-      })
-      await step(
-        'the page keys move the page from Refresh, the owl and the side menu',
-        async () => {
-          await page.viewport(1280, 700)
+          assert.ok(stops > 300, `${stops} stops`)
+        })
+        await step('what sticks can be used without the page moving', async () => {
+          await page.viewport(1280, 800)
+          await show(page, '#/usage')
+          await show(page, pull(SCROLL_PULLS.asked))
           const top = `Math.round(document.getElementById('screen').scrollTop)`
-          for (const on of ['#refresh', '#owl summary', '#side nav a[data-screen="activity"]']) {
-            await show(page, '#/usage')
-            await show(page, '#/activity')
-            await page.eval(`document.querySelector(${JSON.stringify(on)}).focus()`)
-            for (const [key, code] of [
-              ['PageDown', 34],
-              ['ArrowDown', 40],
-              ['End', 35],
-            ] as const) {
-              const before = await page.eval<number>(top)
-              const base = { key, code: key, windowsVirtualKeyCode: code }
-              await page.send('Input.dispatchKeyEvent', { ...base, type: 'rawKeyDown' })
-              await page.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
-              await sleep(400)
-              assert.ok((await page.eval<number>(top)) > before, `${key} on ${on} moves the page`)
-            }
-            // space presses a button and the owl; on a link it moves the page
-            await page.eval(`document.getElementById('screen').scrollTop = 0`)
-            await page.press(' ')
-            await sleep(300)
-            const moved = (await page.eval<number>(top)) > 0
-            assert.equal(moved, on.startsWith('#side'), `space on ${on}`)
-            await page.eval(`document.getElementById('owl').open = false`)
+          const to = async (): Promise<number> => {
+            await page.eval(`document.getElementById('screen').scrollTop = 600`)
+            await sleep(100)
+            return page.eval<number>(top)
           }
-        },
-      )
-      await step(
-        'the side menu keeps its width, and shows the row of the screen that opens',
-        async () => {
-          const rows = `(() => {
+          let before = await to()
+          await page.eval(
+            `document.querySelector('#screen [role=tab][aria-selected=true]').focus()`,
+          )
+          assert.equal(await page.eval<number>(top), before, 'focus on the stuck tabs')
+          await page.clickText('#screen [role=tab]', 'Ask')
+          await page.waitFor(
+            "document.getElementById('screen').innerText.includes('12. Why can')",
+            'the conversation',
+          )
+          before = await to()
+          await page.eval(`document.querySelector('#ask-input').focus()`)
+          assert.equal(await page.eval<number>(top), before, 'focus on the writing field')
+          await page.type('why is that so')
+          await sleep(200)
+          assert.equal(await page.eval<number>(top), before, 'typing in the writing field')
+          await page.send('Input.insertText', { text: '\nand a second line\nand a third' })
+          await sleep(200)
+          assert.equal(await page.eval<number>(top), before, 'a second line in the writing field')
+          await page.eval(
+            `((i) => { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) })(document.querySelector('#ask-input'))`,
+          )
+        })
+        await step(
+          'the page keys move the page from Refresh, the owl and the side menu',
+          async () => {
+            await page.viewport(1280, 700)
+            const top = `Math.round(document.getElementById('screen').scrollTop)`
+            for (const on of ['#refresh', '#owl summary', '#side nav a[data-screen="activity"]']) {
+              await show(page, '#/usage')
+              await show(page, '#/activity')
+              await page.eval(`document.querySelector(${JSON.stringify(on)}).focus()`)
+              for (const [key, code] of [
+                ['PageDown', 34],
+                ['ArrowDown', 40],
+                ['End', 35],
+              ] as const) {
+                const before = await page.eval<number>(top)
+                const base = { key, code: key, windowsVirtualKeyCode: code }
+                await page.send('Input.dispatchKeyEvent', { ...base, type: 'rawKeyDown' })
+                await page.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
+                await sleep(400)
+                assert.ok((await page.eval<number>(top)) > before, `${key} on ${on} moves the page`)
+              }
+              // space presses a button and the owl; on a link it moves the page
+              await page.eval(`document.getElementById('screen').scrollTop = 0`)
+              await page.press(' ')
+              await sleep(300)
+              const moved = (await page.eval<number>(top)) > 0
+              assert.equal(moved, on.startsWith('#side'), `space on ${on}`)
+              await page.eval(`document.getElementById('owl').open = false`)
+            }
+          },
+        )
+        await step(
+          'the side menu keeps its width, and shows the row of the screen that opens',
+          async () => {
+            const rows = `(() => {
           const row = document.querySelector('#side nav a[data-screen="activity"]').getBoundingClientRect()
           return [Math.round(row.left), Math.round(row.width), Math.round(document.getElementById('screen').getBoundingClientRect().left)]
         })()`
-          await page.viewport(1440, 2000)
-          await show(page, '#/usage')
-          await show(page, '#/')
-          // scrollbars that take room, as on a Mac that always shows them; headless Chrome has none
-          await page.eval(`(() => {
+            await page.viewport(1440, 2000)
+            await show(page, '#/usage')
+            await show(page, '#/')
+            // scrollbars that take room, as on a Mac that always shows them; headless Chrome has none
+            await page.eval(`(() => {
             const sheet = document.styleSheets[0]
             sheet.insertRule('.side { scrollbar-width: auto !important; scrollbar-color: auto !important }', sheet.cssRules.length)
             sheet.insertRule('.side::-webkit-scrollbar { width: 11px }', sheet.cssRules.length)
             window.dispatchEvent(new Event('resize'))
           })()`)
-          await sleep(200)
-          assert.ok(
-            await page.eval<boolean>(
-              `((s) => s.scrollHeight <= s.clientHeight)(document.getElementById('side'))`,
-            ),
-            'the menu fits a window this high',
-          )
-          const tall = await page.eval<number[]>(rows)
-          await page.viewport(1440, 420)
-          await sleep(200)
-          assert.ok(
-            await page.eval<boolean>(
-              `((s) => s.scrollHeight > s.clientHeight)(document.getElementById('side'))`,
-            ),
-            'the menu scrolls',
-          )
-          assert.ok(
-            (await page.eval<number>(
-              `((s) => s.offsetWidth - s.clientWidth)(document.getElementById('side'))`,
-            )) > 0,
-            'the scrollbar takes room in this check',
-          )
-          assert.deepEqual(await page.eval<number[]>(rows), tall)
-          for (const hash of ['#/posted/failed', '#/needs-you/repo/acme/api', '#/']) {
-            await show(page, hash)
-            const out = await page.eval<number>(`(() => {
+            await sleep(200)
+            assert.ok(
+              await page.eval<boolean>(
+                `((s) => s.scrollHeight <= s.clientHeight)(document.getElementById('side'))`,
+              ),
+              'the menu fits a window this high',
+            )
+            const tall = await page.eval<number[]>(rows)
+            await page.viewport(1440, 420)
+            await sleep(200)
+            assert.ok(
+              await page.eval<boolean>(
+                `((s) => s.scrollHeight > s.clientHeight)(document.getElementById('side'))`,
+              ),
+              'the menu scrolls',
+            )
+            assert.ok(
+              (await page.eval<number>(
+                `((s) => s.offsetWidth - s.clientWidth)(document.getElementById('side'))`,
+              )) > 0,
+              'the scrollbar takes room in this check',
+            )
+            assert.deepEqual(await page.eval<number[]>(rows), tall)
+            for (const hash of ['#/posted/failed', '#/needs-you/repo/acme/api', '#/']) {
+              await show(page, hash)
+              const out = await page.eval<number>(`(() => {
             const side = document.getElementById('side').getBoundingClientRect()
             const row = document.querySelector('#side [aria-current="page"]').getBoundingClientRect()
             return Math.round(Math.max(side.top - row.top, row.bottom - side.bottom, 0))
           })()`)
-            assert.equal(out, 0, `${hash}: ${out} px of its row are outside the menu`)
+              assert.equal(out, 0, `${hash}: ${out} px of its row are outside the menu`)
+            }
+          },
+        )
+        await step('at 200% of a small window nothing scrolls but the page part', async () => {
+          await page.viewport(420, 300)
+          await show(page, '#/activity')
+          await page.press('k', { meta: true })
+          await page.waitFor("document.getElementById('palette').open", 'the search')
+          assert.deepEqual(await page.eval<string[]>(PROBLEMS_OF_SCROLL), [])
+          await page.press('Escape')
+          await full.stopListening()
+          await page.click('#refresh')
+          await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
+          await sleep(300)
+          const sizes = `[document.scrollingElement.scrollHeight - innerHeight, document.getElementById('screen').clientHeight]`
+          const [over, room] = await page.eval<number[]>(sizes)
+          await page.shot('scroll-banner-200')
+          await full.startListening()
+          await page.click('#refresh')
+          await page.waitFor("document.getElementById('banner').hidden", 'the page back')
+          assert.ok(over! <= 0, `the window scrolls by ${over} px`)
+          assert.ok(room! >= 80, `the page part has ${room} px`)
+        })
+        await step(
+          'Back to a pull request left on Ask shows one tab at its own place',
+          async () => {
+            await page.viewport(1280, 700)
+            await show(page, '#/')
+            await show(page, pull(SCROLL_PULLS.asked))
+            await page.clickText('#screen [role=tab]', 'Ask')
+            await page.waitFor(
+              "document.getElementById('screen').innerText.includes('12. Why can')",
+              'the conversation',
+            )
+            await page.eval(`document.getElementById('screen').scrollTop = 700`)
+            await show(page, '#/usage')
+            await page.eval('history.back()')
+            await page.waitFor(
+              "!!document.querySelector('#screen [role=tablist]')",
+              'the pull request',
+            )
+            await sleep(600)
+            const [tab_, top] = await page.eval<[string, number]>(
+              `[document.querySelector('#screen [role=tab][aria-selected=true]').dataset.tab, Math.round(document.getElementById('screen').scrollTop)]`,
+            )
+            assert.ok(tab_ === 'ask' ? top === 700 : top === 0, `the ${tab_} tab at ${top}`)
+          },
+        )
+        await step('a live update moves neither the page nor the side column', async () => {
+          let ahead = 0
+          let rows = 0
+          /** Makes the page read and draw again, and waits until it has. */
+          const redrawn = async (change: () => Promise<void> | void): Promise<void> => {
+            await page.eval(`document.querySelector('#screen > *').dataset.drawnBefore = 'yes'`)
+            await change()
+            await page.eval(`document.dispatchEvent(new Event('visibilitychange'))`)
+            await page.waitFor(
+              `!!document.querySelector('#screen > *') && !document.querySelector('[data-drawn-before]')`,
+              'the screen to be drawn again',
+            )
+            await sleep(100)
           }
-        },
-      )
-      await step('at 200% of a small window nothing scrolls but the page part', async () => {
-        await page.viewport(420, 300)
-        await show(page, '#/activity')
-        await page.press('k', { meta: true })
-        await page.waitFor("document.getElementById('palette').open", 'the search')
-        assert.deepEqual(await page.eval<string[]>(PROBLEMS_OF_SCROLL), [])
-        await page.press('Escape')
-        await full.stopListening()
-        await page.click('#refresh')
-        await page.waitFor("!document.getElementById('banner').hidden", 'the banner')
-        await sleep(300)
-        const sizes = `[document.scrollingElement.scrollHeight - innerHeight, document.getElementById('screen').clientHeight]`
-        const [over, room] = await page.eval<number[]>(sizes)
-        await page.shot('scroll-banner-200')
-        await full.startListening()
-        await page.click('#refresh')
-        await page.waitFor("document.getElementById('banner').hidden", 'the page back')
-        assert.ok(over! <= 0, `the window scrolls by ${over} px`)
-        assert.ok(room! >= 80, `the page part has ${room} px`)
-      })
-      await step('Back to a pull request left on Ask shows one tab at its own place', async () => {
-        await page.viewport(1280, 700)
-        await show(page, '#/')
-        await show(page, pull(SCROLL_PULLS.asked))
-        await page.clickText('#screen [role=tab]', 'Ask')
-        await page.waitFor(
-          "document.getElementById('screen').innerText.includes('12. Why can')",
-          'the conversation',
-        )
-        await page.eval(`document.getElementById('screen').scrollTop = 700`)
-        await show(page, '#/usage')
-        await page.eval('history.back()')
-        await page.waitFor("!!document.querySelector('#screen [role=tablist]')", 'the pull request')
-        await sleep(600)
-        const [tab_, top] = await page.eval<[string, number]>(
-          `[document.querySelector('#screen [role=tab][aria-selected=true]').dataset.tab, Math.round(document.getElementById('screen').scrollTop)]`,
-        )
-        assert.ok(tab_ === 'ask' ? top === 700 : top === 0, `the ${tab_} tab at ${top}`)
-      })
-      await step('a live update moves neither the page nor the side column', async () => {
-        let ahead = 0
-        let rows = 0
-        /** Makes the page read and draw again, and waits until it has. */
-        const redrawn = async (change: () => Promise<void> | void): Promise<void> => {
-          await page.eval(`document.querySelector('#screen > *').dataset.drawnBefore = 'yes'`)
-          await change()
-          await page.eval(`document.dispatchEvent(new Event('visibilitychange'))`)
-          await page.waitFor(
-            `!!document.querySelector('#screen > *') && !document.querySelector('[data-drawn-before]')`,
-            'the screen to be drawn again',
-          )
-          await sleep(100)
-        }
-        const minute = async (): Promise<void> => {
-          ahead += 60_000
-          await page.eval(`(() => {
+          const minute = async (): Promise<void> => {
+            ahead += 60_000
+            await page.eval(`(() => {
             const real = Date.now.real ?? Date.now
             Date.now = Object.assign(() => real() + ${ahead}, { real })
           })()`)
-        }
-        const row = (repo: string, number: number): void => {
-          rows += 1
-          full.store.addEvent(
-            {
-              kind: 'review_done',
-              repo,
-              number,
-              headSha: 'a'.repeat(40),
-              detail: `review done: row ${rows} added while the page is read`,
-            },
-            Date.now(),
-          )
-        }
-        const where = `(() => {
+          }
+          const row = (repo: string, number: number): void => {
+            rows += 1
+            full.store.addEvent(
+              {
+                kind: 'review_done',
+                repo,
+                number,
+                headSha: 'a'.repeat(40),
+                detail: `review done: row ${rows} added while the page is read`,
+              },
+              Date.now(),
+            )
+          }
+          const where = `(() => {
           const main = document.getElementById('screen')
           const side = main.querySelector('.column-side')
           return [Math.round(main.scrollTop), side ? Math.round(side.getBoundingClientRect().top) : 0]
         })()`
-        const moved: string[] = []
-        for (const [name, hash, clicks] of LIVE) {
-          await page.viewport(1280, 600)
-          await show(page, hash)
-          for (const selector of clicks) {
-            await page.click(`#screen ${selector}`)
-            await sleep(200)
-            for (const place of ['top', 'middle', 'end']) {
-              const to = { top: '0', middle: 'm.scrollHeight / 3', end: 'm.scrollHeight' }[place]
-              await page.eval(`((m) => { m.scrollTop = ${to} })(document.getElementById('screen'))`)
-              await sleep(100)
-              // the minute changes on every screen; a new row of history is news to some of them only
-              const changes: [string, () => Promise<void> | void][] = [['minute', minute]]
-              if (hash === '#/activity' || hash === '#/' || hash === pull(SCROLL_PULLS.asked))
-                changes.push(['new row', () => row('acme/api', 1001)])
-              for (const [what, change] of changes) {
-                const before = await page.eval<number[]>(where)
-                await redrawn(change)
-                const after = await page.eval<number[]>(where)
-                if (after[0] !== before[0] || after[1] !== before[1])
-                  moved.push(`${name}, ${selector}, ${place}, ${what}: ${before} -> ${after}`)
+          const moved: string[] = []
+          for (const [name, hash, clicks] of LIVE) {
+            await page.viewport(1280, 600)
+            await show(page, hash)
+            for (const selector of clicks) {
+              await page.click(`#screen ${selector}`)
+              await sleep(200)
+              for (const place of ['top', 'middle', 'end']) {
+                const to = { top: '0', middle: 'm.scrollHeight / 3', end: 'm.scrollHeight' }[place]
+                await page.eval(
+                  `((m) => { m.scrollTop = ${to} })(document.getElementById('screen'))`,
+                )
+                await sleep(100)
+                // the minute changes on every screen; a new row of history is news to some of them only
+                const changes: [string, () => Promise<void> | void][] = [['minute', minute]]
+                if (hash === '#/activity' || hash === '#/' || hash === pull(SCROLL_PULLS.asked))
+                  changes.push(['new row', () => row('acme/api', 1001)])
+                for (const [what, change] of changes) {
+                  const before = await page.eval<number[]>(where)
+                  await redrawn(change)
+                  const after = await page.eval<number[]>(where)
+                  if (after[0] !== before[0] || after[1] !== before[1])
+                    moved.push(`${name}, ${selector}, ${place}, ${what}: ${before} -> ${after}`)
+                }
               }
             }
           }
-        }
-        if (moved.length > 0) console.log(moved.map((m) => `      ${m}`).join('\n'))
-        assert.equal(moved.length, 0, `${moved.length} moves, the first: ${moved[0]}`)
-      })
-    } finally {
-      // the session cookie is one for every port: sign in to the flows' own server again
-      await page.viewport(1280)
-      await signIn(page, server)
-      await full.close()
-    }
-  })
+          if (moved.length > 0) console.log(moved.map((m) => `      ${m}`).join('\n'))
+          assert.equal(moved.length, 0, `${moved.length} moves, the first: ${moved[0]}`)
+        })
+      } finally {
+        // the session cookie is one for every port: sign in to the flows' own server again
+        await page.viewport(1280)
+        await signIn(page, server)
+        await full.close()
+      }
+    },
+    true,
+  )
 }
