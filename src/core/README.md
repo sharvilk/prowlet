@@ -317,13 +317,15 @@ left out by a rule ─► a search finds it ─► same `updated_at` as when it 
                                              └─ yes ─► the pending row carries the rule (`ruleThatWent`, recheck.ts)
                                                         ├─ read, accepted ──────────► backlog, for this commit only
                                                         ├─ read, refused again ─────► skipped; nothing else is remembered
-                                                        ├─ the read failed ─────────► still carried, tried again
+                                                        ├─ the read failed ─────────► still carried while it is tried again
                                                         └─ news before it is read ──► the rule is dropped from the row: new
 ```
 
 It is not the sticky backlog of the first start: `baseline` stays false, so the next commit is queued like any other. At
 the same commit it stays in the backlog, also when somebody comments or asks again there, and Review in the window or
-`prowlet review` takes it out. A pull request that was reviewed before, or asked for by the owner, is queued.
+`prowlet review` takes it out. A pull request that was reviewed before, or asked for by the owner, is queued. So is one
+whose read was given up on (recorded as `unreadable` or `forbidden`) once it can be read: a review too many rather than
+one nobody hears of. The owner's own pull requests follow [their own rule](#your-own-pull-requests-in-the-queue).
 
 What the user sees: a request that arrives after the first start is queued. That includes a request GitHub dated
 (through its notification) after the first start when the first search only succeeded on a later pass (the first
