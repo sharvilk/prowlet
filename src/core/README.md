@@ -2427,8 +2427,8 @@ listed entries' ids in `findings.requesting`); the request path ([Requesting cha
 count. The request call is on its own gated object, `app.requestWriter(gate)`: `command-turn.ts` asks the port for it,
 `publishStep.ts` only carries it to the publisher beside the approval path's writer (it does not name the call), and the
 publisher is the one file that names `createChangesReview`. The object the publish step and the head-move pass hold for
-everything else (`app.approvalWriter`) does not carry it. `stillRequests` is the last look's re-check of the same decision
-over the levels as they are now and without the findings a live dismissal covers.
+everything else (`app.approvalWriter`) does not carry it. `stillRequests` is the last look before a request is written:
+the same decision over the levels as they are now and without the findings a live dismissal covers.
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
@@ -2437,12 +2437,46 @@ over the levels as they are now and without the findings a live dismissal covers
      │
      └─ requests(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
                           AND  severity is at least the level
+                          AND  the verifier answered "it must be fixed before merging" (mustFix.must === true)
+                          AND  no sentence of the title or description names this risk as accepted (acceptedInText)
 ```
+
+**Making a request and keeping one are judged differently.** Making one stops somebody's work, so no answer to "must
+this be fixed before merging?" is a no. A request that already stands lets a problem it lists go on that ground only
+on the answer "it can follow" (`canFollow`), so a finding nobody answered for, a request written before the answer was
+asked for included, keeps it standing. An answer "must" is only replaced after something the finding is about has
+changed (`answerAfter`), so reading the same code again takes nothing back. The request's own record lets nothing go
+this way: it takes a later review. A problem counts as "can follow" only when every finding of it, and every finding
+linked to it as the same problem, was answered so.
+
+**A risk the author names as accepted.** The verifier and the follow-up check may copy into `accepted_in_text` the one
+sentence of the title or description that names this very risk and says it is accepted or left on purpose.
+`namesAcceptedRisk` believes it only when it is 15 to 300 characters, whitespace folded, and stands word for word, in
+the same case, in the title or in the description the review was given (a description cut by the size cap counts as
+cut). A sentence in the diff, a comment or a document does not count. The finding then carries
+`acceptedInText: { text }`, the hash of the text that held the sentence; the sentence is not kept, posted or logged.
+
+```
+ description ──► model copies a sentence ──► code finds it word for word ──► acceptedInText ──► no request is MADE
+                                                                                            (all else as before)
+```
+
+That is all it does, and the reason is that whoever writes the description may be hostile: it never lowers a severity
+or changes `mustFix`, never hides the finding, never helps an approval and never takes a standing request back (a
+review holding such a finding lets no listed problem go as "can follow"). The worst a false sentence can do is turn a
+request for changes into a Comment that still holds the approval. When a request was not made for this reason alone,
+the owner is told in the notice, the history line and the pull request's page: "PRowlet did not ask for changes because
+the description says a serious risk is accepted, so that is your call." A later review keeps the mark when its
+follow-up check copies the sentence again, or, where it was not asked, while the title, description and commit messages
+are unchanged. Two findings joined into one are accepted only when both were. A folded finding that is not accepted
+still asks.
+
 
 Levels are per repository and per kind: `request_changes_security` (default `major`), `request_changes_intent` and
 `request_changes_other` (default `blocker`), each `major`, `blocker` or `never`. A level below major is refused by the
 reader, and a minor or a nit never requests whatever the level says; `never` is the way to switch a kind off. A request
-needs the verifier's own `confirmed`: a finding that was never put to the verifier (`unverified`, past
+needs the verifier's own `confirmed` and its "yes" to "must this be fixed before merging?" (a finding without that is
+posted in the Comment like any other and holds the approval the same): a finding that was never put to the verifier (`unverified`, past
 `max_verified_findings` or with a refutation that was not founded), one it was unsure of, one it refuted, one with a
 verdict or category this version does not know, and one with an unknown severity do not count. This is deliberately
 stricter than `blocking`, which holds confirmed and unverified findings alike so that an approval stays as hard to get as
@@ -2522,6 +2556,12 @@ holds (`dropped - refutedTrace` under `refuted_holds_approval = "lens"`, `droppe
 no lowered finding holds (`lowered` above zero where `lowered_holds_approval` is `true`), and for `balanced` every one
 of those minors (findings and questions) was answered "no" to "must this be fixed before merging?"
 (`minorsCleared` equals their number; a verdict stored without the count clears none).
+
+**What a finding rests on.** The verifier says `rests_on` for each finding, and code turns a confirmation that is not
+`code` into a question. What a file of the checkout itself says or leaves out is `code`, with what is common knowledge
+about it. A prediction of what a tool, service, validator, compiler, scheduler or library will output, compute or
+refuse for that file is `outside`, unless the checkout shows the result (a recorded output, a test that runs it, that
+library's source). A question of major weight holds an approval as before and never asks for changes.
 
 **Where the answer comes from, and what "no answer" means.** The answer is read from a model that read untrusted text,
 so it can only hold an approval back, or leave a minor where the mode already lets minors be.
@@ -4257,7 +4297,7 @@ Known limits:
 ## Requesting changes
 
 The code is in `publication-policy.ts` (the decision), `publisher.ts` (the write), `publishStep.ts` (the last look and the
-record) and `command-request-changes.ts` (the owner's switch). A review that has a finding the verifier confirmed, at the level the repository's own entry sets for its kind, is posted as
+record) and `command-request-changes.ts` (the owner's switch). A review that has a finding the verifier confirmed and said must be fixed before merging, at the level the repository's own entry sets for its kind, is posted as
 a request for changes instead of a Comment, on a repository whose exact entry says `request_changes = true` with
 `publish = "post"`. This is the half that makes one; the half that tracks it, proves it is PRowlet's own and takes it back
 is "A request for changes of PRowlet's own", the section after this one.
@@ -4295,7 +4335,7 @@ and the findings themselves.
 | `request_changes` and the three levels | the repository's own exact entry (an `owner/*` entry may not say `true`, nor give a level); read at the start of the turn and again at the last look | no request (a draft where the configuration is unreadable) |
 | `publish = "post"` | the same entry; a paused queue drafts | no request |
 | the owner's switch (`prowlet request-changes`) | `requestChangesOff` in the state database; a value that is not exactly `false` is off | no request |
-| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, kind and severity (see "Which findings may request changes") | not a request |
+| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, `mustFix.must`, `acceptedInText`, kind and severity (see "Which findings may request changes") | not a request |
 | a request of PRowlet's own on the pull request | the ledger: `none`, `stands` (a standing row) or `unknown` (a row still being written, or a ledger that cannot be read) | `unknown`: a Comment that claims nothing, no request |
 | a request that could not be taken back in this repository | `hasStuckChangeRequest` | `request_refused_before` |
 | a request the owner dismissed by hand on GitHub | `hasOwnerDismissedRequest`: a ledger row settled as already dismissed that PRowlet did not dismiss itself, until the owner asks for a review (the ask lifts it); a review that is itself the owner's ask is held by it too when the ask could not lift it (the look failed, or the ask was refused) | `owner_dismissed_request` |
@@ -4462,6 +4502,11 @@ and the findings a later review needs to show them fixed. Once GitHub is found t
 transaction). Until then nothing calls the review unposted: the page's detail has `requestUnconfirmed`, no text for the
 author and no "the author has not seen it", and says PRowlet may have requested changes.
 
+**A listed problem that can follow.** A problem a later review still lists, answered "it can follow", is settled too,
+and the take-back says so (`can_follow`: "what is left of its problems can follow after the merge") in the dismissal,
+the history, the next review's first lines and the request's row. "Nothing new at this level" is judged by the rule for
+making a request, so a new finding with no "must" does not hold a request.
+
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
 the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
 review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
@@ -4610,7 +4655,7 @@ because: ..." Comment, a "Not approved because: ..." Comment and an approval who
  request ledger row ─► requestNowOf ─► { stands, label, detail, head, at }
      standing   "Request stands"        PRowlet's request for changes on commit abc1234 is still on the pull request.
      writing    "Request not confirmed" PRowlet was writing a request for changes on commit abc1234 and has not confirmed it yet.
-     cleared    "Request taken back"    ... is taken back: <why>        (fixed, owner_dismissed, stopped, closed, merged,
+     cleared    "Request taken back"    ... is taken back: <why>        (fixed, owner_dismissed, can_follow, stopped, closed, merged,
                                                                            superseded, already_dismissed)
      lost       "Request not found"     PRowlet could not find the request for changes it tried to write ...
 ```

@@ -109,6 +109,17 @@ merge, and reopened at the same commit the request still stands. After the pull 
 release: a review of the base branch the pull request had before it was retargeted takes nothing back; the commit is
 read again for the new base, once, and that review decides.
 
+**Not released yet.** A request also needs the answer that the problem must be fixed before merging. Without that answer
+none is made. One that already stands lets a problem go on this ground only when a later review answers that it can
+follow, after a change if it had answered otherwise. **Why.** A confirmed problem that can wait is worth a comment, not
+a stop.
+
+**Not released yet.** When the title or description has a sentence naming that very risk as accepted or left on purpose,
+PRowlet makes no request for it and tells you that it is your call. The sentence must stand there word for word. The
+finding is posted and holds the approval as before. **Why.** The author may have decided knowingly, and you should judge
+that. The author may also be hostile, so such a sentence can only turn a request into a comment: it lowers nothing,
+approves nothing and takes back no request.
+
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 
 **Settings:** `request_changes`, and a level for each kind of finding.
@@ -360,6 +371,10 @@ The model finds and judges problems. What happens to a review (a draft, a commen
 decided by code, from counted facts and your settings.
 
 **Why.** A rule in code can be read, tested and trusted to hold every time.
+
+**Not released yet.** A guess about what another program will make of a file is asked as a question, not stated as a
+confirmed problem, unless the repository shows what that program did. **Why.** The file proves what it says, not how a
+validator, a service or a library will treat it.
 
 ### Secrets and home folders never leave in a review
 

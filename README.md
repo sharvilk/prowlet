@@ -863,7 +863,8 @@ says** (the intent lens, or tagged as such, at any severity), and everything els
 A review requests changes only when all of this holds, and the last four are read again right before the request is
 written:
 
-- a finding the verifier **confirmed** reaches the level its kind sets (a question, a refuted finding, a finding that was
+- a finding the verifier **confirmed**, and said **must be fixed before merging**, reaches the level its kind sets, and no
+  sentence of the title or description names that risk as accepted (a question, a refuted finding, a finding that was
   never put to the verifier and a finding you dismissed or a note of yours set aside do not count), and the review has
   nothing that sends it to you instead (a fork, an author who is not trusted, a safety-scan hit and the other hand-overs
   of [What it posts](#what-it-posts) still win);
@@ -888,7 +889,8 @@ merging**, those it rests on first.
 **How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
 vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
 is never touched. It dismisses its own request, with a fixed message, when a later review shows the problems gone (the
-follow-up check answered each one fixed, quoting the code, and nothing else in that review reaches the level), when you
+follow-up check answered each one fixed, quoting the code, or says that what is left can follow after the merge, and
+nothing else in that review would make a request), when you
 dismiss the findings it rests on, and when you turn the repository's `request_changes` off or take it out of
 `config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
 is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
