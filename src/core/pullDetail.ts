@@ -14,6 +14,7 @@ import type { OutsideDiff } from './outsideDiff.js'
 import { outsideOf } from './outsideDiff.js'
 import type { PassName } from './budget.js'
 import { authorMarkdown } from './authorText.js'
+import type { Standing } from './reviewText.js'
 import { shapeSentence } from './bigPlan.js'
 import { keyOfKept } from './earlierFindings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
@@ -163,7 +164,13 @@ export type DetailInput = {
     storedIds?: readonly string[]
     /** The owner dismissed it (the record may be older than the dismissal). */
     dismissed?: boolean
+    /** It is to fix before merging. */
+    fixFirst?: boolean
   }[]
+  /** The `fix_first` setting; false means nothing says what comes first. */
+  fixFirst?: boolean
+  /** The pull request has been merged, so what came first is now to fix after. */
+  merged?: boolean
   /** The `fold_duplicates` setting as it is now (on unless it says otherwise); used only for a record that did not keep the one it was written with. */
   foldDuplicates?: boolean
   /** The pull request's dismissals, to mark the findings of a record made before the record carried the mark. */
@@ -346,6 +353,32 @@ const bigView = (big: KeptBig | undefined): PullDetail['big'] =>
         skimmed: big.skimmed.slice(0, DETAIL_FILES),
       }
 
+/**
+ * How a finding stands, as its comment would say it (`standingOf` in reviewTextInput.ts): to fix first, or able to
+ * wait. Nothing is said where it is not known: with `fix_first` off, with no view of the holding findings, or when a
+ * serious finding stands and none was named.
+ */
+function standingFrom(
+  input: DetailInput,
+  shown: readonly DetailFinding[],
+): (finding: DetailFinding) => Standing {
+  const first = new Set((input.holding ?? []).filter((h) => h.fixFirst === true).map((h) => h.id))
+  const unranked =
+    input.fixFirst === false ||
+    input.holding === undefined ||
+    (first.size === 0 &&
+      shown.some(
+        (f) =>
+          f.posted === 'listed' && (f.postedSeverity === 'major' || f.postedSeverity === 'blocker'),
+      ))
+  return (finding) => {
+    if (finding.holdId !== null && first.has(finding.holdId) && input.fixFirst !== false) {
+      return input.merged === true ? 'follow_up' : 'fix'
+    }
+    return unranked ? 'unknown' : 'wait'
+  }
+}
+
 /** The page's account of the newest review; null when nothing was kept of one. */
 export function pullDetail(input: DetailInput): PullDetail | null {
   const { record } = input
@@ -405,7 +438,10 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     scan: readScan(record.coverage.scan),
     forAuthor:
       !requestUnconfirmed && (record.postedKind === 'nothing' || record.postedKind === 'draft')
-        ? authorMarkdown(shown, record.headSha, record.repo)
+        ? authorMarkdown(shown, record.headSha, record.repo, {
+            standing: standingFrom(input, shown),
+            deleted: record.coverage.deleted,
+          })
         : null,
   }
 }

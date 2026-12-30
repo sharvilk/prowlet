@@ -1338,7 +1338,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         key: f.key,
         storedIds: f.storedIds,
         dismissed: f.dismissed !== null,
+        fixFirst: f.fixFirst !== null,
       })),
+      fixFirst: config.publishing.fixFirst,
+      merged: store.pullSince(key, number, record?.jobId ?? null).seen?.state === 'merged',
       foldDuplicates: config.publishing.foldDuplicates,
       dismissals: store.listDismissals(key, number),
     })

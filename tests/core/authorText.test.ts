@@ -4,6 +4,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { AUTHOR_TEXT_CHARS } from '../../src/core/authorText.js'
+import { holdingFindingsOf } from '../../src/core/findingDismissals.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { finding as pfinding } from '../findingFixtures.js'
+import type { PanelRunSpec } from '../panelFixtures.js'
+import { JOB, blocker, build, outcomeOf } from '../publishStepRig.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { KeptFinding, NewReviewRecord } from '../../src/core/watch-ports.js'
 
@@ -62,8 +67,8 @@ describe('the findings copied for the author', () => {
       text,
       [
         'Findings from a review of commit aaaaaaa, 2 in all:',
-        '**Major: Title j** (`src/uploader.ts:57-60`)\n\nBody of j.',
-        '**Minor: Title m** (`b.ts:3`)\n\nBody of m.',
+        '💬 **Title j** (`src/uploader.ts:57-60`)\n\nBody of j.',
+        '💬 **Title m** (`b.ts:3`)\n\nBody of m.',
       ].join('\n\n'),
     )
   })
@@ -81,10 +86,7 @@ describe('the findings copied for the author', () => {
 
   it('writes an unsure finding as a question', () => {
     const text = textOf([finding('q', { kept: false, verdict: 'unsure' })])
-    assert.ok(
-      text?.includes('\n\n**Question (major): Title q** (`src/uploader.ts:57`)'),
-      text ?? '',
-    )
+    assert.ok(text?.includes('\n\n💬 **Title q** (`src/uploader.ts:57`)'), text ?? '')
     assert.ok(text?.includes('Could you confirm whether it is a problem?'))
   })
 
@@ -190,4 +192,50 @@ describe('the findings copied for the author', () => {
       assert.ok(!text.includes('/Users/someone'), text)
     })
   })
+})
+
+describe('the copy and a posted comment', () => {
+  const kinds: [string, PanelRunSpec][] = [
+    ['a blocker', { kept: [blocker()] }],
+    [
+      'a major with what would fix it',
+      { kept: [pfinding('f', { suggestion: 'Check the list first.' })] },
+    ],
+    [
+      'a minor that can wait',
+      { kept: [blocker(), pfinding('m', { severity: 'minor', line: 12 })] },
+    ],
+    ['a diagram', { kept: [pfinding('d', { diagram: 'a -> b\n  |\n  c' })] }],
+  ]
+
+  for (const [name, spec] of kinds) {
+    it(`say the same of ${name}`, async () => {
+      const outcome = outcomeOf(spec)
+      const t = build({ outcome, publish: 'post' })
+      await t.step()
+      const comments = t.w.calls.flatMap(
+        (call) => (call.input as { comments?: { body: string }[] }).comments ?? [],
+      )
+      assert.ok(comments.length > 0, JSON.stringify(t.w.calls))
+      const record = buildReviewRecord({
+        job: JOB,
+        panel: outcome.panel,
+        passUsage: [],
+        step: {},
+        now: 1,
+      })
+      const holding = holdingFindingsOf(record, {}, []).map((f) => ({
+        id: f.id,
+        key: f.key,
+        storedIds: f.storedIds,
+        fixFirst: f.fixFirst !== null,
+      }))
+      const text = pullDetail({ record, usage: [], holding })?.forAuthor ?? ''
+      // the copy adds the place beside the title, and nothing else
+      const same = text.replace(/(\*\*) \([^\n]*\)$/gm, '$1')
+      for (const comment of comments)
+        assert.ok(same.includes(comment.body), `${comment.body}\n---\n${text}`)
+      assert.doesNotMatch(text, /\bI\b/)
+    })
+  }
 })

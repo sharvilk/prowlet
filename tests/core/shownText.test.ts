@@ -155,6 +155,34 @@ describe('a name in backticks in a finding’s words', () => {
     }
   })
 
+  it('shows no backslash in an indented code block after a list has ended', () => {
+    for (const [text, code] of [
+      ['- one\n\nThen:\n\n    # set up\n    run', '# set up\nrun\n'],
+      ['1. one\n\nThen:\n\n    ---', '---\n'],
+      ['- one\n  two\n\nThen:\n\n\t=== x', '=== x\n'],
+    ] as const) {
+      const html = renderGfm(posted(scrubText(text, 'prose')!.text))
+      assert.ok(html.includes(`<pre><code>${code}`), html)
+      assert.doesNotMatch(html, /<(?:h[1-6]|hr)/, html)
+    }
+  })
+
+  it('makes no heading however lists, blank lines and indents stand', () => {
+    const lines = ['', '', '  ', '- a', '1. b', 'text', '  more', '# h', '  # h', '    # h', '===']
+    lines.push('---', '  ---', '    ---', '- # h', '-', '\u00a0', '\u00a0# h', '      - c', '\t# h')
+    const rng = lcg(5)
+    for (let run = 0; run < 3000; run++) {
+      const text = Array.from(
+        { length: 1 + Math.floor(rng.next() * 8) },
+        () => lines[Math.floor(rng.next() * lines.length)] ?? '',
+      ).join('\n')
+      const done = scrubText(text, 'prose')
+      if (done === null) continue
+      const html = renderGfm(posted(done.text))
+      assert.doesNotMatch(html, /<h[1-6]/, `${JSON.stringify(text)}\n${html}`)
+    }
+  })
+
   it('is read back out of a comment as the finding holds it', () => {
     for (const text of [
       '`amount_cents` can be negative',

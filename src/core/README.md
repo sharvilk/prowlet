@@ -7814,6 +7814,12 @@ nothing) and `parseTab` falls back to Review. The chosen tab lives in `app.js` a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Review shows "Why it needs you"
 and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. The Ask tab is `ask.js`.
 
+**The text for the author** (`authorText.ts`, `detail.forAuthor`) writes each finding with `lineComment`, the function
+the publisher writes a comment on a line with, and adds the place beside the title. A finding is "This needs a fix before
+merging." (`Fix first.` once merged) when the view of the holding findings says it comes first, "This can wait." when
+others come first, and has no such sentence when that is not known: `fix_first = false`, or a serious finding and none
+named. A question is never said to need a fix, and keeps the sentence that asks the author to confirm it.
+
 *The card of a review that ran and left the pull request to its owner* (`stopCard.ts`, `authorText.ts`, `pullStory.ts`). When the
 needs-you notice of the newest review's own commit exists, `story.stop` is `{ stopped, author, approval, todo, again, copy }`, which the
 page draws as up to four labelled rows (a definition list; a row with nothing true to say is left out):
@@ -8926,7 +8932,8 @@ A finding's own words are posted through `posted` (`shownText.ts`): the cleaner 
 build Markdown, and `withCode` turns a pair of escaped backticks back into a code span when what is between them is
 plain ASCII on one line, at most 120 characters, with no `<!`, and the span touches neither another backtick nor a `$`.
 Inside a code span nothing is read as Markdown, a mention, a reference or HTML. `posted` also escapes what would make
-a heading, behind an indent or list markers too (a line of indented code outside a list is left as it is), and
+a heading, behind an indent or list markers too (a line of indented code outside a list is left as it is; a line at
+the margin after a blank one closes a list), and
 `listless` escapes the marker by which a title would open a list. `titleInComment` undoes all of it (`held`), so a
 title read back out of a comment is the one the finding holds.
 
