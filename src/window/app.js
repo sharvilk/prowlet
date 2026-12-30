@@ -488,12 +488,13 @@ function fitPreview() {
   if (body !== null && body.scrollHeight > body.clientHeight + 1) preview.classList.add('is-cut')
 }
 
-/** The room `main`'s scrollbar keeps, for what stands above and below it to end where the content does. */
+/** The room the scrollbars of `main` and of the side menu keep, for what stands beside them to stay where it is. */
 function fitGutter() {
-  document.documentElement.style.setProperty(
-    '--gutter',
-    `${screen.offsetWidth - screen.clientWidth}px`,
-  )
+  for (const [name, part] of [
+    ['--gutter', screen],
+    ['--side-gutter', side],
+  ])
+    document.documentElement.style.setProperty(name, `${part.offsetWidth - part.clientWidth}px`)
 }
 
 /** Which sections of the screen (`data-section`) are open: a redraw makes them anew, closed as they are first drawn. */

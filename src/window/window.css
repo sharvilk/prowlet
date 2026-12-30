@@ -444,6 +444,11 @@ body[data-owl='paused'] :is(.side nav, #side-lists, main, .statusbar) {
   .side {
     overflow-y: auto;
     overflow-x: hidden;
+    /* the scrollbar's room is kept whether the menu scrolls or not, and taken from the gap beside the menu, so neither
+       the rows nor the page move */
+    scrollbar-gutter: stable;
+    width: calc(var(--sidebar-width) + var(--side-gutter, 0px));
+    margin-right: calc(-1 * var(--side-gutter, 0px));
     scrollbar-width: thin;
     scrollbar-color: var(--line-control) transparent;
   }

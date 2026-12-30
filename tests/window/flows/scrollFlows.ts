@@ -534,9 +534,23 @@ export function scrollFlows(flow: Register): void {
           const row = document.querySelector('#side nav a[data-screen="activity"]').getBoundingClientRect()
           return [Math.round(row.left), Math.round(row.width), Math.round(document.getElementById('screen').getBoundingClientRect().left)]
         })()`
-          await page.viewport(1440, 900)
+          await page.viewport(1440, 2000)
           await show(page, '#/usage')
           await show(page, '#/')
+          // scrollbars that take room, as on a Mac that always shows them; headless Chrome has none
+          await page.eval(`(() => {
+            const sheet = document.styleSheets[0]
+            sheet.insertRule('.side { scrollbar-width: auto !important; scrollbar-color: auto !important }', sheet.cssRules.length)
+            sheet.insertRule('.side::-webkit-scrollbar { width: 11px }', sheet.cssRules.length)
+            window.dispatchEvent(new Event('resize'))
+          })()`)
+          await sleep(200)
+          assert.ok(
+            await page.eval<boolean>(
+              `((s) => s.scrollHeight <= s.clientHeight)(document.getElementById('side'))`,
+            ),
+            'the menu fits a window this high',
+          )
           const tall = await page.eval<number[]>(rows)
           await page.viewport(1440, 420)
           await sleep(200)
@@ -545,6 +559,12 @@ export function scrollFlows(flow: Register): void {
               `((s) => s.scrollHeight > s.clientHeight)(document.getElementById('side'))`,
             ),
             'the menu scrolls',
+          )
+          assert.ok(
+            (await page.eval<number>(
+              `((s) => s.offsetWidth - s.clientWidth)(document.getElementById('side'))`,
+            )) > 0,
+            'the scrollbar takes room in this check',
           )
           assert.deepEqual(await page.eval<number[]>(rows), tall)
           for (const hash of ['#/posted/failed', '#/needs-you/repo/acme/api', '#/']) {
