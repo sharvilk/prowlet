@@ -540,8 +540,8 @@ bot is an account GitHub types as one, or one whose name ends in `[bot]`.
   that is on), a private draft otherwise.
 - **PRowlet never approves it**, whatever `approve` and the approval mode say. The Comment says approving is left to the
   reviewer; your notice says why. Nothing is spent on the extra reading only an approval needs.
-- Nothing PRowlet posts mentions an account or starts a line like a command, so a review cannot order the bot to merge
-  or rebase.
+- A mention or a command in the pull request's text or a finding is posted as code or escaped, so a review cannot
+  order the bot to merge or rebase. The one mention PRowlet writes itself is yours, in the footer.
 - To leave one bot out, name it as GitHub does:
 
 ```toml
