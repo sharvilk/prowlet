@@ -491,6 +491,8 @@ describe('the panel', () => {
     assert.equal(input?.attrs['aria-label'], 'Ask about this pull request')
     const log = find(node, (n) => n.attrs['role'] === 'log')[0]
     assert.equal(log?.attrs['aria-live'], 'off')
+    // it grows with the page, so it is not a stop on the way through it
+    assert.equal(log?.attrs['tabindex'], '-1')
   })
 
   it('shows a day line, the question, the answer and what it cost, oldest first', () => {

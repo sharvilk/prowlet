@@ -696,7 +696,8 @@ export function askPanel(doc, now, state = newAskState()) {
       // the page announces a finished answer itself, once; a poll's redraw stays quiet
       'aria-live': 'off',
       'aria-label': 'Questions and answers',
-      tabindex: '0',
+      // it grows with the page, so it is no tab stop; it can still be given focus when a control in it goes away
+      tabindex: '-1',
       'data-key': 'ask-log',
     },
     askRows(doc, now, state),

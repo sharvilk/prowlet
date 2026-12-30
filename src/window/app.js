@@ -440,14 +440,33 @@ screen.addEventListener(
 window.addEventListener('resize', () => {
   held = null
 })
-// what a screen holds changes its height without a redraw (a fold opened, a window resized)
-const sideWatch = new window.ResizeObserver(() => fitSide())
+/**
+ * Tells the style sheet how much of the page's top and foot is covered by what sticks there (table headings, a pull
+ * request's tabs, the Ask tab's writing field), so that what the keyboard reaches is scrolled clear of it.
+ */
+function fitStuck() {
+  const height = (selector) =>
+    Math.max(
+      0,
+      ...[...screen.querySelectorAll(selector)]
+        .filter((element) => window.getComputedStyle(element).position === 'sticky')
+        .map((element) => element.offsetHeight),
+    )
+  screen.style.setProperty('--stuck-top', `${height('.pr-tabrow, thead, thead th')}px`)
+  screen.style.setProperty('--stuck-foot', `${height('.ask-foot')}px`)
+}
+
+// what a screen holds changes its height without a redraw (a fold opened, a window resized, a longer question typed)
+const sideWatch = new window.ResizeObserver(() => {
+  fitSide()
+  fitStuck()
+})
 function watchSide() {
   sideWatch.disconnect()
   sideWatch.observe(screen)
-  const side = screen.querySelector('.column-side')
-  if (side !== null) sideWatch.observe(side)
+  for (const part of screen.querySelectorAll('.column-side, .ask-foot')) sideWatch.observe(part)
   fitSide()
+  fitStuck()
 }
 
 /** Marks a preview that does not fit under the top of the page, so that it says where the rest is. */

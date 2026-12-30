@@ -798,11 +798,23 @@ main {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  /* app.js measures what sticks; the few pixels more are the focus ring's */
+  scroll-padding-top: calc(var(--stuck-top, 0px) + var(--space-4));
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--line-control) transparent;
   container: screen / size;
   padding: 0 var(--space-10) var(--space-8) 0;
+}
+/* What is itself stuck is in view already: reaching it moves nothing. */
+.pr-tabrow *,
+main thead * {
+  scroll-margin-top: calc(-1 * (var(--stuck-top, 0px) + var(--space-4)));
+}
+/* The writing field covers the foot. That is said on what it covers, not as a padding of the page: with one, the
+   browser would move the page to "show" the field itself. */
+.ask-log * {
+  scroll-margin-bottom: calc(var(--stuck-foot, 0px) + var(--space-4));
 }
 main > * {
   max-width: 1320px;

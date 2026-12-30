@@ -108,6 +108,37 @@ const LIVE: [name: string, hash: string, clicks: string[]][] = [
   ],
 ]
 
+/** One Tab press without the pause `press` takes, for walks of hundreds of them. */
+async function tab(page: Page, back: boolean): Promise<void> {
+  const base = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 }
+  await page.send('Input.dispatchKeyEvent', { ...base, type: 'rawKeyDown' })
+  await page.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' })
+}
+
+/**
+ * What the focus is on in `main`, how much of it lies under something stuck to the page's top or foot, and whether it
+ * is itself part of one of those.
+ */
+const UNDER = `(() => {
+  const main = document.getElementById('screen')
+  const e = document.activeElement
+  if (!main.contains(e) || e === main) return null
+  const r = e.getBoundingClientRect()
+  const stuck = [...main.querySelectorAll('.pr-tabrow, thead, thead th, .ask-foot')].filter((s) => getComputedStyle(s).position === 'sticky' &&
+    // a table head kept for screen readers only is clipped away and covers nothing
+    getComputedStyle(s.closest('thead') ?? s).clip === 'auto')
+  const inside = stuck.some((s) => s.contains(e))
+  let under = 0
+  if (!inside && r.height < main.clientHeight / 2)
+    for (const s of stuck) {
+      const b = s.getBoundingClientRect()
+      if (r.right > b.left && r.left < b.right) under = Math.max(under, Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top))
+    }
+  return { name: (e.dataset.key ?? e.tagName) + ' "' + (e.innerText ?? '').slice(0, 30) + '"', under: Math.round(under), inside, top: Math.round(main.scrollTop) }
+})()`
+
+type Focused = { name: string; under: number; inside: boolean; top: number } | null
+
 type State = {
   name: string
   open(page: Page, width: number): Promise<void>
@@ -365,6 +396,105 @@ export function scrollFlows(flow: Register): void {
         if (wrong.length > 0) console.log(wrong.map((w) => `      ${w}`).join('\n'))
         assert.equal(wrong.length, 0, `${wrong.length} problems, the first: ${wrong[0]}`)
         assert.ok(checked >= 8, `only ${checked} places had the summary in view`)
+      })
+      await step('the keyboard never lands under what sticks', async () => {
+        await page.send('Emulation.setFocusEmulationEnabled', { enabled: true })
+        const hidden: string[] = []
+        let stops = 0
+        for (const [width, height] of [
+          [1280, 800],
+          [420, 800],
+        ] as const) {
+          await page.viewport(width, height)
+          for (const [name, hash] of [
+            ['memory of a repository', '#/memory/acme/api'],
+            ['activity', '#/activity'],
+            ['a long pull request', pull(SCROLL_PULLS.asked)],
+            ['ask', pull(SCROLL_PULLS.asked)],
+          ] as const) {
+            await show(page, '#/usage')
+            await show(page, hash)
+            if (name === 'ask') {
+              await page.clickText('#screen [role=tab]', 'Ask')
+              await page.waitFor(
+                "document.getElementById('screen').innerText.includes('12. Why can')",
+                'the conversation',
+              )
+            }
+            for (const back of [false, true]) {
+              await page.eval(`((m) => {
+                document.activeElement.blur()
+                m.scrollTop = ${back ? 'm.scrollHeight' : '0'}
+                m.focus({ preventScroll: true })
+              })(document.getElementById('screen'))`)
+              // from the screen itself, or from the end of the window, until the focus leaves the screen
+              if (back)
+                await page.eval(
+                  `document.querySelector('#statusbar').setAttribute('tabindex', '0'), document.querySelector('#statusbar').focus({ preventScroll: true })`,
+                )
+              let entered = false
+              for (let i = 0; i < 500; i++) {
+                await tab(page, back)
+                const at_ = await page.eval<Focused>(UNDER)
+                if (at_ === null) {
+                  if (entered) break
+                  continue
+                }
+                entered = true
+                stops += 1
+                if (at_.under > 3)
+                  hidden.push(
+                    `${width} ${name} ${back ? 'back' : 'on'}: ${at_.name}, ${at_.under} px`,
+                  )
+              }
+              await page.eval(`document.querySelector('#statusbar').removeAttribute('tabindex')`)
+            }
+          }
+        }
+        if (hidden.length > 0)
+          console.log(
+            hidden
+              .slice(0, 30)
+              .map((h) => `      ${h}`)
+              .join('\n'),
+          )
+        assert.equal(
+          hidden.length,
+          0,
+          `${hidden.length} stops under a sticky part, the first: ${hidden[0]}`,
+        )
+        assert.ok(stops > 300, `${stops} stops`)
+      })
+      await step('what sticks can be used without the page moving', async () => {
+        await page.viewport(1280, 800)
+        await show(page, '#/usage')
+        await show(page, pull(SCROLL_PULLS.asked))
+        const top = `Math.round(document.getElementById('screen').scrollTop)`
+        const to = async (): Promise<number> => {
+          await page.eval(`document.getElementById('screen').scrollTop = 600`)
+          await sleep(100)
+          return page.eval<number>(top)
+        }
+        let before = await to()
+        await page.eval(`document.querySelector('#screen [role=tab][aria-selected=true]').focus()`)
+        assert.equal(await page.eval<number>(top), before, 'focus on the stuck tabs')
+        await page.clickText('#screen [role=tab]', 'Ask')
+        await page.waitFor(
+          "document.getElementById('screen').innerText.includes('12. Why can')",
+          'the conversation',
+        )
+        before = await to()
+        await page.eval(`document.querySelector('#ask-input').focus()`)
+        assert.equal(await page.eval<number>(top), before, 'focus on the writing field')
+        await page.type('why is that so')
+        await sleep(200)
+        assert.equal(await page.eval<number>(top), before, 'typing in the writing field')
+        await page.send('Input.insertText', { text: '\nand a second line\nand a third' })
+        await sleep(200)
+        assert.equal(await page.eval<number>(top), before, 'a second line in the writing field')
+        await page.eval(
+          `((i) => { i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) })(document.querySelector('#ask-input'))`,
+        )
       })
       await step('a live update moves neither the page nor the side column', async () => {
         let ahead = 0

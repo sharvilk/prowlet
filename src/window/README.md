@@ -149,6 +149,9 @@ a key will move, and each screen moved differently, so there is one rule for all
 - **Where the page is.** A screen opens at its top, Back and Forward return to where it was left, and a live update
   never moves it. A tab switched to begins at its start. The Ask tab opens at its newest answer, and a new answer
   brings the end into view only when the reader was at the end.
+- **Focus is never under what sticks.** `fitStuck` measures the table heads or the tabs and the writing field; `main`
+  keeps the top clear with `scroll-padding`, and what the field covers keeps clear of it with `scroll-margin`. The
+  conversation is not a tab stop of its own.
 - **Keys.** With focus on the screen's title or nowhere, the arrows, Page Up and Down, Space, Home and End move the
   page (`scrollKey`).
 - **Scrollbar room.** `app.js` measures it into `--gutter`, so the top bar, banner and status bar end where the
