@@ -56,7 +56,7 @@ block as before.
 little evidence: four such findings, all of which both models let follow.
 
 **Not released yet.** A minor open question about the mismatch is a plain minor question: it can follow the merge when
-the check answered "no". A yes or no answer still holds, as does a major one, or one about security. **Why.** The less
+the check answered "no". With "yes", or with no answer, it still holds, as do a major one and one about security. **Why.** The less
 certain finding held harder than the confirmed one: one such question, answered "can follow" each time, held one pull
 request three times.
 
@@ -381,6 +381,15 @@ review: the name is only the model's words.
 
 **Decided**, for the next release: a review runs without your Claude hooks, which would otherwise run your commands in
 the pull request's checkout. Hooks your organisation manages still run.
+
+### A call to a tool that does not exist is a slip
+
+**Not released yet.** Claude sometimes writes its answer as a call to a tool named `json` or `},{`. Claude Code answers
+that there is no such tool. It is counted and holds nothing. A call to any real tool the review was not given, or to a
+name that could be one, still sends the pull request to you.
+
+**Why.** It read as a pull request steering the review: nothing was posted, and two whole reviews were lost that way.
+In 5,558 kept runs there were six such calls and no other refused one.
 
 ### Text in a pull request is data, not an order
 
