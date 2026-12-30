@@ -22,6 +22,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   which names the command that takes it out. So does a binary file that is no JPEG, PNG or WOFF2 font.
 - A package is no longer staged while git does not track one of the files it would be made from.
 
+## [0.1.0-beta.30] - 2026-12-29
+
 ### Changed
 
 - A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
