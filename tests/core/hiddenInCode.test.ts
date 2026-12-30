@@ -477,6 +477,7 @@ describe('the decision for a pull request with hidden characters in added lines'
       paused: false,
       skipped: false,
       requested: true,
+      botAuthor: false,
       labelBlocks: false,
       intentRan: true,
       unreadHolds: false,

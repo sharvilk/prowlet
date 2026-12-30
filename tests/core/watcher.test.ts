@@ -6,6 +6,7 @@ import { GithubError, TokenUnavailableError } from '../../src/core/github-errors
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { failureSentence } from '../../src/core/history.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import { decisionFingerprint } from '../../src/core/recheck.js'
 import { claimReviewJob, SERVER_ATTEMPT_WINDOW_MS, watchOnce } from '../../src/core/watcher.js'
 import type { PassReport, WatchDeps } from '../../src/core/watcher.js'
 import { readInbox } from '../../src/core/views.js'
@@ -2006,5 +2007,62 @@ describe('pinning the repository id', () => {
     }
     await seen(e, 4, { repoId: 99 })
     assert.equal(store.listJobs().length, 1)
+  })
+})
+
+describe('pull requests left alone because a bot opened them, after PRowlet started reviewing them', () => {
+  const asked = '2026-11-25T08:00:00Z'
+  const bot = (number: number) =>
+    json(200, pullJson({ number, author: 'dependabot[bot]', authorType: 'Bot' }))
+
+  /** The rows an earlier version left: 100 skips, of which the first 90 were listed by the first search. */
+  async function earlierVersion() {
+    const e = env()
+    await watchOnce(e.deps)
+    const fingerprint = decisionFingerprint(ALL, { login: OWNER, teamIds: [TEAM_CORE] }, 'acme/api')
+    for (let number = 1; number <= 100; number++) {
+      store.saveCheck({
+        repo: 'acme/api',
+        number,
+        seenUpdatedAt: asked,
+        verdict: 'skipped',
+        reason: 'bot_author',
+        baseline: number <= 90,
+        checkedAt: T0,
+        fingerprint,
+        detail: null,
+      })
+      e.hits.push({ number, updatedAt: asked })
+      e.gh.on(`/repos/acme/api/pulls/${number}$`, bot(number))
+    }
+    e.gh.clear()
+    return e
+  }
+
+  it('reads each once more, one request each, backlogs the old ones and queues the newer', async () => {
+    const e = await earlierVersion()
+    e.clock.set(T0 + 60 * MIN)
+    await watchOnce(e.deps)
+    assert.equal(e.gh.paths('/repos/acme/api/pulls/').length, 100)
+    assert.equal(store.listJobs(['backlog']).length, 90)
+    assert.deepEqual(
+      store
+        .listJobs(['queued'])
+        .map((j) => j.number)
+        .sort((a, b) => a - b),
+      [91, 92, 93, 94, 95, 96, 97, 98, 99, 100],
+    )
+    e.gh.clear()
+    e.clock.set(T0 + 120 * MIN)
+    await watchOnce(e.deps)
+    assert.deepEqual(e.gh.paths('/repos/acme/api/pulls/'), [], 'decided once, then it holds')
+  })
+
+  it('spreads those reads over passes under confirmations_per_pass', async () => {
+    const e = await earlierVersion()
+    e.deps.limits = { confirmationsPerPass: 40, claimSweepJobs: null }
+    e.clock.set(T0 + 60 * MIN)
+    await watchOnce(e.deps)
+    assert.equal(e.gh.paths('/repos/acme/api/pulls/').length, 40)
   })
 })

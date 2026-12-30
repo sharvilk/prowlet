@@ -115,6 +115,8 @@ export type PullFacts = {
   viewerLogin: string | null
   /** GitHub's author association (MEMBER, OWNER, COLLABORATOR, CONTRIBUTOR, NONE, ...); null when unknown. */
   authorAssociation: string | null
+  /** GitHub says a bot opened it. Absent means it cannot say: only a `[bot]` login then counts. */
+  authorIsBot?: boolean
   /** The head lives in a fork. */
   fork: boolean
   /** The request reached the viewer only through a team. */

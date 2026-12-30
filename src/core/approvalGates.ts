@@ -16,6 +16,7 @@
 // blocked by the pull request's state alone. That, `others_changes_requested` and `request_standing` (just before it)
 // are the blocks that can lift by themselves.
 
+import { isBotAccount } from './github-parse.js'
 import { asciiLower } from './marker.js'
 import { CHECKS_RUNNING_CLAUSE, stateBlocks } from './prState.js'
 import { othersRequestChanges } from './prStateReviews.js'
@@ -60,6 +61,7 @@ export const NOT_APPROVED_WHY = [
   'not_posting',
   'paused',
   'skipped',
+  'bot_author',
   'label',
   'lens',
   'unread',
@@ -113,6 +115,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   not_posting: 'this repository leaves private drafts, so PRowlet does not approve there',
   paused: 'PRowlet is paused',
   skipped: 'the pull request or its author is on a skip list',
+  bot_author: 'a bot opened this pull request, and PRowlet never approves those',
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
@@ -193,6 +196,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   lowered: 'left_to_reviewer',
   note_set_aside: 'left_to_reviewer',
   unspecified: 'left_to_reviewer',
+  bot_author: 'left_to_reviewer',
   label: 'author',
   lens: 'left_to_reviewer',
   unread: 'author',
@@ -249,6 +253,8 @@ export type ApprovalGateFacts = {
   paused: boolean
   /** A skip label or skipped author is on the pull request now. */
   skipped: boolean
+  /** A bot opened the pull request: it is reviewed like any, and never approved, whatever any setting says. */
+  botAuthor: boolean
   /** The pull request carries `no-ai-approve`. */
   labelBlocks: boolean
   /** The intent lens ran in the review. */
@@ -303,10 +309,11 @@ export function localApprovalBlock(
   return null
 }
 
-/** The gates about the change itself that a decision knows without reading the pull request's state: the label, the intent lens, unread files, sensitive files and unsearched deletions. */
+/** The gates about the pull request itself that a decision knows without reading its state: a bot author, the label, the intent lens, unread files, sensitive files and unsearched deletions. */
 export function changeApprovalBlock(
   f: Pick<
     ApprovalGateFacts,
+    | 'botAuthor'
     | 'labelBlocks'
     | 'intentRan'
     | 'unreadHolds'
@@ -317,6 +324,7 @@ export function changeApprovalBlock(
     | 'scanMatched'
   >,
 ): NotApprovedWhy | null {
+  if (f.botAuthor) return 'bot_author'
   if (f.labelBlocks) return 'label'
   // A large review's own reason says more than that one of its passes, the intent check, did not run.
   if (f.bigHold != null) return f.bigHold
@@ -380,6 +388,8 @@ export type ApprovalFactsInput = {
     headSha: string
     labels: readonly string[]
     authorLogin: string
+    /** GitHub's word on the author; a `[bot]` login counts without it. */
+    authorIsBot: boolean
     repositoryId: string | null
     closed: boolean
   }
@@ -425,6 +435,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     posting: i.settings.publish === 'post',
     paused: i.paused,
     skipped: onSkipList(i.settings, i.pull),
+    botAuthor: i.pull.authorIsBot || isBotAccount(i.pull.authorLogin),
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
     unreadHolds: i.unreadHolds === true,

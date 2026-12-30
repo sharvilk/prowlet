@@ -1,6 +1,6 @@
 // When a pull request that was decided is looked at again. A decision holds while the search hit
 // is unchanged, nothing the decision depended on changed, and (for a refusal that may be
-// temporary) not too long has passed.
+// temporary) not too long has passed. A skip for a retired reason is decided again once.
 
 import type { WatchConfig } from './watch-scope.js'
 import { ownPullRequestsFor, resolveRepo } from './watch-scope.js'
@@ -34,6 +34,8 @@ export function needsCheck(
   if (known === undefined || known.verdict === 'pending') return true
   if (known.seenUpdatedAt !== hitUpdatedAt) return true
   if (known.fingerprint !== fingerprint) return true
+  // bots' pull requests are reviewed now: a skip stored for one is decided again, and then holds like any other
+  if (known.reason === 'bot_author') return true
   return (
     known.reason !== null &&
     TEMPORARY.has(known.reason) &&
