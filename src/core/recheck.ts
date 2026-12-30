@@ -4,6 +4,7 @@
 
 import type { WatchConfig } from './watch-scope.js'
 import { ownPullRequestsFor, resolveRepo } from './watch-scope.js'
+import { RULE_SKIPS } from './watch-types.js'
 import type { RepoKey, SkipReason, StoredCheck, Viewer } from './watch-types.js'
 
 /** Refusals that may clear by themselves, tried again this long after they were recorded. */
@@ -42,3 +43,14 @@ export function needsCheck(
     now - known.checkedAt >= RETRY_SKIPPED_AFTER_MS
   )
 }
+
+/**
+ * Whether a rule alone had left this pull request out and nothing has happened on it since, so that only the rule can
+ * have changed. It then waits for the owner's say-so like what was open at the first start: a setting that is lifted,
+ * or a rule a new version drops, would otherwise start a review of every old one at once.
+ */
+export const onlyTheRuleChanged = (known: StoredCheck | undefined, hitUpdatedAt: string): boolean =>
+  known?.verdict === 'skipped' &&
+  known.reason !== null &&
+  RULE_SKIPS.has(known.reason) &&
+  known.seenUpdatedAt === hitUpdatedAt

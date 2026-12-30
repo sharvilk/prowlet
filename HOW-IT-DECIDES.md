@@ -168,6 +168,10 @@ can only push a branch there when the repository gave its app that right. The ap
 **Considered:** leaving every bot alone, as before, which left those requests waiting with nothing said; and treating a
 bot as an outside author, which would have put every dependency update in your "needs you" list.
 
+**Old ones wait.** A pull request that only a rule had left out goes to the backlog when the rule goes, unless something
+has happened on it since. **Not released yet.** The first start of 0.1.0-beta.30 queued them all: on one person's Mac 29
+reviews of old dependency updates at once.
+
 **Setting:** `authors` in `[skip]` leaves one out.
 
 ### Size does not stop a review
