@@ -107,7 +107,7 @@ const GONE_LINES = {
 const STAYED_CLOSED_LINE =
   'PRowlet stopped watching its request for changes: the pull request stayed closed. The request is still on it, so dismiss it yourself if the pull request is opened again'
 const CANNOT_TAKE_BACK_LINE =
-  'PRowlet could not take back its request for changes on this pull request; it tries again at the next pass'
+  'PRowlet could not take back its request for changes on this pull request; it tries again at the next check'
 
 /**
  * What the newest stored review shows of the request: nothing it can rely on, or whether anything still holds it

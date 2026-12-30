@@ -11,7 +11,7 @@ import { isRequestSummary } from './notifyEvent.js'
 import { sinceOf } from './sinceNow.js'
 import type { Since } from './sinceNow.js'
 import { NEEDS_YOU_SUMMARIES, SCAN_UNREAD_SUMMARY } from './publication-policy.js'
-import { WITHDRAWN_LINES, engineReason, failureSentence } from './history.js'
+import { isWithdrawnLine, engineReason, failureSentence } from './history.js'
 import type { NeedsYouReason } from './publication-types.js'
 import { approvalSentence, authorSentence, stopLines, todoOf } from './stopCard.js'
 import type { StopCard } from './stopCard.js'
@@ -549,9 +549,7 @@ export function pullStory(
   const goneLine = goneApproval
     ? view.activity.find(
         // a row from before this review is about an earlier approval
-        (a) =>
-          Object.values(WITHDRAWN_LINES).includes(a.detail) &&
-          a.at >= Date.parse(detail?.reviewedAt ?? ''),
+        (a) => isWithdrawnLine(a.detail) && a.at >= Date.parse(detail?.reviewedAt ?? ''),
       )?.detail
     : undefined
   const takenBack = !goneApproval

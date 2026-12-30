@@ -127,6 +127,7 @@ import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import type { HowRead } from './publisher.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, countLine, publish, sinceCounts } from './publisher.js'
+import { DECISION_WORDS, NOT_POSTED_WORDS, WRITE_FAILURE_WORDS } from './history.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import { riskFiles } from './fileKinds.js'
 import type { FileKind } from './fileKinds.js'
@@ -1108,7 +1109,7 @@ function dryMerged(input: PublishStepInput, p: Plan): PublishStepResult {
         ...dryPostedNotification(notified, counts, now),
         summary: `${MERGED_SUMMARY}: a Comment review would be posted.`,
       },
-      note: `would post a Comment review that says it was merged meanwhile (${decision.reason})`,
+      note: `would post comments saying it was merged meanwhile; ${whyWords(decision)}`,
     }
   }
   const why = decision.kind === 'needs-you' ? ` ${decision.summary}` : ''
@@ -1122,7 +1123,7 @@ function dryMerged(input: PublishStepInput, p: Plan): PublishStepResult {
           now,
           true,
         ),
-    note: `would write nothing: merged meanwhile, so no draft is made (${decision.reason})`,
+    note: `would write nothing; the pull request was merged meanwhile, so no draft is made; ${whyWords(decision)}`,
   }
 }
 
@@ -1138,20 +1139,20 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
         ? {
             ...done,
             notification: nothingToTell(input, true),
-            note: `would tell you there were no findings (${decision.reason})`,
+            note: `would tell you there were no findings; ${whyWords(decision)}`,
           }
-        : { ...done, note: `would stay silent (${decision.reason})` }
+        : { ...done, note: `would post nothing; ${whyWords(decision)}` }
     case 'approve':
       return {
         ...done,
         notification: dryApprovedNotification(notified, countsOf(findings), now),
-        note: `would approve (${decision.reason})`,
+        note: `would approve; ${whyWords(decision)}`,
       }
     case 'comment':
       return {
         ...done,
         notification: dryPostedNotification(notified, countsOf(findings), now),
-        note: `would post a Comment review (${decision.reason})`,
+        note: `would post comments; ${whyWords(decision)}`,
       }
     case 'request-changes':
       return {
@@ -1160,7 +1161,7 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
           ...dryPostedNotification(notified, countsOf(findings), now),
           summary: requestSummary(p),
         },
-        note: `would request changes (${decision.reason})`,
+        note: `would request changes; ${whyWords(decision)}`,
       }
     case 'draft':
     case 'needs-you': {
@@ -1169,15 +1170,15 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
         return {
           ...done,
           notification: dryDraftNotification(notified, countsOf(findings), now),
-          note: `would leave a private draft (${decision.reason})`,
+          note: `would leave a private draft; ${whyWords(decision)}`,
         }
       }
       return {
         ...done,
         notification: needsYouNotification(notified, decision.summary, now, true),
         note: drafts
-          ? `would leave a private draft and tell you it needs you (${decision.reason})`
-          : `would tell you it needs you, with no draft (${decision.reason})`,
+          ? `would leave a private draft and tell you it needs you; ${whyWords(decision)}`
+          : `would tell you it needs you, with no draft; ${whyWords(decision)}`,
       }
     }
   }
@@ -1278,7 +1279,7 @@ function postedMerged(input: PublishStepInput, p: Plan, reviewId: number): Publi
       summary: wholeWords(said.filter((part) => part !== '').join(' ')),
     }),
     ...outcomeFor(input, p, 'posted', reviewId),
-    note: `the pull request was merged meanwhile; posted a Comment review as review ${reviewId}`,
+    note: 'comments posted; the pull request was merged while it was read',
     events: [],
     reviewId,
   }
@@ -1327,7 +1328,7 @@ const mergedNothingFound = (
 
 /** A merged pull request gets no draft: the owner is told how many findings it had; a refuted one is not counted. */
 function mergedNotPosted(input: PublishStepInput, p: Plan): PublishStepResult {
-  const note = 'the pull request was merged meanwhile; nothing was posted and no draft was made'
+  const note = 'nothing posted; the pull request was merged meanwhile, so no draft was made'
   if (mergedNeedsNobody(p)) {
     return { ...quiet(note), notification: mergedNothingFound(input, p, 'was made', false) }
   }
@@ -1413,7 +1414,7 @@ function ownUnposted(input: PublishStepInput, p: Plan, dry: boolean): PublishSte
   const matters = ownMatters(p)
   // under "post" the owner expects a Comment, so its absence is always told
   const said = input.ownPulls === 'post' ? [OWN_NOTHING_POSTED_NOTICE, ...matters] : matters
-  const note = `${dry ? 'would put ' : ''}nothing on GitHub: your own pull request`
+  const note = `${dry ? 'would post nothing' : 'nothing posted'}; it is your own pull request`
   return ownNotice(input, p, said, note, dry)
 }
 
@@ -1480,7 +1481,7 @@ function recorded(
       ...(told === undefined ? {} : { summary: mergedFirst(told, p) }),
     }),
     ...outcomeFor(input, p, heldForOwner ? 'needs_you' : 'draft', reviewId),
-    note: `${note} as review ${reviewId}`,
+    note,
     events: [],
     reviewId,
   }
@@ -1496,7 +1497,10 @@ const sensitiveNote = (why: NotApprovedWhy | undefined, p: Plan): string =>
     ? ` (this change touches ${SENSITIVE_KIND_NAMES[p.sensitiveKind]})`
     : ''
 
-const reasonOf = (decision: Decision): string => decision.reason
+const whyWords = (decision: Decision): string => DECISION_WORDS[decision.reason]
+
+const REQUEST_FOUND_NOTE =
+  'changes requested; the request was already on the pull request and is now recorded'
 
 /** Whether the reason can stop holding without the pull request's head moving. */
 const liftsByItself = (why: NotApprovedWhy | undefined): boolean =>
@@ -2031,7 +2035,7 @@ function posted(
   input: PublishStepInput,
   p: Plan,
   reviewId: number,
-  note = 'posted a Comment review',
+  note: string = SENTENCES.posted,
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
   notRequested?: Exclude<NotRequestedWhy, NotPostedWhy>,
@@ -2109,7 +2113,7 @@ function posted(
           }
         : {},
     ),
-    note: `${note} as review ${reviewId}`,
+    note,
     events: [],
     reviewId,
   }
@@ -2164,7 +2168,7 @@ function requested(
   input: PublishStepInput,
   p: Plan,
   reviewId: number,
-  note = 'requested changes',
+  note: string = SENTENCES.requested,
 ): PublishStepResult {
   try {
     input.requests?.record(reviewId)
@@ -2178,7 +2182,7 @@ function requested(
       summary: requestSummary(p),
     }),
     ...outcomeFor(input, p, 'posted', reviewId),
-    note: `${note} as review ${reviewId}`,
+    note,
     events: [],
     reviewId,
     requested: true,
@@ -2223,7 +2227,7 @@ async function adoptedRequest(
   ) {
     return null
   }
-  return requested(input, p, reviewId, 'found its request already posted and recorded it')
+  return requested(input, p, reviewId, REQUEST_FOUND_NOTE)
 }
 
 /** An approval was posted (or found already posted): tell the owner, and record it so a later push withdraws it. */
@@ -2231,7 +2235,7 @@ function approved(
   input: PublishStepInput,
   p: Plan,
   reviewId: number,
-  note = 'posted an approval',
+  note: string = SENTENCES.approved,
 ): PublishStepResult {
   const { decision } = p
   const minors = p.findings.blocking.length
@@ -2254,7 +2258,7 @@ function approved(
       ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, 'approved', reviewId),
-    note: `${note} as review ${reviewId}`,
+    note,
     events: [],
     reviewId,
   }
@@ -2274,7 +2278,7 @@ function keptAsDraft(
       summary: withHeldNotices(NOT_POSTED_SUMMARIES[why], p),
     }),
     ...outcomeFor(input, p, 'needs_you', reviewId),
-    note: `the Comment was not posted (${why}); left a private draft as review ${reviewId}`,
+    note: `private draft left for you; the comments were not posted: ${NOT_POSTED_WORDS[why]}`,
     events: [],
     reviewId,
   }
@@ -2299,7 +2303,7 @@ function heldPending(
         input,
         p,
         found.id,
-        'found its own pending review on the pull request and recorded it',
+        'private draft found and recorded; it was already pending on the pull request',
         why,
       )
     case 'earlier':
@@ -2309,7 +2313,7 @@ function heldPending(
         input,
         p,
         EARLIER_DRAFT_SUMMARY,
-        'an earlier PRowlet draft is still pending on the pull request: nothing written',
+        'nothing posted; an earlier PRowlet draft is still pending on the pull request',
         [],
         false,
       )
@@ -2320,7 +2324,7 @@ function heldPending(
         input,
         p,
         CHECK_FAILED_SUMMARY,
-        'the pending reviews could not be read: nothing written',
+        'nothing posted; the pending reviews could not be read',
       )
     case 'none':
       return null
@@ -2417,7 +2421,7 @@ async function liveEffect(
             events: [],
             reviewId: null,
           }
-        : quiet(`stayed silent (${decision.reason})`)
+        : quiet(`nothing posted; ${whyWords(decision)}`)
     case 'approve':
     case 'comment':
     case 'request-changes':
@@ -2427,9 +2431,9 @@ async function liveEffect(
   }
   if (!wouldWrite(decision, findings) || p.viewer === null) {
     if (decision.kind === 'needs-you') {
-      return notice(input, p, decision.summary, `needs you, no draft (${decision.reason})`)
+      return notice(input, p, decision.summary, `no draft, it needs you; ${whyWords(decision)}`)
     }
-    return quiet(`nothing was written (${reasonOf(decision)})`)
+    return quiet(`nothing posted; ${whyWords(decision)}`)
   }
 
   const answers = answersFor(input)
@@ -2499,14 +2503,14 @@ async function liveEffect(
           input,
           p,
           earlier.approvedForHead,
-          'found its approval already posted and recorded it',
+          'approved; the approval was already on the pull request and is now recorded',
         )
       }
       return posted(
         input,
         p,
         earlier.postedForHead,
-        'found its Comment already posted and recorded it',
+        'comments posted; they were already on the pull request and are now recorded',
       )
     }
     const held = heldPending(input, p, earlier.pending, trace)
@@ -2563,7 +2567,7 @@ async function liveEffect(
       const { requests, requestWriter } = input
       if (requests === undefined || requestWriter === undefined || p.repositoryId === null) {
         return notice(input, p, BAD_INPUT_SUMMARY, SENTENCES.bad_input, [
-          'the publish step was given no request ledger, request writer or repository: this is a PRowlet fault, not a pull request one',
+          'the request for changes could not be made because of a fault in PRowlet, not in the pull request: no record, writer or repository was given to it',
         ])
       }
       const repositoryId = p.repositoryId
@@ -2642,7 +2646,7 @@ async function liveEffect(
         input,
         p,
         result.reviewId,
-        result.inline === null ? 'found its request already posted and recorded it' : undefined,
+        result.inline === null ? REQUEST_FOUND_NOTE : undefined,
       )
     case 'request_unconfirmed':
       return notice(input, p, REQUEST_UNCONFIRMED_SUMMARY, result.sentence)
@@ -2656,7 +2660,7 @@ async function liveEffect(
           summary: result.maybePosted ? MAYBE_REQUESTED_SUMMARY : REQUEST_FAILED_SUMMARY,
         }),
         ...outcomeFor(input, p, 'needs_you', result.reviewId),
-        note: `the request for changes could not be posted (${result.failure}); left a private draft as review ${result.reviewId}`,
+        note: `${SENTENCES.request_failed}: ${WRITE_FAILURE_WORDS[result.failure]}`,
         events: [],
         reviewId: result.reviewId,
       }
@@ -2690,7 +2694,7 @@ async function liveEffect(
           result.reviewId,
           result.maybePosted ? { unconfirmedApproval: true } : {},
         ),
-        note: `the approval could not be posted (${result.failure}); left a private draft as review ${result.reviewId}`,
+        note: `${SENTENCES.approval_failed}: ${WRITE_FAILURE_WORDS[result.failure]}`,
         events: [],
         reviewId: result.reviewId,
       }
@@ -2704,7 +2708,7 @@ async function liveEffect(
         input,
         p,
         [`${OWN_NOT_POSTED_PREFIX}${OWN_NOT_POSTED_WHY[result.why]}.`, ...ownMatters(p)],
-        `the Comment was not posted (${result.why}); nothing was written`,
+        `${SENTENCES.own_not_posted}: ${NOT_POSTED_WORDS[result.why]}`,
         false,
       )
     case 'kept_as_draft':
@@ -2714,8 +2718,8 @@ async function liveEffect(
       trace.reviewId = result.reviewId
       const what =
         decision.kind === 'needs-you'
-          ? `left a private draft and it needs you (${decision.reason})`
-          : `left a private draft (${decision.reason})`
+          ? `private draft left, it needs you; ${whyWords(decision)}`
+          : `${SENTENCES.drafted}; ${whyWords(decision)}`
       return recorded(input, p, result.reviewId, what)
     }
     case 'pending_review_exists':
@@ -2726,13 +2730,13 @@ async function liveEffect(
           input,
           p,
           NONE_FOUND_SUMMARY,
-          'the pending review GitHub reported was not in the list: nothing written',
+          'nothing posted; the pending review GitHub reported was not in the list',
         )
       )
     case 'write_failed': {
       if (result.failure === 'refused_after_stop') {
         return {
-          note: 'a stop was asked for before the first write: nothing was posted',
+          note: 'nothing posted; a stop was asked for before the first write',
           events: [],
           reviewId: null,
           stopped: true,
@@ -2747,7 +2751,7 @@ async function liveEffect(
             input,
             p,
             found.id,
-            'the write was cut short, but its pending review is on the pull request: recorded it',
+            'private draft left for you; the write was cut short, but the draft is on the pull request and is recorded',
             result.why,
           )
         }
@@ -2763,7 +2767,7 @@ async function liveEffect(
             : approving
               ? MAYBE_APPROVED_SUMMARY
               : MAYBE_POSTED_SUMMARY,
-          `the ${requesting ? 'request for changes' : approving ? 'approval' : 'Comment'} may have been posted (${result.failure}): check the pull request`,
+          `check the pull request, the ${requesting ? 'request for changes' : approving ? 'approval' : 'comments'} may have been posted; ${WRITE_FAILURE_WORDS[result.failure]}`,
           [],
           true,
           approving ? { unconfirmedApproval: true } : {},
@@ -2779,14 +2783,14 @@ async function liveEffect(
               result.failure === 'rate_limited',
               decision.kind === 'draft' || result.why !== undefined,
             ),
-        `the review could not be written (${result.failure})`,
+        `${SENTENCES.write_failed}; ${WRITE_FAILURE_WORDS[result.failure]}`,
       )
     }
     case 'review_too_long':
       return notice(input, p, TOO_LONG_SUMMARY, result.sentence)
     case 'bad_input':
       return notice(input, p, BAD_INPUT_SUMMARY, result.sentence, [
-        'the publisher refused its input: this is a PRowlet fault, not a pull request one',
+        'the review could not be posted because of a fault in PRowlet, not in the pull request: its publisher refused the input',
       ])
     case 'merged_not_posted':
       return mergedNotPosted(input, p)
@@ -2892,12 +2896,12 @@ function unexpected(input: PublishStepInput, trace: Trace): PublishStepResult {
       : needsYouNotification(input.notified, UNEXPECTED_SUMMARY, input.now, input.dry)
   return {
     notification,
-    note: input.dry ? `would tell you it needs you, with no draft (${note})` : note,
+    note: input.dry ? `would tell you it needs you, with no draft; PRowlet ${note}` : note,
     events:
       reviewId === null
         ? []
         : [
-            `a pending review exists on the pull request as review ${reviewId}, but PRowlet's decision step failed after writing it`,
+            `check the pending review on the pull request: PRowlet failed after writing it (review ${reviewId})`,
           ],
     reviewId,
   }

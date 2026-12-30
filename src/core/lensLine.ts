@@ -109,9 +109,9 @@ export function unreadCount(answers: readonly UnreadAnswer[]): string {
 }
 
 const PASS_NAMES: Readonly<Record<keyof typeof READINGS, string>> = {
-  trace: 'the trace pass',
+  trace: 'the trace reading',
   'deep-trace': 'the deeper second reading',
-  'top-up': 'the top-up pass',
+  'top-up': 'the top-up reading',
 }
 
 /** What the history line needs of a lens record. */

@@ -358,17 +358,29 @@ export function formatDuration(ms: number): string {
 }
 
 /**
- * The log line for one finished attempt: `used Claude, attempt 2: 3 passes, 30,358 output tokens, $2.70 API-equivalent`.
- * A figure no pass reported is `-`, and passes cut off before `claude` reported are counted. A pass that was asked
- * again because its answer could not be read is named at the end: `; the correctness pass was asked again`.
+ * The history line for one finished try: `used Claude on try 2: $2.70 at API prices; 3 readings; 30,358 output
+ * tokens`. The first try is not numbered. A figure nothing reported is said to be so, and readings cut off before
+ * `claude` reported are counted. Lookups and readings asked again because their answer could not be read follow.
  */
 export function attemptSentence(
   attempt: number,
   totals: UsageTotals,
   askedAgain: readonly PassName[] = [],
+  lookups = 0,
 ): string {
-  const passes = `${totals.passes} ${totals.passes === 1 ? 'pass' : 'passes'}`
-  const cutOff =
-    totals.unreportedPasses === 0 ? '' : `, ${totals.unreportedPasses} reported no figures`
-  return `used Claude, attempt ${attempt}: ${passes}, ${orDash(totals.outputTokens, formatCount)} output tokens, ${orDash(totals.costUsd, formatUsd)} API-equivalent${cutOff}${askedAgain.map((pass) => `; the ${pass} pass was asked again`).join('')}`
+  const count = (n: number, one: string): string => `${formatCount(n)} ${one}${n === 1 ? '' : 's'}`
+  const cost =
+    totals.costUsd === null ? 'cost not reported' : `${formatUsd(totals.costUsd)} at API prices`
+  return [
+    `used Claude${attempt > 1 ? ` on try ${attempt}` : ''}: ${cost}`,
+    count(totals.passes, 'reading'),
+    totals.outputTokens === null
+      ? 'output tokens not reported'
+      : `${formatCount(totals.outputTokens)} output tokens`,
+    ...(lookups === 0 ? [] : [count(lookups, 'lookup')]),
+    ...(totals.unreportedPasses === 0
+      ? []
+      : [`${count(totals.unreportedPasses, 'reading')} reported no figures`]),
+    ...askedAgain.map((pass) => `the ${pass} reading was asked again`),
+  ].join('; ')
 }

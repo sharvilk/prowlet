@@ -86,14 +86,14 @@ export const CHECKS_HOLD_MAX_MS = 6 * 60 * 60_000
 
 /** The history line when a held approval is approved after what held it back cleared. */
 export const APPROVED_LINE =
-  'what held the approval back has cleared: PRowlet approved the reviewed commit'
+  'PRowlet approved the reviewed commit: what held the approval back has cleared'
 /** The history line when a hold that waited for running checks approves with the comments the review listed. */
 export const APPROVED_WITH_COMMENTS_LINE =
-  'the checks finished and every gate holds: PRowlet approved the reviewed commit with the comments its review listed'
+  'PRowlet approved the reviewed commit with the comments its review listed: the checks finished and every condition holds'
 /** The history line when an approval written before a stop is found and recorded. */
 export const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
 const SETTLED_LINES = {
-  gone: 'the held approval ended: the pull request closed, moved or no longer asks for you',
+  gone: 'the held approval ended: the pull request closed, changed or no longer asks for you',
   base: 'the held approval ended: the pull request now targets another base branch',
   untrusted:
     'the held approval ended: the author or the head repository no longer qualifies for an approval',
@@ -109,11 +109,11 @@ const SETTLED_LINES = {
   noteHolds:
     'the held approval ended: a finding was set aside by a note, and this repository holds an approval for that, so the pull request is left to you',
   checksFailed:
-    'the held approval ended: the checks failed, so the review stays the Comment it posted and the pull request is left to you',
+    'the held approval ended: the checks failed, so the review stays as its posted comments and the pull request is left to you',
   checksBound:
-    'the held approval expired: it was more than 6 hours old, so the review stays the Comment it posted and the pull request is left to you',
+    'the held approval expired: it was more than 6 hours old, so the review stays as its posted comments and the pull request is left to you',
   minorsRule:
-    'the held approval ended: the repository no longer approves a review with these comments, so the review stays the Comment it posted',
+    'the held approval ended: the repository no longer approves a review with these comments, so the review stays as its posted comments',
   noRecord: 'the held approval ended: the review it rested on can no longer be found',
   unreadableRecord:
     'the held approval ended: the findings of the review it rested on can no longer be read',

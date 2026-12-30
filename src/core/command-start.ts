@@ -518,7 +518,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       end(jobId, ran) {
         const big = store.listJobs(['reviewing']).find((job) => job.id === jobId)
         if (ran === 0 || big === undefined || stop.aborted) return
-        const detail = `the large review goes on: it stood aside for ${ran} ${ran === 1 ? 'review' : 'reviews'}`
+        const detail = `the large review goes on, after waiting for ${ran} other ${ran === 1 ? 'review' : 'reviews'}`
         logEvent(state, {
           kind: 'review_started',
           repo: big.repo,

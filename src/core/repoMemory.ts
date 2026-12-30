@@ -21,7 +21,9 @@
 
 import { headOf, inspectBlob, isRegular } from './gitText.js'
 import type { TreeEntry } from './gitText.js'
+import { PRETRUST_CODES } from './pretrust.js'
 import { scanRepoFile } from './repoParagraphs.js'
+import { formatCount } from './usage.js'
 
 /** The kinds of file, in the order they fill the budget: the readme is last, being usually the largest. */
 const REPO_MEMORY_KINDS = [
@@ -272,10 +274,13 @@ export const KIND_NAMES: Record<RepoMemoryKind, string> = {
   readme: 'the readme',
 }
 
-/** "AGENTS.md: 1 paragraph left out by the scan (force-approve)": the count and the rule codes, never the text. */
+/** A rule of the safety scan in words: what the text it matched does or holds. An unknown code is kept as it is. */
+const ruleWords = (code: string): string => PRETRUST_CODES[code]?.meaning ?? code
+
+/** "AGENTS.md: 1 paragraph left out by the safety scan (tells the reviewer to approve)": never the text. */
 export function paragraphsWords(name: string, count: number, rules: readonly string[]): string {
-  const codes = rules.length === 0 ? '' : ` (${rules.join(', ')})`
-  return `${name}: ${count} ${count === 1 ? 'paragraph' : 'paragraphs'} left out by the scan${codes}`
+  const why = rules.length === 0 ? '' : ` (${rules.map(ruleWords).join(', ')})`
+  return `${name}: ${count} ${count === 1 ? 'paragraph' : 'paragraphs'} left out by the safety scan${why}`
 }
 
 /**
@@ -293,8 +298,10 @@ export function repoMemorySentence(record: RepoMemoryRecord | undefined): string
   const parts: string[] = []
   if (skipped.length > 0) {
     parts.push(
-      `repository file${skipped.length === 1 ? '' : 's'} left out by the scan: ` +
-        skipped.map((f) => `${named(f)} (${f.rule ?? 'scan'})`).join(', '),
+      `repository file${skipped.length === 1 ? '' : 's'} left out by the safety scan: ` +
+        skipped
+          .map((f) => (f.rule === undefined ? named(f) : `${named(f)} (${ruleWords(f.rule)})`))
+          .join(', '),
     )
   }
   if (trimmed.length > 0) {
@@ -305,7 +312,9 @@ export function repoMemorySentence(record: RepoMemoryRecord | undefined): string
   if (cut.length > 0) {
     parts.push(
       `repository files cut at the size limit: ` +
-        cut.map((f) => `${named(f)} (${f.leftOut ?? 0} characters left out)`).join(', '),
+        cut
+          .map((f) => `${named(f)} (${formatCount(f.leftOut ?? 0)} characters left out)`)
+          .join(', '),
     )
   }
   if (leftOut.length > 0) {
