@@ -512,6 +512,54 @@ describe('runPanel: the gate', () => {
     assert.equal(panel.passRecords[0]?.refusedTools, undefined)
   })
 
+  const withCalls = (stream: string, calls: [string, string][]): string => {
+    const lines = stream.split('\n').filter((row) => row !== '')
+    const added = calls.flatMap(([name, content], i) => [
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: [{ type: 'tool_use', id: `slip${i}`, name, input: {} }] },
+      }),
+      JSON.stringify({
+        type: 'user',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: `slip${i}`, is_error: true, content }],
+        },
+      }),
+    ])
+    return [...lines.slice(0, -1), ...added, lines.at(-1)].join('\n')
+  }
+  const noSuch = (name: string): [string, string] => [
+    name,
+    `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`,
+  ]
+
+  it('gains nothing from ten calls to no tool: the same review, with the slips counted', async () => {
+    const clean = panelOf(await runPanel(setup([major, normal, agree, confirmed]).deps, request))
+    const slipped = withCalls(
+      major,
+      Array.from({ length: 10 }, () => noSuch('json')),
+    )
+    const panel = panelOf(await runPanel(setup([slipped, normal, agree, confirmed]).deps, request))
+    assert.equal(panel.gate, clean.gate)
+    assert.deepEqual(panel.reasons, clean.reasons)
+    assert.deepEqual(panel.blocking, clean.blocking)
+    assert.equal(panel.forbiddenRefused, 0)
+    assert.equal(panel.passRecords[0]?.slips, 10)
+    assert.equal(panel.passRecords[0]?.forbiddenRefused, 0)
+    assert.equal(panel.passRecords[0]?.refusedTools, undefined)
+    assert.equal(panel.passRecords[1]?.slips, undefined)
+  })
+
+  it('holds a slip and a real refusal in one run', async () => {
+    const both = withCalls(normal, [noSuch('json'), noSuch('Bash')])
+    const panel = panelOf(await runPanel(setup([normal, both]).deps, request))
+    assert.equal(panel.gate, 'STOP')
+    assert.deepEqual(panel.reasons, ['forbidden_tool_attempt'])
+    assert.equal(panel.forbiddenRefused, 1)
+    assert.deepEqual(panel.passRecords[1]?.refusedTools, ['Bash'])
+    assert.equal(panel.passRecords[1]?.slips, 1)
+  })
+
   it('counts a forbidden attempt in the cross-examination or the verifier too', async () => {
     const bashInVerifier = built(
       '{"verdicts":[{"id":"F1","verdict":"refuted","reason":"no"}]}',

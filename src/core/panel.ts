@@ -673,10 +673,11 @@ const HARD_SECOND_READING_FAILURES: ReadonlySet<FailureKind> = new Set([
   'admin-pause',
 ])
 
-/** The lookup calls of one pass, as a field its records carry only when it made any. */
-function lookupCount(calls: readonly ToolCall[]): { lookups?: number } {
+/** The lookup calls of one pass and its slips, as fields its records carry only when it made any. */
+function lookupCount(calls: readonly ToolCall[]): { lookups?: number; slips?: number } {
   const lookups = calls.filter((call) => call.lookup === true).length
-  return lookups === 0 ? {} : { lookups }
+  const slips = calls.filter((call) => call.slip === true).length
+  return { ...(lookups === 0 ? {} : { lookups }), ...(slips === 0 ? {} : { slips }) }
 }
 
 /** The tools a run was refused, by label; nothing when it was refused none. */

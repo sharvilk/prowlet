@@ -206,6 +206,8 @@ function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRe
     if (call.forbidden === true || call.pathTooLong === true || call.patternTooLong === true) {
       return null
     }
+    // a call to no tool read nothing
+    if (call.slip === true) continue
     let path: string | null = null
     if (call.tool === 'Read' && call.path !== null) {
       const placed = placeInRoot(call.path, roots)

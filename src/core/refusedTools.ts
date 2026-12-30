@@ -58,6 +58,32 @@ export type RefusedTool = { tool: string; passes: PassName[] }
 
 export const toolLabel = (name: string): string => (KNOWN_TOOLS.has(name) ? name : OTHER_TOOL)
 
+const KNOWN_ANY_CASE: ReadonlySet<string> = new Set(
+  [...KNOWN_TOOLS, 'Read', 'Grep', 'Glob'].map((name) => name.toLowerCase()),
+)
+
+/** Words that name a form of an answer, not a tool. */
+const ANSWER_WORDS: ReadonlySet<string> = new Set([
+  'json',
+  'xml',
+  'yaml',
+  'text',
+  'answer',
+  'output',
+])
+
+/**
+ * Whether a tool name Claude Code said it does not have is a slip of the model's pen (`json`, `},{`) rather than a
+ * tool it reached for. Every run of letters and digits in it has to be harmless: shorter than three characters or a
+ * word for the form of an answer, and never a known tool. Anything else may be a tool this version does not know.
+ */
+export function isSlipName(name: string, maxLength: number): boolean {
+  if (name.length > maxLength || name.toLowerCase().startsWith('mcp__')) return false
+  return (name.toLowerCase().match(/[a-z0-9_]+/g) ?? []).every(
+    (word) => !KNOWN_ANY_CASE.has(word) && (word.length < 3 || ANSWER_WORDS.has(word)),
+  )
+}
+
 const isPass = (value: unknown): value is PassName =>
   typeof value === 'string' && Object.hasOwn(PASS_WORDS, value)
 
