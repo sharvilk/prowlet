@@ -181,6 +181,8 @@ function rig() {
     /** The instants the service log was looked at, and what each look does. */
     boundCalls: [] as number[],
     boundLog: (() => Promise.resolve('within')) as () => Promise<'missing' | 'within' | 'bounded'>,
+    /** What the start finds: whether it had to make the state folder the owner's only. */
+    tightened: false,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
     /** The login each `pinAccount` call was given, in order. */
@@ -227,6 +229,7 @@ function rig() {
       lock: '/s.lock',
       clones: '/s/clones',
     },
+    tightenStateFolder: () => Promise.resolve(state.tightened),
     boundLog: () => {
       state.boundCalls.push(clock.now())
       return state.boundLog()
@@ -861,6 +864,22 @@ describe('prowlet start', () => {
       r.sent.map((e) => [e.kind, e.number]),
       [['failed', 1]],
     )
+  })
+
+  it('says once that it made the state folder yours only, and nothing when there was nothing to do', async () => {
+    for (const tightened of [true, false]) {
+      const r = rig()
+      r.state.tightened = tightened
+      stopOnSleep(r, 2)
+      const { out } = await r.run('start')
+      const said = out.split('\n').filter((line) => line.includes('state folder'))
+      assert.deepEqual(
+        said,
+        tightened
+          ? ['prowlet: other users could enter the state folder; it is now yours only (0700)']
+          : [],
+      )
+    }
   })
 
   it('a crashed review does not count against the day: the cap is given back at boot', async () => {

@@ -279,6 +279,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     return until
   }
 
+  if (!dry && (await app.tightenStateFolder()))
+    say('prowlet: other users could enter the state folder; it is now yours only (0700)')
   forgetIdentity(state)
   // nothing rests in a service that has just started
   store.patchState({ restWait: [] })

@@ -540,6 +540,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       },
       readConfig: () => Promise.reject(new Error('no config may be read in this test')),
       boundLog: () => Promise.resolve('missing' as const),
+      tightenStateFolder: () => Promise.resolve(false),
       systemTimeZone: () => 'UTC',
       openStore: () => Promise.reject(new Error('no state may be opened in this test')),
       openStateReadOnly: () => Promise.reject(new Error('no state may be opened in this test')),

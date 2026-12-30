@@ -30,6 +30,7 @@ import type { FetchLike } from './github-http.js'
 import { nodeFiles } from './files.js'
 import { nodeHistory } from './history.js'
 import { boundLog } from './logBound.js'
+import { tightenStateFolder } from './stateFolderMode.js'
 import { fileLock } from './lockfile.js'
 import { nodeProfile } from './profile.js'
 import { nodeProgramFinder } from './program.js'
@@ -204,6 +205,8 @@ export function nodeApp(deps: {
     },
 
     boundLog: () => boundLog(paths.log),
+
+    tightenStateFolder: () => tightenStateFolder(folder, deps.home),
 
     systemTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
 

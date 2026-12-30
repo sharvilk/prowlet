@@ -1424,6 +1424,14 @@ must still work (the objects are there) and `git read-tree -n`, a dry run that w
 fails the real `read-tree` but not the dry run. Both listings run with the 64 MiB list cap and are split on NUL
 without trimming; a listing that is cut, a timeout or a signal gives `checkout-failed`.
 
+### The state folder's rights (`stateFolderMode.ts`)
+
+`prowlet start` (not a dry run) makes the state folder `0700` when others can enter it, and says so once in the service
+log: "prowlet: other users could enter the state folder; it is now yours only (0700)". Only `<home>/.prowlet`, the
+folder PRowlet makes for itself, and only when this user owns it: a link, another user's folder, a `PROWLET_HOME`
+elsewhere and anything inside or outside the folder are left as they are (`prowlet doctor` still reports them). The
+folder is opened without following a link and changed through that handle.
+
 ### The clone store (`cloneStore.ts`)
 
 ```text

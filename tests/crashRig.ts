@@ -358,6 +358,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     },
     readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
     boundLog: () => Promise.resolve('missing' as const),
+    tightenStateFolder: () => Promise.resolve(false),
     systemTimeZone: () => 'America/Los_Angeles',
     openStore: () => {
       const live = mortal(store)

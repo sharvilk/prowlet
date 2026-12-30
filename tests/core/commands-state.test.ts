@@ -171,6 +171,7 @@ function harness(
       clones: '/s/clones',
     },
     boundLog: () => Promise.resolve('missing' as const),
+    tightenStateFolder: () => Promise.resolve(false),
     readConfig: () => Promise.resolve(state.config),
     systemTimeZone: () => 'America/Los_Angeles',
     openStore: () =>
