@@ -2084,3 +2084,98 @@ describe('pull requests left alone because a bot opened them, after PRowlet star
     assert.equal(e.gh.paths('/repos/acme/api/pulls/').length, 40)
   })
 })
+
+describe('a pull request a rule had left out, and what happens on it later', () => {
+  const before = '2026-11-25T09:05:00Z'
+  const news = '2026-11-25T11:00:00Z'
+  const NEW_HEAD = 'b'.repeat(40)
+  const pull = (over: object = {}) => json(200, pullJson({ number: 1, ...over }))
+  const PATH = '/repos/acme/api/pulls/1$'
+  const states = () => store.listJobs().map((j) => j.state)
+
+  /** One pull request, left out by `[skip]` ten minutes after the first start. */
+  async function leftOut(skip: Partial<WatchConfig>, over: object = {}) {
+    const skipping = { ...ALL, ...skip }
+    const e = env(skipping)
+    await watchOnce(e.deps)
+    e.hits.push({ number: 1, updatedAt: before })
+    e.gh.on(PATH, pull(over))
+    e.clock.set(T0 + 10 * MIN)
+    await watchOnce(e.deps)
+    assert.equal(store.getCheck('acme/api', 1)?.verdict, 'skipped')
+    return { e, skipping }
+  }
+
+  it('waits in the backlog for its commit, and is queued at the next one', async () => {
+    const { e } = await leftOut({ skipAuthors: ['sam-author'] })
+    e.clock.set(T0 + 20 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), ['acme/api#1 backlog'])
+    assert.equal(store.getCheck('acme/api', 1)?.baseline, false, 'nothing is remembered of it')
+    e.hits[0] = { number: 1, updatedAt: news }
+    e.gh.on(PATH, pull({ head: NEW_HEAD }))
+    e.clock.set(T0 + 130 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), ['acme/api#1 queued'])
+  })
+
+  it('stays there when another setting changes', async () => {
+    const { e } = await leftOut({ skipAuthors: ['sam-author'] })
+    e.clock.set(T0 + 20 * MIN)
+    await watchOnce({ ...e.deps, config: ALL })
+    e.clock.set(T0 + 30 * MIN)
+    await watchOnce({ ...e.deps, config: { ...ALL, skipLabels: ['later'] } })
+    assert.deepEqual(states(), ['backlog'])
+  })
+
+  it('is queued when its label comes off, though it was read again for another setting before', async () => {
+    const { e, skipping } = await leftOut({ skipLabels: ['wip'] }, { labels: ['wip'] })
+    const other = { ...skipping, skipAuthors: ['someone-else'] }
+    e.clock.set(T0 + 20 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: other })), [
+      'acme/api#1 skipped skip_label',
+    ])
+    e.hits[0] = { number: 1, updatedAt: news }
+    e.gh.on(PATH, pull())
+    e.clock.set(T0 + 130 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: other })), ['acme/api#1 queued'])
+  })
+
+  it('is queued when it was a draft as the rule went and is made ready later', async () => {
+    const { e } = await leftOut({ skipAuthors: ['sam-author'] }, { draft: true })
+    e.clock.set(T0 + 20 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), [
+      'acme/api#1 skipped draft',
+    ])
+    e.hits[0] = { number: 1, updatedAt: news }
+    e.gh.on(PATH, pull())
+    e.clock.set(T0 + 130 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), ['acme/api#1 queued'])
+  })
+
+  describe('when the read fails as the rule goes', () => {
+    async function failedRead() {
+      const { e } = await leftOut({ skipAuthors: ['sam-author'] })
+      e.gh.on(PATH, json(502, {}))
+      e.clock.set(T0 + 20 * MIN)
+      await watchOnce({ ...e.deps, config: ALL })
+      assert.equal(store.getCheck('acme/api', 1)?.verdict, 'pending')
+      e.gh.on(PATH, pull())
+      return e
+    }
+
+    it('still waits in the backlog once it can be read', async () => {
+      const e = await failedRead()
+      e.clock.set(T0 + 130 * MIN)
+      assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), [
+        'acme/api#1 backlog',
+      ])
+    })
+
+    it('is queued when the owner was asked again meanwhile', async () => {
+      const e = await failedRead()
+      e.notify.etag = 'W/"v2"'
+      e.notify.threads = [threadJson({ number: 1, reason: 'review_requested', updatedAt: news })]
+      e.clock.set(T0 + 130 * MIN)
+      assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), ['acme/api#1 queued'])
+    })
+  })
+})

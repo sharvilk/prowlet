@@ -56,11 +56,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
-  the lines that came back count.
 - When a rule that left pull requests out goes (an author or label taken off `[skip]`, team requests turned on, or a
-  rule a new version drops), those nothing has happened on since go to the backlog. Before, every one was queued, so the
-  first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
+  rule a new version drops), those nothing has happened on since wait in the backlog, and a new commit queues one. Before,
+  every one was queued, so the first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
 - A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
 - Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
   that new commits arrived while the pull request was being read.
@@ -99,6 +97,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The e-mail address of the Claude account you are signed in with is taken out of everything PRowlet posts, sends or
   prints for sharing, in code and drawings as in prose, also with a `+tag` and where `@` or the dots are written as
   entities, percent signs or escapes. Claude Code can show a review that address. Other people's addresses are left as they are.
+- A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
+  the lines that came back count.
 
 ## [0.1.0-beta.30] - 2026-12-29
 
