@@ -893,6 +893,9 @@ dismiss the findings it rests on, and when you turn the repository's `request_ch
 `config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
 is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
 stops and leaves the request on GitHub for you to dismiss.
+It is taken back on a later review only when that review read the pull request against the base branch it has now. After
+a retarget, a review of the old branch takes nothing back, and a change of branch alone queues no review: push a commit,
+or ask with `prowlet review`.
 A new push to a pull request PRowlet holds a request on is reviewed again after the quiet period even where
 `[rereview] on_new_commits` is off, so the author can lift the request by fixing it. A request is never taken back on a
 guess: a finding that merely stops appearing keeps it.
@@ -913,7 +916,7 @@ dismissal (`prowlet review`, or Review again) lifts the block for that pull requ
 its head is queued, being reviewed or already reviewed: the review you asked for may request changes, and so may the ones
 that follow. The ask does not lift the block in two cases: when PRowlet's look at GitHub fails (it cannot tell that the request
 was dismissed, so the dismissal is noticed only later, after the ask, and holds like any new one), and when the ask is refused
-(its head is already approved or an approval of PRowlet's may be live, a private draft of PRowlet's is waiting or its state is not known, the repository is not on the allow-list, or there is nothing to queue); the review is then a
+(PRowlet's approval of its head stands or may be live, or GitHub cannot be asked whether it does, a private draft of PRowlet's is waiting or its state is not known, the repository is not on the allow-list, or there is nothing to queue); the review is then a
 Comment. A dismissal you make after you asked is a new dismissal: the next review PRowlet makes by itself is a Comment. `prowlet reset` keeps
 the block. A dismissal PRowlet sent itself is not counted as yours.
 
@@ -1952,7 +1955,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `r` | read the records again now (it also does so by itself every 7 seconds) |
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
-| `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
+| `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head with a standing approval from PRowlet stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
 | `P` | post PRowlet's private draft on the pull request as a Comment review, from your GitHub account (asks `y`/`n`, naming the pull request and the draft's commit). Comments you added to that draft on GitHub go out with it. The same checks and the same sentences as **Post as a Comment review** in the window, and one more: if PRowlet has left another draft since the question, nothing is posted. When you leave the screen while it posts, the answer is printed in the terminal. `p` is pause |
 | `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
 | `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review (none on your own) |
@@ -2101,7 +2104,7 @@ request may stay in your inbox until PRowlet next looks.
 
 Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
 your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review and
-posts a new review of the latest commit. A head PRowlet already approved stays as it is."; "Post this draft review on
+posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is."; "Post this draft review on
 acme/api#412? It posts PRowlet's draft and any comments you added to it on GitHub, as a Comment review from your account; it never approves."). The one dialog has a title, the question, a few facts, Cancel and the action. The facts differ by action, and one PRowlet cannot give is left out: Post shows the commit, the findings (the kept ones), "Posts as" (a Comment review, from your GitHub account) and "Checked first" (the pull request is open at this commit and the draft is still there); Review again shows the latest commit and when it was reviewed, when it starts (after the reviews ahead of it), "Uses" (one review of today's daily cap and how many have started, only when a cap is set) and what the last review used at API prices; Dismiss shows what changes on this Mac and that nothing changes on GitHub; Pause and Resume show none. Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the

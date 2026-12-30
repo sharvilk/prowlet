@@ -546,6 +546,7 @@ export function passPanel(detail, story = null) {
             )
           }),
         ),
+    (detail.refusedTools ?? []).map((said) => h('p', { class: 'panel-text' }, said)),
     h(
       'div',
       { class: 'gate' },

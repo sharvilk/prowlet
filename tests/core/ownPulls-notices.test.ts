@@ -61,13 +61,24 @@ describe('a failure on your own pull request', () => {
   })
 })
 
+describe('a review of your own pull request that a warning kept from being posted', () => {
+  it('is explained once, by the warning, not a second time by the reason', async () => {
+    const step = await build(
+      own({ ownPulls: 'post', outcome: outcomeOf({ forbiddenRefused: 1 }) }),
+    ).step()
+    const said = step.notification?.summary ?? ''
+    assert.equal(said.match(/tried a tool call it was not allowed/g)?.length, 1, said)
+    assert.match(said, /^PRowlet posted nothing on your own pull request\. /)
+  })
+})
+
 describe('a pull request of yours that merged while PRowlet was reading it', () => {
   it('says "Fix first", as the posted review does, and the menu bar knows the opening', async () => {
     const t = build(own({ ownPulls: 'private', pull: merged }))
     const step = await t.step()
     assert.equal(
       step.notification?.summary,
-      'Merged while PRowlet was reading it. Fix first: 1 finding.',
+      'Merged while PRowlet was reading it. Fix first: 1 fix.',
     )
     assert.equal(step.note, 'nothing posted; it is your own pull request')
   })
@@ -75,7 +86,7 @@ describe('a pull request of yours that merged while PRowlet was reading it', () 
   it('says it in the notice of the posted Comment too', async () => {
     const t = build(own({ ownPulls: 'post', pull: merged }))
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /posted\. Fix first: 1 finding\./)
+    assert.match(step.notification?.summary ?? '', /posted\. Fix first: 1 fix\./)
   })
 
   it('"Fix first" has a short menu bar line', () => {

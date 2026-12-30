@@ -261,6 +261,8 @@ const QUEUED_LINE = 'queued a new review: new commits arrived after PRowlet post
 const FOLLOW_UP_LINE = 'queued a follow-up review: new commits since the last review'
 const BASE_QUEUED_LINE =
   'queued a new review of the same commit: the base branch changed after PRowlet approved'
+const REQUEST_BASE_QUEUED_LINE =
+  "queued a new review of the same commit: the base branch changed while PRowlet's request for changes stands"
 const LISTED_LINE =
   'added to the backlog: your pull request has new commits, and it was reviewed before own_pull_requests was turned on'
 const NEEDS_YOU_LINE = 'it needs you: new commits arrived and PRowlet could not act on its own'
@@ -444,6 +446,8 @@ function logOnce(c: PullContext, head: string, detail: string, tag = ''): void {
  *
  * `own` is a request for changes of PRowlet's own that stands: the job that wrote it is the one this follows, and the
  * follow-up is made whatever `[rereview] on_new_commits` says, since the request itself took the owner off the reviewers.
+ * Only a review of the base the pull request has now can take the request back, so a finished job for this head that read
+ * another base is queued again, once for each change of base.
  */
 async function queueReReview(
   c: PullContext,
@@ -463,8 +467,12 @@ async function queueReReview(
     (j) => asciiLower(j.repo) === asciiLower(repo) && j.number === number && j.headSha === head,
   )
   // Any job for this head, in any state, means it was asked for or done: never queued again, but for another base.
-  const again = newBase ? sameHead.find((j) => j.id === jobIdOf(c, record)) : undefined
-  if (newBase ? again?.state !== 'done' : sameHead.length > 0) return
+  const again = newBase
+    ? sameHead.find((j) => j.id === jobIdOf(c, record))
+    : own === undefined
+      ? undefined
+      : sameHead.find((j) => j.state === 'done' && !j.dry && j.baseRef !== pull.baseRef)
+  if (again === undefined ? newBase || sameHead.length > 0 : again.state !== 'done') return
   if (!(await reReviewAllowed(c, record, head))) return
   // The job the record came from (never a superseded one; a record whose job is gone proves nothing).
   const earlierId = own?.jobId ?? jobIdOf(c, record)
@@ -513,7 +521,12 @@ async function queueReReview(
     })
     if (!requeued) return
     c.report.queued++
-    c.log({ repo, number, headSha: head, detail: BASE_QUEUED_LINE })
+    c.log({
+      repo,
+      number,
+      headSha: head,
+      detail: own === undefined ? BASE_QUEUED_LINE : REQUEST_BASE_QUEUED_LINE,
+    })
     return
   }
   const previous = store.getCheck(repo, number)

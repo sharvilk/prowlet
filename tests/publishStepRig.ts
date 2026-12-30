@@ -204,6 +204,8 @@ export type Setup = {
   cutToldBefore?: boolean
   /** Every sentence asked about was already told for this pull request. */
   toldBefore?: boolean
+  /** Whether the owner was told of the review asked about; `throws` cannot be read. */
+  told?: boolean | 'throws'
   /** The owner's dismissals as read right before the request is written; `throws` cannot be read. */
   dismissalsNow?: readonly StoredDismissal[] | 'throws'
   /** What the request call answers; default review 4242. */
@@ -402,6 +404,10 @@ export function build(over: Setup = {}) {
               return over.requestStuck === true
             },
             toldBefore: () => over.cutToldBefore === true || over.toldBefore === true,
+            told: () => {
+              if (over.told === 'throws') throw new Error('the notices cannot be read')
+              return over.told === true
+            },
             dismissalsNow: () => {
               if (over.dismissalsNow === 'throws') throw new Error('the dismissals cannot be read')
               return over.dismissalsNow ?? []

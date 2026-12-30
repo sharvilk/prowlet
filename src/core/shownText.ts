@@ -130,18 +130,24 @@ const HEADING = new RegExp(
   String.raw`^([ \t]*(?:${MARKER})*[ \t]*)(#{1,6}(?=[ \t]|$)|=+(?=[ \t]*$)|-+(?=[ \t]*$))`,
 )
 const LIST_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/
+// Blank as Markdown means it: a no-break space is text.
+const BLANK = /^[ \t]*$/
+const AT_MARGIN = /^[^ \t\r]/
 
 /**
- * Before any list a line indented by four or more is code, where a backslash would show. From the first list marker on
- * it may belong to an item, however the lines between them stand, so every such line is taken as one that could be a
- * heading.
+ * Outside a list a line indented by four or more is code or the rest of a paragraph, never a heading, and in code a
+ * backslash would show. From a list marker on it may belong to an item, so every such line is taken as one that could be
+ * a heading, until a line at the margin that follows a blank one has closed the list.
  */
 function withoutHeadings(text: string): string {
   let inList = false
+  let afterBlank = false
   return text
     .split('\n')
     .map((line) => {
       if (LIST_LINE.test(line)) inList = true
+      else if (afterBlank && AT_MARGIN.test(line)) inList = false
+      afterBlank = BLANK.test(line)
       const code = !inList && /^(?: {4}|\t)/.test(line)
       return code ? line : line.replace(HEADING, '$1\\$2')
     })

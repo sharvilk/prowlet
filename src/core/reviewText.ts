@@ -434,11 +434,22 @@ const readAll = (read: ReadAmount): boolean =>
 function beforeMerging({ fixFirst, toAnswer }: ReviewTextInput): string | null {
   const [fixes, asked] = [fixFirst.length, toAnswer.length]
   if (fixes + asked === 0) return null
-  const what = [
-    fixes > 0 ? `${inWords(fixes)} ${plural(fixes, 'fix', 'fixes')}` : '',
-    asked > 0 ? `${inWords(asked)} ${plural(asked, 'question', 'questions')}` : '',
-  ].filter((part) => part !== '')
-  return `${fixes > 0 ? '🛠️' : '❓'} ${capital(what.join(' and '))} before this merges`
+  const what = fixesAndQuestions(fixes, asked, inWords)
+  return `${fixes > 0 ? '🛠️' : '❓'} ${capital(what)} before this merges`
+}
+
+/** `two fixes and one question`, in the words the review's title uses; `number` writes each count. */
+export function fixesAndQuestions(
+  fixes: number,
+  asked: number,
+  number: (n: number) => string,
+): string {
+  return [
+    fixes > 0 ? `${number(fixes)} ${plural(fixes, 'fix', 'fixes')}` : '',
+    asked > 0 ? `${number(asked)} ${plural(asked, 'question', 'questions')}` : '',
+  ]
+    .filter((part) => part !== '')
+    .join(' and ')
 }
 
 function title(input: ReviewTextInput): string {

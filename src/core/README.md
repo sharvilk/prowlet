@@ -2830,6 +2830,10 @@ No text from the model or from the pull request is ever in a decision.
 | `no_lenses` | The review did not run any lens, so it needs your own review. |
 | `files_unknown` | The list of changed files was empty or unknown, so it needs your own review. |
 
+A `steered_tool_call` review says which pass asked for which tool, in its history line (`; the correctness pass asked for a
+tool it may not use: Bash`) and on the pull request page under "How it was read", from the record (`refusedTools.ts`). A
+review held because a pass tried to read outside the checkout has the same reason and names no tool.
+
 ### The approval switch
 
 `APPROVAL_ENABLED` is an exported constant, `true`, in `approvalSwitch.ts`, and `codeSwitch(override?)` is the one way to read it.
@@ -4009,21 +4013,27 @@ decision for your own pull request
 
 | Notice | When |
 | --- | --- |
-| `Fix before merging: 2 findings.` | the review has findings on its fix-first list |
+| `Fix before merging: 2 fixes and 1 question.` | the review has findings on its fix-first list; fixes and questions are counted apart, in the words of a posted review's title |
+| `To answer before merging: 1 question.` | the fix-first list holds only questions |
 | `The safety scan found a match in this pull request.` | the scan matched |
 | `The change adds invisible characters to code.` | hidden characters in added lines |
 | `Redacted in the review: ...` | a value that looked like a secret or a local path was replaced |
-| `The review attempted a forbidden tool call ...` | a tool call was steered |
+| `The review tried a tool call it was not allowed, ...` | a tool call was steered |
 | `PRowlet could not check this pull request in full.` | no usable verdict, a STOP, a change too big, gate reasons, or text the scan could not read |
-| `PRowlet posted nothing on your own pull request.` | `post`, and the decision was not a Comment (paused, nothing to show in one, a review that cannot be trusted) |
-| `PRowlet did not post its review of your own pull request: <why>.` | `post`, and the last look said no |
+| `PRowlet did not post its review of your own pull request: new commits arrived while it was being read.` | `post`, and the head moved |
+| `PRowlet did not post its review of your own pull request: <why>.` | `post`, and PRowlet is paused, the review had nothing above a nit where it would have been a draft, or the last look said no |
+| `PRowlet posted nothing on your own pull request. <why>` | `post`, and the review was left to you for another reason: its sentence follows, in the words of a needs-you notice. Where one of the warnings above already says why, the first sentence stands alone |
 
-A merged one says `Fix first: 2 findings.` instead, as the posted review does: there is nothing left to merge.
+A merged one says `Fix first:` and `To answer first:` instead, as the posted review does: there is nothing left to merge.
+A notice that says only that nothing was posted waits on nobody (`ownWords.ts`, `OWN_IDLE_SUMMARIES`). Notices stored
+by earlier versions (`Fix before merging: 2 findings.`, the bare "posted nothing") are read as before.
+
+The history line of an unposted one says `nothing posted; it is your own pull request`, and under `post` also why:
+`... and new commits arrived while it was being read`.
 
 Nobody else reviews the owner's own pull request, so no sentence about one sends them to. A failure that says no review
 can be made as things stand (too big, a budget, the safety checks) reads `PRowlet could not review it: <why>`, with what
-to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`). The history line
-of an unposted one reads `nothing on GitHub: your own pull request`.
+to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`).
 
 A notice that only says nothing was posted (no finding to fix and no warning) is sent once and then left to nobody: it
 does not show under Needs you, gets no reminder, and is not counted in "Left to you" (`OWN_IDLE_SUMMARIES`).
@@ -4413,7 +4423,14 @@ author and no "the author has not seen it", and says PRowlet may have requested 
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
 the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
 review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
-records, and the scan sentence on a review of that commit). The publish step fills it from the review it is writing up,
+records, and the scan sentence on a review of that commit). The review must also have read the pull request against the
+base branch it has now (`sameBase`): the record keeps it as `coverage.baseRef`, the publish step compares the job's with
+the one it reads right before the take-back, and a branch that is not known (a record made before it was kept) is another
+one. A base that was changed and changed back is the same one. **After a change of base the commit is read again**: while
+the request stands, the head-move pass queues the finished job of the present commit once more when it read another base
+(`requeueForNewBase`, once for each change, after the quiet period, never for a draft or while PRowlet is paused). That
+review takes the request back, or leaves it with the history line "nothing new posted; PRowlet's request for changes on
+this commit still stands"; it sends no second notice and no second request. The publish step fills it from the review it is writing up,
 the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
 and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
 
@@ -5238,6 +5255,11 @@ there. The window's and the terminal UI's Review again run this command.
                                           attempts 0, rereview 1, asked + 1,
                                           history "you asked for a review again: queued"
   done (live), outcome `approved`     ──► nothing changes                      "already reviewed ... and approved"
+  done (live), `approved`, asked by   ──► queued again, approval recorded      "queued ... to be reviewed again: ..."
+    you, GitHub says DISMISSED           as over
+  done (live), `approved`, asked by   ──► nothing changes                      "... and approved, and GitHub could not be asked
+    you, GitHub cannot be asked                                                  just now whether that approval still stands;
+                                                                                  try again in a minute; ..."
   done (live), approval written or    ──► nothing changes                      "already has an approval from PRowlet ...,
     unconfirmed                                                                   or one may be live; a new commit queues it again"
   done (live), PRowlet draft still    ──► nothing changes                      "has a PRowlet draft waiting on GitHub at its
@@ -5263,9 +5285,15 @@ review record of a job is replaced by the new one.
 An approval stays the last word on its head, but only a real one (one that ended because the base branch moved is over: see "The base branch moved"). The requeue is refused when the job's outcome is
 `approved` (the sentence says it is approved), when the head has a row in the approval log (an approval was written or
 may have been: the sentence says it already has an approval from PRowlet, or one may be live), or when the job has an
-unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). An `approved` head answers `done`
-even after its approval was dismissed on GitHub: that is conservative on purpose, and a new commit queues the head
-again. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
+unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). An `approved` head answers `done`,
+unless it is you asking and GitHub shows PRowlet's own approval, by the review id on the job, as `DISMISSED`: by a branch
+rule, by you, or by PRowlet itself. The command asks once (`approvalToCheck` names the review). Then the approval is
+recorded as over (`approval_settled_at`, its approval record and holds gone) and the job is queued like any other; every
+approval gate, hold and last look runs again. (Asking for the review lifts the gate that otherwise keeps PRowlet from
+speaking after a review of your own, so it may approve beside an approval you gave by hand.) A list that cannot be read or is longer than what is read, or no stored login, answers `approval-unknown` and changes nothing. A review id that is not listed, another
+account's, or any other state is the old answer. An approval that was never confirmed has no review id to ask about, so it
+stays `approval-may-be-live`. A job keeps an earlier approval marked as over until another approval is its outcome, and only
+the newer of two approval notices of one job counts as standing. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
 Comment that never reached an approval do not block it, so such a head can be reviewed again; the requeue settles the
 job's open `held` hold in the same transaction, so the hold pass can never approve the head on the earlier review's
 word while the new review is queued, running or has found blockers. An asked-again review is a second opinion and may
@@ -5348,6 +5376,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
+| `refusedTools.ts` | Which pass was refused which tool: `refusedTools` reads the passes' records (each tool once with every pass that asked, at most five), `toolLabel` looks a name up in a fixed list and says `another tool` for any other (the name comes from the model; arguments are never kept), and `refusedToolClauses` words it for the history line and the pull request page. The record keeps the list in `coverage.refusedTools`, read again by `readRefusedTools`. Nothing of it is posted. A call that was NOT refused ends the review as `forbidden-tool` and leaves no record to hold a name. |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
 | `command-request-changes.ts`, `requestSwitch.ts` | `prowlet request-changes off \| on \| status`: the owner's switch for new requests for changes, a stored `requestChangesOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `request_changes` history row, and say when it already is so; `off` also says a standing request is not taken back by it and lists the ones that stand; `status` shows the switch, each repository whose entry has `request_changes = true` with its `publish` setting and levels, and the requests that stand (it reads nothing from GitHub). Anything but one of the three words is a usage error (exit 2). |
@@ -7252,7 +7281,7 @@ question while one is open. The key line always ends with its tail: `? help  q q
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
 `space fold`, `P post draft`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d`, `R` and `P` always ends with `(y/n)`: when space is short it drops its
-explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
+explanation first (`It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
 
@@ -7272,7 +7301,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `r` | not on help | refresh now |
 | `d`, `R`, `P`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head with a standing approval from PRowlet answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
 | `P` | inbox, detail | on a pull request where PRowlet's draft waits (`waitingDraft`, the rule the window's button follows): asks `y`/`n` ("Post the draft on acme/api#412 as a Comment review, from your GitHub account, with any comment you added to it (commit abc1234)?"; a narrow window drops the explanation, never the word Comment or the commit), then `post-draft` with that draft's commit and review id. Anywhere else: "there is no PRowlet draft waiting on this item" |
 | `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
 | `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
@@ -7803,6 +7832,12 @@ address; `app.js` only calls them.
 nothing) and `parseTab` falls back to Review. The chosen tab lives in `app.js` and is reset when the address changes, so a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Review shows "Why it needs you"
 and the records the store holds (reviews, what PRowlet did, notices, history). It also draws, from `doc.detail`, the review block (a card per kept finding by `findingCard`, the refuted ones in a closed list, and the Post button while `doc.draft` is set), the pass panel (`passPanel`), "This review" and "Files read"; the screen lives in `pull.js`. The review is read with `getLatestReviewRecord` (the whole record: lenses and coverage as well as findings; one read per page, so the narrow findings read the lists use does not apply) and the passes from `listJobUsage` (the pass rows of the record's job, read through the unique key on the job), taking the job's newest attempt. `detail.jobId` and `draft.jobId` say whose review is whose: they can differ, since the findings come from the newest record and the draft from the newest outcome, and the page then labels the findings "from the newest review" and takes the dialog's Commit from the draft. Left out because it is not stored: a code excerpt, the trace, top-up and follow-up results, why a non-lens pass did not run, changed-line counts, the attempt limit. The post action is `postDraft.ts`: the checks run in order (a draft outcome with a review id, the repository allow-listed, not paused, the stored login is the pinned account, the pull request open at the draft's head, the viewer's pending review for that head carries PRowlet's marker and is the recorded review), then one `submitPendingReview` (event fixed to COMMENT), then `markDraftPosted` (outcome becomes `posted`, waiting notices touched) and a `posted_draft` history line. It is reached only through `WindowActions.postDraft`; there is no terminal command for it. The Ask tab is `ask.js`.
+
+**The text for the author** (`authorText.ts`, `detail.forAuthor`) writes each finding with `lineComment`, the function
+the publisher writes a comment on a line with, and adds the place beside the title. A finding is "This needs a fix before
+merging." (`Fix first.` once merged) when the view of the holding findings says it comes first, "This can wait." when
+others come first, and has no such sentence when that is not known: `fix_first = false`, or a serious finding and none
+named. A question is never said to need a fix, and keeps the sentence that asks the author to confirm it.
 
 *The card of a review that ran and left the pull request to its owner* (`stopCard.ts`, `authorText.ts`, `pullStory.ts`). When the
 needs-you notice of the newest review's own commit exists, `story.stop` is `{ stopped, author, approval, todo, again, copy }`, which the
@@ -8916,7 +8951,8 @@ A finding's own words are posted through `posted` (`shownText.ts`): the cleaner 
 build Markdown, and `withCode` turns a pair of escaped backticks back into a code span when what is between them is
 plain ASCII on one line, at most 120 characters, with no `<!`, and the span touches neither another backtick nor a `$`.
 Inside a code span nothing is read as Markdown, a mention, a reference or HTML. `posted` also escapes what would make
-a heading, behind an indent or list markers too (a line of indented code outside a list is left as it is), and
+a heading, behind an indent or list markers too (a line of indented code outside a list is left as it is; a line at
+the margin after a blank one closes a list), and
 `listless` escapes the marker by which a title would open a list. `titleInComment` undoes all of it (`held`), so a
 title read back out of a comment is the one the finding holds.
 

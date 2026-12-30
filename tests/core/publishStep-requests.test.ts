@@ -600,3 +600,21 @@ describe('a review that shows the problems gone takes the request back first', (
     }
   })
 })
+
+describe('taking a request back and the base branch', () => {
+  const clearedAt = async (baseRef: string): Promise<number> => {
+    const t = build({
+      ...APPROVE,
+      requestRow: ROW,
+      pull: { head: HEAD, baseRef },
+      outcome: FIXED,
+    })
+    await t.step()
+    return t.cleared.length
+  }
+
+  it('is taken back on a review of the branch the pull request has, and not of another', async () => {
+    assert.equal(await clearedAt('main'), 1)
+    assert.equal(await clearedAt('release'), 0)
+  })
+})

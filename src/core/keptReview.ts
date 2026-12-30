@@ -16,6 +16,8 @@ import { PRETRUST_CODES } from './pretrust.js'
 import { stripHidden } from './markup.js'
 import type { NewNotification } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
+import { refusedTools } from './refusedTools.js'
+import type { RefusedTool } from './refusedTools.js'
 import type { FixedCounts, PanelFinding, PanelResult } from './panelResult.js'
 import type { ScanStops } from './pretrust.js'
 import type { RunUsage } from './usage.js'
@@ -229,6 +231,7 @@ function coverageOf(
   foldDuplicates: boolean | undefined,
   scan: ScanStops | undefined,
   handedOver: boolean,
+  baseRef: string,
 ): KeptCoverage {
   const { coverage } = panel
   const opened = new Set(panel.openedNotReviewed ?? [])
@@ -239,6 +242,8 @@ function coverageOf(
     paths(list.filter((path) => !elsewhere.has(path)))
   return {
     verdictsKept: true,
+    // only as it is: a cleaned name could read as another branch
+    ...(baseRef && cleanForRecord(baseRef) === baseRef ? { baseRef } : {}),
     ...(handedOver ? { handedOver: true as const } : {}),
     ...(panel.textHash === undefined ? {} : { textHash: panel.textHash }),
     ...answeredFixedOf(panel),
@@ -255,8 +260,14 @@ function coverageOf(
     ...bigOf(panel),
     ...refusedCoverage(panel),
     ...scanOf(scan),
+    ...refusedToolsOf(panel),
     ...(panel.repoMemory === undefined ? {} : { repoMemory: panel.repoMemory }),
   }
+}
+
+function refusedToolsOf(panel: PanelResult): { refusedTools?: RefusedTool[] } {
+  const list = refusedTools(panel.passRecords)
+  return list.length === 0 ? {} : { refusedTools: list }
 }
 
 function lensesOf(panel: PanelResult): KeptLens[] {
@@ -338,6 +349,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
       input.foldDuplicates,
       step.scan,
       handedToOwner(step) || step.scanHeld === true,
+      job.baseRef,
     ),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),

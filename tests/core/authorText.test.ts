@@ -4,6 +4,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { AUTHOR_TEXT_CHARS } from '../../src/core/authorText.js'
+import { holdingFindingsOf } from '../../src/core/findingDismissals.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import { finding as pfinding } from '../findingFixtures.js'
+import type { PanelRunSpec } from '../panelFixtures.js'
+import { JOB, blocker, build, outcomeOf } from '../publishStepRig.js'
 import { pullDetail } from '../../src/core/pullDetail.js'
 import type { KeptFinding, NewReviewRecord } from '../../src/core/watch-ports.js'
 
@@ -62,8 +67,8 @@ describe('the findings copied for the author', () => {
       text,
       [
         'Findings from a review of commit aaaaaaa, 2 in all:',
-        '**Major: Title j** (`src/uploader.ts:57-60`)\n\nBody of j.',
-        '**Minor: Title m** (`b.ts:3`)\n\nBody of m.',
+        '💬 **Title j** (`src/uploader.ts:57-60`)\n\nBody of j.',
+        '💬 **Title m** (`b.ts:3`)\n\nBody of m.',
       ].join('\n\n'),
     )
   })
@@ -81,10 +86,7 @@ describe('the findings copied for the author', () => {
 
   it('writes an unsure finding as a question', () => {
     const text = textOf([finding('q', { kept: false, verdict: 'unsure' })])
-    assert.ok(
-      text?.includes('\n\n**Question (major): Title q** (`src/uploader.ts:57`)'),
-      text ?? '',
-    )
+    assert.ok(text?.includes('\n\n💬 **Title q** (`src/uploader.ts:57`)'), text ?? '')
     assert.ok(text?.includes('Could you confirm whether it is a problem?'))
   })
 
@@ -190,4 +192,87 @@ describe('the findings copied for the author', () => {
       assert.ok(!text.includes('/Users/someone'), text)
     })
   })
+})
+
+describe('how a copied finding stands', () => {
+  const holding = [
+    { id: 'j', key: 'j', storedIds: ['j'], fixFirst: true },
+    { id: 'q', key: 'q', storedIds: ['q'], fixFirst: true },
+  ]
+  const said = (merged: boolean): string =>
+    pullDetail({
+      record: record([finding('j'), finding('q', { kept: false, verdict: 'unsure' })]),
+      usage: [],
+      holding,
+      ...(merged ? { merged: true } : {}),
+    })?.forAuthor ?? ''
+
+  it('is a fix before merging, or first once merged; a question is never called one', () => {
+    for (const [merged, words] of [
+      [false, 'This needs a fix before merging.'],
+      [true, 'Fix first.'],
+    ] as const) {
+      const [, fix = '', question = ''] = said(merged).split(/\n\n(?=\S+ \*\*Title)/)
+      assert.ok(fix.includes(words), said(merged))
+      assert.doesNotMatch(question, /needs a fix|Fix first|can wait/)
+      assert.match(question, /Could you confirm/)
+    }
+  })
+})
+
+describe('the copy and a posted comment', () => {
+  const kinds: [string, PanelRunSpec][] = [
+    ['a blocker', { kept: [blocker()] }],
+    ['a major with what would fix it', { kept: [pfinding('f', { fix: 'Check the list first.' })] }],
+    [
+      'a minor that can wait',
+      { kept: [blocker(), pfinding('m', { severity: 'minor', line: 12 })] },
+    ],
+    ['a diagram', { kept: [pfinding('d', { diagram: 'a -> b\n  |\n  c' })] }],
+  ]
+
+  it('keeps the branch a review read as it is, or not at all', () => {
+    const baseOf = (baseRef: string) =>
+      buildReviewRecord({
+        job: { ...JOB, baseRef },
+        panel: outcomeOf().panel,
+        passUsage: [],
+        step: {},
+        now: 1,
+      }).coverage.baseRef
+    assert.equal(baseOf('release/2.1'), 'release/2.1')
+    // cleaning would change it, and a changed name could be another branch's
+    assert.equal(baseOf(`ghp_${'Ab1'.repeat(12)}`), undefined)
+  })
+
+  for (const [name, spec] of kinds) {
+    it(`say the same of ${name}`, async () => {
+      const outcome = outcomeOf(spec)
+      const t = build({ outcome, publish: 'post' })
+      await t.step()
+      const comments = t.w.calls.flatMap(
+        (call) => (call.input as { comments?: { body: string }[] }).comments ?? [],
+      )
+      assert.ok(comments.length > 0, JSON.stringify(t.w.calls))
+      const record = buildReviewRecord({
+        job: JOB,
+        panel: outcome.panel,
+        passUsage: [],
+        step: {},
+        now: 1,
+      })
+      const holding = holdingFindingsOf(record, {}, []).map((f) => ({
+        id: f.id,
+        key: f.key,
+        storedIds: f.storedIds,
+        fixFirst: f.fixFirst !== null,
+      }))
+      const text = pullDetail({ record, usage: [], holding })?.forAuthor ?? ''
+      // the copy adds the place beside the title, and nothing else
+      const same = text.replace(/(\*\*) \([^\n]*\)$/gm, '$1')
+      for (const comment of comments)
+        assert.ok(same.includes(comment.body), `${comment.body}\n---\n${text}`)
+      assert.doesNotMatch(text, /\bI\b/)
+    })
+  }
 })

@@ -1006,3 +1006,27 @@ describe('what a Comment found already posted for the head is', () => {
     assert.deepEqual(t.w.approved(), [])
   })
 })
+
+describe('asked again after PRowlet’s approval of the head was dismissed', () => {
+  const dismissed = {
+    id: 9,
+    state: 'DISMISSED',
+    user: { login: OWNER },
+    body: `${titleLine(APPROVED_TITLE)}\n\n${markerFor(HEAD)}`,
+  }
+
+  it('approves only by passing every gate again, and writes a new record first', async () => {
+    const t = build({ ...APPROVE, asked: 1, reviews: [dismissed], outcome: outcomeOf() })
+    await t.step()
+    assert.equal(t.w.approved().length, 1)
+    assert.deepEqual(t.logs, ['logged'])
+  })
+
+  // asking for the review after it lifts this gate: publishStep-ownAsk.test.ts
+  it('does not go over an approval the owner gave by hand, unless they asked for the review since', async () => {
+    const byHand = { id: 10, state: 'APPROVED', user: { login: OWNER }, body: 'fine by me' }
+    const t = build({ ...APPROVE, asked: 1, reviews: [dismissed, byHand], outcome: outcomeOf() })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+  })
+})

@@ -212,7 +212,10 @@ export type LivePull = Pick<
   | 'requestedUsers'
   | 'requestedTeamIds'
   | 'repositoryId'
->
+> & {
+  /** The branch it is to merge into; absent counts as one nothing was read against. */
+  baseRef?: string
+}
 
 export type PullReader = (repo: string, number: number) => Promise<LivePull | null>
 

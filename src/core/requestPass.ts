@@ -32,6 +32,7 @@ import {
   givesUp,
   nextRefusedCheck,
   requestStandingFromRecord,
+  sameBase,
   settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
@@ -129,6 +130,8 @@ async function evidenceOf(
     ) {
       return 'none'
     }
+    // nor does a review of the diff against another branch than the one it is to merge into now
+    if (!sameBase(record.coverage.baseRef, pull.baseRef)) return 'none'
     // a note counts only while it still exists and a review is given it; unreadable notes count for nothing
     const noted = record.findings.some((finding) => finding.noteAside !== undefined)
     const noteIds = noted ? await env.approval.readNoteIds(row.repo) : null
@@ -405,6 +408,8 @@ export async function stepRequest(
         return 'done'
       case 'keep':
         if (!env.dry) {
+          // nothing to do for a commit that was read against the base the pull request has; for another base, one review
+          if (state === 'open' && !pull.draft && env.headSettled) await env.queueReReview(row)
           env.store.deferChangeRequest(
             row.jobId,
             nextHoldCheck({ heldAt: row.loggedAt }, env.clock.now()),

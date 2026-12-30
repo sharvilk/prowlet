@@ -162,7 +162,7 @@ describe('the inbox screen, plain', () => {
     const wide = render(keys(inbox(), 'R'), plainView(170, 12))
     assert.equal(
       wide[11],
-      ' Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
+      ' Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is. (y/n)',
     )
   })
 

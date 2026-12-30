@@ -22,6 +22,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   which names the command that takes it out. So does a binary file that is no JPEG, PNG or WOFF2 font.
 - A package is no longer staged while git does not track one of the files it would be made from.
 
+### Added
+
+- When a review is held because a pass asked for a tool it may not use, its line in `prowlet log` and its pull request
+  page in the window say which pass asked for which tool (the tool's name only; an unknown name is "another tool").
+
 ### Changed
 
 - The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
@@ -34,6 +39,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `health.queue.failed` is unchanged.
 - One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
   the newest.
+
+### Fixed
+
+- A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
+- Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
+  that new commits arrived while the pull request was being read.
+- "Copy findings for the author" writes each finding as its comment on GitHub does: the sign and title, how it stands,
+  what happens, what would fix it, the diagram and the other places.
+- A code block that follows a list in a finding no longer shows a backslash on GitHub.
+- A request for changes is no longer taken back on a review of the base branch the pull request had before it was
+  retargeted. PRowlet reads the commit again for the new base, once, and that review takes the request back or leaves
+  it. A request whose review was kept before this version needs a new review to be taken back.
+- The Approved list no longer calls a dismissed approval open after PRowlet approved the same commit again.
+- `prowlet review` queues an approved commit again once PRowlet's approval of it was dismissed, by GitHub or by you.
+  Every approval gate runs again.
 
 ## [0.1.0-beta.30] - 2026-12-29
 

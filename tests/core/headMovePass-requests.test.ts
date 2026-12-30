@@ -144,6 +144,7 @@ const FOLLOWUP = [{ lens: 'followup', ran: true, findings: null, why: null }]
 /** The coverage of a review whose own follow-up answered the given findings fixed (`handedOver` for one handed to the owner). */
 const answeredFixed = (keys: string[], handedOver = false): NewReviewRecord['coverage'] => ({
   verdictsKept: true,
+  baseRef: 'main',
   ...(handedOver ? { handedOver: true as const } : {}),
   answeredFixed: keys,
   readInFull: [],
@@ -169,7 +170,14 @@ const recordOf = (
   findingsText: '',
   findings,
   draftText: null,
-  coverage: { verdictsKept: true, readInFull: [], diffOnly: [], deleted: [], binary: [] },
+  coverage: {
+    verdictsKept: true,
+    baseRef: 'main',
+    readInFull: [],
+    diffOnly: [],
+    deleted: [],
+    binary: [],
+  },
   lenses: [],
   postedKind: 'comment',
   reviewId: REVIEW,
@@ -1775,4 +1783,106 @@ describe('a later review with the old problem fixed and a new one at its level',
     await pass(r)
     assert.equal(dismissals(r).length, 1)
   })
+})
+
+describe('a request after the pull request was given another base branch', () => {
+  /** A later review of the new head with nothing requesting, made against `read`. */
+  const later = (read: string | undefined): void => {
+    request(1, { head: OLD })
+    const jobId = finished(1, NEW, T0 - 20_000)
+    const coverage = answeredFixed([keyOf(kept('F1'))])
+    delete coverage.baseRef
+    store.saveReviewRecord(
+      recordOf(jobId, 1, NEW, [], {
+        createdAt: T0 - 10_000,
+        lenses: FOLLOWUP,
+        coverage: { ...coverage, ...(read === undefined ? {} : { baseRef: read }) },
+      }),
+    )
+  }
+
+  for (const [name, read, now] of [
+    ['the review read the branch it had before', 'main', 'release'],
+    ['the record does not say which branch it read', undefined, 'main'],
+  ] as const) {
+    it(`is not taken back when ${name}, with a new commit too`, async () => {
+      const r = rig({ quietMinutes: 0 })
+      r.pulls.set(1, { head: NEW, baseRef: now })
+      r.reviews.set(1, [requestReview(OLD)])
+      later(read)
+      await headMovePass(r.deps)
+      assert.deepEqual(dismissals(r), [])
+      assert.equal(rowOf(1)?.state, 'standing')
+    })
+  }
+
+  for (const [name, branch] of [
+    ['the review read the new branch', 'release'],
+    ['the branch was changed and changed back', 'main'],
+  ] as const) {
+    it(`is taken back when ${name}`, async () => {
+      const r = rig({ quietMinutes: 0 })
+      r.pulls.set(1, { head: NEW, baseRef: branch })
+      r.reviews.set(1, [requestReview(OLD)])
+      later(branch)
+      await headMovePass(r.deps)
+      assert.equal(dismissals(r).length, 1)
+    })
+  }
+
+  it('queues the one review of a new commit that came with the new branch', async () => {
+    const r = rig({ quietMinutes: 0 })
+    r.pulls.set(1, { head: NEW, baseRef: 'release', users: [] })
+    r.reviews.set(1, [requestReview(OLD)])
+    request(1)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.queued, dismissals(r)], [1, []])
+  })
+
+  it('reads the same commit again, once, when only the branch changed', async () => {
+    const r = rig({ quietMinutes: 0 })
+    r.pulls.set(1, { baseRef: 'release', users: [] })
+    r.reviews.set(1, [requestReview(OLD)])
+    request(1)
+    const before = store.listJobs().find((j) => j.number === 1)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.queued, dismissals(r)], [1, []])
+    const job = store.listJobs().find((j) => j.number === 1)
+    assert.deepEqual([job?.id, job?.state, job?.baseRef], [before?.id, 'queued', 'release'])
+    assert.equal(rowOf(1)?.state, 'standing')
+    assert.ok(
+      store
+        .listEvents(50)
+        .some((e) =>
+          /the base branch changed while PRowlet's request for changes stands$/.test(e.detail),
+        ),
+    )
+    assert.equal((await headMovePass(r.deps)).queued, 0, 'once for each change')
+  })
+
+  it('reads the commit that fixed it again when the branch changed while that review ran', async () => {
+    const r = rig({ quietMinutes: 0 })
+    r.pulls.set(1, { head: NEW, baseRef: 'release', users: [] })
+    r.reviews.set(1, [requestReview(OLD)])
+    later('main')
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.queued, dismissals(r)], [1, []])
+    assert.equal(store.listJobs().find((j) => j.headSha === NEW)?.state, 'queued')
+  })
+
+  for (const [name, setup] of [
+    ['a draft', { pull: { draft: true } }],
+    ['a paused PRowlet', { paused: true }],
+    ['a commit that was read against this base', { pull: { baseRef: 'main' } }],
+  ] as const) {
+    it(`queues nothing for ${name}`, async () => {
+      const r = rig({ quietMinutes: 0 })
+      r.pulls.set(1, { baseRef: 'release', users: [], ...('pull' in setup ? setup.pull : {}) })
+      r.reviews.set(1, [requestReview(OLD)])
+      request(1)
+      if ('paused' in setup) store.patchState({ paused: true, pausedAt: T0 })
+      assert.equal((await headMovePass(r.deps)).queued, 0)
+      assert.equal(rowOf(1)?.state, 'standing')
+    })
+  }
 })

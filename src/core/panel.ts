@@ -58,6 +58,7 @@ import { lookupBlock, passHistory, passTools } from './lookups.js'
 import { halfSpent, passBudgetUsd, MIN_PASS_BUDGET_USD } from './budget.js'
 import type { PassName } from './budget.js'
 import { computeCoverage, filesRead } from './coverage.js'
+import { toolLabel } from './refusedTools.js'
 import type { Coverage } from './coverage.js'
 import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
@@ -677,6 +678,14 @@ function lookupCount(calls: readonly ToolCall[]): { lookups?: number } {
   return lookups === 0 ? {} : { lookups }
 }
 
+/** The tools a run was refused, by label; nothing when it was refused none. */
+function refusedNames(toolCalls: readonly ToolCall[]): { refusedTools?: string[] } {
+  const names = toolCalls
+    .filter((call) => call.forbidden === true && call.ok === false)
+    .map((call) => toolLabel(call.tool))
+  return names.length === 0 ? {} : { refusedTools: [...new Set(names)] }
+}
+
 /** The lenses' own cost, Reads and findings, for the record. */
 function readCount(calls: readonly ToolCall[]): number {
   return calls.filter((call) => call.tool === 'Read').length
@@ -1166,6 +1175,7 @@ async function runPasses(
         readCalls: readCount(toolCalls ?? []),
         ...lookupCount(toolCalls ?? []),
         forbiddenRefused: refused,
+        ...refusedNames(toolCalls ?? []),
         outsideRefused: outsideCalls.refused,
       }
       const extra = { chargedUsd: ownUsd, forbiddenRefused: refused, record }
@@ -1206,6 +1216,7 @@ async function runPasses(
         readCalls: readCount(ran.value.toolCalls),
         ...lookupCount(ran.value.toolCalls),
         forbiddenRefused: ran.value.forbiddenRefused,
+        ...refusedNames(ran.value.toolCalls),
         outsideRefused: outside.refused,
       }
       return {
@@ -1223,6 +1234,7 @@ async function runPasses(
       readCalls: readCount(ran.value.toolCalls),
       ...lookupCount(ran.value.toolCalls),
       forbiddenRefused: ran.value.forbiddenRefused,
+      ...refusedNames(ran.value.toolCalls),
       outsideRefused: outside.refused,
     })
     const done = ran.value

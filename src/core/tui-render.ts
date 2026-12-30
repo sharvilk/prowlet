@@ -893,7 +893,7 @@ const HELP: readonly (readonly [string, string])[] = [
   ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
   [
     'R',
-    'review the pull request again, at the same head if nothing is new (asks y/n); a head it already approved stays as it is',
+    'review the pull request again, at the same head if nothing is new (asks y/n); a head with a standing approval stays as it is',
   ],
   [
     'P',
@@ -1088,7 +1088,7 @@ function confirmText(state: UiState, width: number): string | null {
           ? ['Review again ', ...OWN_REVIEW_AGAIN[own]]
           : [
               'Review again ',
-              '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
+              '? It costs one review and posts a new review of the latest commit. A head with a standing approval from PRowlet stays as it is. (y/n)',
               '? It costs one review of the latest commit. (y/n)',
               '? (y/n)',
             ]

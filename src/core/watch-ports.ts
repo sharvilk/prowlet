@@ -2,6 +2,7 @@
 // of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
 // fakes or an in-memory database.
 
+import type { RefusedTool } from './refusedTools.js'
 import type { KeptPassRow } from './keptPasses.js'
 import type { OutsideDiff } from './outsideDiff.js'
 import type { ScanStops } from './pretrust.js'
@@ -138,6 +139,13 @@ export type RecordedRepositoryIds = { all: string[]; approvalBacked: string[] }
 
 export type RepoPin = { repo: string; repositoryId: string | null; pinnedAt: number }
 
+/** What GitHub said about one approval of PRowlet's own, asked when the owner asks for the review again. */
+export type ApprovalAnswer = {
+  jobId: number
+  reviewId: number
+  answer: 'dismissed' | 'stands' | 'unknown'
+}
+
 export type OutcomeKind = 'approved' | 'needs_you' | 'draft' | 'posted'
 
 /** What a finished review did on GitHub. `reviewId` is null only for `needs_you`, which wrote nothing. */
@@ -209,6 +217,8 @@ export type KeptFinding = {
 export type KeptCoverage = {
   /** Set on every record made from this version on: each finding's stored verdict is the verifier's own word. A record without it may hold `confirmed` for a finding the verifier never confirmed, so it does not count as confirmed for requesting changes. */
   verdictsKept?: true
+  /** The branch the pull request was to merge into when it was read. Absent on a record made before it was kept, and when the name could not be stored as it is. */
+  baseRef?: string
   /** The `fold_duplicates` setting the review was written up with, so its counts do not change when the setting does. Absent on a record made before it was kept: today's setting is used. */
   foldDuplicates?: boolean
   /** How many values each kind of marker replaced in the review's text (`secret`, `home-path`, ...), never the values. Absent when none, and on a record made before kinds were kept (kinds unknown). */
@@ -225,6 +235,8 @@ export type KeptCoverage = {
   handedOver?: true
   /** The keys of the earlier findings this review's own follow-up check answered fixed with a founded citation. A request for changes counts a finding as fixed only from this list; a finding that merely stops appearing keeps the request standing. Absent when none. */
   answeredFixed?: string[]
+  /** The tools a pass asked for and was refused: names from a fixed list, never an argument. Absent when none, and on a record made before they were kept. */
+  refusedTools?: RefusedTool[]
   /** A SHA-256 of the title and description the review read, never the text. Absent on a record made before it was kept. */
   textHash?: string
   /** What became of the follow-up check's "fixed" answers, counts only. Absent when the check gave no answers, and on a record made before this was kept. */
@@ -1002,6 +1014,9 @@ export type WatchStore = NotificationStore & {
    * review's own replaces it. `none` means no job exists for it.
    * With `ownAsk` (the owner asking for the review itself) the time is kept in `WatchState.ownAsks` under the job the
    * ask started or moved up; a job this queues again without it loses its earlier entry.
+   * `approval` is what GitHub said about the approval `approvalToCheck` named. `dismissed` ends it in the record
+   * (settled, its approval record and holds gone, so the new review decides afresh) and queues the job `again`;
+   * `unknown` refuses with `approval-unknown`; `stands`, or an answer about another job or review, is `done`.
    */
   requestReview(
     repo: string,
@@ -1009,6 +1024,7 @@ export type WatchStore = NotificationStore & {
     now: number,
     draft?: { head: string; answer: 'pending' | 'gone' | 'unknown' },
     ownAsk?: boolean,
+    approval?: ApprovalAnswer,
   ):
     | 'queued'
     | 'again'
@@ -1016,6 +1032,7 @@ export type WatchStore = NotificationStore & {
     | 'reviewing'
     | 'done'
     | 'approval-may-be-live'
+    | 'approval-unknown'
     | 'draft-pending'
     | 'draft-unknown'
     | 'none'
@@ -1025,6 +1042,12 @@ export type WatchStore = NotificationStore & {
    * review before `requestReview`.
    */
   doneHeadToCheck(repo: string, number: number): string | null
+  /**
+   * PRowlet's approval at the head of the pull request's newest job that is not superseded, when that job is a live
+   * `done` one whose outcome is an approval with a review id, so the owner's ask may find it dismissed; null otherwise,
+   * and for one already over because the base branch changed.
+   */
+  approvalToCheck(repo: string, number: number): { jobId: number; reviewId: number } | null
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

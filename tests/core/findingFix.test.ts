@@ -240,7 +240,7 @@ describe('a fix in the review record', () => {
     assert.equal(findingsViewOf(kept, {}, [])?.holding[0]?.fix, 'Use <= in the loop.')
     const detail = pullDetail({ record: kept, usage: [] })
     assert.equal(detail?.findings[0]?.fix, 'Use <= in the loop.')
-    assert.match(detail?.forAuthor ?? '', /\n\nWhat would fix it: Use &lt;= in the loop\./)
+    assert.match(detail?.forAuthor ?? '', /\n\n\*\*What would fix it:\*\* Use &lt;= in the loop\./)
   })
 
   it('ignores a stored fix that is not a short text', () => {

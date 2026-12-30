@@ -204,6 +204,7 @@ export async function readLivePull(
     merged: p.merged,
     draft: p.draft,
     headSha: p.headSha,
+    baseRef: p.baseRef,
     labels: p.labels,
     author: p.author,
     requestedUsers: p.requestedUsers,

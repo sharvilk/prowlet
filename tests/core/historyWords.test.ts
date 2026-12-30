@@ -46,6 +46,7 @@ const everything = {
     ],
   },
   big: { shape: 'parts', byFolder: false, reused: 3 },
+  passRecords: [],
 } as unknown as PanelResult
 
 describe('the history line of a review', () => {

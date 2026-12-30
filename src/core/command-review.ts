@@ -1,7 +1,8 @@
 // `prowlet review <owner/repo#N | link>`: asks for a review of one pull request at the head PRowlet knows.
 // It queues the job and records when the owner asked for it; the process that reviews (`run --once`, later the
-// service) takes it from there. It never starts a review itself. Its one GitHub read is a done job that left a PRowlet
-// pending review: it asks whether that review is still pending (never deleting or replacing it).
+// service) takes it from there. It never starts a review itself. It reads GitHub for a done job: whether the PRowlet
+// pending review it may have left is still pending (never deleting or replacing it), or, for an approved one, whether
+// that approval was dismissed.
 //
 //   backlog | failed | dropped   ──► queued, attempts back at 0     "queued ..."
 //   queued                       ──► moved up, attempts kept        "was already queued; it now goes ahead"
@@ -11,6 +12,11 @@
 //                                    head, asked for, attempts 0, past the requested-reviewer
 //                                    gate; it posts a new Comment
 //   done and approved            ──► nothing changes                "already reviewed ... and approved"
+//   done, approved, and GitHub   ──► queued again, the approval     "queued ... to be reviewed again"
+//     says it was dismissed          recorded as over
+//     (asked for by the owner)
+//   done, approved, and GitHub   ──► nothing changes                "... and approved, and GitHub could not be asked
+//     cannot be asked                                                just now whether that approval still stands ..."
 //   done with an approval        ──► nothing changes                "already has an approval ... or one
 //     written or unconfirmed                                          may be live"
 //     (a held-back one is not)
@@ -38,9 +44,9 @@ import { isOwnPull } from './publication-policy.js'
 import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
 import { settleIfGone } from './changeRequests.js'
-import type { WatchStore } from './watch-ports.js'
+import type { ApprovalAnswer, WatchStore } from './watch-ports.js'
 import { shortSha } from './history.js'
-import { findViewerReviews } from './publishFacts.js'
+import { findViewerReviews, listAllReviews } from './publishFacts.js'
 import { resolveRepo } from './watch-scope.js'
 import { gate } from './gate.js'
 import { getPull } from './github-api.js'
@@ -83,6 +89,37 @@ async function askPendingDraft(
     return { head, answer: 'gone', older: false }
   } catch {
     return { head, answer: 'unknown', older: false }
+  }
+}
+
+/**
+ * What GitHub says about the approval a done job left: `dismissed` only for that very review, by the stored login, in
+ * state DISMISSED; `unknown` when GitHub could not be asked; `stands` for anything else it answers. Undefined when the
+ * newest job left no approval to ask about.
+ */
+async function askApproval(
+  context: CommandContext,
+  store: WatchStore,
+  repo: string,
+  number: number,
+): Promise<ApprovalAnswer | undefined> {
+  const found = store.approvalToCheck(repo, number)
+  if (found === null) return undefined
+  const { login } = store.getState()
+  if (login === null) return { ...found, answer: 'unknown' }
+  try {
+    // a list cut short may miss the review asked about, so it says as little as one that cannot be read
+    const reviews = await listAllReviews(context.ports.app.github(), repo, number)
+    if (reviews === null) return { ...found, answer: 'unknown' }
+    const dismissed = reviews.some(
+      (review) =>
+        review.id === found.reviewId &&
+        review.authorLogin?.toLowerCase() === login.toLowerCase() &&
+        review.state === 'DISMISSED',
+    )
+    return { ...found, answer: dismissed ? 'dismissed' : 'stands' }
+  } catch {
+    return { ...found, answer: 'unknown' }
   }
 }
 
@@ -190,6 +227,8 @@ export async function askReview(
   const now = context.ports.clock.now()
   await noteDismissalBeforeAsk(context, store, ref.repo, ref.number)
   const asked = await askPendingDraft(context, store, ref.repo, ref.number)
+  // only the owner asking for the review itself opens an approved head again
+  const approval = ownAsk ? await askApproval(context, store, ref.repo, ref.number) : undefined
   const request = (): ReturnType<WatchStore['requestReview']> =>
     store.requestReview(
       ref.repo,
@@ -197,6 +236,7 @@ export async function askReview(
       now,
       asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
       ownAsk,
+      approval,
     )
   let result = request()
   // The owner's own pull request asks nobody for a review, so nothing has queued it: the ask itself does.
@@ -253,6 +293,11 @@ export async function askReview(
     case 'done':
       context.io.out(
         `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved; a new commit queues it again\n`,
+      )
+      return EXIT_OK
+    case 'approval-unknown':
+      context.io.out(
+        `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved, and GitHub could not be asked just now whether that approval still stands; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
       )
       return EXIT_OK
     case 'approval-may-be-live':

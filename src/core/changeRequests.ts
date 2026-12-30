@@ -250,6 +250,13 @@ export function mayTakeBack(facts: TakeBackFacts): boolean {
   return facts.standing.open === 0 && !facts.asking && !facts.deepReadFailed && !facts.scanHeld
 }
 
+/**
+ * Whether the branch a review was made against is the one the pull request is to merge into now. A review of the diff
+ * against another branch takes nothing back, and a branch that is not known is another one.
+ */
+export const sameBase = (read: string | undefined, now: string | undefined): boolean =>
+  read !== undefined && read !== '' && read === now
+
 /** Whether the owner's live dismissal, or a note the owner still has, sets this stored finding aside. */
 function setAside(
   finding: StoredReviewRecord['findings'][number],
