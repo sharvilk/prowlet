@@ -33,7 +33,7 @@ import { SERVER_CLAIM_REASON } from './history.js'
 import { DEFAULT_POLL_SECONDS } from './pacing.js'
 import type { Clock } from './ports.js'
 import { claimFailedNotification } from './notifications.js'
-import { decisionFingerprint, needsCheck, onlyTheRuleChanged } from './recheck.js'
+import { decisionFingerprint, needsCheck, ruleThatWent } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
 import {
   ownCountsFrom,
@@ -435,9 +435,9 @@ async function searchStage(
       repo: h.repo,
       number: h.number,
       source: 'search',
-      // Everything open when the first search runs was requested before the first start; what only a rule had left
-      // out waits in the backlog the same way.
-      listed: !s.baselineDone || onlyTheRuleChanged(known, h.updatedAt),
+      // Everything open when the first search runs was requested before the first start.
+      listed: !s.baselineDone,
+      leftOutBy: ruleThatWent(known, h.updatedAt),
       requestAt: null,
       eventAt: null,
       seenUpdatedAt: h.updatedAt,
@@ -791,6 +791,12 @@ async function confirmOne(
       listingCoversRepo:
         state.baselineComplete && scope !== null && state.baselineScopes.includes(scope),
     })
+  // What only a rule had left out waits too, for the commit it is at: nothing is remembered of it, so a new one queues.
+  const ruleWent =
+    ownScope === null &&
+    previous?.verdict === 'pending' &&
+    previous.reason !== null &&
+    !askedOrReviewed(store, names, p.number)
   // One of the owner's own queues itself only when it was opened after the key was turned on where it is.
   const baseline =
     ownScope === null
@@ -812,7 +818,7 @@ async function confirmOne(
       title: pull.title,
       author: pull.author.login,
       via: verdict.via,
-      state: baseline ? 'backlog' : 'queued',
+      state: baseline || ruleWent ? 'backlog' : 'queued',
       source: p.source,
       // nobody can ask the owner to review their own
       ...(ownScope !== null && !asked ? { ownerRequested: false } : {}),
@@ -821,7 +827,7 @@ async function confirmOne(
   report.outcomes.push({
     repo: pull.repo,
     number: pull.number,
-    result: saved.job === 'duplicate' ? 'duplicate' : baseline ? 'backlog' : 'queued',
+    result: saved.job === 'duplicate' ? 'duplicate' : baseline || ruleWent ? 'backlog' : 'queued',
   })
   return false
 }

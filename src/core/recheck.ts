@@ -45,12 +45,16 @@ export function needsCheck(
 }
 
 /**
- * Whether a rule alone had left this pull request out and nothing has happened on it since, so that only the rule can
- * have changed. It then waits for the owner's say-so like what was open at the first start: a setting that is lifted,
- * or a rule a new version drops, would otherwise start a review of every old one at once.
+ * The rule that alone had left this pull request out, when nothing has happened on it since, so that only the rule can
+ * have changed; null otherwise. Accepted now, it waits for the owner's say-so: a setting that is lifted, or a rule a new
+ * version drops, would otherwise start a review of every old one at once. While the pull request waits to be read its
+ * row carries the rule, so a read that fails does not lose it, and any news since does.
  */
-export const onlyTheRuleChanged = (known: StoredCheck | undefined, hitUpdatedAt: string): boolean =>
-  known?.verdict === 'skipped' &&
-  known.reason !== null &&
-  RULE_SKIPS.has(known.reason) &&
-  known.seenUpdatedAt === hitUpdatedAt
+export function ruleThatWent(
+  known: StoredCheck | undefined,
+  hitUpdatedAt: string,
+): SkipReason | null {
+  if (known === undefined || known.verdict === 'accepted') return null
+  if (known.reason === null || !RULE_SKIPS.has(known.reason)) return null
+  return known.seenUpdatedAt === hitUpdatedAt ? known.reason : null
+}
