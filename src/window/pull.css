@@ -767,7 +767,7 @@ main > .pull-screen,
   display: none;
 }
 .ask-starters,
-.ask > .ask-status {
+.ask-foot > .ask-status {
   padding: 0 var(--space-20);
 }
 .ask-starters {
