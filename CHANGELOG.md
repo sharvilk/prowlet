@@ -21,7 +21,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   merge when the check says so. One about security still holds.
 - A Comment written while PRowlet's request for changes stands says so, also when that review would ask for nothing.
 - A file too large for one Read (over 48 KB, or changed past line 2000) is read by the line ranges that changed, so it
-  no longer stays unread for its size. One with more changed places than 8 calls can hold can still stay unread.
+  seldom stays unread for its size. One with very long lines, or with more changed places than 8 calls can hold, still
+  can.
 - A call to a tool that does not exist (`json`) no longer holds a review as a refused tool; it is only counted.
 - A request for changes is made only for a confirmed problem that PRowlet's check also says must be fixed before
   merging. A standing request is taken back for such a problem when a later review says it can follow.

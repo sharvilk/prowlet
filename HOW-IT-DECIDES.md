@@ -93,13 +93,13 @@ one because nothing reads the text of a change for secrets that may be in it.
 **Released in 0.1.0-beta.10.** `strict` approves nothing above a nit, `balanced` carries minor findings that can
 follow after the merge (until 0.1.0-beta.21, up to five), `lenient` carries any number of them. No mode approves beside a
 major or a blocker, a finding above a nit from the security check, or an open question that is major, from the security
-check, or about what the pull request says it does.
-
-**Not released yet.** A minor open question about whether the pull request does what it says counts as one minor, like
-any other plain minor question, unless it is also about security. **Why.** It can follow the merge as a minor finding
-of that kind already could.
+check, or about what the pull request says it does (a minor one of those is decided differently now, see below).
 
 **Why.** A reviewer who holds back every approval for a small remark is one people stop asking.
+
+**Not released yet.** A minor open question about whether the pull request does what it says counts as one minor, like
+any other plain minor question, unless it is also about security. It can follow the merge, as a
+minor finding of that kind already could.
 
 **Setting:** `approval_mode`.
 
