@@ -541,7 +541,8 @@ dialog.palette {
   font: 11px var(--font-mono);
 }
 .palette-list {
-  max-height: min(60vh, 520px);
+  /* the second is what is left of a very low window under the field and over the keys */
+  max-height: min(60vh, 520px, 90vh - 110px);
   overflow-y: auto;
   padding: var(--space-8);
 }
