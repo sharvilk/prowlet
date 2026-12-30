@@ -124,12 +124,12 @@ describe('a part of a note', () => {
 
   it('is a quote from six words in a row on, across punctuation, Markdown and a line break', () => {
     for (const [body, expected] of [
-      ['It fails: the night job exports the ledger.', 'It fails: [removed].'],
-      ['So the **night job** exports\nthe `ledger`, twice.', 'So [removed]`, twice.'],
-      ['Later the ledger (to the bank) before six fails.', 'Later [removed] fails.'],
+      ['It fails: the night job exports the ledger.', 'It fails: (removed).'],
+      ['So the **night job** exports\nthe `ledger`, twice.', 'So (removed)`, twice.'],
+      ['Later the ledger (to the bank) before six fails.', 'Later (removed) fails.'],
       [
         'The night job exports the ledger; the night job exports the ledger.',
-        '[removed]; [removed].',
+        '(removed); (removed).',
       ],
     ] as const) {
       assert.equal(left(body, [NOTE]), expected)
@@ -189,9 +189,9 @@ describe('a part of a note', () => {
       'never page Riley at night before the call',
     ]
     for (const [body, expected] of [
-      ['Never page Riley at night: the night job exports the ledger.', '[removed]: [removed].'],
-      ['The release train leaves every second Tuesday.', '[removed].'],
-      ['So never page Riley at night before it is over.', 'So [removed] it is over.'],
+      ['Never page Riley at night: the night job exports the ledger.', '(removed): (removed).'],
+      ['The release train leaves every second Tuesday.', '(removed).'],
+      ['So never page Riley at night before it is over.', 'So (removed) it is over.'],
     ] as const) {
       assert.equal(left(body, facts), expected)
     }

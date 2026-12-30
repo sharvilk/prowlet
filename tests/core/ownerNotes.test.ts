@@ -484,7 +484,7 @@ describe('the owner’s notes in a review', () => {
         !seen[name]?.toLowerCase().includes('sql migrations'),
         `${name} never sees the note`,
       )
-      assert.ok(seen[name]?.includes('[removed]'), `${name} sees the gap`)
+      assert.ok(seen[name]?.includes('(removed)'), `${name} sees the gap`)
     }
   })
 

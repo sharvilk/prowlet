@@ -9,8 +9,8 @@
 import { scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 
-/** What replaces a quote. */
-export const NOTE_REMOVED = '[removed]'
+/** What replaces a quote. No square brackets: cleaned text escapes those, and a finding with bare ones cannot be posted. */
+export const NOTE_REMOVED = '(removed)'
 
 /** So many words of a note in a row are a quote. */
 export const QUOTE_WORDS = 6

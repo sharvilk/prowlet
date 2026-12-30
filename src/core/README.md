@@ -6614,7 +6614,7 @@ review, so they cannot be shown or counted.
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
 in any field of a finding, and never name a customer, a person, an amount or a host that only a note names. As a check in
 code, `noteQuotes.ts` takes every quote out of the findings of the trace, a lens or the top-up, before the
-cross-examination, the verifier or anything posted sees them, and puts `[removed]` in its place. A quote is six words of
+cross-examination, the verifier or anything posted sees them, and puts `(removed)` in its place. A quote is six words of
 one note in a row, or the whole of a note of five, whatever the case, the punctuation, the Markdown and the line breaks
 between them; a word is what stands between two spaces, so a path or a command is one. A note of four words or fewer is
 left (its words are too common), and so is what the pull request says itself (its diff, title, description and commit
@@ -6907,7 +6907,7 @@ the chat is told "set aside by the owner's note m-..., so it holds nothing" (the
 terminal screen's findings view says "set aside by your note m-...".
 
 *Ids in text.* A finding's own text never carries a note id: `noteQuotes.ts` replaces anything shaped like a note id
-(`m-` and eight hex digits, any case) with `[removed]` in the title, body, evidence, suggestion and diagram of every trace and
+(`m-` and eight hex digits, any case) with `(removed)` in the title, body, evidence, suggestion and diagram of every trace and
 lens finding, whenever the review was given notes (the `note` field itself is read before that). Padding around a cited id is
 read as the id (the answer parser trims it); a different case, a near miss or an id inside other text is refused as `malformed`.
 

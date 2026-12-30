@@ -24,6 +24,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A quote out of one of your notes is taken out of a finding from six words in a row on; before, only a note repeated as a
   whole was. A note put in other words, or a name out of it, is not recognised, so do not write in one what a pull
   request's author must never learn.
+- A review with a finding that repeated one of your notes is posted with the note taken out. Before, the whole review
+  ended as one whose result could not be read, and nothing was posted.
 
 ## [0.1.0-beta.28] - 2026-12-29
 
