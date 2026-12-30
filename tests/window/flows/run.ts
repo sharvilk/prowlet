@@ -1973,59 +1973,46 @@ flow('a redraw keeps your place', async ({ page }, step) => {
       'the screen to be drawn again',
     )
   }
-  await page.viewport(1280, 600)
-  for (const [hash, heading, name] of [
-    ['#/', 'Home', 'home-today'],
-    ['#/', 'Home', 'side'],
-    ['#/activity', 'Activity', 'table-all-all'],
-    ['#/usage', 'Usage', 'table'],
-    ['#/memory', 'Memory', 'table'],
+  // the page is one: its place is main's, whatever the screen; a low window also scrolls the side menu as one
+  const main = "document.getElementById('screen').scrollTop"
+  const menu = "document.getElementById('side').scrollTop"
+  for (const [hash, heading] of [
+    ['#/', 'Home'],
+    ['#/activity', 'Activity'],
+    ['#/usage', 'Usage'],
+    ['#/memory', 'Memory'],
   ] as const) {
-    await step(`${heading}: the ${name} scroller stays where it was`, async () => {
-      // few repositories have notes: only a low and narrow window, where their rows wrap, makes that table scroll
-      await page.viewport(heading === 'Memory' ? 920 : 1280, heading === 'Memory' ? 360 : 600)
+    await step(`${heading}: the page and the side menu stay where they were`, async () => {
+      // few repositories have notes: only a low window makes that page scroll
+      await page.viewport(1280, heading === 'Memory' ? 360 : 600)
       await go(page, hash, title(heading))
       // the list the owner left open is not always this one
-      if (name === 'home-today') await page.click('button[data-list="today"]')
-      const at = `document.querySelector('[data-scroll="${name}"]').scrollTop`
-      await page.eval(`${at} = 90`)
-      const before = await page.eval<number>(at)
-      assert.ok(before > 20, `it scrolls: ${before}`)
-      await later()
-      assert.equal(await page.eval<number>(at), before)
+      if (heading === 'Home') await page.click('button[data-list="today"]')
+      for (const at of [main, menu]) {
+        await page.eval(`${at} = 90`)
+        const before = await page.eval<number>(at)
+        assert.ok(before > 20, `it scrolls: ${before}`)
+        await later()
+        assert.equal(await page.eval<number>(at), before)
+      }
     })
   }
-  await step('Needs you: another filter starts at its top', async () => {
-    await page.viewport(1280, 420)
-    await go(page, '#/needs-you', title('Needs you'))
-    await page.eval(`document.querySelector('[data-scroll="needs-all-all"]').scrollTop = 120`)
-    await page.click('[data-chip="group:draft"]')
-    await page.waitFor(
-      `document.querySelector('[data-scroll="needs-draft-all"]') !== null`,
-      'the filter',
-    )
-    assert.equal(
-      await page.eval<number>(
-        `document.querySelector('[data-scroll="needs-draft-all"]').scrollTop`,
-      ),
-      0,
-    )
-  })
-  await step('Activity: another filter starts at its top', async () => {
-    await page.viewport(1280, 600)
-    await go(page, '#/activity', title('Activity'))
-    await page.eval(`document.querySelector('[data-scroll="table-all-all"]').scrollTop = 90`)
-    await page.click('button[data-chip="kind:reviews"]')
-    await page.waitFor(
-      `document.querySelector('[data-scroll="table-reviews-all"]') !== null`,
-      'the filter',
-    )
-    assert.equal(
-      await page.eval<number>(
-        `document.querySelector('[data-scroll="table-reviews-all"]').scrollTop`,
-      ),
-      0,
-    )
+  await step('Needs you and Activity: another filter shows its first rows', async () => {
+    for (const [hash, heading, chip] of [
+      ['#/needs-you', 'Needs you', '[data-chip="group:draft"]'],
+      ['#/activity', 'Activity', 'button[data-chip="kind:reviews"]'],
+    ] as const) {
+      await page.viewport(1280, 600)
+      await go(page, hash, title(heading))
+      await page.click(chip)
+      await sleep(200)
+      assert.ok(
+        await page.eval<boolean>(
+          `(() => { const r = document.querySelector('#screen tbody tr').getBoundingClientRect(); const m = document.getElementById('screen').getBoundingClientRect(); return r.top >= m.top && r.top < m.bottom })()`,
+        ),
+        `the first row of ${heading} is in view`,
+      )
+    }
     await page.click('button[data-chip="kind:all"]')
   })
   await step(
@@ -3214,20 +3201,20 @@ flow('window sizes', async ({ page }, step) => {
       await page.shot(`size-${width}-home-queued-again`)
       const side = await page.eval<{
         lastBottom: number
-        barTop: number
         legend: number
         firstRepo: number
       }>(`(() => {
+        const menu = document.getElementById('side')
+        menu.scrollTop = menu.scrollHeight
         const lists = document.getElementById('side-lists')
-        lists.scrollTop = lists.scrollHeight
         const last = lists.lastElementChild.getBoundingClientRect()
         const legend = lists.querySelector('.side-legend').getBoundingClientRect()
         const repo = lists.querySelector('[data-key^="side-repo-"]').getBoundingClientRect()
-        return { lastBottom: last.bottom, barTop: document.getElementById('statusbar').getBoundingClientRect().top, legend: legend.top, firstRepo: repo.top }
+        return { lastBottom: last.bottom, legend: legend.top, firstRepo: repo.top }
       })()`)
       assert.ok(
-        side.lastBottom <= side.barTop + 0.5,
-        `the sidebar's last line is under the status bar (${side.lastBottom} > ${side.barTop})`,
+        side.lastBottom <= 900.5,
+        `the sidebar's last line cannot be reached (${side.lastBottom} > 900)`,
       )
       assert.ok(side.legend < side.firstRepo, 'the legend is above the repository rows')
       await page.shotOf(`size-${width}-sidebar`, '#side')
@@ -3672,7 +3659,7 @@ flow('requests for changes', async ({ page, server }, step) => {
 
 // What is wrong with the screen on show at this size, one line each; empty when nothing is.
 /** What scrolls a list's rows: the card's own scroller, or the screen itself where the window is narrow. */
-const ROWS_SCROLLER = `[...document.querySelectorAll('#screen [data-scroll]'), document.getElementById('screen')].find((e) => e.scrollHeight > e.clientHeight)`
+const ROWS_SCROLLER = `document.getElementById('screen')`
 
 const LAYOUT_PROBLEMS = `(() => {
   const out = []
@@ -3995,15 +3982,17 @@ flow('window layout', async ({ page, server }, step) => {
     )
     await page.press('Escape')
   })
-  await step('a short sidebar keeps the screens in view and scrolls only the lists', async () => {
+  await step('a short window scrolls the side menu as one, never a part of it', async () => {
     await page.viewport(1280, 600)
     await show('#/pull/acme/api/101')
-    await page.eval("document.getElementById('side-lists').scrollTop = 9999")
-    const seen = await page.eval<{ scrolled: number; home: number; page: number }>(
-      `({ scrolled: document.getElementById('side-lists').scrollTop, home: document.querySelector('#side nav[aria-label="Screens"] a').getBoundingClientRect().top, page: document.documentElement.scrollTop })`,
+    await page.eval("document.getElementById('side').scrollTop = 9999")
+    const seen = await page.eval<{ menu: number; lists: string; last: number; page: number }>(
+      `({ menu: document.getElementById('side').scrollTop, lists: getComputedStyle(document.getElementById('side-lists')).overflowY, last: document.getElementById('side-lists').lastElementChild.getBoundingClientRect().bottom, page: document.documentElement.scrollTop })`,
     )
-    assert.ok(seen.scrolled > 0, 'the lists do not scroll')
-    assert.ok(seen.home >= 0 && seen.page === 0, `Home is at ${seen.home}`)
+    assert.ok(seen.menu > 0, 'the menu does not scroll')
+    assert.equal(seen.lists, 'visible')
+    assert.ok(seen.last <= 600 && seen.page === 0, `the last line ends at ${seen.last}`)
+    await page.eval("document.getElementById('side').scrollTop = 0")
   })
   await step(
     'a group row is the reference line, the title, the counts with the author, and the finding',

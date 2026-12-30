@@ -616,6 +616,13 @@ h1.lh {
   background: none;
   box-shadow: none;
 }
+/* a window too low to hold a preview worth reading keeps it whole, and it goes with the page */
+@media (max-height: 500px) {
+  .split > .preview {
+    position: static;
+    max-height: none;
+  }
+}
 /* a narrow card has the preview under the rows, whole */
 @container (max-width: 470px) {
   .split {

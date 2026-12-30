@@ -767,6 +767,9 @@ section[aria-label='History'] {
     width: 100%;
     table-layout: fixed;
   }
+  .grid.mem-repos td.num {
+    white-space: normal;
+  }
   .grid.mem-repos th:nth-child(n + 2) {
     width: 56px;
   }

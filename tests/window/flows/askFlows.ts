@@ -16,24 +16,21 @@ type Register = (
 
 const INPUT = '#ask-input'
 /**
- * Only the transcript scrolls: the screen around it has nothing below what is in view, hidden words for a screen reader
- * included.
- */
-const STILL = "((m) => m.scrollHeight <= m.clientHeight)(document.querySelector('main'))"
-/**
- * The Ask tab, which is one screenful: the title, the tabs, the input and Send in view, and only the transcript
- * scrolling, with room left to read in it.
+ * The Ask tab is part of the page: the tabs stick to its top and the writing field to its foot, so the title, the tabs,
+ * the input and Send are in view wherever the reader is, with room left between them to read the conversation.
  */
 export const ASK_PROBLEMS = `(() => {
   const out = []
+  const screen = document.getElementById('screen')
+  const view = screen.getBoundingClientRect()
   for (const s of ['#title', '#tab-ask', '#ask-input', '[data-ask="send"]']) {
     const r = document.querySelector(s).getBoundingClientRect()
-    if (r.top < 0 || r.bottom > document.getElementById('screen').getBoundingClientRect().bottom + 1 || r.right > innerWidth) out.push('out of view: ' + s)
+    if (r.top < 0 || r.bottom > view.bottom + 1 || r.right > innerWidth) out.push('out of view: ' + s)
   }
-  const screen = document.getElementById('screen')
-  if (screen.scrollHeight > screen.clientHeight) out.push('the screen around the transcript scrolls by ' + (screen.scrollHeight - screen.clientHeight))
-  const log = document.querySelector('.ask-log')
-  if (log.clientHeight < 100) out.push('the transcript has ' + log.clientHeight + ' px')
+  const row = document.querySelector('.pr-tabrow').getBoundingClientRect()
+  const foot = document.querySelector('.ask-foot').getBoundingClientRect()
+  const room = Math.round(screen.clientHeight - row.height - foot.height)
+  if (room < 100 && screen.scrollHeight > screen.clientHeight) out.push('the transcript has ' + room + ' px')
   return out
 })()`
 
@@ -199,7 +196,6 @@ export function askFlows(flow: Register): void {
       ])
       assert.match(await page.text('.ask-status'), /last answer cost \$0\.10/)
       assert.match(await page.text('#live'), /PRowlet answered:/)
-      assert.equal(await page.eval(STILL), true, 'the screen around the transcript scrolls')
     })
     await step('a finding source goes to its card on the Review tab', async () => {
       await page.clickText('.ask-sources button', 'Finding F1')
@@ -459,13 +455,12 @@ export function askFlows(flow: Register): void {
     await step('earlier questions load above and the reader stays in place', async () => {
       await openAsk(page, 104)
       assert.equal(await page.count('.ask-turn'), 12)
-      const atBottom = `(() => { const l = document.querySelector('.ask-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 24 })()`
+      const atBottom = `(() => { const l = document.getElementById('screen'); return l.scrollHeight - l.scrollTop - l.clientHeight < 24 })()`
       assert.equal(await page.eval(atBottom), true)
-      await page.eval("document.querySelector('.ask-log').scrollTop = 0")
+      await page.eval("document.getElementById('screen').scrollTop = 0")
       await page.click('[data-key="ask-earlier"]')
       await page.waitFor("document.querySelectorAll('.ask-turn').length === 15", 'fifteen')
       assert.equal(await page.count('[data-key="ask-earlier"]'), 0)
-      assert.equal(await page.eval(STILL), true, 'the screen around the transcript scrolls')
       assert.equal(await page.eval(atBottom), false)
       assert.ok((await page.count('.ask-day')) >= 2)
     })
@@ -484,7 +479,7 @@ export function askFlows(flow: Register): void {
         assert.deepEqual(Object.values(seen), [true, true, true, true], JSON.stringify(seen))
         assert.equal(
           await page.eval(
-            "(() => { const l = document.querySelector('.ask-log'); return l.scrollHeight > l.clientHeight && l.clientHeight >= 100 && document.documentElement.scrollWidth <= innerWidth })()",
+            "(() => { const l = document.getElementById('screen'); return l.scrollHeight > l.clientHeight && l.clientHeight >= 100 && document.documentElement.scrollWidth <= innerWidth })()",
           ),
           true,
         )
@@ -647,7 +642,7 @@ export function askFlows(flow: Register): void {
         await page.waitFor(`document.querySelectorAll('.ask-turn').length > ${before}`, 'more')
         assert.equal(
           await page.eval(
-            "(() => { const t = document.activeElement; const log = document.querySelector('.ask-log').getBoundingClientRect(); const r = t.getBoundingClientRect(); return t === document.querySelector('.ask-turn') && r.bottom > log.top && r.top < log.bottom })()",
+            "(() => { const t = document.activeElement; const log = document.getElementById('screen').getBoundingClientRect(); const r = t.getBoundingClientRect(); return t === document.querySelector('.ask-turn') && r.bottom > log.top && r.top < log.bottom })()",
           ),
           true,
         )
@@ -658,9 +653,9 @@ export function askFlows(flow: Register): void {
       async () => {
         await send(page, 'Slowly, while I read the top')
         await waitLog(page, 'Claude is reading')
-        await page.eval("document.querySelector('.ask-log').scrollTop = 0")
+        await page.eval("document.getElementById('screen').scrollTop = 0")
         await waitNoCancel(page)
-        assert.equal(await page.eval("document.querySelector('.ask-log').scrollTop"), 0)
+        assert.equal(await page.eval("document.getElementById('screen').scrollTop"), 0)
       },
     )
     await step('a redraw keeps the input, its selection and a composition', async () => {

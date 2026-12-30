@@ -881,6 +881,23 @@ main > .pull-screen,
   font-weight: 500;
 }
 
+/* A narrow and low window has no room for what stays on screen to be tall: the summary stands on the Review tab, and
+   the writing field is as tight as it can be. */
+@media (max-width: 899px) and (max-height: 700px) {
+  main:has(.ask) .summary-line {
+    display: none;
+  }
+  .ask-foot {
+    padding: var(--space-4) 0;
+  }
+  .ask-box {
+    padding: 2px;
+  }
+  .ask-status p {
+    margin-top: 2px;
+  }
+}
+
 /* The one line at the top of the card: what happened, why, and whether anything waits. */
 .pull-screen .status-line {
   flex: none;

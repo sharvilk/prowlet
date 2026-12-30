@@ -118,8 +118,8 @@ built the same way, so nothing jumps between them:
 ```
 
 The three parts start at the same place and are as wide on every one of these screens, with a day's rows and with none,
-and a main card with little in it ends at the same height. Home's figures may take two rows at 1000 px, which lowers what stands under
-them. Where the main column is narrow (beside the side column in a smaller window) a card arranges itself inside: a
+and a main card with little in it ends at the same height. Home's figures may take two rows at 1000 px, and its banner stands over the columns,
+either of which lowers what stands under them. Where the main column is narrow (beside the side column in a smaller window) a card arranges itself inside: a
 history row and a run of Usage stack, and a group's preview goes under its rows. Settings and a pull request's page have
 frames of their own. The flow `the frame stands still` measures all of this.
 

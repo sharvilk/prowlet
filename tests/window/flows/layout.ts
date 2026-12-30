@@ -43,9 +43,12 @@ export const PROBLEMS = `(() => {
     if (r.bottom > innerHeight + 1 && !canY) out.push('OFF-BOTTOM ' + name(e))
     if (box.r - box.l > 2 && box.b - box.t > 2 && !e.closest('[role=menu],details > :not(summary),dialog,.notice')) texts.push({ e, box, lines: [...e.getClientRects()].length })
   }
+  // what sticks while the page scrolls under it covers what passes beneath, which is no two texts drawn over each other
+  const stuck = (e) => e.closest('.pr-tabrow,.ask-foot,thead')
   for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
     const a = texts[i], b = texts[j]
     if (a.e.contains(b.e) || b.e.contains(a.e) || a.lines > 1 || b.lines > 1) continue
+    if (stuck(a.e) !== stuck(b.e)) continue
     const w = Math.min(a.box.r, b.box.r) - Math.max(a.box.l, b.box.l)
     const h = Math.min(a.box.b, b.box.b) - Math.max(a.box.t, b.box.t)
     if (w > 3 && h > 4) out.push('OVERLAP ' + name(a.e) + ' x ' + name(b.e))
