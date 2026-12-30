@@ -207,9 +207,13 @@ step only warns.
 Use this only when CI cannot publish (an outage of GitHub Actions or of trusted publishing) and a fix cannot wait. It
 carries **no provenance attestation**, so that version cannot prove which commit built it; say so in the GitHub release.
 
-1. On a clean checkout of the tagged commit on `main`, with the private needles in the gitignored `.leak-needles` file:
+1. In a fresh clone, never a working copy: folders are copied from the disk, with whatever files git does not know in
+   them. Check out the commit to release, one on `main`, put the private needles in the gitignored `.leak-needles` file, and run:
 
    ```bash
+   git clone https://github.com/sharvilk/prowlet.git prowlet-release && cd prowlet-release
+   git checkout <sha of the commit>
+   # create .leak-needles here
    pnpm install --frozen-lockfile
    pnpm stage
    ```
@@ -244,5 +248,7 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | `release-gate: ...` fails the **release-gate** job | The `release` environment lacks the owner as its only required reviewer, prevents self-review, allows admin bypass, or has a deployment policy other than the one tag `v*.*.*`. The message names the field; fix it in Settings, Environments, then re-run the job. `release-gate: ... answered HTTP ...` means the settings could not be read: re-run when GitHub answers. |
 | The publish job warns `latest still points at ...` | The version is published on `beta`, but the trusted publisher does not allow **npm dist-tag**. Allow it ([One-time setup](#one-time-setup)), or move the tag yourself: `npm dist-tag add prowlet@<version> latest`. |
 | `latest` is on an old version after a stable one shipped | Expected: once `latest` is a stable version, a beta never replaces it. Move it by hand only on purpose: `npm dist-tag add prowlet@<version> latest`. |
+| `stage: untracked: <path> is not tracked by git` | A file in `bin/` or `src/`, or one copied as it is, is not part of the commit. Remove it, commit it, or stage from a fresh clone. |
+| `stage: git cannot list the files it tracks here` | The folder is not a git clone (a downloaded source archive). Stage from a clone. |
 | `stage: ... is not a staging folder` | `.stage/` holds something that is not a staged package folder; the script will not delete it. Move it or pass `--out`. |
 | `npm error ... private` | You published from the repository root. Publish `.stage` instead. |

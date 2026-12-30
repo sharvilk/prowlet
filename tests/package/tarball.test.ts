@@ -1117,6 +1117,64 @@ describe('the staged package', () => {
     }
   })
 
+  /** Makes `root` a repository with every file in it tracked. */
+  const track = async (root: string): Promise<void> => {
+    for (const args of [
+      ['init', '-q'],
+      ['add', '-A', '-f'],
+    ]) {
+      const done = await nodeProcesses.run('git', args, {
+        cwd: root,
+        env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null' },
+        timeoutMs: 30_000,
+      })
+      assert.equal(done.exit.code, 0, done.stderr)
+    }
+  }
+
+  it('refuses to stage a file git does not track, ignored or not, and a folder git cannot read', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-untracked-')))
+    try {
+      mkdirSync(join(root, 'scripts'))
+      for (const script of ['package-gate.mjs', 'stage-package.mjs', 'release-identity.mjs'])
+        cpSync(join(ROOT, 'scripts', script), join(root, 'scripts', script))
+      for (const name of ['bin', 'LICENSE', 'NOTICE', 'package.json', 'release-identity.json'])
+        cpSync(join(ROOT, name), join(root, name), { recursive: true })
+      cpSync(SHIPPED_README, join(root, 'README.md'))
+      mkdirSync(join(root, 'src'))
+      writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1\n')
+      writeFileSync(join(root, '.gitignore'), 'ignored.mjs\n')
+      const target = join(root, 'out')
+      const stageIt = () =>
+        nodeProcesses.run(
+          process.execPath,
+          [join(root, 'scripts', 'stage-package.mjs'), '--out', target, '--dist', dist],
+          { cwd: root, env: { PATH: process.env.PATH, LEAK_SCAN_EXTRA: '' }, timeoutMs: 60_000 },
+        )
+
+      const noGit = await stageIt()
+      assert.deepEqual(noGit.exit, { code: 1, signal: null })
+      assert.match(noGit.stderr, /git cannot list the files it tracks here/)
+      assert.equal(existsSync(target), false)
+
+      await track(root)
+      for (const path of ['bin/extra.mjs', 'bin/ignored.mjs', 'src/new.ts']) {
+        writeFileSync(join(root, path), '\n')
+        const ran = await stageIt()
+        assert.deepEqual(ran.exit, { code: 1, signal: null }, path)
+        assert.match(ran.stderr, new RegExp(`untracked: ${path} is not tracked by git`))
+        assert.equal(existsSync(target), false, 'nothing is staged')
+        rmSync(join(root, path))
+      }
+      // a file outside what the package is made of is no matter
+      writeFileSync(join(root, 'notes.txt'), 'x\n')
+      const clean = await stageIt()
+      assert.deepEqual(clean.exit, { code: 0, signal: null }, clean.stderr)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('says the needles were not checked in the marker and the ready line when none are set', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-notchecked-')))
     try {
@@ -1126,6 +1184,8 @@ describe('the staged package', () => {
       for (const name of ['bin', 'LICENSE', 'NOTICE', 'package.json', 'release-identity.json'])
         cpSync(join(ROOT, name), join(root, name), { recursive: true })
       cpSync(SHIPPED_README, join(root, 'README.md'))
+      // the command stages only what git tracks
+      await track(root)
       const target = join(root, 'out')
       const ran = await nodeProcesses.run(
         process.execPath,
