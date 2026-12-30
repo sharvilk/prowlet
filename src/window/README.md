@@ -147,9 +147,9 @@ a key will move, and each screen moved differently, so there is one rule for all
 - **Preview** of a group's page: it stays in view and is never higher than the page. What does not fit is cut, faded,
   with "The rest is on the pull request page." over its buttons (`fitPreview`).
 - **Where the page is.** A screen opens at its top, Back and Forward return to where it was left, and a live update
-  never moves it: focus given back after a redraw never scrolls (`giveBack`). A tab switched to begins at its start,
-  and Back to a pull request left on Ask opens its Review tab at the top. The Ask tab opens at its newest answer, and a new answer
-  brings the end into view only when the reader was at the end.
+  never moves it: focus given back after a redraw never scrolls (`giveBack`). A tab switched to begins at its start, and
+  Back to a pull request left on Ask opens its Review tab at the top. The Ask tab opens at its newest answer, and a new
+  answer brings the end into view only when the reader was at the end.
 - **What is being read.** A row that comes in above the view would push everything down, so a redraw remembers the first
   things in view by their `data-key` and puts the first that is still there back where it stood (`readingPlace` and
   `holdReading` in `app.js`). At the very top of a page nothing is held: news shows there. The Ask tab keeps its own place.
