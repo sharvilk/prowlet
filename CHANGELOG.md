@@ -19,6 +19,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   whole change is traced again first, and a large pull request is then not approved.
 - A review that lost a finding no longer reads as if it found nothing, in its title, under "Checked for" or in your
   notice, and a pass that finished but could not be read is no longer said not to have finished.
+- An approval is for the diff that was read: when a pull request is moved to another base branch, PRowlet dismisses its
+  approval and reviews the same commit again against the new base.
 
 ## [0.1.0-beta.28] - 2026-12-29
 

@@ -2596,6 +2596,8 @@ describe('the outcome columns', () => {
       reviewId: 12,
       postedHead: HEAD,
       repositoryId: 'R_kgDOabc',
+      baseRef: 'main',
+      baseEnded: false,
       outcomeAt: 300,
       approvalSettled: false,
     })
