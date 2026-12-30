@@ -374,7 +374,10 @@ describe('where an unreadable answer is not asked again', () => {
 describe('the words and the limits', () => {
   it('names a pass that was asked again at the end of the usage line', () => {
     const line = attemptSentence(1, sumUsage([]), ['correctness'])
-    assert.ok(line.endsWith('API-equivalent; the correctness pass was asked again'), line)
+    assert.ok(
+      line.endsWith('output tokens not reported; the correctness reading was asked again'),
+      line,
+    )
   })
 
   it('leaves room for two more runs of the longest pass that may get one', () => {

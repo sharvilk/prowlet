@@ -69,7 +69,7 @@ describe('a pull request of yours that merged while PRowlet was reading it', () 
       step.notification?.summary,
       'Merged while PRowlet was reading it. Fix first: 1 finding.',
     )
-    assert.equal(step.note, 'nothing on GitHub: your own pull request')
+    assert.equal(step.note, 'nothing posted; it is your own pull request')
   })
 
   it('says it in the notice of the posted Comment too', async () => {

@@ -40,10 +40,7 @@ describe('a pull request merged while it was read, where the repository posts', 
       assert.equal(step.notification?.summary, POSTED)
       assert.equal(step.notification?.counts?.major, 1)
       assert.equal(step.outcome?.kind, 'posted')
-      assert.equal(
-        step.note,
-        'the pull request was merged meanwhile; posted a Comment review as review 4242',
-      )
+      assert.equal(step.note, 'comments posted; the pull request was merged while it was read')
     })
   }
 
@@ -105,7 +102,7 @@ describe('a pull request merged while it was read, where the repository keeps dr
     )
     assert.equal(
       step.note,
-      'the pull request was merged meanwhile; nothing was posted and no draft was made',
+      'nothing posted; the pull request was merged meanwhile, so no draft was made',
     )
   })
 })
@@ -117,7 +114,7 @@ describe('a pull request closed without merging', () => {
       const step = await publishStep(t.input)
       assert.deepEqual(writes(t), [])
       assert.equal(step.notification, undefined)
-      assert.equal(step.note, 'nothing was written: the pull request is closed or merged')
+      assert.equal(step.note, 'nothing posted; the pull request is closed or merged')
     }
   })
 })
@@ -381,12 +378,12 @@ describe('the menu row and the other notices of a merged pull request', () => {
 describe('a dry run on a merged pull request', () => {
   it('says what would really happen', async () => {
     const cases: [Setup, string][] = [
-      [{ publish: 'post' }, 'would post a Comment review that says it was merged meanwhile'],
+      [{ publish: 'post' }, 'would post comments saying it was merged meanwhile'],
       [
         { publish: 'post', approve: true, prState: CLEAR_STATE },
-        'would post a Comment review that says it was merged meanwhile',
+        'would post comments saying it was merged meanwhile',
       ],
-      [{}, 'would write nothing: merged meanwhile, so no draft is made'],
+      [{}, 'would write nothing; the pull request was merged meanwhile, so no draft is made'],
     ]
     for (const [over, words] of cases) {
       const t = build({ ...over, dry: true, outcome: withFindings(), pull: LATER })

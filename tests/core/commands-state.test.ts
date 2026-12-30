@@ -437,7 +437,7 @@ describe('prowlet status', () => {
         '  service      not running',
         '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   never',
-        '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
+        '  queue        0 reviewing · 0 queued · 0 backlog',
         '  today        0 reviews, no daily cap',
         '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
@@ -774,7 +774,7 @@ describe('prowlet status', () => {
         '  service      running (process 4123)',
         '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   40 s ago',
-        '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
+        '  queue        0 reviewing · 2 queued · 1 backlog',
         '  today        3 reviews, no daily cap',
         '  trace        at medium effort; at xhigh effort before an approval',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
@@ -1204,7 +1204,7 @@ describe('what a review turn records and logs', () => {
     await h.run('run', '--once')
     assert.match(
       (await h.run('log')).out,
-      /2 passes, .* API-equivalent; the correctness pass was asked again\n/,
+      /2 readings; .* output tokens; the correctness reading was asked again\n/,
     )
   })
 
@@ -1232,14 +1232,14 @@ describe('what a review turn records and logs', () => {
       lines.some(
         ([k, d]) =>
           k === 'review_usage' &&
-          d === 'used Claude, attempt 1: 2 passes, 35,821 output tokens, $3.00 API-equivalent',
+          d === 'used Claude: $3.00 at API prices; 2 readings; 35,821 output tokens',
       ),
       JSON.stringify(lines),
     )
     const log = (await h.run('log')).out
     assert.match(
       log,
-      /acme\/api#1 {2}[0-9a-f]{7} {2}used Claude, attempt 1: 2 passes, 35,821 output tokens, \$3\.00 API-equivalent\n/,
+      /acme\/api#1 {2}[0-9a-f]{7} {2}used Claude: \$3\.00 at API prices; 2 readings; 35,821 output tokens\n/,
     )
   })
 
@@ -1291,7 +1291,7 @@ describe('what a review turn records and logs', () => {
         .some(
           (e) =>
             e.detail ===
-            'used Claude, attempt 1: 1 pass, - output tokens, - API-equivalent, 1 reported no figures',
+            'used Claude: cost not reported; 1 reading; output tokens not reported; 1 reading reported no figures',
         ),
     )
   })
@@ -2114,7 +2114,7 @@ describe('prowlet run --once', () => {
     assert.equal(code, 0)
     assert.equal(
       out,
-      `pass: nothing new; review: acme/api#1 ${sha(0xa1).slice(0, 7)} done, 2 findings; left a private draft (gate_revise) as review 4242\n`,
+      `pass: nothing new; review: acme/api#1 ${sha(0xa1).slice(0, 7)} reviewed, private draft left for you: 2 findings; the review asks for changes before it can pass (review 4242)\n`,
     )
     assert.deepEqual(h.reviewed, ['acme/api#1'])
     const done = store.listJobs()[0]
@@ -2124,7 +2124,7 @@ describe('prowlet run --once', () => {
     assert.equal(details[0], '1 interrupted review put back in the queue') // before anything is asked of GitHub
     assert.deepEqual(details.slice(-2), [
       'review started',
-      'review done: 2 findings; left a private draft (gate_revise) as review 4242',
+      'reviewed, private draft left for you: 2 findings; the review asks for changes before it can pass (review 4242)',
     ])
   })
 
@@ -2164,7 +2164,7 @@ describe('prowlet run --once', () => {
     enqueue(2)
     h.setReviewer(() => Promise.resolve(okResult(0)))
     const first = await h.run('run', '--once')
-    assert.match(first.out, /acme\/api#1 .* done, 0 findings/)
+    assert.match(first.out, /acme\/api#1 .* reviewed, nothing posted: no findings/)
     assert.deepEqual(
       store.listJobs(['queued']).map((j) => j.number),
       [2],
@@ -2235,7 +2235,7 @@ describe('prowlet run --once', () => {
     assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 1])
     assert.match(
       store.listEvents(20).at(-1)?.detail ?? '',
-      /review failed: ran out of time; given up after 1 attempt(?!s)/,
+      /review failed, given up after 1 try: ran out of time/,
     )
   })
 
@@ -2258,14 +2258,17 @@ describe('prowlet run --once', () => {
     )
     assert.match(
       store.listEvents(20).at(-1)?.detail ?? '',
-      /review failed: ran out of time; given up after 3 attempts/,
+      /review failed, given up after 3 tries: ran out of time/,
     )
     assert.equal((await h.run('queue')).out.includes('the review ran out of time'), true)
     // A failed job is final for its head until the owner asks.
     assert.match((await h.run('run', '--once')).out, /nothing is waiting for a review/)
     assert.equal((await h.run('review', 'acme/api#1')).code, 0)
     h.setReviewer(() => Promise.resolve(okResult(1)))
-    assert.match((await h.run('run', '--once')).out, /done, 1 finding; left a private draft/)
+    assert.match(
+      (await h.run('run', '--once')).out,
+      /reviewed, private draft left for you: 1 finding;/,
+    )
   })
 
   it('ends a job whose diff is too big at once: failed on the first try, no retry, no pause', async () => {
@@ -2409,7 +2412,7 @@ describe('prowlet run --once', () => {
       assert.equal(code, 0)
       assert.match(
         out,
-        new RegExp(`acme/api#1 .* stopped, the head moved to ${NEW_HEAD.slice(0, 7)}`),
+        new RegExp(`acme/api#1 .* stopped, new commits arrived \\(now ${NEW_HEAD.slice(0, 7)}\\)`),
       )
       assert.deepEqual(
         store.listJobs().map((j) => [j.headSha, j.state]),
@@ -2418,9 +2421,9 @@ describe('prowlet run --once', () => {
       assert.deepEqual(
         store
           .listEvents(30)
-          .filter((e) => e.detail.startsWith('stopped:'))
+          .filter((e) => e.detail.startsWith('review stopped:'))
           .map((e) => e.detail),
-        [`stopped: the head moved to ${NEW_HEAD.slice(0, 7)} during the review`],
+        [`review stopped: new commits arrived (now ${NEW_HEAD.slice(0, 7)}) during the review`],
       )
       assert.equal(store.listEvents(30).filter((e) => e.kind === 'review_usage').length, 1)
       assert.deepEqual(
@@ -2730,9 +2733,9 @@ describe('prowlet run --once', () => {
       assert.deepEqual(
         store
           .listEvents(30)
-          .filter((e) => e.detail.startsWith('stopped:'))
+          .filter((e) => e.detail.startsWith('review stopped:'))
           .map((e) => e.detail),
-        ['stopped: the pull request was closed without merging'],
+        ['review stopped: the pull request was closed without merging'],
       )
       assert.deepEqual(
         store.listEvents(30).filter((e) => e.kind === 'review_failed'),
@@ -3016,7 +3019,7 @@ describe('prowlet run --once', () => {
     assert.deepEqual(
       store.listEvents(9).map((e) => e.detail),
       [
-        'found: 2 in the backlog',
+        'checked GitHub: 2 in the backlog',
         'first start: only requests that arrive from now on are reviewed',
         '2 open requests seen at the first start; the ones that qualify are kept as backlog, not to be reviewed unless asked',
       ],
@@ -3071,7 +3074,7 @@ describe('prowlet run --once', () => {
     assert.equal(store.listJobs()[0]?.state, 'reviewing', 'left for the next start to put back')
     assert.deepEqual(h.locks, { ...h.locks, acquired: 1, released: 1 })
     h.setReviewer(() => Promise.resolve(okResult(0)))
-    assert.match((await h.run('run', '--once')).out, /done, 0 findings/) // the boot step put it back
+    assert.match((await h.run('run', '--once')).out, /reviewed, nothing posted: no findings/) // the boot step put it back
   })
 })
 
@@ -3522,7 +3525,7 @@ describe('a review of a repository the owner keeps notes about', () => {
       return Promise.resolve(okResult(0))
     })
     await h.run('run', '--once')
-    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('reviewed'))
     assert.match(
       done?.detail ?? '',
       /; a finding repeated a part of one of your notes; the repeated text was removed before anything was posted/,
@@ -3563,7 +3566,7 @@ describe('a review of a repository the owner keeps notes about', () => {
       'a finding carried from an earlier review is not counted again',
     )
     assert.equal(row?.timesShown, 1)
-    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('reviewed'))
     assert.ok(
       (done?.detail ?? '').includes(
         `; 3 findings were set aside by your notes (${id}), so this review does not approve`,
@@ -3596,7 +3599,7 @@ describe('a review of a repository the owner keeps notes about', () => {
       ),
     )
     await h.run('run', '--once')
-    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('reviewed'))
     assert.ok(
       (done?.detail ?? '').includes(
         `; 1 finding was set aside by your note (${added.note.id}), and the review says so`,
@@ -3622,7 +3625,7 @@ describe('a review of a repository the owner keeps notes about', () => {
     })
     await h.run('run', '--once')
     assert.equal(store.listNoteUse()[0]?.timesSetAside, 0)
-    const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
+    const done = store.listEvents(9).find((e) => e.detail.startsWith('reviewed'))
     assert.ok((done?.detail ?? '').includes('; 1 note citation was refused, so the finding holds'))
     assert.deepEqual(store.getLatestReviewRecord('acme/api', 1)?.coverage.noteRefused, {
       'not shown': 1,
@@ -3705,7 +3708,7 @@ describe('a review of a repository the owner keeps notes about', () => {
     h.setReviewer(() => Promise.resolve(panelReview({ lenses: [] })))
     await h.run('run', '--once')
     assert.deepEqual(store.listNoteUse(), [])
-    assert.ok(store.listEvents(9).some((e) => e.detail.startsWith('review done')))
+    assert.ok(store.listEvents(9).some((e) => e.detail.startsWith('reviewed')))
   })
 
   it('gives a review the newest 50 notes of a hand-edited file and says so in the history', async () => {
@@ -3752,7 +3755,7 @@ describe('a review of a repository the owner keeps notes about', () => {
       details.join(' | '),
     )
     assert.ok(
-      details.some((d) => d.startsWith('review done')),
+      details.some((d) => d.startsWith('reviewed')),
       'the review still finished',
     )
     assert.deepEqual(store.listNoteUse(), [])

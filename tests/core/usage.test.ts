@@ -336,7 +336,7 @@ describe('sums and words', () => {
     assert.equal(some.unreportedPasses, 1)
     assert.equal(
       attemptSentence(1, none),
-      'used Claude, attempt 1: 2 passes, - output tokens, - API-equivalent, 2 reported no figures',
+      'used Claude: cost not reported; 2 readings; output tokens not reported; 2 readings reported no figures',
     )
   })
 
@@ -352,7 +352,7 @@ describe('sums and words', () => {
     assert.equal(formatDuration(95 * 60_000), '1 h 35 min')
     assert.equal(
       attemptSentence(2, sumUsage([readUsage(USED)])),
-      'used Claude, attempt 2: 1 pass, 200 output tokens, $0.50 API-equivalent',
+      'used Claude on try 2: $0.50 at API prices; 1 reading; 200 output tokens',
     )
   })
 })

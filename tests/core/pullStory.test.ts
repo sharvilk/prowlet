@@ -276,19 +276,19 @@ describe('an earlier review with something after it', () => {
     const line = WITHDRAWN_LINES.head_moved_approval_proven
     assert.equal(
       story(true, line),
-      'The head moved after PRowlet approved: its approval was dismissed.',
+      'PRowlet dismissed its approval: new commits arrived after it approved.',
     )
     assert.equal(story(true, null), 'It no longer stands on GitHub.')
     assert.equal(story(false, line), null)
     assert.equal(story(false, null, { ended: 'merged' }), null, 'one that stood at the merge')
     assert.equal(
       story(true, line, { ended: 'merged' }),
-      'The head moved after PRowlet approved: its approval was dismissed.',
+      'PRowlet dismissed its approval: new commits arrived after it approved.',
       'a merge does not bring back an approval that was dismissed before it',
     )
     assert.equal(
       story(true, WITHDRAWN_LINES.closed_approval_proven, { ended: 'closed', forgotten: true }),
-      'The pull request was closed without merging: PRowlet dismissed its approval.',
+      'PRowlet dismissed its approval: the pull request was closed without merging.',
     )
     assert.equal(
       story(true, line, { at: Date.parse(detailOf().reviewedAt) - MIN }),

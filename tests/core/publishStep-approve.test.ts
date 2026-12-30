@@ -87,7 +87,7 @@ describe('an approval', () => {
       postedHead: HEAD,
       repositoryId: '5001',
     })
-    assert.equal(step.note, 'posted an approval as review 4242')
+    assert.equal(step.note, 'approved')
   })
 
   it('is made for a clean pass with no findings at all', async () => {
@@ -748,7 +748,7 @@ describe('between the decision and the write, every gate is read again', () => {
     const step = await t.step()
     assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
     assert.equal(t.logs.length, 0)
-    assert.match(step.note, /moved since it was reviewed/)
+    assert.match(step.note, /the pull request changed during the review/)
   })
 
   it('a pull request closed, or turned into a draft, meanwhile is not approved', async () => {

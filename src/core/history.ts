@@ -200,7 +200,7 @@ export const DECISION_WORDS: Readonly<Record<Decision['reason'], string>> = {
   scan_signal: 'the safety scan matched text in it',
   findings: 'there are findings to answer',
   no_blocking: 'nothing above a nit',
-  clean_pass_opted_in: 'nothing above a nit',
+  clean_pass_opted_in: 'nothing above a nit, on a repository that is approved',
   approved_with_comments: 'only minor findings',
   malformed_facts: 'the pull request details could not be read',
   malformed_verdict: 'the review result could not be read',

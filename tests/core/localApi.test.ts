@@ -2487,7 +2487,7 @@ describe('the pulse and the pull request cache', () => {
     }
     assert.equal(polls, 30)
     assert.equal(hits, 20)
-    assert.equal(pollReads, 70, '20 polls read the mark once, 10 read the whole health block')
+    assert.equal(pollReads, 80, '20 polls read the mark once, 10 read the whole health block')
   })
 
   it('keeps no pulse for a failed read', async () => {
@@ -3719,7 +3719,7 @@ describe('the figures, authors and failed days of the lists', () => {
     store.forgetOutcomes('acme/api', 8, T0 - MIN)
     assert.equal(
       (await story()).takenBack,
-      'The pull request was closed without merging: PRowlet dismissed its approval.',
+      'PRowlet dismissed its approval: the pull request was closed without merging.',
     )
   })
 

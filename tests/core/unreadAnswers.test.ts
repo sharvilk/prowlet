@@ -38,10 +38,10 @@ describe('what is kept of why an answer was not read', () => {
   it('is said on the history line, each pass by name', () => {
     assert.equal(
       unfinishedNote(records),
-      "; the trace pass's answer could not be used (not-an-object), so this review went on without it" +
+      "; the trace reading's answer could not be used (not-an-object), so this review went on without it" +
         '; 2 findings of the deeper second reading could not be read (bad-line), so this review does not approve' +
-        '; 1 finding of the top-up pass could not be read (bad-line)' +
-        '; the follow-up pass did not finish, so every earlier finding stayed open',
+        '; 1 finding of the top-up reading could not be read (bad-line)' +
+        '; the follow-up reading did not finish, so every earlier finding stayed open',
     )
   })
 

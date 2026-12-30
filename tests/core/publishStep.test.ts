@@ -1,6 +1,7 @@
 // The publish step: what a finished review is worth on GitHub, written or recorded. Synthetic pull
 // requests, a scripted GitHub (reads only) and a recording writer; no network, no `claude`.
 
+import { WRITE_FAILURE_WORDS } from '../../src/core/history.js'
 import { SCAN_UNREAD_SUMMARY } from '../../src/core/publication-policy.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -595,33 +596,39 @@ describe('publishing a review: a dry run', () => {
     assert.deepEqual(step.notification?.counts, { blocker: 1 })
     assert.equal(step.outcome, undefined)
     assert.equal(step.reviewId, null)
-    assert.equal(step.note, 'would leave a private draft (gate_revise)')
+    assert.equal(
+      step.note,
+      'would leave a private draft; the review asks for changes before it can pass',
+    )
   })
 
   it('names what each decision would have done', async () => {
     const note = async (s: Setup): Promise<string> => (await build({ ...s, dry: true }).step()).note
-    assert.equal(await note({}), 'would tell you there were no findings (clean_pass_not_approved)')
+    assert.equal(
+      await note({}),
+      'would tell you there were no findings; nothing above a nit, and there is no approval to give',
+    )
     assert.equal(
       await note({
         sensitiveFiles: 'hold',
         outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
       }),
-      'would leave a private draft and tell you it needs you (sensitive_files)',
+      'would leave a private draft and tell you it needs you; it changes files that always need your own review',
     )
     assert.equal(
       await note({
         pull: { head: HEAD, association: 'NONE' },
         outcome: outcomeOf({ kept: [blocker()] }),
       }),
-      'would leave a private draft and tell you it needs you (untrusted_author)',
+      'would leave a private draft and tell you it needs you; its author is not a member, owner or collaborator of the repository',
     )
     assert.equal(
       await note({ pull: { head: HEAD, association: 'NONE' } }),
-      'would tell you it needs you, with no draft (untrusted_author)',
+      'would tell you it needs you, with no draft; its author is not a member, owner or collaborator of the repository',
     )
     assert.equal(
       await note({ pull: { head: HEAD, author: OWNER } }),
-      'would put nothing on GitHub: your own pull request',
+      'would post nothing; it is your own pull request',
     )
   })
 
@@ -823,7 +830,7 @@ describe('publishing a review: facts and failures', () => {
     assert.equal(late.w.calls.length, 0)
     assert.equal(l.notification, undefined)
     assert.equal(l.outcome, undefined)
-    assert.match(l.note, /moved since it was reviewed/)
+    assert.match(l.note, /the pull request changed during the review/)
   })
 
   it('the pull request cannot be read again before writing, is closed, a draft or gone: nothing written, no notice, no outcome', async () => {
@@ -880,7 +887,7 @@ describe('publishing a review: facts and failures', () => {
         postedHead: HEAD,
         repositoryId: '5001',
       })
-      assert.equal(step.note, `the review could not be written (${kind})`)
+      assert.equal(step.note, `writing the review failed; ${WRITE_FAILURE_WORDS[kind]}`)
       assert.equal(step.reviewId, null)
     })
   }
@@ -909,7 +916,7 @@ describe('publishing a review: facts and failures', () => {
     assert.equal(step.notification?.reviewId, null)
     assert.match(step.note, /refused|does not accept/)
     assert.equal(step.events.length, 1)
-    assert.match(step.events[0] ?? '', /PRowlet fault/)
+    assert.match(step.events[0] ?? '', /a fault in PRowlet/)
   })
 
   it('a fault inside the step ends as a needs-you notice, never a throw', async () => {
@@ -967,7 +974,7 @@ describe('publishing a review: a crash left a pending review behind', () => {
       repositoryId: '5001',
     })
     assert.equal(step.reviewId, 9001)
-    assert.match(step.note, /recorded it/)
+    assert.match(step.note, /private draft found and recorded/)
   })
 
   it('takes over a needs-you draft as a needs-you notice with the id', async () => {
@@ -1221,7 +1228,10 @@ describe('publishing a review: rate-limit refusals and the other notes', () => {
   it('a draft written is named by its review id in the note, so a failed database still leaves it in the log', async () => {
     const t = build({ outcome: blocked })
     const step = await t.step()
-    assert.equal(step.note, 'left a private draft (gate_revise) as review 4242')
+    assert.equal(
+      step.note,
+      'private draft left for you; the review asks for changes before it can pass',
+    )
   })
 })
 

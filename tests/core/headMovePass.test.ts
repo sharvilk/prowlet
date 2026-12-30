@@ -178,7 +178,7 @@ describe('the head-move pass: each decision, once', () => {
     const lines = store.listEvents(50).filter((e) => e.kind === 'head_move')
     assert.deepEqual(
       lines.map((e) => e.detail),
-      ['the head moved after PRowlet spoke: a fresh review is queued'],
+      ['queued a new review: new commits arrived after PRowlet posted'],
     )
   })
 
@@ -367,7 +367,7 @@ describe('the head-move pass: a read that fails is soft', () => {
     const lines = store.listEvents(50).filter((e) => e.kind === 'head_move')
     assert.deepEqual(
       lines.map((e) => e.detail),
-      ['head moves: 2 pull requests could not be checked; tried again at the next pass'],
+      ['2 pull requests could not be checked for new commits, and will be at the next check'],
     )
   })
 
@@ -381,7 +381,7 @@ describe('the head-move pass: a read that fails is soft', () => {
     assert.equal(report.unread, 3, 'the failing pull request and the two not reached')
     assert.deepEqual(
       store.listEvents(10).map((e) => e.detail),
-      ['head moves: 3 pull requests could not be checked; tried again at the next pass'],
+      ['3 pull requests could not be checked for new commits, and will be at the next check'],
     )
   })
 
@@ -419,7 +419,7 @@ describe('the head-move pass: a read that fails is soft', () => {
     assert.deepEqual(pullReads(r.gh), [])
     assert.deepEqual(
       store.listEvents(10).map((e) => e.detail),
-      ['head moves: the signed-in login is not known yet, so the pass waited'],
+      ['new commits were not checked for: your GitHub login is not known yet'],
     )
   })
 })
@@ -434,7 +434,7 @@ describe('the head-move pass: the stored login against the pin', () => {
     assert.equal(report.pulls, 0)
     assert.deepEqual(
       store.listEvents(10).map((e) => e.detail),
-      ['head moves: the signed-in login is not known yet, so the pass waited'],
+      ['new commits were not checked for: your GitHub login is not known yet'],
     )
   })
 
@@ -468,7 +468,7 @@ describe('the head-move pass: a dry run', () => {
     assert.deepEqual(
       store.listEvents(20).map((e) => e.detail),
       [
-        'head moves (dry run): would queue 1 re-review and raise 1 needs-you notice (facts_mismatch); nothing was queued or raised',
+        'new commits (dry run): would queue 1 new review and tell you 1 time that a pull request needs you (facts_mismatch); nothing was queued or raised',
       ],
       'the same line is not written twice',
     )
@@ -498,14 +498,14 @@ describe('the head-move pass: the unread line', () => {
     const lines = () => store.listEvents(50).map((e) => e.detail)
     for (let i = 0; i < 4; i++) await headMovePass(deps)
     assert.deepEqual(lines(), [
-      'head moves: 1 pull request could not be checked; tried again at the next pass',
+      '1 pull request could not be checked for new commits, and will be at the next check',
     ])
     pulls[2] = 'fail'
     await headMovePass(deps)
     await headMovePass(deps)
     assert.deepEqual(lines(), [
-      'head moves: 1 pull request could not be checked; tried again at the next pass',
-      'head moves: 2 pull requests could not be checked; tried again at the next pass',
+      '1 pull request could not be checked for new commits, and will be at the next check',
+      '2 pull requests could not be checked for new commits, and will be at the next check',
     ])
     delete pulls[1]
     delete pulls[2]
@@ -556,7 +556,7 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
     body: `PRowlet found 1 blocking finding.\n\n${marker(head)}`,
     ...over,
   })
-  const WAIT = "head moves: 1 re-review waits because PRowlet's earlier draft is still pending"
+  const WAIT = "1 new review waits because PRowlet's earlier draft is still pending"
   const lines = () => store.listEvents(50).map((e) => e.detail)
 
   it('queues nothing while the draft that came with the needs-you notice is still pending, and says so once', async () => {
@@ -604,7 +604,7 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
     assert.equal(store.listJobs().length, 1)
     assert.equal(notificationsOf().length, 0)
     assert.deepEqual(lines(), [
-      'head moves: 1 pull request could not be checked; tried again at the next pass',
+      '1 pull request could not be checked for new commits, and will be at the next check',
     ])
   })
 
@@ -619,7 +619,7 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
 
 describe('the head-move pass: after a needs-you, only while the owner is still asked or reviewed it themselves', () => {
   const REMOVED =
-    'the head moved after a needs-you, but you were taken off the requested reviewers: no re-review is queued until you are asked again'
+    'no new review until you are asked again: new commits arrived after it needed you, but you were taken off its reviewers'
   const reviewsRead = (r: ReturnType<typeof rig>, n: number): number =>
     r.gh.paths(`/repos/acme/api/pulls/${n}/reviews`).length
   const lines = () => store.listEvents(50).map((e) => e.detail)
@@ -725,7 +725,7 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     speak(67, 'needs_you', sha(0xa0 + 67), { withDraft: true })
     const report = await headMovePass(r.deps)
     assert.deepEqual([report.queued, reviewsRead(r, 67)], [0, 1])
-    assert.ok(lines().some((l) => l.includes('re-review waits')))
+    assert.ok(lines().some((l) => l.includes('new review waits')))
     assert.ok(!lines().includes(REMOVED))
   })
 
