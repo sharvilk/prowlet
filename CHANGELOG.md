@@ -34,6 +34,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `[rereview] quiet_minutes`.
 - A document or a source file that is only named for secrets (`SECRETS.md`, `secrets.ts`) no longer counts as a
   secrets file, so it can be approved. Data, keys, `.env` files and folders of secrets are as before.
+- A minor open question about whether the pull request does what it says is a plain minor question: it can follow the
+  merge when the check says so. One about security still holds.
 - A call to a tool that does not exist (`json`) no longer holds a review as a refused tool; it is only counted.
 - A request for changes is made only for a confirmed problem that PRowlet's check also says must be fixed before
   merging. A standing request is taken back for such a problem when a later review says it can follow.

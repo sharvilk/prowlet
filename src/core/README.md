@@ -2638,7 +2638,7 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any finding above a nit from the security lens, or a major or blocker of the security category from any pass (a minor of that category from another pass counts as one minor) | Comment | Comment | Comment |
 | A major or blocker that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up; a minor of that kind counts as one minor) | Comment | Comment | Comment |
-| An open question rated major or blocker, one from the security lens, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
+| An open question rated major or blocker, one from the security lens, or one of the security category about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
 | Open questions that are all plain minors (rated minor, not from the security lens, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (when each can follow) | approve with comments |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |

@@ -49,11 +49,16 @@ about major and security findings too (two more approvals against the judge in t
 ### A small mismatch between the description and the code is one minor finding
 
 **Released in 0.1.0-beta.22.** One pass compares the code with what the pull request says it does. Even a small mismatch
-used to block every approval. Now the question above decides about it too. A serious one, and an open question about it,
+used to block every approval. Now the question above decides about it too. A serious one, and an open question about a serious one,
 block as before.
 
 **Why.** "The text names six kinds, the code handles five" is worth a comment and seldom worth waiting for. This rests on
 little evidence: four such findings, all of which both models let follow.
+
+**Not released yet.** A minor open question about the mismatch is a plain minor question: it can follow the merge when
+the check answered "no". A yes or no answer still holds, as does a major one, or one about security. **Why.** The less
+certain finding held harder than the confirmed one: one such question, answered "can follow" each time, held one pull
+request three times.
 
 ### A nit never blocks
 

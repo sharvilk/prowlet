@@ -59,7 +59,7 @@ import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './pu
 import {
   SEVERITIES,
   isIntentFinding,
-  isIntentOrClaimFinding,
+  claimQuestionHolds,
   isSecurityFinding,
   scrubText,
   weighsAsSecurity,
@@ -459,12 +459,11 @@ export function panelVerdict(
       panel.blocking.map(({ acceptedInText: _, ...finding }) => finding),
       options.requestLevels,
     ).length > 0
-  // A question tagged as an unmet claim is never a plain minor question, whatever its severity.
   const minorQuestions = panel.dropped.filter(
     (finding) =>
       isQuestion(finding) &&
       weightOf(finding) === 'minor' &&
-      !isIntentOrClaimFinding(finding.lens, finding.claim),
+      !claimQuestionHolds(finding.category, finding.lens, finding.claim),
   )
   const plainMinors = listed.blocking.filter((entry) => isMinorEntry(entry, panel.blocking, listed))
   const fixFirst = firstList(listed, plainMinors, minorQuestions)

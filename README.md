@@ -756,8 +756,8 @@ about what the pull request says, its title or description; where that cannot be
 | A major or a blocker | Comment | Comment | Comment |
 | A finding above a nit from the security lens, or a major or blocker about security from any pass (a minor about security from another pass counts as one minor) | Comment | Comment | Comment |
 | A major or blocker that the pull request does not do what it says, from the intent lens or tagged as such by any other pass (a minor of that kind counts as one minor) | Comment | Comment | Comment |
-| An open question rated major or blocker, one from the security lens, or one about whether the pull request does what it says (the verifier could not settle a finding) | Comment | Comment | Comment |
-| Open questions that are all plain minors (rated minor, not from the security lens, not about whether the pull request does what it says): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments, when each can follow the merge | approves with comments |
+| An open question rated major or blocker, one from the security lens, or one of the security category about whether the pull request does what it says (the verifier could not settle a finding) | Comment | Comment | Comment |
+| Open questions that are all plain minors (rated minor, not from the security lens, one about whether the pull request does what it says among them unless it is also of the security category): each counts as one minor, with the findings' minors, and the approval asks it in the open part of its body | Comment | approves with comments, when each can follow the merge | approves with comments |
 | A refuted finding that still holds (`refuted_holds_approval`) | Comment | Comment | Comment |
 | A finding lowered to a nit | approves | approves | approves |
 | A request for changes still standing: PRowlet's own, another reviewer's (unless `hold_for_others = false`), or one you wrote by hand | Comment | Comment | Comment |
