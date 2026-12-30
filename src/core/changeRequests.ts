@@ -12,13 +12,17 @@
 //   another repository now             unprovable: say so, write nothing
 //   PRowlet paused                     wait (a paused PRowlet writes nothing)
 //   merged                             settle, no write
-//   closed, not merged                 clear (closed)
+//   closed, not merged                 kept (it cannot merge); clear on a fix or your dismissal; after it has stayed
+//                                      closed for the retention time, settle the row and leave the review on GitHub
 //   told to stop (setting off, skip)   clear (stopped); settings unreadable: wait
-//   the newest review shows no problem clear (fixed, or owner_dismissed when it is the request's own review)
+//   the newest review lets go          clear (fixed, or owner_dismissed when it is the request's own review): see
+//                                      `mayTakeBack`
 //   the head moved                     one re-review of the new head, after the quiet wait
 //   otherwise                          keep
 
 import { dismissalReach, fingerprintOf, keyOfKept } from './earlierFindings.js'
+import { requests } from './changeRequest.js'
+import type { RequestLevels } from './changeRequest.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
 import { liveDismissals } from './findingDismissals.js'
 import type { HeadMoveReview } from './headMoves.js'
@@ -226,6 +230,63 @@ export type RequestStanding = { open: number; fixed: number }
 /** One finding key's state: answered fixed with a founded citation, set aside (dismissed by the owner or by a note), or still in force. */
 type KeyState = 'fixed' | 'aside' | 'open'
 
+/**
+ * What one review shows that decides whether a standing request may be taken back. The publish step fills it from the
+ * review it is writing up, the head-move pass from the newest stored record.
+ */
+export type TakeBackFacts = {
+  /** How the findings the request rests on stand. */
+  standing: RequestStanding
+  /** Something the review found, old or new, asks for changes at its level. */
+  asking: boolean
+  /** A later review's deeper reading did not finish, so it cannot say nothing new is there. */
+  deepReadFailed: boolean
+  /** The safety scan matched this commit, so the review's answers may have been steered. */
+  scanHeld: boolean
+}
+
+/** The one rule for taking a request back on a review: everything it rests on is settled and nothing else asks. */
+export function mayTakeBack(facts: TakeBackFacts): boolean {
+  return facts.standing.open === 0 && !facts.asking && !facts.deepReadFailed && !facts.scanHeld
+}
+
+/** Whether the owner's live dismissal, or a note the owner still has, sets this stored finding aside. */
+function setAside(
+  finding: StoredReviewRecord['findings'][number],
+  dismissal: StoredDismissal | undefined,
+  noteIds: ReadonlySet<string> | null,
+): boolean {
+  if (finding.noteAside !== undefined && noteIds?.has(finding.noteAside) === true) return true
+  const severity = SEVERITIES.find((word) => word === finding.severity)
+  return (
+    dismissal !== undefined &&
+    severity !== undefined &&
+    dismissalReach(dismissal, {
+      severity,
+      security: isSecurityFinding(finding.category, finding.lens),
+    }) === 'covers'
+  )
+}
+
+/** Whether any finding of a stored review asks for changes under these levels and has not been set aside. */
+export function asksInRecord(
+  record: Pick<StoredReviewRecord, 'findings'>,
+  dismissals: readonly StoredDismissal[],
+  noteIds: ReadonlySet<string> | null,
+  levels: RequestLevels,
+): boolean {
+  const live = liveDismissals(dismissals)
+  return record.findings.some(
+    (finding) =>
+      requests(finding, levels) && !setAside(finding, live.get(keyOfKept(finding)), noteIds),
+  )
+}
+
+/** Whether a stored review's deeper reading was started and did not finish. */
+export function deepReadFailed(record: Partial<Pick<StoredReviewRecord, 'lenses'>>): boolean {
+  return (record.lenses ?? []).some((lens) => lens.lens === 'deep-trace' && !lens.ran)
+}
+
 function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState): RequestStanding {
   const standing = { open: 0, fixed: 0 }
   for (const key of keys) {
@@ -281,18 +342,7 @@ export function requestStandingFromRecord(
         ? 'fixed'
         : 'open'
     }
-    const allAside = found.every((finding) => {
-      if (finding.noteAside !== undefined && noteIds?.has(finding.noteAside) === true) return true
-      const severity = SEVERITIES.find((word) => word === finding.severity)
-      return (
-        dismissal !== undefined &&
-        severity !== undefined &&
-        dismissalReach(dismissal, {
-          severity,
-          security: isSecurityFinding(finding.category, finding.lens),
-        }) === 'covers'
-      )
-    })
+    const allAside = found.every((finding) => setAside(finding, dismissal, noteIds))
     return allAside ? 'aside' : 'open'
   })
 }
@@ -346,13 +396,12 @@ export function fixedKeysAfter(
 }
 
 /** Why PRowlet takes a request back. */
-export type ClearWhy = 'fixed' | 'owner_dismissed' | 'stopped' | 'closed'
+export type ClearWhy = 'fixed' | 'owner_dismissed' | 'stopped'
 
 const REASON_OF: Readonly<Record<ClearWhy, RequestWithdrawReason>> = {
   fixed: 'request_fixed',
   owner_dismissed: 'request_owner_dismissed',
   stopped: 'request_stopped',
-  closed: 'request_closed',
 }
 
 /** The fixed words of the history line for a request taken back. */
@@ -363,7 +412,6 @@ export const CLEARED_LINES: Readonly<Record<ClearWhy, string>> = {
     'PRowlet took back its request for changes: you dismissed the findings it rested on',
   stopped:
     'PRowlet took back its request for changes: it was told to stop requesting changes on this pull request',
-  closed: 'PRowlet took back its request for changes: the pull request was closed without merging',
 }
 
 /** What the pass knows of the pull request, the settings and the stored findings when it decides one row's step. */
@@ -385,13 +433,16 @@ export type RequestStepFacts = {
   evidence: 'none' | { requesting: boolean; own: boolean }
   /** The pull request's head has been its head for the quiet wait. */
   headSettled: boolean
+  /** The pull request has stayed closed, not merged, for the retention time. */
+  closedTooLong?: boolean
 }
 
 export type RequestStep =
   | { kind: 'reconcile' }
   | { kind: 'unprovable' }
   | { kind: 'wait'; reason: 'paused' | 'settings_unreadable' | 'draft' | 'quiet' }
-  | { kind: 'settle'; why: 'merged' }
+  /** `closed`: it stayed closed for the retention time; nothing is written, so the review stays on GitHub. */
+  | { kind: 'settle'; why: 'merged' | 'closed' }
   /** `reReviewAfter`: the head also moved, so the new head's one re-review is queued once the request is gone. */
   | { kind: 'clear'; why: ClearWhy; reReviewAfter: boolean }
   | { kind: 're_review' }
@@ -403,7 +454,14 @@ export function decideRequestStep(f: RequestStepFacts): RequestStep {
   if (f.pull.repositoryId !== f.row.repositoryId) return { kind: 'unprovable' }
   if (f.paused) return { kind: 'wait', reason: 'paused' }
   if (f.pull.state === 'merged') return { kind: 'settle', why: 'merged' }
-  if (f.pull.state === 'closed') return { kind: 'clear', why: 'closed', reReviewAfter: false }
+  if (f.pull.state === 'closed') {
+    // a closed pull request cannot merge, so closing it takes nothing back
+    if (f.evidence !== 'none' && !f.evidence.requesting) {
+      const why = f.evidence.own ? 'owner_dismissed' : 'fixed'
+      return { kind: 'clear', why, reReviewAfter: false }
+    }
+    return f.closedTooLong === true ? { kind: 'settle', why: 'closed' } : { kind: 'keep' }
+  }
   if (f.settings === 'unreadable') return { kind: 'wait', reason: 'settings_unreadable' }
   const moved = asciiLower(f.pull.headSha) !== asciiLower(f.row.headSha)
   const reReviewAfter = moved && !f.pull.draft && f.headSettled
@@ -588,6 +646,8 @@ export const REQUEST_NOTICES = {
   lost: 'PRowlet could not find the request for changes it tried to write on this pull request. If one landed late, it stands as a request of yours, holds every approval here and PRowlet will not take it back: dismiss it yourself.',
   unprovable:
     'This pull request is no longer in the repository PRowlet requested changes in, so it needs your own look.',
+  stayed_closed:
+    'PRowlet stopped watching its request for changes: the pull request stayed closed. The request is still on it, so dismiss it yourself if the pull request is opened again.',
 } as const
 
 /** The pull requests' standing requests as `owner/repo#12, ...`: at most ten, then `and N more`. */

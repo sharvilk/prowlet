@@ -487,6 +487,11 @@ const DECISION_WORDS = {
   draft: 'Left a private draft for you.',
   nothing: 'Wrote nothing on GitHub.',
 }
+/** What a review did on GitHub. A request for changes sent just before PRowlet stopped is known only once it is read back. */
+const decisionWords = (detail) =>
+  detail.requestUnconfirmed === true
+    ? 'May have requested changes; PRowlet has not confirmed it yet.'
+    : DECISION_WORDS[detail.postedKind]
 
 const FOLLOWS = 'What was found can follow later.'
 /** An approval that stands can stand over small findings: the gate's sentence would then contradict it. */
@@ -548,12 +553,14 @@ export function passPanel(detail, story = null) {
         'span',
         { class: `gate-word${GATE_TONES[detail.postedKind] ?? ''}` },
         h('span', { class: 'sr' }, 'Gate: '),
-        POSTED_WORDS[detail.postedKind] ?? 'Left to you',
+        detail.requestUnconfirmed === true
+          ? 'Not confirmed'
+          : (POSTED_WORDS[detail.postedKind] ?? 'Left to you'),
       ),
       h(
         'span',
         { class: 'gate-text' },
-        `${gateWords(detail, story) ?? ''}${gate === '' ? '' : ` Also: ${gate}.`} ${DECISION_WORDS[detail.postedKind] ?? ''}`.trim(),
+        `${gateWords(detail, story) ?? ''}${gate === '' ? '' : ` Also: ${gate}.`} ${decisionWords(detail) ?? ''}`.trim(),
       ),
     ),
   )
@@ -831,7 +838,7 @@ function severityGroups(kept, card) {
 /** The one-line summary of a review: severities, files, the gate, what was posted, passes and time. */
 export function summaryLine(detail, story = null) {
   const files = detail.filesInFull.length + detail.filesDiffOnly.length
-  const posted = DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '')
+  const posted = decisionWords(detail)?.replace(/\.$/, '')
   return [
     countsLine(detail.counts) || 'No finding stood',
     files === 0 ? null : plural(files, 'file read', 'files read'),
@@ -872,7 +879,7 @@ function reviewBlock(doc, detail, now, shown, asking) {
   const note =
     draft === null
       ? story === null
-        ? (DECISION_WORDS[detail.postedKind]?.replace(/\.$/, '') ?? '')
+        ? (decisionWords(detail)?.replace(/\.$/, '') ?? '')
         : ''
       : `${DRAFT_NOTE} · commit ${short(draft.headSha)}`
   return h(

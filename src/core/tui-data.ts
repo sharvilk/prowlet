@@ -43,6 +43,8 @@ const BIG_SENTENCES: readonly string[] = [
   NEEDS_YOU_SUMMARIES.too_big,
   failureSentence(engineReason('too-big')),
   failureSentence(engineReason('too-big'), true),
+  failureSentence(engineReason('files-too-large')),
+  failureSentence(engineReason('files-too-large'), true),
   failureSentence(engineReason('prompt-too-large')),
   failureSentence(engineReason('prompt-too-large'), true),
 ]

@@ -15,3 +15,6 @@ export function pathEntries(path: string): string[] {
   const cleaned = cleanPath(path)
   return cleaned === '' ? [] : cleaned.split(':')
 }
+
+/** Whether a path from `relative` points outside its folder. A name that only begins with two dots is inside. */
+export const leavesFolder = (rel: string): boolean => rel === '..' || rel.startsWith('../')

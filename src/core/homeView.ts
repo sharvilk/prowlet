@@ -142,6 +142,7 @@ const REASON_GROUP: Record<NeedsYouReason, HomeGroupKey> = {
 const ENGINE_GROUP: readonly [Parameters<typeof engineReason>[0], HomeGroupKey][] = [
   ['too-big', 'too_big'],
   ['prompt-too-large', 'too_big'],
+  ['files-too-large', 'too_big'],
   ['review-md-hit', 'forks'],
   ['scan-overflow', 'forks'],
 ]

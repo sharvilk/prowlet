@@ -120,6 +120,15 @@ export const HOME_READ_DENY: readonly HomeDeny[] = [
     // folders of other sessions, which the permission mode would otherwise let a pass read.
     why: "Claude Code's own folder: the owner's transcripts of every session, their settings, and other sessions' task lists",
   },
+  { path: '~/.claude.json', kind: 'file', why: "Claude Code's account and MCP server settings" },
+  { path: '~/.zshrc', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.zshrc.local', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.zprofile', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.zshenv', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.bashrc', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.bash_profile', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.profile', kind: 'file', why: 'shell start files often export tokens' },
+  { path: '~/.config/fish/', kind: 'folder', why: 'fish start files often export tokens' },
 ]
 
 const ruleFor = (path: string, kind: HomeDeny['kind']): string =>

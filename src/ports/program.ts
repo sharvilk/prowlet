@@ -6,7 +6,7 @@
 import { access, constants, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 
-import { pathEntries } from '../core/pathEnv.js'
+import { leavesFolder, pathEntries } from '../core/pathEnv.js'
 import type { ProgramFinder } from '../core/ports.js'
 
 async function isRegularExecutable(file: string): Promise<boolean> {
@@ -22,7 +22,7 @@ async function isRegularExecutable(file: string): Promise<boolean> {
 async function insideRoot(file: string, root: string): Promise<boolean> {
   const [realFile, realRoot] = await Promise.all([realpath(file), realpath(root)])
   const rel = relative(realRoot, realFile)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  return rel === '' || (!leavesFolder(rel) && !isAbsolute(rel))
 }
 
 export const nodeProgramFinder: ProgramFinder = {

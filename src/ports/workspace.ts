@@ -11,6 +11,7 @@ import {
   realpath,
   rename,
   rm,
+  statfs,
   unlink,
   writeFile,
 } from 'node:fs/promises'
@@ -20,7 +21,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import {
   checkoutCommands,
   checkoutPathsCommand,
+  checkoutRefusal,
   commitPresentCommand,
+  DEFAULT_CHECKOUT_LIMITS,
+  lostToOneName,
+  missingFromDisk,
+  treeSizesCommand,
   hasOverlongName,
   gitEnv,
   initCommand,
@@ -30,8 +36,9 @@ import {
   objectsDirCommand,
   pathsInIndex,
 } from '../core/checkout.js'
-import type { GitCommand } from '../core/checkout.js'
+import type { CheckoutLimits, GitCommand, Found } from '../core/checkout.js'
 import { errorCodeOf, fail } from '../core/engineTypes.js'
+import { leavesFolder } from '../core/pathEnv.js'
 import type { ProcessPort } from '../core/ports.js'
 import type { FileFacts, WorkspacePort } from '../core/runner.js'
 import { INSTRUCTION_NAMES } from '../core/sanitize.js'
@@ -58,7 +65,7 @@ const TREE_LIST_CAP = 64 * 1024 * 1024
 function inside(root: string, path: string): string {
   const full = resolve(root, path)
   const rel = relative(root, full)
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel))
+  if (rel === '' || leavesFolder(rel) || isAbsolute(rel))
     throw new Error(`path leaves the tree: ${path}`)
   return full
 }
@@ -70,6 +77,24 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** Opens each written path, by the name the commit gives it, without following a link at its end. */
+async function foundAt(root: string, paths: readonly string[]): Promise<Found[]> {
+  const found: Found[] = []
+  for (const path of paths) {
+    const full = join(root, path)
+    try {
+      const info = await lstat(full, { bigint: true })
+      found.push({
+        id: `${info.dev}:${info.ino}`,
+        filledFolder: info.isDirectory() && (await readdir(full)).length > 0,
+      })
+    } catch {
+      found.push(null)
+    }
+  }
+  return found
 }
 
 async function walk(root: string, folder: string, out: TreeEntry[]): Promise<void> {
@@ -129,12 +154,33 @@ async function canCreateFile(folder: string): Promise<boolean> {
   }
 }
 
+/** The errors a file system answers a name it cannot store with. */
+const NAME_REFUSED = new Set(['EILSEQ', 'EINVAL', 'ENAMETOOLONG'])
+
+/** Whether the volume of `runDir` refuses a part of one of the paths: each part that is not plain ASCII is tried there. */
+async function volumeRefuses(paths: readonly string[], runDir: string): Promise<boolean> {
+  const probe = join(runDir, 'name-probe')
+  await mkdir(probe, { recursive: true })
+  const parts = new Set(paths.flatMap((path) => path.split('/')))
+  for (const part of parts) {
+    if (Buffer.byteLength(part) === part.length) continue
+    const file = join(probe, part)
+    try {
+      await (await open(file, 'w')).close()
+      await unlink(file)
+    } catch (error) {
+      if (NAME_REFUSED.has(errorCodeOf(error))) return true
+    }
+  }
+  return false
+}
+
 /**
  * After `read-tree` or `checkout-index` failed on a commit that is in the clone: true only when
  * the names in its tree are what git cannot write; anything else (a full disk, an I/O error,
  * missing objects, a cut listing) is false and goes to the breaker. `checkout-index` is judged by
- * the index `read-tree` made (a component of 256 bytes or more, or the checkout folder's real path
- * plus the file's path of 1024 bytes or more); `read-tree` by two reads that write no index: the
+ * the index `read-tree` made (a component of 256 bytes or more, the checkout folder's real path
+ * plus the file's path of 1024 bytes or more, or a name the volume refuses when it is tried there); `read-tree` by two reads that write no index: the
  * commit's tree can still be listed (objects are there) and `read-tree -n` fails too (git refused
  * the names), and a small file can still be created in the run folder (the dry run needs its lock).
  * The listings keep the raw output, with no trimming, and the 64 MiB list cap.
@@ -175,13 +221,14 @@ async function namesRefused(
   const indexed = listed.stdout.split('\0')
   const written = wrote === undefined ? null : new Set(wrote)
   const named = written === null ? indexed : indexed.filter((path) => written.has(path))
-  return hasOverlongName(named, tree, process.platform)
+  return hasOverlongName(named, tree, process.platform) || volumeRefuses(named, dirname(scratch))
 }
 
 export function nodeWorkspace(
   processes: ProcessPort,
   env: Readonly<Record<string, string | undefined>>,
   tempParent: string = tmpdir(),
+  limits: CheckoutLimits = DEFAULT_CHECKOUT_LIMITS,
 ): WorkspacePort {
   const base = join(tempParent, WORKSPACE_FOLDER)
   return {
@@ -266,31 +313,58 @@ export function nodeWorkspace(
           await abandon()
           return present
         }
+        /** A git listing, whole: a cut one is not an answer. */
+        const listing = async (command: GitCommand) => {
+          const ran = await processes.run('git', command.args, {
+            cwd: scratch,
+            env: command.env,
+            timeoutMs: GIT_TIMEOUT_MS,
+            group: true,
+            outputCap: TREE_LIST_CAP,
+            ...(signal === undefined ? {} : { signal }),
+          })
+          if (ran.aborted) return fail('aborted', 'the review was cancelled')
+          // a size listing past the cap names more files than any limit allows
+          if (ran.truncated && command.name === 'ls-tree') {
+            return fail('files-too-large', 'git ls-tree listed too much')
+          }
+          if (ran.timedOut || ran.truncated || ran.exit.code !== 0) {
+            return fail('checkout-failed', `git ${command.name} did not finish`)
+          }
+          return { ok: true as const, value: ran.stdout }
+        }
         let wrote: string[] | undefined
         for (const planned of checkoutCommands(commit, tree, privateEnv)) {
           let command = planned
-          if (options?.only !== undefined && planned.name === 'checkout-index') {
-            const listed = await processes.run('git', lsFilesCommand(privateEnv).args, {
-              cwd: scratch,
-              env: privateEnv,
-              timeoutMs: GIT_TIMEOUT_MS,
-              group: true,
-              outputCap: TREE_LIST_CAP,
-              ...(signal === undefined ? {} : { signal }),
-            })
-            if (listed.aborted) {
-              await abandon()
-              return fail('aborted', 'the review was cancelled')
+          if (planned.name === 'checkout-index') {
+            if (options?.only !== undefined) {
+              const listed = await listing(lsFilesCommand(privateEnv))
+              if (!listed.ok) {
+                await abandon()
+                return listed
+              }
+              wrote = pathsInIndex(options.only, listed.value)
+              command = checkoutPathsCommand(tree, wrote, privateEnv)
             }
-            if (listed.timedOut || listed.truncated || listed.exit.code !== 0) {
+            // nothing is written before every file's size and name is known
+            const sizes = await listing(treeSizesCommand(commit, privateEnv))
+            if (!sizes.ok) {
               await abandon()
-              return fail('checkout-failed', 'git ls-files did not finish')
+              return sizes
             }
-            const keep = pathsInIndex(options.only, listed.stdout)
-            wrote = keep
+            const { bavail, bsize } = await statfs(runDir)
+            const refused = checkoutRefusal(
+              sizes.value,
+              limits,
+              bavail * bsize,
+              wrote === undefined ? undefined : new Set(wrote),
+            )
+            if (refused !== null) {
+              await abandon()
+              return fail(refused, 'the files were not checked out')
+            }
             // Nothing to write: the tree is left empty.
-            if (keep.length === 0) continue
-            command = checkoutPathsCommand(tree, keep, privateEnv)
+            if (wrote?.length === 0) continue
           }
           const done = await git(command, scratch)
           if (!done.ok) {
@@ -318,6 +392,19 @@ export function nodeWorkspace(
               ? fail('unreadable-tree', done.failure.detail)
               : { ok: false as const, failure: done.failure }
           }
+        }
+        const listed = wrote === undefined ? await listing(lsFilesCommand(privateEnv)) : null
+        if (listed !== null && !listed.ok) {
+          await abandon()
+          return listed
+        }
+        const written = wrote ?? (listed?.value ?? '').split('\0').filter((path) => path !== '')
+        const entries: TreeEntry[] = []
+        await walk(tree, '', entries)
+        const onDisk = entries.map((entry) => entry.path)
+        if (missingFromDisk(written, onDisk) && lostToOneName(await foundAt(tree, written))) {
+          await abandon()
+          return fail('unreadable-tree', 'two names of the commit are one on this volume')
         }
         // The folder's real path, once: claude prints and checks paths by it, and TMPDIR may reach the folder
         // through a link.

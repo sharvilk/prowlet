@@ -160,15 +160,17 @@ describe('which data is skimmed', () => {
     assert.equal(levelBeside(plans, 'server/fixtures/load.ts', 'x '), 'skimmed')
   })
 
-  it('never approves a change to committed installed packages, and says so', async () => {
-    const installed: Sized = ['node_modules/auth/index.js', 3]
-    const { panel, body, t } = await posted([...TWO, installed])
-    assert.deepEqual(panel.big?.skimmed, [installed[0]])
-    assert.equal(panel.big?.hold, 'big_installed')
-    assert.equal(t.w.approved().length, 0)
-    assert.match(body, /Not approved: it changes installed packages \(`node_modules`\)/)
-    assert.match(NOT_APPROVED_SENTENCES.big_installed, /node_modules/)
-  })
+  for (const folder of ['node_modules', 'Node_Modules']) {
+    it(`never approves a change to committed installed packages, and says so (${folder}/)`, async () => {
+      const installed: Sized = [`${folder}/auth/index.js`, 3]
+      const { panel, body, t } = await posted([...TWO, installed])
+      assert.deepEqual(panel.big?.skimmed, [installed[0]])
+      assert.equal(panel.big?.hold, 'big_installed')
+      assert.equal(t.w.approved().length, 0)
+      assert.match(body, /Not approved: it changes installed packages \(`node_modules`\)/)
+      assert.match(NOT_APPROVED_SENTENCES.big_installed, /node_modules/)
+    })
+  }
 })
 
 describe('what the posted review says was not read', () => {

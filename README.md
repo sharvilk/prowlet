@@ -848,15 +848,18 @@ not approve, and a review that takes it back can approve in the same breath.
 What the author sees is one review that requests changes, titled "🔴 Changes requested". Its first sentence says how
 many problems have to be fixed (and, when more are listed to fix than the request rests on, which ones it rests on),
 the next what takes the request back: "This request goes away by itself once a review of a new commit finds none of
-these problems and nothing new at this level; @you can also dismiss it." The problems come under **🔴 Fix before
+these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @you can also dismiss it." The problems come under **🔴 Fix before
 merging**, those it rests on first.
 
 
 **How it is taken back.** PRowlet records every request before it writes it, and takes back only a review that record
 vouches for, that is still your latest opinion, and that carries its own marker and headline; a request you wrote by hand
 is never touched. It dismisses its own request, with a fixed message, when a later review shows the problems gone (the
-follow-up check answered each one fixed, quoting the code), when you dismiss the findings it rests on, when you turn the
-repository's `request_changes` off or take it out of `config.toml`, and when the pull request is closed without merging.
+follow-up check answered each one fixed, quoting the code, and nothing else in that review reaches the level), when you
+dismiss the findings it rests on, and when you turn the repository's `request_changes` off or take it out of
+`config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
+is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
+stops and leaves the request on GitHub for you to dismiss.
 A new push to a pull request PRowlet holds a request on is reviewed again after the quiet period even where
 `[rereview] on_new_commits` is off, so the author can lift the request by fixing it. A request is never taken back on a
 guess: a finding that merely stops appearing keeps it.
@@ -1725,8 +1728,10 @@ gone or the setting now holds. That check sees only your newest 50 notes of a re
 note reads as gone: the safe direction. `prowlet log` shows when a note was kept or removed (its id and the repository,
 never its text).
 The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
-The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and a finding that
-repeats one word for word has that text removed before anything is posted. A review is given at most your newest 50 notes
+The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and the model is
+told to apply them and never to quote them. Before anything is posted, a quote of a note (six words in a row, or the
+whole of a note of five) is taken out of every finding, unless the pull request says the same or it stands in the title of a finding made before, by which PRowlet knows it again. A note put in other words,
+or a name out of it, is not recognised, so **do not write in a note what the author of a pull request must never learn**. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.
 
 ![The Memory page of a repository: a field to keep a new note, four notes with how many reviews were told each, and what a note does](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/memory.jpg)

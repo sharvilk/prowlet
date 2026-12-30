@@ -135,11 +135,13 @@ const ENGINE_GROUPS: Record<EngineFailureKind, GroupId> = {
   'prompt-too-large': 'big',
   'sanitize-failed': 'other',
   'unreadable-tree': 'other',
+  'files-too-large': 'big',
   'spawn-failed': 'other',
   'pull-unreadable': 'other',
   'review-md-hit': 'untrusted',
   'scan-overflow': 'untrusted',
   'outside-read': 'other',
+  'low-disk': 'other',
 }
 
 describe('the reason of an item through the real inbox path', () => {

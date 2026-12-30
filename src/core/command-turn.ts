@@ -67,7 +67,6 @@ import { readPrState } from './prStateReader.js'
 import {
   APPROVAL_RESTART_SUMMARY,
   REQUEST_RESTART_SUMMARY,
-  REQUEST_TOO_MANY_REVIEWS_SENTENCE,
   publishStep,
   stepEvents,
   wouldApprove,
@@ -139,7 +138,7 @@ export const NOTES_CAPPED =
   'your notes about this repository are more than 50, so this review was given only the newest 50'
 /** What a review's history line says when a finding repeated one of the owner's notes. */
 export const NOTE_QUOTED =
-  'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
+  'a finding repeated a part of one of your notes; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
 /** Added to the history line of a review that started while a big one stood aside. */
 export const BESIDE_A_BIG_ONE = 'while a large review stands aside'
@@ -1318,10 +1317,10 @@ export async function claimAndReview(
         ownerSwitchNow: () => requestChangesOn(store.getState()),
         stuck: () => store.hasStuckChangeRequest(target.repo),
         dismissedByOwner: () => store.hasOwnerDismissedRequest(target.repo, job.number),
-        reviewsCutToldBefore: () =>
+        toldBefore: (sentence) =>
           store
             .listPullNotifications(target.repo, job.number, 200)
-            .some((n) => n.summary?.includes(REQUEST_TOO_MANY_REVIEWS_SENTENCE) === true),
+            .some((n) => n.summary?.includes(sentence) === true),
         refresh: async () => {
           const viewer = store.getState().login
           const row = store.liveChangeRequest(target.repo, job.number)
@@ -1332,7 +1331,7 @@ export async function claimAndReview(
         log: ({ repositoryId, findingKeys, headSha }) => {
           // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
           if (!gate.admit()) throw new Error('a stop was requested')
-          return store.logChangeRequest({
+          const logged = store.logChangeRequest({
             jobId: job.jobId,
             repo: target.repo,
             number: job.number,
@@ -1341,6 +1340,24 @@ export async function claimAndReview(
             now: clock.now(),
             findingKeys,
           })
+          // A death after the request is sent must leave the findings it rests on, or no later review is asked about them.
+          if (logged === 'logged') {
+            settle(() => {
+              const kept = buildReviewRecord({
+                job,
+                panel: record.panel,
+                passUsage: result.passUsage ?? [],
+                step: {},
+                foldDuplicates: config.publishing.foldDuplicates,
+                now: clock.now(),
+              })
+              store.saveReviewRecord({
+                ...kept,
+                coverage: { ...kept.coverage, requestIntent: true },
+              })
+            })
+          }
+          return logged
         },
         record: (reviewId) => store.recordChangeRequest(job.jobId, reviewId, clock.now()),
         notMade: () => store.settleChangeRequest(job.jobId, 'not_found', clock.now()),
@@ -1516,6 +1533,7 @@ export async function claimAndReview(
     failure.kind === 'prompt-too-large' ||
     failure.kind === 'review-md-hit' ||
     failure.kind === 'unreadable-tree' ||
+    failure.kind === 'files-too-large' ||
     failure.kind === 'sanitize-failed' ||
     failure.kind === 'outside-read'
   ) {

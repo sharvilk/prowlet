@@ -1311,3 +1311,25 @@ describe('what a new review of the newest commit should expect', () => {
     assert.equal(words([job()]), null)
   })
 })
+
+describe('a request for changes sent just before a death, not yet read back', () => {
+  const NOT_POSTED = /not posted|not seen it|posted nothing/i
+  const bare = pullView({
+    repo: 'acme/api',
+    number: 412,
+    notifications: [],
+    jobs: [job()],
+    outcomes: [],
+    events: [],
+    state: INITIAL_WATCH_STATE,
+    now: NOW,
+  })
+
+  it('neither the story nor the stop card says it was not posted', () => {
+    assert.match(JSON.stringify(pullStory(moved(), detailOf())), NOT_POSTED)
+    assert.match(pullStory(bare, detailOf()).happened, /left it for you/)
+    const detail: PullDetail = { ...detailOf(), requestUnconfirmed: true }
+    assert.doesNotMatch(JSON.stringify(pullStory(moved(), detail)), NOT_POSTED)
+    assert.match(pullStory(bare, detail).happened, /may have requested changes/)
+  })
+})

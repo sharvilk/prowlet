@@ -202,7 +202,7 @@ export function scanOverflowNotification(
 /** A pull request whose own files stop PRowlet from checking it out or making the checkout safe: no review ran and none will for this head. The sentence is fixed. */
 export function unreadableTreeNotification(
   job: NotifiedJob,
-  reason: 'unreadable-tree' | 'sanitize-failed',
+  reason: 'unreadable-tree' | 'files-too-large' | 'sanitize-failed',
   now: number,
   dry: boolean,
 ): NewNotification {

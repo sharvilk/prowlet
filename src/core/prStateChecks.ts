@@ -20,7 +20,7 @@ export type CheckEntry = {
   name: string | null
   app: number | null
   outcome: Outcome
-  /** Entries share a key when they are the same job (suite, name and app) or the same status context; null for an entry that must never be merged. */
+  /** Entries share a key when they are provably the same job (check runs) or the same status context; null for an entry that must never be merged. */
   key: string | null
   id: number
   /** A check run whose status is `waiting` (a deployment waiting for a person). */
@@ -118,10 +118,14 @@ export function parseCheckRunsPage(json: unknown): Page {
       'name',
       (o) => checkRunOutcome(o['status'], o['conclusion']),
       (o) => idAt(o, 'app'),
-      // re-runs of a job stay in its suite; a run with no suite id is never merged with another
+      // Two runs are one job only when their app gives both the same external id, besides suite, name and app:
+      // a suite can hold two jobs of one name. A run with no suite or no external id is never merged with another.
       (o, name, app) => {
         const suite = idAt(o, 'check_suite')
-        return suite === null ? null : `${suite}\u0000${name}\u0000${app ?? ''}`
+        const external = o['external_id']
+        return suite === null || typeof external !== 'string' || external === ''
+          ? null
+          : `${suite}\u0000${name}\u0000${app ?? ''}\u0000${external}`
       },
     ),
     total: wholeNumber(body['total_count']),
@@ -144,10 +148,9 @@ export function parseStatusesPage(json: unknown): Page {
 }
 
 /**
- * The newest entry for each job: the highest id, and the later one in the list on a tie. A job is a
- * check run's suite, name and app (re-runs stay in their suite), or a status context. Runs of one
- * name from different suites or apps are separate entries, so a newer success elsewhere never hides
- * a failure; an entry with no key is always kept.
+ * One entry for each key: the highest id, and the later one in the list on a tie. Runs that share only a name stay
+ * apart, so any failure among them counts; an entry with no key is always kept. GitHub's own list already holds the
+ * latest attempt of a re-run job.
  */
 export function latestByName(all: readonly CheckEntry[]): CheckEntry[] {
   const latest = new Map<string, CheckEntry>()

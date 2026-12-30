@@ -385,6 +385,10 @@ whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKin
                          INSERT OR IGNORE pull_retention  closed_at and checked_at stay empty
 ```
 
+One more record is replaced: the one kept before a request for changes is sent (`coverage.requestIntent`, `posted_kind`
+`nothing`), by the finished review's. If that never comes, `recordChangeRequest` or `adoptLostChangeRequest` sets its
+`posted_kind` to `changes_requested` and its `review_id`, in the ledger write's transaction.
+
 `review_records` has one row per reviewed job, keyed by `job_id` (so one head, one review, one record) and indexed by
 `(repo, number, created_at, job_id)`:
 
@@ -1383,13 +1387,39 @@ only a regular file that is not a link and is at most 8 MiB, and counts newline-
 newline (an empty file has none). A missing path, a folder, a link, a file with a NUL byte and a file over the bound are all null,
 which the answer engine reads as "no such line". Any other file system error rejects.
 
+### What a checkout refuses (`workspace.ts`)
+
+```text
+ read-tree ─► ls-tree -r -l (sizes, names) ─► too large or not UTF-8? ─► checkout-index ─► is every path there? ─► tree
+                       │                             │ yes: nothing is written                  │ no
+                       └─ cut listing                └─ files-too-large / unreadable-tree       └─ unreadable-tree
+```
+
+A checkout is bounded. Before
+anything is written the sizes and the number of files are added up. More than 2 GiB (`CHECKOUT_MAX_BYTES`) or more than
+200,000 files (`CHECKOUT_MAX_FILES`) ends the review as `files-too-large`: one needs-you notice ("the files of this pull
+request are too large to check out; review it yourself"), no retry, the breaker untouched. Files that fit those limits
+but would take more than a third of what is free on the temporary folder's volume end it as `low-disk` ("not enough free
+disk space to check this out: free some space, then run `prowlet review <owner/repo#N>`"): that is the machine's state,
+so it is handled like any other failed checkout (its tries, then the circuit breaker). A partial
+checkout counts only the files it writes.
+
+A name whose bytes are not UTF-8 ends it as `unreadable-tree`; `ls-tree` is asked with `core.quotepath` on, so the bytes
+can be checked. After the write, every written path must be in the folder under that very name, or, when it is not, must
+still open a file of its own. On a volume that ignores case or Unicode form (macOS unless set up otherwise), two files,
+or a file and a folder (`docs` and `Docs/guide.md`), can be one path, and one is left in place of the other: that is
+`unreadable-tree` too, so no pass reads one file for another. Folders that differ only so (`Docs/a.md` and `docs/b.md`)
+are one folder there, lose no file and are read.
+
+A name that begins with two dots (`..notes`) is inside the tree; only `..` itself leaves it.
+
 ### When a failed checkout is the pull request's fault (`workspace.ts`)
 
 `read-tree` and `checkout-index` failing on a commit that is in the clone is `unreadable-tree` (one needs-you notice, no
 retry, the breaker untouched) only when git can be shown to refuse the tree's names; anything else stays `checkout-failed`
 and reaches the breaker. After `checkout-index` fails, `git ls-files -z` reads the index `read-tree` wrote: a path
 component of 256 bytes or more, or the checkout folder's own path (link-resolved, as the file system measures it: `TMPDIR` often reaches the folder
-through a link that adds bytes) plus a slash plus a file's path of the platform's limit or more (macOS's 1,024 bytes, Linux's 4,096), is the pull request's. After `read-tree` fails, `git ls-tree -r -t -z`
+through a link that adds bytes) plus a slash plus a file's path of the platform's limit or more (macOS's 1,024 bytes, Linux's 4,096), is the pull request's; so is a part of a path that is not plain ASCII and that the volume refuses when a file of that name is tried in the run folder (macOS refuses an unassigned character or a noncharacter). After `read-tree` fails, `git ls-tree -r -t -z`
 must still work (the objects are there) and `git read-tree -n`, a dry run that writes no index (it makes and removes only its lock file), must fail too, and a small file must still be creatable in the run folder: a full disk
 fails the real `read-tree` but not the dry run. Both listings run with the 64 MiB list cap and are split on NUL
 without trimming; a listing that is cut, a timeout or a signal gives `checkout-failed`.

@@ -57,6 +57,15 @@ const NAMED = [
   '~/.python_history',
   '~/.node_repl_history',
   '~/.claude',
+  '~/.claude.json',
+  '~/.zshrc',
+  '~/.zshrc.local',
+  '~/.zprofile',
+  '~/.zshenv',
+  '~/.bashrc',
+  '~/.bash_profile',
+  '~/.profile',
+  '~/.config/fish',
 ]
 
 /** The deny rules inside the one `--settings` argument of a call. */

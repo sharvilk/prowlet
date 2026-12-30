@@ -55,6 +55,10 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
   'sanitize-failed': 'the checkout could not be made safe to read; review it yourself',
   'unreadable-tree':
     "the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself",
+  'files-too-large':
+    'the files of this pull request are too large to check out; review it yourself',
+  'low-disk':
+    'not enough free disk space to check this out: free some space, then run `prowlet review <owner/repo#N>`',
   'spawn-failed': 'Claude could not be started',
   'pull-unreadable': "the pull request's text could not be read from GitHub for the review",
   'review-md-hit':
@@ -113,7 +117,7 @@ export const BIG_BUDGET_START = 'every part of this large pull request ran out o
 
 /** The failures that say no review can be made as things stand, so their words differ on the owner's own pull request. */
 const CANNOT_REVIEW =
-  /^engine:(?:big-budget|budget|too-big|prompt-too-large|scan-overflow|sanitize-failed|unreadable-tree|review-md-hit|outside-read)(?::|$)/
+  /^engine:(?:big-budget|budget|too-big|prompt-too-large|scan-overflow|sanitize-failed|unreadable-tree|files-too-large|review-md-hit|outside-read)(?::|$)/
 const SPLIT_IT = /^engine:(?:too-big|prompt-too-large|scan-overflow)$/
 
 /**

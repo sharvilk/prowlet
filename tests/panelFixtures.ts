@@ -121,6 +121,11 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
       ? { lens, ran: true, findings: 0, costUsd: 0.1, readCalls: reads.length }
       : { lens, ran: false, why: 'no risk files' },
   )
+  // the panel notes the follow-up check that answered the earlier findings, and the head-move pass reads it
+  const asked = spec.earlier?.entries.length ?? 0
+  if (asked > 0) {
+    lenses.push({ lens: 'followup', ran: true, findings: asked, costUsd: 0.1, readCalls: 1 })
+  }
   const kept = spec.kept ?? []
   const passRecords: PassRecord[] = lensNames.map((pass) => ({
     pass,

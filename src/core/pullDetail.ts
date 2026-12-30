@@ -116,6 +116,8 @@ export type PullDetail = {
   gate: 'PASS' | 'REVISE' | 'STOP'
   reasons: string[]
   postedKind: StoredReviewRecord['postedKind']
+  /** A request for changes was sent for this review and GitHub has not been found to hold it: it may stand there, so nothing says it was not posted. Absent otherwise. */
+  requestUnconfirmed?: true
   reviewedAt: string
   model: string | null
   costUsd: number | null
@@ -369,7 +371,10 @@ export function pullDetail(input: DetailInput): PullDetail | null {
           record.coverage.foldDuplicates ?? input.foldDuplicates ?? true,
         )
   const shown = listed.filter((f) => !since.has(f.id))
+  const requestUnconfirmed =
+    record.coverage.requestIntent === true && record.postedKind === 'nothing'
   return {
+    ...(requestUnconfirmed ? { requestUnconfirmed: true as const } : {}),
     jobId: record.jobId,
     headSha: record.headSha,
     gate: record.gate,
@@ -395,7 +400,7 @@ export function pullDetail(input: DetailInput): PullDetail | null {
     filesCut: inFull.length > DETAIL_FILES || diffOnly.length > DETAIL_FILES,
     scan: readScan(record.coverage.scan),
     forAuthor:
-      record.postedKind === 'nothing' || record.postedKind === 'draft'
+      !requestUnconfirmed && (record.postedKind === 'nothing' || record.postedKind === 'draft')
         ? authorMarkdown(shown, record.headSha, record.repo)
         : null,
   }

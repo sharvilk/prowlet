@@ -217,12 +217,22 @@ describe('same-named runs from different apps', () => {
     assert.equal(
       await checksOf({
         runs: runsOf(
-          run('ci / x', 'completed', 'failure', 1, 15, 70),
-          run('ci / x', 'completed', 'success', 2, 15, 70),
+          run('ci / x', 'completed', 'failure', 1, 15, 70, 'job-x'),
+          run('ci / x', 'completed', 'success', 2, 15, 70, 'job-x'),
         ),
       }),
       'passing',
     )
+  })
+  it('two jobs of one name in one suite both count: a newer success hides no failure', async () => {
+    for (const [first, second] of [
+      ['job-a', 'job-b'],
+      [undefined, undefined],
+    ] as const) {
+      const failed = run('test', 'completed', 'failure', 1, 15368, 70, first)
+      const passed = run('test', 'completed', 'success', 9, 15368, 70, second)
+      assert.equal(await checksOf({ runs: runsOf(failed, passed) }), 'failing')
+    }
   })
   it('the same job in two workflows of one app (two suites) is never merged, so any failure fails', async () => {
     const failed = run('test', 'completed', 'failure', 1, 15368, 70)
@@ -236,8 +246,8 @@ describe('same-named runs from different apps', () => {
     assert.equal(await checksOf({ runs: runsOf(failed, passed) }), 'failing')
   })
   it('on an id tie the later one in the list wins', async () => {
-    const fail = run('ci / x', 'completed', 'failure', 5, 15368, 70)
-    const pass = run('ci / x', 'completed', 'success', 5, 15368, 70)
+    const fail = run('ci / x', 'completed', 'failure', 5, 15368, 70, 'job-x')
+    const pass = run('ci / x', 'completed', 'success', 5, 15368, 70, 'job-x')
     assert.equal(await checksOf({ runs: runsOf(fail, pass) }), 'passing')
     assert.equal(await checksOf({ runs: runsOf(pass, fail) }), 'failing')
   })

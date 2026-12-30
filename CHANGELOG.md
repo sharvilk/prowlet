@@ -18,6 +18,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A request for changes of PRowlet's own stays on a pull request that is closed without merging. It ends on a merge, your
+  dismissal, a fix, or once the pull request has stayed closed for `keep_review_days`, when PRowlet stops watching and
+  tells you and leaves the request for you to dismiss.
 - What names your Mac is replaced by `REDACTED-...` markers in reviews, webhooks, notifications, kept failure output,
   `prowlet log` and `prowlet status`: your home, temporary and PRowlet folders, home paths, the folder names Claude
   Code makes from them, your volume, and your account name after `USER=`, `LOGNAME=`, `uid=` or before `@` of your Mac.
@@ -27,8 +30,24 @@ release. This file is not part of the npm package; each GitHub release quotes it
   is listed in `prowlet log`. Posting a waiting draft is refused when its text holds what looks like a secret. `SECURITY.md` says what this covers and where it stops.
 - A drawing in a review that holds a line a bot could read as a command is shown with `| ` before every line.
 
+### Security
+
+- A review cannot read `~/.claude.json` or the shell start files.
+- A checkout is bounded: a pull request past 2 GiB or 200,000 files is left to you, and one that does not fit the free
+  disk space fails, saying to free some space and ask for the review again.
+
 ### Fixed
 
+- Two check runs of one name are counted apart, so a failure stays a failure.
+- A commit with two files the disk keeps as one, or with a name it cannot store, is left to you as unreadable.
+- A file whose name begins with two dots is checked out like any other.
+- Installed packages hold an approval of a large pull request whatever the case of `node_modules`.
+- A request for changes that stays because the second, deeper reading did not finish is said to stay, with what ends
+  it, on the request, in the Comment and in your notice.
+- A request for changes sent just before the service died is taken back like any other once its problems are fixed, and
+  its review is not described as unposted.
+- Between reviews PRowlet takes a request for changes back by the same rule as during one: the problems it listed are
+  settled and nothing else at that level is there.
 - A window code made before `prowlet window sign-out` is refused.
 - A long run of one character or word in a finding no longer holds the service up for seconds.
 - A review with nothing to fix now says why it is not approved, for example that 5 of 22 files were read only in the
@@ -40,6 +59,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   notice, and a pass that finished but could not be read is no longer said not to have finished.
 - An approval is for the diff that was read: when a pull request is moved to another base branch, PRowlet dismisses its
   approval and reviews the same commit again against the new base.
+- A quote out of one of your notes is taken out of a finding from six words in a row on; before, only a note repeated as a
+  whole was. A note put in other words, or a name out of it, is not recognised, so do not write in one what a pull
+  request's author must never learn.
+- A review with a finding that repeated one of your notes is posted with the note taken out. Before, the whole review
+  ended as one whose result could not be read, and nothing was posted.
 
 ## [0.1.0-beta.28] - 2026-12-29
 

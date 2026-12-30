@@ -532,7 +532,7 @@ over ordinary review failures, below).
 
  a `budget` failure (a pass ended on `review_budget_usd`) never reaches onFailure either: the job ends `failed` at once, with no second attempt and no breaker count, and the owner is told which setting to raise. A `too-big` failure (the diff is over `max_diff_chars` or past the size the pre-trust scan reads, the commit text is past the scan's sizes, or the pull request has more commits than `max_commits`, when that is set) never reaches onFailure: a `prompt-too-large` failure (the stream carried a `prompt_as_file` event) is handled the same way, with its own fixed notification sentence; the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
- and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
+ and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit or two files the volume keeps as one), a `files-too-large` failure (the tree is past the checkout's size or file limit; see `src/ports/README.md`) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
 ```
 
@@ -965,7 +965,7 @@ to `breakerFailure`:
  together count once, with the rest noted (see "With two or more places" above)
 ```
 
-Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, and `sanitize-failed` when instruction files were left) never reach it. The state is
+Usage-limit failures (the queue pause handles them), stops (`aborted`), a moved pull request, and the failures that end a job at once and ask the owner (`too-big`, `budget`, `review-md-hit`, `unreadable-tree`, `files-too-large`, and `sanitize-failed` when instruction files were left) never reach it. The state is
 the key `breaker` ([../ports/README.md](../ports/README.md)), read tolerantly: a stored value that is not a whole breaker is
 the initial state. `decide` takes the hold as `breakerUntil`; `status` shows the `raised` flag as a `condition` row.
 A stored hold is read as ending at most 60 minutes (the longest hold) from now, and the shorter end is written back, like the usage pause's 8-days-from-now cap, so a clock set back by some time does not add that time to a hold. Three, and "from a second job", were chosen so that one bad pull request is ended by its own attempts before the breaker acts.
@@ -1746,7 +1746,7 @@ did not run".
 | `big_stopped` | Claude stopped answering after something was read, so no more parts were started | a part could not be read |
 | `big_not_reached` | a file no pass was shown, a changed line in no finished pass, or skimmed files not looked at | too large to read whole when money kept something from being read, else a part could not be read |
 | `big_unopened` | a file no Read covered, or covered only in part | "N changed files were reviewed from the diff only", as any review |
-| `big_installed` | a changed path under `node_modules` | it changes installed packages |
+| `big_installed` | a changed path under `node_modules`, written in any case | it changes installed packages |
 | `big_pass_failed` | a pass of a part, the pass across, the cross-examination or the verifier did not finish or was not read whole (a top-up list that lost a finding or answered unusably too; one that only failed is not: `big_unopened` says what it left unread) | one of the checks did not finish or could not be read whole |
 | `big_trace_off` | `trace = false` | approving is left to the reviewer |
 
@@ -4303,7 +4303,7 @@ of one that may stand.
 
 The body, in order: the title `🔴 Changes requested` (the first line, which `isOwnRequestBody` tests), a lead with the
 count of problems and what takes the request back ("This request goes away by itself once a review of a new commit finds
-none of these problems and nothing new at this level; @owner can also dismiss it."), **🔴 Fix before merging** (every
+none of these problems and nothing new at this level, with its second, deeper reading finished where it needs one; @owner can also dismiss it."), **🔴 Fix before merging** (every
 finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
 to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
 A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
@@ -4342,6 +4342,7 @@ from the request path ([Requesting changes](#requesting-changes)), which writes 
         │
         ├─ proveOwnRequest(row, the viewer's reviews)  ── clearable | settle (no write) | unsure (no write, tell the owner)
         ├─ requestStandingFromRecord(row, newest stored review, dismissals) ─ how many of the findings the request rests on are still open, or null
+        ├─ mayTakeBack(facts) ─ the one rule, asked by the publish step and by the head-move pass
         └─ decideRequestStep(facts) ─ one step per live row, each pass
 ```
 
@@ -4372,6 +4373,27 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
 | the publish step, once the review is first decided to go out on its findings (never when it is first decided to go to the owner) | this review finished, shows no finding that still asks for changes (no confirmed finding at or above its level, the owner's dismissals applied), every finding the request rests on was answered fixed with a cited fix by this review's follow-up check or set aside by the owner (`requestStandingFromPanel`; the owner's dismissals and notes are read again right before the take-back, as the approval's last look does: a dismissal undone, a note removed, or either one unreadable, leaves the request standing), the pull request is open and still at the reviewed head, PRowlet is not paused and the repository still asks for changes. An approval can then go out in the same review, whose body opens with "PRowlet took back its earlier request for changes: the problems it listed are not in this commit." If the dismissal fails, the request stands and the review goes out as the Comment it is. After a take-back the review is decided again; if that second decision hands the review to the owner on some other ground (a note that set a finding aside holds the approval, say), the request stays taken back and the owner is told through that notice. The history line "took back its request for changes" is written at the moment of the dismissal, before anything is posted, so a crash between the two keeps it. |
 | the head-move pass, one step per live row | the table below |
 
+**The record comes before the request.** A follow-up review is asked about the findings in the last review record, so
+the record is kept, marked `requestIntent`, as soon as the ledger row is written and before the request is sent. The
+finished review's record replaces it. A death after the send therefore leaves both the row, which the pass reconciles,
+and the findings a later review needs to show them fixed. Once GitHub is found to hold the request, that record says
+`changes_requested` with the review's id (`recordChangeRequest` and `adoptLostChangeRequest` write it in the ledger's own
+transaction). Until then nothing calls the review unposted: the page's detail has `requestUnconfirmed`, no text for the
+author and no "the author has not seen it", and says PRowlet may have requested changes.
+
+**One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
+the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
+review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
+records, and the scan sentence on a review of that commit). The publish step fills it from the review it is writing up,
+the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
+and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
+
+A request left standing only because the second reading did not finish is said where it can be missed: the request's own
+lead names that condition, the Comment adds "The request for changes still stands until a review finishes the second,
+deeper reading and finds none of its problems and nothing new at its level; @owner can also dismiss it.", and the
+owner's notice starts with "Your request for changes from abc1234 still stands: ...". Where the reading stopped at the
+budget, the notice names the setting to raise and says it once per pull request.
+
 ```text
  live row ──► row `writing`                          reconcile: read the reviews (no write): the marked review is the request (`standing`);
               │                                       the marked review a person dismissed ─► settled as dismissed, with the block;
@@ -4379,10 +4401,14 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
               ├─ the pull request is another repository's now ─► unprovable: a notice, no write
               ├─ PRowlet is paused ─────────────────────────────► wait: no write, no reviews read
               ├─ merged ────────────────────────────────────────► settle `merged`, no write
-              ├─ closed, not merged ────────────────────────────► clear (closed)
+              ├─ closed, not merged: it cannot merge, so nothing is taken back for closing
+              │     the newest review record or a dismissal lets go (the two rows below) ─► clear
+              │     closed for `keep_review_days` since the sweep first saw it ─► settle `closed`, no write
+              │     otherwise ─► keep
               ├─ configuration unreadable ──────────────────────► wait
               ├─ request_changes off, publish not post, a skip label or author ─► clear (stopped)
-              ├─ every finding the request rests on is settled in the newest review record of the pull request
+              ├─ every finding the request rests on is settled in the newest review record of the pull request,
+              │     and `mayTakeBack` allows it
               │     all by the owner's dismissal that is live now and still reaches the finding, or a note the owner still has
               │       and a review is given (the request's own record or a later one) ─► clear (owner_dismissed)
               │     a later review, of the commit the pull request is at, whose follow-up check ran and whose own
@@ -4395,6 +4421,13 @@ with a fixed message (`takenBack` of `reviewText.ts`, one line that says why) an
               │     (never twice for a head, never for a draft; the request took the owner off the reviewers, so the follow-up counts as requested)
               └─ otherwise ─► keep
 ```
+
+**A closed pull request.** The request stays on it and the row stays at the slow pace. It ends on a merge, on a
+dismissal (by hand on GitHub, or of its findings), on a fix a stored review already shows, or after the pull request has
+stayed closed for `keep_review_days` (the time the retention sweep stamped in `pull_retention`; 0 keeps the row for
+ever). At that last end nothing is written on GitHub: a needs-you notice and the history say PRowlet stopped watching, and the request is the
+owner's to dismiss if the pull request is opened again. Reopened before that at the same commit, the request still stands
+and nothing new is posted. An approval of PRowlet's own is different: it is still dismissed when the pull request closes.
 
 A push alone clears nothing, and nothing is cleared on a guess. A request rests on named findings: the ledger row keeps their keys
 (the fingerprints the owner's dismissals use, written with the row). It is taken back only when every one of them is settled by
@@ -6694,12 +6727,20 @@ were in the prompts; a failed or never-started review counts nothing. The notes 
 review, so they cannot be shown or counted.
 
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
-in any field of a finding. As a check in code, `noteQuotes.ts` takes any note that a trace or lens finding repeated word for
-word (compared without regard to case or spacing, as written and with the underscores and backticks escaped as cleaned text
-holds them) out of its title, body, evidence, suggestion and diagram, replacing it
-with `[removed]`, before the cross-examination, the verifier or anything posted sees the finding; the review's history line then
-adds a fixed sentence. A note of fewer than five words is not stripped (its words are too common to take out of a finding), and a note put in other words is not caught; both rest on the sentence above. A note's `from` line and
-time are never in a prompt.
+in any field of a finding, and never name a customer, a person, an amount or a host that only a note names. As a check in
+code, `noteQuotes.ts` takes every quote out of the findings of the trace, a lens or the top-up, before the
+cross-examination, the verifier or anything posted sees them, and puts `(removed)` in its place. A quote is six words of
+one note in a row, or the whole of a note of five, whatever the case, the punctuation, the Markdown and the line breaks
+between them; a word is what stands between two spaces, so a path or a command is one. A note of four words or fewer is
+left (its words are too common), and so is what the pull request says itself (its diff, title, description and commit
+messages) and the title of a finding made before, by which it is known again: a dismissed one would come back. A suggestion or a diagram
+that held a quote is dropped whole, so nobody applies code with a hole in it. The review's history line then adds a fixed
+sentence.
+
+**What only the sentence in the prompt covers:** a note put in other words, and a name, a host or an amount out of one. No
+rule about words tells the first from a finding that applies the note, which is what a note is for, and none tells a host
+or an amount from code (`ctx.org`, `$1`). Checks that guessed took good findings apart. So the README tells the owner not to
+write in a note what an author must never learn. A note's `from` line and time are never in a prompt.
 
 Failure modes: a notes folder that cannot be read, a file that does not parse, or one that names another repository makes the
 review run without notes and says so in the history (a fixed sentence, never the file's text); the review is never stopped
@@ -6981,7 +7022,7 @@ the chat is told "set aside by the owner's note m-..., so it holds nothing" (the
 terminal screen's findings view says "set aside by your note m-...".
 
 *Ids in text.* A finding's own text never carries a note id: `noteQuotes.ts` replaces anything shaped like a note id
-(`m-` and eight hex digits, any case) with `[removed]` in the title, body, evidence, suggestion and diagram of every trace and
+(`m-` and eight hex digits, any case) with `(removed)` in the title, body, evidence, suggestion and diagram of every trace and
 lens finding, whenever the review was given notes (the `note` field itself is read before that). Padding around a cited id is
 read as the id (the answer parser trims it); a different case, a near miss or an id inside other text is refused as `malformed`.
 
@@ -9052,11 +9093,13 @@ it. Where an app is named, only a check run from that app (`app.id`) does. Anoth
 status, or run that names no app, cannot be told apart (statuses carry no app id), so that context is `unknown`: it fails
 closed instead of waiting for something that will never match.
 
-**Checks.** The latest entry per job wins (the highest id; the later in the list on a tie). A job is a check run's
-`check_suite.id`, name and app (a re-run of a job stays in its suite), or a status context. Every GitHub Actions run has
-the same app, so the same job name in two workflows, or in a push run and a pull request run, is two suites and both
-count: any failure fails. A run with no suite id is never merged with another (a re-run of it can stay failing; that
-fails closed). An entry with a missing or malformed id is `unknown` and is never merged away. The order:
+**Checks.** Two entries are one job, of which the highest id wins (the later in the list on a tie), only when they are
+two check runs with the same `check_suite.id`, name, app and `external_id`, or two statuses of one context. A suite can
+hold two jobs of one name, so a name is not enough: any failure among runs that cannot be told to be one job fails. A
+run with no suite id or no external id is never merged with another (a re-run of it, if GitHub listed both, stays
+failing; that fails closed). GitHub's list of a commit's check runs already holds only the latest attempt of a re-run
+job (`filter=latest`, its default); an Actions re-run has a new id, address and external id, so those facts could not
+join the two. An entry with a missing or malformed id is `unknown` and is never merged away. The order:
 
 1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required,
    startup_failure and stale for runs; failure and error for statuses). `stale` is a check run GitHub marked

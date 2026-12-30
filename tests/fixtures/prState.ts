@@ -55,9 +55,11 @@ export const run = (
   id: number,
   app?: number,
   suite?: number,
+  external?: string,
 ) => ({
   id,
   name,
+  ...(external === undefined ? {} : { external_id: external }),
   status,
   conclusion,
   head_sha: HEAD,

@@ -6,6 +6,7 @@ import { isAbsolute, relative, resolve } from 'node:path'
 
 import type { FileLines } from '../core/askAnswer.js'
 import { errorCodeOf } from '../core/engineTypes.js'
+import { leavesFolder } from '../core/pathEnv.js'
 
 /** The largest file whose lines are counted; a bigger one has no countable line and a source naming it is dropped. */
 export const MAX_COUNTED_BYTES = 8 * 1024 * 1024
@@ -15,7 +16,7 @@ export function nodeFileLines(): FileLines {
     async lineCount(root, path) {
       const full = resolve(root, path)
       const rel = relative(root, full)
-      if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null
+      if (rel === '' || leavesFolder(rel) || isAbsolute(rel)) return null
       let info
       try {
         info = await lstat(full)
