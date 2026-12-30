@@ -6558,20 +6558,19 @@ review, so they cannot be shown or counted.
 
 **Private.** Both texts end with: the notes are private to the owner; never quote them, mention them, or say that a note exists,
 in any field of a finding, and never name a customer, a person, an amount or a host that only a note names. As a check in
-code, `noteQuotes.ts` takes two things out of every finding of the trace, a lens or the top-up, before the
-cross-examination, the verifier or anything posted sees it, and puts `[removed]` in their place:
+code, `noteQuotes.ts` takes every quote out of the findings of the trace, a lens or the top-up, before the
+cross-examination, the verifier or anything posted sees them, and puts `[removed]` in its place. A quote is six words of
+one note in a row, or the whole of a note of five, whatever the case, the punctuation, the Markdown and the line breaks
+between them; a word is what stands between two spaces, so a path or a command is one. A note of four words or fewer is
+left (its words are too common), and so is what the pull request says itself (its diff, title, description and commit
+messages) and the title of a finding made before, by which it is known again: a dismissed one would come back. A suggestion or a diagram
+that held a quote is dropped whole, so nobody applies code with a hole in it. The review's history line then adds a fixed
+sentence.
 
-| Taken out | What counts | What stays |
-| --- | --- | --- |
-| a quote | six words of one note in a row, or the whole of a note of five, whatever the case, the punctuation, the Markdown and the line breaks between them | five words of a longer note; a note of four words or fewer (its words are too common) |
-| a name | an e-mail address; an IP address; a host in a web address, after `@`, before a port, or that ends like one (`logs.acme.example`); an amount of money, with or without its sign and commas (`$40k`, `90,000 usd`) | what code calls (`config.get`, `logger.info`), a file with its line, a version, a duration, a host everybody names (`github.com`), a customer's or a person's name |
-
-What the pull request says itself (its diff, title, description and commit messages) is not private and stays. A
-suggestion or a diagram that held a part of a note is dropped whole, so nobody applies code with a hole in it. The review's
-history line then adds a fixed sentence. **A note put in other words is not recognised**: no rule about words tells it from
-a finding that applies the note, which is what a note is for, and a check that guessed took good findings apart. That rests
-on the sentence in the prompt, so the README tells the owner not to write in a note what an author must never learn. A
-note's `from` line and time are never in a prompt.
+**What only the sentence in the prompt covers:** a note put in other words, and a name, a host or an amount out of one. No
+rule about words tells the first from a finding that applies the note, which is what a note is for, and none tells a host
+or an amount from code (`ctx.org`, `$1`). Checks that guessed took good findings apart. So the README tells the owner not to
+write in a note what an author must never learn. A note's `from` line and time are never in a prompt.
 
 Failure modes: a notes folder that cannot be read, a file that does not parse, or one that names another repository makes the
 review run without notes and says so in the history (a fixed sentence, never the file's text); the review is never stopped

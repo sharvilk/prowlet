@@ -1725,10 +1725,9 @@ note reads as gone: the safe direction. `prowlet log` shows when a note was kept
 never its text).
 The window, the lists, the chat and the terminal screen show such a finding as set aside, never as standing.
 The notes are private to you: they go to the model with the review's prompts, like the code it reviews, and the model is
-told to apply them and never to quote them. Before anything is posted, six words of a note in a row, or a host, an e-mail
-address, an IP address or an amount of money that a note has, are taken out of every finding, unless the pull request says
-them itself. A note put in other words is not recognised, so **do not write in a note what the author of a pull request
-must never learn**. A review is given at most your newest 50 notes
+told to apply them and never to quote them. Before anything is posted, a quote of a note (six words in a row, or the
+whole of a note of five) is taken out of every finding, unless the pull request says the same. A note put in other words,
+or a name out of it, is not recognised, so **do not write in a note what the author of a pull request must never learn**. A review is given at most your newest 50 notes
 of a repository. If your notes cannot be read, the review runs without them and its history line says so.
 
 ![The Memory page of a repository: a field to keep a new note, four notes with how many reviews were told each, and what a note does](https://raw.githubusercontent.com/sharvilk/prowlet/main/docs/images/memory.jpg)

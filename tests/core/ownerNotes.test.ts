@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 
-import { earlierFindingsOf } from '../../src/core/earlierFindings.js'
+import { earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
 import { OWNER_NOTES_BACKGROUND_USE, OWNER_NOTES_PROCESS_USE } from '../../src/core/prompts.js'
 import {
   crossPrompt,
@@ -284,7 +284,7 @@ const shownIn = (prompt: string, tag: string): { id: string; severity: string }[
 /** A review that runs all ten passes, and the prompt each one was given, by name. */
 async function recordedReview(
   notes?: readonly OwnerNote[],
-  leak?: { title: string; onQuoted: (n: number) => void },
+  leak?: { title: string; onQuoted: (n: number) => void; dismissed?: true },
 ): Promise<Record<string, string>> {
   const seen: Record<string, string> = {}
   const raw = (severity: string, category: string) => ({
@@ -423,6 +423,16 @@ async function recordedReview(
           },
         }),
     ...(leak === undefined ? {} : { onNoteQuoted: leak.onQuoted }),
+    ...(leak?.dismissed !== true
+      ? {}
+      : {
+          dismissed: new Map(
+            ['correctness', 'other'].map((category) => [
+              fingerprintOf('src/a.ts', category, leak.title),
+              { at: 1, severity: 'major', security: false },
+            ]),
+          ),
+        }),
   })
   assert.ok(result.ok, JSON.stringify(result))
   return seen
@@ -471,6 +481,14 @@ describe('the owner’s notes in a review', () => {
       )
       assert.ok(seen[name]?.includes('[removed]'), `${name} sees the gap`)
     }
+  })
+
+  it('leaves the title of a finding the owner dismissed, so the dismissal still reaches it', async () => {
+    const title = `Careful: ${FACT} is a risk`
+    const seen = await recordedReview([NOTE], { title, onQuoted: () => {}, dismissed: true })
+    const [first] = shownIn(seen['cross'] ?? '', 'Findings') as { title?: string; body?: string }[]
+    assert.match(first?.title ?? '', /SQL migrations are applied by hand/)
+    assert.match(first?.body ?? '', /\[removed\]/)
   })
 
   it('never puts a note’s from line or time into any prompt', async () => {

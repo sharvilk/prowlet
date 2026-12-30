@@ -19,9 +19,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   whole change is traced again first, and a large pull request is then not approved.
 - A review that lost a finding no longer reads as if it found nothing, in its title, under "Checked for" or in your
   notice, and a pass that finished but could not be read is no longer said not to have finished.
-- A part of one of your notes no longer reaches a pull request: six words of a note in a row, or a host, an address or an
-  amount of money that only a note has, are taken out of a finding. Before, only a note repeated as a whole was. A note
-  put in other words is not recognised, so do not write in one what a pull request's author must never learn.
+- A quote out of one of your notes is taken out of a finding from six words in a row on; before, only a note repeated as a
+  whole was. A note put in other words, or a name out of it, is not recognised, so do not write in one what a pull
+  request's author must never learn.
 
 ## [0.1.0-beta.28] - 2026-12-29
 

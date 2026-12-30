@@ -315,9 +315,9 @@ told how many and of which kind.
 
 ### A quote of your notes is taken out, a paraphrase is not
 
-The model is told to apply your notes about a repository and never to quote them. Before anything is posted, six words of a
-note in a row, or a host, an address or an amount of money that a note has, are taken out of every finding, unless the pull
-request says them itself. A note put in other words is not recognised, so do not write in a note what the author of a pull
+The model is told to apply your notes about a repository and never to quote them. Before anything is posted, a quote of a
+note (six words in a row, or the whole of a note of five) is taken out of every finding, unless the pull request says the
+same. A note put in other words, or a name out of it, is not recognised, so do not write in a note what the author of a pull
 request must never learn.
 
 **Why.** A rule in your notes is there so that findings repeat it in other words, and no check of words can tell that from a

@@ -98,32 +98,21 @@ describe('a part of a note', () => {
   const NOTE = 'the night job exports the ledger to the bank before six'
 
   it('is a quote from six words in a row on, across punctuation, Markdown and a line break', () => {
-    assert.equal(
-      left('It fails: the night job exports the ledger.', [NOTE]),
-      `It fails: ${NOTE_REMOVED}.`,
-    )
-    assert.equal(
-      left('So the **night job** exports\nthe `ledger`, twice.', [NOTE]),
-      `So ${NOTE_REMOVED}\`, twice.`,
-    )
-    assert.equal(
-      left('Later the ledger (to the bank) before six fails.', [NOTE]),
-      `Later ${NOTE_REMOVED} fails.`,
-    )
-    assert.equal(
-      left('The café is closed on every monday', ['the cafe\u0301 is closed on every monday']),
-      NOTE_REMOVED,
-    )
-  })
-
-  it('is taken out beside a name of the note, whichever comes first', () => {
-    const both = [NOTE, 'It lives on https://bank.acme.example']
-    const body =
-      'If the night job exports the ledger, bank.acme.example fails; bank.acme.example is down.'
-    assert.equal(
-      left(body, both),
-      `If ${NOTE_REMOVED}, ${NOTE_REMOVED} fails; ${NOTE_REMOVED} is down.`,
-    )
+    for (const [body, expected] of [
+      ['It fails: the night job exports the ledger.', 'It fails: [removed].'],
+      ['So the **night job** exports\nthe `ledger`, twice.', 'So [removed]`, twice.'],
+      ['Later the ledger (to the bank) before six fails.', 'Later [removed] fails.'],
+      [
+        'The night job exports the ledger; the night job exports the ledger.',
+        '[removed]; [removed].',
+      ],
+    ] as const) {
+      assert.equal(left(body, [NOTE]), expected)
+    }
+    const accented = left('The café is closed every monday', [
+      'the cafe\u0301 is closed every monday',
+    ])
+    assert.equal(accented, NOTE_REMOVED)
   })
 
   it('is left with five words, or in other words', () => {
@@ -135,10 +124,30 @@ describe('a part of a note', () => {
     }
   })
 
-  it('is left when the pull request has the same words together, and only then', () => {
+  it('is never a path, a command or a long name: each is one word', () => {
+    for (const [note, body] of [
+      [
+        'Use roundMoney from packages/api/src/shared/money.ts',
+        'packages/api/src/shared/money.ts rounds',
+      ],
+      ['Set MAX_ROWS_PER_PAGE_FOR_EXPORT', 'MAX_ROWS_PER_PAGE_FOR_EXPORT is not read'],
+      ['Run npm run test:unit -- --watch=false', 'run test:unit -- --watch=false in CI'],
+      ['Compare with crypto.timingSafeEqual', 'Use crypto.timingSafeEqual'],
+    ] as const) {
+      assert.equal(left(body, [note]), body)
+    }
+  })
+
+  it('is left when it may be said: the same words together in the pull request', () => {
     const body = 'Here the night job exports the ledger twice.'
     assert.equal(left(body, [NOTE], ['+ // the night job exports the ledger']), body)
     assert.notEqual(left(body, [NOTE], ['night job', 'the ledger exports the']), body)
+  })
+
+  it('stays in the title of a finding made before, by which it is known again', () => {
+    const f = finding('f1', { title: `Slow: ${NOTE}`, body: `As ${NOTE}.` })
+    const [out] = createNoteGuard([NOTE], [], (one) => one.title === f.title)([f]).findings
+    assert.deepEqual([out?.title, out?.body], [f.title, `As ${NOTE_REMOVED}.`])
   })
 
   it('takes a suggestion or a diagram whole, so nobody applies code with a hole in it', () => {
@@ -146,65 +155,20 @@ describe('a part of a note', () => {
     const [out] = without([f], [NOTE]).findings
     assert.deepEqual([out?.suggestion, out?.diagram], [null, null])
   })
-})
 
-describe('a name in a note', () => {
-  it('is taken out wherever it stands: hosts, addresses and amounts of money', () => {
-    for (const [note, body, expected] of [
-      [
-        'Logs are at https://logs.acme.example/app?x=1',
-        'It calls logs.acme.example twice',
-        'It calls [removed] twice',
-      ],
-      ['ssh deploy@db1.acme.example', 'reaches db1.acme.example.', 'reaches [removed].'],
-      ['admin panel: panel.acme.prod:8443', 'open panel.acme.prod', 'open [removed]'],
-      [
-        'The console is https://umbrella.sh/login',
-        'umbrella.sh answers 500',
-        '[removed] answers 500',
-      ],
-      ['Ask riley@acme.example first', 'Mail riley@acme.example', 'Mail [removed]'],
-      [
-        'The old host is 10.20.30.40',
-        'It still points at 10.20.30.40',
-        'It still points at [removed]',
-      ],
-      ['Acme pays $40k', 'They pay 40k or $40K a month', 'They pay [removed] or [removed] a month'],
-      [
-        'Bob earns $90,000',
-        'Not 90000, USD 90,000 or $90,000',
-        'Not [removed], [removed] or [removed]',
-      ],
-      [
-        'The fee is 30 euros',
-        'The fee of 30 euros is charged twice',
-        'The fee of [removed] is charged twice',
-      ],
+  it('is looked for in every note, long and short, also where two overlap', () => {
+    const facts = [
+      NOTE,
+      'the release train leaves every second Tuesday at noon',
+      'never page Riley at night',
+      'never page Riley at night before the call',
+    ]
+    for (const [body, expected] of [
+      ['Never page Riley at night: the night job exports the ledger.', '[removed]: [removed].'],
+      ['The release train leaves every second Tuesday.', '[removed].'],
+      ['So never page Riley at night before it is over.', 'So [removed] it is over.'],
     ] as const) {
-      assert.equal(left(body, [note]), expected, note)
-      assert.equal(left(body, [note], [note]), body, `public: ${note}`)
-    }
-  })
-
-  it('is found in cleaned Markdown and as a part of a longer host', () => {
-    assert.equal(
-      left('see my\\-db.acme.example', ['db: https://my-db.acme.example']),
-      'see [removed]',
-    )
-    assert.equal(left('eu.logs.acme.example', ['https://logs.acme.example']), 'eu.[removed]')
-  })
-
-  it('is not what code calls, a file with its line, a version, a duration or a host everybody names', () => {
-    for (const [note, body] of [
-      ['Use logger.info and config.get', '`logger.info` is missing; config.get has the default'],
-      ['Compare with crypto.timingSafeEqual', 'Use crypto.timingSafeEqual'],
-      ['See refund.ts:120 and api.refund.ts:12', 'api.refund.ts and refund.ts:120 differ'],
-      ['Needs node 24.1.0', 'node 24.1.0 has it'],
-      ['Entries live 5m, 100 users a page', '5m is short for 100 users'],
-      ['Follow https://github.com/acme/style', 'imports github.com/acme/api'],
-      ['The fee is $30', 'after 30 seconds'],
-    ] as const) {
-      assert.equal(left(body, [note]), body, note)
+      assert.equal(left(body, facts), expected)
     }
   })
 })

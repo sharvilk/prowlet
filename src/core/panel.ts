@@ -1385,9 +1385,17 @@ async function runPasses(
 
   const memoryText = request.repoMemory?.files ?? []
   const noteFacts = (options.notes?.list ?? []).map((n) => ({ id: n.id, fact: n.fact }))
+  const knownBefore = new Set([
+    ...(options.dismissed?.keys() ?? []),
+    ...(options.earlier ?? []).map((one) => one.key),
+    ...(options.noteAsideEarlier ?? []).map(({ finding: f }) =>
+      fingerprintOf(f.path, f.category, f.title),
+    ),
+  ])
   const withoutNotes = createNoteGuard(
     noteFacts.map((n) => n.fact),
     [request.diff, request.title, request.body, ...request.commitMessages],
+    (finding) => knownBefore.has(fingerprintOf(finding.path, finding.category, finding.title)),
   )
   /** A finder's findings, with any note they repeated taken out (the notes are private to the owner). */
   const keepNotesPrivate = (findings: readonly Finding[]): Finding[] => {
