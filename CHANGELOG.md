@@ -10,6 +10,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Security
+
+- A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
+  that names the package alone.
+
 ### Changed
 
 - A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the

@@ -5,7 +5,16 @@
 // notices when an edit moves a step into the wrong job.
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
@@ -1101,6 +1110,102 @@ describe('release.yml', () => {
       RELEASE,
       /the job output is what ties the published file to the run that scanned it/,
     )
+  })
+
+  describe('the publish job checking the downloaded folder', () => {
+    const script = runScripts(job(RELEASE, 'publish').split('- uses: actions/setup-node')[0] ?? '')
+      .join('\n')
+      .replace(/^ {10}/gm, '')
+    const TARBALL = 'prowlet-1.2.3-beta.4.tgz'
+    const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+    const LINE = `${sha('tarball')}  ${TARBALL}\n`
+
+    /** The check's exit code and words on a folder as verify uploads it, changed by `change`. */
+    async function checked(change: (folder: string) => void = () => {}, expected = sha('tarball')) {
+      const dir = mkdtempSync(join(tmpdir(), 'prowlet-publish-check-'))
+      try {
+        const folder = join(dir, 'release')
+        mkdirSync(folder)
+        writeFileSync(join(folder, TARBALL), 'tarball')
+        writeFileSync(join(folder, 'SHA256SUMS'), LINE)
+        writeFileSync(join(folder, 'NOTES.md'), 'notes\n')
+        change(folder)
+        // an older macOS has no sha256sum; the runner of the publish job has
+        writeFileSync(
+          join(dir, 'sha256sum'),
+          '#!/bin/bash\nPATH="$REAL_PATH"\ncommand -v sha256sum >/dev/null && exec sha256sum "$@"\nexec shasum -a 256 "$@"\n',
+          { mode: 0o755 },
+        )
+        const real = process.env['PATH'] ?? ''
+        const result = await nodeProcesses.run('/bin/bash', ['-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${real}`,
+            REAL_PATH: real,
+            RUNNER_TEMP: dir,
+            GITHUB_REF_NAME: 'v1.2.3-beta.4',
+            EXPECTED_SHA256: expected,
+          },
+          timeoutMs: 20_000,
+        })
+        return { code: 'code' in result.exit ? result.exit.code : null, said: result.stdout }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('passes the folder verify uploads', async () => {
+      const { code: exit, said } = await checked()
+      assert.equal(exit, 0, said)
+    })
+
+    it('refuses any other file, a missing one, and a checksum file that lists anything else', async () => {
+      const add =
+        (name: string, text = 'x') =>
+        (folder: string) =>
+          writeFileSync(join(folder, name), text)
+      const cases: [string, (folder: string) => void][] = [
+        ['a stray file', add('extra.txt')],
+        ['a hidden file', add('.npmrc')],
+        ['a folder', (folder) => mkdirSync(join(folder, 'node_modules'))],
+        ['no notes', (folder) => rmSync(join(folder, 'NOTES.md'))],
+        [
+          'a second file listed and present',
+          (folder) => {
+            add('.npmrc')(folder)
+            add('SHA256SUMS', `${LINE}${sha('x')}  .npmrc\n`)(folder)
+          },
+        ],
+        ['the tarball listed twice', add('SHA256SUMS', LINE + LINE)],
+        ['another name listed', add('SHA256SUMS', `${sha('notes\n')}  NOTES.md\n`)],
+        [
+          'a tarball of another version',
+          (folder) => {
+            rmSync(join(folder, TARBALL))
+            add('prowlet-9.9.9.tgz', 'tarball')(folder)
+            add('SHA256SUMS', `${sha('tarball')}  prowlet-9.9.9.tgz\n`)(folder)
+          },
+        ],
+        [
+          'a link where the notes were',
+          (folder) => {
+            rmSync(join(folder, 'NOTES.md'))
+            symlinkSync(TARBALL, join(folder, 'NOTES.md'))
+          },
+        ],
+      ]
+      for (const [name, change] of cases) {
+        const { code: exit, said } = await checked(change)
+        assert.equal(exit, 1, name)
+        assert.match(said, /not exactly the tarball listed/, name)
+      }
+    })
+
+    it('refuses a tarball that does not hash to what verify computed', async () => {
+      const { code: exit, said } = await checked(undefined, sha('other'))
+      assert.equal(exit, 1)
+      assert.match(said, /not the one verify scanned/)
+    })
   })
 
   it('runs the package gate on the unpacked tarball in verify, with the needles required, before the artifact is uploaded', () => {

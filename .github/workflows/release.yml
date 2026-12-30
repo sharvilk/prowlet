@@ -198,7 +198,9 @@ jobs:
           name: release
           path: ${{ runner.temp }}/release
 
-      - name: Check the tarball against the hash verify computed, and against its checksum file
+      # Nothing but the three files verify uploaded may be in this folder, and the checksum file names the tarball
+      # alone: this runs before any npm, which would read a stray .npmrc or package.json where it runs.
+      - name: Check the folder's files, and the tarball against verify's hash and its checksum file
         env:
           EXPECTED_SHA256: ${{ needs.verify.outputs.tarball_sha256 }}
         run: |
@@ -207,16 +209,19 @@ jobs:
             echo "::error::verify did not hand over a tarball hash"
             exit 1
           fi
+          tarball="prowlet-${GITHUB_REF_NAME#v}.tgz"
+          expected="$(printf '%s\n' NOTES.md SHA256SUMS "$tarball" | LC_ALL=C sort)"
+          present="$(ls -A | LC_ALL=C sort)"
+          odd="$(find . -mindepth 1 ! -type f)"
+          listed="$(sed -E 's/^[0-9a-f]{64}  //' SHA256SUMS)"
+          if [ "$present" != "$expected" ] || [ -n "$odd" ] || [ "$listed" != "$tarball" ]; then
+            echo "::error::the artifact is not exactly the tarball listed in SHA256SUMS"
+            exit 1
+          fi
           sha256sum --check --strict SHA256SUMS
           actual="$(sha256sum prowlet-*.tgz | cut -d ' ' -f 1)"
           if [ "$actual" != "$EXPECTED_SHA256" ]; then
             echo "::error::the tarball is not the one verify scanned (its hash differs from verify's output)"
-            exit 1
-          fi
-          listed="$(sed 's/^[0-9a-f]*  //' SHA256SUMS | sort)"
-          present="$(ls -A | grep -vxE 'SHA256SUMS|NOTES.md' | sort)"
-          if [ -z "$listed" ] || [ "$listed" != "$present" ]; then
-            echo "::error::the artifact is not exactly the tarball listed in SHA256SUMS"
             exit 1
           fi
 

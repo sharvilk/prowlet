@@ -104,7 +104,7 @@ Each of these stops the run before anything reaches npm:
 | Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, through `pnpm stage` |
 | `CHANGELOG.md` has a non-empty section for the version | verify |
 | The `release` environment has the owner as its only required reviewer, "Prevent self-review" off, no admin bypass, deployments limited to the one tag policy `v*.*.*` (a missing environment would let the job run unreviewed, and the approval is the only human step) | release-gate, which publish needs |
-| The artifact is exactly the tarball listed in `SHA256SUMS`, and its SHA-256 equals the hash verify computed after scanning it, so what is published is what was scanned | publish |
+| The artifact holds exactly `prowlet-<version>.tgz`, `SHA256SUMS` (one line, naming that tarball) and `NOTES.md`, checked before any npm runs, and the tarball's SHA-256 equals the hash verify computed after scanning it, so what is published is what was scanned | publish |
 | The tarball's own `package.json` is `prowlet`, not private, at the tag's version, with the repository URL of this repository | publish |
 | The registry answers a clean 404 for that version (any other answer, a 5xx or a timeout included, stops the run) | publish |
 | A version with a suffix (`-beta.3`) is published on `beta`, never with `--tag latest`; `latest` follows it only while `latest` is itself a beta | publish |
