@@ -3,14 +3,12 @@
 /* A list screen fills the height under its title: what stands over the columns keeps its size, the columns take the
    rest, and the rows scroll inside their card under the column headings. */
 main:has(> .columns > .column-main > .lcard),
-main:has(> .split),
 main:has(> .lcard) {
   display: flex;
   flex-direction: column;
   gap: var(--space-10);
 }
-main:has(.lcard) > *,
-main:has(> .split) > * {
+main:has(.lcard) > * {
   flex: none;
   max-width: none;
 }
@@ -70,10 +68,6 @@ h1.lh {
   gap: var(--space-8);
   padding: var(--space-10) var(--space-12);
   border-bottom: 1px solid var(--line);
-}
-.ltools.lbare {
-  padding: 0;
-  border: 0;
 }
 .chips {
   display: flex;
@@ -616,16 +610,41 @@ h1.lh {
   background: var(--pink-strong);
 }
 
-/* A group's page: its pull requests as cards, and the preview of the selected one. */
-main:has(> .split) > .split {
-  flex: 1 1 0;
-  min-height: 360px;
-}
+/* A group's page: its pull requests as cards, and the preview of the selected one, both inside the main card. */
 .split {
   display: grid;
-  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-10);
+}
+.split > .gcol {
+  padding: var(--space-8) var(--space-10);
+}
+.split > .preview {
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+/* a narrow card has the preview under the rows, and scrolls them as one */
+@container (max-width: 640px) {
+  .split {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .split > * {
+    flex: none;
+  }
+  .split .lscroll,
+  .split .pv-body {
+    overflow: visible;
+  }
+  .split > .preview {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
 }
 .gcol {
   display: flex;
@@ -870,19 +889,16 @@ p.pv-meta {
 
 /* Under 900 px the side column goes under the list and the page's own area scrolls them both. */
 @media (max-width: 899px) {
-  main:has(.lcard) > .columns,
-  main:has(> .split) > .split {
+  main:has(.lcard) > .columns {
     flex: none;
     min-height: 0;
     grid-template-rows: auto;
-  }
-  .split {
-    grid-template-columns: minmax(0, 1fr);
   }
   .column-main > .lcard {
     flex: none;
   }
   .lcard,
+  .split,
   .lscroll,
   .column-side,
   .pv-body {

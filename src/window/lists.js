@@ -900,44 +900,48 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
         twoKinds(),
       ),
     ]
-  return [
-    title,
-    figures,
-    h(
-      'div',
-      { class: 'ltools lbare' },
-      chipRow(
-        'Filter by repository',
-        chip('All repositories', doc.total, 'repo:', ui.repo === null),
-        repoChips(doc, ui),
-      ),
+  const list = h(
+    'section',
+    { class: 'gcol', 'aria-label': name },
+    note(
+      doc.part === 'draft'
+        ? 'Oldest first. A draft is grouped by its worst finding.'
+        : 'Oldest first.',
     ),
     h(
       'div',
-      { class: 'split' },
+      { class: 'lscroll', 'data-scroll': 'group' },
+      rows.length === 0
+        ? note('Nothing matches this filter.')
+        : h(
+            'ul',
+            { class: 'gcards' },
+            rows.map((r) => groupCard(r, now, on !== null && r.id === on.id, ui)),
+          ),
+    ),
+    cutLine(doc.rows.length, doc.total),
+    h('p', { class: 'lnote quiet keys' }, GROUP_KEYS_HINT),
+  )
+  // the same two columns as every list: the rows and the preview share the main card
+  return [
+    title,
+    figures,
+    columns(
       h(
         'section',
-        { class: 'gcol', 'aria-label': name },
-        note(
-          doc.part === 'draft'
-            ? 'Oldest first. A draft is grouped by its worst finding.'
-            : 'Oldest first.',
-        ),
+        { class: 'card lcard', 'aria-label': name },
         h(
           'div',
-          { class: 'lscroll', 'data-scroll': 'group' },
-          rows.length === 0
-            ? note('Nothing matches this filter.')
-            : h(
-                'ul',
-                { class: 'gcards' },
-                rows.map((r) => groupCard(r, now, on !== null && r.id === on.id, ui)),
-              ),
+          { class: 'ltools' },
+          chipRow(
+            'Filter by repository',
+            chip('All repositories', doc.total, 'repo:', ui.repo === null),
+            repoChips(doc, ui),
+          ),
         ),
-        cutLine(doc.rows.length, doc.total),
-        h('p', { class: 'lnote quiet keys' }, GROUP_KEYS_HINT),
+        h('div', { class: 'split' }, list, previewPanel(on, now)),
       ),
-      previewPanel(on, now),
+      twoKinds(),
     ),
   ]
 }

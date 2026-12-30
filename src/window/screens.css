@@ -676,19 +676,6 @@ dialog.palette .palette-keys {
   }
 }
 @media (max-width: 1099px) {
-  main > .columns:has(.act),
-  main > .columns:has(.attempts) {
-    flex: none;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto;
-  }
-  .attempts {
-    max-height: 420px;
-  }
-  main > .columns:has(.act) .table-card {
-    max-height: 100%;
-    flex: none;
-  }
   .set-grid {
     grid-template-columns: minmax(0, 1fr);
   }
