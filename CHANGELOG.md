@@ -20,8 +20,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   Home's tabs. Drafts ready, Blockers, Your call, Changes asked, No findings, Failed and Your own are there only while
   they hold something or are open, and a repository only while something of it waits or finished. The results stand in
   one order: Commented, Approved, Changes asked, No findings, Failed.
-- Each list of what ended has figures for what became of its pull requests, each pull request counted once. A cost that
-  is only part of the whole shows a plus, and says why on hover.
+- Each list of what ended has four figures over it: what became of its pull requests, or how many reviews there were and
+  what they used. A figure of pull requests counts each one once. A cost that is only part of the whole shows a plus, and
+  says why on hover.
 - "Why not approved", beside the Approved list, counts each pull request once, by its newest comment, leaves out one
   approved since, and gives each reason by itself.
 - The status bar says only what is news: no failed jobs of all time, no "Updated just now" or "Usage limit clear", and
