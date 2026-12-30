@@ -32,6 +32,7 @@ import {
   givesUp,
   nextRefusedCheck,
   requestStandingFromRecord,
+  sameBase,
   settleIfGone,
 } from './changeRequests.js'
 import type { ClearWhy, RequestStepFacts } from './changeRequests.js'
@@ -129,6 +130,8 @@ async function evidenceOf(
     ) {
       return 'none'
     }
+    // nor does a review of the diff against another branch than the one it is to merge into now
+    if (!sameBase(record.coverage.baseRef, pull.baseRef)) return 'none'
     // a note counts only while it still exists and a review is given it; unreadable notes count for nothing
     const noted = record.findings.some((finding) => finding.noteAside !== undefined)
     const noteIds = noted ? await env.approval.readNoteIds(row.repo) : null

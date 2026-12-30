@@ -231,6 +231,7 @@ function coverageOf(
   foldDuplicates: boolean | undefined,
   scan: ScanStops | undefined,
   handedOver: boolean,
+  baseRef: string,
 ): KeptCoverage {
   const { coverage } = panel
   const opened = new Set(panel.openedNotReviewed ?? [])
@@ -241,6 +242,8 @@ function coverageOf(
     paths(list.filter((path) => !elsewhere.has(path)))
   return {
     verdictsKept: true,
+    // only as it is: a cleaned name could read as another branch
+    ...(baseRef && cleanForRecord(baseRef) === baseRef ? { baseRef } : {}),
     ...(handedOver ? { handedOver: true as const } : {}),
     ...(panel.textHash === undefined ? {} : { textHash: panel.textHash }),
     ...answeredFixedOf(panel),
@@ -346,6 +349,7 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
       input.foldDuplicates,
       step.scan,
       handedToOwner(step) || step.scanHeld === true,
+      job.baseRef,
     ),
     lenses: lensesOf(panel),
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined, step.requested === true),

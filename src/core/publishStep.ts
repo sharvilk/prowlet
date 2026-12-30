@@ -50,6 +50,7 @@ import {
   findOwnRequestReview,
   fixedKeysAfter,
   mayTakeBack,
+  sameBase,
   lookOwnRequestReview,
   requestStandingFromPanel,
 } from './changeRequests.js'
@@ -1701,6 +1702,8 @@ async function takeBackRequest(
     if (live === null || live.state !== 'open' || live.merged || live.headSha !== job.headSha) {
       return false
     }
+    // nor on a review of the diff against the branch it was to merge into before
+    if (!sameBase(job.baseRef, live.baseRef)) return false
     // nor on a commit that a review already on the pull request says the scan matched
     if (input.state.login === null) return false
     const seen = await findViewerReviews(

@@ -893,6 +893,9 @@ dismiss the findings it rests on, and when you turn the repository's `request_ch
 `config.toml`. Closing the pull request without merging takes nothing back: a closed pull request cannot merge, and if it
 is reopened at the same commit the request still stands. PRowlet keeps watching it for `keep_review_days`; after that it
 stops and leaves the request on GitHub for you to dismiss.
+It is taken back on a later review only when that review read the pull request against the base branch it has now. After
+a retarget, a review of the old branch takes nothing back, and a change of branch alone queues no review: push a commit,
+or ask with `prowlet review`.
 A new push to a pull request PRowlet holds a request on is reviewed again after the quiet period even where
 `[rereview] on_new_commits` is off, so the author can lift the request by fixing it. A request is never taken back on a
 guess: a finding that merely stops appearing keeps it.

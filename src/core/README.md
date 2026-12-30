@@ -4422,7 +4422,12 @@ author and no "the author has not seen it", and says PRowlet may have requested 
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
 the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
 review's deeper reading was not started and left unfinished, and the safety scan did not match the commit (the stored
-records, and the scan sentence on a review of that commit). The publish step fills it from the review it is writing up,
+records, and the scan sentence on a review of that commit). The review must also have read the pull request against the
+base branch it has now (`sameBase`): the record keeps it as `coverage.baseRef`, the publish step compares the job's with
+the one it reads right before the take-back, and a branch that is not known (a record made before it was kept) is another
+one. A base that was changed and changed back is the same one. **A change of base alone queues nothing for a request**
+(only an approval is followed up for it), so after a retarget with no new commit the request stands until a new commit,
+a review you ask for, or the pull request ends. The publish step fills it from the review it is writing up,
 the pass from the newest stored record (`asksInRecord`, `deepReadFailed`). So a later review that fixes the old problem
 and finds a new one leaves the request standing, on every pass, until that one is fixed or dismissed too.
 
