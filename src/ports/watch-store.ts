@@ -3467,11 +3467,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           now,
           id,
         )
-        run(
-          `INSERT INTO review_days (day, started) VALUES (?, 0)
-           ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
-          day,
-        )
+        // a review the breaker gives back that used the seat stays on the day's count
+        if (give === 0 || limit?.seatSpent !== true) {
+          run(
+            `INSERT INTO review_days (day, started) VALUES (?, 0)
+             ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
+            day,
+          )
+        }
         if (give === 0 || limit === undefined) return 'requeued'
         const row = get('SELECT attempts FROM jobs WHERE id = ?', id)
         if (row === undefined || (row['attempts'] as number) < limit.maxAttempts) return 'requeued'

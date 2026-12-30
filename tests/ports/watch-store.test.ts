@@ -713,6 +713,30 @@ describe('the queue', () => {
     }
   })
 
+  // What a claimed review leaves on the day's count when it goes back.
+  //
+  // | sent back by   | the run cost something | the day's count |
+  // | -------------- | ---------------------- | --------------- |
+  // | a stop         | either                 | taken back      |
+  // | the breaker    | no                     | taken back      |
+  // | the breaker    | yes                    | stays           |
+  it('keeps a review the breaker gives back on the day’s count when it used the seat', async () => {
+    const limit = (seatSpent: boolean) => ({ maxAttempts: 3, reason: 'engine', seatSpent })
+    for (const [rotate, spent, left] of [
+      [false, true, 0],
+      [true, false, 0],
+      [true, true, 1],
+    ] as const) {
+      const store = await openWatchStore(':memory:')
+      store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+      const claimed = store.claimNext(1)!
+      store.addReviews('day', 1)
+      store.abandonClaim(claimed.id, 2, 'day', rotate, limit(spent))
+      assert.equal(store.reviewsOn('day'), left, `${rotate} ${spent}`)
+      store.close()
+    }
+  })
+
   it('takes the interrupted reviews back off the day they were counted on when given the day', async () => {
     const store = await openWatchStore(':memory:')
     store.saveCheck(check({ number: 1 }), job({ number: 1 }))

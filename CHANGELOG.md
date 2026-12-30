@@ -59,6 +59,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A review that PRowlet puts back after repeated failures now counts towards the daily cap when it used your Claude seat.
+
 - A pull request that can no longer be read, with a request for changes of PRowlet's own on it, is looked at less and
   less often (up to once an hour) instead of at every pass.
 

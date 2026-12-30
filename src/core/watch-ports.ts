@@ -955,7 +955,8 @@ export type WatchStore = NotificationStore & {
   ): boolean
   /**
    * A claimed job whose review was stopped from outside (not its fault, not the seat's): back to
-   * queued with no attempt counted, and the review taken back off `day`'s count, in one transaction.
+   * queued with no attempt counted, and the review taken back off `day`'s count, in one transaction. With `rotate` and
+   * `limit.seatSpent` (the breaker gives back a run that cost something) the review stays on the day's count.
    * With `rotate` (the circuit breaker gave it back after it failed) the job also goes behind the others in the queue,
    * and the give-back is remembered: from the second one in a row an attempt is counted when a review of some job
    * finished (the `lastReview` time) after this job's `last_failed_at` (its last failure, give-back, unanswered claim or moved review), which proves the fault is this job's and not shared;
