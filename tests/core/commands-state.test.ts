@@ -3172,6 +3172,33 @@ describe('what the owner sees of a usage limit', () => {
     assert.ok(!(outputs[0] as string).includes('OVERWRITTEN\n  next'))
   })
 
+  it('status cleans the line of a failure kept before the output was cleaned', async () => {
+    const h = harness()
+    const tail = { ...kept.tail, stderr: 'cannot read /Users/morgan/work/x.ts' }
+    store.patchState({ lastUnrecognisedFailure: { ...kept, tail } })
+    const status = (await h.run('status')).out
+    assert.match(status, /last error .*cannot read REDACTED-home-path\n/)
+    assert.ok(!status.includes('morgan'))
+  })
+
+  it('log --failure cleans output kept before it was cleaned', async () => {
+    const h = harness()
+    const tail = { ...kept.tail, stdout: 'on Morgans-MacBook-Pro' }
+    store.patchState({ lastUnrecognisedFailure: { ...kept, tail } })
+    const log = (await h.run('log', '--failure')).out
+    assert.ok(log.includes('on REDACTED-computer-name'), log)
+    assert.ok(!log.includes('Morgan'))
+  })
+
+  it('log cleans a line of the history', async () => {
+    const h = harness()
+    const detail = 'cannot read /Users/morgan/work/x.ts'
+    store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail }, T0)
+    const log = (await h.run('log')).out
+    assert.ok(log.includes('cannot read REDACTED-home-path'), log)
+    assert.ok(!log.includes('morgan'))
+  })
+
   it('status and log say so when nothing was kept, and a damaged value reads as nothing', async () => {
     const h = harness()
     assert.ok(!(await h.run('status')).out.includes('last error'))

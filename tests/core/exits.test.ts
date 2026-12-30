@@ -33,6 +33,11 @@ describe('nothing of a computer leaves by the other exits', () => {
     clean(JSON.stringify(answerTail(LEAK)))
   })
 
+  it('a colour code in the kept output of a failure is no cover for a name', () => {
+    const esc = String.fromCharCode(27)
+    clean(cleanTail(`${esc}[31mMorgans-MacBook-Pro${esc}[0m`, 4000))
+  })
+
   it('the line of a retention sweep that failed', () => {
     const said: string[] = []
     createRetentionSweeper({

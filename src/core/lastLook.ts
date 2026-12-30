@@ -15,10 +15,10 @@ export const LAST_LOOK_REFUSED =
   'a comment in the review was on a full path of a computer, so nothing was sent to GitHub'
 
 /**
- * A path no diff holds: a repository's own paths are relative. Only such a comment path refuses a write; any
- * other is a file of the pull request, which GitHub already shows.
+ * A rooted path, which no diff holds: a repository's own paths are relative. Only such a comment path refuses a
+ * write; any other, `C:\...` included, can be a file of the pull request, which GitHub already shows.
  */
-export const refusedPath = (path: string): boolean => /^(?:\/|[A-Za-z]:\\)/.test(path)
+export const refusedPath = (path: string): boolean => path.startsWith('/')
 
 /** The pull request a write was for. */
 export type LookedAt = { repo: string; number: number }

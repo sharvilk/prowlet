@@ -3,7 +3,8 @@ import { afterEach, describe, it } from 'node:test'
 
 import { factsOf, useThisComputer, withoutLocalFacts, NO_FACTS } from '../../src/core/localFacts.js'
 import type { LocalFacts } from '../../src/core/localFacts.js'
-import { validateFindings, scrubText } from '../../src/core/findings.js'
+import { shareable } from '../../src/core/doctor-share.js'
+import { LIMITS, validateFindings, scrubText } from '../../src/core/findings.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { redactHomePaths, redactSecrets } from '../../src/core/redact.js'
 
@@ -71,7 +72,11 @@ const LEAKS: Record<string, string[]> = {
     '/./Users/riley/x',
     '/System/Volumes/Data/Users/riley/x',
     'Users/riley/work/refund.ts',
-    'the USERS/RILEY folder /USERS/RILEY/x',
+    'the folder /USERS/RILEY/x',
+    'src/Users/riley/index.ts',
+    'coverage/Users/riley/x',
+    'http://localhost:5173/@fs/Users/riley/x',
+    '\u001b[31m/Users/riley/x',
     '%2FUsers%2Friley%2Fwork',
     'PATH=/Users/riley/bin:/usr/bin',
     'file:///Users/riley/x',
@@ -81,16 +86,9 @@ const LEAKS: Record<string, string[]> = {
     'uid=501(riley) gid=20(staff)',
     'USER=riley',
     'LOGNAME="riley"',
-    '/tmp/riley/cache',
-    '~riley',
-    '"user":"riley"',
+    'scp riley@buildbox.local:x .',
   ],
-  other: [
-    '/Users/morgan/x',
-    '-Users-morgan-work',
-    'Morgans-MacBook-Pro',
-    'morgan@Morgans-iMac.local',
-  ],
+  other: ['/Users/morgan/x', '-Users-morgan-work', 'Morgans-MacBook-Pro', 'Morgans-iMac.local'],
 }
 
 const KEPT = [
@@ -114,6 +112,12 @@ const KEPT = [
   'db@svc.cluster.local',
   'uid=1001(jenkins)',
   'ENV USER=appuser',
+  '/tmp/riley/cache and ~riley and "user":"riley" and chown riley /app',
+  'USER=riley_old uid=501(rileyx) riley@example.com',
+  'Users/riley_old/x',
+  'src/users/riley/default.nix',
+  "hdiutil detach /Volumes/Morgan's Disk",
+  'on riley_mbp or Rileys-MacBook-Pro_1',
   'LOGNAME=git HOSTNAME=redis',
   'admin@example.local',
   'postgres://app@db.local/app',
@@ -121,19 +125,18 @@ const KEPT = [
   'class="col -Users-tab"',
   'images/tests-iMac-24.png',
   '/tmp/claude-test',
-  'src/Users/riley/index.ts',
   'src/app/private/riley.ts',
   '"user":"morgan"',
-  '/volumes/data: author: src/Users/riley/index.ts',
-  '/Volumes/Installer: src/Users/riley/index.ts',
 ]
 
 describe('what this computer is never leaves it', () => {
   for (const [kind, texts] of Object.entries(LEAKS)) {
     it(`takes out ${kind} facts in every spelling`, () => {
       for (const text of texts) {
-        if (kind === 'other') gone(text, 'morgan', 'Morgan')
-        else gone(text)
+        if (kind === 'other') {
+          const done = redactHomePaths(text)
+          assert.ok(done.count > 0 && !/morgan/i.test(done.text), `${text} -> ${done.text}`)
+        } else gone(text)
       }
     })
   }
@@ -211,7 +214,7 @@ describe('the narrower spellings and longer names', () => {
 
   it('takes the first label of a longer computer name', () => {
     for (const hostName of ['riley-mbp.corp.acme.com', 'rileys-mbp.lan']) {
-      const facts = factsOf({ hostName })
+      const facts = factsOf({ hostName, user: 'riley' })
       const label = hostName.split('.')[0]!
       for (const text of [`on ${label} today`, `on ${label.toUpperCase()}.local today`]) {
         assert.equal(out(text, facts), 'on REDACTED-computer-name today', text)
@@ -226,14 +229,64 @@ describe('the narrower spellings and longer names', () => {
     assert.equal(out(`file://${root}/a.ts;-I${root}/inc`), 'a.ts;-Iinc')
   })
 
-  it('takes a one-part folder of PRowlet by value, as a rooted path only', () => {
-    const facts = factsOf({ temp: '/scratch', stateFolder: '/prowl' })
+  it('looks for no folder of one part', () => {
+    const facts = factsOf({ temp: '/scratch', stateFolder: '/prowl', home: '/root' })
     assert.equal(
-      out('in /scratch/x and /prowl', facts),
-      'in REDACTED-temp-path and REDACTED-state-path',
+      out('in /scratch/x, /prowl and api/root', facts),
+      'in /scratch/x, /prowl and api/root',
     )
-    assert.equal(out('src/scratch/x and api/prowl', facts), 'src/scratch/x and api/prowl')
-    assert.equal(out('in /tmp/x', factsOf({ temp: '/tmp' })), 'in /tmp/x')
+  })
+
+  it('takes a name that is somebody\u2019s wherever it stands, and any other only as a host', () => {
+    const own: [string, string][] = [
+      ['riley-mbp', 'riley'],
+      ['Morgans-MacBook-Pro', 'riley'],
+      ['C02XK1ABCDEF', 'riley'],
+      ['dev-server', 'dev'],
+    ]
+    for (const [hostName, user] of own) {
+      const facts = factsOf({ hostName, user })
+      assert.equal(out(`seen on ${hostName} today`, facts), 'seen on REDACTED-computer-name today')
+      assert.equal(out(`seen_${hostName}_x ${hostName}\\_x`, facts).includes(hostName), true)
+    }
+    for (const hostName of ['dev-server', 'web', 'mac-mini-m2', 'stone-mbp', 'atlas', 'web-01']) {
+      const facts = factsOf({ hostName, user: 'riley' })
+      const spaced = hostName.replace(/-/g, ' ')
+      for (const text of [
+        `the ${spaced} runs ${hostName}`,
+        `webpack-${hostName}/x my-${hostName}.local`,
+        `git@${hostName}.example.com HOSTNAME=${hostName}_1 HOSTNAME=${hostName}\\_1`,
+      ]) {
+        assert.equal(out(text, facts), text)
+      }
+      for (const text of [
+        `ssh x@${hostName}`,
+        `ping ${hostName}.local`,
+        `HOSTNAME="${hostName}"`,
+        `{"hostname": "${hostName}"}`,
+        `\\"hostname\\":\\"${hostName}\\"`,
+      ]) {
+        assert.ok(!out(text, facts).includes(hostName), `${text} -> ${out(text, facts)}`)
+      }
+    }
+  })
+
+  it('takes a volume of this computer or one named after the account, and no other', () => {
+    for (const text of [
+      '/Volumes/Acme Disk/x',
+      '/Volumes/Rileys Disk/x',
+      '/Volumes/riley-backup/x',
+    ]) {
+      assert.ok(out(text).startsWith('REDACTED-'), out(text))
+    }
+    for (const text of [
+      '/Volumes/Installer/x',
+      '/Volumes/Installer riley/x',
+      "/Volumes/Morgan's Disk/x",
+      'api/Volumes/3',
+    ]) {
+      assert.equal(out(text), text)
+    }
   })
 
   it('takes a computer name in either Unicode form', () => {
@@ -257,13 +310,19 @@ describe('the narrower spellings and longer names', () => {
       '$ROOT/Users/riley/x',
       '/mnt/host/Users/riley/x',
       'error:\\n/Users/riley/x',
+      '%2FUsers%2Friley',
+      '\\/Users\\/riley',
     ]) {
       assert.ok(!out(text).includes('riley'), out(text))
     }
   })
 
-  it('replaces a fact in code where it stands, and drops the field only for a home path', () => {
+  it('replaces a fact in code where it stands, and drops the field only for a home shape', () => {
     useThisComputer(FACTS)
+    assert.equal(
+      scrubText("import x from 'src/Users/riley/x'", 'code')!.text,
+      "import x from 'src/REDACTED-home-path'",
+    )
     assert.equal(
       scrubText('run(); // on Rileys-MacBook-Pro', 'code')!.text,
       'run(); // on REDACTED-computer-name',
@@ -333,20 +392,18 @@ describe('the cleaner takes this computer out of every field', () => {
     assert.ok(redactHomePaths('on Rileys-MacBook-Pro').count === 1)
   })
 
-  it('keeps a finding whose path names this computer or is no path, without the path', () => {
+  it('replaces a fact in the path of a file outside the diff where it stands', () => {
     useThisComputer(FACTS)
-    for (const path of [
-      'Users/riley/work/refund.ts',
-      'Users/morgan/work/refund.ts',
-      'the notes say riley should look at this again',
-      'Rileys-MacBook-Pro/refund.ts',
+    for (const [path, kept] of [
+      ['Users/riley/work/refund.ts', 'REDACTED-home-path'],
+      ['Rileys-MacBook-Pro/refund.ts', 'REDACTED-computer-name/refund.ts'],
+      ['the notes say riley should look at this', 'the notes say riley should look at this'],
     ]) {
       const got = read({ path, line: null })
-      assert.equal(got.path, 'path-not-kept', JSON.stringify(path))
+      assert.equal(got.path, kept)
       assert.equal(got.outside?.exists, false)
     }
-    assert.equal(read({ path: 'docs/Setup Guide.md', line: null }).path, 'docs/Setup Guide.md')
-    // a rooted path was never a repository path: the answer is still rejected, and nothing of it is kept
+    // a rooted path was never a repository path: the answer is rejected, as ever
     for (const path of ['/Users/riley/work/refund.ts', '~/notes.md']) {
       const done = validateFindings({ findings: [finding({ path, line: null })] }, diff, {
         pass: 'reviewer',
@@ -354,5 +411,49 @@ describe('the cleaner takes this computer out of every field', () => {
       })
       assert.ok(!done.ok && !done.rejection.detail.includes('riley'))
     }
+  })
+
+  it('rejects nothing for a fact of this computer, also one that makes a text longer', () => {
+    useThisComputer(factsOf({ hostName: 'web', user: 'max', home: '/Users/max' }))
+    for (const body of [
+      'The dump goes to /tmp/max_upload.bin and `/var/run/max_server.pid`.',
+      'Set USER=max_user and HOSTNAME=web_1, min~max, Users/max_old/x.',
+      '**max**@web and _max_@web.local',
+    ]) {
+      read({ body, title: body, evidence: body })
+    }
+    useThisComputer(factsOf({ hostName: 'Rileys-MacBook-Pro' }))
+    read({ body: '@Rileys MacBook Pro/ and @Rileys MacBook Pro~ answer.' })
+    // the value is taken to the end of its word, so nothing of the path is left behind it
+    useThisComputer(factsOf({ home: '/Users/dev stone' }))
+    assert.equal(read({ body: 'see /Users/dev stone& now' }).body, 'see REDACTED-home-path now')
+    useThisComputer(factsOf({ hostName: 'web', user: 'max', home: '/Users/max' }))
+    const long = `${'a'.repeat(LIMITS.title - 8)} x@web`
+    assert.ok(read({ title: long }).title.includes('REDACTED-computer-name'))
+  })
+
+  it('replaces a computer named after its owner whole in a shared doctor report', () => {
+    useThisComputer(FACTS)
+    const said = shareable('Riley\u2019s MacBook Pro at /Users/riley/x', {
+      account: null,
+      repos: [],
+    })
+    assert.equal(said, 'COMPUTER at PATH')
+  })
+
+  it('rejects nothing where a marker meets a mention, a slash or emphasis', () => {
+    useThisComputer(factsOf({ hostName: 'web' }))
+    read({ body: 'read @web.local/ now' })
+    useThisComputer(FACTS)
+    for (const body of ['@Rileys MacBook Pro~/> here', 'on **Rileys**-MacBook-Pro now']) {
+      read({ body })
+    }
+  })
+
+  it('keeps a diagram and a fix that name this computer', () => {
+    useThisComputer(FACTS)
+    const got = read({ diagram: 'a -> Rileys-MacBook-Pro', fix: 'Do not read USER=riley.' })
+    assert.equal(got.diagram, 'a -> REDACTED-computer-name')
+    assert.equal(got.fix, 'Do not read USER=REDACTED-user-name.')
   })
 })

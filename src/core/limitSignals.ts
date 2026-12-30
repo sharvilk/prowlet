@@ -16,6 +16,7 @@
 
 import type { Ran } from './ports.js'
 import { stripHidden } from './markup.js'
+import { plainText } from './lookupText.js'
 import { scrubRaw } from './redact.js'
 import type { UnrecognisedFailure } from './watch-types.js'
 
@@ -119,14 +120,15 @@ export type FailureTail = {
 }
 
 /**
- * Carriage returns become line feeds, then invisible and control characters go (a terminal or a
+ * Colour codes go and carriage returns become line feeds, then invisible and control characters go (a terminal or a
  * bidirectional override would act on them; the same set `markup.ts` strips from prose, which keeps
  * tab and line feed), then
  * secrets redacted, and only then cut: a token at the cut is redacted whole before it is shortened.
  */
 function scrub(text: string): string {
-  // A carriage return would send the cursor back to the start of the line on a terminal; it becomes a line break.
-  return scrubRaw(stripHidden(text.replace(/\r\n?/g, '\n')).text)
+  // Colour codes go whole, so none is left glued to a name; a carriage return would send the cursor back to
+  // the start of the line on a terminal, so it becomes a line break.
+  return scrubRaw(stripHidden(plainText(text)).text)
 }
 
 /** The last `limit` characters of the cleaned text. */

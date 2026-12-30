@@ -4,7 +4,7 @@
 // carries whatever the model was shown.
 //
 //   text ─► private key blocks ─► known token shapes ─► credentials in a URL ─► key = value pairs
-//   text ─► local facts (localFacts.ts)      each hit becomes REDACTED-kind and is counted
+//   text ─► local facts (localFacts.ts) ─► home-folder paths      each hit becomes REDACTED-kind and is counted
 //
 // Secrets and home paths are separate steps with separate counts: a secret in a finding means the model
 // had something it should never have had, while a home path is often only a route such as `/users/42`.
@@ -29,7 +29,7 @@
 // inner name from matching. A count above zero is a signal worth a look, because the model should rarely
 // have a secret to quote; it is recorded and shown to the owner, and the review goes on.
 
-import { thisComputer, withoutLocalFacts } from './localFacts.js'
+import { LOCAL_KINDS, thisComputer, withoutLocalFacts } from './localFacts.js'
 
 /** How many values were replaced by each kind of marker (`secret`, `github-token`, `home-path`, ...). */
 export type RedactionKinds = Record<string, number>
@@ -44,6 +44,35 @@ export function addKinds(a: RedactionKinds, b: RedactionKinds): RedactionKinds {
 }
 
 const mark = (kind: string): string => `REDACTED-${kind}`
+
+// Where the home folder is named. Each pattern takes the path to the end of its word; a name in
+// /Users/<name> or /home/<name> may hold up to three words with spaces when a "/" follows them.
+const TAIL = String.raw`[^\s'"\x60<>)\]]`
+const POSIX_WORD = String.raw`[^\s/\\'"\x60<>)\]]+`
+const WIN_WORD = String.raw`[^\s\\/'"\x60<>)\]]+`
+const POSIX_NAME = String.raw`(?:${POSIX_WORD}(?: ${POSIX_WORD}){1,2}(?=/)|${POSIX_WORD})`
+const WIN_NAME = String.raw`(?:${WIN_WORD}(?: ${WIN_WORD}){1,2}(?=[\\/])|${WIN_WORD})`
+// A doubled leading slash (`//Users/name`) is the same path as `/Users/name`; only a slash glued to a
+// word (`a//Users`) is a folder of something else.
+const POSIX_START = String.raw`(?:file://(?:localhost)?|(?<![\w.~-])(?<![\w.~-]/)(?:/(?=/))?)`
+
+const HOME_PATHS: readonly RegExp[] = [
+  // C:\Users\name, C:/Users/name, file:///C:/Users/name
+  new RegExp(String.raw`(?:file:///)?[A-Za-z]:[\\/]Users[\\/]${WIN_NAME}(?:[\\/]${TAIL}*)?`, 'gi'),
+  // /Users/name, /home/name (also with extra slashes before the name), also as file:///Users/name, in any letter case
+  new RegExp(String.raw`${POSIX_START}/(?:users|home)/+${POSIX_NAME}(?:/${TAIL}*)?`, 'gi'),
+  new RegExp(String.raw`${POSIX_START}/root/${TAIL}+`, 'gi'),
+  // ~/anything and ~name/anything
+  new RegExp(String.raw`(?<![\w.~/\\-])~(?:[A-Za-z_][\w.-]*)?/${TAIL}+`, 'g'),
+  // $HOME/x, ${HOME}/x, %USERPROFILE%, %HOMEDRIVE%%HOMEPATH%
+  new RegExp(String.raw`(?<![\w$])\$(?:HOME\b|\{HOME\})[\\/]${TAIL}+`, 'gi'),
+  new RegExp(
+    String.raw`%(?:USERPROFILE|HOMEDRIVE|HOMEPATH)%(?:%HOMEPATH%)?(?:[\\/]${TAIL}*)?`,
+    'gi',
+  ),
+]
+
+const HOME_MARK = mark('home-path')
 
 type Rule = {
   kind: string
@@ -260,6 +289,8 @@ const MARKERS: ReadonlySet<string> = new Set([
   ...RULES.map((rule) => mark(rule.kind)),
   mark('aws-secret-key'),
   mark('secret'),
+  // a value that is already a marker of a local fact is left as it is
+  ...LOCAL_KINDS.map(mark),
 ])
 
 function replaceAll(text: string, { pattern, kind, needsTail }: Rule): Redacted {
@@ -372,17 +403,38 @@ export const redactShapes = (input: string): Redacted => untilStable(input, reda
 /** Text a program wrote (an error, a failure's tail) with no secret and nothing of this computer. */
 export const scrubRaw = (input: string): string => redactHomePaths(redactSecrets(input).text).text
 
-/** True when the text names something local: a path in a home folder, or another fact of a computer. */
+/** True when the text names a path in a home folder, by shape: of any computer, this one's facts aside. */
 export function hasHomePath(text: string): boolean {
-  return redactHomePaths(text).count > 0
+  return HOME_PATHS.some((pattern) =>
+    new RegExp(pattern.source, pattern.flags.replace('g', '')).test(text),
+  )
+}
+
+/** Replaces home-folder paths of any computer (`/Users/name/...`, `~/...`, `$HOME/...`) with a marker. */
+export function redactHomeShapes(input: string): Redacted {
+  let text = input
+  let count = 0
+  for (const pattern of HOME_PATHS) {
+    text = text.replace(pattern, () => {
+      count++
+      return HOME_MARK
+    })
+  }
+  return { text, count, kinds: count === 0 ? {} : { 'home-path': count } }
 }
 
 /**
- * Takes this computer's facts out (localFacts.ts): home, temporary and volume paths, the computer's name,
- * the account name. A file of a review checkout becomes its repository path, which is not counted.
+ * Takes out this computer's facts (localFacts.ts), then any home-folder path. A file of a review checkout
+ * becomes its repository path, which is not counted.
  */
 export function redactHomePaths(input: string): Redacted {
-  return withoutLocalFacts(input, thisComputer())
+  const local = withoutLocalFacts(input, thisComputer())
+  const home = redactHomeShapes(local.text)
+  return {
+    text: home.text,
+    count: local.count + home.count,
+    kinds: addKinds(local.kinds, home.kinds),
+  }
 }
 
 /** What stands in for a quoted piece of code that came from the owner's home folder. */

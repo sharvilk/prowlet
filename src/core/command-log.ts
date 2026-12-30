@@ -83,7 +83,7 @@ function showFailure(context: CommandContext): Promise<number> {
         : section('newest failure that was not recognised', unrecognised)),
       ...(limit === null ? [] : section('newest usage limit that was recognised', limit)),
     ]
-    context.io.out(`${lookAt(lines.join('\n')).text}\n`)
+    context.io.out(`${lines.join('\n')}\n`)
     return Promise.resolve(EXIT_OK)
   })
 }

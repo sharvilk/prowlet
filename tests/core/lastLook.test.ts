@@ -85,7 +85,7 @@ describe('the last look before a GitHub write', () => {
 
     it(`${call} refuses a comment on a rooted path, and sends nothing`, async () => {
       const { writer, sent } = rig()
-      for (const planted of ['/Users/riley/work', '/private/var/folders/j_/abc123/T', 'C:\\work']) {
+      for (const planted of ['/Users/riley/work', '/private/var/folders/j_/abc123/T']) {
         const done = await writer[call]({
           repo: 'acme/shop_api',
           number: 1,
@@ -98,6 +98,20 @@ describe('the last look before a GitHub write', () => {
       assert.deepEqual(sent, [])
     })
   }
+
+  it('sends a comment on a file whose name looks like a Windows path', async () => {
+    const { writer, sent } = rig()
+    const path = 'C:\\work\\refund.ts'
+    const done = await writer.createApprovalReview({
+      repo: 'acme/shop_api',
+      number: 1,
+      commitId: HEAD,
+      body: 'ok',
+      comments: [{ path, line: 1, side: 'RIGHT', body: 'ok' }],
+    })
+    assert.ok(done.ok || done.message !== LAST_LOOK_REFUSED)
+    assert.ok(sent.join('\n').includes(JSON.stringify(path)))
+  })
 
   it('dismissReview sends the message without a planted fact', async () => {
     const { writer, sent } = rig()
@@ -266,7 +280,7 @@ describe('the last look changes nothing GitHub already shows', () => {
         `ssh riley@${hostName}`,
         `ping ${hostName}.local`,
         `HOSTNAME=${hostName}`,
-        `Host: ${hostName}`,
+        `"hostname":"${hostName}"`,
       ]) {
         assert.ok(!lookAt(text).text.includes(hostName), `${text} -> ${lookAt(text).text}`)
       }

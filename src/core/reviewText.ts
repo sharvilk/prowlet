@@ -284,7 +284,7 @@ function link(place: TextPlace & { outside?: OutsideDiff }, at: Places): string 
       ? (at.input.read.nothingToOpen ?? []).some(
           (file) => file.path === path && file.why === 'deleted',
         )
-      : !(outside.exists && isPlainPath(path, true))
+      : !(outside.exists && isPlainPath(path))
   const label = outside === undefined ? '' : `${outsideLabel(outside)} `
   // With no link to carry it, a place outside the diff needs its whole path: what is said is about that path alone.
   if (gone || at.input.unlinked || !WELL_FORMED.test(path)) {
