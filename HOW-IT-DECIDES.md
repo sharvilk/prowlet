@@ -133,7 +133,8 @@ a stop.
 have made one. **Why.** The author must not take a plain Comment to mean the request is gone.
 
 **Not released yet.** When the title or description has a sentence naming that very risk as accepted or left on purpose,
-PRowlet makes no request for it and tells you that it is your call. The sentence must stand there word for word. The
+PRowlet makes no request for it, and tells you that it is your call when that sentence is the only reason there is no
+request. The sentence must stand there word for word. The
 finding is posted and holds the approval as before. **Why.** The author may have decided knowingly, and you should judge
 that. The author may also be hostile, so such a sentence can only turn a request into a comment: it lowers nothing,
 approves nothing and takes back no request.

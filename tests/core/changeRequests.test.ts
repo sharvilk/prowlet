@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  asksInRecord,
   REQUEST_GIVE_UP_MS,
   REQUEST_NOTICES,
   clearRequest,
@@ -25,6 +26,7 @@ import {
   standingSentence,
 } from '../../src/core/changeRequests.js'
 import type { RequestStepFacts } from '../../src/core/changeRequests.js'
+import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { HeadMoveReview } from '../../src/core/headMoves.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -539,6 +541,16 @@ describe('which findings a request rests on are settled, by the newest stored re
       null,
     )
     assert.equal(requestStandingFromRecord(own(a), { ...later([]), gate: 'STOP' }, []), null)
+  })
+})
+
+describe('whether a stored review still asks, for a request that stands', () => {
+  it('counts a finding whose risk the text accepts: that sentence only stops a new request', () => {
+    const accepted = kept('a', {
+      mustFix: { must: true, why: '' },
+      acceptedInText: { text: 'h1' },
+    })
+    assert.equal(asksInRecord(record([accepted]), [], null, DEFAULT_REQUEST_LEVELS), true)
   })
 })
 

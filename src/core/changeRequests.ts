@@ -314,7 +314,9 @@ export function asksInRecord(
   const live = liveDismissals(dismissals)
   return record.findings.some(
     (finding) =>
-      requests(finding, levels) && !setAside(finding, live.get(keyOfKept(finding)), noteIds),
+      // a sentence that accepts the risk only stops a new request: the finding still keeps one that stands
+      requests({ ...finding, acceptedInText: undefined }, levels) &&
+      !setAside(finding, live.get(keyOfKept(finding)), noteIds),
   )
 }
 

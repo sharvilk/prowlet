@@ -331,8 +331,8 @@ describe('a risk the title or description names as accepted makes no request', (
     const { panel, prompts, made } = await run(SENTENCE, SENTENCE)
     assert.ok(prompts.some((one) => one.includes('"accepted_in_text"')))
     assert.deepEqual(
-      [made.verdict.requesting, made.acceptedRisk, made.verdict.blockingMajors],
-      [0, true, 1],
+      [made.verdict.requesting, made.unasked?.length, made.verdict.blockingMajors],
+      [0, 1, 1],
     )
     assert.equal(panel.blocking[0]?.mustFix?.must, true)
     assert.equal(panel.blocking[0]?.severity, 'major')
@@ -345,7 +345,7 @@ describe('a risk the title or description names as accepted makes no request', (
 
   it('a sentence that is only in the diff is not the author saying so', async () => {
     const { made } = await run('Changes things.', '+line 0 +line 1 +line 2')
-    assert.deepEqual([made.verdict.requesting, made.acceptedRisk], [1, undefined])
+    assert.deepEqual([made.verdict.requesting, made.unasked], [1, undefined])
   })
 
   const followed = async (

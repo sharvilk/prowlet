@@ -79,7 +79,7 @@ export type PanelVerdict =
       /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
       splitCount: number
       /** No entry asks for changes, and one would if the pull request's text did not name its risk as accepted. */
-      acceptedRisk?: true
+      unasked?: readonly string[]
       findings: PublishFindings
       /** How the earlier findings stand, for the body's "since the last review" section and the owner's notice; null when there were none. */
       since: Since | null
@@ -451,14 +451,15 @@ export function panelVerdict(
       ? undefined
       : requestingEntries(listed, panel.blocking, options.requestLevels)
   const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
-  const acceptedRisk =
-    options.requestLevels !== undefined &&
-    requesting?.length === 0 &&
-    requestingEntries(
-      listed,
-      panel.blocking.map(({ acceptedInText: _, ...finding }) => finding),
-      options.requestLevels,
-    ).length > 0
+  // the entries that would ask but for the sentence that accepts the risk, when nothing else asks
+  const unasked =
+    options.requestLevels !== undefined && requesting?.length === 0
+      ? requestingEntries(
+          listed,
+          panel.blocking.map(({ acceptedInText: _, ...finding }) => finding),
+          options.requestLevels,
+        )
+      : []
   const minorQuestions = panel.dropped.filter(
     (finding) =>
       isQuestion(finding) &&
@@ -472,7 +473,7 @@ export function panelVerdict(
     ok: true,
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
-    ...(acceptedRisk ? { acceptedRisk: true as const } : {}),
+    ...(unasked.length === 0 ? {} : { unasked }),
     findings: fixFirst.length === 0 ? findings : { ...findings, fixFirst },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),

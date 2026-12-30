@@ -21,7 +21,7 @@ import {
 } from '../../src/core/publishStep.js'
 import { MAYBE_REQUESTED_SUMMARY, REQUEST_UNCONFIRMED_SUMMARY } from '../../src/core/publishStep.js'
 import type { StoredChangeRequest, StoredDismissal } from '../../src/core/watch-ports.js'
-import { finding } from '../findingFixtures.js'
+import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { HEAD, REVIEWS, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, sha } from '../fixtures/github.js'
@@ -1123,4 +1123,64 @@ describe('a request not made because the pull request’s text accepts the risk'
     assert.equal(t.w.changed().length, 1)
     assert.ok(!(step.notification?.summary ?? '').includes(ACCEPTED_RISK_SENTENCE))
   })
+})
+
+describe('a standing request beside a risk the text accepts', () => {
+  const KEY = fingerprintOf('src/a.ts', 'correctness', 'old problem')
+  const fixedOld = {
+    entries: [
+      {
+        key: KEY,
+        title: 'old problem',
+        path: 'src/a.ts',
+        severity: 'blocker' as const,
+        status: 'fixed' as const,
+        cited: 'src/a.ts:11',
+      },
+    ],
+  }
+  const fresh = (accepted: boolean): Finding =>
+    finding('n1', {
+      severity: 'blocker',
+      title: 'a new blocker',
+      mustFix: { must: true, why: 'x' },
+      ...(accepted ? { acceptedInText: { text: 'h1' } } : {}),
+    })
+
+  for (const accepted of [false, true]) {
+    it(`stands when the listed problem is fixed and a new one must be fixed (${accepted ? 'accepted in the text' : 'not accepted'})`, async () => {
+      const t = build({
+        ...ASKS,
+        requestRow: { ...ROW, findingKeys: [KEY] },
+        outcome: outcomeOf({ kept: [fresh(accepted)], earlier: fixedOld }),
+      })
+      await t.step()
+      assert.deepEqual(t.cleared, [])
+    })
+  }
+})
+
+describe('the accepted risk is named as the reason only when it is the reason', () => {
+  const accepted = () => ({ ...blocker(), acceptedInText: { text: 'h1' } })
+  const hidden = SMALL_DIFF.replace('+new one', `+new${String.fromCharCode(0x200b)} one`)
+  const cases: [string, Setup][] = [
+    ['the owner turned requesting changes off', { requestSwitch: false }],
+    ['it was turned off while the review ran', { requestSwitchLater: false }],
+    ['an earlier request could not be taken back', { requestStuck: true }],
+    ['the owner dismissed its request by hand', { ownerDismissed: true }],
+    ['the repository does not ask for changes', { requestChanges: false }],
+    [
+      'the change adds a hidden character',
+      { outcome: { ...outcomeOf({ kept: [accepted()] }), diff: hidden } },
+    ],
+  ]
+  for (const [name, over] of cases) {
+    it(`says nothing of it when ${name}`, async () => {
+      const t = build({ ...ASKS, outcome: outcomeOf({ kept: [accepted()] }), ...over })
+      const step = await t.step()
+      assert.deepEqual([t.w.changed().length, t.w.commented().length], [0, 1])
+      assert.ok(!(step.notification?.summary ?? '').includes(ACCEPTED_RISK_SENTENCE))
+      assert.ok(!step.note.includes(ACCEPTED_RISK_SENTENCE.slice(0, -1)))
+    })
+  }
 })

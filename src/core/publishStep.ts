@@ -781,7 +781,10 @@ type Plan = {
   /** How many findings were split; with `splitSeverity`. */
   splitCount?: number
   /** A request was not made only because the pull request's text names the risk as accepted: the owner is told. */
-  acceptedRisk?: true
+  /** The entries that would ask for changes but for the text that accepts their risk, where a request would be made. */
+  unasked?: readonly string[]
+  /** The last look would have let that request through: the accepted risk is the one reason there is none. */
+  keptFromAsking?: true
   /** Under `balanced`, the minors nobody answered "must this be fixed before merging?" for: the owner is told. */
   unanswered?: number
   /** How the findings of earlier reviews stand now; the body lists them and the owner's notice says the counts. Absent when there were none. */
@@ -1028,6 +1031,12 @@ async function plan(input: DecisionInput): Promise<Plan> {
     scan.signals.length === 0
       ? { ...decided, summary: COMMITS_UNREAD_SUMMARY }
       : decided
+  /** Whether the same decision with that many asking entries is a request for changes. */
+  const wouldRequest = (requesting: number): boolean =>
+    decideWithSwitch(
+      { ...policyInput, verdict: { ...verdict.verdict, requesting } },
+      codeSwitch(input.approval.switchOverride),
+    ).kind === 'request-changes'
   const matched = scanVerdict(preTrust) === 'matched'
   // the commit stays held when an earlier review of it matched, whatever its text reads now
   const before = matched ? null : (input.earlierScan?.() ?? null)
@@ -1081,7 +1090,9 @@ async function plan(input: DecisionInput): Promise<Plan> {
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
-    ...(verdict.acceptedRisk === undefined ? {} : { acceptedRisk: verdict.acceptedRisk }),
+    ...(verdict.unasked !== undefined && wouldRequest(verdict.unasked.length)
+      ? { unasked: verdict.unasked }
+      : {}),
     ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
       ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }
       : {}),
@@ -1717,7 +1728,8 @@ async function takeBackRequest(
     // the scan is asked below, of the reviews on the pull request, once everything this review shows allows it
     const allows = mayTakeBack({
       standing,
-      asking: verdict.verdict.requesting !== 0,
+      // the sentence that accepts a risk only stops a new request: such a problem still keeps one that stands
+      asking: verdict.verdict.requesting !== 0 || verdict.unasked !== undefined,
       deepReadFailed: input.panel.deepTrace === 'failed',
       scanHeld: false,
     })
@@ -2171,7 +2183,7 @@ function posted(
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   // the reason the Comment itself names where the decision gave none follows what the line says otherwise
   const held = notApprovedText === undefined ? heldClause(p) : ''
-  const accepted = keptFromAsking(input, p) ? ACCEPTED_RISK_SENTENCE : ''
+  const accepted = p.keptFromAsking === true ? ACCEPTED_RISK_SENTENCE : ''
   const before = held === '' ? finished : endingWith(finished ?? '', held)
   const told = accepted === '' ? before : endingWith(before ?? '', accepted)
   return {
@@ -2199,11 +2211,26 @@ function posted(
   }
 }
 
-/** Whether a posted Comment would have been a request for changes but for the accepted-risk sentence. */
-function keptFromAsking(input: PublishStepInput, p: Plan): boolean {
-  if (p.acceptedRisk !== true || p.scanHold !== undefined) return false
+/**
+ * Whether the request's last look would let a request through were it not for the sentence that accepts the risk. A look
+ * that cannot be made is a no, so nothing is claimed.
+ */
+async function keptFromAsking(
+  input: PublishStepInput,
+  p: Plan,
+  look: Look,
+  live: LivePull,
+): Promise<boolean> {
+  if (p.unasked === undefined || p.scanHold !== undefined) return false
+  const blocking = input.panel.blocking.map(({ acceptedInText: _, ...finding }) => finding)
   try {
-    return (input.requests?.live() ?? null) === null
+    const why = await requestLook(
+      { ...input, panel: { ...input.panel, blocking } },
+      { ...p, findings: { ...p.findings, requesting: p.unasked } },
+      look,
+      live,
+    )
+    return why === null
   } catch {
     return false
   }
@@ -2646,8 +2673,13 @@ async function liveEffect(
     // Both last looks share one read of the pause, the configuration and the request.
     let looked: Promise<Look> | undefined
     const look = (): Promise<Look> => (looked ??= readLook(input))
-    const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(), live, p.own)
+    const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> => {
+      const why = commentLook(await look(), live, p.own)
+      if (why === null && (await keptFromAsking(input, p, await look(), live))) {
+        p.keptFromAsking = true
+      }
+      return why
+    }
     // The request itself is looked for by its own marker and body, and only the viewer's: a hand-made review never is.
     // A list that was cut, or a page that could not be read, never says "none": the request may be in the part not seen.
     const lookUpRequestOnce = async (): Promise<number | 'none' | 'unreadable'> => {
