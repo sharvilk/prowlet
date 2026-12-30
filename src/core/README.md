@@ -159,13 +159,29 @@ One pure function, `gate(pull, viewer, config, { ownAsked })`, with one reason p
 | 1 | `repo_not_allowed` | the repository is not on the allow-list |
 | 2 | `not_open` | closed or merged |
 | 3 | `own_pull_request` | the author is the owner (compared without case), `own_pull_requests` is `off` for the repository, and they did not ask for the review |
-| 4 | `bot_author` | the author's type is `Bot` or the login ends in `[bot]` |
-| 5 | `author_skipped` | the author is in `skip.authors` |
-| 6 | `draft` | the pull request is a draft |
-| 7 | `skip_label` | it carries the `no-ai-review` label or one in `skip.labels` |
-| 8 | `not_requested` | neither the owner nor one of the owner's teams is among the requested reviewers now |
-| 9 | `teams_off` | requested only through a team, in a repository with `teams = false` |
-| 10 | `teams_unreadable` | requested through a team, and the token cannot list the owner's teams |
+| 4 | `author_skipped` | the author is in `skip.authors` |
+| 5 | `draft` | the pull request is a draft |
+| 6 | `skip_label` | it carries the `no-ai-review` label or one in `skip.labels` |
+| 7 | `not_requested` | neither the owner nor one of the owner's teams is among the requested reviewers now |
+| 8 | `teams_off` | requested only through a team, in a repository with `teams = false` |
+| 9 | `teams_unreadable` | requested through a team, and the token cannot list the owner's teams |
+
+**A bot's pull request** passes like a person's. To leave one out, name it in `skip.authors` by the login GitHub gives
+(`dependabot[bot]`); names are compared without case. A bot is what `isBotAccount` says (`github-parse.ts`): a user
+typed `Bot`, or a login ending in `[bot]`. That one test is used everywhere, and `parsePull` puts its answer in
+`author.isBot`.
+
+`bot_author` is a retired reason: versions that did not review bots stored it in `pr_checks`. Nothing produces it now.
+`needsCheck` (`recheck.ts`) reads such a row once more the next time the search or a notification shows its pull request,
+at one request each (`confirmations_per_pass` spreads them), and the new decision holds like any other. A row the first
+search listed keeps its `baseline`, so that pull request goes to the backlog; a later one is queued. The sentence for
+the stored reason stays in `history.ts`, for old rows.
+
+```
+stored skip bot_author ─► seen again ─► read ─► gate ─► accepted ─┬─ baseline ─► backlog
+                                                  │               └─ else ─────► queued
+                                                  └─► refused for a reason that holds as usual
+```
 
 Three more reasons are recorded by the watcher itself rather than the gate: `not_found` (the pull request is gone or
 not visible), `unreadable` (GitHub's answer was missing a field) and `forbidden` (GitHub refused this one pull
@@ -176,13 +192,13 @@ apply to it: `not_requested` and `teams_unreadable`, because GitHub removes the 
 they have reviewed. A first review that had started counts as a re-review here (see "A review that had started" below).
 The exception is a waiting job of either kind whose owner was taken off by hand, which is dropped as `not_requested`, or
 for the follow-up of a standing request only comments (see "Taken off by hand"). Every other refusal still applies to it: the allow-list, closed, draft, their
-own pull request, a bot, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
+own pull request, the skip label and a skipped author. A refused re-review is dropped with that reason, like any other job.
 
 **Your own pull request.** Nobody is asked to review it. Where `own_pull_requests` is `private` or `post` it passes
 the gate and the watcher looks for it (see "Your own pull requests in the queue"); where it is `off` (the default) only
 your own ask brings it in. `prowlet review` on one
 that has no job reads it, and when it is yours, open, not a draft and without a skip label, makes the job itself
-(anybody else's still needs to have been seen asking). The gate then skips the rules on bot authors, `skip.authors` and
+(anybody else's still needs to have been seen asking). The gate then skips the rules on `skip.authors` and
 requested reviewers for it; a draft and a skip label still hold it, asked or not. The ask stays through a push that lands before its
 turn: the newest job being one you asked for is what the watcher and the claim go by. Asking works whatever
 `own_pull_requests` says; what reaches GitHub is in "Your own pull request" under "Publishing a review".
@@ -2348,7 +2364,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 6 | The gate is not exactly `PASS`, `REVISE` or `STOP` | needs-you | `unknown_gate` | no |
 | 7 | No lens ran | needs-you | `no_lenses` | no |
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
-| 9 | The author association is missing or not `MEMBER`, `OWNER` or `COLLABORATOR` | needs-you | `untrusted_author` | with findings, and a sound review |
+| 9 | The author association is missing or not `MEMBER`, `OWNER` or `COLLABORATOR`, and the facts do not say a bot opened it (`authorIsBot` is not `true`: GitHub gives a bot no association, and only a repository that gave its app the right lets it push a branch; its fork is row 10) | needs-you | `untrusted_author` | with findings, and a sound review |
 | 10 | The head is in a fork | needs-you | `fork` | with findings, and a sound review |
 | 11 | (no row: a request that reached the owner only through a team is treated like a direct one; the review says so in one line, see "Publishing a review") | - | - | - |
 | 12 | The owner's teams could not be listed | needs-you | `teams_not_listable` | with findings, and a sound review |
@@ -3033,6 +3049,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
    4    publish = "post"              not_posting               approval is held by the reviewer's settings            this repository leaves private drafts, so PRowlet does not approve there
    5    not paused                    paused                    approval is held by the reviewer's settings            PRowlet is paused
    6    no skip label or author       skipped                   approval is held by the reviewer's settings            the pull request or its author is on a skip list
+   7    not opened by a bot           bot_author                approving is left to the reviewer                      a bot opened this pull request, and PRowlet never approves those
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
   9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
@@ -3109,6 +3126,12 @@ posted as a short Comment and never approved; it is not a lifting reason, so no 
 not affected: a deletion beside a file a review reads is held to that file's own rule, and a deletion beside an unreadable
 binary is held by `unread`.
 
+**A bot's pull request never approves.** Gate `bot_author` (7) reads `authorIsBot`, which each of the three callers
+takes from the pull request as it read it (`author.isBot`): the decision, the last look before the write and the
+head-move pass. It comes before every gate that could lift by itself, so no approval is ever left waiting for a bot's
+pull request. `wouldApprove` follows the decision, and the turn also reads no file and runs no second reading only for an
+approval (`command-turn.ts`, by the author's login).
+
 **A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 
 There are two reason unions: these gates' (`NotApprovedWhy`) and the Comment's last-look reasons (`NotPostedWhy`: paused,
@@ -3139,7 +3162,7 @@ wait for one that cannot come:
 | --- | --- |
 | `unread`, `big_unopened` | `Not approved: 5 of the 22 changed files were read only in the diff.`, which takes the place of the sentence that counts the files read (a large pull request: the sentence for its reason). A file only the reading pass opened is not counted, as it does not hold the approval |
 | `label`, `closed`, `base_moved`, `head_moved`, `request_standing` | the reason's own sentence |
-| `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
+| `bot_author`, `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
 | the other `big_*` | what a short Comment says of a large pull request |
 | `light_read`, `not_reread` | the second-reading sentences, where the decision itself gave the reason |
 | `state` | checks alone: the checks sentence; otherwise the state notes are listed |

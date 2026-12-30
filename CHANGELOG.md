@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
+  repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
+  `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones already open at your
+  first start go to the backlog, later ones are queued.
+
 ## [0.1.0-beta.29] - 2026-12-29
 
 ### Added
