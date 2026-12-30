@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The window has one scroll: the page under the top bar moves as a whole, and no card, list, column or tab scrolls by
+  itself. Table headings and a pull request's tabs stay at the top, the Ask field at the foot, and a side column or a
+  list's preview that fits stays in view. A redraw never moves the page, nor the row you are reading when a new one comes in above it, the keyboard's focus is scrolled clear of what
+  sticks, and the page keys work from Refresh, the owl and the side menu.
+- The window's side menu has more room between its rows and groups.
+- A pull request's page no longer calls a question rated major a major: "8 of the 51 questions are serious and would
+  have stopped an approval too." A finding about a file the change does not touch says so in a sentence of its own.
+
+## [0.1.0-beta.31] - 2026-12-30
+
 ### Security
 
 - A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
@@ -39,19 +51,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `health.queue.failed` is unchanged.
 - One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
   the newest.
-- The window has one scroll: the page under the top bar moves as a whole, and no card, list, column or tab scrolls by
-  itself. Table headings and a pull request's tabs stay at the top, the Ask field at the foot, and a side column or a
-  list's preview that fits stays in view. A redraw never moves the page, nor the row you are reading when a new one comes in above it, the keyboard's focus is scrolled clear of what
-  sticks, and the page keys work from Refresh, the owl and the side menu.
-- The window's side menu has more room between its rows and groups.
-- A pull request's page no longer calls a question rated major a major: "8 of the 51 questions are serious and would
-  have stopped an approval too." A finding about a file the change does not touch says so in a sentence of its own.
 
 ### Fixed
 
 - When a rule that left pull requests out goes (an author or label taken off `[skip]`, team requests turned on, or a
-  rule a new version drops), those nothing has happened on since go to the backlog. Before, every one was queued, so the
-  first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
+  rule a new version drops), those nothing has happened on since wait in the backlog, and a new commit queues one. Before,
+  every one was queued, so the first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
 - A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
 - Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
   that new commits arrived while the pull request was being read.

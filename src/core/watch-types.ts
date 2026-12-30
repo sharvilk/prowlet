@@ -70,10 +70,9 @@ export const UNDECIDED_SKIPS: ReadonlySet<SkipReason> = new Set<SkipReason>([
 
 /**
  * Refusals by a rule: a setting of the owner's, or one PRowlet had. They can end without anything happening on the pull
- * request, and then for many at once.
+ * request, and then for many at once. (A repository that is not watched is not among them: it leaves no row to go by.)
  */
 export const RULE_SKIPS: ReadonlySet<SkipReason> = new Set<SkipReason>([
-  'repo_not_allowed',
   'bot_author',
   'author_skipped',
   'skip_label',
@@ -189,6 +188,8 @@ export type PendingInput = {
   /** The notification thread's `updated_at`, so an overlap fetch does not re-open a decided pull request. */
   eventAt: string | null
   seenUpdatedAt: string | null
+  /** The rule that alone had left it out, when nothing has happened on it since (`ruleThatWent`). Not kept past the read. */
+  leftOutBy?: SkipReason | null
 }
 
 export type FailureKind =
