@@ -10,6 +10,34 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- The window's screens stand in one frame: Home, Activity, Usage, Memory, Needs you, a group's page, Backlog and each
+  list of the last 24 hours have their title, one row of figures, then the main card and the column beside it, in the same
+  places, so nothing jumps between them. A group's page holds its pull requests and the preview inside the main card, and
+  Activity and Usage keep their side column beside them in a window 900 pixels wide or more.
+- Needs you, Backlog, Commented and Approved always stand in the sidebar, and Needs you, Commented and Approved among
+  Home's tabs. Drafts ready, Blockers, Your call, Changes asked, No findings, Failed and Your own are there only while
+  they hold something or are open, and a repository only while something of it waits or finished. The results stand in
+  one order: Commented, Approved, Changes asked, No findings, Failed.
+- Each list of what ended has figures for what became of its pull requests, each pull request counted once. A cost that
+  is only part of the whole shows a plus, and says why on hover.
+- "Why not approved", beside the Approved list, counts each pull request once, by its newest comment, leaves out one
+  approved since, and gives each reason by itself.
+- The status bar says only what is news: no failed jobs of all time, no "Updated just now" or "Usage limit clear", and
+  the time zone only when it is not your Mac's.
+- The Backlog can be narrowed to one repository.
+- The words across the window are plainer, for example "In line" for the queue, "Usual wait", "Finished today" and
+  "These are the newest 10. See all 56".
+
+### Removed
+
+- The People and Bots screens and their sidebar rows. Their old addresses open Needs you.
+
+### Fixed
+
+- The owl on an empty list has its eyes.
+
 ## [0.1.0-beta.29] - 2026-12-29
 
 ### Added
