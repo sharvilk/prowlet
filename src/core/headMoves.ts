@@ -23,6 +23,10 @@ export type HeadMoveRecord = {
   kind: HeadMoveRecordKind
   reviewId: number | null
   postedHead: string
+  /** The base branch the review was made against; absent or empty counts as unknown. */
+  baseRef?: string
+  /** An approval of this record already ended with a move of the base branch. */
+  baseEnded?: boolean
   /** ISO time; used only to order records of one pull request. */
   postedAt: string
 }
@@ -42,6 +46,8 @@ export type HeadMoveFacts = {
   state: 'open' | 'closed' | 'merged'
   isDraft: boolean
   headSha: string
+  /** The pull request's base branch now; absent counts as unknown. A renamed branch reads as another one. */
+  baseRef?: string
   reviews: HeadMoveReview[]
   /**
    * The owner told PRowlet to stop approving this pull request (a `no-ai-approve` or skip label, a skipped author,
@@ -110,7 +116,12 @@ export type HeadMoveRuleDecision =
       repo: string
       number: number
     }
-  | { kind: 're_review'; reason: 'head_moved'; record: HeadMoveRecord; head: string }
+  | {
+      kind: 're_review'
+      reason: 'head_moved' | 'base_moved'
+      record: HeadMoveRecord
+      head: string
+    }
 
 export type HeadMoveDecision = HeadMoveRuleDecision | HeadMoveMalformedDecision
 
@@ -159,7 +170,10 @@ type RecordCheck =
 function checkRecord(raw: unknown): RecordCheck {
   const bad: RecordCheck = { ok: false, reason: 'record_malformed' }
   if (!isObject(raw)) return bad
-  const { repositoryId, repo, number, kind, reviewId, postedHead, postedAt } = raw
+  const { repositoryId, repo, number, kind, reviewId, postedHead, postedAt, baseRef } = raw
+  if (baseRef !== undefined && typeof baseRef !== 'string') return bad
+  const { baseEnded } = raw
+  if (baseEnded !== undefined && typeof baseEnded !== 'boolean') return bad
   if (typeof repositoryId !== 'string' || repositoryId === '') return bad
   if (typeof repo !== 'string' || !REPO_NAME.test(repo)) return bad
   if (!isPositiveInt(number)) return bad
@@ -178,6 +192,8 @@ function checkRecord(raw: unknown): RecordCheck {
       reviewId: id,
       postedHead,
       postedAt,
+      ...(baseRef === undefined ? {} : { baseRef }),
+      ...(baseEnded === true ? { baseEnded } : {}),
     },
   }
 }
@@ -220,6 +236,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
     stop,
     onNewCommits,
     headSettled,
+    baseRef,
   } = raw
   if (typeof repo !== 'string' || !isPositiveInt(number)) return null
   const key = `${asciiLower(repo)}#${number}`
@@ -229,6 +246,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
     typeof isDraft !== 'boolean' ||
     typeof headSha !== 'string' ||
     !Array.isArray(reviews) ||
+    (baseRef !== undefined && typeof baseRef !== 'string') ||
     (stop !== undefined && typeof stop !== 'boolean') ||
     (onNewCommits !== undefined && typeof onNewCommits !== 'boolean') ||
     (headSettled !== undefined && typeof headSettled !== 'boolean')
@@ -251,6 +269,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
       state,
       isDraft,
       headSha,
+      ...(baseRef === undefined ? {} : { baseRef }),
       reviews: good,
       stop: stop === true,
       onNewCommits: onNewCommits === true,
@@ -285,7 +304,12 @@ function newerThan(a: HeadMoveRecord, ai: number, b: HeadMoveRecord, bi: number)
   return ai > bi
 }
 
-type Evaluated = { decision: HeadMoveRuleDecision; moved: boolean }
+type Evaluated = { decision: HeadMoveRuleDecision; moved: boolean; baseMoved?: true }
+
+/** Whether the pull request is now asked to merge into another branch than the one its review was made against. */
+function baseMoved(record: HeadMoveRecord, facts: CheckedFacts): boolean {
+  return Boolean(record.baseRef) && facts.baseRef !== undefined && facts.baseRef !== record.baseRef
+}
 
 function prove(
   record: HeadMoveRecord,
@@ -356,6 +380,11 @@ function evaluate(
   const current = validSha(facts.headSha)
   if (current === null) return needs('current_head_malformed')
   if (stored === current) {
+    // the base branch is half of the diff: an approval is over once it was found to be another one, even moved back
+    if (record.kind === 'approved' && (record.baseEnded === true || baseMoved(record, facts))) {
+      const proven = prove(record, facts, viewerLogin, stored, 'base_moved_approval_proven')
+      return { decision: proven, moved: true, baseMoved: true }
+    }
     if (record.kind === 'approved' && facts.stop) {
       return out(prove(record, facts, viewerLogin, stored, 'stopped_approval_proven'))
     }
@@ -479,7 +508,12 @@ function decide(raw: unknown): HeadMoveDecision[] {
       ? { kind: 'wait', reason: 'pull_request_is_draft', record }
       : facts.onNewCommits && !facts.headSettled
         ? { kind: 'none', reason: 'new_head_in_quiet_period', record }
-        : { kind: 're_review', reason: 'head_moved', record, head }
+        : {
+            kind: 're_review',
+            reason: e.baseMoved ? 'base_moved' : 'head_moved',
+            record,
+            head,
+          }
     if (record.kind === 'approved') entries.push({ index, decision: follow })
     else replace(entries, index, follow)
   }

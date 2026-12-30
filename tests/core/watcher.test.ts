@@ -949,6 +949,21 @@ describe('handing a job to the engine', () => {
     assert.equal(store.listJobs(['reviewing']).length, 1)
   })
 
+  it('a job whose pull request was moved to another base while it waited is reviewed against the new base', async () => {
+    const e = env()
+    await queueOne(e)
+    e.gh.on(
+      '/repos/acme/api/pulls/40',
+      json(200, pullJson({ number: 40, baseRef: 'release/2', base: sha(0xb2) })),
+    )
+    const job = await claimReviewJob(e.deps)
+    assert.deepEqual([job?.baseRef, job?.baseSha], ['release/2', sha(0xb2)])
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.baseRef, j.baseSha]),
+      [['release/2', sha(0xb2)]],
+    )
+  })
+
   it('leaves a first review in the queue until its head has stood still, then hands it out', async () => {
     const e = env(config({ watch: { allow: 'all' } }))
     await queueOne(e)

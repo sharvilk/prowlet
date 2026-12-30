@@ -80,6 +80,8 @@ export type KeptPassSettings = {
   save(row: KeptPassRow): void
   /** PRowlet's version, part of every hash. */
   version: string
+  /** The base branch the review reads against, part of every hash: another base is another diff. */
+  base: string
   now(): number
 }
 
@@ -322,7 +324,15 @@ export function createPassKeeper(input: PassKeeperInput): PassKeeper {
   }
   const hashOf = (ask: PassAsk): string =>
     input.hash(
-      JSON.stringify([ask.pass, ask.same, ask.model, ask.effort, ask.tools, settings.version]),
+      JSON.stringify([
+        ask.pass,
+        ask.same,
+        ask.model,
+        ask.effort,
+        ask.tools,
+        settings.version,
+        settings.base,
+      ]),
     )
 
   return {
