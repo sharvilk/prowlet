@@ -89,6 +89,7 @@ const health = (pause: UsagePause | null, over: Partial<HealthInput> = {}) =>
     jobs: [],
     reviewsToday: 0,
     usage: [],
+    failedLastDay: 0,
     zone: LA,
     now: NOW,
     ...over,

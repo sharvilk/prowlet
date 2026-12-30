@@ -165,6 +165,8 @@ export type HealthInput = {
   reviewsToday: number
   /** Pass rows that include today's (older ones are ignored). */
   usage: readonly StoredPassUsage[]
+  /** How many reviews ended in failure in the last 24 hours (dry runs left out). */
+  failedLastDay: number
   zone: string
   now: number
   /** The settings that hold reviews by the clock or the day's count; absent means neither is set. */
@@ -199,7 +201,10 @@ export type HealthView = {
   dailyCap: { cap: number } | null
   /** The service stopped while a review was running. */
   interrupted: boolean
+  /** `failed` counts every job still in the failed state, however old. */
   queue: { reviewing: number; queued: number; backlog: number; failed: number }
+  /** How many reviews ended in failure in the last 24 hours: the count of the window's Failed list, which is what is told. */
+  failedLastDay: number
   /** The zone the owner's days are counted in (`schedule.time_zone`); the window shows every time in it. */
   zone: string
   today: {
@@ -211,6 +216,10 @@ export type HealthView = {
     partial: boolean
   }
 }
+
+/** The failures as a line that counts the queue ends: nothing when there is none. */
+export const failedWords = ({ failedLastDay }: Pick<HealthView, 'failedLastDay'>): string =>
+  failedLastDay === 0 ? '' : ` · ${failedLastDay} failed in the last 24 h`
 
 const countState = (jobs: readonly QueuedJob[], state: QueueState): number =>
   jobs.filter((j) => j.state === state).length
@@ -276,6 +285,7 @@ export function healthView(input: HealthInput): HealthView {
     dailyCap: cap !== null && input.reviewsToday >= cap ? { cap } : null,
     interrupted: !lock.held && queue.reviewing > 0,
     queue,
+    failedLastDay: input.failedLastDay,
     today: {
       reviews: input.reviewsToday,
       attempts: used.attempts,
@@ -287,7 +297,10 @@ export function healthView(input: HealthInput): HealthView {
 }
 
 /** The store reads `readHealth` makes. */
-export type HealthStore = Pick<WatchStore, 'getState' | 'listJobs' | 'reviewsOn' | 'listUsage'>
+export type HealthStore = Pick<
+  WatchStore,
+  'getState' | 'listJobs' | 'reviewsOn' | 'listUsage' | 'countNotificationsSince'
+>
 
 /** `healthView` over what the store holds: the one place that decides which rows health is made from. */
 export function readHealth(
@@ -303,6 +316,7 @@ export function readHealth(
     jobs: store.listJobs(['queued', 'backlog', 'reviewing', 'failed']),
     reviewsToday: store.reviewsOn(localDay(now, zone)),
     usage: store.listUsage(now - 2 * DAY_MS),
+    failedLastDay: store.countNotificationsSince(now - HOME_WINDOW_MS).failed,
     zone,
     now,
     ...(schedule === undefined ? {} : { schedule }),

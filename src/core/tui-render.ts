@@ -475,7 +475,9 @@ function dashboardLines(state: UiState, width: number): Line[] {
         ),
         metric('queued', String(queue.queued)),
         metric('backlog', String(queue.backlog)),
-        metric('failed', String(queue.failed), queue.failed > 0 ? 'bright' : 'text'),
+        ...(health.failedLastDay === 0
+          ? []
+          : [metric('failed 24h', String(health.failedLastDay), 'bright')]),
       ],
       w,
       h,

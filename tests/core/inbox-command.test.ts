@@ -186,6 +186,7 @@ describe('prowlet inbox', () => {
       dailyCap: null,
       interrupted: false,
       queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 },
+      failedLastDay: 0,
       today: { reviews: 0, attempts: 0, outputTokens: null, costUsd: null, partial: false },
     }
     assert.doesNotMatch(healthLine(health, T0), /stopped while a review/)

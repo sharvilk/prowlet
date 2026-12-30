@@ -14,7 +14,7 @@
 //     recent (last 24 h)
 //       acme/auth#31  approved  12 min ago  “Bump the session library”
 //
-//     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
+//     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog
 
 import { ownPostsOf } from './ownMode.js'
 import { MAY_BE_SOONER, checkWords, shortWhen } from './usageLimit.js'
@@ -22,7 +22,13 @@ import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, inlineHeadline, quoteTitle } from './notifyEvent.js'
 import { firstReviewWaits } from './firstReviewWait.js'
-import { INBOX_CANDIDATE_LIMIT, inboxDocument, readInbox, standingApprovals } from './views.js'
+import {
+  INBOX_CANDIDATE_LIMIT,
+  failedWords,
+  inboxDocument,
+  readInbox,
+  standingApprovals,
+} from './views.js'
 import type { HealthView, InboxItem, InboxView } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
@@ -133,7 +139,7 @@ export function healthLine(health: HealthView, now: number): string {
     health.lastCheckAt === null
       ? 'no check yet'
       : `last check ${formatAge(now - health.lastCheckAt)} ago`,
-    `${reviewingCount(health)} reviewing · ${health.queue.queued} queued · ${health.queue.backlog} backlog · ${health.queue.failed} failed`,
+    `${reviewingCount(health)} reviewing · ${health.queue.queued} queued · ${health.queue.backlog} backlog${failedWords(health)}`,
   ]
   if (health.paused !== null) parts.push(`paused by ${health.paused.by}`)
   if (health.adminSwitchedOff) parts.push('Claude is switched off for this account')

@@ -101,6 +101,7 @@ const healthInput = (over: Partial<HealthInput> = {}): HealthInput => ({
   jobs: [],
   reviewsToday: 0,
   usage: [],
+  failedLastDay: 0,
   zone: 'America/Los_Angeles',
   now: NOW,
   ...over,

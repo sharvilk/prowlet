@@ -8,7 +8,7 @@
 //   account      @octo-owner (stays the same if you switch accounts in gh)
 //                (while the last pass failed on the account: that failure's own sentence, e.g. GitHub answered as another account)
 //   last check   40 s ago | never (the background service's heartbeat: every watch pass records it)
-//   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
+//   queue        1 reviewing · 2 queued · 5 backlog · 1 failed in the last 24 h (that part only when there is one)
 //   today        3 reviews, no daily cap | 3 of 20 reviews (max_reviews_per_day in config.toml)
 //   trace        at medium effort; at xhigh effort before an approval   (the trace pass, and its second reading)
 //   clones       1.2 GiB of 20 GiB   (PRowlet's own clone store, against `[clones] max_gib`)
@@ -42,7 +42,7 @@ import { lockHolderKind, serviceFacts } from './service.js'
 import { compareVersions, isVersion } from './versionOrder.js'
 import { asksIn, describeAsks } from './askUsage.js'
 import { formatCount, formatUsd, isLighterEffort, orDash, secondTraceRoom } from './usage.js'
-import { readHealth } from './views.js'
+import { failedWords, readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { firstReviewWaits, minutesLeft } from './firstReviewWait.js'
 import { describeNextAction, reviewPlaces } from './scheduler.js'
@@ -157,7 +157,7 @@ async function report({ config, store, context }: State): Promise<number> {
   lines.push(
     row(
       'queue',
-      `${queue.reviewing} reviewing · ${queue.queued} queued · ${queue.backlog} backlog · ${queue.failed} failed`,
+      `${queue.reviewing} reviewing · ${queue.queued} queued · ${queue.backlog} backlog${failedWords(health)}`,
     ),
   )
   const cap = config.schedule.dailyCap
