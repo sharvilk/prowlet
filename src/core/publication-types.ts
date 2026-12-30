@@ -115,6 +115,8 @@ export type PullFacts = {
   viewerLogin: string | null
   /** GitHub's author association (MEMBER, OWNER, COLLABORATOR, CONTRIBUTOR, NONE, ...); null when unknown. */
   authorAssociation: string | null
+  /** A bot opened it, as `parsePull` tells it. Absent means the facts cannot say, and it is not one. */
+  authorIsBot?: boolean
   /** The head lives in a fork. */
   fork: boolean
   /** The request reached the viewer only through a team. */

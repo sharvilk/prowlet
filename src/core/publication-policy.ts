@@ -290,9 +290,11 @@ function repositoryMismatch(input: PolicyInput): boolean {
 
 function untrustedReason(input: PolicyInput): NeedsYouReason | null {
   const { facts } = input
-  if (facts.authorAssociation === null || !TRUSTED_ASSOCIATIONS.has(facts.authorAssociation)) {
-    return 'untrusted_author'
-  }
+  const trusted =
+    facts.authorAssociation !== null && TRUSTED_ASSOCIATIONS.has(facts.authorAssociation)
+  // GitHub gives a bot no association. It can only push a branch here when the repository gave it that
+  // right, so a bot's branch of the repository itself is trusted; its fork is not.
+  if (!trusted && facts.authorIsBot !== true) return 'untrusted_author'
   if (facts.fork) return 'fork'
   if (!facts.teamsListable) return 'teams_not_listable'
   return null
@@ -513,6 +515,7 @@ function gatesOf(
       headSha: input.currentHead,
       labels: input.labels,
       authorLogin: facts.authorLogin ?? '',
+      authorIsBot: facts.authorIsBot === true,
       repositoryId: facts.repositoryId,
       closed: false,
     },

@@ -317,6 +317,18 @@ export function breakCommands(text: string): string {
   return text.replace(COMMAND_START, (_all, lead: string, mark: string) => `${lead}\\${mark}`)
 }
 
+// A name after an `@`, then a word: how a bot is told what to do (`@dependabot recreate`). An address and a package
+// (`me@example.org x`, `@types/node x`) are not that.
+const ORDER = /(?<![\p{L}\p{N}_.])@(?=[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?[^\S\n]+[A-Za-z])/gu
+
+/**
+ * Text for a code span or a code block, where nothing can be escaped, with a space put after the `@` of every order to a
+ * bot: a bot that reads the raw comment finds its name no more, and a reader still sees what was written.
+ */
+export function withoutOrders(text: string): string {
+  return text.replace(ORDER, '@ ')
+}
+
 /** True when some line starts like a bot command. */
 export function hasCommandLine(text: string): boolean {
   return COMMAND_LINE.test(text)

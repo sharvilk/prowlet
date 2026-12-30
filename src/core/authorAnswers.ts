@@ -17,6 +17,7 @@ import { fingerprintOf } from './earlierFindings.js'
 import { SEVERITIES } from './findings.js'
 import type { Severity } from './findings.js'
 import { isQuestionVerdict } from './foldDuplicates.js'
+import { isBotAccount } from './github-parse.js'
 import { postedView } from './postedFindings.js'
 import { titleInComment } from './reviewText.js'
 import type { ThreadComment } from './threadReads.js'
@@ -71,7 +72,7 @@ function counts(reply: ThreadComment, viewer: string, author: string): boolean {
   if (login === undefined || login === DELETED) return false
   if (login === author) return true
   // The account PRowlet posts as answers only as the author; a bot likewise.
-  if (login === viewer || reply.isBot || login.endsWith('[bot]')) return false
+  if (login === viewer || reply.isBot || isBotAccount(login)) return false
   return ASSOCIATIONS.has(reply.association)
 }
 

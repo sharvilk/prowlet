@@ -757,6 +757,24 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(r.w.approved().length, 1, 'not approved again')
   })
 
+  it('never approves a pull request a bot opened, though everything else would let it', async () => {
+    for (const pull of [
+      { author: 'sam[bot]', association: 'MEMBER' },
+      { author: 'Copilot', authorType: 'Bot' as const, association: 'MEMBER' },
+    ]) {
+      const r = rig()
+      hold()
+      r.pulls.set(2, { head: OLD, ...pull })
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.deepEqual([done.approved, r.w.approved().length], [0, 0], pull.author)
+      store.close()
+      store = await openWatchStore(':memory:')
+      store.patchState({ login: OWNER })
+      store.pinRepository(REPO, '5001', T0)
+    }
+  })
+
   it('never approves a commit a later review said the safety scan matched, posted or still a draft', async () => {
     for (const state of ['COMMENTED', 'PENDING']) {
       const r = rig()

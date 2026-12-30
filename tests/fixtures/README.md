@@ -11,6 +11,9 @@ the test did not expect. It implements the same read-only port as the real one, 
 
 `prState.ts` holds the payloads for the pull request state reader (a conflicted pull, a conflict-free pull blocked only by a missing review, check runs, a combined status, effective rules, classic protection answers, the branch endpoint a non-admin sees, a compare answer) and `scenario()`, a scripted GitHub for one pull request. Every name in it is made up (`acme/api`, `build / compile`, a repeated-pattern commit id).
 
+`botDescription.txt` is the description of a grouped dependency update as an update bot writes it: HTML, release notes,
+commit lists and the bot's own commands. Its shape is a real one; the packages and people are renamed.
+
 ## stream/: synthetic `claude` streams
 
 `stream/*.ndjson` are what `claude -p --output-format stream-json --verbose` prints, one JSON object per line: an `init`

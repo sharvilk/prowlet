@@ -50,6 +50,7 @@ export type SkipReason =
   | 'repo_not_allowed'
   | 'not_open'
   | 'own_pull_request'
+  // retired: nothing refuses a bot's pull request any more, but stored rows carry it
   | 'bot_author'
   | 'author_skipped'
   | 'draft'

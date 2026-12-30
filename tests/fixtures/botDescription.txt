@@ -1,0 +1,158 @@
+Bumps the npm-dependencies group with 3 updates: [linter](https://github.com/linter/linter), [markparser](https://github.com/markparser/markparser) and [typed-linter](https://github.com/typed-linter/typed-linter/tree/HEAD/packages/typed-linter).
+
+Updates `linter` from 10.15.0 to 10.16.0
+<details>
+<summary>Release notes</summary>
+<p><em>Sourced from <a href="https://github.com/linter/linter/releases">linter's releases</a>.</em></p>
+<blockquote>
+<h2>v10.16.0</h2>
+<h2>Features</h2>
+<ul>
+<li><a href="https://github.com/linter/linter/commit/7fff57a48b472ca12981997cd57bbb381feb970c"><code>7fff57a</code></a> feat: add suggestions to <code>no-new-native-nonconstructor</code> (<a href="https://redirect.github.com/linter/linter/issues/21576">#21576</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/14e35339d568f8ec86ca10f726fc1d8c1b9e5658"><code>14e3533</code></a> feat: suggest comparing with both <code>null</code> and <code>undefined</code> in <code>eqeqeq</code> (<a href="https://redirect.github.com/linter/linter/issues/21577">#21577</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/0e2a43144ede45e690732110462ee196b25c46e6"><code>0e2a431</code></a> feat: handle <code>TSImportEqualsDeclaration</code> type imports in <code>no-shadow</code> (<a href="https://redirect.github.com/linter/linter/issues/21564">#21564</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/a6b2c6d5c16fe30075f40838e0ef0f9cb34d9f38"><code>a6b2c6d</code></a> feat: add suggestions to <code>no-eq-null</code> (<a href="https://redirect.github.com/linter/linter/issues/21512">#21512</a>) (A. Contributor)</li>
+</ul>
+<h2>Bug Fixes</h2>
+<ul>
+<li><a href="https://github.com/linter/linter/commit/0b43c2dcf9081cd43c3924255c5b461c34dfc5c7"><code>0b43c2d</code></a> fix: update dependency <code>@​linter/config-array</code> to ^0.23.7 (<a href="https://redirect.github.com/linter/linter/issues/21598">#21598</a>) (renovate[bot])</li>
+<li><a href="https://github.com/linter/linter/commit/f6928820463d65d48ee09ada432e367f2acd700b"><code>f692882</code></a> fix: handle trailing commas in no-unused-vars suggestions (<a href="https://redirect.github.com/linter/linter/issues/21570">#21570</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/622db83a9f9405141a42b7e4e734648cf6e62ec1"><code>622db83</code></a> fix: add <code>Linter.CalculatedConfig</code> type for <code>calculateConfigForFile()</code> (<a href="https://redirect.github.com/linter/linter/issues/21483">#21483</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/0d401e51592f321cbab315a1ed1e9cfeddf17a1f"><code>0d401e5</code></a> fix: handle heritage and qualified types in <code>no-use-before-define</code> (<a href="https://redirect.github.com/linter/linter/issues/21536">#21536</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/b377b08f95646ac450551a5b73486ab95b9b09cf"><code>b377b08</code></a> fix: handle circular references when formatting config errors (<a href="https://redirect.github.com/linter/linter/issues/21569">#21569</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/48207902fccd37450823b8fd07736d84449ec8e7"><code>4820790</code></a> fix: handle TS assertions on callees in <code>no-invalid-this</code> (<a href="https://redirect.github.com/linter/linter/issues/21540">#21540</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/9fe69d886fbecd2dc41d2a77f5553154660cb231"><code>9fe69d8</code></a> fix: skip type parameters in <code>getOpeningParenOfParams</code> (<a href="https://redirect.github.com/linter/linter/issues/21531">#21531</a>) (A. Contributor)</li>
+</ul>
+<h2>Documentation</h2>
+<ul>
+<li><a href="https://github.com/linter/linter/commit/1429546afcaae2321cc47df90ba7024958c2d46b"><code>1429546</code></a> docs: fix typo in Node.js API documentation (<a href="https://redirect.github.com/linter/linter/issues/21594">#21594</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/85d4d49dad059435f4d497cfbf2360897902e67a"><code>85d4d49</code></a> docs: Update README (GitHub Actions Bot)</li>
+<li><a href="https://github.com/linter/linter/commit/6942d2f326ec0271bf42ebf2d728e5a203b79397"><code>6942d2f</code></a> docs: Add Project Leads description (<a href="https://redirect.github.com/linter/linter/issues/21559">#21559</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/4c76138b507998dff639db8b4db65eac31296c0c"><code>4c76138</code></a> docs: Update README (GitHub Actions Bot)</li>
+</ul>
+<h2>Chores</h2>
+<ul>
+<li><a href="https://github.com/linter/linter/commit/42c99292ce3dc1e94c60a2eaa237fe1029351bc3"><code>42c9929</code></a> chore: update github/codeql-action action to v4.39.4 (<a href="https://redirect.github.com/linter/linter/issues/21597">#21597</a>) (renovate[bot])</li>
+<li><a href="https://github.com/linter/linter/commit/079529c39f82b920ba0c39d875ffb067d573fc0e"><code>079529c</code></a> test: cover <code>SourceCode#getLoc()</code> and <code>getRange()</code> (<a href="https://redirect.github.com/linter/linter/issues/21595">#21595</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/65e8b2fbb0bbf0d46c699d4c427aafda3de2ee0a"><code>65e8b2f</code></a> chore: remove obsolete markdownlint directives (<a href="https://redirect.github.com/linter/linter/issues/21588">#21588</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/9292b2f2fc42fb3955b4b56a9850837b7241bff6"><code>9292b2f</code></a> chore: use spaces for YAML indentation in .editorconfig (<a href="https://redirect.github.com/linter/linter/issues/21591">#21591</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/5716b3fdc07a60f83b4812c4faa745dd05948367"><code>5716b3f</code></a> chore: update ecosystem plugins (<a href="https://redirect.github.com/linter/linter/issues/21579">#21579</a>) (Linter Bot)</li>
+<li><a href="https://github.com/linter/linter/commit/1501e8aca6aa36c913677ad2aec7bbc942da541c"><code>1501e8a</code></a> ci: add <code>@linter/shell</code> in ecosystem tests and types integration (<a href="https://redirect.github.com/linter/linter/issues/21516">#21516</a>) (A. Contributor)</li>
+<li><a href="https://github.com/linter/linter/commit/e0148e30da6662318c5643f2230830af8407b2aa"><code>e0148e3</code></a> chore: update dependency prettier to v3.10.1 (<a href="https://redirect.github.com/linter/linter/issues/21571">#21571</a>) (renovate[bot])</li>
+<li><a href="https://github.com/linter/linter/commit/21026992e3520869b31ca4500905665942bb2cf0"><code>2102699</code></a> chore: update dependency prettier to v3.10.0 (<a href="https://redirect.github.com/linter/linter/issues/21567">#21567</a>) (renovate[bot])</li>
+<li><a href="https://github.com/linter/linter/commit/494f4e8f4b5f3579db2d4c01a3e61607888d7084"><code>494f4e8</code></a> chore: update ecosystem plugins (<a href="https://redirect.github.com/linter/linter/issues/21566">#21566</a>) (Linter Bot)</li>
+<li><a href="https://github.com/linter/linter/commit/97efadd5eff8e3eb673f8746f7bb3ba2f3941251"><code>97efadd</code></a> ci: bump peter-evans/create-pull-request from 8.1.1 to 8.1.3 (<a href="https://redirect.github.com/linter/linter/issues/21551">#21551</a>) (dependabot[bot])</li>
+</ul>
+</blockquote>
+</details>
+<details>
+<summary>Commits</summary>
+<ul>
+<li><a href="https://github.com/linter/linter/commit/e369c141c215a3a2a981bad443c3c0199bc6c0a5"><code>e369c14</code></a> 10.16.0</li>
+<li><a href="https://github.com/linter/linter/commit/65c143d6afdabc25c837d0aac122443853ca299a"><code>65c143d</code></a> Build: changelog update for 10.16.0</li>
+<li><a href="https://github.com/linter/linter/commit/0b43c2dcf9081cd43c3924255c5b461c34dfc5c7"><code>0b43c2d</code></a> fix: update dependency <code>@​linter/config-array</code> to ^0.23.7 (<a href="https://redirect.github.com/linter/linter/issues/21598">#21598</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/42c99292ce3dc1e94c60a2eaa237fe1029351bc3"><code>42c9929</code></a> chore: update github/codeql-action action to v4.39.4 (<a href="https://redirect.github.com/linter/linter/issues/21597">#21597</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/079529c39f82b920ba0c39d875ffb067d573fc0e"><code>079529c</code></a> test: cover <code>SourceCode#getLoc()</code> and <code>getRange()</code> (<a href="https://redirect.github.com/linter/linter/issues/21595">#21595</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/1429546afcaae2321cc47df90ba7024958c2d46b"><code>1429546</code></a> docs: fix typo in Node.js API documentation (<a href="https://redirect.github.com/linter/linter/issues/21594">#21594</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/f6928820463d65d48ee09ada432e367f2acd700b"><code>f692882</code></a> fix: handle trailing commas in no-unused-vars suggestions (<a href="https://redirect.github.com/linter/linter/issues/21570">#21570</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/622db83a9f9405141a42b7e4e734648cf6e62ec1"><code>622db83</code></a> fix: add <code>Linter.CalculatedConfig</code> type for <code>calculateConfigForFile()</code> (<a href="https://redirect.github.com/linter/linter/issues/21483">#21483</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/65e8b2fbb0bbf0d46c699d4c427aafda3de2ee0a"><code>65e8b2f</code></a> chore: remove obsolete markdownlint directives (<a href="https://redirect.github.com/linter/linter/issues/21588">#21588</a>)</li>
+<li><a href="https://github.com/linter/linter/commit/9292b2f2fc42fb3955b4b56a9850837b7241bff6"><code>9292b2f</code></a> chore: use spaces for YAML indentation in .editorconfig (<a href="https://redirect.github.com/linter/linter/issues/21591">#21591</a>)</li>
+<li>Additional commits viewable in <a href="https://github.com/linter/linter/compare/v10.15.0...v10.16.0">compare view</a></li>
+</ul>
+</details>
+<br />
+
+Updates `markparser` from 4.0.2 to 4.0.3
+<details>
+<summary>Commits</summary>
+<ul>
+<li><a href="https://github.com/markparser/markparser/commit/4aec52013e73e8b33d07dc6a55de7a2ff9fcf64e"><code>4aec520</code></a> 4.0.3</li>
+<li><a href="https://github.com/markparser/markparser/commit/c890f37cd9c00fd934b08ba203fb5af4df51a58e"><code>c890f37</code></a> markparser-core-commonmark: 2.0.4</li>
+<li><a href="https://github.com/markparser/markparser/commit/d9679ad653c87e9378d0313cb734ad10a426da49"><code>d9679ad</code></a> markparser-factory-space: 2.1.0</li>
+<li><a href="https://github.com/markparser/markparser/commit/21cd4c321a325131c39736b210eea425cae0d1e8"><code>21cd4c3</code></a> markparser-util-edit-map: 1.0.0</li>
+<li><a href="https://github.com/markparser/markparser/commit/b5f6a6f727c74c4700867e30f69f2049e6d5d9fc"><code>b5f6a6f</code></a> markparser-util-types: 2.0.3</li>
+<li><a href="https://github.com/markparser/markparser/commit/3f0d48402ef430b45ce675e8b86c3320fb5ff0d8"><code>3f0d484</code></a> markparser-core-commonmark: fix attention flanking next to others</li>
+<li><a href="https://github.com/markparser/markparser/commit/84219700b7ec1f07b209b71b9f389594cf1008e9"><code>8421970</code></a> markparser: use edit map in text initializer</li>
+<li><a href="https://github.com/markparser/markparser/commit/34234f98f7bf1cb2c62b162ee4e378f65e0ab89a"><code>34234f9</code></a> markparser-factory-space: add <code>factorySpaceMinMax</code></li>
+<li><a href="https://github.com/markparser/markparser/commit/b31f51c393461def5b5a347fabbb3147052aaa93"><code>b31f51c</code></a> markparser-core-commonmark: refactor non-lazy cont check</li>
+<li><a href="https://github.com/markparser/markparser/commit/c0f7daf46569029bbede97dbf963236ba9763945"><code>c0f7daf</code></a> markparser-core-commonmark: add list of start tokens</li>
+<li>Additional commits viewable in <a href="https://github.com/markparser/markparser/compare/4.0.2...4.0.3">compare view</a></li>
+</ul>
+</details>
+<br />
+
+Updates `typed-linter` from 8.73.0 to 8.74.0
+<details>
+<summary>Release notes</summary>
+<p><em>Sourced from <a href="https://github.com/typed-linter/typed-linter/releases">typed-linter's releases</a>.</em></p>
+<blockquote>
+<h2>v8.74.0</h2>
+<h2>8.74.0 (2026-11-23)</h2>
+<h3>🚀 Features</h3>
+<ul>
+<li><strong>ast-spec:</strong> tighten types of <code>MethodDefinition</code> (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13075">#13075</a>)</li>
+<li><strong>ast-spec:</strong> tighten types of <code>Property</code> (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13074">#13074</a>)</li>
+<li><strong>linter-plugin:</strong> [adjacent-overload-signatures] add <code>ignoreAccessors</code> option (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13011">#13011</a>)</li>
+</ul>
+<h3>🩹 Fixes</h3>
+<ul>
+<li><strong>linter-plugin:</strong> [no-implied-eval] handle calls in a switch discriminant (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13126">#13126</a>)</li>
+<li><strong>linter-plugin:</strong> [no-unsafe-enum-assignment] ignore non-enum computed keys (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/12968">#12968</a>)</li>
+<li><strong>linter-plugin:</strong> [consistent-generic-constructors] place annotation after ? and keep line comments out of type arguments (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13160">#13160</a>)</li>
+<li><strong>linter-plugin:</strong> [no-deprecated] report deprecated properties in union types (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13069">#13069</a>)</li>
+<li><strong>linter-plugin:</strong> [array-type] invalid autofix in readonly arrays (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13105">#13105</a>)</li>
+<li><strong>parser:</strong> detect jsxPragma as null for the automatic JSX runtime (<a href="https://redirect.github.com/typed-linter/typed-linter/pull/13129">#13129</a>)</li>
+</ul>
+<h3>❤️ Thank You</h3>
+<ul>
+<li>A. Contributor</li>
+<li>Another Contributor <a href="https://github.com/contributor-one"><code>@​contributor-one</code></a></li>
+</ul>
+<p>See <a href="https://github.com/typed-linter/typed-linter/releases/tag/v8.74.0">GitHub Releases</a> for more information.</p>
+<p>You can read about our <a href="https://typed-linter.io/users/versioning">versioning strategy</a> and <a href="https://typed-linter.io/users/releases">releases</a> on our website.</p>
+</blockquote>
+</details>
+<details>
+<summary>Changelog</summary>
+<p><em>Sourced from <a href="https://github.com/typed-linter/typed-linter/blob/main/packages/typed-linter/CHANGELOG.md">typed-linter's changelog</a>.</em></p>
+<blockquote>
+<h2>8.74.0 (2026-11-23)</h2>
+<p>This was a version bump only for typed-linter to align it with other projects, there were no code changes.</p>
+<p>See <a href="https://github.com/typed-linter/typed-linter/releases/tag/v8.74.0">GitHub Releases</a> for more information.</p>
+<p>You can read about our <a href="https://typed-linter.io/users/versioning">versioning strategy</a> and <a href="https://typed-linter.io/users/releases">releases</a> on our website.</p>
+</blockquote>
+</details>
+<details>
+<summary>Commits</summary>
+<ul>
+<li><a href="https://github.com/typed-linter/typed-linter/commit/5987e7c9768739cda34069ccd381be1d4e173119"><code>5987e7c</code></a> chore(release): publish 8.74.0</li>
+<li>See full diff in <a href="https://github.com/typed-linter/typed-linter/commits/v8.74.0/packages/typed-linter">compare view</a></li>
+</ul>
+</details>
+<br />
+
+
+Dependabot will resolve any conflicts with this PR as long as you don't alter it yourself. You can also trigger a rebase manually by commenting `@dependabot rebase`.
+
+[//]: # (dependabot-automerge-start)
+[//]: # (dependabot-automerge-end)
+
+---
+
+<details>
+<summary>Dependabot commands and options</summary>
+<br />
+
+You can trigger Dependabot actions by commenting on this PR:
+- `@dependabot rebase` will rebase this PR
+- `@dependabot recreate` will recreate this PR, overwriting any edits that have been made to it
+- `@dependabot show <dependency name> ignore conditions` will show all of the ignore conditions of the specified dependency
+- `@dependabot ignore <dependency name> major version` will close this group update PR and stop Dependabot creating any more for the specific dependency's major version (unless you unignore this specific dependency's major version or upgrade to it yourself)
+- `@dependabot ignore <dependency name> minor version` will close this group update PR and stop Dependabot creating any more for the specific dependency's minor version (unless you unignore this specific dependency's minor version or upgrade to it yourself)
+- `@dependabot ignore <dependency name>` will close this group update PR and stop Dependabot creating any more for the specific dependency (unless you unignore this specific dependency or upgrade to it yourself)
+- `@dependabot unignore <dependency name>` will remove all of the ignore conditions of the specified dependency
+- `@dependabot unignore <dependency name> <ignore condition>` will remove the ignore condition of the specified dependency and ignore conditions
+
+
+</details>

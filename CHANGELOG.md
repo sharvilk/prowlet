@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
+  repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
+  `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones that already asked at
+  your first start go to the backlog, later ones are queued.
+- An order to a bot that a finding or a drawing quotes (`@dependabot recreate`) is written with a space after the `@`, so
+  no bot reads it as one.
+
 ## [0.1.0-beta.29] - 2026-12-29
 
 ### Added

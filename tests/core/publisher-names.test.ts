@@ -50,7 +50,8 @@ test('a name in backticks is shown without a backslash and cannot close the span
 test('a mention, a reference and HTML in a title stay inside the code span', () => {
   for (const line of titles('ask @someone about #12 <b>now</b> <!-- x')) {
     assert.match(line, /^`[^`]*`$/)
-    assert.ok(line.includes('@someone') && line.includes('#12'), line)
+    // a space parts the name from the word after it: an order to a bot looks just like this
+    assert.ok(line.includes('ask @ someone about #12'), line)
     assert.ok(!line.includes('<'), line)
   }
 })

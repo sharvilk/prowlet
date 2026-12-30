@@ -5,9 +5,10 @@ import assert from 'node:assert/strict'
 import { rmSync } from 'node:fs'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { APPROVE, HEAD2, boot, newFolder, world } from '../crashRig.js'
+import { APPROVE, HEAD1, HEAD2, boot, newFolder, world } from '../crashRig.js'
 import type { BootOptions, World } from '../crashRig.js'
-import { OWNER } from '../fixtures/github.js'
+import { json } from '../fake-github.js'
+import { OWNER, pullJson, searchJson } from '../fixtures/github.js'
 import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
 
@@ -119,5 +120,29 @@ describe('a review the owner asked for on their own pull request', () => {
     await first.start(config('private'), 1)
     const asked = await first.ask(config('private'))
     assert.equal(asked.code, 1)
+  })
+})
+
+describe('a review of a pull request a bot opened, on a repository that approves', () => {
+  it('spends nothing on an approval: the reviewer is told none can come of it, and none is made', async () => {
+    // GitHub lists the bot's pull request as asking for the owner, like anyone's
+    w.gh.on('/search/issues', json(200, searchJson([{ number: 1 }])))
+    w.gh.on(
+      '/repos/acme/api/pulls/1$',
+      json(200, pullJson({ number: 1, head: HEAD1, author: 'dependabot[bot]', users: [OWNER] })),
+    )
+    const told: (boolean | undefined)[] = []
+    const reviewer: BootOptions['reviewer'] = (given) => {
+      told.push(given.approvingRepository)
+      return panelReview({ kept: [] })
+    }
+    const first = await boot(w, { reviewer })
+    await first.start(APPROVE, 1)
+    const asked = await first.ask(APPROVE)
+    assert.equal(asked.code, 0, asked.out)
+    const second = await boot(w, { reviewer })
+    await second.start(APPROVE, 2)
+    assert.deepEqual(told, [false])
+    assert.deepEqual([w.writes.createApprovalReview, w.writes.createCommentReview], [0, 1])
   })
 })
