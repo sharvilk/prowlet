@@ -108,6 +108,9 @@ function keptFinding(
                   ...(finding.mustFix.at === undefined ? {} : { at: finding.mustFix.at }),
                 },
         }),
+    ...(finding.acceptedInText === undefined
+      ? {}
+      : { acceptedInText: { text: finding.acceptedInText.text } }),
     ...(finding.severity === 'nit' ? { lowered: finding.lowered === true } : {}),
     ...(finding.group === null ? {} : { group: finding.group }),
     ...(sameAsOf(finding) == null ? {} : { sameAs: cleanForRecord(sameAsOf(finding) as string) }),

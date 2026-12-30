@@ -282,7 +282,7 @@ type Shared = {
   /** How many times the owner has asked for a review of this head again (0 or absent: the first review); the marker carries it and the body says it is a second look. */
   again?: number
   /** PRowlet took back its own earlier request for changes just before this review: the body says so first. */
-  tookBack?: true
+  tookBack?: true | 'can_follow'
   job: { repo: string; number: number; head: string }
   findings: PublishFindings
   lensesRan: readonly string[]
@@ -348,6 +348,8 @@ type Shared = {
   approvalFollows?: true
   /** A request for changes of PRowlet's own stays because this review's second reading did not finish. */
   requestStill?: true
+  /** A request for changes of PRowlet's own stands on the pull request, whatever this review would ask for. */
+  requestOpen?: true
   /** The first approval gate that does not hold, for a review whose decision gave no reason. */
   heldBy?: NotApprovedWhy
   /** How the earlier findings stand; absent when the pull request had none. */
@@ -1195,6 +1197,7 @@ function readInput(given: PublishInput): ReadInput | null {
       stateNotes,
       approvalFollows,
       requestStill,
+      requestOpen,
       heldBy,
       since,
       team,
@@ -1229,7 +1232,7 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isText(repo) || !isCount(number) || !isText(head)) return null
     const asks = again === undefined ? 0 : again
     if (typeof asks !== 'number') return null
-    if (tookBack !== undefined && tookBack !== true) return null
+    if (tookBack !== undefined && tookBack !== true && tookBack !== 'can_follow') return null
     if (!isText(reviewedHead) || markerFor(reviewedHead, asks) === null) return null
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
@@ -1394,7 +1397,7 @@ function readInput(given: PublishInput): ReadInput | null {
       },
       reviewedHead,
       again: asks,
-      ...(tookBack === true ? { tookBack: true as const } : {}),
+      ...(tookBack === true || tookBack === 'can_follow' ? { tookBack } : {}),
       job: { repo, number, head },
       findings: {
         blocking: groups.blocking,
@@ -1433,6 +1436,7 @@ function readInput(given: PublishInput): ReadInput | null {
       stateNotes: notes,
       ...(approvalFollows === true ? { approvalFollows: true as const } : {}),
       ...(requestStill === true ? { requestStill: true as const } : {}),
+      ...(requestOpen === true ? { requestOpen: true as const } : {}),
       ...(NOT_APPROVED_WHY.includes(heldBy as NotApprovedWhy)
         ? { heldBy: heldBy as NotApprovedWhy }
         : {}),
@@ -1639,9 +1643,8 @@ async function readAgain(
   return live
 }
 
-/** What the gates before a write read of the pull request besides its state and head: its labels, and whether a bot opened it. */
-const gatedOf = (live: LivePull): string =>
-  JSON.stringify([[...live.labels].sort(), live.author.isBot])
+/** What the gates before a write read of the pull request besides its state and head: its labels. */
+const gatedOf = (live: LivePull): string => JSON.stringify([...live.labels].sort())
 
 /** What changed on the pull request since `first` was read; null when nothing that matters here did. */
 type ChangedSince =
@@ -1655,8 +1658,8 @@ type ChangedSince =
 
 /**
  * The second read of an approval or a request for changes, right before its record. A merge takes the merged path; a
- * close, a new commit and a draft end as they do at the first read; other labels, or another kind of author, are looked at
- * again, since either may forbid the write; and `unreadable`, when it cannot be told, holds the approval or the request back.
+ * close, a new commit and a draft end as they do at the first read; other labels are looked at
+ * again, since they may forbid the write; and `unreadable`, when it cannot be told, holds the approval or the request back.
  */
 async function changedSince(input: ReadInput, first: LivePull): Promise<ChangedSince> {
   const live = await readAgain(input)

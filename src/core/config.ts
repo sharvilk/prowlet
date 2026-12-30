@@ -31,7 +31,7 @@
 //   [publishing] diagrams (a posted finding carries its diagram, when it has one; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //   [rereview]   on_new_commits (a push to a reviewed pull request brings it back for a follow-up review; true),
-//                quiet_minutes (how long the new head must stay the head first; 10, 0 to 1440) (retention.ts)
+//                quiet_minutes (how long the new head must stay the head first; 5, 0 to 1440) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
 // all errors. Nothing here repeats a value in a message. `[github] account` is required: a file without

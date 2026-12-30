@@ -25,7 +25,9 @@
 //
 // A Read call covers the lines of its window. A field the call left out gets its default (line 1,
 // DEFAULT_READ_LINES lines, and no window is credited with more than that); a field it gave that is
-// not a usable number makes the Read cover nothing. A Read is counted once, under its first reason:
+// not a usable number makes the Read cover nothing. A Read that Claude Code answered with less than it was asked for
+// (`shown`, read where the stream is read) covers only those lines, and nothing when they cannot be told. One whose
+// answer was not the file's lines (`noLines`), and any Read of a notebook or a PDF, opens the file and covers no line. A Read is counted once, under its first reason:
 // outside the checkout, then an unusable window. `noRead` is true unless a successful Read opened a changed file. A path ending in a slash names a folder and covers nothing. Reads of one file are merged, so two calls that together span a hunk cover it. A Read that
 // failed, or that has no result in the stream, or that names a file outside the checkout, covers
 // nothing. Grep and Glob are counted for the record and never count as reading a file.
@@ -41,6 +43,15 @@ import type { ToolCall } from './streamRun.js'
  * more than 2000 lines and check what the tool result reports.
  */
 export const DEFAULT_READ_LINES = 2000
+
+/**
+ * Whether no Read can show the lines of this file, told by its name before any Read: Claude Code answers a Read of a
+ * notebook with its cells, ignoring `offset` and `limit` and leaving out large outputs and all metadata, and one of a
+ * PDF with its pages. So a changed line of one is never counted as read, and it is not asked for. A change with no
+ * line (a rename) needs only that the file was opened.
+ */
+export const noReadCanCover = (file: { path: string; hunks: readonly unknown[] }): boolean =>
+  file.hunks.length > 0 && /\.(ipynb|pdf)$/i.test(file.path)
 
 export type HunkCoverage = DiffHunk & { covered: boolean }
 
@@ -183,7 +194,11 @@ type Span = { start: number; end: number }
  */
 function windowOf(call: ToolCall): Span {
   const start = Math.max(1, call.offset ?? 1)
-  const length = Math.min(call.limit ?? DEFAULT_READ_LINES, DEFAULT_READ_LINES)
+  const length = Math.min(
+    call.limit ?? DEFAULT_READ_LINES,
+    call.shown ?? DEFAULT_READ_LINES,
+    DEFAULT_READ_LINES,
+  )
   return { start, end: start + length - 1 }
 }
 
@@ -211,6 +226,7 @@ export function filesRead(
     if (call.tool !== 'Read' || call.path === null || call.path.endsWith('/')) continue
     const inside = insideRoot(call.path, root)
     if (inside === null || call.invalidWindow === true || call.ok !== true) continue
+    if (call.shown === 0) continue
     files.add(comparablePath(inside))
   }
   return files
@@ -288,6 +304,7 @@ export function computeCoverage(input: CoverageInput): Coverage {
   const changedKeys = new Set(input.changedPaths.map(comparablePath))
   let changedReads = 0
   const spansByFile = new Map<string, Span[]>()
+  const openedFiles = new Set<string>()
   for (const call of input.toolCalls) {
     if (call.tool === 'Grep') grepCalls++
     if (call.tool === 'Glob') globCalls++
@@ -303,10 +320,13 @@ export function computeCoverage(input: CoverageInput): Coverage {
       readsInvalidWindow++
       continue
     }
-    if (call.ok !== true) continue
+    // a Read that returned nothing that can be counted opened nothing
+    if (call.ok !== true || call.shown === 0) continue
     const key = comparablePath(inside)
     if (changedKeys.has(key)) changedReads++
-    spansByFile.set(key, [...(spansByFile.get(key) ?? []), windowOf(call)])
+    openedFiles.add(key)
+    if (call.noLines !== true)
+      spansByFile.set(key, [...(spansByFile.get(key) ?? []), windowOf(call)])
   }
 
   const required: FileCoverage[] = []
@@ -346,7 +366,9 @@ export function computeCoverage(input: CoverageInput): Coverage {
         binaryByContent: input.binaryByContent?.has(key) === true,
         executable: input.executable?.has(key) === true,
       })
-      const spans = unreadable === undefined ? merge(spansByFile.get(key) ?? []) : []
+      const read = unreadable === undefined && openedFiles.has(key)
+      const linesShown = read && !noReadCanCover({ path, hunks: file.hunks })
+      const spans = linesShown ? merge(spansByFile.get(key) ?? []) : []
       const hunks = file.hunks.map((hunk) => ({
         ...hunk,
         covered: spans.some((span) => hunk.start >= span.start && hunk.end <= span.end),
@@ -355,9 +377,9 @@ export function computeCoverage(input: CoverageInput): Coverage {
         ...(unreadable === undefined ? {} : { unreadable }),
         path,
         hunks,
-        read: spans.length > 0,
+        read,
         // A file with no hunks (a pure rename, a mode change, an empty file) has none to cover: it counts once it was read.
-        covered: hunks.length === 0 ? spans.length > 0 : hunks.every((hunk) => hunk.covered),
+        covered: hunks.length === 0 ? read : hunks.every((hunk) => hunk.covered),
       })
     }
   }

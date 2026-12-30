@@ -1,4 +1,4 @@
-// A pull request a bot opened: reviewed and posted by the same rules as a trusted person's, never approved, and
+// A pull request a bot opened: reviewed, posted and approved by the same rules as a trusted person's, and
 // nothing PRowlet posts on it can be read as an order to the bot.
 
 import assert from 'node:assert/strict'
@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { publicNotApprovedSentence } from '../../src/core/approvalGates.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { validateFindings } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
@@ -38,8 +37,6 @@ const bot = (over: Setup = {}, pull: PullOptions = {}): Setup => ({
   ...over,
   pull: { ...DEPENDABOT, ...pull },
 })
-
-const NEUTRAL = publicNotApprovedSentence('bot_author', [])
 
 describe('which accounts are bots', () => {
   it('a type of Bot or a [bot] login, and nothing else', () => {
@@ -148,56 +145,53 @@ describe('where a bot’s review goes', () => {
   })
 })
 
-describe('a bot’s pull request is never approved', () => {
+describe('a bot’s pull request is approved like a member’s', () => {
   const approving: Setup = { publish: 'post', approve: true }
+  const member: Setup = { ...approving, pull: { head: HEAD } }
 
-  async function commentOnly(setup: Setup, held = NEUTRAL) {
+  async function ran(setup: Setup) {
     const t = build(setup)
     const step = await t.step()
-    assert.deepEqual(t.w.approved(), [])
-    assert.equal(t.logs.length, 0, 'no approval record')
-    assert.equal(t.w.commented().length, 1)
-    assert.ok(t.w.commented()[0]?.body.includes(held), t.w.commented()[0]?.body)
-    return step
+    return { t, step }
   }
 
-  it('a clean review is a Comment, and the owner is told why', async () => {
-    const step = await commentOnly(bot(approving))
-    assert.equal(
-      step.notification?.summary,
-      'Not approved because: a bot opened this pull request, and PRowlet never approves those.',
-    )
+  it('a clean review approves, by its type or its name alone', async () => {
+    for (const setup of [bot(approving), bot(approving, { author: 'Copilot' })]) {
+      const { t } = await ran(setup)
+      assert.equal(t.w.approved().length, 1)
+      assert.deepEqual(t.w.commented(), [])
+    }
   })
 
-  it('whatever association GitHub gives it, and by its type or its name alone', async () => {
-    await commentOnly(bot(approving, { association: 'MEMBER' }))
-    await commentOnly(bot(approving, { author: 'Copilot', association: 'MEMBER' }))
+  it('gets what a member gets from the same review', async () => {
+    const cases: [string, Setup][] = [
+      ['clean', {}],
+      ['a nit under lenient', { approvalMode: 'lenient', outcome: outcomeOf({ kept: [nit()] }) }],
+      ['a blocker', { outcome: outcomeOf({ kept: [blocker()] }) }],
+      ['running checks', { prState: clearState(HEAD, { checks: 'pending' }) }],
+      ['a repository that drafts', { publish: 'draft' }],
+      ['approving off', { approve: false }],
+    ]
+    for (const [name, over] of cases) {
+      const seen = async (setup: Setup) => {
+        const { t, step } = await ran({ ...setup, ...over })
+        return {
+          approved: t.w.approved().length,
+          commented: t.w.commented().length,
+          drafted: t.w.created().length,
+          kind: step.outcome?.kind,
+          held: step.outcome?.holdsApproval !== undefined,
+          summary: step.notification?.summary,
+        }
+      }
+      assert.deepEqual(await seen(bot(approving)), await seen(member), name)
+    }
   })
 
-  it('nor with minors the repository would otherwise approve with', async () => {
-    const t = build(
-      bot({ ...approving, approvalMode: 'lenient', outcome: outcomeOf({ kept: [nit()] }) }),
-    )
-    await t.step()
+  it('is not approved from a fork', async () => {
+    const { t, step } = await ran(bot(approving, { headRepo: 'fork' }))
     assert.deepEqual(t.w.approved(), [])
-  })
-
-  it('at the last look before posting, when the decision did not know it was a bot', async () => {
-    const t = build({
-      ...approving,
-      pull: { head: HEAD },
-      after: { head: HEAD, authorType: 'Bot' },
-    })
-    await t.step()
-    assert.deepEqual(t.w.approved(), [])
-    assert.equal(t.w.commented().length, 1)
-  })
-
-  it('leaves no approval waiting, though only running checks would have held one', async () => {
-    const t = build(bot({ ...approving, prState: clearState(HEAD, { checks: 'pending' }) }))
-    const step = await t.step()
-    assert.equal(step.outcome?.kind, 'posted')
-    assert.equal(step.outcome?.holdsApproval, undefined)
+    assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.fork)
   })
 })
 
@@ -232,7 +226,7 @@ describe('nothing posted on a bot’s pull request orders the bot about', () => 
     ['a Comment', { publish: 'post' }],
     ['a draft', { publish: 'draft' }],
     ['a request for changes', { publish: 'post', requestChanges: true }],
-    ['a clean Comment', { publish: 'post', approve: true, outcome: outcomeOf({}) }],
+    ['a clean approval', { publish: 'post', approve: true, outcome: outcomeOf({}) }],
   ]
 
   for (const [name, setup] of setups) {
@@ -248,10 +242,10 @@ describe('nothing posted on a bot’s pull request orders the bot about', () => 
         ),
       )
       await t.step()
-      const sent = [...t.w.commented(), ...t.w.created(), ...t.w.changed()]
+      const sent = [...t.w.commented(), ...t.w.created(), ...t.w.changed(), ...t.w.approved()]
       assert.ok(sent.length > 0, 'something was posted')
       const all = JSON.stringify(sent)
-      if (name !== 'a clean Comment') assert.match(all, /dependabot/, 'the planted text got there')
+      if (name !== 'a clean approval') assert.match(all, /dependabot/, 'the planted text got there')
       for (const text of sent.flatMap((r) => [r.body ?? '', ...r.comments.map((c) => c.body)])) {
         // a mention in a code span is no mention, and the span's closing mark parts the name from the word
         assert.doesNotMatch(text, /@dependabot[^\S\n]*[a-z]/i, text)

@@ -142,7 +142,6 @@ function gate(repositoryId: string): ReturnType<typeof approvalBlock> {
       headSha: HEAD,
       labels: [],
       authorLogin: 'sam',
-      authorIsBot: false,
       repositoryId,
       closed: false,
     },

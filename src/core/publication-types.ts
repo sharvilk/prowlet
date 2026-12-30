@@ -50,8 +50,8 @@ export type ReviewVerdict = {
    */
   questions: number
   /**
-   * Of `questions`, the ones that are plain minors: rated minor, not from the security lens and not about the pull
-   * request doing what it says. Such a question counts as one minor toward the approval mode's limit and does not stop an
+   * Of `questions`, the ones that are plain minors: rated minor, not from the security lens and not one of the
+   * security category about whether the pull request does what it says. Such a question counts as one minor toward the approval mode's limit and does not stop an
    * approval by itself; every other question does. Absent counts as 0: every question stops the approval.
    */
   questionMinors?: number

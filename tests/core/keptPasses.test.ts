@@ -521,9 +521,31 @@ describe('what a kept pass gives back', () => {
       call('a/f.ts', { offset: 3, limit: 4 }),
       call('a/gone.ts', { ok: false }),
       call('a/odd.ts', { ok: null, invalidWindow: true }),
+      call('a/long.ts', { shown: 620 }),
+      call('a/past.ts', { shown: 0 }),
+      call('a/cells.ts', { noLines: true }),
       { tool: 'git_log', path: null, offset: null, limit: null, ok: true, lookup: true as const },
     ]
     assert.deepEqual((await again(calls))?.toolCalls, calls)
+  })
+
+  it('nothing from a row whose count of lines is not one', async () => {
+    const calls = [call('a/long.ts', { shown: 620, noLines: true })]
+    assert.ok(await again(calls))
+    for (const [was, is] of [
+      ['"shown":620', '"shown":null'],
+      ['"shown":620', '"shown":-1'],
+      ['"noLines":true', '"noLines":false'],
+    ] as const) {
+      const spoil = (body: string): string => body.replace(was, is)
+      assert.equal(await again(calls, { spoil }), null, is)
+    }
+  })
+
+  it('the reads alone of a pass that also wrote a call to no tool', async () => {
+    const reads = [call('a/f.ts')]
+    const slip = { tool: 'json', path: null, offset: null, limit: null, ok: false, slip: true }
+    assert.deepEqual((await again([...reads, slip as ToolCall]))?.toolCalls, reads)
   })
 
   it('nothing when a file it asked for and was not given has changed', async () => {

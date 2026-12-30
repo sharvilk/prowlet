@@ -4,6 +4,16 @@
 //      │
 //      └─ requests(levels) ─► verdict is `confirmed`  AND  the kind's level is not `never`
 //                              AND  severity is at least the level          (a minor or a nit never does)
+//                              AND  the verifier answered "it must be fixed before merging"
+//                              AND  the pull request's own text does not name this risk as accepted
+//
+// MAKING a request needs that "yes": no answer is no. A request that already stands is judged the other way round
+// (changeRequests.ts): a problem it lists is let go on that ground only by the answer "it can follow" (`canFollow`),
+// so a finding nobody answered for keeps it standing.
+//
+// The title and description are the author's words, and the author may be hostile. A sentence there that names a risk
+// as accepted (`namesAcceptedRisk`, checked by code word for word) does one thing: that finding makes no request. It
+// lowers nothing, hides nothing, lets no standing request go, and approval never reads it.
 //
 // Only a finding the verifier checked and confirmed counts. A finding that was never put to the verifier
 // (`unverified`), one it was unsure of, one it refuted, and one whose verdict this version does not know do not.
@@ -35,7 +45,40 @@ export type Candidate = {
   lens?: string | undefined
   claim?: boolean | undefined
   verdict: string
+  /** The answer to "must this be fixed before merging?"; absent or null when nobody gave one. */
+  mustFix?: { must: boolean } | null | undefined
+  /** Present when a sentence of the title or description names this risk as accepted (`text`: the hash of the text that did). */
+  acceptedInText?: { text: string } | undefined
 }
+
+/** Whether the verifier answered that this finding can follow after the merge. No answer is not that. */
+export const canFollow = (finding: Pick<Candidate, 'mustFix'>): boolean =>
+  finding.mustFix?.must === false
+
+/** The shortest and longest sentence, whitespace folded, that can count as naming an accepted risk. */
+const ACCEPTED_MIN_CHARS = 15
+const ACCEPTED_MAX_CHARS = 300
+
+const folded = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * Whether what the model copied as the sentence that accepts a risk really stands, word for word and in the same case,
+ * in the title or in the description the review was given. Whitespace alone may differ.
+ */
+export function namesAcceptedRisk(
+  quote: string | undefined,
+  title: string,
+  description: string | undefined,
+): boolean {
+  if (quote === undefined) return false
+  const said = folded(quote)
+  if (said.length < ACCEPTED_MIN_CHARS || said.length > ACCEPTED_MAX_CHARS) return false
+  return [title, description ?? ''].some((text) => folded(text).includes(said))
+}
+
+/** What the owner is told when a request was not made for this reason alone. */
+export const ACCEPTED_RISK_SENTENCE =
+  'PRowlet did not ask for changes because the description says a serious risk is accepted, so that is your call.'
 
 /** What a finding is about: a security finding first (by category or lens, whatever pass found it), then an intent finding, then the rest. */
 export function kindOf(finding: Pick<Candidate, 'category' | 'lens' | 'claim'>): FindingKind {
@@ -49,6 +92,8 @@ const rank = (severity: string): number =>
 /** Whether this one finding may ask for changes under these levels. */
 export function requests(finding: Candidate, levels: RequestLevels): boolean {
   if (finding.verdict !== 'confirmed') return false
+  if (finding.mustFix?.must !== true) return false
+  if (finding.acceptedInText !== undefined) return false
   if (!CATEGORIES.some((category) => category === finding.category)) return false
   const level = levels[kindOf(finding)]
   // the level is read from a setting: a value the parser would refuse never asks, whatever reached here
@@ -68,7 +113,7 @@ export function entryRequests(members: readonly Candidate[], levels: RequestLeve
 }
 
 /**
- * Whether every entry a request was decided on still asks for changes, over what stands now: the levels as the
+ * The last look before a request is written: whether every entry it was decided on still asks for changes, over what stands now: the levels as the
  * repository's entry says them now, and the findings a live dismissal covers left out. `entries` are the ids of the
  * listed entries that asked, `members` the findings folded into each, and `findings` the reviewed findings by id.
  * An entry with nothing left that asks, or an empty list, is no.

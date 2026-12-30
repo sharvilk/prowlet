@@ -17,7 +17,7 @@ import { outsideOf } from './outsideDiff.js'
 import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
 import type { EarlierFinding, EarlierKind, HoldSettings } from './earlierFindings.js'
-import { LIMITS, isIntentOrClaimFinding, isSecurityFinding, weighsAsSecurity } from './findings.js'
+import { LIMITS, claimQuestionHolds, isSecurityFinding, weighsAsSecurity } from './findings.js'
 import { NOTE_ID_PATTERN } from './memory.js'
 import { MUST_FIX_LIMIT } from './prompts.js'
 import { approvalModeOf } from './publication-policy.js'
@@ -124,12 +124,12 @@ export function liveDismissals(all: readonly StoredDismissal[]): Map<string, Sto
 
 /**
  * Whether an entry holds whatever "must it be fixed before merging?" was answered: a major, a blocker, a finding of the
- * security lens, a question about what the pull request says.
+ * security lens, a question of the security category about what the pull request says.
  */
 const alwaysHolds = (finding: EarlierFinding): boolean =>
   finding.severity !== 'minor' ||
   weighsAsSecurity(finding.category, finding.lens, finding.severity) ||
-  (finding.kind === 'question' && isIntentOrClaimFinding(finding.lens, finding.claim))
+  (finding.kind === 'question' && claimQuestionHolds(finding.category, finding.lens, finding.claim))
 
 /** A standing finding or a question; a refuted or lowered one that holds is neither. */
 const isStanding = (finding: EarlierFinding): boolean =>
@@ -241,7 +241,7 @@ export function holdingFindingsOf(
         finding.kind === 'question' &&
         finding.severity === 'minor' &&
         !weighsAsSecurity(finding.category, finding.lens, finding.severity) &&
-        !isIntentOrClaimFinding(finding.lens, finding.claim),
+        !claimQuestionHolds(finding.category, finding.lens, finding.claim),
       ...cardOf(index),
       ref: refOf(finding.key, finding.severity, security),
       dismissed:

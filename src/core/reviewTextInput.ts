@@ -55,7 +55,8 @@ export type TextSource = {
   answeredAt?: ReadonlyMap<CleanedFinding, string>
   reviewedHead: string
   again?: number
-  tookBack?: true
+  /** `can_follow`: the problems are still there, and each was answered "it can follow after the merge". */
+  tookBack?: true | 'can_follow'
   own: boolean
   ownerLogin: string
   merged: Merged | null
@@ -66,6 +67,7 @@ export type TextSource = {
   /** An approval is held for when running checks pass, and nothing known now ends it otherwise. */
   approvalFollows?: true
   requestStill?: true
+  requestOpen?: true
   findings: PublishFindings
   fixFirst: boolean
   foldNits: boolean
@@ -546,7 +548,7 @@ export function reviewTextInput(
     head: input.reviewedHead,
     merged: input.merged,
     askedAgain: (input.again ?? 0) > 0,
-    tookBack: input.tookBack === true,
+    tookBack: input.tookBack ?? false,
     fixFirst: requesting.length > 0 ? requesting.map((f) => listed(f)) : marked.map(urgent),
     alsoFixFirst: requesting.length > 0 ? marked.map(urgent) : [],
     toAnswer: answer.map((f) =>
@@ -582,6 +584,7 @@ export function reviewTextInput(
       cameBack: dismissed.filter((entry) => entry.raised !== undefined),
     },
     ...(input.requestStill === true ? { requestStill: true as const } : {}),
+    ...(input.requestOpen === true ? { requestOpen: true as const } : {}),
     notApproved: lead,
     scan: scanOf(input.scanHold),
     hidden:

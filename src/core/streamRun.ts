@@ -13,7 +13,8 @@
 // end on it. A call to a tool outside Read, Grep and Glob is recorded and flagged; the sandbox
 // leaves the model no other tool, so one that was refused (its tool result is an error) is only
 // counted, while one that was not refused, or has no result at all, fails the run as
-// `forbidden-tool`, decided once the whole stream is read. The last `result` line goes through the
+// `forbidden-tool`, decided once the whole stream is read. A call to a name that is no tool at all (`json`),
+// answered "No such tool available", is a slip: recorded, never forbidden. The last `result` line goes through the
 // same checks a lone envelope always did. What is kept from the rest is one record per tool call
 // (which tool, which path, for Read the window asked for, and whether the call worked) and nothing
 // the tool returned: file text never leaves this function. A Glob's `pattern` is kept as well (a path
@@ -35,6 +36,7 @@ import { fail } from './engineTypes.js'
 import { promptSavedToFile } from './limitSignals.js'
 import type { Result } from './engineTypes.js'
 import type { Ran } from './ports.js'
+import { isSlipName } from './refusedTools.js'
 
 /** The tools the sandbox allows, and so the only ones a stream may call. */
 export const STREAM_TOOLS = ['Read', 'Grep', 'Glob'] as const
@@ -86,6 +88,18 @@ export type ToolCall = {
   lookup?: true
   /** A Read gave an offset or limit that is present but not a usable number: it covers nothing. Only set when true. */
   invalidWindow?: true
+  /**
+   * The lines a Read returned from its offset, when Claude Code says that is less than it was asked for; 0 is none
+   * that can be counted. Only set then.
+   */
+  shown?: number
+  /** A Read that opened the file and returned none of its lines: it counts for no changed line. */
+  noLines?: true
+  /**
+   * A call to a name that is no tool (`json`), which Claude Code answered with "No such tool available". Not
+   * forbidden and not refused: it is only counted. Only set when true.
+   */
+  slip?: true
 }
 
 export type StreamRun = Envelope & {
@@ -105,6 +119,50 @@ function contentOf(line: Record<string, unknown>): Record<string, unknown>[] {
 }
 
 type Field = { value: number | null; invalid: boolean }
+
+/** Claude Code's own opening words for a Read that returned only a first part of a file. */
+const PARTIAL_VIEW = '[Truncated: PARTIAL view \u2014 '
+/** Its words, in place of the file, for a Read that began past the file's end. */
+const PAST_THE_END =
+  '<system-reminder>Warning: the file exists but is shorter than the provided offset'
+const SHOWN_LINES =
+  /: showing lines 1-([0-9]{1,7}) of [0-9]{1,7} total \([0-9]+ tokens, [^\n]*\)\. Call /
+
+/** The lines the banner says were shown, or 0 when they cannot be read from it exactly. */
+function bannerLines(banner: string): number {
+  // the file's own name stands before the words read here, so words that stand twice cannot be told apart
+  if (banner.split(': showing lines ').length !== 2) return 0
+  return Number(SHOWN_LINES.exec(banner)?.[1] ?? 0)
+}
+
+/** What a Read returned of what it was asked for; `'none'` when it succeeded and showed no line of the file. */
+type Shown = number | 'none' | null
+
+/**
+ * How many lines a Read returned when Claude Code says it returned less than it was asked for, `'none'` when its
+ * answer is not the file's lines at all (a structured `tool_use_result` of another type than `text`, such as a
+ * notebook's cells), else null. Two places say that less came back: the structured result, and the very start of
+ * the result's text. A file's own text never stands at that start, since every line of it follows its line number,
+ * so a file that holds these words says nothing.
+ */
+function linesShown(content: unknown, output: unknown): Shown {
+  const text = resultText(content)
+  if (text.startsWith(PAST_THE_END)) return 0
+  if (output !== undefined && !(isRecord(output) && output.type === 'text')) return 'none'
+  const said: number[] = []
+  if (text.startsWith(PARTIAL_VIEW)) said.push(bannerLines(text.split('\n', 1)[0] as string))
+  if (output !== undefined) {
+    const file = isRecord(output) && isRecord(output.file) ? output.file : {}
+    const lines = file.numLines
+    const counted = typeof lines === 'number' && Number.isSafeInteger(lines) && lines > 0
+    // the last line of a page that was cut may be cut off itself
+    if (file.truncatedByTokenCap === true) said.push(counted ? lines - 1 : 0)
+    else if (counted) said.push(lines)
+    // an empty file, or no number: the file was opened and no line of it is known to have come back
+    else return 'none'
+  }
+  return said.length === 0 ? null : Math.min(...said)
+}
 
 /**
  * One window field of a Read: absent is `null` and valid; present is valid only as a whole number
@@ -182,6 +240,37 @@ function callOf(block: Record<string, unknown>, allowed: readonly string[]): Too
   return call
 }
 
+/** The text of a tool result, which Claude Code writes as a string or as text blocks. */
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter(isRecord)
+    .map((block) => (typeof block.text === 'string' ? block.text : ''))
+    .join('')
+}
+
+/** Whether a result is Claude Code's own answer that it has no tool of this name. */
+function saysNoSuchTool(result: Record<string, unknown>, name: unknown): boolean {
+  if (result.is_error !== true || typeof name !== 'string') return false
+  const text = resultText(result.content)
+    .trim()
+    .replace(/^<tool_use_error>\s*/, '')
+  const said = `Error: No such tool available: ${name}`
+  return text.startsWith(said) && /^($|[.<\n])/.test(text.slice(said.length))
+}
+
+/**
+ * Turns a forbidden call into a slip when Claude Code said there is no such tool and the name is no tool's. The one
+ * place this is decided, for every reader of a stream: whoever counts `forbidden` calls never sees a slip.
+ */
+function markSlip(call: ToolCall, name: unknown, result: Record<string, unknown>): void {
+  if (call.forbidden !== true || !saysNoSuchTool(result, name)) return
+  if (!isSlipName(name as string, TOOL_NAME_MAX)) return
+  delete call.forbidden
+  call.slip = true
+}
+
 /**
  * The tool calls of a stream that did not parse cleanly, as far as they can be read: lines that are not JSON
  * objects are skipped (a stream cut by a time limit ends in half a line), a repeated id keeps both calls, and a
@@ -192,6 +281,7 @@ function lenientCalls(stdout: string, allowed: readonly string[]): ToolCall[] {
   // Per tool id, fail closed: every call with the id counts as worked if ANY result said it worked, as refused only if
   // EVERY result refused, and has no result (which trips) if none came, before or after the call.
   const byId = new Map<string, { calls: ToolCall[]; worked: boolean; refused: boolean }>()
+  const names = new Map<ToolCall, unknown>()
   const verdict = (e: { worked: boolean; refused: boolean }): boolean | null =>
     e.worked ? true : e.refused ? false : null
   for (const row of stdout.split('\n')) {
@@ -206,6 +296,7 @@ function lenientCalls(stdout: string, allowed: readonly string[]): ToolCall[] {
       if (line.type === 'assistant' && block.type === 'tool_use') {
         const call = callOf(block, allowed)
         calls.push(call)
+        names.set(call, block.name)
         if (typeof block.id === 'string') {
           const entry = byId.get(block.id) ?? { calls: [], worked: false, refused: false }
           entry.calls.push(call)
@@ -218,7 +309,10 @@ function lenientCalls(stdout: string, allowed: readonly string[]): ToolCall[] {
         if (entry === undefined) continue
         if (block.is_error === true) entry.refused = true
         else entry.worked = true
-        for (const call of entry.calls) call.ok = verdict(entry)
+        for (const call of entry.calls) {
+          call.ok = verdict(entry)
+          if (!entry.worked) markSlip(call, names.get(call), block)
+        }
       }
     }
   }
@@ -290,6 +384,7 @@ function parseStreamStrict(ran: Ran, allowed: readonly string[]): Result<StreamR
 
   const toolCalls: ToolCall[] = []
   const callIndex = new Map<string, number>()
+  const names: unknown[] = []
   const answered = new Set<string>()
   for (const line of lines) {
     if (line.type === 'assistant') {
@@ -300,6 +395,7 @@ function parseStreamStrict(ran: Ran, allowed: readonly string[]): Result<StreamR
           return noResult(ran, 'the stream has two tool calls with one id', scanOf(), own)
         }
         toolCalls.push(call)
+        names.push(block.name)
         if (typeof block.id === 'string') callIndex.set(block.id, toolCalls.length - 1)
       }
     } else if (line.type === 'user') {
@@ -329,6 +425,10 @@ function parseStreamStrict(ran: Ran, allowed: readonly string[]): Result<StreamR
           )
         }
         call.ok = block.is_error !== true
+        const shown = call.tool === 'Read' ? linesShown(block.content, line.tool_use_result) : null
+        if (shown === 'none') call.noLines = true
+        else if (shown !== null) call.shown = shown
+        markSlip(call, names[at as number], block)
       }
     }
   }

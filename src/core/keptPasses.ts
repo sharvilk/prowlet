@@ -154,6 +154,8 @@ type KeptRead = {
   /** The folder or file a Grep or Glob was pointed at; absent for a search of the whole checkout. */
   searched?: string
   invalidWindow?: true
+  shown?: number
+  noLines?: true
   lookup?: true
 }
 
@@ -206,6 +208,8 @@ function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRe
     if (call.forbidden === true || call.pathTooLong === true || call.patternTooLong === true) {
       return null
     }
+    // a call to no tool read nothing
+    if (call.slip === true) continue
     let path: string | null = null
     if (call.tool === 'Read' && call.path !== null) {
       const placed = placeInRoot(call.path, roots)
@@ -229,6 +233,8 @@ function keptReads(calls: readonly ToolCall[], roots: readonly string[]): KeptRe
       limit: call.limit,
       ok: call.ok,
       ...(call.invalidWindow === true ? { invalidWindow: true as const } : {}),
+      ...(call.shown === undefined ? {} : { shown: call.shown }),
+      ...(call.noLines === true ? { noLines: true as const } : {}),
       ...(call.lookup === true ? { lookup: true as const } : {}),
     })
   }
@@ -249,6 +255,8 @@ const isKeptRead = (value: unknown): value is KeptRead =>
   isCount(value['offset']) &&
   isCount(value['limit']) &&
   (value['searched'] === undefined || typeof value['searched'] === 'string') &&
+  (value['shown'] === undefined || (value['shown'] !== null && isCount(value['shown']))) &&
+  (value['noLines'] === undefined || value['noLines'] === true) &&
   (value['ok'] === null || typeof value['ok'] === 'boolean')
 
 function isSignals(value: unknown): value is TextSignals {

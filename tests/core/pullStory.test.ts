@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { ACCEPTED_RISK_SENTENCE } from '../../src/core/changeRequest.js'
 import { keyOfKept } from '../../src/core/earlierFindings.js'
 import {
   WITHDRAWN_LINES,
@@ -1352,5 +1353,25 @@ describe('a request for changes sent just before a death, not yet read back', ()
     const detail: PullDetail = { ...detailOf(), requestUnconfirmed: true }
     assert.doesNotMatch(JSON.stringify(pullStory(moved(), detail)), NOT_POSTED)
     assert.match(pullStory(bare, detail).happened, /may have requested changes/)
+  })
+})
+
+describe('a review whose request the pull request’s own text withheld', () => {
+  it('says so where the page says what happened, and only for that commit', () => {
+    const told = (headSha: string) => {
+      const view = pullView({
+        repo: 'acme/api',
+        number: 412,
+        notifications: [note({ kind: 'posted', headSha, summary: ACCEPTED_RISK_SENTENCE })],
+        jobs: [job({ state: 'done' })],
+        outcomes: [],
+        events: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      })
+      return pullStory(view, detailOf({ postedKind: 'comment' }), null).happened
+    }
+    assert.ok(told(A).endsWith(ACCEPTED_RISK_SENTENCE))
+    assert.ok(!told(B).includes(ACCEPTED_RISK_SENTENCE))
   })
 })

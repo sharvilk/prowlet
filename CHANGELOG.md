@@ -12,6 +12,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A pull request a bot opened is approved by the same gates as a person's. A bot's fork still comes to you.
+- A follow-up review is queued once the new commit has stood still for 5 minutes, not 10, unless you set
+  `[rereview] quiet_minutes`.
+- A document named for secrets (`SECRETS.md`, `credentials.rst`) no longer counts as a secrets file, so it can be
+  approved. Source files, scripts, data, keys, `.env` files and folders of secrets are as before.
+- A minor open question about whether the pull request does what it says is a plain minor question: it can follow the
+  merge when the check says so. One about security still holds.
+- A Comment written while PRowlet's request for changes stands says so, also when that review would ask for nothing.
+- A file too large for one Read (over 48 KB, or changed past line 2000) is read by the line ranges that changed, so it
+  seldom stays unread for its size. One with very long lines, or with more changed places than 8 calls can hold, still
+  can.
+- A call to a tool that does not exist (`json`) no longer holds a review as a refused tool; it is only counted.
+- A request for changes is made only for a confirmed problem that PRowlet's check also says must be fixed before
+  merging. A standing request is taken back for such a problem when a later review says it can follow.
+- When the pull request's title or description names a serious risk as accepted, PRowlet makes no request for it and
+  tells you it is your call. The finding is posted and holds the approval as before.
 - The window has one scroll: the page under the top bar moves as a whole, and no card, list, column or tab scrolls by
   itself. Table headings and a pull request's tabs stay at the top, the Ask field at the foot, and a side column or a
   list's preview that fits stays in view. A redraw never moves the page, nor the row you are reading when a new one
@@ -20,6 +36,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The window's side menu has more room between its rows and groups.
 - A pull request's page no longer calls a question rated major a major: "8 of the 51 questions are serious and would
   have stopped an approval too." A finding about a file the change does not touch says so in a sentence of its own.
+
+### Fixed
+
+- A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
+  the lines that came back count.
+- A changed line in a notebook (`.ipynb`) or a PDF never counts as read, and neither does any answer to a Read that is
+  not the file's own lines. Claude Code returns a notebook as cells and leaves part of it out, so a review that changed
+  one says it was not read in full.
 
 ## [0.1.0-beta.31] - 2026-12-30
 

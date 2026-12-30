@@ -11,6 +11,7 @@
 
 import { passBudgetUsd } from './budget.js'
 import type { PassName } from './budget.js'
+import { noReadCanCover } from './coverage.js'
 import type { Coverage } from './coverage.js'
 import { comparablePath } from './diffParse.js'
 import { isDocumentPath, isTestPath, READ_PASS_MAX_FILES } from './docsAndTests.js'
@@ -56,11 +57,12 @@ export const TOPUP_FAILURES_IN_A_ROW = 2
 
 /**
  * What the top-up must still open: each required file no Read covered in full, with the changed hunks no Read
- * covered. A file with no hunks at all (a rename or a mode change) gets an empty list, which means "all of it".
+ * covered. A file with no hunks at all (a rename or a mode change) gets an empty list, which means "all of it". A
+ * file whose changed lines no Read can show (`noReadCanCover`) is not asked for.
  */
 export function topUpTargets(coverage: Coverage): TopUpTarget[] {
   return coverage.required
-    .filter((file) => !file.covered && file.unreadable === undefined)
+    .filter((file) => !file.covered && file.unreadable === undefined && !noReadCanCover(file))
     .map((file) => ({
       path: file.path,
       hunks: file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end })),

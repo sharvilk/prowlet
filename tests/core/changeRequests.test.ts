@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import {
+  asksInRecord,
   REQUEST_GIVE_UP_MS,
   REQUEST_NOTICES,
   clearRequest,
@@ -25,6 +26,7 @@ import {
   standingSentence,
 } from '../../src/core/changeRequests.js'
 import type { RequestStepFacts } from '../../src/core/changeRequests.js'
+import { DEFAULT_REQUEST_LEVELS } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { HeadMoveReview } from '../../src/core/headMoves.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -381,6 +383,18 @@ describe('which findings a request rests on are settled, by the newest stored re
       ...(fixed.length === 0 ? {} : { coverage: answered(...fixed) }),
     })
 
+  it('only a later record lets a listed problem that can follow go', () => {
+    const follows = kept('A', { mustFix: { must: false, why: '' } })
+    for (const [jobId, standing] of [
+      [3, { open: 1, fixed: 0 }],
+      [7, { open: 1, fixed: 0 }],
+      [9, { open: 0, fixed: 0, later: 1 }],
+    ] as const) {
+      const row = { jobId: 7, findingKeys: [keyOf(follows)] }
+      assert.deepEqual(requestStandingFromRecord(row, record([follows], { jobId }), []), standing)
+    }
+  })
+
   it('a key an earlier review answered fixed counts as fixed when a checked later review no longer lists it', () => {
     const remembered = { ...own(a, b), fixedKeys: [keyOf(a)] }
     assert.deepEqual(requestStandingFromRecord(remembered, later([], true, b), []), {
@@ -542,6 +556,16 @@ describe('which findings a request rests on are settled, by the newest stored re
   })
 })
 
+describe('whether a stored review still asks, for a request that stands', () => {
+  it('counts a finding whose risk the text accepts: that sentence only stops a new request', () => {
+    const accepted = kept('a', {
+      mustFix: { must: true, why: '' },
+      acceptedInText: { text: 'h1' },
+    })
+    assert.equal(asksInRecord(record([accepted]), [], null, DEFAULT_REQUEST_LEVELS), true)
+  })
+})
+
 describe('which findings a request rests on are settled, by the review being published', () => {
   const key = 'src/a.ts|security|a thing'
   const key2 = 'src/b.ts|correctness|b thing'
@@ -558,6 +582,24 @@ describe('which findings a request rests on are settled, by the review being pub
   it('is settled only when every key was answered fixed', () => {
     const panel = { earlier: { entries: [entry(key, 'fixed'), entry(key2, 'fixed')] } }
     assert.deepEqual(requestStandingFromPanel(rows(key, key2), panel), { open: 0, fixed: 2 })
+  })
+
+  it('an accepted finding below the level holds back no problem that can follow', () => {
+    const at = (id: string, title: string, over: object) => ({
+      id,
+      path: 'src/a.ts',
+      category: 'security',
+      title,
+      severity: 'minor',
+      ...over,
+    })
+    const panel = {
+      blocking: [
+        at('n1', 'a thing', { mustFix: { must: false, why: '' } }),
+        at('n2', 'another', { mustFix: { must: true, why: '' }, acceptedInText: { text: 'h1' } }),
+      ] as never,
+    }
+    assert.deepEqual(requestStandingFromPanel(rows(key), panel), { open: 0, fixed: 0, later: 1 })
   })
 
   it('a key answered still, unsure, or not mentioned at all stays open', () => {
@@ -617,6 +659,27 @@ describe('which findings a request rests on are settled, by the review being pub
       )
       assert.deepEqual(requestStandingFromPanel(remembered, panel), { open: 1, fixed: 1 })
     }
+  })
+
+  it('a key answered fixed and raised again is judged as the finding it is, not as fixed', () => {
+    const again = (mustFix?: { must: boolean; why: string }) => ({
+      earlier: { entries: [entry(key, 'fixed')] },
+      blocking: [
+        { id: 'F1', path: 'src/a.ts', category: 'security', title: 'a thing', mustFix } as never,
+      ],
+    })
+    const follows = again({ must: false, why: '' })
+    assert.deepEqual(fixedKeysAfter(rows(key), follows), [])
+    assert.deepEqual(requestStandingFromPanel(rows(key), follows), { open: 0, fixed: 0, later: 1 })
+    assert.deepEqual(requestStandingFromPanel(rows(key), again()), { open: 1, fixed: 0 })
+    // one the verifier refuted is not there again
+    const refuted = {
+      earlier: { entries: [entry(key, 'fixed')] },
+      dropped: [
+        { path: 'src/a.ts', category: 'security', title: 'a thing', verdict: 'refuted' } as never,
+      ],
+    }
+    assert.deepEqual(requestStandingFromPanel(rows(key), refuted), { open: 0, fixed: 1 })
   })
 
   it('only keys the request rests on are kept', () => {

@@ -1680,6 +1680,13 @@ and hunks read, files not read, `binaryFiles` (exempt media and font files, list
 stream shape, the per-pass 32 MiB output cap, the coverage rules and every failure are in
 [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage).
 
+A call to a name that is no tool at all is a **slip**, not a refused tool. Claude sometimes writes its answer as a
+call to `json` or `},{`; Claude Code answers "No such tool available" and the model goes on. It is a slip only when
+that is the answer and every run of letters and digits in the name (in any script) is one of `json`, `xml`, `yaml`,
+`text`, `answer` or `output`, or it has no such run; so `sh`, `ba sh` or a name in another script is a refused tool. A
+name over 40 characters, or one that names a lookup tool of the pass, is not a slip either. A slip holds nothing and is counted on the pass (`slips`). Any
+other call to a tool the pass was not given stays as above.
+
 The notifier's pure parts (`notifyEvent.ts`, `macosNotification.ts`, `webhookPayload.ts`, `reminder.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
 
 ## Big pull requests (`bigFacts.ts`, `bigSplit.ts`, `bigPlan.ts`, `bigPrompts.ts`, `bigDeclarations.ts`, `bigReview.ts`)
@@ -2413,7 +2420,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not, and the repository's `unusual_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE, and row 23a does not apply | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
-| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open except a plain minor one (`questionMinors`: a question rated minor, not from the security lens and not about the pull request doing what it says; each is treated as one minor beside the findings' minors), no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with every one of those minors answered "no" to "must this be fixed before merging?", or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
+| 23a | The gate is REVISE, the repository posts and the queue is not paused, every finding above a nit is a minor (`blockingMinors` above zero; `blockingMajors`, `blockingSecurity` and `blockingIntent` all zero), no question is open except a plain minor one (`questionMinors`: a question rated minor, not from the security lens and not one of the security category about whether the pull request does what it says; each is treated as one minor beside the findings' minors), no dropped finding holds (row 24's test), no lowered finding holds (row 24b's test), the repository's `approval_mode` is `balanced` with every one of those minors answered "no" to "must this be fixed before merging?", or is `lenient` (`strict` and any value the policy does not know never reach it), and every approval gate of row 25 holds | approve | `approved_with_comments` | - |
 | 24 | PASS with a question above a nit that is not a plain minor one (or that is one in `strict`, or one in `balanced` that was not answered "it can follow"; a PASS whose only questions are minor ones the mode lets through is row 23a's approval, when every other approval gate and the note rule hold; when checks still running are all that stops it, this row's Comment carries `notApproved`: `state`, so it is held until they pass; when anything else does, the PASS with its question is posted exactly as it was before minor questions counted: this row's Comment, with no `notApproved` reason added), or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`, `false` by default; absent or `false` makes the row not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as holding | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off or absent the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
@@ -2447,8 +2454,8 @@ listed entries' ids in `findings.requesting`); the request path ([Requesting cha
 count. The request call is on its own gated object, `app.requestWriter(gate)`: `command-turn.ts` asks the port for it,
 `publishStep.ts` only carries it to the publisher beside the approval path's writer (it does not name the call), and the
 publisher is the one file that names `createChangesReview`. The object the publish step and the head-move pass hold for
-everything else (`app.approvalWriter`) does not carry it. `stillRequests` is the last look's re-check of the same decision
-over the levels as they are now and without the findings a live dismissal covers.
+everything else (`app.approvalWriter`) does not carry it. `stillRequests` is the last look before a request is written:
+the same decision over the levels as they are now and without the findings a live dismissal covers.
 
 ```
   finding ──kindOf──► security  (category security, or the security lens)          first
@@ -2457,12 +2464,50 @@ over the levels as they are now and without the findings a live dismissal covers
      │
      └─ requests(levels): verdict === 'confirmed'  AND  category is a known one  AND  the kind's level is not "never"
                           AND  severity is at least the level
+                          AND  the verifier answered "it must be fixed before merging" (mustFix.must === true)
+                          AND  no sentence of the title or description names this risk as accepted (acceptedInText)
 ```
+
+**Making a request and keeping one are judged differently.** Making one stops somebody's work, so no answer to "must
+this be fixed before merging?" is a no. A request that already stands lets a problem it lists go on that ground only
+on the answer "it can follow" (`canFollow`), so a finding nobody answered for, a request written before the answer was
+asked for included, keeps it standing. An answer "must" is only replaced after something the finding is about has
+changed (`answerAfter`), so reading the same code again takes nothing back. The request's own record lets nothing go
+this way: it takes a later review. A problem counts as "can follow" only when every finding of it, and every finding
+linked to it as the same problem, was answered so.
+
+**A risk the author names as accepted.** The verifier and the follow-up check may copy into `accepted_in_text` the one
+sentence of the title or description that names this very risk and says it is accepted or left on purpose.
+`namesAcceptedRisk` believes it only when it is 15 to 300 characters, whitespace folded, and stands word for word, in
+the same case, in the title or in the description the review was given (a description cut by the size cap counts as
+cut). A sentence in the diff, a comment or a document does not count. The finding then carries
+`acceptedInText: { text }`, the hash of the text that held the sentence; the sentence is not kept, posted or logged.
+
+```
+ description ──► model copies a sentence ──► code finds it word for word ──► acceptedInText ──► no request is MADE
+                                                                                            (all else as before)
+```
+
+That is all it does, and the reason is that whoever writes the description may be hostile: it never lowers a severity
+or changes `mustFix`, never hides the finding, never helps an approval and never takes a standing request back: where
+a request already stands, a finding that would ask but for the sentence still counts as asking (`panelVerdict` names
+such entries in `unasked`, and `asksInRecord` reads past the mark). The worst a false sentence can do is turn a request for changes into a Comment that still holds the
+approval. When a request was not made for this reason alone, that is, when the same review with those entries asking
+would request changes and the request's last look (`requestLook`) would let it through (not switched off, not stuck on
+an earlier request, not dismissed by the owner, no hidden character in the added code), the reviews read whole and
+hold no request of PRowlet's own that the ledger lacks, and the ledger has no row for this commit (`rowForHead`),
+the owner is told in the notice, the history line and the pull request's page: "PRowlet did not ask for changes because
+the description says a serious risk is accepted, so that is your call." A later review keeps the mark when its
+follow-up check copies the sentence again, or, where it was not asked, while the title, description and commit messages
+are unchanged. Two findings joined into one are accepted only when both were. A folded finding that is not accepted
+still asks.
+
 
 Levels are per repository and per kind: `request_changes_security` (default `major`), `request_changes_intent` and
 `request_changes_other` (default `blocker`), each `major`, `blocker` or `never`. A level below major is refused by the
 reader, and a minor or a nit never requests whatever the level says; `never` is the way to switch a kind off. A request
-needs the verifier's own `confirmed`: a finding that was never put to the verifier (`unverified`, past
+needs the verifier's own `confirmed` and its "yes" to "must this be fixed before merging?" (a finding without that is
+posted in the Comment like any other and holds the approval the same): a finding that was never put to the verifier (`unverified`, past
 `max_verified_findings` or with a refutation that was not founded), one it was unsure of, one it refuted, one with a
 verdict or category this version does not know, and one with an unknown severity do not count. This is deliberately
 stricter than `blocking`, which holds confirmed and unverified findings alike so that an approval stays as hard to get as
@@ -2611,8 +2656,8 @@ review the approval gates refused); a repository that leaves drafts drafts in ev
 | Any major or blocker, with or without minors | Comment | Comment | Comment |
 | Any finding above a nit from the security lens, or a major or blocker of the security category from any pass (a minor of that category from another pass counts as one minor) | Comment | Comment | Comment |
 | A major or blocker that the pull request does not do what it says (from the intent lens, or tagged `claim` by any other pass: the trace, a lens or the top-up; a minor of that kind counts as one minor) | Comment | Comment | Comment |
-| An open question rated major or blocker, one from the security lens, or one about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
-| Open questions that are all plain minors (rated minor, not from the security lens, not about the pull request doing what it says): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (when each can follow) | approve with comments |
+| An open question rated major or blocker, one from the security lens, or one of the security category about whether the pull request does what it says (the verifier could not disprove a finding), with or without minors | Comment | Comment | Comment |
+| Open questions that are all plain minors (rated minor, not from the security lens; one about whether the pull request does what it says among them unless it is also of the security category): each is one minor beside the findings' minors, and the approval asks them in the open part of its body | Comment | approve with comments (when each can follow) | approve with comments |
 | A refuted finding a lens reported, or any refuted finding with `refuted_holds_approval = "all"` | Comment | Comment | Comment |
 | A severity split between a nit and a minor | counted as a minor: the row for minors | the same | the same |
 | A severity split between a nit and a major | counted as a major: Comment | Comment | Comment |
@@ -2928,7 +2973,7 @@ not read by the policy.
 | `repository-settings` | `CODEOWNERS` anywhere, `dependabot.yml`, `renovate.json`, `.renovaterc`, `.renovaterc.json`, `.gitmodules`, `.gitattributes`, `.github/settings.yml`, `.github/settings.yaml`, `.renovaterc.json5`, `.github/rulesets/`, `.mergify/`, `.mergify.yml`, `.github/mergify.yml`, `.kodiak.toml` (merge bots). A bare `settings.yml` elsewhere is not on the list |
 | `review-instructions` | `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `GEMINI.md`, `SKILL.md`, `AGENT.md`, `QWEN.md`, `WARP.md`, `CRUSH.md`, `CONVENTIONS.md` (Aider's conventions file), `AGENTS.override.md`, `.mcp.json` at any depth, anything under a `memory-bank/` folder (Cline's memory bank; the match ignores case, like the rest of the table, and holds a `memory-bank/` folder in application code too, such as `src/memory-bank/x.ts`, which fails toward the owner's approval, the policy's direction; `docs/memory-bank-guide.md`, `docs/my-memory-bank/x.md` and `CONVENTIONS.txt` are not on the list), `.aider.conf.yml` at any depth (the file that makes Aider load `CONVENTIONS.md` through `read:`, and whose `test-cmd` and `lint-cmd` run shell commands; `docs/aider.conf.yml.md` is not on the list), `.aider.model.settings.yml` at any depth (Aider reads it on its own, and its `extra_params` go into the model call, so a change could redirect where the code and the prompt are sent; `aider.model.settings.yml` without the dot is not on the list), anything under `.cline/` (Cline's current home for rules, skills and hooks, which run commands; `.clinerules/` is the older layout), anything under `.agents/skills/` at any depth (Cline reads project skills there; the rest of `.agents/` is not on the list, because the docs name nothing else in it), anything under a `cline_docs/` folder (where the first Cline memory-bank instructions kept the bank; Cline's current docs no longer mention the name, so it is held to be safe), anything under `.claude/`, `.cursor/` (so `.cursor/rules/`), `.clinerules/`, `.windsurf/` or `.gemini/`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/instructions/`, `.github/prompts/`, `.github/agents/`, `.github/chatmodes/`, `.github/copilot-instructions.md`, `.vscode/mcp.json` (Claude Code, Bun and the other tools load these files on their own, or, for `CONVENTIONS.md` and a memory bank, when the tool's settings tell it to: Aider loads `CONVENTIONS.md` only through `/read`, `--read` or `read:` in `.aider.conf.yml`, and Cline reads its memory bank because its custom instructions say so) |
 | `migration` | `migrations/`, `db/migrate/`, `sql/ddl/`, `sql/dml/`, `prisma/migrations/`, `alembic/` |
-| `secrets` | `.env*`, `*.pem`, `*.key`, `id_rsa`, `credentials`, `credentials.*`, `secret.*`, `secrets.*`, data files with `secret`, `secrets`, `credential` or `credentials` in the name (`.json`, `.yaml`, `.yml`, `.toml`, `.env`, `.ini`, `.txt`, `.properties`), `*-secrets.yaml`, `*-secrets.yml`, `.pgpass`, `.htpasswd`, `.sops.yaml` |
+| `secrets` | `.env*`, `*.pem`, `*.key`, `id_rsa`, `credentials`, `credentials.*`, `secret.*`, `secrets.*`, data files with `secret`, `secrets`, `credential` or `credentials` in the name (`.json`, `.yaml`, `.yml`, `.toml`, `.env`, `.ini`, `.txt`, `.properties`), `*-secrets.yaml`, `*-secrets.yml`, `.pgpass`, `.htpasswd`, `.sops.yaml`, and anything under `secrets/`, `.secrets/`, `.aws/` or `.ssh/`. The one exception is a document named `secrets`, `secret`, `credentials` or `credential` and nothing more (`docs/SECRETS.md`, `credentials.rst`: a Markdown, reStructuredText or AsciiDoc ending alone), outside an instruction folder and the folders above: it is about secrets, and the scrutiny pass still looks at it. A source file, a script or a test so named stays one (`secrets.py`, `credentials.ts`, `secrets.env.md`) |
 | `infrastructure` | `*.tf`, `*.tfvars`, `Dockerfile*`, `docker-compose*.yml`, `k8s/`, `serverless.yml`, `serverless.yaml`, `serverless.ts`, `serverless.js`; `helm/`, `charts/` and `infra/` only at the top of the repository or under a folder whose `Chart.yaml` is among the changed files (so `src/charts/` is not on the list). A document in an infrastructure folder is let through only from an allow-list: a Markdown (`.md`) or reStructuredText (`.rst`) file whose base name is `README`, `CHANGELOG`, `CONTRIBUTING`, `CHANGES` or `HISTORY` (case ignored), or that sits under a folder named `docs` or `doc` (case ignored). The extension is checked as written in the diff, before any case folding, and must be lower-case `.md` or `.rst` on every side of a rename: Ansible skips only a lower-case `.md`, `.rst` or `.txt` in an inventory or module folder (any folder `ansible.cfg` names), so `.markdown`, `.adoc`, `.asciidoc`, `README.MD` and `HISTORY.RST` stay held. So `infra/README.md` is not infrastructure, but `infra/notes.md` and `charts/app/config/app.md` are. Only the folder rules are lifted for it, and every other kind keeps its rule (`infra/AGENTS.md` is still an agent's instruction file, `.github/workflows/README.md` is still a workflow, `secrets/README.md` still a secret, `db/migrations/README.md` still a migration). A rename between a document and anything else is judged as if the document were not one, so a rename out of or into an infrastructure folder counts as the something else. A Helm chart is detected by a changed `Chart.yaml` (the folder holding it) or by a `helm` or `charts` folder (the folder itself or the one under it); in a detected chart only the `README` at the chart's own root is let through, because a chart's `.Files` reads every other file in it. Known limit: a chart the code cannot detect can have a file approved: a `README` within one folder of a `helm` or `charts` folder that is itself the chart (`helm/docs/README.md`), or a README or `docs/` file of a chart under another folder such as `k8s/` whose `Chart.yaml` is unchanged (`k8s/app/docs/x.md`); Helm reads such a file only when a template reads it, and then as data. The lift also stops for the folders the code names: a document under `template/`, `templates/`, `crds/`, `files/`, `roles/`, `group_vars/`, `host_vars/`, `.terraform/` or a folder whose name ends in `.d` (a chart's `templates/deploy.md` is rendered as a manifest; logrotate reads every file in `logrotate.d/` as configuration) stays infrastructure, and so does anything under an `inventory`, `inventories`, `library`, `module_utils`, `roles`, `group_vars`, `host_vars` or `*_plugins` folder, `docs/` included. These folder lists are a second net under the allow-list; a folder a tool loads under another name (one `ansible.cfg` names) is covered only by the extension rule. And it holds only for a regular file: the diff's mode of every side of the change (`new file mode`, `deleted file mode`, `old mode`/`new mode`, the `index` line) must be `100644`, so an executable, a link, a submodule, or a file whose mode the diff does not give (a pure rename has no mode line) keeps the folder rule. An executable document (`100755` on any side) is `auto-run` in any folder |
 | `access-policy` | files that say who may do what, so a change is reviewed and posted but never approved. By folder, at any depth: a `.json`, `.yaml`, `.yml` or `.hcl` file under a folder named `iam`, `rbac`, `permission(s)`, `permission-sets` or `permission_sets`, `policy` or `policies`, any folder ending `-policy`, `_policy`, `-policies` or `_policies` (`iam_policies`, `service-control-policies`), `boundary` or `boundaries`, `scp` or `scps`, `authz` or `acl`; a folder named `roles` counts for `.json` only (IAM role documents), so Ansible's `roles/*/tasks/*.yml` stays ordinary. By name: exactly `policy`, `policies` or `permission(s)`, or an access word right before it (`iam`, `trust`, `bucket`, `access`, `permission(s)`, `resource`, `key`, `role`, `boundary`, `identity`, `session`, `authz`, `auth`, `scp`, `sso`, `assume-role`, as in `iam-policy.json`, `trust_policy.yaml`), `*-boundary.json`, `*permission-set*`, `*.iam.json`, `rbac.*`, and Kubernetes `role`, `clusterrole*`, `rolebinding*` (`.yaml`, `.yml`, `.json`). By language: `*.rego`, `*.cedar`, `*.sentinel`, `*policy.csv`, and a `model.conf` under a policy folder or one named `casbin`, `authz` or `acl`. Not on it: Markdown, `.tsv` and `.txt` files beside policies, `*.test.*` and `*.spec.*` files, `*_test.rego`, anything under a `__tests__`, `__fixtures__`, `__mocks__`, `fixtures` or `testdata` folder (except a policy language file; a folder named `test` or `tests` does not exempt, because it is a common environment name), and look-alikes such as `src/policy.ts`, `privacy-policy.json`, `retry-policy.yaml`, `policyholder.json`. A policy folder holding a `.hcl` file is an access policy, not infrastructure. Content signal: a `.json`, `.jsonc`, `.json5`, `.yaml`, `.yml`, `.template`, `.tpl` or `.tftpl` file elsewhere (not a fixture or test-named file) whose added or removed lines hold one of these shapes is an access policy too: an AWS IAM statement (`Effect` of Allow or Deny with `Action` or `NotAction`), a Kubernetes `kind` of Role, ClusterRole, RoleBinding or ClusterRoleBinding, a GCP binding (`role: roles/...` with `members`), or an Azure role definition (`Actions`, `NotActions` or `DataActions` with `AssignableScopes` or `roleName`). Keys are read anywhere in a line, so YAML list items, one-line JSON and removals match, in any quoting. Known limit: the signal sees the changed lines, not the whole file, so a change that only edits a `Resource`, `Principal` or `Condition` line inside a policy at a path none of the rules match is not caught, nor is a policy written in program code (a CDK or SDK statement in `.ts`, `.py`, `.go`) or kept as an escaped JSON string inside another file. It applies to the approval gate only and does not widen the scrutiny pass. The notice says "an access policy (who may do what)"; the public text stays neutral |
 | `auto-run` | files that run code by themselves, so a change is reviewed and posted but never approved: `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.idea/runConfigurations/`, `.devcontainer/` and `.devcontainer.json`, `.envrc`; build and test hooks at any depth: `Makefile`, `GNUmakefile`, `*.mk`, `Rakefile`, `Justfile`, `Taskfile.yml`, `build.rs`, `conftest.py`, `noxfile.py` and the rest of `BUILD_TOOL_NAMES` (`.pre-commit-config.yaml` and `lefthook.yml` are `ci-workflow`). Formatter settings such as `.prettierrc` and `.editorconfig` are not on it. The notice says "files that run code by themselves: editor tasks, dev containers, direnv or build scripts"; the public text stays neutral |
@@ -3103,7 +3148,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
    4    publish = "post"              not_posting               approval is held by the reviewer's settings            this repository leaves private drafts, so PRowlet does not approve there
    5    not paused                    paused                    approval is held by the reviewer's settings            PRowlet is paused
    6    no skip label or author       skipped                   approval is held by the reviewer's settings            the pull request or its author is on a skip list
-   7    not opened by a bot           bot_author                approving is left to the reviewer                      a bot opened this pull request, and PRowlet never approves those
+        (no row 7: who opened the pull request is no gate)
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
   9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
@@ -3180,11 +3225,9 @@ posted as a short Comment and never approved; it is not a lifting reason, so no 
 not affected: a deletion beside a file a review reads is held to that file's own rule, and a deletion beside an unreadable
 binary is held by `unread`.
 
-**A bot's pull request never approves.** Gate `bot_author` (7) reads `authorIsBot`, which each of the three callers
-takes from the pull request as it read it (`author.isBot`): the decision, the last look before the write and the
-head-move pass. It comes before every gate that could lift by itself, so no approval is ever left waiting for a bot's
-pull request. `wouldApprove` follows the decision, and the turn also reads no file and runs no second reading only for an
-approval (`command-turn.ts`, by the author's login).
+**Who opened the pull request is no gate.** A bot's pull request is approved, commented on and asked for changes by
+the same gates as a member's. The one place that asks about a bot is the trust test before them (row 9 of the decision
+table): GitHub gives a bot no association, so its proof is that its branch is in the repository.
 
 **A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 
@@ -3216,7 +3259,7 @@ wait for one that cannot come:
 | --- | --- |
 | `unread`, `big_unopened` | `Not approved: 5 of the 22 changed files were read only in the diff.`, which takes the place of the sentence that counts the files read (a large pull request: the sentence for its reason). A file only the reading pass opened is not counted, as it does not hold the approval |
 | `label`, `closed`, `base_moved`, `head_moved`, `request_standing` | the reason's own sentence |
-| `bot_author`, `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
+| `lens`, `sensitive_files`, `deletions_unsearched`, `unreadable`, `others_changes_requested`, `dismissal_undone`, `dropped`, `lowered`, `note_set_aside`, `not_logged`, `approval_failed` | `Not approved: approving is left to the reviewer.` |
 | the other `big_*` | what a short Comment says of a large pull request |
 | `light_read`, `not_reread` | the second-reading sentences, where the decision itself gave the reason |
 | `state` | checks alone: the checks sentence; otherwise the state notes are listed |
@@ -4277,7 +4320,7 @@ Known limits:
 ## Requesting changes
 
 The code is in `publication-policy.ts` (the decision), `publisher.ts` (the write), `publishStep.ts` (the last look and the
-record) and `command-request-changes.ts` (the owner's switch). A review that has a finding the verifier confirmed, at the level the repository's own entry sets for its kind, is posted as
+record) and `command-request-changes.ts` (the owner's switch). A review that has a finding the verifier confirmed and said must be fixed before merging, at the level the repository's own entry sets for its kind, is posted as
 a request for changes instead of a Comment, on a repository whose exact entry says `request_changes = true` with
 `publish = "post"`. This is the half that makes one; the half that tracks it, proves it is PRowlet's own and takes it back
 is "A request for changes of PRowlet's own", the section after this one.
@@ -4315,7 +4358,7 @@ and the findings themselves.
 | `request_changes` and the three levels | the repository's own exact entry (an `owner/*` entry may not say `true`, nor give a level); read at the start of the turn and again at the last look | no request (a draft where the configuration is unreadable) |
 | `publish = "post"` | the same entry; a paused queue drafts | no request |
 | the owner's switch (`prowlet request-changes`) | `requestChangesOff` in the state database; a value that is not exactly `false` is off | no request |
-| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, kind and severity (see "Which findings may request changes") | not a request |
+| the findings | the stored panel result: each finding's own `verdict === 'confirmed'`, `mustFix.must`, `acceptedInText`, kind and severity (see "Which findings may request changes") | not a request |
 | a request of PRowlet's own on the pull request | the ledger: `none`, `stands` (a standing row) or `unknown` (a row still being written, or a ledger that cannot be read) | `unknown`: a Comment that claims nothing, no request |
 | a request that could not be taken back in this repository | `hasStuckChangeRequest` | `request_refused_before` |
 | a request the owner dismissed by hand on GitHub | `hasOwnerDismissedRequest`: a ledger row settled as already dismissed that PRowlet did not dismiss itself, until the owner asks for a review (the ask lifts it); a review that is itself the owner's ask is held by it too when the ask could not lift it (the look failed, or the ask was refused) | `owner_dismissed_request` |
@@ -4392,7 +4435,10 @@ none of these problems and nothing new at this level, with its second, deeper re
 finding the request rests on: one with a comment on its line by its title and place, the rest with their text, the last
 to be shortened when the body is long), then the sections every review has, the footer and the marker as the last line.
 A Comment that says a request still stands is titled `🔴 The request for changes stands`, says how many of its problems
-are in the commit ("The 2 problems below are in this commit.") and lists what still asks under the same heading.
+are in the commit ("The 2 problems below are in this commit.") and lists what still asks under the same heading. Any
+other Comment written while a request stands in the ledger (one that would ask for nothing) says "PRowlet's own request
+for changes on this pull request still stands; @you can dismiss it.", once: not beside the second-reading sentence or a
+"Not approved" line that already says it. A request still being written, or a ledger that cannot be read, says nothing.
 
 ### The command
 
@@ -4481,6 +4527,11 @@ and the findings a later review needs to show them fixed. Once GitHub is found t
 `changes_requested` with the review's id (`recordChangeRequest` and `adoptLostChangeRequest` write it in the ledger's own
 transaction). Until then nothing calls the review unposted: the page's detail has `requestUnconfirmed`, no text for the
 author and no "the author has not seen it", and says PRowlet may have requested changes.
+
+**A listed problem that can follow.** A problem a later review still lists, answered "it can follow", is settled too,
+and the take-back says so (`can_follow`: "none of the problems it listed is a reason to ask for changes now") in the dismissal,
+the history, the next review's first lines and the request's row. "Nothing new at this level" is judged by the rule for
+making a request, so a new finding with no "must" does not hold a request.
 
 **One rule for both.** `mayTakeBack` allows a take-back only when every finding the request rests on is settled, nothing
 the review found (old or new) asks for changes at its level with the owner's dismissals and notes applied, a later
@@ -4630,7 +4681,7 @@ because: ..." Comment, a "Not approved because: ..." Comment and an approval who
  request ledger row ─► requestNowOf ─► { stands, label, detail, head, at }
      standing   "Request stands"        PRowlet's request for changes on commit abc1234 is still on the pull request.
      writing    "Request not confirmed" PRowlet was writing a request for changes on commit abc1234 and has not confirmed it yet.
-     cleared    "Request taken back"    ... is taken back: <why>        (fixed, owner_dismissed, stopped, closed, merged,
+     cleared    "Request taken back"    ... is taken back: <why>        (fixed, owner_dismissed, can_follow, stopped, closed, merged,
                                                                            superseded, already_dismissed)
      lost       "Request not found"     PRowlet could not find the request for changes it tried to write ...
 ```
@@ -5438,6 +5489,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
+| `readWindows.ts` | The `offset` and `limit` of each Read for a file one call cannot return whole (`readWindows`, pure; null when it would take more than 8). See "The read pass". |
 | `refusedTools.ts` | Which pass was refused which tool: `refusedTools` reads the passes' records (each tool once with every pass that asked, at most five), `toolLabel` looks a name up in a fixed list and says `another tool` for any other (the name comes from the model; arguments are never kept), and `refusedToolClauses` words it for the history line and the pull request page. The record keeps the list in `coverage.refusedTools`, read again by `readRefusedTools`. Nothing of it is posted. A call that was NOT refused ends the review as `forbidden-tool` and leaves no record to hold a name. |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -8746,9 +8798,48 @@ final coverage is worked out.
   pass would be paid for in vain; instruction files are also never present in the checkout the passes read;
 - any unread file is not an ordinary documentation or test file, or can never be read (a link, a submodule, a
   non-regular file, a binary);
-- any unread file changes a line past line 2000 (`READ_PASS_MAX_LINE`, the lines one Read returns by default, so one
-  call with no window covers every changed line; the file itself may be longer, and only its changed lines have to lie
-  in that window).
+- any unread file cannot be returned whole by one Read and has too many changed ranges to be read in windows (below).
+
+**A file too large for one Read** (`readWindows.ts`). One Read with no `offset` or `limit` returns about 25,000 tokens
+and at most 2000 lines, and is refused above 256 KiB. A file over 48 KiB (`READ_WHOLE_MAX_BYTES`, under one page), or
+with a changed line past line 2000, is asked for in windows that code works out, for the read pass and for the top-up's
+lists alike:
+
+```text
+ changed ranges ─► 20 lines around each ─► ranges 100 lines apart or less joined ─► cut to 500 lines a call
+                                                        more than 8 calls ─► no windows: the file stays unread
+
+ line 1000 and line 5000 changed ──► { offset: 980, limit: 41 }, { offset: 4980, limit: 41 }
+```
+
+**A Read that returned less than it was asked for** (`linesShown`, `streamRun.ts`). Claude Code answers a whole-file
+Read over its token cap with success and the first page only, and a Read that starts past the end with success and a
+warning in place of the file. The stream says so in one or both of two places, and the call keeps one number for it,
+`shown`; coverage and the kept passes go by that number:
+
+| What says it | Counts as read |
+| --- | --- |
+| the line's structured `tool_use_result`, of a whole read too | at most its `file.numLines`; without that number, or with 0 (an empty file), no line, though the file is opened |
+| the same result has `file.truncatedByTokenCap` | its `numLines`, less the last one, which may be cut; nothing when there is no number |
+| the result's text starts with `[Truncated: PARTIAL view` and names `showing lines 1-N of M total` once | N |
+| the result's text starts with that sentence and names no such lines, or names them twice | nothing |
+| the result's text starts with the warning that the file is shorter than the given offset | nothing |
+
+Both sentences are believed only at the very start of a result. Every line of a file follows its line number, so a file
+that holds one of them changes nothing. `shown` 0 also means the Read opened nothing.
+
+**A Read that did not return the file's lines** counts for none of them, though it still opens the file (so a question
+about it can be answered "it can follow"). The call is marked `noLines`, which a kept pass stores, when the line's
+structured `tool_use_result` is there and its `type` is not `text`. And no Read of a `.ipynb` or `.pdf` file counts for
+a line, whatever its result says (`noReadCanCover`, `coverage.ts`): for a notebook Claude Code ignores `offset` and
+`limit`, returns the cells and leaves out large outputs and all metadata. Such a file with a changed line stays unread,
+the review says so as for any unread file, the top-up and the read pass do not ask for it, and a top-up that reads for
+an approval does not run, since none can come. A rename that changed no line is covered by opening the file.
+
+The proof does not change: a changed line counts only when a successful Read returned it, so a window that fails (a
+window of very long lines can still be too large) leaves the file unread. The top-up, when it reads for an approval,
+counts on the read pass only for a file that pass would really be given (`readPassTakes`), not for every document or
+test file. Large reviews have their own finders and are not touched.
 
 A file is an ordinary documentation or test file (`isDocOrTestFile`, plus the text check for a document) when all of
 these hold, on every side of a rename, by its path, its git modes and, for a document, its text:
@@ -8760,7 +8851,7 @@ these hold, on every side of a rename, by its path, its git modes and, for a doc
 - it is documentation (`isDocumentPath`): an extension in `DOCS_EXTENSIONS` (`md`, `markdown`, `rst`, `adoc`) or one of
   the readme, changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case, with no path segment
   `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and the panel reads its text
-  from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 256 KiB, of a regular
+  from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 1 MiB, of a regular
   file, no link followed) and `isPlainText` finds no line that, after an optional byte-order mark and leading spaces or tabs, starts with `import` or `export` followed by a space, a tab, `{` or `*`, or starts with `<script` (a site
   generator compiles such Markdown as code; That is all it checks: an MDX expression such as `{new Date().getFullYear()}`, a global component such as `<Tabs>` and a VitePress `{{ }}` are not caught); a file whose text is absent, too long or unreadable, or a workspace with no
   `readText`, is not documentation;
@@ -9138,7 +9229,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | File | What it holds |
 | --- | --- |
 | `topUp.ts` | How the top-up gets every unread file opened: `topUpTargets` (what the coverage proof says is unread), `inBatches` (the lists, the second ask and every way it ends) and `unrepeated`, with `TOPUP_BATCH_FILES`, `TOPUP_MAX_BATCHES`, `TOPUP_MAX_ASKS` and `TOPUP_FAILURES_IN_A_ROW` |
-| `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_LINE` |
+| `docsAndTests.ts` | `isDocOrTestFile(file)`, `isDocumentPath`, `isPlainText` and `readTargets(coverage, changedFiles, texts)`: which unread files the read pass may open (ordinary documentation and test files only, never when any changed file is sensitive), with `READ_PASS_MAX_FILES` and `READ_PASS_MAX_DOC_BYTES` |
 | `keptPasses.ts` | Which finder passes of a big review are kept and when one may be taken again (see "A big review keeps the passes it finished"): the hash that tells a pass apart, the row's content, the check of the opened and searched places against what git says changed, and the fixed limits. Pure: the hash function, the clock and the store are passed in. |
 | `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, the top-up's passes (`topUp.ts`), then, when `PanelOptions.earlier` lists findings, the follow-up pass, then the cross-examination, the verifier and the tie-break, then, when only ordinary documentation or test files stand between the review and an approval, one small reading pass (see "The read pass"), one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason, asking once more about those lost only because the file was not opened (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, `readDocsAndTests`, `approvalMode`, `readTimeoutMs`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |

@@ -12,13 +12,13 @@
 //     - more than READ_PASS_MAX_FILES files are unread    (not a handful)
 //     - one unread file is not a document or a test       (the pass could not clear the guard)
 //     - one unread file can never be covered              (a link, a submodule, a binary)
-//     - one unread file changes a line past line 2000     (one Read of lines 1 to 2000 would not cover it)
+//     - one unread file needs more windows than are asked  (see readWindows.ts)
 //
 // This is a heuristic on paths, modes and a text check, and it is stricter on purpose. Every changed line of every
 // file is in every lens's diff; the pass only stands in for the unchanged rest of an unread file, which is why a
 // wrong guess costs little. The pass decides only whether a file counts as read; it never adds a finding, and a
 // file counts only when the coverage proof (coverage.ts) says a successful Read covered every changed hunk of it.
-// The file itself may be much longer than 2000 lines: only its changed lines have to lie within the first 2000.
+// A file one Read cannot return whole is asked for by the ranges that changed.
 //
 // A document is a Markdown, reStructuredText or AsciiDoc file (or one of the plain-text names for a readme,
 // changelog, changes or history file), with no path segment `commands`, `agents`, `rules`, `prompts` or `skills`
@@ -34,27 +34,25 @@
 // not sensitive, a regular file (mode 100644) on every side of the change, with no backslash in the path, and a
 // rename must stay in its folder. When in doubt a file is neither and the guard holds as before.
 
-import { DEFAULT_READ_LINES } from './coverage.js'
 import { comparablePath } from './diffParse.js'
-import type { Coverage } from './coverage.js'
+import type { Coverage, FileCoverage } from './coverage.js'
 import {
   DOCS_EXTENSIONS,
   DOCS_TEXT_NAMES,
+  INSTRUCTION_FOLDERS,
   chartRootsOf,
   firstSensitiveKind,
   isOrdinaryFile,
   sensitiveKind,
 } from './publication-files.js'
 import type { ChangedFile } from './publication-types.js'
+import { endsPastOneRead, readWindows } from './readWindows.js'
 
 /** The most files one read pass opens. Reviews that leave more unread than this are not the small case the pass is for. */
 export const READ_PASS_MAX_FILES = 8
 
-/** The last line a changed hunk of a file may end on: the lines one Read call returns by default. */
-export const READ_PASS_MAX_LINE = DEFAULT_READ_LINES
-
 /** The most bytes of a document's text that is read to look for code lines; a longer document is not read and so is not plain. */
-export const READ_PASS_MAX_DOC_BYTES = 256 * 1024
+export const READ_PASS_MAX_DOC_BYTES = 1024 * 1024
 
 const REGULAR_MODE = '100644'
 const JS_TEST = /\.(test|spec)\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/
@@ -74,14 +72,6 @@ const NOT_TEST_FOLDERS: ReadonlySet<string> = new Set([
   'api',
   'functions',
   'public',
-])
-/** Markdown in these folders is loaded by tools as instructions, so it is not documentation. */
-const INSTRUCTION_FOLDERS: ReadonlySet<string> = new Set([
-  'commands',
-  'agents',
-  'rules',
-  'prompts',
-  'skills',
 ])
 /** A line that makes Markdown code to a site generator (MDX imports and exports, a Vue script block). */
 const CODE_LINE = /^[ \t]*((import|export)[ \t{*]|<script)/m
@@ -121,6 +111,25 @@ export function isDocOrTestFile(file: ChangedFile, chartRoots: string[] = []): b
 }
 
 /**
+ * Whether the read pass can be given this one unread file: an ordinary document or test file, a document whose text is
+ * plain, and, where one Read cannot return it whole (`large` by its bytes, or a changed line past what a Read returns),
+ * few enough changed ranges to be asked for in windows.
+ */
+export function readPassTakes(
+  file: FileCoverage,
+  changed: ChangedFile[],
+  text: string | null,
+  large: boolean,
+): boolean {
+  if (file.unreadable !== undefined) return false
+  const key = comparablePath(file.path)
+  const found = changed.find((one) => comparablePath(one.path) === key)
+  if (found === undefined || !isDocOrTestFile(found, chartRootsOf(changed))) return false
+  if (isDocumentPath(file.path) && !isPlainText(text)) return false
+  return (!large && !endsPastOneRead(file.hunks)) || readWindows(file.hunks) !== null
+}
+
+/**
  * The files the read pass opens, or null when it must not run. `coverage` is the coverage after every pass that
  * counts; `changed` is every changed file of the pull request, so a sensitive file anywhere stops the pass.
  */
@@ -129,20 +138,13 @@ export function readTargets(
   changed: ChangedFile[],
   /** The text of each unread document, by its path as the coverage names it; null for one that could not be read. */
   texts: ReadonlyMap<string, string | null> = new Map(),
+  /** The paths too large in bytes to be returned whole by one Read. */
+  large: ReadonlySet<string> = new Set(),
 ): string[] | null {
   const unread = coverage.required.filter((file) => !file.covered)
   if (unread.length === 0 || unread.length > READ_PASS_MAX_FILES) return null
   if (firstSensitiveKind(changed) !== null) return null
-  const chartRoots = chartRootsOf(changed)
-  const targets: string[] = []
-  for (const file of unread) {
-    if (file.unreadable !== undefined) return null
-    if (file.hunks.some((hunk) => hunk.end > READ_PASS_MAX_LINE)) return null
-    const key = comparablePath(file.path)
-    const found = changed.find((one) => comparablePath(one.path) === key)
-    if (found === undefined || !isDocOrTestFile(found, chartRoots)) return null
-    if (isDocumentPath(file.path) && !isPlainText(texts.get(file.path) ?? null)) return null
-    targets.push(file.path)
-  }
-  return targets
+  const takes = (file: FileCoverage): boolean =>
+    readPassTakes(file, changed, texts.get(file.path) ?? null, large.has(file.path))
+  return unread.every(takes) ? unread.map((file) => file.path) : null
 }

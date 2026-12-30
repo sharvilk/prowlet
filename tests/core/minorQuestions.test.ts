@@ -34,8 +34,45 @@ describe('which questions the panel verdict counts as minor', () => {
     assert.equal(minorsOf({ category: 'security' }), 1, 'the security lens did not ask it')
     assert.equal(minorsOf({ category: 'security', severity: 'major' }), 0)
     assert.equal(minorsOf({}, 'security'), 0)
-    assert.equal(minorsOf({}, 'intent'), 0)
-    assert.equal(minorsOf({ claim: true }), 0)
+    assert.equal(minorsOf({}, 'intent'), 1)
+    assert.equal(minorsOf({ claim: true }), 1)
+  })
+
+  it('takes a minor question about the pull request’s text as a plain minor, and nothing more', () => {
+    // [over, lens, is a plain minor question]
+    const table: [Partial<Finding>, 'security' | 'intent' | undefined, boolean][] = [
+      [{ claim: true }, undefined, true],
+      [{}, 'intent', true],
+      [{ claim: true }, 'intent', true],
+      [{ claim: true, severity: 'major' }, undefined, false],
+      [{ claim: true, severity: 'blocker' }, undefined, false],
+      [{ severity: 'major' }, 'intent', false],
+      [{ claim: true }, 'security', false],
+      [{ claim: true, category: 'security' }, undefined, false],
+      [{ category: 'security' }, 'intent', false],
+    ]
+    for (const [over, lens, plain] of table) {
+      assert.equal(minorsOf(over, lens), plain ? 1 : 0, `${JSON.stringify(over)} ${lens}`)
+    }
+  })
+
+  it('lets it follow only on a "no": "yes" or no answer keeps it to be fixed first', () => {
+    const first = (
+      over: Partial<Finding>,
+    ): { list: readonly string[]; cleared: number | undefined } => {
+      const v = panelVerdict(
+        outcomeOf({ unexamined: [question('Q1', { claim: true, ...over })] }).panel,
+      )
+      assert.ok(v.ok)
+      return { list: v.findings.fixFirst ?? [], cleared: v.verdict.minorsCleared }
+    }
+    assert.deepEqual(first({}), { list: [], cleared: 1 })
+    assert.equal(first({ mustFix: { ...FOLLOWS, must: true } }).list.length, 1)
+    const unanswered = panelVerdict(
+      outcomeOf({ unexamined: [finding('Q1', { severity: 'minor', claim: true })] }).panel,
+    )
+    assert.ok(unanswered.ok)
+    assert.equal(unanswered.findings.fixFirst?.length, 1)
   })
 
   it('counts each question on its own: two minors and a major make two', () => {

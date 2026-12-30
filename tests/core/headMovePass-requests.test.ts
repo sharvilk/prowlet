@@ -134,6 +134,7 @@ const kept = (id: string, over: Partial<KeptFinding> = {}): KeptFinding => ({
   kept: true,
   lens: 'correctness',
   verdict: 'confirmed',
+  mustFix: { must: true, why: '' },
   ...over,
 })
 

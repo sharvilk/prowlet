@@ -210,6 +210,9 @@ async function review(spec: StandIn) {
         verdict: spec.verdict ?? 'confirmed',
         rests_on: 'code',
         reason: 'looked',
+        must_fix: true,
+        must_fix_kind: 'purpose',
+        must_fix_why: 'what it says it does does not happen',
       }))
       return stream({ verdicts }, spec.opens ?? ['src/a.ts'])
     },

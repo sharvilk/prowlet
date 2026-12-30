@@ -119,14 +119,26 @@ export function isIntentFinding(
 
 /**
  * Whether a finding is about the pull request doing what it says at any severity: the intent lens reported it, or any
- * pass tagged it as an unmet claim of the text. A request for changes by kind and a question that stops an approval use
- * this meaning.
+ * pass tagged it as an unmet claim of the text. A request for changes by kind uses this meaning.
  */
 export function isIntentOrClaimFinding(
   lens: string | undefined,
   claim: boolean | undefined,
 ): boolean {
   return lens === 'intent' || claim === true
+}
+
+/**
+ * Whether an open question holds an approval whatever "must this be fixed first?" was answered although it is minor:
+ * one about what the pull request says that is also of the security category. Any other minor question about the text
+ * is a plain minor question, as a confirmed minor about the same claim is a plain minor.
+ */
+export function claimQuestionHolds(
+  category: string,
+  lens: string | undefined,
+  claim: boolean | undefined,
+): boolean {
+  return category === 'security' && isIntentOrClaimFinding(lens, claim)
 }
 
 /** What was taken out of a finding's text. All zero means the model's text went through as it was. */
@@ -216,6 +228,11 @@ export type Finding = {
   claim?: boolean
   /** Set by the verifier or the follow-up check, never by a finder. Absent: nobody answered, which is never "no". */
   mustFix?: MustFix
+  /**
+   * A sentence of the title or description names this risk as accepted: the finding makes no request for changes, and
+   * nothing else reads it. `text` is the hash of the text that held the sentence; the sentence itself is not kept.
+   */
+  acceptedInText?: { text: string }
   /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the

@@ -292,8 +292,9 @@ function untrustedReason(input: PolicyInput): NeedsYouReason | null {
   const { facts } = input
   const trusted =
     facts.authorAssociation !== null && TRUSTED_ASSOCIATIONS.has(facts.authorAssociation)
-  // GitHub gives a bot no association. It can only push a branch here when the repository gave it that
-  // right, so a bot's branch of the repository itself is trusted; its fork is not.
+  // The one place that asks whether a bot opened it. GitHub gives a bot no association, so for one the
+  // proof of trust is where its branch is: it can only push here when the repository gave it that right.
+  // A fork of its own is an outsider's fork (the next line). Past this a bot is an author like any other.
   if (!trusted && facts.authorIsBot !== true) return 'untrusted_author'
   if (facts.fork) return 'fork'
   if (!facts.teamsListable) return 'teams_not_listable'
@@ -515,7 +516,6 @@ function gatesOf(
       headSha: input.currentHead,
       labels: input.labels,
       authorLogin: facts.authorLogin ?? '',
-      authorIsBot: facts.authorIsBot === true,
       repositoryId: facts.repositoryId,
       closed: false,
     },
