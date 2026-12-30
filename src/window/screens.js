@@ -27,7 +27,7 @@ import {
 import { chartCard, rowAge } from './home.js'
 import { icon } from './icons.js'
 import { PASS_WORDS } from './pull.js'
-import { card, chip, columns, emptyList, pageHead, pills, tabTrack, strip } from './parts.js'
+import { card, chip, columns, emptyList, fold, pageHead, pills, tabTrack, strip } from './parts.js'
 
 // ---------------------------------------------------------------------------------------------
 // Activity
@@ -85,10 +85,14 @@ const KIND_TAG = {
 /** The filter chip a history row belongs to, from its kind alone. */
 export const chipOf = (kind) => CHIP_OF_KIND[kind] ?? 'notices'
 
-/** A routine check: the line every pass writes with what it found (`found: 1 skipped`). */
-export const isCheck = (row) => row.kind === 'pass' && row.detail.startsWith('found: ')
+/**
+ * A routine check: the line written with what each check of GitHub found (`checked GitHub: 1 skipped`; `found: ...`
+ * in rows of earlier versions).
+ */
+export const isCheck = (row) => row.kind === 'pass' && /^(checked GitHub|found): /.test(row.detail)
 /** A check that found nothing new: it only skipped pull requests, queued none and held none back. */
-export const isQuietCheck = (row) => row.kind === 'pass' && /^found: \d+ skipped$/.test(row.detail)
+export const isQuietCheck = (row) =>
+  row.kind === 'pass' && /^(checked GitHub|found): \d+ skipped$/.test(row.detail)
 /** The filter chip a history row belongs to: the routine checks have their own. */
 export const chipOfRow = (row) => (isCheck(row) ? 'checks' : chipOf(row.kind))
 
@@ -128,6 +132,48 @@ export const filterActivity = (rows, ui) =>
 export const hiddenChecks = (rows, ui) =>
   hidesQuietChecks(ui) ? rows.filter(isQuietCheck).length : 0
 
+/** A history sentence's clauses: it is cut at each `; ` that is not inside brackets. */
+function clausesOf(detail) {
+  const clauses = []
+  let depth = 0
+  let from = 0
+  for (let at = 0; at < detail.length; at++) {
+    if (detail[at] === '(') depth++
+    else if (detail[at] === ')') depth = Math.max(0, depth - 1)
+    else if (depth === 0 && detail.startsWith('; ', at)) {
+      clauses.push(detail.slice(from, at))
+      from = at + 2
+    }
+  }
+  clauses.push(detail.slice(from))
+  return clauses
+}
+
+// Sentences of earlier versions, still in the history, whose first clause stops before what became of it.
+const COUNT_ONLY = /^review done: \d+ findings?( \(dry run: nothing posted\))?$/
+const OUTCOME =
+  /^(posted |requested |left |would |found |nothing |stayed |needs you|could not |took back |a stop was|an earlier PRowlet draft|the (Comment|approval|request for changes|review could not|write was|pending review)|the .* may have been posted)/
+const MERGED = 'the pull request was merged meanwhile'
+// what was meant to be posted and was not; the draft left instead is the next clause
+const DRAFT_INSTEAD = /^the (Comment|approval|request for changes) (was not|could not be) posted/
+const WENT_ON = /^(given up|reviews are paused|tried again)/
+
+/**
+ * A history sentence as Activity shows it: `lead` says what happened and what became of it, `more` is every clause
+ * after that. This version writes both in the first clause; an earlier one often put what became of it in the next.
+ */
+export function splitDetail(detail) {
+  const clauses = clausesOf(detail)
+  let cut = 1
+  if (COUNT_ONLY.test(clauses[0]) && clauses[1] !== undefined) {
+    if (clauses[1] === MERGED || DRAFT_INSTEAD.test(clauses[1])) cut = Math.min(3, clauses.length)
+    else if (OUTCOME.test(clauses[1])) cut = 2
+  } else if (/^(review failed|head moves): /.test(clauses[0])) {
+    while (cut < clauses.length && WENT_ON.test(clauses[cut])) cut++
+  }
+  return { lead: clauses.slice(0, cut).join('; '), more: clauses.slice(cut) }
+}
+
 /**
  * Rows that follow each other and say the same thing (same kind, pull request and sentence) as one row with a count,
  * newest first like the rows: `{ row, count, oldest }` where `row` is the newest and `oldest` is the earliest `at`.
@@ -146,8 +192,10 @@ export function collapseRows(rows) {
     ) {
       last.count += 1
       last.oldest = row.at
+      last.key = row.id
     } else {
-      groups.push({ row, count: 1, oldest: row.at })
+      // `key` is the oldest row's id: it stays when the same thing happens again, so an open "More" stays open
+      groups.push({ row, count: 1, oldest: row.at, key: row.id })
     }
   }
   return groups
@@ -164,6 +212,30 @@ function repeatWords(group, zone) {
       ? clockWords(Date.parse(iso), zone)
       : absoluteTime(iso, zone === undefined ? {} : { zone })
   return `${group.count} times, ${at(from)} to ${at(to)}`
+}
+
+/** A row's sentence: its lead, and the rest behind "More". */
+function activityWords(group) {
+  const { row } = group
+  const { lead, more } = splitDetail(
+    row.kind === 'dropped' ? row.detail.replace(/^Dropped: /, '') : row.detail,
+  )
+  return [
+    lead,
+    group.count > 1 ? ` · ${repeatWords(group, group.zone)}` : null,
+    more.length === 0
+      ? null
+      : fold(
+          `act-${group.key}`,
+          'act-more',
+          'More',
+          h(
+            'ul',
+            {},
+            more.map((clause) => h('li', {}, clause)),
+          ),
+        ),
+  ]
 }
 
 /** When a row happened: the clock (with the date once it is not today), then how long ago; the full time is the title. */
@@ -235,8 +307,7 @@ function activityTable(doc, now, groups) {
             'td',
             { class: 'act-text' },
             a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
-            a.kind === 'dropped' ? a.detail.replace(/^Dropped: /, '') : a.detail,
-            g.count > 1 ? ` · ${repeatWords(g, doc.zone)}` : null,
+            activityWords({ ...g, zone: doc.zone }),
           ),
         )
       }),

@@ -213,11 +213,19 @@ flow('open', async ({ page }, step) => {
         `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? ''))`,
       )
     // a transition that had begun before may end, for two seconds; a named animation may not run at all
-    let all = await moves()
-    for (let i = 0; i < 20 && all.length > 0; i++) {
-      if (!all.every((one) => one.startsWith('transition of '))) break
-      await sleep(100)
-      all = await moves()
+    const settled = async (): Promise<string[]> => {
+      let all = await moves()
+      for (let i = 0; i < 20 && all.length > 0; i++) {
+        if (!all.every((one) => one.startsWith('transition of '))) break
+        await sleep(100)
+        all = await moves()
+      }
+      return all
+    }
+    let all = await settled()
+    if (all.length > 0) {
+      await page.reducedMotionAgain()
+      all = await settled()
     }
     assert.deepEqual(all, [], `still moves under reduced motion: ${all.join(', ')}`)
     await page.reducedMotion(false)
@@ -957,6 +965,45 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
     await page.click('button[data-key="chip-kind:all"]')
     assert.equal(await page.count('#screen a.repo'), all)
   })
+  await step(
+    'Activity: a row says what happened, and More opens the rest by keyboard',
+    async () => {
+      await go(page, '#/activity', title('Activity'))
+      const fold = `[...document.querySelectorAll('#screen .act-more')].find((d) => d.closest('tr').innerText.includes('36 findings'))`
+      const lead = await page.eval<string>(`${fold}.closest('td').innerText`)
+      assert.match(lead, /reviewed, comments posted: 36 findings\s*More$/)
+      // an earlier version's row keeps what became of the review beside its count
+      await has(page, 'review done: 2 findings; posted a Comment review as review 4243')
+      await page.eval(`${fold}.querySelector('summary').focus()`)
+      await page.press('Enter')
+      assert.equal(await page.eval<boolean>(`${fold}.open`), true)
+      await has(page, '54,307 characters left out')
+      // a redraw leaves it open
+      await page.eval(`(() => {
+      document.querySelector('#screen > *').dataset.drawnBefore = 'yes'
+      const real = Date.now
+      Date.now = () => real() + 3600000
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+      await page.waitFor(
+        `document.querySelector('#screen > *') !== null && document.querySelector('[data-drawn-before]') === null`,
+        'the screen to be drawn again',
+      )
+      assert.equal(await page.eval<boolean>(`${fold}.open`), true)
+      await page.press('Enter')
+      for (const [width, height] of [
+        [1512, 822],
+        [1000, 700],
+      ] as const) {
+        await page.viewport(width, height)
+        await page.shot(`activity-${width}-closed`)
+        await page.eval(`${fold}.open = true; ${fold}.scrollIntoView({ block: 'center' })`)
+        await page.shot(`activity-${width}-open`)
+        await page.eval(`${fold}.open = false`)
+      }
+      await page.viewport(1280, 800)
+    },
+  )
   await step('Usage shows its figures and the chart', async () => {
     await go(page, '#/usage', title('Usage'))
     for (const text of ['Last 7 days', 'Last 30 days', 'Where the tokens go', 'Limits'])
@@ -1726,11 +1773,16 @@ flow('brand', async ({ page }, step) => {
     await page.waitFor(`document.querySelector('#owl .owl-stage') !== null`, 'the page to open')
     for (const state of states) {
       await shapeOf(state)
-      await page
-        .waitFor(
+      const still = (): Promise<void> =>
+        page.waitFor(
           `document.getElementById('owl').getAnimations({ subtree: true }).length === 0`,
           `the ${state} owl to stand still under reduced motion`,
         )
+      await still()
+        .catch(async () => {
+          await page.reducedMotionAgain()
+          await still()
+        })
         .catch(async (error: Error) => {
           const moving = await page.eval<string>(
             `matchMedia('(prefers-reduced-motion: reduce)').matches + ' ' + document.getElementById('owl').getAnimations({ subtree: true }).map((a) => (a.animationName ?? a.transitionProperty) + ' ' + a.playState + ' on ' + (a.effect.target.getAttribute('class') ?? '')).join(', ')`,

@@ -76,11 +76,11 @@ import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { timedThreadRead } from './threadReads.js'
 import { earlierFindingsOf, joinLinkedEarlier, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
-import type { FixedCounts } from './panelResult.js'
+import type { FixedCounts, PanelResult } from './panelResult.js'
 import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord, scanHeldAt } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
-import { attemptSentence, sumUsage, secondTraceBudgetClause } from './usage.js'
+import { attemptSentence, formatCount, sumUsage, secondTraceBudgetClause } from './usage.js'
 import { reclaimSentence } from './passRecovery.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
@@ -103,7 +103,60 @@ import { noteAsideHolds } from './publication-policy.js'
 import { repoMemorySentence } from './repoMemory.js'
 import { attemptGate } from './stopGate.js'
 
-const attemptCount = (n: number): string => `${n} ${n === 1 ? 'attempt' : 'attempts'}`
+const attemptCount = (n: number): string => `${n} ${n === 1 ? 'try' : 'tries'}`
+
+/**
+ * What a finished review's history line says after what became of it and why, the most useful first: readings that did
+ * not finish, what the follow-up check found, the owner's notes, the repository's own files, and how a large pull
+ * request was read.
+ */
+export function reviewDetails(panel: PanelResult, noteQuoted: boolean, noteHolds: boolean): string {
+  const said = [
+    noteAsideSentence(panel, noteHolds),
+    noteQuoted ? NOTE_QUOTED : '',
+    repoMemorySentence(panel.repoMemory),
+  ].filter((part) => part !== '')
+  const { big, deepTraceBudget } = panel
+  return (
+    unfinishedNote(panel.lenses) +
+    (deepTraceBudget === undefined ? '' : `; ${secondTraceBudgetClause(deepTraceBudget)}`) +
+    followUpNote(panel.earlier?.checked) +
+    said.map((part) => `; ${part}`).join('') +
+    (big === undefined
+      ? ''
+      : `; large pull request, ${shapeSentence(big.shape, big.byFolder)}${reusedNote(big.reused)}`)
+  )
+}
+
+/**
+ * The history line of a finished review: what became of it and how many findings it had, then why, then what else
+ * there is to say, the most useful first. The review's id on GitHub stands right after the count, where a reader that
+ * cuts a long line still has it. `outcome` is the publish step's
+ * note: what it did, and after a `; ` why. An empty note means nothing was to be posted.
+ */
+export function reviewSentence(
+  outcome: string,
+  findings: number,
+  dry: boolean,
+  details: string,
+  reviewId: number | null,
+): string {
+  const [did = '', ...why] = (outcome || (dry ? 'would post nothing' : 'nothing posted')).split(
+    '; ',
+  )
+  const words =
+    findings === 0
+      ? 'no findings'
+      : `${formatCount(findings)} ${findings === 1 ? 'finding' : 'findings'}`
+  const head = dry ? `reviewed in a dry run, ${did}` : `reviewed, ${did}`
+  const said = [
+    `${head}: ${words}`,
+    ...(reviewId === null ? [] : [`review ${reviewId}`]),
+    ...why,
+    ...(dry ? [NOTHING_REACHED_GITHUB] : []),
+  ]
+  return `${said.join('; ')}${details}`
+}
 
 /** `start` exits with this when another PRowlet holds the lock: a service manager reads it as a failure and tries again. */
 export const EXIT_BUSY = 75
@@ -141,16 +194,18 @@ export const NOTES_CAPPED =
 export const NOTE_QUOTED =
   'a finding repeated a part of one of your notes; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
+/** The clause a dry run's history line carries. */
+const NOTHING_REACHED_GITHUB = 'nothing was posted'
 /** Added to the history line of a review that started while a big one stood aside. */
-export const BESIDE_A_BIG_ONE = 'while a large review stands aside'
+export const BESIDE_A_BIG_ONE = 'while a large review waits its turn'
 
 /** What the history says of the passes a big review did not pay for again. */
 function reusedNote(reused: number | undefined): string {
   if (reused === undefined) return ''
-  return `; ${reused} ${reused === 1 ? 'pass was' : 'passes were'} taken from an earlier review of it`
+  return `; ${reused} ${reused === 1 ? 'reading was' : 'readings were'} reused from an earlier review of it`
 }
 
-/** What became of the follow-up check's "fixed" answers, in words; nothing when it gave no answers. */
+/** What became of the follow-up check's "fixed" answers, in words; nothing when the check gave none. */
 export function followUpNote(checked: FixedCounts | undefined): string {
   if (checked === undefined) return ''
   const thrown =
@@ -170,10 +225,10 @@ export function followUpNote(checked: FixedCounts | undefined): string {
       ? [`${checked.headUnread} whose raising commit could not be read`]
       : []),
   ].join(', ')
-  return (
-    `; follow-up: answered fixed ${checked.answeredFixed}, accepted ${checked.accepted}, thrown away ${thrown}` +
-    (why === '' ? '' : ` (${why})`)
-  )
+  if (checked.answeredFixed === 0 && thrown === 0)
+    return '; follow-up: no earlier finding was called fixed'
+  const refused = thrown === 0 ? '' : `, ${thrown} not accepted${why === '' ? '' : ` (${why})`}`
+  return `; follow-up: ${checked.accepted} of ${checked.answeredFixed} earlier findings called fixed were accepted${refused}`
 }
 
 /** The closing words about a pass that did not finish and that the review went on without. */
@@ -189,15 +244,17 @@ export function unfinishedNote(lenses: readonly NotedLens[]): string {
     )
   return (
     unreadNotes(lenses) +
-    (failed('trace') ? '; the trace pass did not finish, so this review went on without it' : '') +
+    (failed('trace')
+      ? '; the trace reading did not finish, so this review went on without it'
+      : '') +
     (failed('deep-trace')
       ? '; the deeper second reading did not finish, so this review does not approve'
       : '') +
     (failed('tiebreak')
-      ? '; the tie-break pass did not finish, so the findings the lenses rated differently stayed split'
+      ? '; the tie-break reading did not finish, so the findings the readings rated differently stayed split'
       : '') +
     (failed('followup')
-      ? '; the follow-up pass did not finish, so every earlier finding stayed open'
+      ? '; the follow-up reading did not finish, so every earlier finding stayed open'
       : '')
   )
 }
@@ -231,11 +288,11 @@ export function unrecordedSummary(headSha: string): string {
 }
 
 const UNRECORDED_EVENT = {
-  told: 'an interrupted review may have approved this pull request and the approval cannot be watched: the job was closed and the owner was told',
+  told: 'an interrupted review may have approved this pull request and PRowlet cannot watch that approval: the review was closed and you were told',
   closed:
-    'an interrupted review may have approved this pull request and the approval cannot be watched: the job was closed, but the notice to the owner could not be written',
+    'an interrupted review may have approved this pull request and PRowlet cannot watch that approval: the review was closed, but the notice to you could not be written',
   stuck:
-    'an interrupted review may have approved this pull request and the approval cannot be watched: the job could not be closed, so it stays claimed and is tried again at the next start',
+    'an interrupted review may have approved this pull request and PRowlet cannot watch that approval: the review could not be closed, so it is tried again at the next start',
 }
 
 /**
@@ -601,13 +658,15 @@ export function requeueDryReviews(state: State, dry: boolean): void {
   const put = store.requeueDryReviews(context.ports.clock.now())
   const silent = store.countUnannouncedFailures()
   if (silent > 0) {
-    const detail = `${silent} ${silent === 1 ? 'job that failed in a dry run stays' : 'jobs that failed in a dry run stay'} failed and you were never told (dry notices are not sent); \`prowlet queue\` lists them and \`prowlet review\` queues ${silent === 1 ? 'it' : 'one'} again`
+    const detail = `${silent} ${silent === 1 ? 'review that failed in a dry run is' : 'reviews that failed in a dry run are'} still failed, and you were never told (a dry run sends no notices); \`prowlet queue\` lists ${silent === 1 ? 'it' : 'them'} and \`prowlet review\` queues ${silent === 1 ? 'it' : 'one'} again`
+    // the same count as an earlier version wrote it
+    const earlier = `${silent} ${silent === 1 ? 'job that failed in a dry run stays' : 'jobs that failed in a dry run stay'} failed and you were never told (dry notices are not sent); \`prowlet queue\` lists them and \`prowlet review\` queues ${silent === 1 ? 'it' : 'one'} again`
     // Written once per count: a later start with the same jobs still failed says nothing new.
     const last = store
       .listEvents(RECENT_EVENTS)
       .filter((e) => e.kind === 'unannounced_failures')
       .at(-1)
-    if (last?.detail !== detail) {
+    if (last?.detail !== detail && last?.detail !== earlier) {
       logEvent(state, {
         kind: 'unannounced_failures',
         repo: null,
@@ -1223,8 +1282,7 @@ export async function claimAndReview(
       const totals = sumUsage(passes.map((p) => p.usage))
       const again = passes.filter((p) => p.askedAgain === true).map((p) => p.pass)
       const lookups = passes.reduce((sum, pass) => sum + (pass.lookups ?? 0), 0)
-      const asked = lookups === 0 ? '' : `, ${lookups} ${lookups === 1 ? 'lookup' : 'lookups'}`
-      const detail = `${attemptSentence(attempt, totals, again)}${asked}`
+      const detail = attemptSentence(attempt, totals, again, lookups)
       log({ kind: 'review_usage', ...target, detail })
     }
   })
@@ -1290,7 +1348,7 @@ export async function claimAndReview(
             log({
               kind: 'review_done',
               ...target,
-              detail: `the answers in the review threads could not all be read (${why}): every comment is posted`,
+              detail: `points already answered may be raised again: the answers in the review threads could not all be read (${why})`,
             })
           }
           return threads
@@ -1429,7 +1487,7 @@ export async function claimAndReview(
       log({
         kind: 'review_requeued',
         ...target,
-        detail: `the pull request moved during the review${asked ? ' you asked for again' : ''}: back in the queue`,
+        detail: `back in the queue: the pull request changed during the review${asked ? ' you asked for again' : ''}`,
       })
       say(`${prefix}; review: ${label} moved during the review and is back in the queue`)
       return { code: EXIT_OK, ran: false, moved: true }
@@ -1445,33 +1503,18 @@ export async function claimAndReview(
         now: doneAt,
       }),
     )
-    const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
-    const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const asideSentence = noteAsideSentence(
+    const details = reviewDetails(
       record.panel,
+      noteQuoted,
       noteAsideHolds(repoSettings.noteAsideHoldsApproval),
     )
-    const memorySentence = repoMemorySentence(record.panel.repoMemory)
-    const note =
-      (step.note === '' ? '' : `; ${step.note}`) +
-      unfinishedNote(record.panel.lenses) +
-      (record.panel.big === undefined
-        ? ''
-        : `; large pull request, ${shapeSentence(record.panel.big.shape, record.panel.big.byFolder)}`) +
-      reusedNote(record.panel.big?.reused) +
-      followUpNote(record.panel.earlier?.checked) +
-      (record.panel.deepTraceBudget === undefined
-        ? ''
-        : `; ${secondTraceBudgetClause(record.panel.deepTraceBudget)}`) +
-      (noteQuoted ? `; ${NOTE_QUOTED}` : '') +
-      (asideSentence === '' ? '' : `; ${asideSentence}`) +
-      (memorySentence === '' ? '' : `; ${memorySentence}`)
+    const sentence = reviewSentence(step.note, record.findings, dry, details, step.reviewId)
     settle(() => {
       scheduling.recordSuccess(ticket)
       store.patchState({ lastReview: { at: doneAt, dry } })
-      log({ kind: 'review_done', ...target, detail: `review done: ${words}${dryNote}${note}` })
+      log({ kind: 'review_done', ...target, detail: sentence })
     })
-    say(`${prefix}; review: ${label} ${shortSha(job.headSha)} done, ${words}${dryNote}${note}`)
+    say(`${prefix}; review: ${label} ${shortSha(job.headSha)} ${sentence}`)
     return { code: EXIT_OK, ran: true }
   }
 
@@ -1487,7 +1530,7 @@ export async function claimAndReview(
     const why =
       movedTo === null
         ? 'the pull request was closed without merging'
-        : `the head moved to ${shortSha(movedTo)}`
+        : `new commits arrived (now ${shortSha(movedTo)})`
     settle(() => {
       store.requeue(job.jobId, now)
       store.recordPending(
@@ -1508,7 +1551,7 @@ export async function claimAndReview(
     log({
       kind: 'review_done',
       ...target,
-      detail: closed ? `stopped: ${why}` : `stopped: ${why} during the review`,
+      detail: closed ? `review stopped: ${why}` : `review stopped: ${why} during the review`,
     })
     say(`${prefix}; review: ${label} ${shortSha(job.headSha)} stopped, ${why}`)
     return { code: EXIT_OK, ran: false, moved: true }
@@ -1525,7 +1568,7 @@ export async function claimAndReview(
     log({
       kind: 'review_requeued',
       ...target,
-      detail: 'the pull request moved since it was claimed: back in the queue',
+      detail: 'back in the queue: the pull request changed before the review began',
     })
     say(`${prefix}; review: ${label} moved since it was claimed and is back in the queue`)
     return { code: EXIT_OK, ran: false, moved: true }
@@ -1566,7 +1609,11 @@ export async function claimAndReview(
                   : unreadableTreeNotification(notified, failure.kind, now, dry),
       ),
     )
-    log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
+    log({
+      kind: 'review_failed',
+      ...target,
+      detail: `review failed, left to you: ${failure.detail}`,
+    })
     say(`${prefix}; review: ${label} failed: ${sentence}`)
     return { code: EXIT_FAILED, ran: true }
   }
@@ -1584,7 +1631,7 @@ export async function claimAndReview(
     log({
       kind: 'review_failed',
       ...target,
-      detail: `review failed: ${failureSentence(reason, own)}`,
+      detail: `review failed, left to you: ${failureSentence(reason, own)}`,
     })
     say(`${prefix}; review: ${label} failed: ${failureSentence(reason, own)}`)
     return { code: EXIT_FAILED, ran: true }
@@ -1596,8 +1643,8 @@ export async function claimAndReview(
       ...target,
       detail:
         failure.disagree === 'signal-without-limit'
-          ? 'the run showed a rate-limit signal but its text is not a recognised usage limit: treated as a throttle'
-          : 'the text is a usage limit but the structured events of the run show no rate-limit signal: treated as a limit',
+          ? 'taken as a short slowdown: Claude signalled a rate limit, but its words are not a usage limit'
+          : 'taken as a usage limit: Claude said so in words, but its run showed no rate-limit signal',
     })
   }
   if (failure.tail !== undefined) {
@@ -1649,8 +1696,8 @@ export async function claimAndReview(
       kind: 'review_failed',
       ...target,
       detail: givenUp
-        ? `review failed: ${failure.detail}; given up after ${attemptCount(config.retries.claimAttempts)}; reviews are paused${until}`
-        : `review failed: ${failure.detail}; reviews are paused${until}`,
+        ? `review failed, given up after ${attemptCount(config.retries.claimAttempts)}: ${failure.detail}; reviews are paused${until}`
+        : `review failed, stays queued: ${failure.detail}; reviews are paused${until}`,
     })
     if (scheduling.takeBreakerAlert()) {
       log({
@@ -1680,7 +1727,11 @@ export async function claimAndReview(
       noteResting(store, aside.atOnce.resting)
     }
   }
-  const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${attemptCount(config.retries.claimAttempts)}` : ''}`
+  const became =
+    final === 'failed'
+      ? `given up after ${attemptCount(config.retries.claimAttempts)}`
+      : 'back in the queue'
+  const detail = `review failed, ${became}: ${failure.detail}`
   log({ kind: 'review_failed', ...target, detail })
   say(
     `${prefix}; review: ${label} failed: ${failureSentence(reason)}${final === 'failed' ? '; given up' : '; it stays queued'}`,

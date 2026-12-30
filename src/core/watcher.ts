@@ -1182,8 +1182,8 @@ function carryToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void 
       headSha: pull.headSha,
       detail:
         job.asked > 0
-          ? 'the head moved before the review you asked for again ran: queued for the new head'
-          : 'the head moved after a review of it had started: queued for the new head',
+          ? 'queued again for the newest commit: new commits arrived before the review you asked for ran'
+          : 'queued again for the newest commit: new commits arrived after a review of it had started',
     },
     now,
   )

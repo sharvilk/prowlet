@@ -46,7 +46,7 @@ describe('the inbox screen, plain', () => {
       '   acme/auth#30  review posted  3 h ago  “Drop the old login route”',
       '',
       '-'.repeat(80),
-      '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
+      '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog',
       ' j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit',
     ])
   })
@@ -68,7 +68,7 @@ describe('the inbox screen, plain', () => {
       '   acme/auth#30  review posted  3 h ago  “Drop the old login route”',
       '',
       '-'.repeat(120),
-      '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
+      '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog',
       ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  t dashboard  ? help  q quit',
     ])
   })

@@ -267,7 +267,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 
 A lens, the cross-examination or the refuter that ends normally but answers with something PRowlet cannot read is asked
 once more, with the same prompt and one sentence saying so, and only that second answer counts. At most two passes of one
-review are asked again, each once, and `prowlet log` says which (`the correctness pass was asked again`). Both runs are
+review are asked again, each once, and `prowlet log` says which (`the correctness reading was asked again`). Both runs are
 counted in what the review used. The review fails, and is tried again from the start up to the limit of
 [claim attempts](#limits-timeouts-and-tries), when the second answer cannot be read either, when a third pass answers
 that way, or when its money has nothing left for another run. A pass that ran out of time or money, met a usage limit or
@@ -971,7 +971,7 @@ something changed since it was first raised: a file it names, a file the "fixed"
 or description. A serious finding about a file the pull request did not change is stricter: only a change to that file
 counts. So at an unchanged commit, asking again cannot clear one, because nothing changed; if you disagree with
 it, dismiss it. If the commit it was first raised at can no longer be read, it stays. The review's record and its line in `prowlet log` say how
-many "fixed" answers there were, how many stood, and why the others were thrown away (counts only).
+many earlier findings were called fixed, how many of those were accepted, and why the others were not (counts only).
 
 ```text
  earlier review ─► its findings above a nit + its questions
@@ -1379,7 +1379,7 @@ that ran: a pass cut off before `claude` reported has no figures, shown as `-`. 
 its tokens and its API-equivalent dollars, which is what `claude` reports for the same usage at API prices: on a
 subscription it is a measure of usage, not a bill. How much of your plan is left is not available to PRowlet. Today is
 the calendar day in your time zone; the last 7 days and `--days N` are rolling windows counted back from now.
-`prowlet status` shows today's total, and `prowlet log` has one line per attempt. The records are kept and never pruned
+`prowlet status` shows today's total, and `prowlet log` has one line per try (`used Claude: $2.97 at API prices; 3 readings; 34,821 output tokens`). The records are kept and never pruned
 (one small row for each kind of pass in an attempt).
 
 ## Day to day
@@ -1398,7 +1398,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet dismiss <owner/repo#N \| link \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet ask <owner/repo#N \| link> "<question>"` | asks the background service a question about a pull request PRowlet has reviewed, and waits for the answer (`--history` lists the questions asked, `--json` prints the record; see [Ask about a pull request](#ask-about-a-pull-request)) |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`); your own pull requests are marked `(your own)` |
-| `prowlet log` | what it did, in order, with your own pull requests marked the same way |
+| `prowlet log` | what it did, in order, with your own pull requests marked the same way; each line says first what happened and what became of it |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
 | `prowlet resume` | start reviewing again; while PRowlet waits for the Claude usage limit, ask Claude now (see [When the Claude usage limit is reached](#when-the-claude-usage-limit-is-reached)) |
 | `prowlet approvals off\|on\|status` | turn approving off or on at any time, or show where it stands (a repository approves only with `approve = true` and `publish = "post"`) |
@@ -1469,7 +1469,7 @@ prowlet inbox   2 need you
   recent (last 24 h)
     acme/auth#31  approved  12 min ago  “Bump the session library”
 
-  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
+  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 1 failed in the last 24 h
 ```
 
 - **Needs you** is every notification of the kind "draft ready" or "needs you" that is untouched as far as PRowlet has
@@ -1889,7 +1889,7 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
    acme/auth#30  review posted  3 h ago  “Drop the old login route”
 
 --------------------------------------------------------------------------------
-  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
+  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog
  j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit
 ```
 

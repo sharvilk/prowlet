@@ -1936,11 +1936,14 @@ describe('small points of the earlier-finding check', () => {
       unfinishedNote(ran.map(([lens, done]) => ({ lens, ran: done })))
     assert.match(
       line(['followup', false]),
-      /the follow-up pass did not finish, so every earlier finding stayed open/,
+      /the follow-up reading did not finish, so every earlier finding stayed open/,
     )
     assert.equal(line(['followup', true], ['trace', true]), '')
-    assert.match(line(['trace', false]), /trace pass did not finish/)
-    assert.match(line(['tiebreak', false], ['followup', false]), /tie-break pass.*follow-up pass/)
+    assert.match(line(['trace', false]), /trace reading did not finish/)
+    assert.match(
+      line(['tiebreak', false], ['followup', false]),
+      /tie-break reading.*follow-up reading/,
+    )
   })
 })
 
@@ -3085,7 +3088,7 @@ describe('a "fixed" for a file that was not opened gets one more try', () => {
     assert.equal(run.panel.earlier?.checked?.nothingCited, 1)
     assert.match(
       followUpNote(run.panel.earlier?.checked),
-      /answered fixed 1, accepted 0, thrown away 1 \(1 with nothing cited\)/,
+      /0 of 1 earlier findings called fixed were accepted, 1 not accepted \(1 with nothing cited\)/,
     )
   })
 })
@@ -3660,7 +3663,7 @@ describe('a serious earlier finding is cleared only when something changed since
     assert.equal(run.panel.earlier?.checked?.unchanged, 1)
     assert.match(
       followUpNote(run.panel.earlier?.checked),
-      /thrown away 1 \(1 with no change in a file it names or cites\)/,
+      /1 not accepted \(1 with no change in a file it names or cites\)/,
     )
   })
 

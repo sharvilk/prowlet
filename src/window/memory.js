@@ -453,10 +453,43 @@ function noteForm(doc, draft) {
   )
 }
 
+/** The figures over one repository's notes, in the places the list of repositories has its own. */
+function repoStrip(doc, now) {
+  const readable = doc.unreadable === null
+  const reached = doc.notes.filter((n) => n.reachesReview).length
+  const setAside = doc.notes.every((n) => n.setAside !== null)
+    ? doc.notes.reduce((total, n) => total + n.setAside, 0)
+    : null
+  const newest = doc.notes[0]
+  const value = (of) => (readable && of !== null ? number(of) : 'Unknown')
+  return strip(
+    [
+      {
+        label: 'Notes',
+        value: value(doc.notes.length + doc.omitted),
+        note: 'kept for this repository',
+      },
+      { label: 'Given to reviews', value: value(reached), note: 'told to each new review' },
+      {
+        label: 'Findings set aside',
+        value: value(setAside),
+        note: doc.omitted > 0 ? 'by the notes shown here' : 'by the notes kept now',
+      },
+      {
+        label: 'Newest note',
+        value: newest === undefined ? '–' : agoWords(newest.written, now) || newest.written,
+        note: newest === undefined ? 'none yet' : absoluteDate(newest.written),
+      },
+    ],
+    'The notes of this repository',
+  )
+}
+
 /** One repository's notes, the entries set aside and what its own files gave the last review. `ui.noteDraft` is the text in the add field. */
 export function memoryRepoView(doc, now, ui = {}) {
   return [
     pageHead(doc.repository, null, { back: { href: MEMORY_HREF, words: 'Memory' } }),
+    repoStrip(doc, now),
     columns(
       [
         h(

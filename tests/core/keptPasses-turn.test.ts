@@ -165,7 +165,7 @@ describe('a turn and the passes a review keeps', () => {
     const store = w.opened.at(-1)!
     const lines = store.listPullEvents('acme/api', 2, 100).map((event) => event.detail)
     assert.ok(
-      lines.some((line) => line.includes('; 9 passes were taken from an earlier review of it')),
+      lines.some((line) => line.includes('; 9 readings were reused from an earlier review of it')),
       lines.join('\n'),
     )
     assert.equal(store.getLatestReviewRecord('acme/api', 2)?.coverage.big?.reused, 9)

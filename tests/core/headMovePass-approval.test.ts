@@ -265,7 +265,7 @@ describe('withdrawing an approval', () => {
       },
     ])
     assert.deepEqual([report.withdrawn, report.queued, report.notified], [1, 1, 0])
-    assert.ok(store.listEvents(20).some((e) => e.detail.includes('its approval was dismissed')))
+    assert.ok(store.listEvents(20).some((e) => e.detail.includes('PRowlet dismissed its approval')))
     r.gh.clear()
     await headMovePass(r.deps)
     assert.equal(r.w.dismissed().length, 1, 'not dismissed again')
@@ -434,7 +434,7 @@ describe('the base branch changed', () => {
         .some(
           (e) =>
             e.detail ===
-            'the base branch changed after PRowlet approved: its approval was dismissed',
+            'PRowlet dismissed its approval: the base branch changed after it approved',
         ),
     )
     assert.deepEqual(

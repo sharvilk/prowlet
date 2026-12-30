@@ -4,6 +4,9 @@
 // never as the stored text.
 
 import type { FailureKind as EngineFailureKind, BigBudget } from './engineTypes.js'
+import type { Decision } from './publication-types.js'
+import type { NotPostedWhy } from './publisher.js'
+import type { WriteFailureKind } from './review-writer-types.js'
 import type { PassReport, WatchEvent } from './watcher.js'
 import type { FailureKind, HistoryEvent, SkipReason } from './watch-types.js'
 import { OWN_CANNOT_PREFIX, ownWording } from './ownWords.js'
@@ -163,13 +166,97 @@ function budgetSentence(stored: string): string | null {
 
 /** The history row of an approval PRowlet took back, by why it did. */
 export const WITHDRAWN_LINES: Readonly<Record<WithdrawReason, string>> = {
-  head_moved_approval_proven: 'the head moved after PRowlet approved: its approval was dismissed',
+  head_moved_approval_proven:
+    'PRowlet dismissed its approval: new commits arrived after it approved',
   base_moved_approval_proven:
-    'the base branch changed after PRowlet approved: its approval was dismissed',
+    'PRowlet dismissed its approval: the base branch changed after it approved',
   stopped_approval_proven:
-    'you told PRowlet to stop approving this pull request: its approval was dismissed',
+    'PRowlet dismissed its approval: you told it to stop approving this pull request',
   closed_approval_proven:
-    'the pull request was closed without merging: PRowlet dismissed its approval',
+    'PRowlet dismissed its approval: the pull request was closed without merging',
+}
+
+/** The same rows as earlier versions wrote them: the store keeps them, so a reader takes both. */
+export const EARLIER_WITHDRAWN_LINES: readonly string[] = [
+  'the head moved after PRowlet approved: its approval was dismissed',
+  'the base branch changed after PRowlet approved: its approval was dismissed',
+  'you told PRowlet to stop approving this pull request: its approval was dismissed',
+  'the pull request was closed without merging: PRowlet dismissed its approval',
+]
+
+/** Whether a stored history row says that PRowlet took an approval back. */
+export const isWithdrawnLine = (detail: string): boolean =>
+  Object.values(WITHDRAWN_LINES).includes(detail) || EARLIER_WITHDRAWN_LINES.includes(detail)
+
+/** Why a review ended as it did, in the history's words; one for every reason a decision carries. */
+export const DECISION_WORDS: Readonly<Record<Decision['reason'], string>> = {
+  own_pull_request: 'it is your own pull request',
+  clean_pass_not_approved: 'nothing above a nit, and there is no approval to give',
+  gate_revise: 'the review found something to revise',
+  dropped_findings: 'some findings did not hold up',
+  lowered_findings: 'some findings were rated lower on a second look',
+  nits: 'only nits were found',
+  hidden_in_code: 'the change adds invisible characters to code',
+  scan_signal: 'the safety scan matched text in it',
+  findings: 'there are findings to answer',
+  no_blocking: 'nothing above a nit',
+  clean_pass_opted_in: 'nothing above a nit, and approving is turned on for this repository',
+  approved_with_comments: 'only minor findings',
+  malformed_facts: 'the pull request details could not be read',
+  malformed_verdict: 'the review result could not be read',
+  no_lenses: 'no reading ran',
+  files_unknown: 'the list of changed files was empty or unknown',
+  unknown_gate: 'the review ended with a verdict PRowlet does not know',
+  unknown_author: 'its author could not be identified',
+  unknown_viewer: 'your own account could not be identified',
+  untrusted_author: 'its author is not a member, owner or collaborator of the repository',
+  fork: 'it comes from a fork',
+  teams_not_listable: 'your teams could not be listed',
+  repository_mismatch: 'the repository is not the one approval was turned on for',
+  head_moved: 'the pull request changed after the review read it',
+  pretrust_hit: 'the safety scan could not clear its text',
+  too_big: 'it is too big to review in full',
+  gate_reasons: 'the review could not cover everything',
+  inconsistent_verdict: 'the review passed but also reported blocking findings',
+  gate_stop: 'the review stopped with a serious concern',
+  steered_tool_call: 'the review tried a tool call it was not allowed',
+  sensitive_files: 'it changes files that always need your own review',
+  files_not_ordinary: 'it changes files outside ordinary source, tests and docs',
+  note_set_aside: 'one of your notes set a finding aside',
+}
+
+/** Why GitHub did not take a write, in the history's words. */
+export const WRITE_FAILURE_WORDS: Readonly<Record<WriteFailureKind, string>> = {
+  bad_request: 'GitHub refused the request as malformed',
+  token_unavailable: 'the GitHub login is not available',
+  auth: 'GitHub rejected the login',
+  forbidden: 'GitHub refused access',
+  rate_limited: 'GitHub is rate-limiting requests',
+  not_found: 'GitHub did not find the pull request or the review',
+  pending_review_exists: 'a pending review is already on the pull request',
+  line_not_in_diff: 'a comment pointed at a line that is not in the change',
+  commit_not_in_pull_request: 'the commit is no longer in the pull request',
+  rejected: 'GitHub rejected it',
+  server: 'GitHub had an error',
+  network: 'GitHub could not be reached',
+  bad_response: 'GitHub sent an answer PRowlet could not read',
+  internal: 'a fault in PRowlet',
+  refused_after_stop: 'a stop was asked for before it was sent',
+}
+
+/** Why comments were kept as a private draft instead of being posted. */
+export const NOT_POSTED_WORDS: Readonly<Record<NotPostedWhy, string>> = {
+  paused: 'PRowlet was paused',
+  setting_changed: 'the repository no longer posts reviews',
+  skipped: 'the pull request or its author is now on a skip list',
+  unreadable: 'the check right before posting could not be made',
+}
+
+/** The same for the owner's own pull request, which has a setting of its own and no author rule. */
+export const OWN_NOT_POSTED_WORDS: Readonly<Record<NotPostedWhy, string>> = {
+  ...NOT_POSTED_WORDS,
+  setting_changed: '`own_pull_requests` no longer says "post"',
+  skipped: 'the pull request has a skip label now',
 }
 
 /** The history row for a review the owner asked for that was dropped: a label and the reason's fixed sentence. */
@@ -223,13 +310,13 @@ export function watchEventSentence(event: WatchEvent): string {
     case 'teams_unreadable':
       return 'the token cannot list your teams: team requests are not seen'
     case 'notification_pages_cut':
-      return 'more notifications than one pass reads: the rest wait for the next pass'
+      return 'there are more notifications than one check reads: the rest wait for the next one'
     case 'search_incomplete':
       return 'GitHub cut the search short: some requests may be missed until the next one'
     case 'own_search_failed':
       return 'the search for your own pull requests failed: it is asked again in a few minutes'
     case 'confirmation_cap_reached':
-      return `left for the next pass to read: ${plural(event.left, 'request')}`
+      return `${plural(event.left, 'request')} left to read at the next check`
   }
 }
 
@@ -257,7 +344,7 @@ export function passEvents(report: PassReport): HistoryEvent[] {
   })
   const rows: HistoryEvent[] = []
   const counts = passCounts(report)
-  if (counts !== null) rows.push(row(counts))
+  if (counts !== null) rows.push(row(`checked GitHub: ${counts.replace(/^found: /, '')}`))
   for (const event of report.events) rows.push(row(watchEventSentence(event)))
   // a refusal by the request reserve has its own row (the reserve's start row), not a failed check
   if (report.failure !== undefined && report.failure.reserved !== true) {

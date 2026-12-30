@@ -614,6 +614,11 @@ describe('an answer that was lost or refused', () => {
       assert.equal(t.w.created().length, 1, kind)
       assert.equal(step.notification?.kind, 'needs_you', kind)
       assert.equal(step.notification?.summary, MAYBE_REQUESTED_SUMMARY, kind)
+      assert.match(
+        step.note,
+        /^private draft left for you; the request for changes may be on the pull request too, so check it: GitHub /,
+        kind,
+      )
       assert.equal(step.outcome?.kind, 'needs_you', kind)
       assert.equal(step.requested, undefined, kind)
       assert.deepEqual(t.recorded, [], kind)
@@ -1015,7 +1020,10 @@ describe('a request recorded just before its outcome was', () => {
   it('is a request in the history line, the notice and the outcome, not a Comment', async () => {
     const t = build({ ...ASKS, requestRow: standing, reviews: [own] })
     const step = await t.step()
-    assert.equal(step.note, 'found its request already posted and recorded it as review 91')
+    assert.equal(
+      step.note,
+      'changes requested; the request was already on the pull request and is now recorded',
+    )
     assert.equal(step.requested, true)
     assert.equal(step.reviewId, 91)
     assert.deepEqual([t.w.changed(), t.w.commented(), t.w.created()], [[], [], []])
@@ -1025,7 +1033,10 @@ describe('a request recorded just before its outcome was', () => {
     const t = build({ ...ASKS, requestRow: { ...standing, reviewId: 77 }, reviews: [own] })
     const step = await t.step()
     assert.notEqual(step.requested, true)
-    assert.equal(step.note, 'found its Comment already posted and recorded it as review 91')
+    assert.equal(
+      step.note,
+      'comments posted; they were already on the pull request and are now recorded',
+    )
   })
 })
 
@@ -1044,7 +1055,7 @@ describe('a dry run', () => {
     const step = await t.step()
     assert.equal(t.built.writers, 0)
     assert.deepEqual([t.order, t.w.calls], [[], []])
-    assert.equal(step.note, 'would request changes (findings)')
+    assert.equal(step.note, 'would request changes; there are findings to answer')
     assert.equal(step.notification?.dry, true)
     assert.equal(step.notification?.summary, 'Requested changes: 1 blocker.')
   })

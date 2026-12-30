@@ -282,7 +282,7 @@ describe('a review a crash left with an approval record at start-up', () => {
     )
     assert.ok(failureSentence(APPROVAL_UNRECORDED_REASON).includes('cannot watch that approval'))
     assert.deepEqual(
-      store.listEvents(50).map((e) => [e.kind, e.detail.endsWith('the owner was told')]),
+      store.listEvents(50).map((e) => [e.kind, e.detail.endsWith('you were told')]),
       [['review_failed', true]],
     )
     store.close()
@@ -353,7 +353,7 @@ describe('a review a crash left with an approval record at start-up', () => {
     start(failing)
     assertTold(real, id)
     assert.deepEqual(
-      real.listEvents(50).map((e) => e.detail.endsWith('the owner was told')),
+      real.listEvents(50).map((e) => e.detail.endsWith('you were told')),
       [true],
     )
     real.close()
@@ -376,9 +376,7 @@ describe('a review a crash left with an approval record at start-up', () => {
     assert.equal(real.listJobs().find((j) => j.id === id)?.state, 'failed')
     assert.deepEqual(real.listRecent(50), [], 'no notice could be written')
     assert.deepEqual(
-      real
-        .listEvents(50)
-        .map((e) => e.detail.includes('the notice to the owner could not be written')),
+      real.listEvents(50).map((e) => e.detail.includes('the notice to you could not be written')),
       [true],
     )
     real.close()
@@ -400,7 +398,7 @@ describe('a review a crash left with an approval record at start-up', () => {
     )
     assert.deepEqual(real.listJobs(['queued']), [])
     assert.deepEqual(
-      real.listEvents(50).map((e) => e.detail.includes('stays claimed')),
+      real.listEvents(50).map((e) => e.detail.includes('tried again at the next start')),
       [true],
     )
     // the next start, with a working store, finishes it as a watched approval

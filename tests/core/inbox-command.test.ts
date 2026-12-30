@@ -104,7 +104,7 @@ describe('prowlet inbox', () => {
       [
         'prowlet inbox   nothing needs you',
         '',
-        '  running · no check yet · 0 reviewing · 0 queued · 0 backlog · 0 failed',
+        '  running · no check yet · 0 reviewing · 0 queued · 0 backlog',
         '',
       ].join('\n'),
     )
@@ -163,7 +163,7 @@ describe('prowlet inbox', () => {
         '  recent (last 24 h)',
         '    acme/auth#31  approved  12 min ago  “Bump the session library”',
         '',
-        '  running · no check yet · 0 reviewing · 0 queued · 0 backlog · 0 failed',
+        '  running · no check yet · 0 reviewing · 0 queued · 0 backlog',
         '',
       ].join('\n'),
     )
@@ -186,6 +186,7 @@ describe('prowlet inbox', () => {
       dailyCap: null,
       interrupted: false,
       queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 },
+      failedLastDay: 0,
       today: { reviews: 0, attempts: 0, outputTokens: null, costUsd: null, partial: false },
     }
     assert.doesNotMatch(healthLine(health, T0), /stopped while a review/)

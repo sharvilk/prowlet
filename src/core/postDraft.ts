@@ -87,7 +87,7 @@ function recordPost(
         repo: post.repo,
         number: post.number,
         headSha: post.headSha,
-        detail: `you posted the draft as a Comment review from the ${post.from.where}`,
+        detail: `you posted the draft as comments, from the ${post.from.where}`,
       },
       now,
     )

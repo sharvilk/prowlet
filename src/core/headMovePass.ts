@@ -244,35 +244,34 @@ const DRY_LINE = (report: HeadMovePassReport, reasons: string[]): string => {
     wouldWithdraw + wouldApprove + wouldClear === 0
       ? ''
       : `, dismiss ${wouldWithdraw} ${wouldWithdraw === 1 ? 'approval' : 'approvals'}${takeBack} and post ${wouldApprove} held ${wouldApprove === 1 ? 'approval' : 'approvals'}`
-  return `head moves (dry run): would queue ${queue} ${queue === 1 ? 're-review' : 're-reviews'} and raise ${notify} ${notify === 1 ? 'needs-you notice' : 'needs-you notices'}${approvals}${
-    reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
+  return `new commits (dry run): would queue ${queue} new ${queue === 1 ? 'review' : 'reviews'} and tell you ${notify} ${notify === 1 ? 'time' : 'times'} that a pull request needs you${approvals}${
+    reasons.length === 0 ? '' : ` (${reasons.join(' ')})`
   }; nothing was queued or raised${approvals === '' ? '' : ' or written'}`
 }
 const WAIT_LINE = (n: number): string =>
-  `head moves: ${n} ${n === 1 ? 're-review waits' : 're-reviews wait'} because PRowlet's earlier draft is still pending`
+  `${n} new ${n === 1 ? 'review waits' : 'reviews wait'} because PRowlet's earlier draft is still pending`
 const UNREAD_LINE = (n: number): string =>
-  `head moves: ${n} ${n === 1 ? 'pull request' : 'pull requests'} could not be checked; tried again at the next pass`
+  `${n} ${n === 1 ? 'pull request' : 'pull requests'} could not be checked for new commits, and will be at the next check`
 const WITHDRAW_FAILED_LINE =
-  'PRowlet could not dismiss its approval on this pull request; it tries again at the next pass'
+  'PRowlet could not dismiss its approval on this pull request; it tries again at the next check'
 const WITHDRAW_FAILED_SENTENCE =
   'PRowlet could not take back its approval of this pull request, so check it yourself; it tries again at the next pass.'
-const NO_WRITER_LINE =
-  'head moves: a withdrawal was asked for, and this run has no writer to carry it out'
-const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
+const NO_WRITER_LINE = 'an approval was to be dismissed, but this run cannot write to GitHub'
+const QUEUED_LINE = 'queued a new review: new commits arrived after PRowlet posted'
 const FOLLOW_UP_LINE = 'queued a follow-up review: new commits since the last review'
 const BASE_QUEUED_LINE =
-  'the base branch changed after PRowlet approved: a fresh review of the same commit is queued'
+  'queued a new review of the same commit: the base branch changed after PRowlet approved'
 const LISTED_LINE =
-  'new commits on a pull request of yours reviewed before own_pull_requests was turned on: it is in the backlog'
-const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
-const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watching its outcome'
+  'added to the backlog: your pull request has new commits, and it was reviewed before own_pull_requests was turned on'
+const NEEDS_YOU_LINE = 'it needs you: new commits arrived and PRowlet could not act on its own'
+const FORGOT_LINE = 'PRowlet stopped watching it: the pull request is closed or merged'
 const REMOVED_LINE =
-  'the head moved after a needs-you, but you were taken off the requested reviewers: no re-review is queued until you are asked again'
+  'no new review until you are asked again: new commits arrived after it needed you, but you were taken off its reviewers'
 const REMOVED_AFTER_LINE =
-  'the head moved after PRowlet spoke, but you were taken off the requested reviewers: no follow-up is queued until you are asked again'
+  'no follow-up review until you are asked again: new commits arrived after PRowlet posted, but you were taken off its reviewers'
 const UNPROVEN_LINE =
-  'the head moved after PRowlet spoke, but you are not a requested reviewer now and nothing shows the review was yours to ask for, or you reviewed it yourself since: no follow-up is queued'
-const NO_LOGIN_LINE = 'head moves: the signed-in login is not known yet, so the pass waited'
+  'no follow-up review is queued: new commits arrived, but you are not a requested reviewer now and nothing shows the review was yours to ask for, or you reviewed it yourself since'
+const NO_LOGIN_LINE = 'new commits were not checked for: your GitHub login is not known yet'
 
 function toRecord(o: StoredOutcome): HeadMoveRecord {
   return {
@@ -629,7 +628,7 @@ function raiseNeedsYou(
   if (jobId === null || stored === undefined) return
   if (c.deps.dry) {
     c.report.wouldNotify++
-    c.reasons.add(decision.reason)
+    c.reasons.add(sentenceFor(decision.reason))
     return
   }
   const base = needsYouNotification(

@@ -360,7 +360,7 @@ describe('Post the draft: from the terminal', () => {
     assert.equal(writer.submitted().length, 1)
     assert.equal(
       store.listEvents(10).find((e) => e.kind === 'posted_draft')?.detail,
-      'you posted the draft as a Comment review from the terminal',
+      'you posted the draft as comments, from the terminal',
     )
   })
 
@@ -408,7 +408,7 @@ describe('Post the draft: the success path', () => {
     assert.equal(store.listInboxCandidates(10).length, 0, 'the item left Needs you')
     const event = store.listEvents(10).find((e) => e.kind === 'posted_draft')
     assert.equal(event?.number, 412)
-    assert.equal(event?.detail, 'you posted the draft as a Comment review from the window')
+    assert.equal(event?.detail, 'you posted the draft as comments, from the window')
     assert.equal(event?.headSha, HEAD)
   })
 

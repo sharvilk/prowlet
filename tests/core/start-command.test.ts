@@ -479,7 +479,7 @@ describe('prowlet start', () => {
     assert.match(out, /^prowlet: watching; Ctrl-C stops it\n/)
     assert.match(
       out,
-      /review: acme\/api#1 .* done, 1 finding; left a private draft \(gate_revise\) as review 4242\n.*review: acme\/api#2 .* done, 1 finding; left a private draft \(gate_revise\) as review 4242\n/s,
+      /review: acme\/api#1 .* reviewed, private draft left for you: 1 finding; review 4242; the review found something to revise\n.*review: acme\/api#2 .* reviewed, private draft left for you: 1 finding; review 4242; the review found something to revise\n/s,
     )
     assert.deepEqual(r.state.sleeps, [60_000, 60_000], "idle: the next poll, at GitHub's interval")
     assert.deepEqual([r.state.acquired, r.state.released, r.listeners()], [1, 1, 0])
@@ -1113,13 +1113,13 @@ describe('--dry', () => {
     assert.equal(code, 0)
     assert.match(
       out,
-      /done, 2 findings \(dry run: nothing posted\); would leave a private draft \(gate_revise\)\n$/,
+      /reviewed in a dry run, would leave a private draft: 2 findings; [^\n]*; nothing was posted\n$/,
     )
     assert.equal(store.listJobs()[0]?.state, 'done')
     assert.equal(store.listJobs()[0]?.dry, true)
     assert.match(
       store.listEvents(9).at(-1)?.detail ?? '',
-      /review done: 2 findings \(dry run: nothing posted\)/,
+      /reviewed in a dry run, would leave a private draft: 2 findings/,
     )
     assert.deepEqual(store.getState().lastReview, { at: T0, dry: true })
     assert.deepEqual(
@@ -1151,7 +1151,7 @@ describe('--dry', () => {
       out,
       /^prowlet: watching \(dry run: nothing posted; no notifications sent\); Ctrl-C stops it\n/,
     )
-    assert.match(out, /done, 0 findings \(dry run: nothing posted\)/)
+    assert.match(out, /reviewed in a dry run, would tell you there were no findings: no findings/)
     assert.equal(store.getState().lastReview?.dry, true)
   })
 
@@ -1208,49 +1208,69 @@ describe('a dry run does not count as a review once the owner goes live', () => 
         .some(
           (e) =>
             e.kind === 'unannounced_failures' &&
-            /^1 job that failed in a dry run stays failed and you were never told/.test(e.detail),
+            /^1 review that failed in a dry run is still failed, and you were never told/.test(
+              e.detail,
+            ),
         ),
     )
   })
 
-  it('says it once per count: a later live start with the same jobs still failed adds no line, a changed count adds one', async () => {
-    const r = rig()
-    const fail1 = (n: number): void => {
-      enqueue(n)
-      const claimed = store.claimNext(T0)!
-      store.releaseClaim(
-        claimed.id,
-        T0,
-        'engine:timeout',
-        1,
-        failedNotification(
-          { jobId: claimed.id, repo: 'acme/api', number: n, headSha: claimed.headSha, title: 't' },
-          'timeout',
+  for (const earlier of [false, true])
+    it(`says it once per count${earlier ? ', also after an upgrade' : ''}: a later live start with the same jobs still failed adds no line, a changed count adds one`, async () => {
+      const r = rig()
+      const fail1 = (n: number): void => {
+        enqueue(n)
+        const claimed = store.claimNext(T0)!
+        store.releaseClaim(
+          claimed.id,
           T0,
-          true,
-        ),
+          'engine:timeout',
+          1,
+          failedNotification(
+            {
+              jobId: claimed.id,
+              repo: 'acme/api',
+              number: n,
+              headSha: claimed.headSha,
+              title: 't',
+            },
+            'timeout',
+            T0,
+            true,
+          ),
+        )
+      }
+      const lines = () => store.listEvents(100).filter((e) => e.kind === 'unannounced_failures')
+      fail1(1)
+      // the line as an earlier version wrote it for the same count
+      const said = (detail: string): void =>
+        store.addEvent(
+          { kind: 'unannounced_failures', repo: null, number: null, headSha: null, detail },
+          T0,
+        )
+      if (earlier) {
+        said(
+          '1 job that failed in a dry run stays failed and you were never told (dry notices are not sent); `prowlet queue` lists them and `prowlet review` queues it again',
+        )
+      }
+      r.state.reviewer = () => Promise.resolve(ok(0))
+      await r.run('run', '--once')
+      await r.run('run', '--once')
+      await r.run('run', '--once')
+      assert.equal(lines().length, 1)
+      assert.ok(
+        !store
+          .listEvents(100)
+          .some((e) => e.kind === 'review_requeued' && /dry run stay/.test(e.detail)),
       )
-    }
-    const lines = () => store.listEvents(100).filter((e) => e.kind === 'unannounced_failures')
-    fail1(1)
-    r.state.reviewer = () => Promise.resolve(ok(0))
-    await r.run('run', '--once')
-    await r.run('run', '--once')
-    await r.run('run', '--once')
-    assert.equal(lines().length, 1)
-    assert.ok(
-      !store
-        .listEvents(100)
-        .some((e) => e.kind === 'review_requeued' && /dry run stay/.test(e.detail)),
-    )
-    fail1(2)
-    await r.run('run', '--once')
-    assert.equal(lines().length, 2)
-    assert.match(
-      lines()[1]!.detail,
-      /^2 jobs that failed in a dry run stay failed .*queues one again/,
-    )
-  })
+      fail1(2)
+      await r.run('run', '--once')
+      assert.equal(lines().length, 2)
+      assert.match(
+        lines()[1]!.detail,
+        /^2 reviews that failed in a dry run are still failed, .*queues one again/,
+      )
+    })
 
   it('a second live run does not review it a third time', async () => {
     const r = rig()
@@ -1375,6 +1395,11 @@ describe('the circuit breaker', () => {
         [1, 'queued', 1],
         [2, 'queued', 1],
       ],
+    )
+    assert.ok(
+      store
+        .listEvents(50)
+        .some((e) => /^review failed, stays queued: .*; reviews are paused until /.test(e.detail)),
     )
     assert.equal(store.reviewsOn('2026-11-25'), 2, 'the tripping review was taken back off the cap')
     assert.equal(store.getState().breaker.until, T0 + BREAKER_PAUSES_MS[0]!)
@@ -1618,7 +1643,9 @@ describe('the circuit breaker', () => {
         ],
       )
       assert.equal(store.listEvents(50).filter((e) => e.kind === 'circuit_breaker').length, 0)
-      assert.ok(store.listEvents(50).some((e) => e.detail === `review failed: ${SENTENCE}`))
+      assert.ok(
+        store.listEvents(50).some((e) => e.detail === `review failed, left to you: ${SENTENCE}`),
+      )
       const rows = store.listRecent(10)
       assert.deepEqual(
         rows.map((n) => [n.kind, n.number, n.summary]),
@@ -3316,7 +3343,7 @@ describe('usage limits through a review turn', () => {
     assert.equal(store.getState().throttle?.streak, 1)
     assert.equal(
       details().filter((d) =>
-        d.includes('rate-limit signal but its text is not a recognised usage limit'),
+        d.includes('Claude signalled a rate limit, but its words are not a usage limit'),
       ).length,
       1,
     )
@@ -3342,7 +3369,9 @@ describe('usage limits through a review turn', () => {
       )
     await r.run('run', '--once')
     assert.ok(
-      details().some((d) => d.includes('the text is a usage limit but the structured events')),
+      details().some((d) =>
+        d.includes('Claude said so in words, but its run showed no rate-limit signal'),
+      ),
     )
   })
 
@@ -3417,7 +3446,10 @@ describe('publishing a review', () => {
     r.state.reviewer = () => Promise.resolve(ok(2))
     const { code, out } = await r.run('run', '--once')
     assert.equal(code, 0)
-    assert.match(out, /done, 2 findings; left a private draft \(gate_revise\) as review 4242\n$/)
+    assert.match(
+      out,
+      /reviewed, private draft left for you: 2 findings; review 4242; the review found something to revise\n$/,
+    )
     assert.equal(r.writerDouble.created().length, 1)
     assert.deepEqual(
       r.writerDouble.calls.map((c) => c.method),
@@ -3440,7 +3472,7 @@ describe('publishing a review', () => {
         .some(
           (e) =>
             e.detail ===
-            'review done: 2 findings; left a private draft (gate_revise) as review 4242',
+            'reviewed, private draft left for you: 2 findings; review 4242; the review found something to revise',
         ),
     )
     assert.equal(store.listJobs()[0]?.dry, false)
@@ -3471,7 +3503,7 @@ describe('publishing a review', () => {
           .some(
             (e) =>
               e.detail ===
-              'review done: 2 findings (dry run: nothing posted); would leave a private draft (gate_revise)',
+              'reviewed in a dry run, would leave a private draft: 2 findings; the review found something to revise; nothing was posted',
           ),
       )
       assert.equal(r.sent.length, 0)
@@ -3726,7 +3758,7 @@ describe('publishing a review', () => {
       const { code, out } = await r.run('run', '--once')
       assert.equal(code, 0)
       assert.equal(store.listJobs()[0]?.state, 'reviewing')
-      assert.match(out, /left a private draft \(gate_revise\) as review 4242/)
+      assert.match(out, /private draft left for you: [^\n]*; review 4242;/)
       assert.ok(
         store
           .listEvents(20)
@@ -3784,7 +3816,7 @@ describe('publishing a review', () => {
       }
       const { code, out } = await r.run('run', '--once')
       assert.equal(code, 0)
-      assert.match(out, /done, 2 findings; left a private draft/)
+      assert.match(out, /reviewed, private draft left for you: 2 findings;/)
       assert.equal(store.listJobs()[0]?.state, 'done')
     })
   })
@@ -3821,7 +3853,9 @@ describe('publishing a review', () => {
         store.listRecent(5).map((n) => [n.kind, n.reviewId]),
         [['draft_ready', '9001']],
       )
-      assert.ok(store.listEvents(20).some((e) => /recorded it/.test(e.detail)))
+      assert.ok(
+        store.listEvents(20).some((e) => /now recorded|is recorded|and recorded/.test(e.detail)),
+      )
     })
 
     for (const [name, review] of [
@@ -3964,8 +3998,7 @@ describe('the head-move pass in the loop', () => {
     assert.deepEqual(r.reviewed, [])
     assert.equal(store.listJobs().filter((j) => j.headSha === sha(0xe7)).length, 0)
     assert.equal(
-      store.listEvents(50).filter((e) => e.detail.includes('taken off the requested reviewers'))
-        .length,
+      store.listEvents(50).filter((e) => e.detail.includes('taken off its reviewers')).length,
       1,
     )
   })
@@ -4110,7 +4143,7 @@ describe('the review panel in the run loop', () => {
     enqueue(1)
     withPanel(r, { kept: [finding('f1')] })
     const { out } = await r.run('run', '--once')
-    assert.match(out, /left a private draft \(gate_revise\) as review 4242\n$/)
+    assert.match(out, /private draft left for you: [^\n]*; review 4242[;\n]/)
     assert.deepEqual(kinds(), ['draft_ready'])
     const body = r.writerDouble.created()[0]?.body ?? ''
     assert.match(body, /^\*\*Checked for\*\* .*bugs.*what the description promises/m, body)
@@ -4134,7 +4167,7 @@ describe('the review panel in the run loop', () => {
     enqueue(1)
     withPanel(post, { kept: [finding('f1')] })
     const { out } = await post.run('run', '--once')
-    assert.match(out, /posted a Comment review as review 4242\n$/)
+    assert.match(out, /comments posted: 1 finding; review 4242\n$/)
     assert.deepEqual(kinds(), ['posted'])
     assert.deepEqual(
       post.writerDouble.calls.map((c) => c.method),
@@ -4294,7 +4327,7 @@ describe('the review panel in the run loop', () => {
             (e) =>
               e.kind === 'requested' &&
               e.headSha === sha(0xb1) &&
-              /head moved before the review you asked for again ran/.test(e.detail),
+              /new commits arrived before the review you asked for ran/.test(e.detail),
           ),
       )
       await r.run('run', '--once')
@@ -4621,7 +4654,10 @@ describe('the review panel in the run loop', () => {
     })
     const { code, out } = await r.run('run', '--once')
     assert.equal(code, 0)
-    assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
+    assert.match(
+      out,
+      /no draft, it needs you: no findings; it changes files outside ordinary source/,
+    )
     assert.deepEqual(summaries(), [
       'The change touches a `.bin` file, and PRowlet does not list that extension as source or documentation, so it needs your own review.',
     ])
@@ -5104,7 +5140,7 @@ describe('approval through the real run loop', () => {
       return { ok: true, reviewId: 4242 }
     })
     const { out } = await r.run('run', '--once')
-    assert.match(out, /posted an approval as review 4242/)
+    assert.match(out, /approved: no findings; review 4242/)
     assert.equal(r.writerDouble.approved().length, 1)
     assert.deepEqual(kinds(), ['approved'])
     assert.deepEqual(
@@ -5589,7 +5625,7 @@ describe('the request reserve', () => {
       if (startedAt.length === 2) r.send('SIGTERM')
     }
     const { out } = await r.run('start')
-    assert.match(out, /review: acme\/api#1 .* done, 1 finding; left a private draft/)
+    assert.match(out, /review: acme\/api#1 .* reviewed, private draft left for you: 1 finding;/)
     assert.equal(startedAt.length, 2)
     assert.ok((startedAt[1] ?? 0) >= RESET, 'the second review waited for the reset')
     assert.equal(r.writerDouble.created().length >= 1, true)
@@ -5757,7 +5793,7 @@ describe('the request reserve', () => {
     assert.ok(
       store
         .listEvents(100)
-        .some((e) => e.kind === 'head_move' && /signed-in login is not known yet/.test(e.detail)),
+        .some((e) => e.kind === 'head_move' && /your GitHub login is not known yet/.test(e.detail)),
     )
   })
 
@@ -6377,7 +6413,11 @@ describe('the record kept of a finished review', () => {
       .listEvents(20)
       .filter((e) => e.detail === 'the record of this review was not kept')
     assert.equal(lines.length, 1)
-    assert.ok(store.listEvents(20).some((e) => e.detail.startsWith('review done: 2 findings')))
+    assert.ok(
+      store
+        .listEvents(20)
+        .some((e) => e.detail.startsWith('reviewed, private draft left for you: 2 findings')),
+    )
   })
 
   it('stores no raw token or home path from a finding, even when the review is not posted because of it', async () => {

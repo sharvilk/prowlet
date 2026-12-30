@@ -159,8 +159,8 @@ export function nodeApp(deps: {
   ): Promise<void> => {
     const count = Object.values(kinds).reduce((sum, n) => sum + n, 0)
     const detail = refused
-      ? `the last look before GitHub refused a write: ${LAST_LOOK_REFUSED}`
-      : `the last look before GitHub: ${redactionClause(count, kinds)}`
+      ? `the last check before posting refused the text: ${LAST_LOOK_REFUSED}`
+      : `the last check before posting: ${redactionClause(count, kinds)}`
     deps.warn?.(`prowlet: ${target.repo}#${target.number}: ${detail}\n`)
     try {
       const store = await openWatchStore(paths.state)

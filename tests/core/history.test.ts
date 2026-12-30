@@ -147,8 +147,8 @@ describe('the sentences PRowlet shows', () => {
     assert.deepEqual(
       passEvents(busy).map((e) => e.detail),
       [
-        'found: 2 queued, 1 skipped',
-        'left for the next pass to read: 1 request',
+        'checked GitHub: 2 queued, 1 skipped',
+        '1 request left to read at the next check',
         'the check failed: GitHub is rate-limiting requests',
       ],
     )

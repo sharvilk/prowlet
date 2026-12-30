@@ -591,36 +591,33 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
 const SHOWN_MARKER = /REDACTED-[a-z]/
 
 export const SENTENCES = {
-  drafted: 'a private draft review was left for the owner to check and send',
-  posted: 'a Comment review was posted for the owner',
-  silent: 'nothing was written: the policy decided to stay silent',
-  needs_you_no_write:
-    'nothing was written: this pull request needs the owner, and no draft is allowed',
-  approved: 'an approval was posted for the owner',
-  approval_failed: 'the approval could not be posted, so the review was left as a private draft',
+  drafted: 'private draft left for you',
+  posted: 'comments posted',
+  silent: 'nothing posted; the rules say to stay silent',
+  needs_you_no_write: 'nothing posted; it needs you and no draft is allowed',
+  approved: 'approved',
+  approval_failed: 'private draft left for you; the approval could not be posted',
   approval_unconfirmed:
-    'nothing was written: an earlier attempt recorded an approval for this head and no review was found, so a second one is not made',
-  requested: 'a request for changes was posted for the owner',
-  request_failed:
-    'the request for changes could not be posted, so the review was left as a private draft',
+    'nothing posted; an earlier try recorded an approval for this commit and no review was found, so no second one is made',
+  requested: 'changes requested',
+  request_failed: 'private draft left for you; the request for changes could not be posted',
   request_unconfirmed:
-    'nothing was written: an earlier attempt recorded a request for changes on this pull request and no review was found, so a second one is not made',
-  own_pull_request: "nothing was written: the pull request is the owner's own",
-  own_not_posted: "nothing was written: the Comment on the owner's own pull request was not posted",
+    'nothing posted; an earlier try recorded a request for changes on this pull request and no review was found, so no second one is made',
+  own_pull_request: 'nothing posted; it is your own pull request',
+  own_not_posted: 'nothing posted; the comments on your own pull request were held back',
   re_review_needed:
-    'nothing was written: the pull request moved since it was reviewed, so it needs a new review',
-  closed: 'nothing was written: the pull request is closed or merged',
+    'nothing posted; the pull request changed during the review, so it needs a new one',
+  closed: 'nothing posted; the pull request is closed or merged',
   merged_not_posted:
-    'nothing was written: the pull request was merged meanwhile, and no draft is made on a merged pull request',
-  now_a_draft: 'nothing was written: the pull request is a draft now',
-  pull_request_gone: 'nothing was written: the pull request could not be found',
-  facts_failed: 'nothing was written: the pull request could not be read again before writing',
+    'nothing posted; the pull request was merged meanwhile, and no draft is made on a merged one',
+  now_a_draft: 'nothing posted; the pull request is a draft now',
+  pull_request_gone: 'nothing posted; the pull request could not be found',
+  facts_failed: 'nothing posted; the pull request could not be read again before writing',
   pending_review_exists:
-    "nothing was written: a pending review already exists on this pull request and may be the owner's own, so it needs the owner",
-  review_too_long:
-    'nothing was written: the review is too long to post even with every finding shown by title',
-  write_failed: 'the review could not be written',
-  bad_input: 'nothing was written: the publisher was given input it does not accept',
+    'nothing posted; a pending review is already on the pull request and may be yours, so it needs you',
+  review_too_long: 'nothing posted; the review is too long even with every finding shown by title',
+  write_failed: 'writing the review failed',
+  bad_input: 'nothing posted; PRowlet built input that its publisher does not accept',
 } as const
 
 /** GitHub refuses a review text over 65,536 characters; the body stays well under it. */

@@ -22,6 +22,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
   which names the command that takes it out. So does a binary file that is no JPEG, PNG or WOFF2 font.
 - A package is no longer staged while git does not track one of the files it would be made from.
 
+### Changed
+
+- The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
+  first what happened and what became of it, then the details. A review's id on GitHub follows the count, costs are
+  "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as
+  they are.
+- Activity shows that first part of a row and keeps the rest behind "More".
+- `prowlet status`, `prowlet inbox` and the terminal UI count the reviews that failed in the last 24 hours, the same
+  number as the window's Failed list, and say nothing when there is none. `--json` has it as `health.failedLastDay`;
+  `health.queue.failed` is unchanged.
+- One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
+  the newest.
+
 ## [0.1.0-beta.30] - 2026-12-29
 
 ### Changed

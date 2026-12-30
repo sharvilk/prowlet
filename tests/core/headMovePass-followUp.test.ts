@@ -273,7 +273,7 @@ describe('a push after a draft', () => {
     heads[20] = { head: sha(0xee), users: [OWNER] }
     const held = await headMovePass(r.deps)
     assert.deepEqual([held.queued, followUps().length], [0, 0])
-    assert.ok(lines().some((l) => l.includes('re-review waits')))
+    assert.ok(lines().some((l) => l.includes('new review waits')))
     reviews[20] = []
     assert.equal((await headMovePass(r.deps)).queued, 1)
     assert.equal(followUps().length, 1)
@@ -363,7 +363,7 @@ describe('the proof that the earlier review was requested', () => {
   })
 })
 
-const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
+const QUEUED_LINE = 'queued a new review: new commits arrived after PRowlet posted'
 const OTHERS = 'someone-else'
 
 /** What the follow-up job does when it comes to publish a clean review, with the owner on or off the requested reviewers. */
@@ -717,7 +717,7 @@ describe('a draft that is still pending, with a quiet period', () => {
     r.clock.set(T0 + 10 * MIN)
     assert.equal((await headMovePass(r.deps)).queued, 0)
     assert.ok(
-      lines().some((l) => l.includes('re-review waits')),
+      lines().some((l) => l.includes('new review waits')),
       'held, not dropped',
     )
     reviews[90] = []
@@ -731,7 +731,7 @@ describe('a draft that is still pending, with a quiet period', () => {
     heads[91] = { head: sha(0xee), users: [] }
     timelines[91] = [requestedUser, removedUser]
     assert.equal((await headMovePass(r.deps)).queued, 0)
-    assert.ok(lines().some((l) => l.includes('taken off the requested reviewers')))
+    assert.ok(lines().some((l) => l.includes('taken off its reviewers')))
   })
 })
 
@@ -1043,7 +1043,7 @@ describe('a push after a Comment, by how the request went away', () => {
     const reads = () => r.gh.paths('/repos/acme/api/issues/60/timeline').length
     return { r, pass, report, reads, queued: () => followUps().length }
   }
-  const taken = () => lines().filter((l) => l?.includes('taken off the requested reviewers'))
+  const taken = () => lines().filter((l) => l?.includes('taken off its reviewers'))
 
   it('a teammate’s review used the request up: the follow-up is queued', async () => {
     assert.equal((await pushed(TEAMMATE)).queued(), 1)

@@ -1,6 +1,7 @@
 // The rig the publish step's tests share: a scripted GitHub that answers the reads, a recording writer
 // and the setup that wires them into a `PublishStepInput`.
 
+import { DECISION_WORDS } from '../src/core/history.js'
 import { DEFAULT_REQUEST_LEVELS } from '../src/core/changeRequest.js'
 import type { RequestLevels } from '../src/core/changeRequest.js'
 import type { Finding } from '../src/core/findings.js'
@@ -542,8 +543,11 @@ export function build(over: Setup = {}) {
   }
 }
 
-export const reasonOf = (step: PublishStepResult): string | undefined =>
-  /\((\w+)\)(?: as review \d+)?$/.exec(step.note)?.[1]
+/** The decision's reason, read back from the clause that ends a step's note. */
+export const reasonOf = (step: PublishStepResult): string | undefined => {
+  const why = step.note.split('; ').at(-1)
+  return Object.entries(DECISION_WORDS).find(([, words]) => words === why)?.[0]
+}
 export const blocker = (id = 'b1'): Finding => finding(id, { severity: 'blocker' })
 export const nit = (id = 'n1'): Finding => finding(id, { severity: 'nit' })
 export const major = (id = 'm1'): Finding => finding(id, { severity: 'major' })

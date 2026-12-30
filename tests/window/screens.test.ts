@@ -21,6 +21,9 @@ type Screens = {
   filterActivity(rows: Row[], ui: Ui): Row[]
   chipOf(kind: string): string
   chipOfRow(row: Row): string
+  isCheck(row: Row): boolean
+  isQuietCheck(row: Row): boolean
+  splitDetail(detail: string): { lead: string; more: string[] }
   collapseRows(rows: Row[]): { row: Row; count: number; oldest: string }[]
   hiddenChecks(rows: Row[], ui: Ui): number
   activityView(doc: unknown, now: number, ui?: Ui, inbox?: unknown): Node[]
@@ -95,6 +98,99 @@ const activityDoc = (over: Row = {}) => ({
   activity: history,
   truncated: false,
   ...over,
+})
+
+describe('Activity: what a row says at once, and what waits behind More', () => {
+  const split = (detail: string) => screens.splitDetail(detail)
+
+  it('cuts a sentence written now at its first clause', () => {
+    assert.deepEqual(
+      split('reviewed, comments posted: 36 findings; review 7; large pull request'),
+      {
+        lead: 'reviewed, comments posted: 36 findings',
+        more: ['review 7', 'large pull request'],
+      },
+    )
+    assert.deepEqual(split('you paused reviewing'), { lead: 'you paused reviewing', more: [] })
+  })
+
+  it('keeps what became of it beside an earlier version’s first clause', () => {
+    for (const [detail, lead] of [
+      [
+        'review done: 36 findings; posted a Comment review as review 7; large pull request',
+        'review done: 36 findings; posted a Comment review as review 7',
+      ],
+      [
+        'review done: 1 finding (dry run: nothing posted); would post a Comment review (findings); more',
+        'review done: 1 finding (dry run: nothing posted); would post a Comment review (findings)',
+      ],
+      [
+        'review done: 2 findings; the pull request was merged meanwhile; posted a Comment review as review 7; more',
+        'review done: 2 findings; the pull request was merged meanwhile; posted a Comment review as review 7',
+      ],
+      [
+        'review done: 2 findings; the Comment was not posted (paused); left a private draft as review 7; more',
+        'review done: 2 findings; the Comment was not posted (paused); left a private draft as review 7',
+      ],
+      [
+        'review done: 2 findings; the approval could not be posted (network); left a private draft as review 7',
+        'review done: 2 findings; the approval could not be posted (network); left a private draft as review 7',
+      ],
+      [
+        'review done: 2 findings; the request for changes could not be posted (server); left a private draft as review 7; more',
+        'review done: 2 findings; the request for changes could not be posted (server); left a private draft as review 7',
+      ],
+      [
+        'review failed: ran out of time; given up after 3 attempts; reviews are paused until 12:00',
+        'review failed: ran out of time; given up after 3 attempts; reviews are paused until 12:00',
+      ],
+      [
+        'head moves: 10 pull requests could not be checked; tried again at the next pass',
+        'head moves: 10 pull requests could not be checked; tried again at the next pass',
+      ],
+      ['review done: 3 findings; large pull request, planned as parts', 'review done: 3 findings'],
+    ] as const) {
+      assert.equal(split(detail).lead, lead, detail)
+    }
+  })
+
+  it('never cuts inside brackets', () => {
+    assert.deepEqual(split('a (b; c); d'), { lead: 'a (b; c)', more: ['d'] })
+  })
+
+  it('reads a routine check whichever version wrote it', () => {
+    for (const word of ['found', 'checked GitHub']) {
+      const quiet = { kind: 'pass', detail: `${word}: 2 skipped` }
+      const queued = { kind: 'pass', detail: `${word}: 1 queued, 2 skipped` }
+      assert.deepEqual(
+        [quiet, queued].map((row) => [screens.isCheck(row), screens.isQuietCheck(row)]),
+        [
+          [true, true],
+          [true, false],
+        ],
+      )
+      assert.equal(screens.chipOfRow(queued), 'checks')
+    }
+  })
+
+  it('draws the rest as a details of its own, kept by the oldest of the rows it stands for', () => {
+    const rows = [
+      event(9, 'review_done', 'acme/api', { number: 1, detail: 'lead; one; two' }),
+      event(4, 'review_done', 'acme/api', { number: 1, detail: 'lead; one; two' }),
+      event(3, 'paused', null),
+    ]
+    const nodes = screens.activityView(activityDoc({ activity: rows }), NOW)
+    const folds = flat(nodes).filter((n) => n.tag === 'details')
+    assert.equal(folds.length, 1, 'a sentence of one clause has no More')
+    assert.equal(folds[0]?.attrs['data-section'], 'act-4')
+    assert.deepEqual(
+      flat(folds)
+        .filter((n) => n.tag === 'li' || n.tag === 'summary')
+        .map(textOf),
+      ['More', 'one', 'two'],
+    )
+    assert.match(said(nodes), /lead · 2 times/)
+  })
 })
 
 describe('Activity', () => {

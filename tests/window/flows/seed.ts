@@ -488,10 +488,32 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
       },
       now - ago,
     )
-  event('review_started', 131, 'started a review', 10 * MIN)
-  event('review_done', 121, 'finished a review: no findings', 45 * MIN)
-  event('posted_draft', 124, 'you posted the draft as a Comment review from the window', 30 * MIN)
-  event('review_failed', 126, 'the review failed', 20 * MIN)
+  event('review_started', 131, 'review started', 10 * MIN)
+  event(
+    'review_done',
+    121,
+    'reviewed, comments posted: 36 findings; review 4242; follow-up: 5 of 6 earlier findings called fixed were accepted, 1 not accepted (1 with nothing cited); repository files cut at the size limit: README.md (54,307 characters left out); large pull request, planned as a change in several parts',
+    45 * MIN,
+  )
+  event(
+    'review_done',
+    122,
+    'review done: 2 findings; posted a Comment review as review 4243; large pull request, planned as a change in several parts',
+    7 * HOUR,
+  )
+  event(
+    'review_usage',
+    121,
+    'used Claude: $10.61 at API prices; 23 readings; 155,200 output tokens',
+    46 * MIN,
+  )
+  event('posted_draft', 124, 'you posted the draft as comments, from the window', 30 * MIN)
+  event(
+    'review_failed',
+    126,
+    'review failed, given up after 3 tries: Claude exited with an error',
+    20 * MIN,
+  )
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
   // Routine checks between them, as the service writes one every pass, and a review the owner asked for that was dropped.

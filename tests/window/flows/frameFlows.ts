@@ -19,6 +19,7 @@ const FRAME_SCREENS = [
   '#/activity',
   '#/usage',
   '#/memory',
+  '#/memory/acme/api',
   '#/needs-you',
   '#/needs-you/blockers',
   '#/backlog',

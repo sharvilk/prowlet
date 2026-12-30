@@ -202,9 +202,9 @@ describe('a big review lets ordinary ones pass', () => {
     assert.equal(usage.length, 2)
     assert.equal(new Set(usage.map((u) => u.number)).size, 2)
     assert.equal(run.store.reviewsOn(DAY), 2)
-    assert.ok(details(2).includes('review started while a large review stands aside'), run.out)
+    assert.ok(details(2).includes('review started while a large review waits its turn'), run.out)
     assert.ok(
-      details(1).includes('the large review goes on: it stood aside for 1 review'),
+      details(1).includes('the large review goes on, after waiting for 1 other review'),
       details(1).join('\n'),
     )
   })

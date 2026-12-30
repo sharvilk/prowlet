@@ -41,6 +41,7 @@ export function health(overrides: Partial<Health> = {}): Health {
     dailyCap: null,
     interrupted: false,
     queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 },
+    failedLastDay: 0,
     today: { reviews: 7, attempts: 7, outputTokens: null, costUsd: null, partial: false },
     ...overrides,
   }

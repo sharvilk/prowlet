@@ -127,7 +127,7 @@ describe('a repository that posts', () => {
       postedHead: HEAD,
       repositoryId: '5001',
     })
-    assert.equal(step.note, 'posted a Comment review as review 4242')
+    assert.equal(step.note, 'comments posted')
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
       body.startsWith(
@@ -316,7 +316,7 @@ describe('a repository that posts', () => {
     assert.equal(step.notification?.kind, 'posted')
     assert.equal(step.notification?.dry, true)
     assert.equal(step.notification?.reviewId, null)
-    assert.equal(step.note, 'would post a Comment review (findings)')
+    assert.equal(step.note, 'would post comments; there are findings to answer')
   })
 })
 
