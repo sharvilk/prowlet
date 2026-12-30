@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import {
   chmod,
@@ -673,6 +674,41 @@ describe('running the engine on a queued job', () => {
       DEFAULT_PANEL_OPTIONS,
     )
     assert.ok(served.ok, JSON.stringify(served))
+  })
+
+  it('measures again after a fetch: one that passes the limit is kept, and said once', async () => {
+    const w = await world('cap-after')
+    await w.preclone()
+    const said: string[] = []
+    const limit = (await folderBytes(w.clonesDir)) + 1
+    const access = (maxClonesBytes: number) =>
+      createRepoAccess({
+        processes: nodeProcesses,
+        programs: withGh('/opt/fake/gh'),
+        env: w.env,
+        clonesDir: w.clonesDir,
+        maxClonesBytes,
+        timeouts: DEFAULT_TIMEOUTS,
+        account: () => 'octo-owner',
+        remoteUrl: () => `file://${w.origin}`,
+        warn: (line) => said.push(line),
+      })
+    const roomy = await access(1024 ** 3).fetchInto(w.bare, '+refs/pull/7/head:refs/prowlet/a')
+    assert.ok(!('refusal' in roomy) && roomy.code === 0)
+    assert.deepEqual(said, [])
+
+    await git(w.bare, 'update-ref', '-d', 'refs/prowlet/a')
+    const tight = access(Math.max(limit, (await folderBytes(w.clonesDir)) + 1))
+    await writeFile(join(w.origin, 'grown.bin'), randomBytes(200_000))
+    await git(w.origin, 'add', 'grown.bin')
+    await git(w.origin, 'commit', '--quiet', '-m', 'grown')
+    await git(w.origin, 'update-ref', 'refs/pull/7/head', 'HEAD')
+    const fetched = await tight.fetchInto(w.bare, '+refs/pull/7/head:refs/prowlet/b')
+    assert.ok(!('refusal' in fetched) && fetched.code === 0, 'the fetch that passed it stands')
+    assert.equal(said.length, 1, said.join('\n'))
+    assert.match(said[0]!, /at or over its size limit \(.*\): nothing more is cloned or fetched/)
+    const next = await tight.fetchInto(w.bare, '+refs/pull/7/head:refs/prowlet/c')
+    assert.ok('refusal' in next)
   })
 
   it('refuses a fetch into a clone that has grown past the size limit, and fetches again under it', async () => {

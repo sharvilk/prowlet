@@ -1452,7 +1452,9 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   The same measurement runs before every fetch into an existing clone: at or over the cap the fetch is refused with
   `the clone store is at its size limit (20 GiB): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`
   (a store that cannot be measured gives `... could not be measured: not fetching; ...`), so a store grows past the cap by
-  one fetch at most; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). A tidy (below) keeps the
+  one fetch at most. The store is measured again after every clone and fetch: one that leaves it at the cap or over is
+  said once in the log; nothing fetched is taken away, and the clone is tidied when its review ends, as after every
+  review; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). A tidy (below) keeps the
   clone itself from growing, so the cap is about the number of repositories. The walk reads
   each folder's files in parallel but visits folders one after another and costs about 13 seconds per million files (a
   measured figure; there is no background measurer, so every `status`, every new clone and every fetch pays it). A folder or file that
