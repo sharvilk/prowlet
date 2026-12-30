@@ -142,7 +142,7 @@ export function reviewLine(
         .join('. ')
     default: {
       if (detail.requestUnconfirmed === true) {
-        return 'May have requested changes: PRowlet has not read GitHub to confirm it'
+        return 'May have requested changes: PRowlet has not confirmed it'
       }
       // "the author pushed a new commit" is said only when the stored reason says the head moved; a pull request
       // that gained a newer commit later keeps its own reason, and the page says there is a newer commit apart.

@@ -116,7 +116,7 @@ export type PullDetail = {
   gate: 'PASS' | 'REVISE' | 'STOP'
   reasons: string[]
   postedKind: StoredReviewRecord['postedKind']
-  /** A request for changes was sent for this review and GitHub has not been read since: it may stand there, so nothing says it was not posted. Absent otherwise. */
+  /** A request for changes was sent for this review and GitHub has not been found to hold it: it may stand there, so nothing says it was not posted. Absent otherwise. */
   requestUnconfirmed?: true
   reviewedAt: string
   model: string | null
