@@ -1801,7 +1801,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row === undefined ? undefined : toCheck(row)
     },
 
-    // A check being read again is `pending`, without its reason, until the read ends: it is left out for that moment.
+    // A check being read again is `pending` until the read ends, with no reason but a rule that went: it is left out for
+    // that moment.
     listPullsBy(author: string): string[] {
       return all(
         'SELECT DISTINCT repo, number FROM jobs WHERE author = ? COLLATE NOCASE',
@@ -1995,9 +1996,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           run(
             `INSERT INTO pr_checks (repo, number, seen_updated_at, verdict, reason, baseline, first_seen_at, checked_at,
                                     source, listed, request_at, event_at)
-             VALUES (?, ?, ?, 'pending', NULL, 0, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (repo, number) DO UPDATE SET
-               verdict = 'pending', reason = NULL, detail = NULL,
+               verdict = 'pending', reason = excluded.reason, detail = NULL,
                read_attempts = CASE WHEN verdict = 'pending' THEN read_attempts ELSE 0 END,
                seen_updated_at = COALESCE(excluded.seen_updated_at, seen_updated_at),
                source = CASE WHEN verdict = 'pending' AND source = 'notification' THEN source ELSE excluded.source END,
@@ -2008,6 +2009,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             item.repo,
             item.number,
             item.seenUpdatedAt,
+            item.leftOutBy ?? null,
             now,
             now,
             item.source,

@@ -277,8 +277,7 @@ finished, in this order (`baseline.ts`):
     reviewed, or finished, and was not a dry run (no clock is read) .. never backlog: the rules below are skipped
  1. the pull request was backlog before ............................ backlog (sticky, see below)
  2. listed by the first search (open at the first start; a later
-    notification for it, a push for example, changes nothing), or
-    found again by a search after only a rule had left it out ....... backlog
+    notification for it, a push for example, changes nothing) ....... backlog
  3. GitHub dated the request: a notification whose reason was
     review_requested, at its updated_at ............................ backlog iff before the first start
  4. the first search was COMPLETE and covered this repository's
@@ -309,11 +308,22 @@ listed, and everything else is judged by the times above, so requests keep arriv
 requests somewhere else never block new ones.
 
 **When a rule goes.** A pull request can have been left out by a rule alone: an author or a label on the skip list, team
-requests turned off, a repository that was not allowed, or a rule an earlier version had (`RULE_SKIPS` in
-`watch-types.ts`). When that rule goes, all of them would be new at once, and each would start a review. So a search that
-finds one with the same `updated_at` as when it was left out (`onlyTheRuleChanged` in `recheck.ts`) lists it like the
-first search did, and it waits in the backlog. One that had a push, a comment or a new request since is judged by the
-rules below, and is queued when it is new.
+requests turned off, or a rule an earlier version had (`RULE_SKIPS` in `watch-types.ts`). When that rule goes, all of
+them would be new at once, and each would start a review.
+
+```text
+left out by a rule ─► a search finds it ─► same `updated_at` as when it was left out?
+                                             ├─ no ──► judged by the rules above: news on it, so it is new
+                                             └─ yes ─► the pending row carries the rule (`ruleThatWent`, recheck.ts)
+                                                        ├─ read, accepted ──────────► backlog, for this commit only
+                                                        ├─ read, refused again ─────► skipped; nothing else is remembered
+                                                        ├─ the read failed ─────────► still carried, tried again
+                                                        └─ news before it is read ──► the rule is dropped from the row: new
+```
+
+It is not the sticky backlog of the first start: `baseline` stays false, so the next commit is queued like any other. At
+the same commit it stays in the backlog, also when somebody comments or asks again there, and Review in the window or
+`prowlet review` takes it out. A pull request that was reviewed before, or asked for by the owner, is queued.
 
 What the user sees: a request that arrives after the first start is queued. That includes a request GitHub dated
 (through its notification) after the first start when the first search only succeeded on a later pass (the first
