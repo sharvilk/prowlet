@@ -7,7 +7,9 @@ import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelOptions, PanelRequest, PanelReviewResult } from '../../src/core/panel.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
+import { TOPUP_BATCH_FILES, TOPUP_MAX_BATCHES } from '../../src/core/topUp.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
+import { READ_WHOLE_MAX_BYTES } from '../../src/core/readWindows.js'
 import { approvesWithMinors } from '../../src/core/publication-policy.js'
 import type { ProcessPort, Ran, StartOptions } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
@@ -71,6 +73,8 @@ type Rig = {
   reading?: Reply
   /** The text of a document in the checkout; plain words when a path is not listed, and null is a file that cannot be read. */
   texts?: Record<string, string | null>
+  /** The paths too long to be returned whole by one Read. */
+  long?: readonly string[]
   /** A workspace with no way to read text. */
   noReadText?: true
   /** The cross-examiner and the verifier, when a finding needs them. */
@@ -124,7 +128,8 @@ function rigged(rig: Rig, request: PanelRequest) {
     ...(rig.noReadText === true
       ? {}
       : {
-          async readText(_root: string, path: string) {
+          async readText(_root: string, path: string, maxBytes: number) {
+            if (maxBytes <= READ_WHOLE_MAX_BYTES && rig.long?.includes(path) === true) return null
             return rig.texts !== undefined && path in rig.texts
               ? (rig.texts[path] ?? null)
               : 'Plain words.\n'
@@ -555,8 +560,14 @@ describe('the read pass: when it must not run', () => {
     assert.equal(unread(panelOf(result)), 0)
   })
 
-  it('does not run when a changed line of an unread file lies past line 2000', async () => {
-    await never([SRC, { path: 'docs/long.md', from: 1999, count: 3 }])
+  it('asks for windows when a changed line of an unread file lies past line 2000', async () => {
+    const file: File = { path: 'docs/long.md', from: 1999, count: 3 }
+    const whole = await run({ lens: LENS, reading: answer(reads('docs/long.md'), 'done') }, [
+      SRC,
+      file,
+    ])
+    assert.match(whole.reading()[0]?.prompt ?? '', /"offset": 1979,\s+"limit": 43/)
+    assert.equal(unread(panelOf(whole.result)), 1, 'a whole Read ends at line 2000')
   })
 
   it('runs when the last changed line is line 2000', async () => {
@@ -791,5 +802,88 @@ describe('a claim-tagged minor from the correctness lens', () => {
     assert.equal(verdict.verdict.blockingMinors, 1)
     assert.equal(verdict.verdict.blockingIntent, 0)
     assert.equal(approvesWithMinors(verdict.verdict, null), true)
+  })
+})
+
+describe('the read pass: a file one Read cannot return whole', () => {
+  const BIG_DOC: File = { path: 'docs/guide.md', count: 3, from: 5000 }
+  const window = (path: string, offset: number, limit: number, ok = true): Step => ({
+    tool: 'Read',
+    input: { file_path: `${ROOT}/${path}`, offset, limit },
+    ok,
+  })
+  const windowed = streamOf([window('docs/guide.md', 4980, 43)], 'done')
+
+  it('is given the offset and limit of its changed lines, and counts when they were returned', async () => {
+    for (const long of [['docs/guide.md'], []]) {
+      const { result, reading } = await run({ lens: LENS, reading: windowed, long }, [SRC, BIG_DOC])
+      const prompt = reading()[0]?.prompt ?? ''
+      assert.match(prompt, /"offset": 4980,\s+"limit": 43/)
+      assert.match(prompt, /exactly that `offset` and `limit`/)
+      assert.equal(unread(panelOf(result)), 0)
+    }
+  })
+
+  it('stays unread when the Read failed or returned other lines', async () => {
+    for (const step of [window('docs/guide.md', 4980, 43, false), window('docs/guide.md', 1, 43)]) {
+      const { result } = await run(
+        { lens: LENS, reading: streamOf([step], 'done'), long: ['docs/guide.md'] },
+        [SRC, BIG_DOC],
+      )
+      assert.equal(unread(panelOf(result)), 1)
+    }
+  })
+
+  it('asks for an ordinary file whole, as before', async () => {
+    const { reading } = await run({ lens: LENS, reading: READ_DOCS }, [SRC, DOC, TEST])
+    const prompt = reading()[0]?.prompt ?? ''
+    assert.match(prompt, /with one Read call each and no `offset` or `limit`/)
+    assert.doesNotMatch(prompt, /"reads"/)
+  })
+
+  it('is not asked for when its changed ranges need too many calls', async () => {
+    const spread: File = { path: 'docs/guide.md', count: 6000, from: 5000 }
+    const { reading, result } = await run(
+      { lens: LENS, reading: windowed, long: ['docs/guide.md'] },
+      [SRC, spread],
+    )
+    assert.equal(reading().length, 0)
+    assert.equal(unread(panelOf(result)), 1)
+  })
+
+  it('gives the top-up the calls too, and only for such a file', async () => {
+    const settings: File = { path: 'config/settings.json', count: 3, from: 900 }
+    const read = streamOf([window('config/settings.json', 880, 43)])
+    for (const long of [['config/settings.json'], []]) {
+      const { calls, result } = await run({ lens: LENS, topup: read, long }, [SRC, settings], {
+        topup: 'for_approval',
+      })
+      const prompt = calls.find((call) => call.prompt.includes(TOPUP_MARK))?.prompt ?? ''
+      assert.equal(/"offset": 880/.test(prompt), long.length > 0)
+      assert.equal(unread(panelOf(result)), 0)
+    }
+  })
+
+  it('counts no file as readable after the top-up unless the pass will really be given it', async () => {
+    // one more document than the top-up's passes can hold
+    const many: File[] = Array.from(
+      { length: TOPUP_MAX_BATCHES * TOPUP_BATCH_FILES + 1 },
+      (_, i) => ({ path: `docs/d${i}.md` }),
+    )
+    const passes = async (text: string): Promise<number> => {
+      const { calls } = await run(
+        {
+          lens: LENS,
+          topup: answer([]),
+          reading: answer([], 'done'),
+          texts: Object.fromEntries(many.map((file) => [file.path, text])),
+        },
+        [SRC, ...many],
+        { topup: 'for_approval' },
+      )
+      return calls.filter((call) => call.prompt.includes(TOPUP_MARK)).length
+    }
+    assert.ok((await passes('Plain words.')) > 0, 'the reading pass could take eight of them')
+    assert.equal(await passes('import x from "y"'), 0, 'it takes none: no approval can come')
   })
 })

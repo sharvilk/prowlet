@@ -230,6 +230,10 @@ money limit they share what is left, each given at least what one pass needs whi
 first starts where it could leave less than $2.50 for the checks that follow: those can lose the whole review, a file
 left unread costs only the approval. A file skipped twice stays unread and the review says so.
 
+**Not released yet.** A file too large for one Read (over 256 KB, or changed past line 2000) is asked for by the lines
+that changed, with the `offset` and `limit` worked out by code. **Why.** A large file with a few changed lines stayed
+unread and was the only thing in the way. One with more changed places than 8 calls can hold stays unread.
+
 **Considered:** counting a file as read because the model saw its diff. Turned down: an approval would then rest on the
 model's word, and on the changed lines without the code around them.
 

@@ -5471,6 +5471,7 @@ While the job is queued or running, the inbox items and `pullView` carry `review
 | `forwardAbort.ts` | `forwardAbort(source, target)`: ends a per-call `AbortController` when a long-lived signal aborts (at once when it already has) and returns the function that gives the signal back. One listener, removed by the call itself; used instead of `AbortSignal.any`, which keeps a record on its long-lived source for every composite until that source aborts. |
 | `chatTurns.ts` | The types of a chat question and its answer as the store keeps them (`ChatTurn`, `NewChatTurn`, `TurnOutcome`, `TurnPage`), the turn states and stages, the two fixed failure codes `restart` and `expired`, and the page sizes: 12 turns and 900,000 JSON characters. Types and constants only; `prowlet ask` creates a turn and the chat worker finishes it. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
+| `readWindows.ts` | The `offset` and `limit` of each Read for a file one call cannot return whole (`readWindows`, pure; null when it would take more than 8). See "The read pass". |
 | `refusedTools.ts` | Which pass was refused which tool: `refusedTools` reads the passes' records (each tool once with every pass that asked, at most five), `toolLabel` looks a name up in a fixed list and says `another tool` for any other (the name comes from the model; arguments are never kept), and `refusedToolClauses` words it for the history line and the pull request page. The record keeps the list in `coverage.refusedTools`, read again by `readRefusedTools`. Nothing of it is posted. A call that was NOT refused ends the review as `forbidden-tool` and leaves no record to hold a name. |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -8777,9 +8778,23 @@ final coverage is worked out.
   pass would be paid for in vain; instruction files are also never present in the checkout the passes read;
 - any unread file is not an ordinary documentation or test file, or can never be read (a link, a submodule, a
   non-regular file, a binary);
-- any unread file changes a line past line 2000 (`READ_PASS_MAX_LINE`, the lines one Read returns by default, so one
-  call with no window covers every changed line; the file itself may be longer, and only its changed lines have to lie
-  in that window).
+- any unread file cannot be returned whole by one Read and has too many changed ranges to be read in windows (below).
+
+**A file too large for one Read** (`readWindows.ts`). One Read with no `offset` or `limit` is refused above 256 KiB
+(`READ_WHOLE_MAX_BYTES`) and returns at most 2000 lines. A file over that size, or with a changed line past line 2000,
+is asked for in windows that code works out, for the read pass and for the top-up's lists alike:
+
+```text
+ changed ranges ─► 20 lines around each ─► ranges 100 lines apart or less joined ─► cut to 500 lines a call
+                                                        more than 8 calls ─► no windows: the file stays unread
+
+ line 1000 and line 5000 changed ──► { offset: 980, limit: 41 }, { offset: 4980, limit: 41 }
+```
+
+The proof does not change: a changed line counts only when a successful Read returned it, so a window that fails (a
+window of very long lines can still be too large) leaves the file unread. The top-up, when it reads for an approval,
+counts on the read pass only for a file that pass would really be given (`readPassTakes`), not for every document or
+test file. Large reviews have their own finders and are not touched.
 
 A file is an ordinary documentation or test file (`isDocOrTestFile`, plus the text check for a document) when all of
 these hold, on every side of a rename, by its path, its git modes and, for a document, its text:
@@ -8791,7 +8806,7 @@ these hold, on every side of a rename, by its path, its git modes and, for a doc
 - it is documentation (`isDocumentPath`): an extension in `DOCS_EXTENSIONS` (`md`, `markdown`, `rst`, `adoc`) or one of
   the readme, changelog, changes and history `.txt` names (`DOCS_TEXT_NAMES`), in any case, with no path segment
   `commands`, `agents`, `rules`, `prompts` or `skills` (tools load those as instructions), and the panel reads its text
-  from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 256 KiB, of a regular
+  from the checkout through the workspace's optional `readText` (at most `READ_PASS_MAX_DOC_BYTES`, 1 MiB, of a regular
   file, no link followed) and `isPlainText` finds no line that, after an optional byte-order mark and leading spaces or tabs, starts with `import` or `export` followed by a space, a tab, `{` or `*`, or starts with `<script` (a site
   generator compiles such Markdown as code; That is all it checks: an MDX expression such as `{new Date().getFullYear()}`, a global component such as `<Tabs>` and a VitePress `{{ }}` are not caught); a file whose text is absent, too long or unreadable, or a workspace with no
   `readText`, is not documentation;
