@@ -13,7 +13,6 @@
 
 import { GH_TOO_OLD_SENTENCE, sameLogin } from './account.js'
 import { USER_LOGIN } from './github-parse.js'
-import { useAccountEmail } from './localFacts.js'
 import type { Ports, StartOptions } from './ports.js'
 import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
 
@@ -233,8 +232,6 @@ export async function checkClaude(
   if (fields !== null) {
     if (fields['loggedIn'] === false) loggedIn = false
     if (typeof fields['email'] === 'string' && EMAIL.test(fields['email'])) email = fields['email']
-    // `doctor --share` prints after this check, and takes the address out
-    useAccountEmail(email)
   }
   if (status.timedOut) {
     return { ok: false, text: status.text, tokenOnly: false, line: timedOutLine('Claude') }

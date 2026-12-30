@@ -2741,8 +2741,9 @@ up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is th
 
 **The account's address.** Claude Code can put the signed-in account's e-mail address into the model's context, and the
 prose cleaners remove links, not addresses, so it is a fact of this computer like any other. `claude auth status` is
-read before every review and every question (`readAccount` in `seatLook.ts`), during a usage-limit wait, and by the
-`init` and `doctor` sign-in check, so a switched account is known before its first answer is cleaned. It is held in
+read before every review and every question (`readAccount` in `seatLook.ts`) and during a usage-limit wait, so a
+switched account is known before its first answer is cleaned. The `init` and `doctor` sign-in check names the address
+on the owner's own screen and does not register it there; `doctor --share` takes every address out by its shape. It is held in
 memory only, the newest four (an account switched away from is still the owner's), and is never stored or logged. It is
 taken out in any letter case, also with `@` and the dots written as an entity or percent sign, in prose, evidence,
 suggestions and drawings alike, also where the pull request's own diff holds it: the owner's address is not repeated in
