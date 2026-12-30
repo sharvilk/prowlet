@@ -93,7 +93,7 @@ request is moved to another base branch, which changes what was reviewed.
 
 **Why.** A wrong approval is the worst thing it can do in your name.
 
-**Decided**, for the next release: a commit first seen less than three minutes ago, with no check reported on it yet, on
+**Since 0.1.0-beta.31:** a commit first seen less than three minutes ago, with no check reported on it yet, on
 a base branch that has checks, is looked at once more when those three minutes are over, since checks start a moment
 after a push. A repository with no checks does not wait.
 
@@ -101,19 +101,17 @@ after a push. A repository with no checks does not wait.
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
 confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed
-and nothing new at that level. **Decided**, for the next release: a second, deeper reading that did not finish takes
-nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Decided**, for
-the next release: closing the pull request without merging does not take it back: a closed pull request cannot
+and nothing new at that level. **Since 0.1.0-beta.31:** a second, deeper reading that did not finish takes
+nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Since 0.1.0-beta.31:** closing the pull request without merging does not take it back: a closed pull request cannot
 merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
-`keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss. **Decided**, for the next
-release: a review of the base branch the pull request had before it was retargeted takes nothing back; the commit is
+`keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss. **Since 0.1.0-beta.31:** a review of the base branch the pull request had before it was retargeted takes nothing back; the commit is
 read again for the new base, once, and that review decides.
 
 **Why.** It stops somebody's work, so it needs more than a suspicion: a question or a doubted finding never does it.
 
 **Settings:** `request_changes`, and a level for each kind of finding.
 
-**Decided**, for the next release: the pull request is read once more right before a request is taken back, and a commit
+**Since 0.1.0-beta.31:** the pull request is read once more right before a request is taken back, and a commit
 pushed meanwhile is looked at first.
 
 ### A minor question does not end the wait for running checks
@@ -169,7 +167,7 @@ can only push a branch there when the repository gave its app that right. The ap
 bot as an outside author, which would have put every dependency update in your "needs you" list.
 
 **Old ones wait.** A pull request that only a rule had left out goes to the backlog when the rule goes, unless something
-has happened on it since. **Not released yet.** The first start of 0.1.0-beta.30 queued them all: on one person's Mac 29
+has happened on it since. **Released in 0.1.0-beta.31.** The first start of 0.1.0-beta.30 queued them all: on one person's Mac 29
 reviews of old dependency updates at once.
 
 **Setting:** `authors` in `[skip]` leaves one out.
@@ -337,13 +335,13 @@ sentence is otherwise not searched for. A replacement costs the review no findin
 **Why.** PRowlet runs on your own machine and writes where other people read. A false alarm spoils a review, so a word
 that could be anybody's is left alone.
 
-**Decided**, for the next release: the e-mail address of the Claude account you are signed in with is taken out too,
+**Since 0.1.0-beta.31:** the e-mail address of the Claude account you are signed in with is taken out too,
 wherever it stands, also in quoted code. Claude Code can show a review that address.
 
-**Decided**, for the next release: a file a finding names that neither the commit nor the diff holds is not named in the
+**Since 0.1.0-beta.31:** a file a finding names that neither the commit nor the diff holds is not named in the
 review: the name is only the model's words.
 
-**Decided**, for the next release: a review runs without your Claude hooks, which would otherwise run your commands in
+**Since 0.1.0-beta.31:** a review runs without your Claude hooks, which would otherwise run your commands in
 the pull request's checkout. Hooks your organisation manages still run.
 
 ### Text in a pull request is data, not an order
@@ -418,7 +416,7 @@ A review waits when your Claude seat is at its limit and goes on by itself when 
 ordinary review and no daily limit on reviews unless you set one; a big pull request is capped at $30 by default.
 `prowlet usage` shows what each review used.
 
-**Decided**, for the next release: a review the circuit breaker gives back stays on the daily count when it used your
+**Since 0.1.0-beta.31:** a review the circuit breaker gives back stays on the daily count when it used your
 seat. A pull request whose review the service dies during three times in a row is left as failed, and you are told; a
 restart or an upgrade does not count.
 
