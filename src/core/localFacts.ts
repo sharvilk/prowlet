@@ -30,6 +30,10 @@ export type LocalFacts = {
 
 export const NO_FACTS: LocalFacts = { homes: [], user: '', hostName: '', temps: [], folders: [] }
 
+/** macOS keeps the temporary folder `T` beside others of the same account (`C`, `0`): the folder above them all. */
+const ownTemp = (path: string): string =>
+  path.replace(/^((?:\/private)?\/var\/folders\/[^/]+\/[^/]+)\/T\/?$/, '$1')
+
 /** The facts from single values; an absent one is left out. */
 export function factsOf(values: {
   home?: string
@@ -48,7 +52,7 @@ export function factsOf(values: {
     homes: some(values.home, values.realHome),
     user: values.user ?? '',
     hostName: values.hostName ?? '',
-    temps: some(values.temp, values.realTemp),
+    temps: some(values.temp, values.realTemp).map(ownTemp),
     folders: some(values.stateFolder, values.configFolder),
   }
 }
@@ -132,7 +136,6 @@ function volumeShapes(facts: LocalFacts): Shape[] {
     shape(
       'volume-path',
       `(?:file://)?(?:${SEP}{1,2}|${BEGIN})Volumes${SEP}${spelledName(name)}${END}${REST}`,
-      'gi',
     ),
   )
 }
@@ -166,7 +169,7 @@ function nameShapes(name: string): Shape[] {
     .join(String.raw`(?:\\{0,2}[-_]|[ \t]|%20)`)
   const domain = String.raw`(?:\\{0,2}\.(?:local|lan|home))?`
   if (somebodys(name)) {
-    // right after an `@` with no account before it, a name is a mention
+    // right after an `@` with no account before it, a name is a mention (`<Name>s-MacBook-..` is taken by its shape)
     return [`${BEGIN}(?<!@)${written}`, `(?<=[A-Za-z0-9_.-]@)${written}`].map((source) =>
       shape('computer-name', `${source}${domain}${END}`, 'gi'),
     )

@@ -2690,7 +2690,7 @@ Every field a model wrote had that rule when it was read.
 | Kind (marker suffix) | Taken out | Example |
 | --- | --- | --- |
 | `home-path` | this Mac's home folder, by value; a home path of any computer, by shape | `coverage/Users/riley/x`, `/Users/morgan/x`, `~/x` |
-| `temp-path` | the temporary folder; any `/var/folders/xx/yyyy`; PRowlet's and Claude's folders under `/tmp` | `/tmp/claude-501/x` |
+| `temp-path` | the temporary folder and, on macOS, the folder above it; any other `/var/folders/xx/yyyy` that no letter, digit or folder name stands right before; PRowlet's and Claude's folders under `/tmp` | `/tmp/claude-501/x` |
 | `state-path` | the state folder and `CLAUDE_CONFIG_DIR` | `x/Volumes/Work/prowlet/state.db` |
 | `volume-path` | a volume one of those folders lies on | `/Volumes/Work/x` |
 | `claude-folder` | Claude's name for one of those folders; `-Users-<name>-...` of any computer | `-Users-riley-work-shop-api` |
@@ -2709,7 +2709,8 @@ after Markdown escapes or percent encoding, and is taken to the end of its word.
 **The computer's name**, and the first label of a longer one. It can only be this one's when it is a possessive before a
 Mac's model (`Rileys-MacBook-Pro`, the name macOS gives a new Mac), or has a word that looks like a serial number (10 or
 more letters and digits, mixed: not `server01`). Then it is taken wherever it stands as a word, also as `Riley's MacBook
-Pro`; right after an `@` with nothing before it, it is a mention and stays. Any other name (`dev-server`, `atlas`,
+Pro`; right after an `@` with nothing before it, it is a mention and stays, except in the form `<Name>s-MacBook-...`,
+which is taken from any text. Any other name (`dev-server`, `atlas`,
 `riley-mbp`) is taken only as `user@name`, `name.local`, `HOSTNAME=name` or `"hostname":"name"`, so "the dev server"
 stays. That a name holds the account's is no reason: accounts are called `dev`, `mac` or `max`, and a rule for it changed
 up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is the account `root`.
@@ -2730,14 +2731,14 @@ on a full path of a computer, so nothing was sent to GitHub". Posting a waiting 
 like a secret; edit it on GitHub and send it there". When the last look takes something out, the service log gets a
 warning and `prowlet log` a `last_look` line with kinds and counts, never a value.
 
-**Bot commands.** Prose and titles escape a command at the start of a line. A drawing or evidence holding one gets `| `
-before every line, and a suggestion holding one is left out.
+**Bot commands.** Prose and titles escape a command at the start of a line. A drawing holding one gets `| ` before every
+line; evidence and a suggestion, which are not posted, stay as written.
 
 **Time.** Every pattern is bounded or starts at a fixed word, so the time grows with the text's length.
 
 **Limits.** A shape that is not listed and is not this Mac's own passes, as do other encodings (`%252F`, `\u002f`, `%2D`
-in a computer's name), look-alike characters in place of a slash or a letter, and a name before a literal `\n` with no
-space. A computer name the system gives differently from the one shown (`Mac.lan` for a Mac called after its owner) is
+in a computer's name), look-alike characters in place of a slash or a letter, a name right after a literal `\n` with no
+space, and a folder with a line break or code marks inside it. A computer name the system gives differently from the one shown (`Mac.lan` for a Mac called after its owner) is
 not found by the other. Posting a waiting draft does not read its line comments.
 
 ### A redacted review

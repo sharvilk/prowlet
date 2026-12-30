@@ -36,6 +36,9 @@ const LEAKS: Record<string, string[]> = {
     'see /private/var/folders/j_/abc123/T/x/y.ts now',
     'in /var/folders/j_/abc123/T/x',
     'another /private/var/folders/zz/abc123/T/run',
+    'clang -I/var/folders/j_/abc123/C/clang/x.h',
+    'error\\n/var/folders/j_/abc123/C/x',
+    '@fs/private/var/folders/j_/abc123/0/x',
     '-I/private/var/folders/j_/abc123/T/include',
     '%2Fprivate%2Fvar%2Ffolders%2Fj_%2Fabc123%2FT',
     'var/folders/j_/abc123/T/x',
@@ -321,6 +324,7 @@ describe('the narrower spellings and longer names', () => {
     for (const text of [
       '/Volumes/Installer/x',
       '/Volumes/riley-backup/x',
+      'docker/volumes/acme disk/init.sql',
       "/Volumes/Morgan's Disk/x",
       'api/Volumes/3',
     ]) {
