@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.31] - 2026-12-30
+
 ### Security
 
 - A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
