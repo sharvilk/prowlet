@@ -347,7 +347,14 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   }
   const byId = new Map<
     string,
-    { verdict: Verdict; reason: string; severity?: Severity; outside?: true; mustFix?: MustFix }
+    {
+      verdict: Verdict
+      reason: string
+      severity?: Severity
+      outside?: true
+      mustFix?: MustFix
+      acceptedQuote?: string
+    }
   >()
   let signals = NO_SIGNALS
   // A rejection names a position, never what the model wrote: its words could carry a link or a secret.
@@ -378,7 +385,10 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
     signals = addSignals(signals, reason.signals)
     const asked = item.verdict === 'refuted' ? undefined : readMustFix(item)
     if (asked !== undefined) signals = addSignals(signals, asked.signals)
-    const mustFix = asked === undefined ? {} : { mustFix: asked.answer }
+    const mustFix = {
+      ...(asked === undefined ? {} : { mustFix: asked.answer }),
+      ...(item.verdict === 'refuted' ? {} : readAcceptedQuote(item)),
+    }
     const corrected = item.verdict === CORRECTED
     if (
       corrected &&
@@ -431,6 +441,12 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
 
 /** The kinds of harm `must_fix_kind` names. A "no" beside one of them contradicts itself. */
 const HARMS: ReadonlySet<string> = new Set(['data', 'people', 'exposure', 'purpose', 'breakage'])
+
+/** The "accepted_in_text" of one answer, as written; anything but a text of a size worth comparing is left out. */
+function readAcceptedQuote(item: Record<string, unknown>): { acceptedQuote?: string } {
+  const quote = item.accepted_in_text
+  return typeof quote === 'string' && quote.length <= REASON_LIMIT ? { acceptedQuote: quote } : {}
+}
 
 /**
  * The "must_fix" of one answer: undefined unless it is a boolean that agrees with its kind, so nothing else ever reads as "it can follow". An odd
@@ -517,6 +533,8 @@ export type FollowupAnswer = {
   citedAsWritten?: string
   /** Its "must_fix", for a finding it says is still there or is unsure about. */
   mustFix?: MustFix
+  /** Its "accepted_in_text" as written: only ever compared with the title and description, never kept or posted. */
+  acceptedQuote?: string
   /** The new finding it says is the same problem; never set beside `fixed`. */
   sameAs?: string
   /** It said both fixed and `same_as` a new finding, which counts as still there. */
@@ -574,6 +592,7 @@ export function parseFollowup(
     const given: FollowupAnswer = {
       answer: contradicted ? 'still' : answer,
       ...(asked === undefined ? {} : { mustFix: asked.answer }),
+      ...(answer === 'fixed' ? {} : readAcceptedQuote(item)),
       cited: cited.text,
       citedAsWritten: rawCited,
       ...(same ? { sameAs: item.same_as as string } : {}),

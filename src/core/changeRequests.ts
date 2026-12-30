@@ -234,7 +234,7 @@ export type RequestStanding = { open: number; fixed: number; later?: number }
 type KeyState = 'fixed' | 'aside' | 'later' | 'open'
 
 /** What the "it can follow" rule reads of one finding of a review. */
-type Answerable = Pick<Candidate, 'mustFix'> & {
+type Answerable = Pick<Candidate, 'mustFix' | 'acceptedInText'> & {
   id: string
   /** The finding it was linked to as one problem. */
   sameAs?: string | null | undefined
@@ -243,9 +243,14 @@ type Answerable = Pick<Candidate, 'mustFix'> & {
 /**
  * Whether the answer "it can follow" lets a listed problem go: every finding of that key, and every finding linked to
  * one of them as the same problem, was answered so. One of them with no answer, or with "it must be fixed", keeps it.
+ * So does any finding of the review that must be fixed and is only not asking because the pull request's text names
+ * its risk as accepted: that text never takes a request back.
  */
 function answeredLater(found: readonly Answerable[], all: readonly Answerable[]): boolean {
   if (found.length === 0) return false
+  if (all.some((one) => one.acceptedInText !== undefined && one.mustFix?.must === true)) {
+    return false
+  }
   const ids = new Set(found.map((finding) => finding.id))
   const to = new Set(found.flatMap((finding) => (finding.sameAs == null ? [] : [finding.sameAs])))
   const linked = all.filter(
@@ -407,6 +412,7 @@ export function requestStandingFromPanel(
       id: finding.id,
       sameAs: finding.sameAs ?? finding.examiner?.sameAs,
       mustFix: finding.mustFix,
+      acceptedInText: finding.acceptedInText,
       key: fingerprintOf(finding.path, finding.category, finding.title),
     }))
   return standingOf(row.findingKeys, (key) => {

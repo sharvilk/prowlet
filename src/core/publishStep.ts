@@ -42,7 +42,7 @@ import type { AnsweredMark, Answers } from './answeredComments.js'
 import { changedFilesOf } from './changedFiles.js'
 import { parseDiff } from './diffParse.js'
 import type { ThreadRead } from './threadReads.js'
-import { stillRequests } from './changeRequest.js'
+import { ACCEPTED_RISK_SENTENCE, stillRequests } from './changeRequest.js'
 import type { Clock } from './ports.js'
 import type { RequestLevels } from './changeRequest.js'
 import {
@@ -780,6 +780,8 @@ type Plan = {
   splitSeverity?: 'minor' | 'major' | 'blocker'
   /** How many findings were split; with `splitSeverity`. */
   splitCount?: number
+  /** A request was not made only because the pull request's text names the risk as accepted: the owner is told. */
+  acceptedRisk?: true
   /** Under `balanced`, the minors nobody answered "must this be fixed before merging?" for: the owner is told. */
   unanswered?: number
   /** How the findings of earlier reviews stand now; the body lists them and the owner's notice says the counts. Absent when there were none. */
@@ -1079,6 +1081,7 @@ async function plan(input: DecisionInput): Promise<Plan> {
     ...(verdict.splitSeverity === null
       ? {}
       : { splitSeverity: verdict.splitSeverity, splitCount: verdict.splitCount }),
+    ...(verdict.acceptedRisk === undefined ? {} : { acceptedRisk: verdict.acceptedRisk }),
     ...((input.approval.approvalMode ?? 'balanced') === 'balanced'
       ? { unanswered: verdict.verdict.minorsUnanswered ?? 0 }
       : {}),
@@ -2169,7 +2172,9 @@ function posted(
       : [said, `The final check did not finish: ${budgetClause}.`].filter(Boolean).join(' ')
   // the reason the Comment itself names where the decision gave none follows what the line says otherwise
   const held = notApprovedText === undefined ? heldClause(p) : ''
-  const told = held === '' ? finished : endingWith(finished ?? '', held)
+  const accepted = keptFromAsking(input, p) ? ACCEPTED_RISK_SENTENCE : ''
+  const before = held === '' ? finished : endingWith(finished ?? '', held)
+  const told = accepted === '' ? before : endingWith(before ?? '', accepted)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -2189,9 +2194,19 @@ function posted(
           }
         : {},
     ),
-    note,
+    note: accepted === '' ? note : `${note}; ${accepted.slice(0, -1)}`,
     events: [],
     reviewId,
+  }
+}
+
+/** Whether a posted Comment would have been a request for changes but for the accepted-risk sentence. */
+function keptFromAsking(input: PublishStepInput, p: Plan): boolean {
+  if (p.acceptedRisk !== true || p.scanHold !== undefined) return false
+  try {
+    return (input.requests?.live() ?? null) === null
+  } catch {
+    return false
   }
 }
 

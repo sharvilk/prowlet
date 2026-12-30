@@ -88,6 +88,8 @@ export type EarlierFinding = {
   asideNote?: string
   /** Its "must this be fixed before merging?" answer; absent when no record holds one. */
   mustFix?: MustFix
+  /** The title or description named its risk as accepted; see `Finding.acceptedInText`. */
+  acceptedInText?: { text: string }
   /** The ids the review record stored for the findings this entry stands for (more than one when findings were joined), in record order. */
   storedIds?: readonly string[]
   /**
@@ -192,6 +194,8 @@ function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   }
   // Findings joined into one entry stay set aside only when every one of them was set aside by the same note.
   if (base.asideNote === undefined || base.asideNote !== other.asideNote) delete joined.asideNote
+  // Findings joined into one entry count as accepted only when each of them was.
+  if (other.acceptedInText === undefined) delete joined.acceptedInText
   const answer = joinedAnswer(base.mustFix, other.mustFix)
   if (answer === undefined) delete joined.mustFix
   else joined.mustFix = answer
@@ -282,6 +286,12 @@ function storedAnswer(stored: unknown, record: EarlierRecord): { mustFix?: MustF
   }
 }
 
+/** The mark a record holds that the pull request's text named the risk as accepted; anything else is none. */
+function storedAccepted(stored: unknown): { acceptedInText?: { text: string } } {
+  const text = (stored as { text?: unknown } | null | undefined)?.text
+  return typeof text === 'string' ? { acceptedInText: { text } } : {}
+}
+
 const reviewedAt = (record: EarlierRecord): unknown => ({
   head: record.headSha,
   text: record.coverage?.textHash,
@@ -337,6 +347,7 @@ export function earlierFindingsOf(
       ...(raised === undefined ? {} : { raised }),
       ...(kept.noteAside === undefined ? {} : { asideNote: kept.noteAside }),
       ...storedAnswer(kept.mustFix, record),
+      ...storedAccepted(kept.acceptedInText),
     }
     const seen = candidates.find(
       (candidate) => candidate.earlier.key === key && joins(candidate, kept, earlier.body),
@@ -731,6 +742,22 @@ export function answerAfter(
 }
 
 /**
+ * The accepted-risk mark of an earlier finding that is still open. Asked again, only the sentence this answer copied
+ * counts; not asked, a mark stays while the title and description are the ones that held the sentence.
+ */
+function acceptedAfter(
+  part: EarlierFinding,
+  given: FollowupAnswer | undefined,
+  input: { mark?: Raised; accepts?: (quote: string | undefined) => boolean },
+): { text: string } | undefined {
+  const now = input.mark?.text
+  if (given !== undefined) {
+    return input.accepts?.(given.acceptedQuote) === true ? { text: now ?? '' } : undefined
+  }
+  return now !== undefined && part.acceptedInText?.text === now ? part.acceptedInText : undefined
+}
+
+/**
  * How each earlier finding stands. `answers` is null when the follow-up pass did not run or finished without a usable
  * answer, which leaves every finding open. `founded` says whether a `fixed` with that citation, as the pass wrote it,
  * may stand for the finding (see `fixStands`).
@@ -743,6 +770,8 @@ export function settleEarlier(input: {
   answered?: (part: EarlierFinding) => SinceRaised
   /** The commit, and the title and description, a fresh answer is given for. */
   mark?: Raised
+  /** Whether the sentence an answer copied names an accepted risk in the title or description (`namesAcceptedRisk`). */
+  accepts?: (quote: string | undefined) => boolean
 }): Settled {
   const settled: Settled = { entries: [], open: [], links: [], taken: [] }
   for (const earlier of input.earlier) {
@@ -781,6 +810,9 @@ export function settleEarlier(input: {
       const answer = answerAfter(part.mustFix, fresh, () => input.answered?.(part) ?? 'unread')
       if (answer === undefined) delete carried.mustFix
       else carried.mustFix = answer
+      const accepted = acceptedAfter(part, given, input)
+      if (accepted === undefined) delete carried.acceptedInText
+      else carried.acceptedInText = accepted
       // The parts are linked, not rewritten: posting folds them and weighs the entry as the heaviest of them.
       if (part.id !== earlier.id) carried.sameAs = earlier.id
       settled.open.push(carried)
@@ -856,6 +888,7 @@ export function carriedFinding(earlier: EarlierFinding, question: boolean): Pane
     suggestion: null,
     ...(earlier.claim ? { claim: true } : {}),
     ...(earlier.mustFix === undefined ? {} : { mustFix: earlier.mustFix }),
+    ...(earlier.acceptedInText === undefined ? {} : { acceptedInText: earlier.acceptedInText }),
     anchor: 'general',
     ...(earlier.raised === undefined ? {} : { raised: earlier.raised }),
     source: { pass: 'reviewer', lens: earlier.lens },

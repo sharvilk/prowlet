@@ -78,6 +78,8 @@ export type PanelVerdict =
       splitSeverity: 'minor' | 'major' | 'blocker' | null
       /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
       splitCount: number
+      /** No entry asks for changes, and one would if the pull request's text did not name its risk as accepted. */
+      acceptedRisk?: true
       findings: PublishFindings
       /** How the earlier findings stand, for the body's "since the last review" section and the owner's notice; null when there were none. */
       since: Since | null
@@ -449,6 +451,14 @@ export function panelVerdict(
       ? undefined
       : requestingEntries(listed, panel.blocking, options.requestLevels)
   const findings: PublishFindings = requesting === undefined ? listed : { ...listed, requesting }
+  const acceptedRisk =
+    options.requestLevels !== undefined &&
+    requesting?.length === 0 &&
+    requestingEntries(
+      listed,
+      panel.blocking.map(({ acceptedInText: _, ...finding }) => finding),
+      options.requestLevels,
+    ).length > 0
   // A question tagged as an unmet claim is never a plain minor question, whatever its severity.
   const minorQuestions = panel.dropped.filter(
     (finding) =>
@@ -463,6 +473,7 @@ export function panelVerdict(
     ok: true,
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
+    ...(acceptedRisk ? { acceptedRisk: true as const } : {}),
     findings: fixFirst.length === 0 ? findings : { ...findings, fixFirst },
     since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),

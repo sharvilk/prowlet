@@ -217,6 +217,11 @@ export type Finding = {
   /** Set by the verifier or the follow-up check, never by a finder. Absent: nobody answered, which is never "no". */
   mustFix?: MustFix
   /**
+   * A sentence of the title or description names this risk as accepted: the finding makes no request for changes, and
+   * nothing else reads it. `text` is the hash of the text that held the sentence; the sentence itself is not kept.
+   */
+  acceptedInText?: { text: string }
+  /**
    * The id of the owner's note this finding says it concerns, exactly as the finder wrote it (cut at
    * `LIMITS.noteId`): a claim to be checked, never a fact. Only a note that was shown to the review and passes the
    * rules in `noteAside.ts` ever sets the finding aside.

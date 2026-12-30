@@ -49,7 +49,8 @@ import { bigRead, bigRunOf, judgeDiff, runBigFinders } from './bigReview.js'
 import type { Again, KeptHandle } from './bigReview.js'
 import { createPassKeeper } from './keptPasses.js'
 import type { KeptPassSettings, PassKeeper, TakenPass } from './keptPasses.js'
-import { scanPreTrust } from './pretrust.js'
+import { shownText, scanPreTrust } from './pretrust.js'
+import { namesAcceptedRisk } from './changeRequest.js'
 import type { BigDone, BigOptions } from './bigReview.js'
 import { locate, unopenable } from './outsideDiff.js'
 import type { LookupFacts } from './lookupFacts.js'
@@ -1852,6 +1853,13 @@ async function runPasses(
       textHash: request.textHash,
       changed: changes.get(part.mustFix?.at?.head ?? '') ?? null,
     })
+  /** Whether a copied sentence stands in the title or description as the passes were shown them. */
+  const accepts = (quote: string | undefined): boolean =>
+    namesAcceptedRisk(
+      quote,
+      shownText(request.title),
+      request.body === undefined ? undefined : shownText(request.body),
+    )
   /** What a fresh answer is given for. */
   const answeredNow = {
     head: request.commit,
@@ -2181,6 +2189,8 @@ async function runPasses(
     // "It can follow" counts only from a pass that opened the file, or was shown the whole of a deleted one; "fix it first" holds, so it needs no proof. A
     // later answer replaces an earlier one, and one that says nothing leaves nothing.
     delete finding.mustFix
+    delete finding.acceptedInText
+    if (accepts(verdict.acceptedQuote)) finding.acceptedInText = { text: request.textHash ?? '' }
     const read =
       deletedInFull(finding.path, shown) ||
       (!unopenable(finding) && opened.has(comparablePath(finding.path)))
@@ -2400,6 +2410,7 @@ async function runPasses(
       },
       answered: sinceItsAnswer,
       mark: answeredNow,
+      accepts,
     })
     const lists = grouped()
     let { groups } = lists

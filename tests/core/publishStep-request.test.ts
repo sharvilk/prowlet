@@ -7,6 +7,7 @@ import { titleLine } from '../../src/core/reviewText.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { ACCEPTED_RISK_SENTENCE } from '../../src/core/changeRequest.js'
 import { fingerprintOf } from '../../src/core/earlierFindings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -1087,3 +1088,23 @@ describe('what the review record says', () => {
 })
 
 void REVIEWS
+
+describe('a request not made because the pull request’s text accepts the risk', () => {
+  const accepted = () => ({ ...blocker(), acceptedInText: { text: 'h1' } })
+
+  it('posts the Comment, holds the approval, and tells the owner in the notice and the history line', async () => {
+    const t = build({ ...ASKS, outcome: outcomeOf({ kept: [accepted()] }) })
+    const step = await t.step()
+    assert.deepEqual([t.w.changed(), t.w.commented().length, t.w.approved()], [[], 1, []])
+    assert.equal(step.notification?.summary?.endsWith(ACCEPTED_RISK_SENTENCE), true)
+    assert.ok(step.note.includes(ACCEPTED_RISK_SENTENCE.slice(0, -1)))
+    assert.ok(!(t.w.commented()[0]?.body ?? '').includes('accepted'))
+  })
+
+  it('says nothing of it when another finding still asks', async () => {
+    const t = build({ ...ASKS, outcome: outcomeOf({ kept: [accepted(), security()] }) })
+    const step = await t.step()
+    assert.equal(t.w.changed().length, 1)
+    assert.ok(!(step.notification?.summary ?? '').includes(ACCEPTED_RISK_SENTENCE))
+  })
+})

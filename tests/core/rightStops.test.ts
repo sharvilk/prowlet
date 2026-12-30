@@ -4,7 +4,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { DEFAULT_REQUEST_LEVELS, requests, stillRequests } from '../../src/core/changeRequest.js'
+import {
+  DEFAULT_REQUEST_LEVELS,
+  namesAcceptedRisk,
+  requests,
+  stillRequests,
+} from '../../src/core/changeRequest.js'
 import type { Candidate, RequestLevels } from '../../src/core/changeRequest.js'
 import {
   decideRequestStep,
@@ -12,7 +17,9 @@ import {
   requestStandingFromRecord,
   takeBackWhy,
 } from '../../src/core/changeRequests.js'
-import { answerAfter, fingerprintOf } from '../../src/core/earlierFindings.js'
+import { answerAfter, earlierFindingsOf, fingerprintOf } from '../../src/core/earlierFindings.js'
+import { buildReviewRecord } from '../../src/core/keptReview.js'
+import type { ReviewJob } from '../../src/core/watch-types.js'
 import { CATEGORIES, SEVERITIES } from '../../src/core/findings.js'
 import type { Finding, MustFix } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
@@ -23,6 +30,7 @@ import type { ApprovalMode } from '../../src/core/watch-scope.js'
 import type { StoredReviewRecord } from '../../src/core/watch-ports.js'
 import { openApproval } from '../approvalFixtures.js'
 import { finding } from '../findingFixtures.js'
+import { answered, confirming, panelWith, reporting } from '../mustFixRig.js'
 import { panelRun } from '../panelFixtures.js'
 
 type KeptFinding = StoredReviewRecord['findings'][number]
@@ -136,6 +144,19 @@ function everyKind(): { name: string; panel: PanelResult }[] {
   return out
 }
 
+const ACCEPTED = { text: 'h1' }
+
+const accepting = (panel: PanelResult): PanelResult => {
+  const mark = (list: readonly PanelFinding[]) =>
+    list.map((one) => ({ ...one, acceptedInText: ACCEPTED }))
+  return {
+    ...panel,
+    blocking: mark(panel.blocking),
+    dropped: mark(panel.dropped),
+    nits: mark(panel.nits),
+  }
+}
+
 describe('what a request needs changes nothing about what may be approved', () => {
   it('over every kind of finding, in every mode', () => {
     let withheld = 0
@@ -147,6 +168,17 @@ describe('what a request needs changes nothing about what may be approved', () =
       const before = panel.blocking.filter((f) => SEVERITIES.indexOf(f.severity) >= 2).length
       const now = made.verdict.requesting ?? 0
       assert.ok(now <= before, name)
+      // a description that accepts every risk: fewer requests, never another approval
+      const hostile = panelVerdict(accepting(panel), { requestLevels: EVERY })
+      assert.ok(hostile.ok)
+      assert.equal(hostile.verdict.requesting, 0, name)
+      for (const mode of MODES) {
+        assert.equal(
+          approves(hostile.verdict, panel.head, mode) === 'approve',
+          approves(made.verdict, panel.head, mode) === 'approve',
+          `${name} ${mode} accepted`,
+        )
+      }
       if (now < before) withheld++
       for (const mode of MODES) {
         const decided = approves(made.verdict, panel.head, mode)
@@ -238,5 +270,133 @@ describe('a standing request lets a listed problem go only on the answer "it can
       headSettled: true,
     })
     assert.deepEqual(step, { kind: 'clear', why: 'can_follow', reReviewAfter: true })
+  })
+})
+
+const keptRecordOf = (panel: PanelResult) =>
+  buildReviewRecord({
+    job: {
+      jobId: 1,
+      repo: { owner: 'acme', name: 'api' },
+      number: 7,
+      headSha: 'c'.repeat(40),
+      baseSha: 'c'.repeat(40),
+    } as ReviewJob,
+    panel,
+    passUsage: [],
+    step: {},
+    now: 1,
+  })
+
+const SENTENCE = 'A retry may send the same mail twice, and we accept that.'
+
+describe('a risk the title or description names as accepted makes no request', () => {
+  const cases: [string, string, string, string | undefined, boolean][] = [
+    ['in the description', SENTENCE, 't', `Intro.\n\n${SENTENCE}\nMore.`, true],
+    ['in the title', SENTENCE, SENTENCE, undefined, true],
+    ['whitespace differs', SENTENCE, 't', SENTENCE.replace('and ', 'and\n   '), true],
+    ['case differs', SENTENCE.toLowerCase(), 't', SENTENCE, false],
+    ['absent', SENTENCE, 't', 'Nothing of the kind.', false],
+    ['past where the description was cut', SENTENCE, 't', SENTENCE.slice(0, 30), false],
+    ['too short', 'we accept that', 't', SENTENCE, false],
+    ['at the shortest', ' we accept that.', 't', SENTENCE, true],
+    ['too long', 'x'.repeat(301), 't', 'x'.repeat(400), false],
+    ['at the longest', 'x'.repeat(300), 't', 'x'.repeat(400), true],
+  ]
+  for (const [name, quote, title, body, yes] of cases) {
+    it(name, () => {
+      assert.equal(namesAcceptedRisk(quote, title, body), yes)
+    })
+  }
+
+  const MUST = { must_fix: true, must_fix_kind: 'people' }
+  const run = async (body: string, quote: string) => {
+    const { panel, prompts } = await panelWith(
+      {
+        correctness: reporting('major'),
+        cross: answered(
+          '{"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":""}]}',
+        ),
+        verify: confirming({ ...MUST, accepted_in_text: quote }),
+      },
+      {},
+      { body, textHash: 'h1' },
+    )
+    const made = panelVerdict(panel, { requestLevels: EVERY })
+    assert.ok(made.ok)
+    return { panel, prompts, made }
+  }
+
+  it('the verifier is asked, and a sentence that stands there withholds the request alone', async () => {
+    const { panel, prompts, made } = await run(SENTENCE, SENTENCE)
+    assert.ok(prompts.some((one) => one.includes('"accepted_in_text"')))
+    assert.deepEqual(
+      [made.verdict.requesting, made.acceptedRisk, made.verdict.blockingMajors],
+      [0, true, 1],
+    )
+    assert.equal(panel.blocking[0]?.mustFix?.must, true)
+    assert.equal(panel.blocking[0]?.severity, 'major')
+    assert.equal(made.findings.blocking.length, 1)
+    const record = keptRecordOf(panel)
+    assert.deepEqual(record.findings[0]?.acceptedInText, ACCEPTED)
+    assert.ok(!JSON.stringify(record).includes(SENTENCE))
+    assert.deepEqual(earlierFindingsOf(record)[0]?.acceptedInText, ACCEPTED)
+  })
+
+  it('a sentence that is only in the diff is not the author saying so', async () => {
+    const { made } = await run('Changes things.', '+line 0 +line 1 +line 2')
+    assert.deepEqual([made.verdict.requesting, made.acceptedRisk], [1, undefined])
+  })
+
+  const followed = async (
+    body: string,
+    textHash: string,
+    answer: Record<string, unknown> | null,
+  ) => {
+    const first = await run(SENTENCE, SENTENCE)
+    const earlier = earlierFindingsOf(keptRecordOf(first.panel))
+    const answers =
+      answer === null ? [] : [{ id: 'E1', answer: 'still', cited: 'src/a.ts:1', ...answer }]
+    const { panel } = await panelWith(
+      { followup: answered(JSON.stringify({ answers })) },
+      { earlier },
+      { body, textHash },
+    )
+    return panel.blocking[0]?.acceptedInText
+  }
+
+  it('a later review keeps the mark only while the sentence is there', async () => {
+    assert.deepEqual(await followed(SENTENCE, 'h1', null), ACCEPTED)
+    assert.equal(await followed('Changed.', 'h2', null), undefined)
+    assert.deepEqual(await followed(SENTENCE, 'h2', { accepted_in_text: SENTENCE }), {
+      text: 'h2',
+    })
+    assert.equal(await followed('Changed.', 'h2', { accepted_in_text: SENTENCE }), undefined)
+    assert.equal(await followed(SENTENCE, 'h1', {}), undefined)
+  })
+
+  it('of folded findings, the one not accepted still asks', () => {
+    const entry = cand({ id: 'F1', acceptedInText: ACCEPTED })
+    const other = cand({ id: 'F2' })
+    const still = (second: Candidate) =>
+      stillRequests({
+        entries: ['F1'],
+        members: () => ['F2'],
+        findings: new Map([
+          ['F1', entry],
+          ['F2', second],
+        ]),
+        levels: DEFAULT_REQUEST_LEVELS,
+        covered: () => false,
+      })
+    assert.equal(still(other), true)
+    assert.equal(still({ ...other, acceptedInText: ACCEPTED }), false)
+  })
+
+  it('it never lets a standing request go', () => {
+    const accepted = kept('A', { acceptedInText: ACCEPTED })
+    assert.deepEqual(stored(9, accepted), { open: 1, fixed: 0 })
+    const beside = kept('B', { acceptedInText: ACCEPTED })
+    assert.deepEqual(stored(9, kept('A', { mustFix: NO }), beside), { open: 1, fixed: 0 })
   })
 })
