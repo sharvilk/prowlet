@@ -294,7 +294,7 @@ function holdNotes({ f, doc, head, now }, dismissed) {
   return [
     dismissed ? dismissedNotes(f.dismissed.at, f.dismissed.reason, now) : null,
     f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
-    fixFirstNote(f.fixFirst),
+    fixFirstNote(f.fixFirst, f.kind === 'question'),
     f.canFollow === true
       ? h(
           'p',
@@ -338,16 +338,16 @@ const HOLDS_NOTHING_WORDS =
 const COUNTS_WORDS =
   'A question rated minor: it holds the approval only when it must be fixed before merging, and under strict any minor holds it.'
 
-/** "Fix before merging", with its sentence when there is one. */
-const fixFirstNote = (fixFirst) =>
+/** "Fix before merging", or "Answer before merging" for a question, with its sentence when there is one. */
+const fixFirstNote = (fixFirst, question) =>
   fixFirst === null || typeof fixFirst !== 'object'
     ? null
     : h(
         'p',
         { class: 'finding-note' },
         typeof fixFirst.why === 'string' && fixFirst.why !== ''
-          ? `Fix before merging: ${fixFirst.why}`
-          : 'Fix before merging.',
+          ? `${question ? 'Answer' : 'Fix'} before merging: ${fixFirst.why}`
+          : `${question ? 'Answer' : 'Fix'} before merging.`,
       )
 
 const RAISED_WORDS = {

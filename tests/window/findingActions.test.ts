@@ -129,13 +129,15 @@ const buttons = (nodes: Node[]): Node[] =>
 describe('the findings that hold the approval, on the pull request page', () => {
   it('calls a held question a question, and says a missing file in a sentence', () => {
     const list = [
-      holding({ kind: 'question' }),
-      holding({ id: 'F2', path: 'tests/a.test.ts', outside: { exists: false } }),
+      holding({ kind: 'question', fixFirst: { why: 'It may charge twice.' } }),
+      holding({ id: 'F2', path: 'tests/a.test.ts', outside: { exists: false }, fixFirst: {} }),
     ]
     const [asked, missing] = cards(
       pull.pullView(doc({ findings: findings({ holding: list }) }), NOW),
     )
     assert.match(textOf(asked!), /Major question/)
+    assert.match(textOf(asked!), /Answer before merging: It may charge twice\./)
+    assert.match(textOf(missing!), /Fix before merging\./)
     assert.doesNotMatch(textOf(missing!), /question/)
     assert.match(textOf(missing!), /The file it names is not in this commit: tests\/a\.test\.ts/)
     assert.equal(nodesOf([missing!], (n) => n.attrs['class'] === 'where').length, 0)
