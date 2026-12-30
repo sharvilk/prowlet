@@ -15,6 +15,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
   that names the package alone.
 - A release runs lint, the tests and the build without the private scan's secret in their environment.
+- CI and releases install dependencies with their install scripts off.
 
 ### Changed
 

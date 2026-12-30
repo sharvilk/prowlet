@@ -114,7 +114,8 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile
+      # no dev dependency needs an install script, so none of them gets to run one
+      - run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The repository the release must come from, from the committed identity file; the publish job runs nothing
       # from the repository, so it receives the value here.

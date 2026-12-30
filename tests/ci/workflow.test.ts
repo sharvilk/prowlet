@@ -141,8 +141,14 @@ describe('ci.yml', () => {
     ] as const) {
       assert.match(text, /^ {4}timeout-minutes: \d+$/m, name)
       assert.match(text, /persist-credentials: false/, name)
-      assert.match(text, /pnpm install --frozen-lockfile/, name)
     }
+  })
+
+  it('installs with no lifecycle script, in every workflow that installs', () => {
+    const installs = [CI, MACOS, RELEASE].flatMap((text) =>
+      runScripts(code(text)).filter((line) => /\bpnpm (?:install|i)\b/.test(line)),
+    )
+    assert.deepEqual(installs, Array(3).fill('pnpm install --frozen-lockfile --ignore-scripts'))
   })
 
   it('runs the same gate everywhere: lint, format, typecheck, test, build (macOS runs pnpm check)', () => {
@@ -1071,7 +1077,7 @@ describe('release.yml', () => {
     const verify = job(RELEASE, 'verify')
     assert.match(verify, /\$GITHUB_REF_NAME" != "v\$version"/)
     assert.match(verify, /merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/)
-    assert.match(verify, /^ {6}- run: pnpm install --frozen-lockfile$/m)
+    assert.match(verify, /^ {6}- run: pnpm install --frozen-lockfile --ignore-scripts$/m)
     assert.match(verify, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
     const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
       scripts: { stage: string }
