@@ -119,6 +119,9 @@ URL are public. `vulnerability-alerts` answers 204 with no body, so it has no fi
 calls named in `scripts/check-repo-settings.mjs` when GitHub changes a response shape, and keep the tests' expected
 values equal to the settings the release process needs, not to whatever was recorded.
 
+`release/check-runs.json` is the check runs of one commit of `main`, recorded on 2026-12-29 and cut to each run's
+name, status, conclusion, time and app, for the test of the release's `ci-gate` script.
+
 ## try-first/: real answers of GitHub about CI
 
 Read from the public repository with `gh` (read only) on 2026-12-24, for `pnpm push` and the pre-push hook:

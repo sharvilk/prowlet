@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Security
+
+- A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
+  that names the package alone.
+- A release runs lint, the tests and the build without the private scan's secret in their environment.
+- CI and releases install dependencies with their install scripts off.
+- A release counts a CI check on its commit only when GitHub Actions posted it.
+- A release is also stopped by a private key header, or a token of more kinds, in any file of the package.
+- A JPEG or PNG in the repository that carries metadata (Exif, XMP, IPTC, a comment, a text chunk) fails the leak scan,
+  which names the command that takes it out. So does a binary file that is no JPEG, PNG or WOFF2 font.
+- A package is no longer staged while git does not track one of the files it would be made from.
+
 ### Changed
 
 - The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
@@ -22,6 +34,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `health.queue.failed` is unchanged.
 - One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
   the newest.
+
+## [0.1.0-beta.30] - 2026-12-29
+
+### Changed
+
 - A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
   repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
   `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones that already asked at
