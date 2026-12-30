@@ -151,11 +151,15 @@ function linesShown(content: unknown, output: unknown): Shown {
   if (output !== undefined && !(isRecord(output) && output.type === 'text')) return 'none'
   const said: number[] = []
   if (text.startsWith(PARTIAL_VIEW)) said.push(bannerLines(text.split('\n', 1)[0] as string))
-  const file = isRecord(output) && isRecord(output.file) ? output.file : null
-  if (file?.truncatedByTokenCap === true) {
+  if (output !== undefined) {
+    const file = isRecord(output) && isRecord(output.file) ? output.file : {}
     const lines = file.numLines
-    // the last line of such a page may be cut off
-    said.push(typeof lines === 'number' && Number.isSafeInteger(lines) && lines > 0 ? lines - 1 : 0)
+    const counted = typeof lines === 'number' && Number.isSafeInteger(lines) && lines > 0
+    // the last line of a page that was cut may be cut off itself
+    if (file.truncatedByTokenCap === true) said.push(counted ? lines - 1 : 0)
+    else if (counted) said.push(lines)
+    // an empty file, or no number: the file was opened and no line of it is known to have come back
+    else return 'none'
   }
   return said.length === 0 ? null : Math.min(...said)
 }

@@ -236,3 +236,36 @@ describe('a Read that did not return the lines of the file', () => {
     assert.deepEqual([moved.covered, moved.opened, moved.asked], [true, true, []])
   })
 })
+
+describe('the number of lines a Read says it returned', () => {
+  const said = (numLines: unknown, totalLines = 1900) => ({
+    type: 'text',
+    file: { numLines, startLine: 1, totalLines },
+  })
+
+  it('bounds what counts when it is smaller, with no word of a cut', () => {
+    assert.equal(read(752, '1\ta', said(752)).covered, true)
+    assert.equal(read(753, '1\ta', said(752)).covered, false)
+  })
+
+  it('takes nothing from a whole file, an empty one or one over 2000 short lines', () => {
+    assert.equal(read(1500, '1\ta', said(1500, 1500)).covered, true)
+    assert.equal(read(2000, '1\ta', said(2000, 9000)).covered, true)
+    // an empty file and a rename: no changed line, so opening it is all it takes
+    for (const numLines of [0, 1]) {
+      const empty = readFile('empty.ts', said(numLines, numLines), null)
+      assert.deepEqual([empty.covered, empty.opened, empty.noRead], [true, true, false])
+    }
+  })
+
+  it('counts no line when the number is missing or is not one', () => {
+    for (const numLines of [undefined, -1, 2.5, '900', 0]) {
+      assert.deepEqual(read(1, '1\ta', said(numLines)), {
+        covered: false,
+        opened: true,
+        noRead: false,
+      })
+    }
+    assert.equal(read(1, '1\ta', { type: 'text' }).covered, false)
+  })
+})

@@ -8816,7 +8816,8 @@ warning in place of the file. The stream says so in one or both of two places, a
 
 | What says it | Counts as read |
 | --- | --- |
-| the line's structured `tool_use_result` has `file.truncatedByTokenCap` | its `numLines`, less the last one, which may be cut; nothing when there is no number |
+| the line's structured `tool_use_result`, of a whole read too | at most its `file.numLines`; without that number, or with 0 (an empty file), no line, though the file is opened |
+| the same result has `file.truncatedByTokenCap` | its `numLines`, less the last one, which may be cut; nothing when there is no number |
 | the result's text starts with `[Truncated: PARTIAL view` and names `showing lines 1-N of M total` once | N |
 | the result's text starts with that sentence and names no such lines, or names them twice | nothing |
 | the result's text starts with the warning that the file is shorter than the given offset | nothing |
