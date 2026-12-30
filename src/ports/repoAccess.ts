@@ -153,7 +153,8 @@ export function credentialArgs(
   const helper =
     `f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname ${GITHUB_HOST} --user=${account}) || exit 1; ` +
     `printf 'username=%s\\npassword=%s\\n' ${account} "$t"; }; f`
-  return ['-c', 'credential.helper=', '-c', `credential.helper=!${helper}`]
+  // named for one host: git asks nobody for a login to any other, wherever a redirect or a submodule leads
+  return ['-c', 'credential.helper=', '-c', `credential.https://${GITHUB_HOST}.helper=!${helper}`]
 }
 
 export type Git = {

@@ -72,8 +72,9 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
 
 /** Finds `gh` at a fixed path (or nowhere); every other program the way the real finder does. */
 /** The credential helper git is given for a pinned login, as `credentialArgs` builds it. */
+const HELPER = 'credential.https://github.com.helper=!'
 const pinnedHelper = (program: string, login = 'octo-owner'): string =>
-  `credential.helper=!f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname github.com --user=${login}) || exit 1; ` +
+  `${HELPER}f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname github.com --user=${login}) || exit 1; ` +
   `printf 'username=%s\\npassword=%s\\n' ${login} "$t"; }; f`
 
 const withGh = (gh: string | undefined): ProgramFinder => ({
@@ -488,7 +489,7 @@ describe('running the engine on a queued job', () => {
     const local = rec.calls.filter((c) => !network.includes(c))
     assert.ok(local.length > 0)
     assert.ok(
-      local.every((c) => !c.args.some((a) => a.startsWith('credential.helper'))),
+      local.every((c) => !c.args.some((a) => a.startsWith('credential.'))),
       'commands that stay on this machine are given no credential helper',
     )
   })
@@ -502,7 +503,7 @@ describe('running the engine on a queued job', () => {
     ])
     assert.equal(
       credentialArgs("/opt/it's here/gh", '/x y', 'octo-owner')[3],
-      "credential.helper=!f() { test \"$1\" = get || exit 0; t=$(XDG_CONFIG_HOME='/x y' '/opt/it'\\''s here/gh' auth token --hostname github.com --user=octo-owner) || exit 1; " +
+      "credential.https://github.com.helper=!f() { test \"$1\" = get || exit 0; t=$(XDG_CONFIG_HOME='/x y' '/opt/it'\\''s here/gh' auth token --hostname github.com --user=octo-owner) || exit 1; " +
         'printf \'username=%s\\npassword=%s\\n\' octo-owner "$t"; }; f',
     )
     for (const bad of ['-x', 'a b', "a'b", 'a;b', '$(x)', '', '_x']) {
@@ -520,9 +521,7 @@ describe('running the engine on a queued job', () => {
         `#!/bin/sh\nprintf '%s ' "$@" >> '${out}'\nprintf 'tok-%s\\n' "$GH_TOKEN"\n`,
       )
       await chmod(gh, 0o755)
-      const helper = (credentialArgs(gh, undefined, 'octo_owner')[3] ?? '').slice(
-        'credential.helper=!'.length,
-      )
+      const helper = (credentialArgs(gh, undefined, 'octo_owner')[3] ?? '').slice(HELPER.length)
       const get = await nodeProcesses.run('/bin/sh', ['-c', `${helper} get`], {
         cwd: dir,
         env: { PATH: '/usr/bin:/bin', GH_TOKEN: 'from-env' },
@@ -545,6 +544,47 @@ describe('running the engine on a queued job', () => {
     }
   })
 
+  it('gives git the login for github.com over https and for no other address', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'prowlet-helper-host-'))
+    try {
+      const gh = join(dir, 'gh')
+      await writeFile(gh, `#!/bin/sh\nprintf 'tok\\n'\n`)
+      await chmod(gh, 0o755)
+      // git reads what it is asked about from its input
+      const ask = 'p=$1; h=$2; shift 2; printf "protocol=%s\\nhost=%s\\n\\n" "$p" "$h" | git "$@"'
+      const login = [...credentialArgs(gh, undefined, 'octo-owner'), 'credential', 'fill']
+      const asked = async (protocol: string, host: string): Promise<string> => {
+        const ran = await nodeProcesses.run(
+          '/bin/sh',
+          ['-c', ask, 'sh', protocol, host, ...login],
+          {
+            cwd: dir,
+            env: {
+              PATH: process.env['PATH'] ?? '',
+              HOME: dir,
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_TERMINAL_PROMPT: '0',
+            },
+            timeoutMs: 10_000,
+          },
+        )
+        return ran.stdout
+      }
+      assert.match(await asked('https', 'github.com'), /password=tok/)
+      for (const [protocol, host] of [
+        ['https', 'example.com'],
+        ['https', 'github.com.example.com'],
+        ['https', 'gist.github.com'],
+        ['http', 'github.com'],
+      ] as const) {
+        assert.doesNotMatch(await asked(protocol, host), /tok/, `${protocol}://${host}`)
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('gives clones and fetches the pinned helper, read again at each review so a changed pin reaches them', async () => {
     let pin: string | null = 'octo-owner'
     const first = recording()
@@ -560,7 +600,7 @@ describe('running the engine on a queued job', () => {
     const helperOf = (calls: Call[]): string[] =>
       calls
         .filter((c) => ['clone', 'fetch'].includes(subcommand(c.args) ?? ''))
-        .map((c) => c.args.filter((a) => a.startsWith('credential.helper=!')).join(''))
+        .map((c) => c.args.filter((a) => a.startsWith(HELPER)).join(''))
     const firstHelpers = helperOf(first.calls)
     assert.ok(firstHelpers.length >= 2)
     for (const h of firstHelpers) assert.ok(h.includes('--user=octo-owner) || exit 1'), h)
@@ -847,16 +887,12 @@ describe('running the engine on a queued job', () => {
       await chmod(gh, 0o755)
       const xdg = join(dir, "x'dg $(touch nope)")
       const helper = credentialArgs(gh, xdg, 'octo-owner')[3] ?? ''
-      assert.ok(helper.startsWith('credential.helper=!'))
-      const ran = await nodeProcesses.run(
-        '/bin/sh',
-        ['-c', `${helper.slice('credential.helper=!'.length)} get`],
-        {
-          cwd: dir,
-          env: { PATH: '/usr/bin:/bin' },
-          timeoutMs: 10_000,
-        },
-      )
+      assert.ok(helper.startsWith(HELPER))
+      const ran = await nodeProcesses.run('/bin/sh', ['-c', `${helper.slice(HELPER.length)} get`], {
+        cwd: dir,
+        env: { PATH: '/usr/bin:/bin' },
+        timeoutMs: 10_000,
+      })
       assert.deepEqual(ran.exit, { code: 0, signal: null })
       assert.equal(await readFile(out, 'utf8'), `${xdg}|auth token --hostname`)
       await assert.rejects(stat(join(dir, 'nope')), 'no command ran from the folder name')

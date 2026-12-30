@@ -60,6 +60,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Fixed
 
 - A diff with very many files is read much sooner.
+- The GitHub login PRowlet gives git for a clone or a fetch is offered to github.com alone.
 - A finding whose place is no file's name but a sentence no longer repeats it in the review or in the text for the
   author: it says "No such file at this commit". `prowlet findings` and the window still show it.
 - A review asks Claude to run without your hooks (`disableAllHooks` in the settings it passes), which would otherwise

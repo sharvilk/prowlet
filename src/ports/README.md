@@ -1535,9 +1535,10 @@ folder is opened without following a link and changed through that handle.
 
 ### Signing git in
 
-`git clone` and `git fetch` get `-c credential.helper= -c credential.helper=!<helper>` on their own command
-line (the helper is shown below), where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
-split on). The first, empty setting drops any helper the configuration names; the second asks GitHub CLI, which reads its own
+`git clone` and `git fetch` get `-c credential.helper= -c credential.https://github.com.helper=!<helper>` on their own
+command line (the helper is shown below), where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
+split on). The first, empty setting drops any helper the configuration names; the second is asked for `https://github.com` alone, so git
+gives the token to no other address, whatever a redirect or a submodule names, and asks GitHub CLI, which reads its own
 sign-in (`gh auth login`), for the pinned account. The token is never in an argument, a file, the remote address or git's environment: `GH_TOKEN`,
 `GITHUB_TOKEN` and `GH_ENTERPRISE_TOKEN` are not passed on, so a token that exists only in one of those variables does not
 reach git (run `gh auth login` instead). `GH_CONFIG_DIR` is passed on, since it says where `gh` keeps its sign-in.
@@ -1550,7 +1551,7 @@ The helper is not `gh auth git-credential` (measured with `gh` 2.106.1: that ans
 `GH_TOKEN` when set and otherwise the active account, so a `gh auth switch` would change which account clones as). It is
 
 ```text
-credential.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostname github.com --user=<login>) || exit 1; printf 'username=%s\npassword=%s\n' <login> "$t"; }; f
+credential.https://github.com.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostname github.com --user=<login>) || exit 1; printf 'username=%s\npassword=%s\n' <login> "$t"; }; f
 ```
 
 (with `XDG_CONFIG_HOME=<value> ` before `<gh>` when the owner has one): it answers only git's `get`, with the pinned
