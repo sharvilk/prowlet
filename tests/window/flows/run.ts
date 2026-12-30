@@ -213,11 +213,12 @@ flow('open', async ({ page }, step) => {
       page.eval<string[]>(
         `document.getAnimations().map((a) => (a.animationName ?? 'transition of ' + a.transitionProperty) + ' on ' + a.effect.target.className + (a.effect.pseudoElement ?? ''))`,
       )
-    // a transition that had begun before may end, for two seconds; a named animation may not run at all
-    const settled = async (): Promise<string[]> => {
+    // A transition that had begun before may end, for two seconds; a named animation may not run at all. After the switch
+    // was turned once more those get the two seconds too: Chrome can be late with it, and one that really runs never ends.
+    const settled = async (patient = false): Promise<string[]> => {
       let all = await moves()
       for (let i = 0; i < 20 && all.length > 0; i++) {
-        if (!all.every((one) => one.startsWith('transition of '))) break
+        if (!patient && !all.every((one) => one.startsWith('transition of '))) break
         await sleep(100)
         all = await moves()
       }
@@ -226,7 +227,7 @@ flow('open', async ({ page }, step) => {
     let all = await settled()
     if (all.length > 0) {
       await page.reducedMotionAgain()
-      all = await settled()
+      all = await settled(true)
     }
     assert.deepEqual(all, [], `still moves under reduced motion: ${all.join(', ')}`)
     await page.reducedMotion(false)
