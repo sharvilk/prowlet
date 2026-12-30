@@ -1001,6 +1001,13 @@ so a bad job ends `failed` after its attempts. From the third give-back in a row
 `parseResultObject` keeps, plus the passes before it, which the panel adds). So a job that keeps failing at a cost ends `failed` after about five runs (holds of 15, 30, 60 and 60 minutes)
 instead of being retried about every hour for ever, while a shared outage that costs nothing (signed out, the API down: `exit-code` or `engine-error` with no cost) fails no job however long it lasts, reviews staying held at the 60-minute cap and the queue intact.
 A review the breaker gives back is taken off the day's count only when its run cost nothing by this measure: one that used the seat stays counted against `daily_review_cap`.
+
+| A claimed review is sent back by | Its run cost something | The day's count |
+| --- | --- | --- |
+| a stop | either | taken back |
+| the breaker | no | taken back |
+| the breaker | yes | stays |
+
 A shared fault that does spend fails each waiting job after about five runs, each with a `failed` notice, and `prowlet review` puts one back. Known limits: a first pass that crashes after billed turns and leaves no result
 line counts nothing; a lens that times out while the API hangs counts although it cost little; a failure specific to one pull request that costs nothing (a refused checkout) is still retried every hold. A lone failing job never trips the breaker and ends `failed` by its own attempts (see the circuit breaker
 in [../README.md](../README.md)).
