@@ -8798,9 +8798,10 @@ final coverage is worked out.
   non-regular file, a binary);
 - any unread file cannot be returned whole by one Read and has too many changed ranges to be read in windows (below).
 
-**A file too large for one Read** (`readWindows.ts`). One Read with no `offset` or `limit` is refused above 256 KiB
-(`READ_WHOLE_MAX_BYTES`) and returns at most 2000 lines. A file over that size, or with a changed line past line 2000,
-is asked for in windows that code works out, for the read pass and for the top-up's lists alike:
+**A file too large for one Read** (`readWindows.ts`). One Read with no `offset` or `limit` returns about 25,000 tokens
+and at most 2000 lines, and is refused above 256 KiB. A file over 48 KiB (`READ_WHOLE_MAX_BYTES`, under one page), or
+with a changed line past line 2000, is asked for in windows that code works out, for the read pass and for the top-up's
+lists alike:
 
 ```text
  changed ranges ─► 20 lines around each ─► ranges 100 lines apart or less joined ─► cut to 500 lines a call

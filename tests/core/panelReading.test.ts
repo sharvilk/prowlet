@@ -75,6 +75,8 @@ type Rig = {
   texts?: Record<string, string | null>
   /** The paths too long to be returned whole by one Read. */
   long?: readonly string[]
+  /** The size in bytes of each file that has one here; a read of fewer bytes than it holds gets nothing. */
+  sizes?: Record<string, number>
   /** A workspace with no way to read text. */
   noReadText?: true
   /** The cross-examiner and the verifier, when a finding needs them. */
@@ -130,6 +132,7 @@ function rigged(rig: Rig, request: PanelRequest) {
       : {
           async readText(_root: string, path: string, maxBytes: number) {
             if (maxBytes <= READ_WHOLE_MAX_BYTES && rig.long?.includes(path) === true) return null
+            if ((rig.sizes?.[path] ?? 0) > maxBytes) return null
             return rig.texts !== undefined && path in rig.texts
               ? (rig.texts[path] ?? null)
               : 'Plain words.\n'
@@ -849,6 +852,21 @@ describe('the read pass: a file one Read cannot return whole', () => {
     )
     assert.equal(reading().length, 0)
     assert.equal(unread(panelOf(result)), 1)
+  })
+
+  it('is asked for by ranges above 48 KiB, and whole up to it', async () => {
+    const reply = streamOf([window('docs/guide.md', 880, 43)], 'done')
+    for (const [size, ranged] of [
+      [48 * 1024, false],
+      [48 * 1024 + 1, true],
+      [200 * 1024, true],
+    ] as const) {
+      const { reading } = await run(
+        { lens: LENS, reading: reply, sizes: { 'docs/guide.md': size } },
+        [SRC, { ...BIG_DOC, from: 900 }],
+      )
+      assert.equal(/"offset": 880/.test(reading()[0]?.prompt ?? ''), ranged, `${size} bytes`)
+    }
   })
 
   it('gives the top-up the calls too, and only for such a file', async () => {

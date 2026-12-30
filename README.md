@@ -787,7 +787,7 @@ rules, built by code from the path, the git mode and the text:
 - The change as a whole: no changed file is sensitive (an agent instruction file, CODEOWNERS, a workflow, a manifest,
   infrastructure, a migration, a secret), no other file is left unread, no unread file is a link or a binary, and the
   findings that stand must still let the repository's mode approve.
-- A file that one Read cannot return whole (over 256 KiB, or changed past line 2000) is asked for by the ranges that
+- A file that one Read cannot return whole (over 48 KiB, or changed past line 2000) is asked for by the ranges that
   changed, in at most 8 calls of at most 500 lines; a file that needs more stays unread.
 
 This is a heuristic, and a stricter one than it needs to be. It is acceptable because every changed line of every file is

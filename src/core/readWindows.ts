@@ -8,10 +8,12 @@
 import { DEFAULT_READ_LINES } from './coverage.js'
 
 /**
- * The most bytes a file may hold and still be asked for whole. Claude Code refuses a Read with no `offset` or `limit`
- * above this size.
+ * The most bytes a file may hold and still be asked for whole. One Read returns about 25,000 tokens: a longer file
+ * comes back as its first page only (54 KB of a 192 KB file, as measured), and what lies past that page stays unread.
+ * So a file over this size, which is under one page, is asked for by the ranges that changed. Claude Code refuses a
+ * whole Read altogether above 256 KiB.
  */
-export const READ_WHOLE_MAX_BYTES = 256 * 1024
+export const READ_WHOLE_MAX_BYTES = 48 * 1024
 
 /** Lines shown before and after a changed range. */
 export const WINDOW_CONTEXT = 20
