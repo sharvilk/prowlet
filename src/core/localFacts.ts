@@ -90,7 +90,7 @@ const shape = (kind: LocalKind, source: string, flags = 'g'): Shape => ({
 function spelled(char: string): string {
   if (/[A-Za-z0-9]/.test(char) || char.charCodeAt(0) > 0x7f) return char
   const code = char.charCodeAt(0).toString(16).padStart(2, '0')
-  const literal = char.replace(/[.*+?^${}()|[\]\\]/, '\\$&')
+  const literal = char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return String.raw`(?:\\{0,2}${literal}|%${code})`
 }
 
