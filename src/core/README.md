@@ -1636,6 +1636,10 @@ or `!` followed by a letter, digit or underscore. `breakCommands` puts a backsla
 becomes `\/approve`, `!merge` becomes `\!merge`; Markdown still shows the mark) and the validator rejects the
 answer if one is left. A mark in mid-line or in a code span is left alone.
 
+In a code span or a code block nothing can be escaped, so there `withoutOrders` puts a space after the `@` of an order
+to a bot (`@dependabot recreate` becomes `@ dependabot recreate`): a name or an earlier title in a code span (`shown`)
+and a drawing (`diagramBlock`). A package, an address and a decorator are left as they are.
+
 The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `system` event tagged `prompt_as_file` fails the pass as `prompt-too-large` on the tag alone (`claude` prints it when a prompt was too long to send and saved it to a file for the model to read in parts, which makes a partial review look whole; recorded in `tests/fixtures/stream/stream-prompt-as-file.ndjson`, measured on Claude Code 2.1.331); never a retry, and the review ends as needs-you (unless the stream also holds a forbidden call the sandbox did not refuse: the panel then ends it as `forbidden-tool`, which is retried through the circuit breaker); then every line must be a JSON object, the stream must hold exactly
 one `result` line and end on it, a tool outside Read, Grep and Glob fails the pass as `forbidden-tool` (a person sees
 "Claude used a tool the review sandbox does not allow") only when the sandbox did not refuse it (a refused call is

@@ -1,7 +1,13 @@
 // How text that is not PRowlet's own is written into anything it posts: a name or a path in a code span that nothing
 // can leave, and a finding's words with any HTML comment opening made inert.
 
-import { decodeProse, escapeProse, generatedSpans, unwrapGenerated } from './markup.js'
+import {
+  decodeProse,
+  escapeProse,
+  generatedSpans,
+  unwrapGenerated,
+  withoutOrders,
+} from './markup.js'
 
 const MAX_SHOWN_CHARS = 200
 
@@ -12,14 +18,16 @@ const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u{2028}\u{2029}\u{fff
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
 
-/** A name or path from outside, safe to show in a code span on one line: no breaks, no tags, no backticks. */
+/** A name or path from outside, safe to show in a code span on one line: no breaks, no tags, no backticks, no order to a bot. */
 export function shown(text: string): string {
-  const flat = text
-    .replace(LONE_SURROGATE, '\uFFFD')
-    .replace(INVISIBLE, ' ')
-    .replace(/`/g, "'")
-    .replace(/</g, '&lt;')
-    .trim()
+  const flat = withoutOrders(
+    text
+      .replace(LONE_SURROGATE, '\uFFFD')
+      .replace(INVISIBLE, ' ')
+      .replace(/`/g, "'")
+      .replace(/</g, '&lt;')
+      .trim(),
+  )
   const chars = [...flat]
   const cut =
     chars.length > MAX_SHOWN_CHARS ? `${chars.slice(0, MAX_SHOWN_CHARS).join('')}...` : flat

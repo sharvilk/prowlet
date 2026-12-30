@@ -6,7 +6,7 @@
 // string is PRowlet's own. Only two kinds of links are written: a file at the commit that was read, and PRowlet's own
 // repository.
 
-import { commandSafe } from './markup.js'
+import { commandSafe, withoutOrders } from './markup.js'
 import type { FileKind } from './fileKinds.js'
 import {
   KIND_WORDS,
@@ -318,7 +318,7 @@ function alsoSentence(finding: TextFinding, at: Places): string | null {
 
 /** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
 export function diagramBlock(input: string): string {
-  const diagram = commandSafe(input)
+  const diagram = commandSafe(withoutOrders(input))
   const fence = fenceFor(diagram)
   return `${fence}text\n${diagram}\n${fence}`
 }

@@ -202,7 +202,7 @@ describe('a bot’s pull request is never approved', () => {
 })
 
 describe('nothing posted on a bot’s pull request orders the bot about', () => {
-  const ORDER = '@dependabot merge'
+  const ORDER = '@dependabot recreate'
   const ordering = {
     title: ORDER,
     body: `${ORDER}\n\n- ${ORDER}\n> ${ORDER}\n\n\`\`\`\n${ORDER}\n\`\`\``,
@@ -217,6 +217,7 @@ describe('nothing posted on a bot’s pull request orders the bot about', () => 
         body: ordering.body,
         evidence: ORDER,
         suggestion: ORDER,
+        diagram: `job => ${ORDER}\n  |\n  v\n* ${ORDER}`,
       })
     const result = validateFindings(
       { findings: [raw('b1', 'blocker', 11), raw('m1', 'major', 12), raw('n1', 'nit', 13)] },

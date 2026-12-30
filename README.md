@@ -539,9 +539,12 @@ bot is an account GitHub types as one, or one whose name ends in `[bot]`.
   that right, so its branch is treated like a member's: a Comment where `publish = "post"` (a request for changes where
   that is on), a private draft otherwise.
 - **PRowlet never approves it**, whatever `approve` and the approval mode say. The Comment says approving is left to the
-  reviewer; your notice says why. Nothing is spent on the extra reading only an approval needs.
-- A mention or a command in the pull request's text or a finding is posted as code or escaped, so a review cannot
-  order the bot to merge or rebase. The one mention PRowlet writes itself is yours, in the footer.
+  reviewer; your notice says why. For a name that ends in `[bot]` nothing is spent on the extra reading that only an
+  approval needs.
+- An order to a bot (`@dependabot recreate`) in the pull request's text or a finding is never posted as one: the name is
+  set apart from the word after it, in a sentence, in code and in a drawing. PRowlet mentions nobody but you.
+- It waits in line like anybody's, and a new commit brings a follow-up like anybody's: a bot that rebases its pull
+  request pushes one.
 - To leave one bot out, name it as GitHub does:
 
 ```toml
@@ -550,7 +553,7 @@ authors = ["dependabot[bot]"]
 ```
 
 Versions up to 0.1.0-beta.29 left every bot's pull request alone. Such a one is looked at again once, at the next pass
-that lists it: one that was already open when PRowlet first started goes to the backlog, a later one is queued. Each
+that lists it: one that was already asking for you when PRowlet first started goes to the backlog, a later one is queued. Each
 costs one request to GitHub; `[limits] confirmations_per_pass` spreads them over passes if you want that.
 
 ### What a review looks like

@@ -526,6 +526,19 @@ describe('what is said beside the usual sentences', () => {
     }
   })
 
+  it('writes no order to a bot where an earlier title is named again', () => {
+    const text = review({
+      since: {
+        fixed: [{ title: 'It says @dependabot recreate', cited: 'src/a.ts:4' }],
+        fixedCount: 1,
+        allGone: true,
+        othersOpen: false,
+        openCount: 0,
+      },
+    })
+    assert.match(text, /`It says @ dependabot recreate`/)
+  })
+
   it('names the reading lists that did not finish', () => {
     const text = review({
       passes: [{ lens: 'top-up', found: 0, questions: 0, nits: 0 }],
