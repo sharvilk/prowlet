@@ -3498,7 +3498,7 @@ describe('a review of a repository the owner keeps notes about', () => {
     const done = store.listEvents(9).find((e) => e.detail.startsWith('review done'))
     assert.match(
       done?.detail ?? '',
-      /; a finding repeated one of your notes word for word; the repeated text was removed before anything was posted/,
+      /; a finding repeated a part of one of your notes; the repeated text was removed before anything was posted/,
     )
     assert.ok(!(done?.detail ?? '').includes('first fact'))
   })

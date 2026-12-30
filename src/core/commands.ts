@@ -167,7 +167,7 @@ export const COMMANDS: readonly Command[] = [
     name: 'remember',
     synopsis: 'remember <owner/repo> "<fact>"',
     summary:
-      'keep a note about a repository, as a plain file on this Mac (up to 500 characters; reviews of that repository are told it)',
+      "keep a note about a repository, as a plain file on this Mac (up to 500 characters; reviews of that repository are told it, so write nothing in it that a pull request's author must never learn)",
     handler: rememberCommand,
   },
   {
