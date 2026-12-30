@@ -208,12 +208,11 @@ Use this only when CI cannot publish (an outage of GitHub Actions or of trusted 
 carries **no provenance attestation**, so that version cannot prove which commit built it; say so in the GitHub release.
 
 1. In a fresh clone, never a working copy: folders are copied from the disk, with whatever files git does not know in
-   them. Check out the commit to release, one on `main`, put the private needles in the gitignored `.leak-needles` file, and run:
+   them. Check out the commit to release, one on `main`, put the private needles in the clone's gitignored `.leak-needles` file before `pnpm stage`:
 
    ```bash
    git clone https://github.com/sharvilk/prowlet.git prowlet-release && cd prowlet-release
    git checkout <sha of the commit>
-   # create .leak-needles here
    pnpm install --frozen-lockfile
    pnpm stage
    ```
