@@ -292,9 +292,9 @@ and says together the checks that found nothing.
 ### What names your Mac is taken out before anything is posted or sent
 
 Your home, temporary and PRowlet folders, your volume, secrets, and your account and computer names where a path, an
-address or a shell names them are replaced, and looked for once more before every GitHub write. A computer name that is
-somebody's (it holds your account name or a serial number) is replaced wherever it stands; a name alone in a sentence is
-otherwise not searched for. A replacement costs the review no finding and no approval.
+address or a shell names them are replaced, and looked for once more before every GitHub write. A computer name
+that can only be yours (`Rileys-MacBook-Pro`, or a serial number) is replaced wherever it stands; a name alone in a
+sentence is otherwise not searched for. A replacement costs the review no finding and no approval.
 
 **Why.** PRowlet runs on your own machine and writes where other people read. A false alarm spoils a review, so a word
 that could be anybody's is left alone.

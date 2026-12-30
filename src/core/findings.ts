@@ -18,7 +18,6 @@ import { findDiffFile, findRenamedAway, rangeInDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import {
   breakCommands,
-  commandSafe,
   decodeProse,
   detectionViews,
   hasCommandLine,
@@ -751,17 +750,9 @@ function readFinding(
       ...(shown === null ? { outside: { exists: false }, wasOutside: true as const } : {}),
       title: cleanTitle.text,
       body: cleanBody.text,
-      evidence:
-        cleanEvidence === null || cleanEvidence.text === ''
-          ? null
-          : commandSafe(cleanEvidence.text),
-      // a suggestion is applied as code, so one holding a bot command is left out rather than changed
+      evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
       suggestion:
-        cleanSuggestion === null ||
-        cleanSuggestion.text === '' ||
-        hasCommandLine(cleanSuggestion.text)
-          ? null
-          : cleanSuggestion.text,
+        cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
       ...(fix.text === null ? {} : { fix: fix.text }),
       diagram: diagram.text,
       claim,

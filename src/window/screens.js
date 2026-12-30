@@ -65,7 +65,7 @@ const KIND_TAG = {
   requested: 'Requested',
   dropped: 'Dropped',
   posted_draft: 'Posted',
-  last_look: 'Kept back',
+  last_look: 'Taken out',
   approvals: 'Approvals',
   usage_limit: 'Held',
   circuit_breaker: 'Held',

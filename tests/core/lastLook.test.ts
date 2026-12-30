@@ -18,7 +18,7 @@ const HEAD = 'a'.repeat(40)
 const PLANTED = [
   ['/Users/riley/work/x.ts', 'riley'],
   ['/private/var/folders/j_/abc123/T/x', 'abc123'],
-  ['/Volumes/Rileys Disk/x', 'Disk/x'],
+  ['/Volumes/Acme Disk/x', 'Disk/x'],
   ['/Users/riley/.prowlet/state.db', '.prowlet'],
   ['-Users-riley-work-shop-api', 'shop-api'],
   ['Rileys-MacBook-Pro', 'MacBook'],
@@ -38,6 +38,7 @@ describe('the last look before a GitHub write', () => {
         hostName: 'Rileys-MacBook-Pro',
         temp: '/var/folders/j_/abc123/T',
         stateFolder: '/Users/riley/.prowlet',
+        configFolder: '/Volumes/Acme Disk/prowlet-config',
       }),
     )
     const sent: string[] = []

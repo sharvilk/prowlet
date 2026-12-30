@@ -2661,7 +2661,8 @@ private draft with every finding, exactly as for a clean approval. The would-app
 A review is written by a model that reads a checkout under the temporary folder, and what PRowlet sends is read by other
 people. So the text is cleaned where it is read, and looked at again where it leaves. One law holds: **a fact of this
 computer is replaced where it stands, and nothing else happens.** It rejects no answer, drops no field (bar a fix or a
-diagram it pushes past its limit, below), refuses no write and holds no approval back. The one refusal is a comment on a rooted path, which no diff holds.
+diagram it pushes past its limit, below), refuses no write and holds no approval back. The one refusal is a comment on a
+rooted path, which no diff holds; the one rejection left is a folder glued to an `@` and emphasis (`x@**/private/...`).
 
 ```text
  the shell (src/index.ts) reads this computer once ─► useThisComputer(facts)
@@ -2688,27 +2689,27 @@ Every field a model wrote had that rule when it was read.
 | `home-path` | this Mac's home folder, by value; a home path of any computer, by shape | `coverage/Users/riley/x`, `/Users/morgan/x`, `~/x` |
 | `temp-path` | the temporary folder; any `/var/folders/xx/yyyy`; PRowlet's and Claude's folders under `/tmp` | `/tmp/claude-501/x` |
 | `state-path` | the state folder and `CLAUDE_CONFIG_DIR` | `x/Volumes/Work/prowlet/state.db` |
-| `volume-path` | a volume one of those folders lies on, or one whose first word holds the account name (3 letters or more) | `/Volumes/Rileys Disk/x` |
+| `volume-path` | a volume one of those folders lies on | `/Volumes/Work/x` |
 | `claude-folder` | Claude's name for one of those folders; `-Users-<name>-...` of any computer | `-Users-riley-work-shop-api` |
 | `computer-name` | this Mac's name, by the rule below; `<Name>s-MacBook...` of any computer | `Rileys-MacBook-Pro` |
-| `user-name` | the account name in `USER=`, `LOGNAME=`, `uid=N(...)` and before `@` of this computer or `*.local` | `uid=501(riley)` |
+| `user-name` | the account name in `USER=`, `LOGNAME=`, `uid=N(...)` and before `@` of this computer | `uid=501(riley)` |
 
 **Bounds.** One pair for every rule: a value begins where no letter or digit stands before it, and ends where no letter or
-digit, and no `_` or `-` followed by one, comes next. Both look past one or two backslashes, so `max_upload` and the
-escaped `max\_upload` read alike. A folder that begins with its slash has no begin bound, so `-I/Users/riley` and
+digit, and no `_` or `-` followed by one, comes next, also when Markdown escapes that sign: `max_upload` and `max\_upload`
+read alike. A folder that begins with its slash has no begin bound, so `-I/Users/riley` and
 `@fs/Users/riley` are found.
 
 **A folder** (two parts or more) is found with its separators as `/`, `\/`, `%2F` or backslashes, in both Unicode forms,
-after Markdown escapes or percent encoding, with code marks or a line break at a separator, and is taken to the end of its
-word. It must be in its own letter case, except where a path begins with it: `/USERS/RILEY` is found and
+after Markdown escapes or percent encoding, and is taken to the end of its word. It must be in its own letter case, except where a path begins with it: `/USERS/RILEY` is found and
 `src/users/riley` is left.
 
-**The computer's name**, and the first label of a longer one. It is *somebody's* when it holds the account name, is a
-possessive before a Mac's model (`Rileys-MacBook-Pro`), or has a word that looks like a serial number (8 or more letters
-and digits, at least two of each). Then it is taken wherever it stands as a word, also as `Riley's MacBook Pro`; a spaced
-form right after `@` is a mention and stays. Any other name (`dev-server`, `atlas`, `mac-mini-m2`) is taken only as
-`user@name`, `name.local`, `HOSTNAME=name` or `"hostname":"name"`, so "the dev server" stays. `localhost` is never
-searched for, nor is the account `root`.
+**The computer's name**, and the first label of a longer one. It can only be this one's when it is a possessive before a
+Mac's model (`Rileys-MacBook-Pro`, the name macOS gives a new Mac), or has a word that looks like a serial number (10 or
+more letters and digits, mixed: not `server01`). Then it is taken wherever it stands as a word, also as `Riley's MacBook
+Pro`; right after an `@` with nothing before it, it is a mention and stays. Any other name (`dev-server`, `atlas`,
+`riley-mbp`) is taken only as `user@name`, `name.local`, `HOSTNAME=name` or `"hostname":"name"`, so "the dev server"
+stays. That a name holds the account's is no reason: accounts are called `dev`, `mac` or `max`, and a rule for it changed
+up to 521 of 21,000 ordinary texts. `localhost` is never searched for, nor is the account `root`.
 
 **Left alone:** the account name alone (`chown riley /app`, `/tmp/riley`, `"user":"riley"`), `/usr/local/bin`, `/tmp/x`,
 `/api/users/42`, `/Volumes/Installer`, `HOSTNAME=redis`, `-Users-tab`. `<temp>/prowlet-workspaces/run-x/tree/src/a.ts`

@@ -42,12 +42,7 @@ const LEAKS: Record<string, string[]> = {
     'file /private/tmp/prowlet-abc123/out.log',
     '/tmp/claude-501/abc123/x',
   ],
-  volume: [
-    'cd /Volumes/Acme Disk/work',
-    'file:///Volumes/Acme%20Disk/x',
-    'under /Volumes/Rileys Disk/work/x.ts',
-    "cd /Volumes/Riley's Disk/work",
-  ],
+  volume: ['cd /Volumes/Acme Disk/work', 'file:///Volumes/Acme%20Disk/x'],
   computer: [
     'on Rileys-MacBook-Pro today',
     'on rileys-macbook-pro.local today',
@@ -57,13 +52,13 @@ const LEAKS: Record<string, string[]> = {
     'Rileys%20MacBook%20Pro',
     'ssh riley@Rileys-MacBook-Pro',
     'host Rileys-MacBook-Air.local',
-    'mail riley@buildbox.local',
     'HOSTNAME=Rileys-MacBook-Pro',
   ],
   claudeFolder: [
     '~/.claude/projects/-Users-riley-work-shop-api/x.jsonl',
     'the folder -Users-riley-work-shop-api',
     'projects/-private-var-folders-j--abc123-T-x',
+    'projects/-Volumes-Acme-Disk-prowlet-config-x',
   ],
   home: [
     '-I/Users/riley/include',
@@ -86,7 +81,7 @@ const LEAKS: Record<string, string[]> = {
     'uid=501(riley) gid=20(staff)',
     'USER=riley',
     'LOGNAME="riley"',
-    'scp riley@buildbox.local:x .',
+    'scp riley@Rileys-MacBook-Pro.local:x .',
   ],
   other: ['/Users/morgan/x', '-Users-morgan-work', 'Morgans-MacBook-Pro', 'Morgans-iMac.local'],
 }
@@ -117,6 +112,9 @@ const KEPT = [
   'Users/riley_old/x',
   'src/users/riley/default.nix',
   "hdiutil detach /Volumes/Morgan's Disk",
+  'cd /Volumes/Rileys Disk/work',
+  'scp riley@buildbox.local:x .',
+  'class="-Users-tab" src/var/folders/xx/index.ts',
   'on riley_mbp or Rileys-MacBook-Pro_1',
   'LOGNAME=git HOSTNAME=redis',
   'admin@example.local',
@@ -145,6 +143,12 @@ describe('what this computer is never leaves it', () => {
     for (const text of KEPT) {
       assert.equal(withoutLocalFacts(text, FACTS).text, text)
       assert.equal(withoutLocalFacts(text, NO_FACTS).text, text)
+    }
+  })
+
+  it('begins a value only where no letter or digit stands before it', () => {
+    for (const text of ['xRileys-MacBook-Pro', 'zz-Users-riley-x', 'aUsers/riley/x']) {
+      assert.equal(withoutLocalFacts(text, FACTS).text, text)
     }
   })
 
@@ -213,7 +217,7 @@ describe('the narrower spellings and longer names', () => {
     withoutLocalFacts(text, facts).text
 
   it('takes the first label of a longer computer name', () => {
-    for (const hostName of ['riley-mbp.corp.acme.com', 'rileys-mbp.lan']) {
+    for (const hostName of ['Rileys-MacBook-Air.corp.acme.com', 'c02xk1abcdef.lan']) {
       const facts = factsOf({ hostName, user: 'riley' })
       const label = hostName.split('.')[0]!
       for (const text of [`on ${label} today`, `on ${label.toUpperCase()}.local today`]) {
@@ -229,6 +233,13 @@ describe('the narrower spellings and longer names', () => {
     assert.equal(out(`file://${root}/a.ts;-I${root}/inc`), 'a.ts;-Iinc')
   })
 
+  it('finds a folder with and without the /private macOS puts before it', () => {
+    const facts = factsOf({ stateFolder: '/private/opt/scratch/kx93' })
+    for (const text of ['/private/opt/scratch/kx93/x', '/opt/scratch/kx93/x']) {
+      assert.equal(out(text, facts), 'REDACTED-state-path')
+    }
+  })
+
   it('looks for no folder of one part', () => {
     const facts = factsOf({ temp: '/scratch', stateFolder: '/prowl', home: '/root' })
     assert.equal(
@@ -238,18 +249,25 @@ describe('the narrower spellings and longer names', () => {
   })
 
   it('takes a name that is somebody\u2019s wherever it stands, and any other only as a host', () => {
-    const own: [string, string][] = [
-      ['riley-mbp', 'riley'],
-      ['Morgans-MacBook-Pro', 'riley'],
-      ['C02XK1ABCDEF', 'riley'],
-      ['dev-server', 'dev'],
-    ]
-    for (const [hostName, user] of own) {
-      const facts = factsOf({ hostName, user })
+    for (const hostName of ['Morgans-MacBook-Pro', 'C02XK1ABCDEF']) {
+      const facts = factsOf({ hostName, user: 'riley' })
       assert.equal(out(`seen on ${hostName} today`, facts), 'seen on REDACTED-computer-name today')
       assert.equal(out(`seen_${hostName}_x ${hostName}\\_x`, facts).includes(hostName), true)
     }
-    for (const hostName of ['dev-server', 'web', 'mac-mini-m2', 'stone-mbp', 'atlas', 'web-01']) {
+    const others = [
+      'server01',
+      'kubernetes01',
+      'web2node3',
+      'macbook16m2',
+      'dev-server',
+      'web',
+      'mac-mini-m2',
+      'riley-mbp',
+      'atlas',
+      'web-01',
+      'MacBook-Pro',
+    ]
+    for (const hostName of others) {
       const facts = factsOf({ hostName, user: 'riley' })
       const spaced = hostName.replace(/-/g, ' ')
       for (const text of [
@@ -271,17 +289,38 @@ describe('the narrower spellings and longer names', () => {
     }
   })
 
-  it('takes a volume of this computer or one named after the account, and no other', () => {
-    for (const text of [
-      '/Volumes/Acme Disk/x',
-      '/Volumes/Rileys Disk/x',
-      '/Volumes/riley-backup/x',
-    ]) {
-      assert.ok(out(text).startsWith('REDACTED-'), out(text))
+  it('spoils no ordinary sentence for an account or a computer with an everyday name', () => {
+    for (const [user, hostName] of [
+      ['mac', 'Mac.local'],
+      ['mac', 'MacBook-Pro.local'],
+      ['dev', 'dev-server'],
+      ['admin', 'admin'],
+      ['runner', 'runner'],
+      ['web', 'web'],
+      ['test', 'test'],
+      ['will', 'will'],
+      ['max', 'max'],
+      ['sam', 'sample-host'],
+      ['root', 'localhost'],
+    ] as const) {
+      for (const text of [
+        'On a Mac the watcher fires twice; on a MacBook Pro this takes 4 s.',
+        'The dev server binds to 0.0.0.0, and webpack-dev-server does too.',
+        "if (user.role === 'admin') and admin@company.local in the seed data",
+        'The runner retries for ever, the web build fails and the test hangs.',
+        'It will throw: Math.max(...sample) of /Volumes/Macintosh HD/x',
+        'ssh root@localhost, USER=root, uid=0(root), sample-host.example.com',
+      ]) {
+        assert.equal(out(text, factsOf({ user, hostName })), text, `${user} on ${hostName}`)
+      }
     }
+  })
+
+  it('takes a volume of this computer, and no other', () => {
+    assert.ok(out('/Volumes/Acme Disk/x').startsWith('REDACTED-'))
     for (const text of [
       '/Volumes/Installer/x',
-      '/Volumes/Installer riley/x',
+      '/Volumes/riley-backup/x',
       "/Volumes/Morgan's Disk/x",
       'api/Volumes/3',
     ]) {
@@ -298,17 +337,14 @@ describe('the narrower spellings and longer names', () => {
     }
   })
 
-  it('takes the home folder across code marks and a line break', () => {
-    for (const text of ['/Users/`riley`/x', '/Users/\nriley/x', '/Users/**riley**/x']) {
-      assert.ok(!out(text).includes('riley'), out(text))
-    }
-  })
-
   it('takes the home folder under a volume, a variable or a mount', () => {
     for (const text of [
       '/Volumes/Macintosh HD/Users/riley/x',
       '$ROOT/Users/riley/x',
       '/mnt/host/Users/riley/x',
+      '/Users//riley/x',
+      '\\Users\\riley\\x',
+      'cwd=/Users/riley\\nPATH=1',
       'error:\\n/Users/riley/x',
       '%2FUsers%2Friley',
       '\\/Users\\/riley',

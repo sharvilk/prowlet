@@ -3,6 +3,7 @@
 // piece of text is cleaned and capped here, before any channel sees it.
 
 import { lookAt } from './lastLook.js'
+import { stripHidden } from './markup.js'
 import type { Severity } from './findings.js'
 
 export type NotifyKind =
@@ -182,7 +183,9 @@ export function quoteTitle(title: string): string {
 
 /** The event with no secret and nothing of this computer in the words that leave PRowlet with it. */
 export function withoutLocal(event: NotifyEvent): NotifyEvent {
-  const clean = <T>(text: T): T | string => (typeof text === 'string' ? lookAt(text).text : text)
+  // hidden characters go first: a path with one inside is that path again once they are gone
+  const clean = <T>(text: T): T | string =>
+    typeof text === 'string' ? lookAt(stripHidden(text).text).text : text
   return { ...event, title: clean(event.title), summary: clean(event.summary) }
 }
 

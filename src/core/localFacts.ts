@@ -65,23 +65,17 @@ export const LOCAL_KINDS = [
 ] as const
 type LocalKind = (typeof LOCAL_KINDS)[number]
 
-// The bounds of a value, the same for every rule. Both look past one or two backslashes, so that a text reads
-// alike before and after Markdown escaping (`max_upload`, `max\_upload`).
-const BEGIN = String.raw`(?<![A-Za-z0-9]\\{0,2})`
-const END = String.raw`(?!\\{0,2}(?:[_-]\\{0,2})?[A-Za-z0-9])`
+// The bounds of a value, the same for every rule. A `_` or `-` that a word goes on with is looked past, also when
+// Markdown escapes it, so a text reads alike before and after (`max_upload`, `max\_upload`).
+const BEGIN = '(?<![A-Za-z0-9])'
+const END = String.raw`(?![A-Za-z0-9]|\\{0,2}[_-]\\{0,2}[A-Za-z0-9])`
 
 // A separator as text can spell it: a slash, an escaped slash, a percent-encoded one or backslashes.
 const SEP = String.raw`(?:\\{0,2}/|%2[Ff]|\\{1,2})`
 const TAIL = String.raw`[^\s'"\x60<>)\]]`
 const REST = String.raw`(?:${SEP}${TAIL}*)?`
-// A separator inside a folder of this computer, also with code marks or a line break around it.
-const JOINT = String.raw`(?:[\x60*]{0,2}\r?\n?)?${SEP}(?:[\x60*]{0,2}|\r?\n)?`
 
-type Shape = {
-  kind: LocalKind
-  pattern: RegExp
-  keep?: (found: string, offset: number, text: string) => boolean
-}
+type Shape = { kind: LocalKind; pattern: RegExp }
 
 const shape = (kind: LocalKind, source: string, flags = 'g'): Shape => ({
   kind,
@@ -114,7 +108,7 @@ function folderShapes(path: string, kind: LocalKind): Shape[] {
   if (list[0] === 'private') list.shift()
   if (list.length < 2 || list.join('/') === 'var/tmp') return []
   // taken to the end of its word
-  const value = `${list.map(spelledName).join(JOINT)}${END}${TAIL}*`
+  const value = `${list.map(spelledName).join(`${SEP}{1,2}`)}${END}${TAIL}*`
   // what macOS puts before a folder goes with it; a slash after a word stays, as in `src/REDACTED-home-path`
   const above = String.raw`${SEP}(?:private|System${SEP}Volumes${SEP}Data)`
   const rooted = String.raw`(?<![\w.~-])`
@@ -129,50 +123,38 @@ function folderShapes(path: string, kind: LocalKind): Shape[] {
   ]
 }
 
-const VOLUME_WORD = String.raw`(?:[^\s/\\'"\x60<>()\[\]:*]|['’](?=s(?![A-Za-z]))){1,100}`
-const ANY_VOLUME = String.raw`(?:file://)?/Volumes/(?:${VOLUME_WORD}(?: ${VOLUME_WORD}){1,3}(?=/)|${VOLUME_WORD})(?:/${TAIL}*)?`
-
-/** A volume one of this computer's folders lies on, or one named after the account. No other volume. */
+/** A volume one of this computer's folders lies on. No other: `/Volumes/...` is also what a script says. */
 function volumeShapes(facts: LocalFacts): Shape[] {
   const own = [...facts.homes, ...facts.temps, ...facts.folders]
     .map((path) => /^\/Volumes\/([^/]+)/.exec(path)?.[1])
     .filter((name): name is string => name !== undefined)
-  const shapes = [...new Set(own)].map((name) =>
+  return [...new Set(own)].map((name) =>
     shape(
       'volume-path',
       `(?:file://)?(?:${SEP}{1,2}|${BEGIN})Volumes${SEP}${spelledName(name)}${END}${REST}`,
       'gi',
     ),
   )
-  const user = facts.user.toLowerCase()
-  if (user.length < 3) return shapes
-  // the first word only: the words after it may be the sentence going on
-  const named = (found: string): boolean =>
-    found
-      .slice(found.indexOf('/Volumes/') + 9)
-      .split(/[ /]/)[0]!
-      .toLowerCase()
-      .includes(user)
-  return [...shapes, { ...shape('volume-path', ANY_VOLUME), keep: (found) => !named(found) }]
 }
 
 // `<Name>s-MacBook-Pro`, or with an apostrophe: somebody's Mac by its own name.
 const POSSESSIVE = /^[^-_ .]+(?:s|['’]s)[-_ ](?:macbook|imac|mac[-_ ](?:mini|studio|pro))(?![a-z])/i
 
-/** Eight or more letters and digits, at least two of each, and no Mac's model. */
+/** Ten or more letters and digits, mixed, and no Mac's model: not `server01`, whose digits only count it. */
 const serialNumber = (word: string): boolean =>
-  /^[A-Za-z0-9]{8,}$/.test(word) &&
+  /^[A-Za-z0-9]{10,}$/.test(word) &&
+  /\d[A-Za-z]/.test(word) &&
   /(?:\d\D*){2}/.test(word) &&
-  /(?:[A-Za-z][^A-Za-z]*){2}/.test(word) &&
   !/mac/i.test(word)
 
-/** A computer name that can only be this one's, so it is taken wherever it stands as a word. */
-const somebodys = (name: string, user: string): boolean =>
-  (user.length >= 3 && name.toLowerCase().includes(user.toLowerCase())) ||
-  POSSESSIVE.test(name) ||
-  name.split(/[-_ .]+/).some(serialNumber)
+/**
+ * A computer name that can only be this one's, so it is taken wherever it stands as a word. That the name holds the
+ * account's is not enough: accounts are called `dev`, `mac` or `max`.
+ */
+const somebodys = (name: string): boolean =>
+  POSSESSIVE.test(name) || name.split(/[-_ .]+/).some(serialNumber)
 
-function nameShapes(name: string, user: string): Shape[] {
+function nameShapes(name: string): Shape[] {
   const pieces = name.split(/[-_ ]+/).filter((p) => p !== '')
   const written = pieces
     .map((piece, i) =>
@@ -183,12 +165,11 @@ function nameShapes(name: string, user: string): Shape[] {
     )
     .join(String.raw`(?:\\{0,2}[-_]|[ \t]|%20)`)
   const domain = String.raw`(?:\\{0,2}\.(?:local|lan|home))?`
-  if (somebodys(name, user)) {
-    const whole = shape('computer-name', `${BEGIN}${written}${domain}${END}`, 'gi')
-    // a spaced name right after `@` is a mention followed by words
-    const mention = (found: string, offset: number, text: string): boolean =>
-      /\s/.test(found) && /@[\w.-]{0,100}$/.test(text.slice(Math.max(0, offset - 101), offset))
-    return [{ ...whole, keep: mention }]
+  if (somebodys(name)) {
+    // right after an `@` with no account before it, a name is a mention
+    return [`${BEGIN}(?<!@)${written}`, `(?<=[A-Za-z0-9_.-]@)${written}`].map((source) =>
+      shape('computer-name', `${source}${domain}${END}`, 'gi'),
+    )
   }
   // Any other name is also what a file or a sentence says: only where it is plainly a host, and not one label
   // of a longer address.
@@ -201,11 +182,11 @@ function nameShapes(name: string, user: string): Shape[] {
 }
 
 /** This computer's name, and the first label of a longer one. */
-function hostShapes(hostName: string, user: string): Shape[] {
+function hostShapes(hostName: string): Shape[] {
   const base = hostName.replace(/(?:\.(?:local|lan|home))?\.?$/i, '')
   return [...new Set([base, base.split('.')[0]!])]
     .filter((name) => name.length > 1 && name.toLowerCase() !== 'localhost')
-    .flatMap((name) => nameShapes(name, user))
+    .flatMap(nameShapes)
 }
 
 // The account name alone may be a word or a colleague's name, so it is taken only where a shell or an address
@@ -216,7 +197,7 @@ function userShapes(user: string): Shape[] {
   return [
     `${name}(?<=(?:USER|LOGNAME)=["']?${name})${END}`,
     String.raw`${name}(?<=uid=\d{1,10}\(${name})(?=\))`,
-    String.raw`${BEGIN}(?<![_.-])${name}(?=@(?:REDACTED-computer-name|[A-Za-z0-9-]{1,63}\\{0,2}\.local${END}))`,
+    String.raw`${BEGIN}(?<![_.-])${name}(?=@REDACTED-computer-name)`,
   ].map((source) => shape('user-name', source))
 }
 
@@ -225,7 +206,7 @@ function userShapes(user: string): Shape[] {
 const SHAPES: readonly Shape[] = [
   shape(
     'temp-path',
-    String.raw`(?:file://)?(?:(?:${SEP})?private${SEP}|${SEP}|(?<![A-Za-z0-9]))var${SEP}folders${SEP}[\w+-]{2}${SEP}[\w+-]+${REST}`,
+    String.raw`(?<![A-Za-z0-9])(?<!\w/)(?:file://)?(?:(?:${SEP})?private${SEP}|${SEP})?var${SEP}folders${SEP}[\w+-]{2}${SEP}[\w+-]+${REST}`,
   ),
   shape(
     'temp-path',
@@ -251,7 +232,7 @@ function shapesFor(facts: LocalFacts): readonly Shape[] {
       ...folders(facts.folders, 'state-path'),
       ...folders(facts.temps, 'temp-path'),
       ...folders(facts.homes, 'home-path'),
-      ...hostShapes(facts.hostName, facts.user),
+      ...hostShapes(facts.hostName),
       ...volumeShapes(facts),
       ...SHAPES,
       ...userShapes(facts.user),
@@ -266,10 +247,8 @@ export function withoutLocalFacts(input: string, facts: LocalFacts): Redacted {
   let text = inRepositoryWords(input)
   let count = 0
   const kinds: RedactionKinds = {}
-  for (const { kind, pattern, keep } of shapesFor(facts)) {
-    // no pattern has a capturing group, so the offset and the whole text follow the match
-    text = text.replace(pattern, (found: string, offset: number, before: string) => {
-      if (keep?.(found, offset, before) === true) return found
+  for (const { kind, pattern } of shapesFor(facts)) {
+    text = text.replace(pattern, () => {
       count++
       kinds[kind] = (kinds[kind] ?? 0) + 1
       return `REDACTED-${kind}`

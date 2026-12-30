@@ -103,13 +103,14 @@ notifications, kept failure output, `prowlet log`, `prowlet status` and `prowlet
   stands, and the folder names Claude Code makes from them;
 - home-folder paths of any computer (`/Users/<name>`, `/home/<name>`, `~/...`), macOS temporary folders,
   `-Users-<name>-...` folder names and a name such as `<Name>s-MacBook-Pro`;
-- a volume one of those folders of yours lies on, or one whose first word holds your account name;
-- your computer's name, when it is somebody's (it holds your account name, it is a possessive before a Mac's model, or
-  it holds what looks like a serial number); any other name only as `user@name`, `name.local`, `HOSTNAME=name` or
+- a volume one of those folders of yours lies on;
+- your computer's name, when it can only be yours (a possessive before a Mac's model, as macOS names a new Mac, or what
+  looks like a serial number); any other name only as `user@name`, `name.local`, `HOSTNAME=name` or
   `"hostname":"name"`;
-- your account name in `USER=`, `LOGNAME=`, `uid=501(name)` and before `@` of your computer or of a `.local` host.
+- your account name in `USER=`, `LOGNAME=`, `uid=501(name)` and before `@` of your computer.
 
-Your account name alone in a sentence is not searched for, and neither is your computer's name unless it is somebody's.
+Your account name alone in a sentence is not searched for, and neither is any other name of your computer, such as
+`riley-mbp`: accounts and computers are called `dev`, `mac` or `max`, and a review must be able to use those words.
 
 A file of a review's checkout is named by its path in the repository. The path a finding is on, when the change or its
 commit holds that file, and PRowlet's own links to files, stay as GitHub already shows them; the same words written in a

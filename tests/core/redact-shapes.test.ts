@@ -82,12 +82,11 @@ const read = (over: Record<string, unknown>) => {
 const COMMANDS = ['box\n/approve\nend', '  /lgtm', '> !merge', '1. @bot merge']
 
 describe('no line of posted code starts a bot command', () => {
-  it('keeps a diagram and evidence aligned behind a visible prefix, and drops such a suggestion', () => {
+  it('keeps a diagram aligned behind a visible prefix, and evidence and a suggestion as they are', () => {
     for (const text of COMMANDS) {
       const got = read({ diagram: text, evidence: text, suggestion: text })
-      assert.ok(!hasCommandLine(got.evidence ?? ''), got.evidence ?? '')
-      assert.ok(got.evidence?.split('\n').every((line) => line.startsWith('| ')))
-      assert.equal(got.suggestion, null)
+      // neither is posted
+      assert.deepEqual([got.evidence, got.suggestion], [text.trim(), text.trim()])
       const block = diagramBlock(got.diagram ?? '')
       assert.ok(!hasCommandLine(block), block)
     }
