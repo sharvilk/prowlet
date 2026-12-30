@@ -130,7 +130,8 @@ export function reviewDetails(panel: PanelResult, noteQuoted: boolean, noteHolds
 
 /**
  * The history line of a finished review: what became of it and how many findings it had, then why, then what else
- * there is to say, the most useful first, and the review's id on GitHub at the end. `outcome` is the publish step's
+ * there is to say, the most useful first. The review's id on GitHub stands right after the count, where a reader that
+ * cuts a long line still has it. `outcome` is the publish step's
  * note: what it did, and after a `; ` why. An empty note means nothing was to be posted.
  */
 export function reviewSentence(
@@ -148,8 +149,13 @@ export function reviewSentence(
       ? 'no findings'
       : `${formatCount(findings)} ${findings === 1 ? 'finding' : 'findings'}`
   const head = dry ? `reviewed in a dry run, ${did}` : `reviewed, ${did}`
-  const said = [`${head}: ${words}`, ...why, ...(dry ? [NOTHING_REACHED_GITHUB] : [])].join('; ')
-  return `${said}${details}${reviewId === null ? '' : ` (review ${reviewId})`}`
+  const said = [
+    `${head}: ${words}`,
+    ...(reviewId === null ? [] : [`review ${reviewId}`]),
+    ...why,
+    ...(dry ? [NOTHING_REACHED_GITHUB] : []),
+  ]
+  return `${said.join('; ')}${details}`
 }
 
 /** `start` exits with this when another PRowlet holds the lock: a service manager reads it as a failure and tries again. */
@@ -1342,7 +1348,7 @@ export async function claimAndReview(
             log({
               kind: 'review_done',
               ...target,
-              detail: `every comment is posted: the answers in the review threads could not all be read (${why})`,
+              detail: `points already answered may be raised again: the answers in the review threads could not all be read (${why})`,
             })
           }
           return threads

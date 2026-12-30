@@ -28,9 +28,9 @@ const bad = { ...good, id: 'f2', line: 'two' }
 describe('what is kept of why an answer was not read', () => {
   it('is reason words and counts', () => {
     assert.deepEqual(records.map(lensWhy), [
-      'its answer could not be used (not-an-object)',
-      '2 findings could not be read (bad-line)',
-      '1 list did not finish or could not be read; 1 finding could not be read (bad-line)',
+      'its answer could not be used (it was not in the agreed form)',
+      '2 findings could not be read (a line that is not in the change)',
+      '1 list did not finish or could not be read; 1 finding could not be read (a line that is not in the change)',
       'did not finish',
     ])
   })
@@ -38,9 +38,9 @@ describe('what is kept of why an answer was not read', () => {
   it('is said on the history line, each pass by name', () => {
     assert.equal(
       unfinishedNote(records),
-      "; the trace reading's answer could not be used (not-an-object), so this review went on without it" +
-        '; 2 findings of the deeper second reading could not be read (bad-line), so this review does not approve' +
-        '; 1 finding of the top-up reading could not be read (bad-line)' +
+      "; the trace reading's answer could not be used (it was not in the agreed form), so this review went on without it" +
+        '; 2 findings of the deeper second reading could not be read (a line that is not in the change), so this review does not approve' +
+        '; 1 finding of the top-up reading could not be read (a line that is not in the change)' +
         '; the follow-up reading did not finish, so every earlier finding stayed open',
     )
   })
@@ -48,7 +48,12 @@ describe('what is kept of why an answer was not read', () => {
   it('is read back on the pull request page without saying a pass did not run', () => {
     const lenses = [
       { lens: 'trace', ran: false, findings: null, why: lensWhy(records[0]!) },
-      { lens: 'top-up', ran: true, findings: 1, why: '1 finding could not be read (bad-line)' },
+      {
+        lens: 'top-up',
+        ran: true,
+        findings: 1,
+        why: '1 finding could not be read (a line that is not in the change)',
+      },
     ]
     const detail = pullDetail({
       record: {
@@ -79,7 +84,7 @@ describe('what is kept of why an answer was not read', () => {
     })
     assert.deepEqual(
       detail?.passes.map((pass) => pass.result),
-      ['its answer could not be used (not-an-object)'],
+      ['its answer could not be used (it was not in the agreed form)'],
     )
   })
 

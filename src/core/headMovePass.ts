@@ -245,7 +245,7 @@ const DRY_LINE = (report: HeadMovePassReport, reasons: string[]): string => {
       ? ''
       : `, dismiss ${wouldWithdraw} ${wouldWithdraw === 1 ? 'approval' : 'approvals'}${takeBack} and post ${wouldApprove} held ${wouldApprove === 1 ? 'approval' : 'approvals'}`
   return `new commits (dry run): would queue ${queue} new ${queue === 1 ? 'review' : 'reviews'} and tell you ${notify} ${notify === 1 ? 'time' : 'times'} that a pull request needs you${approvals}${
-    reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
+    reasons.length === 0 ? '' : ` (${reasons.join(' ')})`
   }; nothing was queued or raised${approvals === '' ? '' : ' or written'}`
 }
 const WAIT_LINE = (n: number): string =>
@@ -628,7 +628,7 @@ function raiseNeedsYou(
   if (jobId === null || stored === undefined) return
   if (c.deps.dry) {
     c.report.wouldNotify++
-    c.reasons.add(decision.reason)
+    c.reasons.add(sentenceFor(decision.reason))
     return
   }
   const base = needsYouNotification(

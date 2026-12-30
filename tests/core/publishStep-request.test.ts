@@ -614,6 +614,11 @@ describe('an answer that was lost or refused', () => {
       assert.equal(t.w.created().length, 1, kind)
       assert.equal(step.notification?.kind, 'needs_you', kind)
       assert.equal(step.notification?.summary, MAYBE_REQUESTED_SUMMARY, kind)
+      assert.match(
+        step.note,
+        /^private draft left for you; the request for changes may be on the pull request too, so check it: GitHub /,
+        kind,
+      )
       assert.equal(step.outcome?.kind, 'needs_you', kind)
       assert.equal(step.requested, undefined, kind)
       assert.deepEqual(t.recorded, [], kind)

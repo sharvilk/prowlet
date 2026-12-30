@@ -13,7 +13,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Changed
 
 - The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
-  first what happened and what became of it, then the details. A review's line ends with its id on GitHub, costs are
+  first what happened and what became of it, then the details. A review's id on GitHub follows the count, costs are
   "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as
   they are.
 - Activity shows that first part of a row and keeps the rest behind "More".

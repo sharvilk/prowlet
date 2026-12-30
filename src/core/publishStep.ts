@@ -127,7 +127,12 @@ import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import type { HowRead } from './publisher.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, countLine, publish, sinceCounts } from './publisher.js'
-import { DECISION_WORDS, NOT_POSTED_WORDS, WRITE_FAILURE_WORDS } from './history.js'
+import {
+  DECISION_WORDS,
+  NOT_POSTED_WORDS,
+  OWN_NOT_POSTED_WORDS,
+  WRITE_FAILURE_WORDS,
+} from './history.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
 import { riskFiles } from './fileKinds.js'
 import type { FileKind } from './fileKinds.js'
@@ -386,6 +391,11 @@ const COMMITS_UNREAD_SUMMARY =
   "PRowlet could not read the pull request's full commit list, so it needs your own review."
 const NONE_FOUND_SUMMARY =
   'PRowlet could not find the pending review GitHub says is already on the pull request, so it needs your own review.'
+/** The history's words when GitHub's answer to an approval or a request for changes was lost. */
+const MAYBE_APPROVED_NOTE =
+  'private draft left for you; the approval may be on the pull request too, so check it'
+const MAYBE_REQUESTED_NOTE =
+  'private draft left for you; the request for changes may be on the pull request too, so check it'
 /** Said when an approval may have been posted: GitHub's answer was lost twice over and no review was found. */
 export const MAYBE_APPROVED_SUMMARY =
   'The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
@@ -2660,7 +2670,7 @@ async function liveEffect(
           summary: result.maybePosted ? MAYBE_REQUESTED_SUMMARY : REQUEST_FAILED_SUMMARY,
         }),
         ...outcomeFor(input, p, 'needs_you', result.reviewId),
-        note: `${SENTENCES.request_failed}: ${WRITE_FAILURE_WORDS[result.failure]}`,
+        note: `${result.maybePosted ? MAYBE_REQUESTED_NOTE : SENTENCES.request_failed}: ${WRITE_FAILURE_WORDS[result.failure]}`,
         events: [],
         reviewId: result.reviewId,
       }
@@ -2694,7 +2704,7 @@ async function liveEffect(
           result.reviewId,
           result.maybePosted ? { unconfirmedApproval: true } : {},
         ),
-        note: `${SENTENCES.approval_failed}: ${WRITE_FAILURE_WORDS[result.failure]}`,
+        note: `${result.maybePosted ? MAYBE_APPROVED_NOTE : SENTENCES.approval_failed}: ${WRITE_FAILURE_WORDS[result.failure]}`,
         events: [],
         reviewId: result.reviewId,
       }
@@ -2708,7 +2718,7 @@ async function liveEffect(
         input,
         p,
         [`${OWN_NOT_POSTED_PREFIX}${OWN_NOT_POSTED_WHY[result.why]}.`, ...ownMatters(p)],
-        `${SENTENCES.own_not_posted}: ${NOT_POSTED_WORDS[result.why]}`,
+        `${SENTENCES.own_not_posted}: ${OWN_NOT_POSTED_WORDS[result.why]}`,
         false,
       )
     case 'kept_as_draft':

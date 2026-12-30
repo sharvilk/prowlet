@@ -200,7 +200,7 @@ export const DECISION_WORDS: Readonly<Record<Decision['reason'], string>> = {
   scan_signal: 'the safety scan matched text in it',
   findings: 'there are findings to answer',
   no_blocking: 'nothing above a nit',
-  clean_pass_opted_in: 'nothing above a nit, on a repository that is approved',
+  clean_pass_opted_in: 'nothing above a nit, and approving is turned on for this repository',
   approved_with_comments: 'only minor findings',
   malformed_facts: 'the pull request details could not be read',
   malformed_verdict: 'the review result could not be read',
@@ -250,6 +250,13 @@ export const NOT_POSTED_WORDS: Readonly<Record<NotPostedWhy, string>> = {
   setting_changed: 'the repository no longer posts reviews',
   skipped: 'the pull request or its author is now on a skip list',
   unreadable: 'the check right before posting could not be made',
+}
+
+/** The same for the owner's own pull request, which has a setting of its own and no author rule. */
+export const OWN_NOT_POSTED_WORDS: Readonly<Record<NotPostedWhy, string>> = {
+  ...NOT_POSTED_WORDS,
+  setting_changed: '`own_pull_requests` no longer says "post"',
+  skipped: 'the pull request has a skip label now',
 }
 
 /** The history row for a review the owner asked for that was dropped: a label and the reason's fixed sentence. */

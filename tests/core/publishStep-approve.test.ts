@@ -821,6 +821,15 @@ describe('the base branch and a lost approval', () => {
     })
   })
 
+  it('an approval that may be there is never said to have failed in the history', async () => {
+    const t = build(APPROVE)
+    t.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    assert.equal(
+      (await t.step()).note,
+      'private draft left for you; the approval may be on the pull request too, so check it: GitHub could not be reached',
+    )
+  })
+
   it('when even the draft cannot be written the notice says the approval may have been posted, and the outcome is unconfirmed', async () => {
     const t = build(APPROVE)
     t.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))

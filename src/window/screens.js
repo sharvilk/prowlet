@@ -154,6 +154,8 @@ const COUNT_ONLY = /^review done: \d+ findings?( \(dry run: nothing posted\))?$/
 const OUTCOME =
   /^(posted |requested |left |would |found |nothing |stayed |needs you|could not |took back |a stop was|an earlier PRowlet draft|the (Comment|approval|request for changes|review could not|write was|pending review)|the .* may have been posted)/
 const MERGED = 'the pull request was merged meanwhile'
+// what was meant to be posted and was not; the draft left instead is the next clause
+const DRAFT_INSTEAD = /^the (Comment|approval|request for changes) (was not|could not be) posted/
 const WENT_ON = /^(given up|reviews are paused|tried again)/
 
 /**
@@ -164,7 +166,7 @@ export function splitDetail(detail) {
   const clauses = clausesOf(detail)
   let cut = 1
   if (COUNT_ONLY.test(clauses[0]) && clauses[1] !== undefined) {
-    if (clauses[1] === MERGED) cut = Math.min(3, clauses.length)
+    if (clauses[1] === MERGED || DRAFT_INSTEAD.test(clauses[1])) cut = Math.min(3, clauses.length)
     else if (OUTCOME.test(clauses[1])) cut = 2
   } else if (/^(review failed|head moves): /.test(clauses[0])) {
     while (cut < clauses.length && WENT_ON.test(clauses[cut])) cut++

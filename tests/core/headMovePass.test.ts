@@ -468,7 +468,7 @@ describe('the head-move pass: a dry run', () => {
     assert.deepEqual(
       store.listEvents(20).map((e) => e.detail),
       [
-        'new commits (dry run): would queue 1 new review and tell you 1 time that a pull request needs you (facts_mismatch); nothing was queued or raised',
+        'new commits (dry run): would queue 1 new review and tell you 1 time that a pull request needs you (This pull request is no longer in the repository PRowlet reviewed it in, so it needs your own review.); nothing was queued or raised',
       ],
       'the same line is not written twice',
     )

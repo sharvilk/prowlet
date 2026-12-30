@@ -8,11 +8,15 @@ import { reviewDetails, reviewSentence } from '../../src/core/command-turn.js'
 import {
   DECISION_WORDS,
   EARLIER_WITHDRAWN_LINES,
+  NOT_POSTED_WORDS,
+  OWN_NOT_POSTED_WORDS,
   WITHDRAWN_LINES,
   isWithdrawnLine,
 } from '../../src/core/history.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import { attemptSentence } from '../../src/core/usage.js'
+import { HISTORY_DETAIL_MAX, activityView } from '../../src/core/views.js'
+import type { StoredEvent } from '../../src/core/watch-types.js'
 
 const figures = { findings: 1, unfinished: 0 }
 const everything = {
@@ -50,12 +54,42 @@ describe('the history line of a review', () => {
     1234,
     false,
     reviewDetails(everything, true, true),
-    6554354491,
+    4242,
   )
 
-  it('says what happened and what became of it first, and the review’s id last', () => {
-    assert.equal(line.split('; ')[0], 'reviewed, comments posted: 1,234 findings')
-    assert.match(line, / \(review 6554354491\)$/)
+  it('says what happened and what became of it first, then the review’s id and why', () => {
+    assert.deepEqual(line.split('; ').slice(0, 3), [
+      'reviewed, comments posted: 1,234 findings',
+      'review 4242',
+      'there are findings to answer',
+    ])
+  })
+
+  it('keeps what became of it, its id and why in the window, however long it is', () => {
+    const served = (detail: string): string => {
+      const at = { id: 1, at: 1, kind: 'review_done', repo: null, number: null, headSha: null }
+      return activityView([{ ...at, detail } as StoredEvent], 1)[0]?.detail ?? ''
+    }
+    const long = `${line}${'; one more thing that was left out'.repeat(100)}`
+    assert.ok(served(long).length <= HISTORY_DETAIL_MAX)
+    assert.ok(
+      served(long).startsWith(
+        'reviewed, comments posted: 1,234 findings; review 4242; there are findings to answer; ',
+      ),
+    )
+    // longer than any notice, so an ordinary review's line is whole
+    assert.equal(served(line.slice(0, 900)), line.slice(0, 900).trimEnd())
+  })
+
+  it('says why comments were held back, by the setting that rules on that pull request', () => {
+    assert.match(NOT_POSTED_WORDS.setting_changed, /^the repository no longer posts/)
+    assert.equal(OWN_NOT_POSTED_WORDS.setting_changed, '`own_pull_requests` no longer says "post"')
+    assert.match(NOT_POSTED_WORDS.skipped, /author/)
+    assert.doesNotMatch(OWN_NOT_POSTED_WORDS.skipped, /author/)
+    for (const words of [NOT_POSTED_WORDS, OWN_NOT_POSTED_WORDS]) {
+      assert.match(words.paused, /paused/)
+      assert.match(words.unreadable, /could not be made/)
+    }
   })
 
   it('loses no fact', () => {

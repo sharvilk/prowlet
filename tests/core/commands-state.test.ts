@@ -2131,6 +2131,7 @@ describe('prowlet run --once', () => {
     ]
     for (const line of await lines()) assert.doesNotMatch(line, /failed/)
     failed(2, T0 - 7 * 24 * 60 * MIN)
+    failed(4, T0 - 24 * 60 * MIN - 1)
     for (const line of await lines()) assert.doesNotMatch(line, /failed/)
     failed(3, T0 - 60 * MIN)
     for (const line of await lines()) assert.match(line, / · 1 failed in the last 24 h/)
@@ -2150,7 +2151,7 @@ describe('prowlet run --once', () => {
     assert.equal(code, 0)
     assert.equal(
       out,
-      `pass: nothing new; review: acme/api#1 ${sha(0xa1).slice(0, 7)} reviewed, private draft left for you: 2 findings; the review found something to revise (review 4242)\n`,
+      `pass: nothing new; review: acme/api#1 ${sha(0xa1).slice(0, 7)} reviewed, private draft left for you: 2 findings; review 4242; the review found something to revise\n`,
     )
     assert.deepEqual(h.reviewed, ['acme/api#1'])
     const done = store.listJobs()[0]
@@ -2160,7 +2161,7 @@ describe('prowlet run --once', () => {
     assert.equal(details[0], '1 interrupted review put back in the queue') // before anything is asked of GitHub
     assert.deepEqual(details.slice(-2), [
       'review started',
-      'reviewed, private draft left for you: 2 findings; the review found something to revise (review 4242)',
+      'reviewed, private draft left for you: 2 findings; review 4242; the review found something to revise',
     ])
   })
 
@@ -2286,6 +2287,12 @@ describe('prowlet run --once', () => {
         out,
         `pass: nothing new; review: acme/api#1 failed: the review ran out of time${attempt === DEFAULT_RETRIES.claimAttempts ? '; given up' : '; it stays queued'}\n`,
       )
+      if (attempt < DEFAULT_RETRIES.claimAttempts) {
+        assert.equal(
+          store.listEvents(20).at(-1)?.detail,
+          'review failed, back in the queue: ran out of time',
+        )
+      }
     }
     const failed = store.listJobs()[0]
     assert.deepEqual(

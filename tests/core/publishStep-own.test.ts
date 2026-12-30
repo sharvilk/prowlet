@@ -262,6 +262,22 @@ describe('the publisher and an own pull request', () => {
   })
 })
 
+describe('the history line of an own pull request held back at the last look', () => {
+  it('names its own setting, not the repository’s', async () => {
+    const t = build(own({ ownPulls: 'post' }))
+    const { readPostSettings } = t.input
+    t.input.readPostSettings = async () => {
+      const read = await readPostSettings()
+      return read === null ? null : { ...read, ownPullRequests: 'private' }
+    }
+    assert.equal(
+      (await t.step()).note,
+      'nothing posted; the comments on your own pull request were held back: `own_pull_requests` no longer says "post"',
+    )
+    assert.deepEqual(methods(t), [])
+  })
+})
+
 describe('somebody else’s pull request', () => {
   it('is not touched by own_pull_requests', async () => {
     const t = build({

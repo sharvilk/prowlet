@@ -973,7 +973,7 @@ flow('activity, usage, settings', async ({ page, server }, step) => {
       const lead = await page.eval<string>(`${fold}.closest('td').innerText`)
       assert.match(lead, /reviewed, comments posted: 36 findings\s*More$/)
       // an earlier version's row keeps what became of the review beside its count
-      await has(page, 'review done: 2 findings; posted a Comment review as review 6554354000')
+      await has(page, 'review done: 2 findings; posted a Comment review as review 4243')
       await page.eval(`${fold}.querySelector('summary').focus()`)
       await page.press('Enter')
       assert.equal(await page.eval<boolean>(`${fold}.open`), true)

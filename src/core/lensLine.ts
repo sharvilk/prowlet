@@ -4,6 +4,7 @@
 
 import type { FileKind } from './fileKinds.js'
 import type { LensRecord } from './panelResult.js'
+import type { Unusable } from './passOutput.js'
 
 /** The passes of a large review, named for what they read. */
 export const PART_LABELS: Readonly<Record<string, string>> = {
@@ -15,6 +16,31 @@ export const PART_LABELS: Readonly<Record<string, string>> = {
 const UNUSABLE = 'answer could not be used'
 const UNREADABLE = 'could not be read'
 
+/** Why an answer, or an entry of it, could not be used, in the words a person reads. */
+const REASON_WORDS: Readonly<Record<Unusable, string>> = {
+  'not-json': 'it was not in the agreed form',
+  'not-an-object': 'it was not in the agreed form',
+  'no-findings-list': 'it had no list of findings',
+  'too-many-findings': 'it held too many findings',
+  'bad-finding': 'an entry was not a finding',
+  'missing-field': 'something was missing',
+  'bad-field': 'a part was not in the agreed form',
+  'unknown-severity': 'an unknown severity',
+  'unknown-category': 'an unknown category',
+  'duplicate-id': 'two findings had the same id',
+  'text-too-long': 'a text was too long',
+  'unstable-text': 'a text could not be cleaned safely',
+  'unsafe-text': 'a text was not safe to post',
+  'empty-text': 'a text was empty',
+  'bad-line': 'a line that is not in the change',
+  'path-not-in-diff': 'a file that is not in the change',
+}
+
+/** The words for a stored reason; one no version knows is said without its code. */
+const reasonWords = (reason: string | undefined): string =>
+  (REASON_WORDS as Readonly<Record<string, string | undefined>>)[reason ?? ''] ??
+  'an unknown reason'
+
 export const unfinishedLists = (count: number): string =>
   `${count} ${count === 1 ? 'list' : 'lists'} did not finish or ${UNREADABLE}`
 
@@ -25,9 +51,9 @@ export function lensWhy(record: LensRecord): string | null {
   const lost =
     record.leftOut === undefined
       ? null
-      : `${record.leftOut.count} ${findingsWord(record.leftOut.count)} ${UNREADABLE} (${record.leftOut.reason})`
+      : `${record.leftOut.count} ${findingsWord(record.leftOut.count)} ${UNREADABLE} (${reasonWords(record.leftOut.reason)})`
   if (!record.ran) {
-    if (record.unusable !== undefined) return `its ${UNUSABLE} (${record.unusable})`
+    if (record.unusable !== undefined) return `its ${UNUSABLE} (${reasonWords(record.unusable)})`
     return lost ?? record.why
   }
   const lists = record.unfinished === undefined ? null : unfinishedLists(record.unfinished)
@@ -133,8 +159,8 @@ export function unreadNotes(lenses: readonly NotedLens[]): string {
       if (lost === undefined && unusable === undefined) return []
       const said =
         lost === undefined
-          ? `${PASS_NAMES[lens]}'s ${UNUSABLE} (${unusable})`
-          : `${lost.count} ${findingsWord(lost.count)} of ${PASS_NAMES[lens]} ${UNREADABLE} (${lost.reason})`
+          ? `${PASS_NAMES[lens]}'s ${UNUSABLE} (${reasonWords(unusable)})`
+          : `${lost.count} ${findingsWord(lost.count)} of ${PASS_NAMES[lens]} ${UNREADABLE} (${reasonWords(lost.reason)})`
       if (lens === 'deep-trace') return [`; ${said}, so this review does not approve`]
       return [lost === undefined ? `; ${said}, so this review went on without it` : `; ${said}`]
     })
