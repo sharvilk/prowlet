@@ -17,6 +17,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window has one scroll: the page under the top bar moves as a whole, and no card, list, column or tab scrolls by
+  itself. Table headings and a pull request's tabs stay at the top, the Ask field at the foot, and a side column or a
+  list's preview that fits stays in view.
+- The window's side menu has more room between its rows and groups.
+- A pull request's page no longer calls a question rated major a major: "8 of the 51 questions are serious and would
+  have stopped an approval too." A finding about a file the change does not touch says so in a sentence of its own.
 - The history (`prowlet log`, the window's Activity and "Everything recorded") is written in plain words: each line says
   first what happened and what became of it, then the details. A review's id on GitHub follows the count, costs are
   "at API prices", a try is numbered from the second on, and reasons are words, not codes. Rows already stored stay as
