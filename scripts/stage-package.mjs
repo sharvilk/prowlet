@@ -11,10 +11,13 @@
 // The root package.json is `private`, which makes npm refuse to publish the root whatever the
 // script settings; the staged copy drops that flag, so only the staged folder can be published.
 // A staged folder is published as it is: run this immediately before `npm publish`.
+// The command refuses to stage while git does not track a file in a folder the package is copied or built from
+// (bin/, src/), or one of the files copied as they are: folders are copied from the disk, ignored files included.
 // --refuse-root  what `prepublishOnly` passes: stage, then exit 1 saying to publish the staged folder,
 //         so a publish from the repository root can never go out
 // --require-needles  fail when no private leak needles are configured (LEAK_SCAN_EXTRA or .leak-needles);
 //         see scripts/package-gate.mjs
+import { execFileSync } from 'node:child_process'
 import {
   cpSync,
   existsSync,
@@ -44,11 +47,57 @@ export function publicReadmePath(folder = root) {
   return existsSync(beside) ? beside : join(folder, 'README.md')
 }
 
-/** Stages the package into `out`; returns the gate's problems (empty when the folder may be published). */
-export function stage({ out, dist, env = process.env, requireNeedles = false }) {
+/** What the package is copied from, and `src/`, which `dist/` is built from. */
+const SOURCES = [
+  'bin',
+  'src',
+  'LICENSE',
+  'NOTICE',
+  'README.md',
+  'docs/public/README.md',
+  'package.json',
+]
+
+/** One problem per source file git does not track; throws where git cannot say, so nothing is staged unchecked. */
+function untrackedSources(folder = root) {
+  let listed
+  try {
+    // --others without an exclude option lists the ignored files too: they are copied like any other
+    listed = execFileSync('git', ['-C', folder, 'ls-files', '-z', '--others', '--', ...SOURCES], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+  } catch {
+    throw new Error('git cannot list the files it tracks here; stage from a git clone')
+  }
+  return (
+    listed
+      .split('\0')
+      // the Finder leaves this one in any folder it shows, and npm never packs it
+      .filter((path) => path !== '' && !/(?:^|\/)\.DS_Store$/.test(path))
+      .map(
+        (path) =>
+          `untracked: ${path} is not tracked by git: remove it, commit it, or stage from a fresh clone`,
+      )
+  )
+}
+
+/**
+ * Stages the package into `out`; returns the problems (empty when the folder may be published). `trackedOnly`, which
+ * the command always passes, refuses before anything is written while a source file is not tracked by git.
+ */
+export function stage({
+  out,
+  dist,
+  env = process.env,
+  requireNeedles = false,
+  trackedOnly = false,
+}) {
   // Refuse before anything is written when the private check cannot run.
   const needlesChecked = loadNeedles(env).length > 0
   if (requireNeedles && !needlesChecked) return [NO_NEEDLES_PROBLEM]
+  const untracked = trackedOnly ? untrackedSources() : []
+  if (untracked.length > 0) return untracked
   if (existsSync(out)) {
     const empty = readdirSync(out).length === 0
     if (!empty && !existsSync(join(out, MARKER))) {
@@ -122,7 +171,7 @@ if (
   try {
     const requireNeedles = args.includes('--require-needles')
     if (!requireNeedles && loadNeedles().length === 0) console.error(NEEDLES_NOT_CHECKED)
-    problems = stage({ out, dist, requireNeedles })
+    problems = stage({ out, dist, requireNeedles, trackedOnly: true })
   } catch (error) {
     console.error(`stage: ${error.message}`)
     process.exit(1)

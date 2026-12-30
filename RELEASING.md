@@ -11,13 +11,13 @@ npm command for a normal release. The pipeline is `.github/workflows/release.yml
                                                       │
                           git tag v<version> <merge sha>, pushed
                                                       │
- ci-gate (checks: read)         the latest run of each CI check on the tagged commit is a success, macOS included;
+ ci-gate (checks: read)         the latest GitHub Actions run of each CI check on the commit passed, macOS included;
                                 publish needs it
  release-gate (contents: read)  the `release` environment has the owner as its only required reviewer (self-review
                                 allowed), no admin bypass,
                                 one tag policy `v*.*.*` (scripts/check-release-gate.mjs); publish needs it
  verify   (contents: read)      tag = v + package.json version, commit is on main
-          runs the repo's code  leak scan of every tracked file, pnpm stage (check + package gate, needles required)
+          runs the repo's code  leak scan of every tracked file, pnpm check, then stage + package gate (needles required)
                                 npm pack .stage ─► tarball + SHA256SUMS + NOTES.md ─► artifact (7 days)
                                                       │
  publish  (environment: release, YOU APPROVE on GitHub; id-token: write; NO checkout, NO install)
@@ -100,11 +100,11 @@ Each of these stops the run before anything reaches npm:
 | Check | Where |
 | --- | --- |
 | The tag is `v` plus the version in `package.json`, and the tagged commit is on `main` | verify |
-| Every tracked file is free of the private needles (`scripts/leak-scan.mjs --require-needles`) | verify |
-| Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, through `pnpm stage` |
+| Every tracked file is free of the private needles, and no tracked JPEG or PNG carries metadata (`scripts/leak-scan.mjs --require-needles`) | verify |
+| Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, as the two halves of `pnpm stage`: `pnpm check` runs without the secret, only the staging gate has it |
 | `CHANGELOG.md` has a non-empty section for the version | verify |
 | The `release` environment has the owner as its only required reviewer, "Prevent self-review" off, no admin bypass, deployments limited to the one tag policy `v*.*.*` (a missing environment would let the job run unreviewed, and the approval is the only human step) | release-gate, which publish needs |
-| The artifact is exactly the tarball listed in `SHA256SUMS`, and its SHA-256 equals the hash verify computed after scanning it, so what is published is what was scanned | publish |
+| The artifact holds exactly `prowlet-<version>.tgz`, `SHA256SUMS` (one line, naming that tarball) and `NOTES.md`, checked before any npm runs, and the tarball's SHA-256 equals the hash verify computed after scanning it, so what is published is what was scanned | publish |
 | The tarball's own `package.json` is `prowlet`, not private, at the tag's version, with the repository URL of this repository | publish |
 | The registry answers a clean 404 for that version (any other answer, a 5xx or a timeout included, stops the run) | publish |
 | A version with a suffix (`-beta.3`) is published on `beta`, never with `--tag latest`; `latest` follows it only while `latest` is itself a beta | publish |
@@ -207,10 +207,18 @@ step only warns.
 Use this only when CI cannot publish (an outage of GitHub Actions or of trusted publishing) and a fix cannot wait. It
 carries **no provenance attestation**, so that version cannot prove which commit built it; say so in the GitHub release.
 
-1. On a clean checkout of the tagged commit on `main`, with the private needles in the gitignored `.leak-needles` file:
+1. In a fresh clone, never a working copy: folders are copied from the disk, with whatever files git does not know in
+   them. Check out the commit to release, one on `main`:
 
    ```bash
-   pnpm install --frozen-lockfile
+   git clone https://github.com/sharvilk/prowlet.git prowlet-release && cd prowlet-release
+   git checkout <sha of the commit>
+   pnpm install --frozen-lockfile --ignore-scripts
+   ```
+
+   Then put the private needles in the clone's gitignored `.leak-needles` file, and stage:
+
+   ```bash
    pnpm stage
    ```
 
@@ -233,6 +241,8 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | `the tagged commit is not on main` | The tag was pushed on a branch. Tag the merge commit on `main`. |
 | `package-gate: needles: no private leak needles configured` | The `LEAK_SCAN_EXTRA` secret is empty or missing. Set it (or, for a local `pnpm stage`, create the gitignored `.leak-needles`). |
 | `leak-scan: <path>:<line> matches a private needle` | A tracked file holds a private string. Reword it; never loosen the scan. |
+| `leak-scan: <path> holds <kind of part>` | A picture carries metadata or bytes that are not the picture. Take it out with the command in the scan's last line (`jpegtran -copy none` for a JPEG, `optipng -strip all` for a PNG) and commit that; saving the picture again on a Mac adds metadata. |
+| `leak-scan: <path> is a binary file of a kind this scan cannot read` | The tree may hold text, JPEG, PNG and WOFF2 files. Convert the picture (`sips -s format png`, then strip it), or keep the file out. |
 | `package-gate: leak: ...` | A planning id, a private pointer or the owner's name is in a file that would ship (the name is allowed only in `LICENSE`, `NOTICE` and the `author` field). Reword it; do not loosen the gate. |
 | `changelog-section: no "## [<version>]" section` or `... is empty` | `CHANGELOG.md` has no notes for the version. Fix it through a pull request and tag again. |
 | `the artifact is not exactly the tarball listed in SHA256SUMS` | The artifact was altered or has a stray file. Re-run the whole workflow. |
@@ -243,5 +253,7 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | `release-gate: ...` fails the **release-gate** job | The `release` environment lacks the owner as its only required reviewer, prevents self-review, allows admin bypass, or has a deployment policy other than the one tag `v*.*.*`. The message names the field; fix it in Settings, Environments, then re-run the job. `release-gate: ... answered HTTP ...` means the settings could not be read: re-run when GitHub answers. |
 | The publish job warns `latest still points at ...` | The version is published on `beta`, but the trusted publisher does not allow **npm dist-tag**. Allow it ([One-time setup](#one-time-setup)), or move the tag yourself: `npm dist-tag add prowlet@<version> latest`. |
 | `latest` is on an old version after a stable one shipped | Expected: once `latest` is a stable version, a beta never replaces it. Move it by hand only on purpose: `npm dist-tag add prowlet@<version> latest`. |
+| `stage: untracked: <path> is not tracked by git` | A file in `bin/` or `src/`, or one copied as it is, is not part of the commit. Remove it, commit it, or stage from a fresh clone. |
+| `stage: git cannot list the files it tracks here` | The folder is not a git clone (a downloaded source archive). Stage from a clone. |
 | `stage: ... is not a staging folder` | `.stage/` holds something that is not a staged package folder; the script will not delete it. Move it or pass `--out`. |
 | `npm error ... private` | You published from the repository root. Publish `.stage` instead. |

@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Security
+
+- A release publishes only from a folder that holds exactly the three files its build uploaded, with a checksum file
+  that names the package alone.
+- A release runs lint, the tests and the build without the private scan's secret in their environment.
+- CI and releases install dependencies with their install scripts off.
+- A release counts a CI check on its commit only when GitHub Actions posted it.
+- A release is also stopped by a private key header, or a token of more kinds, in any file of the package.
+- A JPEG or PNG in the repository that carries metadata (Exif, XMP, IPTC, a comment, a text chunk) fails the leak scan,
+  which names the command that takes it out. So does a binary file that is no JPEG, PNG or WOFF2 font.
+- A package is no longer staged while git does not track one of the files it would be made from.
+
 ### Added
 
 - When a review is held because a pass asked for a tool it may not use, its line in `prowlet log` and its pull request
@@ -27,6 +39,26 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `health.queue.failed` is unchanged.
 - One repository's Memory page has a row of figures: its notes, those given to reviews, the findings they set aside and
   the newest.
+
+### Fixed
+
+- A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
+- Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
+  that new commits arrived while the pull request was being read.
+- "Copy findings for the author" writes each finding as its comment on GitHub does: the sign and title, how it stands,
+  what happens, what would fix it, the diagram and the other places.
+- A code block that follows a list in a finding no longer shows a backslash on GitHub.
+- A request for changes is no longer taken back on a review of the base branch the pull request had before it was
+  retargeted. PRowlet reads the commit again for the new base, once, and that review takes the request back or leaves
+  it. A request whose review was kept before this version needs a new review to be taken back.
+- The Approved list no longer calls a dismissed approval open after PRowlet approved the same commit again.
+- `prowlet review` queues an approved commit again once PRowlet's approval of it was dismissed, by GitHub or by you.
+  Every approval gate runs again.
+
+## [0.1.0-beta.30] - 2026-12-29
+
+### Changed
+
 - A pull request a bot opened (Dependabot, an agent app) is now reviewed when it asks for your review. From the
   repository it is posted or drafted as a member's would be; from a fork it stays with you. PRowlet never approves one.
   `authors` in `[skip]` leaves a bot out. Those left alone before are looked at once more: the ones that already asked at
@@ -59,18 +91,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
-- Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
-  that new commits arrived while the pull request was being read.
-- "Copy findings for the author" writes each finding as its comment on GitHub does: the sign and title, how it stands,
-  what happens, what would fix it, the diagram and the other places.
-- A code block that follows a list in a finding no longer shows a backslash on GitHub.
-- A request for changes is no longer taken back on a review of the base branch the pull request had before it was
-  retargeted. PRowlet reads the commit again for the new base, once, and that review takes the request back or leaves
-  it. A request whose review was kept before this version needs a new review to be taken back.
-- The Approved list no longer calls a dismissed approval open after PRowlet approved the same commit again.
-- `prowlet review` queues an approved commit again once PRowlet's approval of it was dismissed, by GitHub or by you.
-  Every approval gate runs again.
 - The owl on an empty list has its eyes.
 - An approved pull request with new commits, or one PRowlet has not looked at again, counts as still open over the
   Approved list.
