@@ -45,8 +45,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Fixed
 
 - When a rule that left pull requests out goes (an author or label taken off `[skip]`, team requests turned on, or a
-  rule a new version drops), those nothing has happened on since go to the backlog. Before, every one was queued, so the
-  first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
+  rule a new version drops), those nothing has happened on since wait in the backlog, and a new commit queues one. Before,
+  every one was queued, so the first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.
 - A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
 - Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
   that new commits arrived while the pull request was being read.
