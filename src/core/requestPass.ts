@@ -32,6 +32,7 @@ import {
   givesUp,
   nextRefusedCheck,
   requestStandingFromRecord,
+  takeBackWhy,
   sameBase,
   settleIfGone,
 } from './changeRequests.js'
@@ -146,12 +147,13 @@ async function evidenceOf(
       scanHeld:
         scanHeldAt(env.store.listReviewRecords(row.repo, row.number), pull.headSha) !== null,
     }
-    const own = standing.fixed === 0
-    if (!mayTakeBack(facts)) return { requesting: true, own }
+    const own = takeBackWhy(standing) === 'owner_dismissed'
+    const later = standing.later === undefined ? {} : { later: true as const }
+    if (!mayTakeBack(facts)) return { requesting: true, own, ...later }
     // nor on a commit that a review already on the pull request says the scan matched
     const seen = await findViewerReviews(env.http, row.repo, row.number, env.login, pull.headSha)
     const scanHeld = seen.scanHeld || seen.pending.kind === 'unreadable'
-    return { requesting: !mayTakeBack({ ...facts, scanHeld }), own }
+    return { requesting: !mayTakeBack({ ...facts, scanHeld }), own, ...later }
   } catch {
     return 'none'
   }

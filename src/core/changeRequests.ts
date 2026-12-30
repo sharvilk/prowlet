@@ -15,14 +15,14 @@
 //   closed, not merged                 kept (it cannot merge); clear on a fix or your dismissal; after it has stayed
 //                                      closed for the retention time, settle the row and leave the review on GitHub
 //   told to stop (setting off, skip)   clear (stopped); settings unreadable: wait
-//   the newest review lets go          clear (fixed, or owner_dismissed when it is the request's own review): see
-//                                      `mayTakeBack`
+//   the newest review lets go          clear (fixed; can_follow when a later review answers that what is left can
+//                                      follow; owner_dismissed for your dismissals alone): see `mayTakeBack`
 //   the head moved                     one re-review of the new head, after the quiet wait
 //   otherwise                          keep
 
 import { dismissalReach, fingerprintOf, keyOfKept } from './earlierFindings.js'
-import { requests } from './changeRequest.js'
-import type { RequestLevels } from './changeRequest.js'
+import { canFollow, requests } from './changeRequest.js'
+import type { Candidate, RequestLevels } from './changeRequest.js'
 import { SEVERITIES, isSecurityFinding } from './findings.js'
 import { liveDismissals } from './findingDismissals.js'
 import type { HeadMoveReview } from './headMoves.js'
@@ -224,11 +224,35 @@ export function findOrphanRequest(
   }
 }
 
-/** How the findings a request rests on stand: how many are still open, and how many were settled by a cited fix. */
-export type RequestStanding = { open: number; fixed: number }
+/**
+ * How the findings a request rests on stand: how many are still open, how many were settled by a cited fix, and, when
+ * there are any, how many are still there but were answered "it can follow after the merge".
+ */
+export type RequestStanding = { open: number; fixed: number; later?: number }
 
-/** One finding key's state: answered fixed with a founded citation, set aside (dismissed by the owner or by a note), or still in force. */
-type KeyState = 'fixed' | 'aside' | 'open'
+/** One finding key's state: answered fixed with a founded citation, set aside (dismissed by the owner or by a note), answered "it can follow", or still in force. */
+type KeyState = 'fixed' | 'aside' | 'later' | 'open'
+
+/** What the "it can follow" rule reads of one finding of a review. */
+type Answerable = Pick<Candidate, 'mustFix'> & {
+  id: string
+  /** The finding it was linked to as one problem. */
+  sameAs?: string | null | undefined
+}
+
+/**
+ * Whether the answer "it can follow" lets a listed problem go: every finding of that key, and every finding linked to
+ * one of them as the same problem, was answered so. One of them with no answer, or with "it must be fixed", keeps it.
+ */
+function answeredLater(found: readonly Answerable[], all: readonly Answerable[]): boolean {
+  if (found.length === 0) return false
+  const ids = new Set(found.map((finding) => finding.id))
+  const to = new Set(found.flatMap((finding) => (finding.sameAs == null ? [] : [finding.sameAs])))
+  const linked = all.filter(
+    (finding) => to.has(finding.id) || (finding.sameAs != null && ids.has(finding.sameAs)),
+  )
+  return [...found, ...linked].every(canFollow)
+}
 
 /**
  * What one review shows that decides whether a standing request may be taken back. The publish step fills it from the
@@ -296,12 +320,14 @@ export function deepReadFailed(record: Partial<Pick<StoredReviewRecord, 'lenses'
 
 function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState): RequestStanding {
   const standing = { open: 0, fixed: 0 }
+  let later = 0
   for (const key of keys) {
     const state = stateOf(key)
     if (state === 'open') standing.open++
     else if (state === 'fixed') standing.fixed++
+    else if (state === 'later') later++
   }
-  return standing
+  return later === 0 ? standing : { ...standing, later }
 }
 
 /**
@@ -314,6 +340,9 @@ function standingOf(keys: readonly string[], stateOf: (key: string) => KeyState)
  *   answers (`coverage.answeredFixed`) name it as fixed with a founded citation. A finding that merely stops appearing
  *   (a review that never asked about it, a record that lost it) is not settled: the request stays and the owner can
  *   dismiss it.
+ * A finding a LATER review still lists is let go too when its answer to "must this be fixed before merging?" is "it can
+ * follow" (the answer "it must" is only replaced after something the finding is about has changed). The request's own
+ * record lets nothing go that way: nothing was looked at since.
  * Everything else leaves it open: still in the record (confirmed, unverified, a question, refuted, below the level),
  * a record whose follow-up did not run, the request's own record (nothing was checked since), a finding that is gone while a
  * dismissal stands but the record was not checked (a review that still reached it would have kept it, set aside). A request
@@ -349,15 +378,16 @@ export function requestStandingFromRecord(
         ? 'fixed'
         : 'open'
     }
-    const allAside = found.every((finding) => setAside(finding, dismissal, noteIds))
-    return allAside ? 'aside' : 'open'
+    if (found.every((finding) => setAside(finding, dismissal, noteIds))) return 'aside'
+    return record.jobId !== row.jobId && answeredLater(found, record.findings) ? 'later' : 'open'
   })
 }
 
 /**
  * How the findings the request rests on stand in the review that is being published: `fixed` for an earlier finding the
- * follow-up check answered fixed with a founded citation, `aside` for one the owner's dismissal or a note set aside, open
- * for everything else (still there, not asked about, not mentioned). No keys is never settled.
+ * follow-up check answered fixed with a founded citation, `aside` for one the owner's dismissal or a note set aside,
+ * `later` for one still there and answered "it can follow", open for everything else (still there with no such answer,
+ * not asked about, not mentioned). No keys is never settled.
  */
 export function requestStandingFromPanel(
   row: Pick<StoredChangeRequest, 'findingKeys'> & Partial<Pick<StoredChangeRequest, 'fixedKeys'>>,
@@ -371,9 +401,20 @@ export function requestStandingFromPanel(
       fingerprintOf(finding.path, finding.category, finding.title),
     ),
   )
-  return standingOf(row.findingKeys, (key) =>
-    fixed.has(key) ? 'fixed' : aside.has(key) ? 'aside' : 'open',
-  )
+  const all = [panel.blocking, panel.dropped, panel.nits]
+    .flatMap((list) => list ?? [])
+    .map((finding) => ({
+      id: finding.id,
+      sameAs: finding.sameAs ?? finding.examiner?.sameAs,
+      mustFix: finding.mustFix,
+      key: fingerprintOf(finding.path, finding.category, finding.title),
+    }))
+  return standingOf(row.findingKeys, (key) => {
+    if (fixed.has(key)) return 'fixed'
+    if (aside.has(key)) return 'aside'
+    const found = all.filter((finding) => finding.key === key)
+    return answeredLater(found, all) ? 'later' : 'open'
+  })
 }
 
 /**
@@ -403,11 +444,16 @@ export function fixedKeysAfter(
 }
 
 /** Why PRowlet takes a request back. */
-export type ClearWhy = 'fixed' | 'owner_dismissed' | 'stopped'
+export type ClearWhy = 'fixed' | 'owner_dismissed' | 'can_follow' | 'stopped'
+
+/** Why a review takes the request back, from how its findings stand once nothing holds it. */
+export const takeBackWhy = (standing: RequestStanding): Exclude<ClearWhy, 'stopped'> =>
+  standing.later !== undefined ? 'can_follow' : standing.fixed > 0 ? 'fixed' : 'owner_dismissed'
 
 const REASON_OF: Readonly<Record<ClearWhy, RequestWithdrawReason>> = {
   fixed: 'request_fixed',
   owner_dismissed: 'request_owner_dismissed',
+  can_follow: 'request_can_follow',
   stopped: 'request_stopped',
 }
 
@@ -417,6 +463,8 @@ export const CLEARED_LINES: Readonly<Record<ClearWhy, string>> = {
     'PRowlet took back its request for changes: the new commit no longer has the problems it listed',
   owner_dismissed:
     'PRowlet took back its request for changes: you dismissed the findings it rested on',
+  can_follow:
+    'PRowlet took back its request for changes: what is left of the problems it listed can follow after the merge',
   stopped:
     'PRowlet took back its request for changes: it was told to stop requesting changes on this pull request',
 }
@@ -437,7 +485,7 @@ export type RequestStepFacts = {
    * What the newest review record of the pull request shows, or `none` when it shows nothing that can be relied on (no
    * record, an unreadable one, a record of another commit). `own` is the record of the request's own review.
    */
-  evidence: 'none' | { requesting: boolean; own: boolean }
+  evidence: 'none' | { requesting: boolean; own: boolean; later?: true }
   /** The pull request's head has been its head for the quiet wait. */
   headSettled: boolean
   /** The pull request has stayed closed, not merged, for the retention time. */
@@ -455,6 +503,9 @@ export type RequestStep =
   | { kind: 're_review' }
   | { kind: 'keep' }
 
+const clearWhy = (evidence: { own: boolean; later?: true }): ClearWhy =>
+  evidence.later === true ? 'can_follow' : evidence.own ? 'owner_dismissed' : 'fixed'
+
 /** One row's step: the first condition that matches decides. Pure. */
 export function decideRequestStep(f: RequestStepFacts): RequestStep {
   if (f.row.state === 'writing') return { kind: 'reconcile' }
@@ -464,8 +515,7 @@ export function decideRequestStep(f: RequestStepFacts): RequestStep {
   if (f.pull.state === 'closed') {
     // a closed pull request cannot merge, so closing it takes nothing back
     if (f.evidence !== 'none' && !f.evidence.requesting) {
-      const why = f.evidence.own ? 'owner_dismissed' : 'fixed'
-      return { kind: 'clear', why, reReviewAfter: false }
+      return { kind: 'clear', why: clearWhy(f.evidence), reReviewAfter: false }
     }
     return f.closedTooLong === true ? { kind: 'settle', why: 'closed' } : { kind: 'keep' }
   }
@@ -479,7 +529,7 @@ export function decideRequestStep(f: RequestStepFacts): RequestStep {
     if (f.evidence.own && moved && !f.pull.draft && !f.headSettled) {
       return { kind: 'wait', reason: 'quiet' }
     }
-    return { kind: 'clear', why: f.evidence.own ? 'owner_dismissed' : 'fixed', reReviewAfter }
+    return { kind: 'clear', why: clearWhy(f.evidence), reReviewAfter }
   }
   if (!moved) return { kind: 'keep' }
   if (f.pull.draft) return { kind: 'wait', reason: 'draft' }

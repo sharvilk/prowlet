@@ -4050,7 +4050,10 @@ describe('runPanel: the refuter’s verdicts', () => {
           assert.notEqual(decisionOf(panel, false, 'lens', mode).kind, 'approve', mode)
         }
         assert.equal(requestedOf(panel), 0)
-        const inCode = await run('major', '"verdict":"confirmed","rests_on":"code",')
+        const inCode = await run(
+          'major',
+          '"verdict":"confirmed","rests_on":"code","must_fix":true,"must_fix_kind":"people",',
+        )
         assert.equal(requestedOf(inCode), 1, 'control: the confirmed major asks at these levels')
       })
 

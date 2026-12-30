@@ -282,7 +282,7 @@ type Shared = {
   /** How many times the owner has asked for a review of this head again (0 or absent: the first review); the marker carries it and the body says it is a second look. */
   again?: number
   /** PRowlet took back its own earlier request for changes just before this review: the body says so first. */
-  tookBack?: true
+  tookBack?: true | 'can_follow'
   job: { repo: string; number: number; head: string }
   findings: PublishFindings
   lensesRan: readonly string[]
@@ -1229,7 +1229,7 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isText(repo) || !isCount(number) || !isText(head)) return null
     const asks = again === undefined ? 0 : again
     if (typeof asks !== 'number') return null
-    if (tookBack !== undefined && tookBack !== true) return null
+    if (tookBack !== undefined && tookBack !== true && tookBack !== 'can_follow') return null
     if (!isText(reviewedHead) || markerFor(reviewedHead, asks) === null) return null
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
@@ -1394,7 +1394,7 @@ function readInput(given: PublishInput): ReadInput | null {
       },
       reviewedHead,
       again: asks,
-      ...(tookBack === true ? { tookBack: true as const } : {}),
+      ...(tookBack === true || tookBack === 'can_follow' ? { tookBack } : {}),
       job: { repo, number, head },
       findings: {
         blocking: groups.blocking,

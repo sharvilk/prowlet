@@ -397,6 +397,7 @@ export const REQUEST_ADOPTED_EPISODE = 'request_adopted:'
 export const CHANGE_REQUEST_SETTLED = [
   'fixed',
   'owner_dismissed',
+  'can_follow',
   'stopped',
   'closed',
   'merged',

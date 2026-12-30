@@ -125,7 +125,7 @@ export type ReviewTextInput = {
   merged: { laterHead: boolean } | null
   askedAgain: boolean
   /** This review also takes back an earlier request for changes. */
-  tookBack: boolean
+  tookBack: boolean | 'can_follow'
   fixFirst: readonly TextFinding[]
   /** Questions that have to be answered before merging: they could not be settled, so none of them is a fix. */
   toAnswer: readonly TextFinding[]
@@ -757,6 +757,12 @@ function mergedLead(input: ReviewTextInput): (string | null)[] {
   ]
 }
 
+const TOOK_BACK_LINES = {
+  gone: 'The earlier request for changes is taken back: the problems it listed are not in this commit.',
+  later:
+    'The earlier request for changes is taken back: what is left of the problems it listed can follow after the merge.',
+}
+
 function lead(input: ReviewTextInput): string {
   const sentences =
     input.result === 'changes_requested' || input.result === 'request_stands'
@@ -774,9 +780,7 @@ function lead(input: ReviewTextInput): string {
       : `${readInPart(input.read)}.`
   return [
     input.askedAgain ? 'Reviewed again, as asked.' : null,
-    input.tookBack
-      ? 'The earlier request for changes is taken back: the problems it listed are not in this commit.'
-      : null,
+    input.tookBack === false ? null : TOOK_BACK_LINES[input.tookBack === true ? 'gone' : 'later'],
     ...sentences,
     amount,
   ]

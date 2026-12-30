@@ -28,6 +28,7 @@ export type RequestNow = {
 export const SETTLED_WORDS: Readonly<Record<ChangeRequestSettled, string>> = {
   fixed: 'the problems it listed are no longer in the pull request',
   owner_dismissed: 'you dismissed the findings it rested on',
+  can_follow: 'what was left of the problems it listed can follow after the merge',
   stopped: 'PRowlet was told to stop requesting changes on this pull request',
   closed: 'the pull request was closed without merging',
   merged: 'the pull request was merged',

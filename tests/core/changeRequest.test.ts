@@ -31,6 +31,7 @@ const cand = (over: Partial<Candidate> = {}): Candidate => ({
   severity: 'blocker',
   category: 'correctness',
   verdict: 'confirmed',
+  mustFix: { must: true },
   ...over,
 })
 

@@ -53,6 +53,7 @@ import {
   sameBase,
   lookOwnRequestReview,
   requestStandingFromPanel,
+  takeBackWhy,
 } from './changeRequests.js'
 import type { ClearResult, ClearWhy } from './changeRequests.js'
 import { dismissalReach, fingerprintOf } from './earlierFindings.js'
@@ -1552,6 +1553,13 @@ function recorded(
   }
 }
 
+/** How a review took the request back: its problems are gone, or what is left of them can follow. */
+type TookBack = 'gone' | 'can_follow'
+
+/** The history sentence of a review that took PRowlet's own request for changes back because what is left can follow. */
+const TOOK_BACK_LATER_EVENT =
+  'took back its request for changes: what is left of the problems it listed can follow after the merge'
+
 /** The history sentence of a review that took PRowlet's own request for changes back first. */
 const TOOK_BACK_EVENT =
   'took back its request for changes: this commit no longer has the problems it listed'
@@ -1685,7 +1693,7 @@ async function takeBackRequest(
   input: PublishStepInput,
   /** Set to what this review answered fixed, for the caller to keep once the review's outcome is known. */
   fixed: { keep?: { row: StoredChangeRequest; keys: readonly string[] } },
-): Promise<boolean> {
+): Promise<false | TookBack> {
   const { requests, job } = input
   if (requests === undefined || input.dry) return false
   try {
@@ -1729,17 +1737,16 @@ async function takeBackRequest(
       job.headSha,
     )
     if (seen.scanHeld || seen.pending.kind === 'unreadable') return false
-    const done =
-      (await requests.clear(row, standing.fixed > 0 ? 'fixed' : 'owner_dismissed')).kind ===
-      'cleared'
+    const done = (await requests.clear(row, takeBackWhy(standing))).kind === 'cleared'
+    const later = standing.later !== undefined
     if (done) {
       try {
-        requests.tookBack(TOOK_BACK_EVENT)
+        requests.tookBack(later ? TOOK_BACK_LATER_EVENT : TOOK_BACK_EVENT)
       } catch {
         // the history line is a record, not a gate: the request is already taken back
       }
     }
-    return done
+    return done ? (later ? 'can_follow' : 'gone') : false
   } catch {
     return false
   }
@@ -2478,7 +2485,7 @@ async function liveEffect(
   input: PublishStepInput,
   planned: Plan,
   trace: Trace,
-  tookBack: boolean,
+  tookBack: false | TookBack,
 ): Promise<PublishStepResult> {
   const { job, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
@@ -2530,7 +2537,7 @@ async function liveEffect(
     ...(heldByReading(input, p) === null ? {} : { requestStill: true as const }),
     ...(p.heldBy === undefined ? {} : { heldBy: p.heldBy }),
     again: job.asked,
-    ...(tookBack ? { tookBack: true as const } : {}),
+    ...(tookBack === false ? {} : { tookBack: tookBack === 'gone' ? (true as const) : tookBack }),
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
@@ -2932,11 +2939,11 @@ async function decideAndWrite(input: PublishStepInput): Promise<PublishStepResul
     let p = await plan(input)
     // The review is decided first, with the request still standing: only a review that goes out on its findings can take
     // the request back, and then it is decided again so it can approve in the same breath.
-    let tookBack = false
+    let tookBack: false | TookBack = false
     const fixed: Parameters<typeof takeBackRequest>[1] = {}
-    if (!input.dry && !p.own && goesOutOnItsFindings(p) && (await takeBackRequest(input, fixed))) {
-      tookBack = true
-      p = await plan(input)
+    if (!input.dry && !p.own && goesOutOnItsFindings(p)) {
+      tookBack = await takeBackRequest(input, fixed)
+      if (tookBack !== false) p = await plan(input)
     }
     const found = {
       ...(p.scan === undefined ? {} : { scan: p.scan }),

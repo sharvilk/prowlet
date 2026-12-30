@@ -3248,7 +3248,7 @@ describe('a new finding takes in one earlier finding at most', () => {
 
 /** Findings the earlier review confirmed, so a request for changes may rest on them. */
 const confirmedOf = (...records: Partial<KeptFinding>[]): EarlierFinding[] => {
-  const findings = records.map((over) => keptOf(over))
+  const findings = records.map((over) => keptOf({ mustFix: { must: true, why: '' }, ...over }))
   const record = { findings, coverage: VERDICTS_KEPT }
   return joinLinkedEarlier(earlierFindingsOf(record), record)
 }
