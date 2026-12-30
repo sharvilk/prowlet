@@ -56,6 +56,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A file Claude Code returned only in part, because it was too long for one Read, no longer counts as read in full: only
+  the lines that came back count.
 - When a rule that left pull requests out goes (an author or label taken off `[skip]`, team requests turned on, or a
   rule a new version drops), those nothing has happened on since go to the backlog. Before, every one was queued, so the
   first start of 0.1.0-beta.30 could begin a review of each old pull request of a bot.

@@ -12,13 +12,13 @@
 //     - more than READ_PASS_MAX_FILES files are unread    (not a handful)
 //     - one unread file is not a document or a test       (the pass could not clear the guard)
 //     - one unread file can never be covered              (a link, a submodule, a binary)
-//     - one unread file changes a line past line 2000     (one Read of lines 1 to 2000 would not cover it)
+//     - one unread file needs more windows than are asked  (see readWindows.ts)
 //
 // This is a heuristic on paths, modes and a text check, and it is stricter on purpose. Every changed line of every
 // file is in every lens's diff; the pass only stands in for the unchanged rest of an unread file, which is why a
 // wrong guess costs little. The pass decides only whether a file counts as read; it never adds a finding, and a
 // file counts only when the coverage proof (coverage.ts) says a successful Read covered every changed hunk of it.
-// The file itself may be much longer than 2000 lines: only its changed lines have to lie within the first 2000.
+// A file one Read cannot return whole is asked for by the ranges that changed.
 //
 // A document is a Markdown, reStructuredText or AsciiDoc file (or one of the plain-text names for a readme,
 // changelog, changes or history file), with no path segment `commands`, `agents`, `rules`, `prompts` or `skills`
