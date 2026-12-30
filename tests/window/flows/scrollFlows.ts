@@ -202,7 +202,38 @@ export const SCROLL_STATES: State[] = [
   },
 ]
 
-export async function problemsAt(page: Page, width: number, height: number): Promise<string[]> {
+/**
+ * The side column of a page scrolled to its end: one that fits under what sticks at the top is still there, whole; one
+ * that does not fit goes with the page. Null when the screen has no side column beside its main one, or does not scroll.
+ */
+const SIDE_AT_END = `(() => {
+  const main = document.getElementById('screen')
+  const side = main.querySelector('.column-side')
+  const column = main.querySelector('.column-main')
+  if (!side || !column || side.getClientRects().length === 0 || side.offsetLeft <= column.offsetLeft) return null
+  if (main.scrollHeight <= main.clientHeight + 1) return null
+  const was = main.scrollTop
+  main.scrollTop = main.scrollHeight
+  const stuck = main.querySelector('.pr-tabrow')?.offsetHeight ?? 0
+  const top = main.getBoundingClientRect().top
+  // what the column holds, whether or not the column itself is stretched beside the main one
+  const box = side.firstElementChild.getBoundingClientRect()
+  const height = side.lastElementChild.getBoundingClientRect().bottom - box.top
+  const fits = height + stuck <= main.clientHeight - 8
+  main.scrollTop = was
+  return { fits, above: Math.round(top + stuck - box.top) }
+})()`
+
+export async function sideProblems(page: Page): Promise<{ fits: boolean; above: number } | null> {
+  return page.eval(SIDE_AT_END)
+}
+
+export async function problemsAt(
+  page: Page,
+  width: number,
+  height: number,
+  stayed: Set<string>,
+): Promise<string[]> {
   await page.viewport(width, height)
   const out: string[] = []
   for (const state of SCROLL_STATES) {
@@ -210,6 +241,12 @@ export async function problemsAt(page: Page, width: number, height: number): Pro
     await sleep(100)
     for (const problem of await page.eval<string[]>(PROBLEMS_OF_SCROLL))
       out.push(`${state.name}: ${problem}`)
+    const side = await sideProblems(page)
+    if (side?.fits === true) {
+      stayed.add(state.name)
+      if (side.above > 1)
+        out.push(`${state.name}: the side column fits, yet ${side.above} px of it scrolled away`)
+    }
     await state.close?.(page)
   }
   return out
@@ -232,11 +269,28 @@ export function scrollFlows(flow: Register): void {
       await signIn(page, full)
       await step("only the page's main part scrolls, at five window sizes", async () => {
         const found: string[] = []
+        const stayed = new Set<string>()
         for (const [width, height] of SCROLL_SIZES)
-          for (const problem of await problemsAt(page, width, height))
+          for (const problem of await problemsAt(page, width, height, stayed))
             found.push(`${width}x${height} ${problem}`)
         if (found.length > 0) console.log(found.map((f) => `      ${f}`).join('\n'))
         assert.equal(found.length, 0, `${found.length} problems, the first: ${found[0]}`)
+        // and the check of the side column had long pages of every kind to look at
+        assert.ok(stayed.size >= 6, `side columns that stayed in view: ${[...stayed].join(', ')}`)
+      })
+      await step('a live update moves neither the page nor the side column', async () => {
+        await page.viewport(1440, 900)
+        await show(page, pull(SCROLL_PULLS.asked))
+        const where = `(() => {
+          const main = document.getElementById('screen')
+          return [main.scrollTop, Math.round(main.querySelector('.column-side').getBoundingClientRect().top)]
+        })()`
+        await page.eval(`document.getElementById('screen').scrollTop = 900`)
+        await sleep(100)
+        const before = await page.eval<number[]>(where)
+        await page.click('#refresh')
+        await sleep(600)
+        assert.deepEqual(await page.eval<number[]>(where), before)
       })
     } finally {
       // the session cookie is one for every port: sign in to the flows' own server again

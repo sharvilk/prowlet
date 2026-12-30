@@ -2033,6 +2033,14 @@ a.strip-cell:focus-visible {
   gap: 10px;
   min-width: 0;
 }
+.column-side {
+  align-self: start;
+}
+/* app.js marks a side column that fits in the page's view: it stays there while the page scrolls past it */
+.column-side.stays {
+  position: sticky;
+  top: 0;
+}
 @media (max-width: 899px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);

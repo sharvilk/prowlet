@@ -392,6 +392,30 @@ function placeField(element, place) {
   element.scrollLeft = place.left
 }
 
+/**
+ * Lets the side column stay in view while the page scrolls, where it stands beside the main column and is no higher than
+ * what is left of the page under a pull request's tabs; a higher one goes with the page. It never scrolls by itself.
+ */
+function fitSide() {
+  const side = screen.querySelector('.column-side')
+  const main = screen.querySelector('.column-main')
+  if (side === null || main === null) return
+  const stuck = screen.querySelector('.pr-tabrow')?.offsetHeight ?? 0
+  const stays =
+    side.offsetLeft > main.offsetLeft && side.offsetHeight + stuck <= screen.clientHeight - 8
+  side.classList.toggle('stays', stays)
+  side.style.top = stays ? `${stuck}px` : ''
+}
+// what a screen holds changes its height without a redraw (a fold opened, a window resized)
+const sideWatch = new window.ResizeObserver(() => fitSide())
+function watchSide() {
+  sideWatch.disconnect()
+  sideWatch.observe(screen)
+  const side = screen.querySelector('.column-side')
+  if (side !== null) sideWatch.observe(side)
+  fitSide()
+}
+
 /** Marks a preview that does not fit under the top of the page, so that it says where the rest is. */
 function fitPreview() {
   const preview = screen.querySelector('.preview')
@@ -445,6 +469,7 @@ function show(nodes, { moveFocus }) {
   placeFolds(folds)
   if (!moveFocus) screen.scrollTop = top
   placeAskScroll(scrolled)
+  watchSide()
   fitPreview()
   markBusy()
   if (moveFocus) {
