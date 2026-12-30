@@ -176,28 +176,6 @@ a.pbtn {
 }
 
 /* Usage: the strip of periods, the cost chart, tokens by pass, the limits and the attempts */
-.usage-strip {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.usage-strip .strip-cell p {
-  margin: 0;
-}
-.strip-tokens {
-  display: block;
-}
-.usage-strip > .average {
-  padding: var(--space-14) var(--space-16);
-}
-.usage-strip .strip-cell {
-  white-space: normal;
-}
-.strip-cell .kpi-n {
-  margin-left: var(--space-8);
-  color: var(--text-2);
-  font-size: 11.5px;
-}
 .cost-card {
   flex: none;
 }
@@ -565,12 +543,6 @@ dialog.palette .palette-keys {
 }
 
 /* Memory */
-.mem-totals {
-  padding-top: var(--space-12);
-}
-.mem-totals strong {
-  color: var(--text);
-}
 .mem-repos td {
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -730,12 +702,6 @@ dialog.palette .palette-keys {
   flex: none;
 }
 @media (max-width: 560px) {
-  .usage-strip {
-    flex-wrap: wrap;
-  }
-  .usage-strip > .strip-cell {
-    flex-basis: 45%;
-  }
 }
 
 /* Home's chart is shorter so its right rail fits a 900 px window. */

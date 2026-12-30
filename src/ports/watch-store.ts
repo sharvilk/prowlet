@@ -79,7 +79,6 @@ import type {
   QueuedJob,
   RepoKey,
   Source,
-  SkipReason,
   StoredCheck,
   StoredEvent,
   StoredPassUsage,
@@ -1798,25 +1797,6 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     // A check being read again is `pending`, without its reason, until the read ends: it is left out for that moment.
-    listSkippedRequests(reason: SkipReason, since: number, limit: number) {
-      const where = `FROM pr_checks WHERE verdict = 'skipped' AND reason = ? AND checked_at >= ?
-         AND (seen_updated_at IS NOT NULL OR request_at IS NOT NULL)`
-      return {
-        total:
-          (get(`SELECT COUNT(*) AS n ${where}`, reason, since)?.['n'] as number | undefined) ?? 0,
-        rows: all(
-          `SELECT repo, number, checked_at ${where} ORDER BY checked_at DESC, repo, number DESC LIMIT ?`,
-          reason,
-          since,
-          Math.max(0, Math.floor(limit)),
-        ).map((r) => ({
-          repo: r['repo'] as string,
-          number: r['number'] as number,
-          checkedAt: r['checked_at'] as number,
-        })),
-      }
-    },
-
     listPullsBy(author: string): string[] {
       return all(
         'SELECT DISTINCT repo, number FROM jobs WHERE author = ? COLLATE NOCASE',

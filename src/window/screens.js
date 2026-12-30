@@ -8,13 +8,13 @@ import {
   ATTEMPT_WORDS,
   limitEndWords,
   clockWords,
+  compact,
   dollars,
   githubUrl,
   h,
   kindTag,
   LIST_HREF,
   number,
-  OLDER_NOT_SHOWN,
   parseAction,
   plural,
   pullHref,
@@ -24,9 +24,10 @@ import {
   shortFigure,
   ownerless,
 } from './render.js'
-import { chartCard } from './home.js'
+import { chartCard, rowAge } from './home.js'
 import { icon } from './icons.js'
-import { card, chip, columns, emptyList, pageHead, pills, tabTrack, valueBar } from './parts.js'
+import { PASS_WORDS } from './pull.js'
+import { card, chip, columns, emptyList, pageHead, pills, tabTrack, strip } from './parts.js'
 
 // ---------------------------------------------------------------------------------------------
 // Activity
@@ -199,7 +200,6 @@ const tagTone = (row, chipName) => {
 }
 
 /** The bar colour of a filter's share in "What it was". */
-const KIND_BAR = { posts: 'green', approvals: 'green', holds: 'amber', failures: 'pink' }
 
 function activityTable(doc, now, groups) {
   return h(
@@ -246,31 +246,26 @@ function activityTable(doc, now, groups) {
   )
 }
 
-/** How many of the rows read each filter stands for, the most first. */
-function whatItWas(all) {
-  const kinds = ACTIVITY_CHIPS.map(([name, label]) => ({
-    name,
-    label,
-    count: all.filter((a) => chipOfRow(a) === name).length,
-  }))
-    .filter((k) => k.count > 0)
-    .sort((a, b) => b.count - a.count)
-  const top = Math.max(0, ...kinds.map((k) => k.count))
-  return card(
-    { id: 'act-what-h', title: 'What it was', aside: `the ${number(all.length)} rows read` },
-    h(
-      'ul',
-      { class: 'sharebars' },
-      kinds.map((k) =>
-        h(
-          'li',
-          { class: 'sharebar' },
-          h('span', { class: 'cut' }, k.label),
-          valueBar(k.count, top, KIND_BAR[k.name] ?? 'grey'),
-          h('span', { class: 'pv' }, number(k.count)),
-        ),
-      ),
-    ),
+/** The figures over Activity: when the newest entry is from, and what stands out among the entries read. */
+function activityStrip(all, now) {
+  const held = all.filter((a) => chipOfRow(a) === 'holds').length
+  const failed = all.filter((a) => chipOfRow(a) === 'failures').length
+  return strip(
+    [
+      {
+        label: 'Newest entry',
+        value: all.length === 0 ? '–' : rowAge(now - Date.parse(all[0].at)),
+        note: all.length === 0 ? 'nothing yet' : 'ago',
+      },
+      {
+        label: 'Reviews finished',
+        value: number(all.filter((a) => a.kind === 'review_done').length),
+        note: `in the newest ${number(all.length)} entries`,
+      },
+      { label: 'Held up', value: number(held), note: 'waited for something', waits: held > 0 },
+      { label: 'Failed', value: number(failed), note: 'did not work', waits: failed > 0 },
+    ],
+    'What stands out',
   )
 }
 
@@ -280,13 +275,11 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
   const shown = filterActivity(all, ui)
   const hidden = hiddenChecks(all, ui)
   const quiet = all.filter(isQuietCheck).length
+  const newest = doc.truncated ? `These are the newest ${number(all.length)} entries. ` : ''
   const groups = collapseRows(shown)
   const repos = [...new Set(all.map((a) => a.repo).filter((r) => r !== null))].sort()
   const short = ownerless(repos)
   const inKind = (name) => all.filter((a) => name === 'all' || chipOfRow(a) === name).length
-  const counted = doc.truncated
-    ? `Only the newest ${number(all.length)} rows are read, and each chip counts its rows among those. A dropped review counts under Notices.`
-    : `Each chip counts its rows among the ${number(all.length)} read. A dropped review counts under Notices.`
   const kinds = [
     filterItem('All', all.length, 'kind:all', ui.kind === 'all'),
     ...ACTIVITY_CHIPS.filter(([name]) => inKind(name) > 0 || ui.kind === name).map(
@@ -296,26 +289,29 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
   const byRepo = repos.map((r) =>
     filterItem(short(r), all.filter((a) => a.repo === r).length, `repo:${r}`, ui.repo === r),
   )
-  const checks =
-    hidden > 0 || (ui.kind === 'all' && ui.repo === null && ui.checks && quiet > 0)
-      ? h(
-          'p',
-          { class: 'card-line act-hidden' },
-          hidden > 0
-            ? `${plural(hidden, 'routine check', 'routine checks')} that found nothing new ${hidden === 1 ? 'is' : 'are'} hidden. `
-            : `Showing the ${plural(quiet, 'routine check', 'routine checks')} that found nothing new. `,
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'linkish',
-              'data-chip': hidden > 0 ? 'checks:show' : 'checks:hide',
-              'data-key': 'checks-toggle',
-            },
-            hidden > 0 ? 'Show them' : 'Hide them',
-          ),
-        )
-      : null
+  const toggles = hidden > 0 || (ui.kind === 'all' && ui.repo === null && ui.checks && quiet > 0)
+  const checks = toggles
+    ? h(
+        'p',
+        { class: 'card-line act-hidden' },
+        newest,
+        hidden > 0
+          ? `${plural(hidden, 'check', 'checks')} that found nothing new ${hidden === 1 ? 'is' : 'are'} hidden. `
+          : `${plural(quiet, 'check', 'checks')} that found nothing new ${quiet === 1 ? 'is' : 'are'} shown. `,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'linkish',
+            'data-chip': hidden > 0 ? 'checks:show' : 'checks:hide',
+            'data-key': 'checks-toggle',
+          },
+          hidden > 0 ? 'Show them' : 'Hide them',
+        ),
+      )
+    : newest === ''
+      ? null
+      : h('p', { class: 'card-line' }, newest.trim())
   const history = h(
     'section',
     { class: 'card table-card scr', 'aria-label': 'History' },
@@ -328,7 +324,6 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
             tabTrack('Filter by kind', kinds),
             byRepo.length === 0 ? null : pills('Filter by repository', byRepo),
           ),
-          h('p', { class: 'card-line' }, counted),
           checks,
           shown.length === 0
             ? emptyList('Nothing here matches these filters.')
@@ -338,19 +333,13 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
                 { class: 'table-scroll', 'data-scroll': `table-${ui.kind}-${ui.repo ?? 'all'}` },
                 activityTable(doc, now, groups),
               ),
-          doc.truncated ? h('p', { class: 'card-line' }, OLDER_NOT_SHOWN) : null,
         ],
   )
   return [
     pageHead('Activity', 'Everything PRowlet did, newest first.'),
-    all.length === 0
-      ? history
-      : columns(
-          [history],
-          // Home's hours, from the inbox this page already reads
-          [inbox === null ? null : chartCard(inbox), whatItWas(all)],
-          'The hours of today, and what these rows were',
-        ),
+    activityStrip(all, now),
+    // Home's hours, from the inbox this page already reads
+    columns([history], [inbox === null ? null : chartCard(inbox)], 'The hours of today'),
   ]
 }
 
@@ -388,71 +377,45 @@ const partialTotals = (t) =>
 /** The words for a period's figure that is null: nothing ran in it, or Claude Code gave no figure for what did. */
 const missingFigure = (t) => (t.attempts === 0 ? 'none yet' : NOT_REPORTED)
 
+/** A plus after a figure that is at least this much, because Claude Code did not report every step. */
+const PARTIAL_WORDS = 'At least this much: Claude did not report every step.'
+
 function periodCell(label, t, reviews, window) {
-  const cost = t.costUsd === null ? missingFigure(t) : dollars(t.costUsd)
+  const silent = t.attempts > 0 && (t.costUsd === null || t.outputTokens === null)
+  const partial = !silent && partialTotals(t)
+  const plus = partial ? '+' : ''
   const tokens =
     t.outputTokens === null
       ? t.attempts === 0
         ? null
-        : NOT_REPORTED
-      : `${number(t.outputTokens)} output tokens`
-  const silent = t.attempts > 0 && (t.costUsd === null || t.outputTokens === null)
-  return periodPart(
+        : `tokens ${NOT_REPORTED}`
+      : `${compactCount(t.outputTokens)}${plus} output tokens`
+  const tries = t.attempts > reviews ? `${plural(t.attempts, 'try', 'tries')} in all.` : null
+  return {
     label,
-    window,
-    cost,
-    silent ? 'Claude Code did not report it' : null,
-    periodUnder(
-      `${plural(reviews, 'review', 'reviews')} run · ${plural(t.attempts, 'attempt', 'attempts')} recorded`,
-      tokens,
-      !silent && partialTotals(t) ? ', some figures missing' : '',
-    ),
-  )
+    value: t.costUsd === null ? missingFigure(t) : `${dollars(t.costUsd)}${plus}`,
+    note: [plural(reviews, 'review', 'reviews'), tokens].filter((w) => w !== null).join(' · '),
+    title: [window, tries, partial ? PARTIAL_WORDS : null].filter((w) => w !== null).join(' '),
+  }
 }
-
-/** A period's second line: the counts, then the tokens on a line of their own. The dot between is only read out. */
-const periodUnder = (counts, tokens, missing) =>
-  tokens === null
-    ? `${counts}${missing}`
-    : [
-        h('span', {}, counts),
-        h('span', { class: 'sr' }, ' · '),
-        h('span', { class: 'strip-tokens' }, `${tokens}${missing}`),
-      ]
-
-/** One part of the strip over Usage. */
-const periodPart = (label, window, value, note, under, kind = 'kpi') =>
-  h(
-    'li',
-    { class: `strip-cell ${kind}`, title: window },
-    h('p', { class: 'kpi-l strip-label' }, label),
-    h(
-      'p',
-      { class: 'kpi-row' },
-      h('span', { class: 'kpi-v strip-value' }, value),
-      note === null ? null : h('span', { class: 'kpi-n' }, note),
-    ),
-    h('p', { class: 'kpi-s strip-note' }, under),
-  )
 
 /** What one review cost on average over the longest period; left out with no review or no cost to divide. */
 function averagePart(totals, reviews, days) {
   if (reviews === 0 || totals.costUsd === null) return null
-  return periodPart(
-    'A review, on average',
-    `The cost of the last ${days} days divided by the reviews run in them.`,
-    dollars(totals.costUsd / reviews),
-    null,
-    [
-      `over the last ${days} days`,
+  const plus = partialTotals(totals) ? '+' : ''
+  return {
+    label: 'One review',
+    value: `${dollars(totals.costUsd / reviews)}${plus}`,
+    note: [
+      'on average',
       totals.outputTokens === null
         ? null
-        : `${compactCount(totals.outputTokens / reviews)} output tokens`,
+        : `${compactCount(totals.outputTokens / reviews)}${plus} output tokens`,
     ]
-      .filter((part) => part !== null)
-      .join(' · ') + (partialTotals(totals) ? ', some figures missing' : ''),
-    'average',
-  )
+      .filter((w) => w !== null)
+      .join(' · '),
+    title: `The cost of the last ${days} days divided by the reviews in them.${plus === '' ? '' : ` ${PARTIAL_WORDS}`}`,
+  }
 }
 
 const compactCount = (n) =>
@@ -473,7 +436,7 @@ export function dayWords(d, today) {
   const when = d.day === today ? `${dayName(d.day)}, today so far` : dayName(d.day)
   if (d.attempts === 0) return `${when}: no review ran`
   const cost = d.costUsd === null ? `cost ${NOT_REPORTED}` : `${dollars(d.costUsd)} at API prices`
-  return `${when}: ${cost}, ${plural(d.reviews, 'review', 'reviews')}, ${plural(d.attempts, 'attempt', 'attempts')}${d.partial && d.day !== today ? ', some figures missing' : ''}`
+  return `${when}: ${cost}, ${plural(d.reviews, 'review', 'reviews')}, ${plural(d.attempts, 'try', 'tries')}${d.partial && d.day !== today ? ', some figures missing' : ''}`
 }
 
 /**
@@ -547,14 +510,9 @@ function costChart(doc) {
     h(
       'p',
       { class: 'card-line' },
-      'Paler bars are days with a missing figure. The light one is today, which is not over.',
+      'A paler bar is a day that cost at least this much. The light one is today, which is not over.',
     ),
   ]
-}
-
-const passName = (name) => {
-  const spaced = name.replace(/[-_]+/g, ' ')
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
 function passPanel(doc) {
@@ -573,7 +531,7 @@ function passPanel(doc) {
             return h(
               'li',
               { class: 'passbar sharebar' },
-              h('span', { class: 'pn cut' }, passName(p.pass)),
+              h('span', { class: 'pn cut' }, PASS_WORDS[p.pass] ?? p.pass),
               h(
                 'span',
                 { class: 'track', 'aria-hidden': 'true' },
@@ -663,27 +621,25 @@ export function usageView(doc, now, inbox = null) {
   const reviews = doc.reviews ?? { today: 0, last7Days: 0, last30Days: 0 }
   const today = doc.daily?.[doc.daily.length - 1]
   return [
-    pageHead(
-      'Usage',
-      'What reviews used of your Claude. Dollars are what the same use would cost at API prices, not a bill.',
-    ),
-    h(
-      'ul',
-      { class: 'card strip usage-strip', 'aria-label': 'Usage in three periods' },
-      periodCell('Today', doc.totals.today, reviews.today, 'Since the start of your day.'),
-      periodCell(
-        'Last 7 days',
-        doc.totals.last7Days,
-        reviews.last7Days,
-        'The 7 × 24 hours up to now.',
-      ),
-      periodCell(
-        `Last ${doc.windowDays} days`,
-        doc.totals.last30Days,
-        reviews.last30Days,
-        `Today and the ${doc.windowDays - 1} days before it, each from the start of your day.`,
-      ),
-      averagePart(doc.totals.last30Days, reviews.last30Days, doc.windowDays),
+    pageHead('Usage', 'What reviews used of your Claude plan, at API prices. It is not a bill.'),
+    strip(
+      compact([
+        periodCell('Today', doc.totals.today, reviews.today, 'Since the start of your day.'),
+        periodCell(
+          'Last 7 days',
+          doc.totals.last7Days,
+          reviews.last7Days,
+          'The 7 × 24 hours up to now.',
+        ),
+        periodCell(
+          `Last ${doc.windowDays} days`,
+          doc.totals.last30Days,
+          reviews.last30Days,
+          `Today and the ${doc.windowDays - 1} days before it, each from the start of your day.`,
+        ),
+        averagePart(doc.totals.last30Days, reviews.last30Days, doc.windowDays),
+      ]),
+      'Usage in three periods',
     ),
     columns(
       [
@@ -720,7 +676,7 @@ export function tookWords(ms) {
 
 /** How an attempt ended, and which one it was when it was not the first. */
 const attemptWords = (a) =>
-  `${ATTEMPT_WORDS[a.outcome] ?? 'Unknown'}${a.attempt > 1 ? `, attempt ${a.attempt}` : ''}`
+  `${ATTEMPT_WORDS[a.outcome] ?? 'Unknown'}${a.attempt > 1 ? `, try ${a.attempt}` : ''}`
 
 function attemptsCard(doc, now, keys) {
   const timed = doc.attempts.some((a) => tookWords(a.tookMs) !== '')
@@ -733,7 +689,7 @@ function attemptsCard(doc, now, keys) {
     ['Cost', 'num'],
   ].filter((head) => head !== null)
   return card(
-    { id: 'att-h', title: 'Attempts', aside: 'newest first', extra: 'table-card attempts scr' },
+    { id: 'att-h', title: 'Every run', aside: 'newest first', extra: 'table-card attempts scr' },
     doc.attempts.length === 0
       ? h('p', { class: 'card-line' }, 'No review has run in this period.')
       : h(
@@ -783,7 +739,11 @@ function attemptsCard(doc, now, keys) {
           ),
         ),
     doc.truncated
-      ? h('p', { class: 'card-line' }, `${OLDER_NOT_SHOWN} The totals above count all of them.`)
+      ? h(
+          'p',
+          { class: 'card-line' },
+          `These are the newest ${number(doc.attempts.length)}. The figures above count all of them.`,
+        )
       : null,
   )
 }
@@ -1088,8 +1048,6 @@ export const PALETTE_VIEWS = [
   ['Changes asked', LIST_HREF.requested],
   ['No findings', LIST_HREF.none],
   ['Failed', LIST_HREF.failed],
-  ['People', LIST_HREF.people],
-  ['Bots', LIST_HREF.bots],
   ['Backlog', LIST_HREF.backlog],
   ['Activity', '#/activity'],
   ['Usage', '#/usage'],

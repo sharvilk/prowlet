@@ -1225,9 +1225,6 @@ tbody tr:last-child td {
 .sb-warn {
   color: var(--amber);
 }
-.sb-bad {
-  color: var(--pink);
-}
 .sb-cost,
 .statusbar > .sb-seg:not(.q) {
   flex: none;
@@ -1497,8 +1494,7 @@ dialog p {
 
 /* The bar wraps here, and each row is taken from the page: what is no news goes. A limit that holds stays. */
 @media (max-width: 560px) {
-  .statusbar > .sb-zone,
-  .statusbar > .sb-clear {
+  .statusbar > .sb-zone {
     display: none;
   }
 }
@@ -1661,6 +1657,8 @@ details[open] > summary::before {
   display: flex;
   overflow: hidden;
   flex: none;
+  /* as tall on every screen, whatever its figures say: what stands under it never moves */
+  min-height: 76px;
 }
 .strip-cell {
   flex: 1 1 0;
@@ -1695,6 +1693,21 @@ a.strip-cell:focus-visible {
 }
 .strip-value.waits {
   color: var(--amber);
+}
+.strip-value.good {
+  color: var(--accent);
+}
+/* a narrow window has room for two figures beside each other, with their words whole */
+@media (max-width: 560px) {
+  .strip {
+    flex-wrap: wrap;
+  }
+  .strip-cell,
+  .strip-cell + .strip-cell {
+    flex: 1 1 40%;
+    border-left: 0;
+    box-shadow: -1px -1px 0 var(--line);
+  }
 }
 .row-title {
   font-weight: 500;
@@ -2003,8 +2016,7 @@ a.strip-cell:focus-visible {
  */
 @media (max-height: 480px) {
   .statusbar > .sb-seg.q,
-  .statusbar > .sb-zone,
-  .statusbar > .sb-clear {
+  .statusbar > .sb-zone {
     display: none;
   }
 }

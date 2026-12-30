@@ -13,7 +13,6 @@ import type {
   HistoryEvent,
   QueueState,
   QueuedJob,
-  SkipReason,
   StoredCheck,
   StoredEvent,
   StoredPassUsage,
@@ -43,8 +42,6 @@ export type ReviewRunJob = {
 
 export type ReviewRunFacts = { jobs: ReviewRunJob[]; usage: StoredPassUsage[] }
 
-/** A pull request a check left alone: which one, and when it was read. */
-export type SkippedCheck = { repo: string; number: number; checkedAt: number }
 import type {
   AskUsageRow,
   CancelResult,
@@ -580,17 +577,6 @@ export type WatchStore = NotificationStore & {
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined
-  /**
-   * The pull requests left alone for `reason` whose review was asked of the owner (found by the review-requested search,
-   * or named by a review request notification) and that were last read at `since` or later: the newest read first, at
-   * most `limit`, with the count of all of them. One being read again is pending until that read ends, so for that
-   * moment it is not listed.
-   */
-  listSkippedRequests(
-    reason: SkipReason,
-    since: number,
-    limit: number,
-  ): { total: number; rows: SkippedCheck[] }
   /**
    * The repositories where a pull request of the owner's own was left alone at `since` or later, once each and at most
    * 1,000: every one that was read, however it was heard of.

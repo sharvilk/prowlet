@@ -4,14 +4,11 @@
 //
 //   waiting items ─► groupOf (homeView.ts) ─► rows by group, oldest first ─┬─► needs-you document
 //                                                                           └─► one group's page + previews
-//   waiting items ─► by author, most waiting first, oldest first ─► people document
-//   skipped checks of bot pull requests that asked for you, newest first ─► bots document
 //   newest review record's findings ─► kept findings, worst first ─► top finding (a draft's row) / findings (a preview)
 //   notifications of one kind in the last day ─► rows, with the true count from the store
 
 import type { OutsideDiff } from './outsideDiff.js'
 import { outsideOf } from './outsideDiff.js'
-import { failureSentence } from './history.js'
 import { GROUP_ORDER, GROUP_PART, groupOf } from './homeView.js'
 import type { HomeGroupKey } from './homeView.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
@@ -25,12 +22,7 @@ import type { Since, SinceRow, SinceTiles } from './sinceNow.js'
 import { cleanText, itemOf, splitFirstLine } from './views.js'
 import type { InboxItem, ReviewNow } from './views.js'
 import type { RequestNow } from './requestNow.js'
-import type {
-  NotificationCounts,
-  RecordFindings,
-  SkippedCheck,
-  StoredChangeRequest,
-} from './watch-ports.js'
+import type { NotificationCounts, RecordFindings, StoredChangeRequest } from './watch-ports.js'
 
 /** The version of every list document; it changes only when a field is removed or its meaning changes. */
 export const LISTS_VERSION = 1
@@ -42,15 +34,6 @@ export const GROUP_PAGE_ROWS = 50
 export const FINISHED_ROWS = 200
 /** The most rows the Backlog list carries; the total counts every pull request waiting there. */
 export const BACKLOG_ROWS = 200
-/** The most rows the Bots list carries; the total counts every one inside its days. */
-export const BOT_ROWS = 200
-/**
- * How long a bot's pull request stays listed after PRowlet last read it. A merged or closed one is rarely read again,
- * and its check is never removed, so without this it would be listed for ever.
- */
-export const BOT_DAYS = 14
-/** The most rows the People list carries in all, the longest waiting first, so the reply stays under its size limit. */
-export const PEOPLE_ROWS = 500
 /** The most findings a preview lists; the rest are counted. */
 export const PREVIEW_FINDINGS = 8
 /** The most authors the Needs you document totals. */
@@ -332,105 +315,6 @@ export function needsYouDocument(
   }
 }
 
-export type PeopleDocument = {
-  version: typeof LISTS_VERSION
-  generatedAt: string
-  /** The waiting list was cut (older candidates were not looked at). */
-  truncated: boolean
-  /** Every waiting item. */
-  total: number
-  /**
-   * Most waiting first, then the oldest item first; the items with no recorded author come last. `count` is every
-   * waiting item of the author; `rows` holds those among the `PEOPLE_ROWS` longest waiting of all, so it can be shorter.
-   */
-  authors: { author: string | null; count: number; rows: ListRow[] }[]
-}
-
-type Written = { author: string | null; entry: Entry }
-
-/**
- * Everything waiting on the owner, by who wrote the pull request. A record is read only for a draft that is carried,
- * the one kind of row that shows a finding.
- */
-export function peopleDocument(
-  items: readonly InboxItem[],
-  truncated: boolean,
-  deps: ListDeps,
-  now: number,
-): PeopleDocument {
-  const waiting = entriesOf(items).sort(oldestFirst)
-  const carried = new Set(waiting.slice(0, PEOPLE_ROWS))
-  const figuresOf = deps.figuresFor([...carried].map((e) => e.item))
-  const written: Written[] = waiting.map((entry) => ({
-    author: authorFor(entry.item, deps),
-    entry,
-  }))
-  const groups = new Map<string | null, Entry[]>()
-  for (const { author, entry } of written) {
-    const group = groups.get(author)
-    if (group === undefined) groups.set(author, [entry])
-    else group.push(entry)
-  }
-  const ordered = [...groups].sort(
-    ([a, first], [b, second]) =>
-      Number(a === null) - Number(b === null) ||
-      second.length - first.length ||
-      oldestFirst(first[0] as Entry, second[0] as Entry),
-  )
-  return {
-    version: LISTS_VERSION,
-    generatedAt: iso(now),
-    truncated,
-    total: written.length,
-    authors: ordered.map(([author, entries]) => ({
-      author,
-      count: entries.length,
-      rows: entries
-        .filter((e) => carried.has(e))
-        .map((e) => {
-          const record = e.item.kind === 'draft_ready' ? recordFor(e.item, deps) : null
-          return rowOf(e, { ...deps, authorOf: () => author }, record, figuresOf)
-        }),
-    })),
-  }
-}
-
-export type BotsDocument = {
-  version: typeof LISTS_VERSION
-  generatedAt: string
-  /** How far back the list goes, by when PRowlet last read a pull request. */
-  days: number
-  /** Every pull request from a bot that asked for the owner's review and was read in those days. */
-  total: number
-  /** There are more than `rows` carries. */
-  truncated: boolean
-  /** Newest read first, at most `BOT_ROWS`. */
-  rows: { repo: string; number: number; why: string; at: string }[]
-}
-
-/** The oldest read time the Bots list still shows. */
-export const botsSince = (now: number): number => now - BOT_DAYS * 24 * 60 * 60_000
-
-/** The pull requests left alone because a bot opened them: only their name and when they were read are kept. */
-export function botsDocument(
-  skipped: { total: number; rows: readonly SkippedCheck[] },
-  now: number,
-): BotsDocument {
-  return {
-    version: LISTS_VERSION,
-    generatedAt: iso(now),
-    days: BOT_DAYS,
-    total: skipped.total,
-    truncated: skipped.total > skipped.rows.length,
-    rows: skipped.rows.map((r) => ({
-      repo: r.repo,
-      number: r.number,
-      why: failureSentence('bot_author'),
-      at: iso(r.checkedAt),
-    })),
-  }
-}
-
 /** One group of Needs you: its oldest items, each with the findings of its pull request's newest review record. */
 export function groupPageDocument(
   group: HomeGroupKey,
@@ -509,7 +393,7 @@ export type FinishedDocument = {
   rows: FinishedRow[]
   /** Approved only: the listed rows by what happened to them since (see `sinceNow.ts`). */
   tiles?: SinceTiles
-  /** Approved only: pull requests that passed review and were not approved, from the newest Comment rows. */
+  /** Approved only: the pull requests that got comments and no approval, from the newest Comment rows. */
   held?: {
     count: number
     cut: boolean
@@ -519,33 +403,57 @@ export type FinishedDocument = {
   }
 }
 
-/** The reason on a Comment row whose approval was held back; null for any other row. */
-export function heldReason(row: Pick<StoredNotification, 'kind' | 'summary'>): string | null {
-  return row.kind === 'posted' && row.summary !== null && row.summary.startsWith(REASON_PREFIX)
-    ? row.summary
-    : null
+/**
+ * Why a Comment row was not an approval: its reasons, each a sentence of its own, without what the same line says after
+ * them (what a follow-up found, for example). Empty for any other row.
+ */
+export function heldReasons(row: Pick<StoredNotification, 'kind' | 'summary'>): string[] {
+  if (row.kind !== 'posted' || row.summary === null || !row.summary.startsWith(REASON_PREFIX))
+    return []
+  const [sentence = ''] = cleanText(row.summary.slice(REASON_PREFIX.length), 400).split(
+    /\.(?:\s|$)/,
+  )
+  return sentence
+    .split('; ')
+    .filter((reason) => reason !== '')
+    .map((reason) => reason[0]?.toUpperCase() + reason.slice(1))
 }
 
 const HELD_PULLS = 3
+const pullKey = (row: { repo: string | null; number: number | null }): string | null =>
+  row.repo === null || row.number === null ? null : `${row.repo}#${row.number}`
 
-/** What was held back from approval: how many of the newest Comment rows say so, and the distinct reasons. */
+/**
+ * The pull requests that got comments and no approval, and why, each counted once by its newest Comment (rows come newest
+ * first). One that PRowlet approved after that Comment is not kept from anything any more, so it is left out.
+ */
 export function heldFrom(
   postedRows: readonly StoredNotification[],
   postedTotal: number,
+  approvedRows: readonly StoredNotification[],
 ): NonNullable<FinishedDocument['held']> {
+  const approvedAt = new Map<string, number>()
+  for (const row of approvedRows) {
+    const key = pullKey(row)
+    if (key !== null) approvedAt.set(key, Math.max(approvedAt.get(key) ?? 0, row.createdAt))
+  }
   const reasons = new Map<string, { count: number; pulls: string[] }>()
+  const seen = new Set<string>()
   let count = 0
   for (const row of postedRows) {
-    const reason = heldReason(row)
-    if (reason === null) continue
+    const key = pullKey(row)
+    if (key === null || seen.has(key)) continue
+    seen.add(key)
+    const why = heldReasons(row)
+    if (why.length === 0 || (approvedAt.get(key) ?? 0) > row.createdAt) continue
     count += 1
-    const sentence = cleanText(reason, 400)
-    const entry = reasons.get(sentence) ?? { count: 0, pulls: [] }
-    entry.count += 1
-    // the first few pull requests behind a reason, so the owner can open them
-    if (row.repo !== null && row.number !== null && entry.pulls.length < HELD_PULLS)
-      entry.pulls.push(`${row.repo}#${row.number}`)
-    reasons.set(sentence, entry)
+    for (const sentence of why) {
+      const entry = reasons.get(sentence) ?? { count: 0, pulls: [] }
+      entry.count += 1
+      // the first few pull requests behind a reason, so the owner can open them
+      if (entry.pulls.length < HELD_PULLS) entry.pulls.push(key)
+      reasons.set(sentence, entry)
+    }
   }
   return {
     count,

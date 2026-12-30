@@ -22,19 +22,25 @@ export function card({ id, title, aside, extra = '' }, ...body) {
 }
 
 /**
- * The strip of numbers: one card in parts. Each is `{ label, value, note, href, waits }`; `waits` colours the number
- * amber, for what waits on the reader, beside the label that says so.
+ * The strip of numbers over a screen: one card in parts, the same height on every screen, so nothing under it moves from
+ * one screen to the next. Each is `{ label, value, note, href, waits, good, title }`; `waits` colours the number amber,
+ * for what waits on the reader, and `good` green, beside the label that says so.
  */
 export function strip(cells, label = 'Key numbers') {
+  const tone = (cell) => (cell.waits ? ' waits' : cell.good ? ' good' : '')
   return h(
     'section',
     { class: 'card strip', 'aria-label': label },
     cells.map((cell) =>
       h(
         cell.href ? 'a' : 'div',
-        { class: 'strip-cell', ...(cell.href ? { href: cell.href, 'data-key': cell.key } : {}) },
+        {
+          class: 'strip-cell',
+          ...(cell.title ? { title: cell.title } : {}),
+          ...(cell.href ? { href: cell.href, 'data-key': cell.key } : {}),
+        },
         h('span', { class: 'strip-label' }, cell.label),
-        h('span', { class: cell.waits ? 'strip-value waits' : 'strip-value' }, cell.value),
+        h('span', { class: `strip-value${tone(cell)}` }, cell.value),
         cell.note ? h('span', { class: 'strip-note cut' }, cell.note) : null,
       ),
     ),
