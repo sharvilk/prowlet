@@ -16,7 +16,6 @@
 // blocked by the pull request's state alone. That, `others_changes_requested` and `request_standing` (just before it)
 // are the blocks that can lift by themselves.
 
-import { isBotAccount } from './github-parse.js'
 import { asciiLower } from './marker.js'
 import { CHECKS_RUNNING_CLAUSE, stateBlocks } from './prState.js'
 import { othersRequestChanges } from './prStateReviews.js'
@@ -388,7 +387,7 @@ export type ApprovalFactsInput = {
     headSha: string
     labels: readonly string[]
     authorLogin: string
-    /** GitHub's word on the author; a `[bot]` login counts without it. */
+    /** Whether a bot opened it, as `parsePull` tells it. */
     authorIsBot: boolean
     repositoryId: string | null
     closed: boolean
@@ -435,7 +434,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     posting: i.settings.publish === 'post',
     paused: i.paused,
     skipped: onSkipList(i.settings, i.pull),
-    botAuthor: i.pull.authorIsBot || isBotAccount(i.pull.authorLogin),
+    botAuthor: i.pull.authorIsBot,
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
     unreadHolds: i.unreadHolds === true,

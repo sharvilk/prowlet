@@ -97,6 +97,14 @@ describe('where a bot’s review goes', () => {
     assert.equal(step.notification?.kind, 'posted')
   })
 
+  it('is posted for a bot GitHub types as one although its login does not say so', async () => {
+    const t = build(
+      bot({ publish: 'post', outcome: outcomeOf({ kept: [blocker()] }) }, { author: 'Copilot' }),
+    )
+    await t.step()
+    assert.equal(t.w.commented().length, 1)
+  })
+
   it('is a draft where the repository keeps drafts', async () => {
     const t = build(bot({ publish: 'draft', outcome: outcomeOf({ kept: [blocker()] }) }))
     const step = await t.step()

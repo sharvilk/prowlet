@@ -24,7 +24,6 @@ import {
 } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
-import { isBotAccount } from './github-parse.js'
 import { NOTHING_TO_READ } from './panelResult.js'
 import { firstNotOrdinary, firstSensitiveKind, unlistedExtension } from './publication-files.js'
 import type {
@@ -289,16 +288,13 @@ function repositoryMismatch(input: PolicyInput): boolean {
   return facts.repositoryId === null || optIn.repositoryId !== facts.repositoryId
 }
 
-const botOpened = (facts: PolicyInput['facts']): boolean =>
-  facts.authorIsBot === true || (text(facts.authorLogin) && isBotAccount(facts.authorLogin))
-
 function untrustedReason(input: PolicyInput): NeedsYouReason | null {
   const { facts } = input
   const trusted =
     facts.authorAssociation !== null && TRUSTED_ASSOCIATIONS.has(facts.authorAssociation)
   // GitHub gives a bot no association. It can only push a branch here when the repository gave it that
   // right, so a bot's branch of the repository itself is trusted; its fork is not.
-  if (!trusted && !botOpened(facts)) return 'untrusted_author'
+  if (!trusted && facts.authorIsBot !== true) return 'untrusted_author'
   if (facts.fork) return 'fork'
   if (!facts.teamsListable) return 'teams_not_listable'
   return null
