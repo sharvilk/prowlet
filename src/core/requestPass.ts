@@ -334,7 +334,6 @@ export async function stepRequest(
     } catch {
       return 'done'
     }
-    const open = pull.state === 'open' && !pull.merged
     const state = pull.merged ? 'merged' : pull.state
     const settings =
       row.state === 'standing' && !pull.merged ? await env.approval.readSettings(row.repo) : null
@@ -375,8 +374,6 @@ export async function stepRequest(
       headSettled: env.headSettled,
       closedTooLong: state === 'closed' && closedTooLong(env, row),
     }
-    // closed and merged need no settings: the decision reads them only for an open pull request
-    if (!open) facts.settings = { stop: false }
     const step = decideRequestStep(facts)
     switch (step.kind) {
       case 'reconcile':
