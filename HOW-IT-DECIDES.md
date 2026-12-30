@@ -240,6 +240,11 @@ left unread costs only the approval. A file skipped twice stays unread and the r
 that changed, with the `offset` and `limit` worked out by code. **Why.** A large file with a few changed lines stayed
 unread and was the only thing in the way. One with more changed places than 8 calls can hold stays unread.
 
+**Not released yet.** Where Claude Code says a Read returned less than it was asked for (the first page of a file too
+long for one Read, or nothing from past its end), only the lines that came back count, and nothing when it does not say
+how many. **Why.** Such a Read reports success, and counting it as the whole file would let an approval rest on lines
+nobody saw.
+
 **Considered:** counting a file as read because the model saw its diff. Turned down: an approval would then rest on the
 model's word, and on the changed lines without the code around them.
 
