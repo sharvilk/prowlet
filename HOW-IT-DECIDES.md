@@ -101,8 +101,8 @@ after a push. A repository with no checks does not wait.
 
 **Released in 0.1.0-beta.15.** Where a repository switched it on, a confirmed security problem rated major, or any
 confirmed blocker, asks for changes. PRowlet takes the request back itself once a later review shows the problems fixed
-and nothing new at that level. **Since 0.1.0-beta.31:** a second, deeper reading that did not finish takes
-nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Since 0.1.0-beta.31:** closing the pull request without merging does not take it back: a closed pull request cannot
+and nothing new at that level. **Since 0.1.0-beta.29:** a second, deeper reading that did not finish takes
+nothing back, and the request, the Comment and your notice say that it still stands and what ends it. **Since 0.1.0-beta.29:** closing the pull request without merging does not take it back: a closed pull request cannot
 merge, and reopened at the same commit the request still stands. After the pull request has stayed closed for
 `keep_review_days`, PRowlet stops watching, tells you, and leaves the request there for you to dismiss. **Since 0.1.0-beta.31:** a review of the base branch the pull request had before it was retargeted takes nothing back; the commit is
 read again for the new base, once, and that review decides.
