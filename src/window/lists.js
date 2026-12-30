@@ -358,12 +358,8 @@ function listTable(label, columns, bodies, { rowClass = '', rowAttrs = () => ({}
   )
 }
 
-/**
- * The card a list stands in: its tools, the rows (which scroll under their column headings) and the notes under them.
- * `scroll` names the rows' scroller with what it is filtered by: a redraw keeps its place, another filter starts at the
- * top.
- */
-const listCard = (label, scroll, tools, body, notes = []) =>
+/** The card a list stands in: its tools, the rows under their column headings and the notes under them. */
+const listCard = (label, tools, body, notes = []) =>
   h(
     'section',
     { class: 'card lcard', 'aria-label': label },
@@ -690,7 +686,6 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
       columns(
         listCard(
           'Waiting on you',
-          'needs-empty',
           showingLine(ui),
           emptyList(
             ui.repo === null
@@ -737,7 +732,6 @@ export function needsYouView(doc, now, ui = newListsUi(null)) {
     columns(
       listCard(
         'Waiting on you',
-        `needs-${ui.group}-${ui.repo ?? 'all'}`,
         tools,
         body,
         compact([cutLine(doc.rows.length, doc.total), doc.truncated ? note(OLDEST_LOOKED) : null]),
@@ -917,10 +911,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
     return [
       title,
       figures,
-      columns(
-        listCard(name, 'group-empty', null, emptyList('Nothing in this group right now.')),
-        twoKinds(),
-      ),
+      columns(listCard(name, null, emptyList('Nothing in this group right now.')), twoKinds()),
     ]
   const list = h(
     'section',
@@ -1439,7 +1430,6 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
     columns(
       listCard(
         title,
-        `finished-${route.list}-${ui.repo ?? 'all'}`,
         h('div', { class: 'ltools' }, finishedTabs(route.list, doc.outcomes)),
         rows.length === 0
           ? emptyList(words.empty)
@@ -1548,7 +1538,6 @@ export function backlogView(doc, now, ui = newListsUi(null), health = null) {
     columns(
       listCard(
         'Backlog',
-        `backlog-${ui.repo ?? 'all'}`,
         repos.length === 0
           ? null
           : h(

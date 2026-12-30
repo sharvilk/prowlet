@@ -981,7 +981,7 @@ describe('the page file', () => {
     assert.match(css, /\n {2}\.side\s*\{[^}]*overflow-y: auto;/)
     assert.doesNotMatch(css, /\n#side-lists\s*\{[^}]*overflow/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
-    assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
+    assert.match(css, /\.pr-tabrow\s*\{[^}]*position: sticky;/)
     assert.match(css, /@media \(max-width: 899px\)/)
   })
 
@@ -2935,7 +2935,7 @@ describe('empty titles and the wiring of app.js', () => {
     const redraw = body('function redraw(')
     assert.match(redraw, /container\.contains\(focused\)/)
     assert.match(redraw, /data-key="\$\{CSS\.escape\(key\)\}"/)
-    assert.match(redraw, /\(target \?\? fallback\(\)\)\?\.focus\(\)/)
+    assert.match(redraw, /giveBack\(target \?\? fallback\(\)\)/)
   })
 })
 

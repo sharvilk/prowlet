@@ -1338,8 +1338,8 @@ function draftWords(doc) {
 const askingItems = (waiting) => waiting.filter((n) => n.kind !== 'failed')
 
 /**
- * The Review tab: why it needs you, the review and the timeline in the main card, which scrolls; the review's figures,
- * how it was read and the files beside it.
+ * The Review tab: why it needs you, the review and the timeline in the main card; the review's figures, how it was read
+ * and the files beside it.
  */
 function detailPanels(doc, now, empty, waiting, inbox) {
   const detail = doc.detail ?? null

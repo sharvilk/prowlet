@@ -1,7 +1,7 @@
 /* One pull request's page and its Ask tab. Tokens and shared parts are in window.css. */
 
-/* The pull request screen: the title and its buttons, the tabs, then the review in a card that scrolls beside what
-   explains it. In a wide and tall enough window the screen fills the height, so only the two columns scroll. */
+/* The pull request screen: the title and its buttons, the tabs, then the review in a card beside what explains it. All
+   of it is part of the one page; only the row of tabs stays at its top. */
 main > .pull-screen {
   max-width: none;
 }

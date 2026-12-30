@@ -188,8 +188,8 @@ export const fold = (name, className, summary, ...inside) =>
   )
 
 /**
- * A screen in two columns: what it is about, and beside it what explains it. The main column fills the height and its
- * table scrolls; the side column scrolls by itself in a low window and goes under the main one in a narrow window.
+ * A screen in two columns: what it is about, and beside it what explains it. Both are part of the one page; the side
+ * column goes under the main one in a narrow window.
  */
 export const columns = (main, side, label = 'More about this list') =>
   h(

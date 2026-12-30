@@ -396,12 +396,7 @@ export function activityView(doc, now, ui = newActivityUi(), inbox = null) {
           checks,
           shown.length === 0
             ? emptyList('Nothing here matches these filters.')
-            : h(
-                'div',
-                // another filter is another list, which starts at its top
-                { class: 'table-scroll' },
-                activityTable(doc, now, groups),
-              ),
+            : h('div', { class: 'table-scroll' }, activityTable(doc, now, groups)),
         ],
   )
   return [

@@ -147,7 +147,8 @@ a key will move, and each screen moved differently, so there is one rule for all
 - **Preview** of a group's page: it stays in view and is never higher than the page. What does not fit is cut, faded,
   with "The rest is on the pull request page." over its buttons (`fitPreview`).
 - **Where the page is.** A screen opens at its top, Back and Forward return to where it was left, and a live update
-  never moves it. A tab switched to begins at its start. The Ask tab opens at its newest answer, and a new answer
+  never moves it: focus given back after a redraw never scrolls (`giveBack`). A tab switched to begins at its start,
+  and Back to a pull request left on Ask opens its Review tab at the top. The Ask tab opens at its newest answer, and a new answer
   brings the end into view only when the reader was at the end.
 - **Focus is never under what sticks.** `fitStuck` measures the table heads or the tabs and the writing field; `main`
   keeps the top clear with `scroll-padding`, and what the field covers keeps clear of it with `scroll-margin`. The
@@ -160,7 +161,12 @@ a key will move, and each screen moved differently, so there is one rule for all
 - **The check.** The flow `one scroll for the whole page` (`tests/window/flows/scrollFlows.ts`) opens every screen and
   state over a day with more than fits, at 1440x900, 1280x800, 1024x700, 840x600 and 420x800, and fails for any other
   element that scrolls up and down, a scroller in a scroller, content cut off with no way to reach it, or a side column
-  that fits and scrolled away.
+  that fits and scrolled away. Its other steps check that a redraw after a click moves nothing, that a list opened in the
+  side column stays put, that no tab stop lands under what sticks, the page keys, the side menu, a very low window with
+  the banner up, and Back to the Ask tab.
+- **The side menu** keeps its scrollbar's room, taken from the gap beside it, and scrolls to the current screen's row
+  when a screen opens. At 200% zoom of a small window with the banner up, the open pull requests' row, the title's
+  sentence and the status bar give the page their room.
 
 The page itself never scrolls. `main` and the side menu are positioned, so the text kept for screen readers inside them
 (`.sr`, placed absolutely) moves with them instead of stretching the document.
@@ -310,7 +316,7 @@ The page says nothing it cannot back up, and no click leads nowhere.
 | A hold on reviews: the service stopped, switched off by an administrator, failing in a row, the usage limit, a pause, a rate limit, the GitHub request reserve, the daily cap, quiet hours | "Next in line", the Backlog's intro and the heading of Home's alert are one sentence (`holdWords`); the first that holds, in that order, is named |
 | The address changes, or the session ends, with the confirmation or the palette open | the dialog closes and nothing is sent |
 | The session ended | the message gives `prowlet open` with a **Copy command** button, and the top bar says nothing about the service's state |
-| Back or Forward to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page); a click on a link, tab, palette item or menu row opens it at the top, told apart by the mark the page leaves on each history entry it has shown |
+| Back or Forward to a screen | it is scrolled to where it was left (`newScrollMemory`, kept for the life of the page); a click on a link, tab, palette item or menu row opens it at the top, told apart by the mark the page leaves on each history entry it has shown. A pull request left on Ask comes back at the top of Review |
 | Review again on a commit whose review ended for a cause a new one meets again (too big, a `REVIEW.md` hit, an unreadable tree, the safety scan, a path outside the checkout, the review budget) | the pull request page's header and confirmation say to expect the same stop, and what would have to differ (`story.sameStop`, made in `src/core/pullStory.ts`); it is not blocked. The row menus on Home and the lists do not carry the pull request's record, so their confirmation does not say it |
 | A reason typed in **Dismiss** or **Remember this**, then the address changes, or the command refuses it | the dialog for that finding opens with it again, until it has been sent and accepted; an emptied field forgets it. Kept for the life of the page, and handed over when it reloads after an upgrade |
 
