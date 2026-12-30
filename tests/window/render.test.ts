@@ -977,7 +977,9 @@ describe('the page file', () => {
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
     const css = pageCss(FOLDER)
     assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
-    assert.match(css, /\n#side-lists\s*\{[^}]*overflow-y: auto;/)
+    // the side menu scrolls as one, never a part of it
+    assert.match(css, /\n {2}\.side\s*\{[^}]*overflow-y: auto;/)
+    assert.doesNotMatch(css, /\n#side-lists\s*\{[^}]*overflow/)
     assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
     assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
     assert.match(css, /@media \(max-width: 899px\)/)
@@ -3462,7 +3464,7 @@ describe('the frame as built', () => {
 
     it('defines the tokens the frame is laid out with', () => {
       assert.equal(token('--topbar-height'), '52px')
-      assert.equal(token('--sidebar-width'), '190px')
+      assert.equal(token('--sidebar-width'), '216px')
       assert.equal(token('--accent'), '#5fe08c')
       assert.match(token('--font-sans') ?? '', /^'Inter',/)
       assert.match(token('--font-mono') ?? '', /^'JetBrains Mono',/)

@@ -1,47 +1,30 @@
 /* The list screens: what needs you, what was finished and the backlog. Tokens and shared parts are in window.css. */
 
-/* A list screen fills the height under its title: what stands over the columns keeps its size, the columns take the
-   rest, and the rows scroll inside their card under the column headings. */
-main:has(> .columns > .column-main > .lcard),
-main:has(> .lcard) {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-10);
-}
+/* A list screen: the card under its title reaches the foot of the window and grows with its rows, which are part of the
+   page; the column headings stick to the top of it. */
 main:has(.lcard) > * {
-  flex: none;
   max-width: none;
-}
-main:has(.lcard) > .columns {
-  flex: 1 1 0;
-  min-height: 300px;
-  grid-template-rows: minmax(0, 1fr);
 }
 .lcard {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
   container-type: inline-size;
 }
 /* The card reaches the foot of the window however few its rows are, so it stands the same on every list. */
 .column-main > .lcard {
-  flex: 1 1 0;
+  flex: 1 0 auto;
 }
 /* nothing in the list: the owl stands in the middle of the card */
 .lscroll:has(> .empty-list) {
   display: grid;
-  flex: 1;
+  flex: 1 0 auto;
   place-items: center;
 }
 .lscroll {
   position: relative;
-  min-height: 0;
-  overflow: auto;
 }
 .column-side {
   position: relative;
-  overflow-y: auto;
 }
 .column-side > * {
   flex: none;
@@ -615,35 +598,36 @@ h1.lh {
 /* A group's page: its pull requests as cards, and the preview of the selected one, both inside the main card. */
 .split {
   display: grid;
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 auto;
   grid-template-columns: minmax(190px, min(340px, 44%)) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
 }
 .split > .gcol {
   padding: var(--space-8) var(--space-10);
 }
+/* The preview stays in view while the rows scroll past it, and is never higher than the page: what does not fit is cut,
+   with its way to the whole pull request under it. */
 .split > .preview {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: calc(100cqh - var(--space-8));
   border-left: 1px solid var(--line);
   border-radius: 0;
   background: none;
   box-shadow: none;
 }
-/* a narrow card has the preview under the rows, and scrolls them as one */
+/* a narrow card has the preview under the rows, whole */
 @container (max-width: 470px) {
   .split {
     display: flex;
     flex-direction: column;
-    overflow: auto;
   }
   .split > * {
     flex: none;
   }
-  .split .lscroll,
-  .split .pv-body {
-    overflow: visible;
-  }
   .split > .preview {
+    position: static;
+    max-height: none;
     border-left: 0;
     border-top: 1px solid var(--line);
   }
@@ -658,7 +642,7 @@ h1.lh {
   padding-inline: var(--space-4);
 }
 .gcol > .lscroll {
-  flex: 0 1 auto;
+  flex: none;
 }
 .gcards {
   display: flex;
@@ -709,15 +693,27 @@ h1.lh {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 0;
-  overflow: hidden;
 }
 .pv-body {
   position: relative;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: clip;
   padding: var(--space-14) var(--space-18);
+}
+/* app.js marks a preview that does not fit: it fades out and says where the rest is */
+.pv-rest {
+  display: none;
+  margin: 0;
+  padding: var(--space-6) var(--space-18) 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.preview.is-cut .pv-rest {
+  display: block;
+}
+.preview.is-cut .pv-body {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
 }
 .pv-top {
   display: flex;
@@ -881,22 +877,10 @@ p.pv-meta {
   }
 }
 
-/* Under 900 px the side column goes under the list and the page's own area scrolls them both. */
+/* Under 900 px the side column goes under the list. */
 @media (max-width: 899px) {
-  main:has(.lcard) > .columns {
-    flex: none;
-    min-height: 0;
-    grid-template-rows: auto;
-  }
   .column-main > .lcard,
   .split {
     flex: none;
-  }
-  .lcard,
-  .split,
-  .lscroll,
-  .column-side,
-  .pv-body {
-    overflow: visible;
   }
 }

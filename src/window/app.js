@@ -93,6 +93,7 @@ import {
   tabRef,
   toDom,
   topActionsView,
+  scrollKey,
 } from './render.js'
 import { icon } from './icons.js'
 import { owl as owlDrawing, owlState } from './owl.js'
@@ -391,15 +392,21 @@ function placeField(element, place) {
   element.scrollLeft = place.left
 }
 
-/** How far each scroller of the screen (`data-scroll`) is scrolled: a redraw makes them anew. */
-const listPlaces = () =>
-  [...screen.querySelectorAll('[data-scroll]')].map((e) => [e.dataset.scroll, e.scrollTop])
+/** Marks a preview that does not fit under the top of the page, so that it says where the rest is. */
+function fitPreview() {
+  const preview = screen.querySelector('.preview')
+  if (preview === null) return
+  preview.classList.remove('is-cut')
+  const body = preview.querySelector('.pv-body')
+  if (body !== null && body.scrollHeight > body.clientHeight + 1) preview.classList.add('is-cut')
+}
 
-function placeListScrolls(places) {
-  for (const [name, top] of places) {
-    const found = screen.querySelector(`[data-scroll="${CSS.escape(name)}"]`)
-    if (found !== null) found.scrollTop = top
-  }
+/** The room `main`'s scrollbar keeps, for what stands above and below it to end where the content does. */
+function fitGutter() {
+  document.documentElement.style.setProperty(
+    '--gutter',
+    `${screen.offsetWidth - screen.clientWidth}px`,
+  )
 }
 
 /** Which sections of the screen (`data-section`) are open: a redraw makes them anew, closed as they are first drawn. */
@@ -420,8 +427,8 @@ function show(nodes, { moveFocus }) {
   const key = inside ? focused.dataset.key : undefined
   const place = inside ? fieldPlace(focused) : null
   const scrolled = askScroll()
-  // a card that scrolls by itself keeps its place when the same screen is drawn again
-  const places = moveFocus ? [] : listPlaces()
+  // a live update never moves the page
+  const top = screen.scrollTop
   const folds = moveFocus ? [] : foldStates()
   const elements = nodes.map((node) => toDom(document, node))
   // a screen's title is its first node: the top bar shows it, beside the search and Pause
@@ -434,10 +441,11 @@ function show(nodes, { moveFocus }) {
     const input = screen.querySelector('#ask-input')
     if (input.value !== askState().draft) input.value = askState().draft
   } else screen.replaceChildren(...elements)
-  // an open section makes its card longer, so they come before the places
+  // an open section makes the page longer, so they come before the place
   placeFolds(folds)
-  placeListScrolls(places)
+  if (!moveFocus) screen.scrollTop = top
   placeAskScroll(scrolled)
+  fitPreview()
   markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
@@ -802,22 +810,6 @@ function showBanner() {
   redraw(banner, text === null ? [] : bannerView(text), () => document.getElementById('title'))
 }
 
-/** The element that scrolls the screen: the screen or one holding it, else the page. It is found, whatever the width. */
-function scroller() {
-  // the card a screen is about comes first, then any other that scrolls by itself, then the page
-  const main = screen.querySelector('[data-scroll="main"]')
-  const cards = [...screen.querySelectorAll('[data-scroll]')].filter(
-    (card) => card !== main && card.dataset.scroll !== 'side',
-  )
-  const candidates = [...(main === null ? [] : [main]), ...cards, screen, ...screen.children]
-  for (let e = screen.parentElement; e !== null; e = e.parentElement) candidates.push(e)
-  const found = candidates.find(
-    (e) =>
-      e.scrollHeight > e.clientHeight && /auto|scroll/.test(window.getComputedStyle(e).overflowY),
-  )
-  return found ?? document.scrollingElement
-}
-
 /**
  * Keeps what is drawn honest about contact: once the service stops answering (or answers with errors), the screen on
  * the page and the owl are drawn again in the past form, from what was last read; and again when contact is back.
@@ -969,7 +961,7 @@ async function render({ moveFocus, manual, quiet = false, mark }) {
       shown = signature
       drawnHash = hash
       // after the focus, which would scroll the screen to its title
-      if (restore !== null) scroller().scrollTop = restore
+      if (restore !== null) screen.scrollTop = restore
       restore = null
     }
     last = loadedScreen(route, data, hash)
@@ -1053,7 +1045,7 @@ function schedule() {
 
 async function navigate() {
   closeOverlays()
-  if (drawnHash !== null) scrolls.leave(drawnHash, scroller().scrollTop)
+  if (drawnHash !== null) scrolls.leave(drawnHash, screen.scrollTop)
   drawnHash = null
   // only Back and Forward bring a screen back where it was left; a click opens it at the top
   restore = scrolls.arrive(location.hash, history.state)
@@ -1254,6 +1246,14 @@ function withAnswers(action, answers) {
     includeSameTitle: answers.include,
   }
 }
+/** A tab switched to with the page scrolled under the tabs begins at its start, not where the other tab was left. */
+function showTabFromItsStart() {
+  const row = screen.querySelector('.pr-tabrow')
+  const panel = screen.querySelector('#tabpanel')
+  if (row === null || panel === null) return
+  screen.scrollTop = Math.min(screen.scrollTop, panel.offsetTop - row.offsetHeight)
+}
+
 /** Shows the other tab of the pull request screen from the data already read; nothing is requested. Says whether it switched. */
 function selectTab(name) {
   if (!canSelectTab(last, location.hash, tab, name)) return false
@@ -1262,6 +1262,7 @@ function selectTab(name) {
   copyField.hidden = true
   const now = Date.now()
   show(VIEWS.pull(last.data, now), { moveFocus: false })
+  if (tab !== 'ask') showTabFromItsStart()
   shown = screenSignature(last.data, now)
   if (tab === 'ask') {
     setAsk(currentAskKey(), (s) => ({ ...s, pollError: null }))
@@ -1374,11 +1375,26 @@ tabbar.addEventListener('click', (event) => {
 window.addEventListener('resize', fitTabBar)
 window.addEventListener('resize', fitStatusBar)
 window.addEventListener('resize', fitNamesSoon)
+window.addEventListener('resize', fitGutter)
+window.addEventListener('resize', fitPreview)
+fitGutter()
+// The page's keys move `main` from the moment a screen opens, when focus is on its title (in the top bar) or nowhere.
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+  const at = event.target
+  const nowhere = at === document.body || at === document.documentElement
+  if (!nowhere && !(at instanceof window.HTMLHeadingElement && !screen.contains(at))) return
+  const by = scrollKey(event.key, event.shiftKey, screen.clientHeight)
+  if (by === null) return
+  event.preventDefault()
+  screen.scrollBy({ top: by })
+})
 // the strips are measured with the fonts they are drawn in: fit them again once the fonts have loaded
 document.fonts?.ready.then(() => {
   fitTabBar()
   fitStatusBar()
   fitNamesSoon()
+  fitPreview()
 })
 
 const palette = document.getElementById('palette')
@@ -1655,9 +1671,11 @@ const onAskTab = () =>
 function askScroll() {
   const log = screen.querySelector('.ask-log')
   if (log === null) return null
-  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24
-  return { key: log.dataset.pull, atBottom, top: log.scrollTop }
+  return { key: log.dataset.pull, atBottom: atEnd(), top: screen.scrollTop }
 }
+
+/** Whether the reader is at the end of the page. */
+const atEnd = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 24
 
 /** After the transcript was drawn: the reader stays where they were, or at the newest when they were there. */
 function placeAskScroll(before) {
@@ -1667,7 +1685,7 @@ function placeAskScroll(before) {
   if (log === null || key === null) return
   log.dataset.pull = key
   const place = askPlaces.get(key)
-  log.scrollTop = place === undefined || place.atBottom ? log.scrollHeight : place.top
+  screen.scrollTop = place === undefined || place.atBottom ? screen.scrollHeight : place.top
 }
 
 /** Whether these elements redraw the Ask tab already on screen, for the same pull request. */
@@ -1751,8 +1769,8 @@ function paintAsk({ fromBottom = null } = {}) {
   }
   const log = panelNow.querySelector('.ask-log')
   if (log !== null && before !== null) {
-    if (fromBottom !== null) log.scrollTop = log.scrollHeight - fromBottom
-    else if (before.atBottom) log.scrollTop = log.scrollHeight
+    if (fromBottom !== null) screen.scrollTop = screen.scrollHeight - fromBottom
+    else if (before.atBottom) screen.scrollTop = screen.scrollHeight
   }
   // a control that went away (Cancel, when the answer came) gives its focus to the input
   if (focusedKey !== undefined && !panelNow.contains(document.activeElement))
@@ -1839,7 +1857,7 @@ async function loadEarlier(byKeyboard) {
   if (currentAskKey() !== key) return
   const log = screen.querySelector('.ask-log')
   const held = byKeyboard && document.activeElement?.dataset.key === 'ask-earlier'
-  paintAsk({ fromBottom: log === null ? null : log.scrollHeight - log.scrollTop })
+  paintAsk({ fromBottom: log === null ? null : screen.scrollHeight - screen.scrollTop })
   // by keyboard the reader goes to the first of the questions just loaded, which are above the view
   const first = reply.turns[0]
   if (held && first !== undefined)
@@ -1882,10 +1900,8 @@ async function sendAsk() {
   }
   if (currentAskKey() !== key) return
   paintAsk()
-  if (reply.status === 202) {
-    const log = screen.querySelector('.ask-log')
-    if (log !== null) log.scrollTop = log.scrollHeight
-  }
+  // their own question was taken: show it, and where its answer will come
+  if (reply.status === 202) screen.scrollTop = screen.scrollHeight
   // after a refusal too: a question asked from somewhere else then shows, with who asked it
   await loadAsk()
 }

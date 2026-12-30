@@ -1,0 +1,248 @@
+// The scroll rule, measured in the browser on every screen and state at five window sizes, over a day with more of
+// everything than fits: `main` is the only thing that scrolls up and down, no scroller sits in another, and nothing is
+// cut off with no way to reach it.
+
+import assert from 'node:assert/strict'
+
+import type { Page } from './page.js'
+import { SCROLL_DRAFTS, SCROLL_PULLS, seedScroll } from './scrollSeed.js'
+import { startServer } from './server.js'
+import type { Server } from './server.js'
+
+type Step = (name: string, body: () => Promise<void>) => Promise<void>
+type Register = (
+  name: string,
+  run: (ctx: { page: Page; server: Server }, step: Step) => Promise<void>,
+) => void
+
+export const SCROLL_SIZES = [
+  [1440, 900],
+  [1280, 800],
+  [1024, 700],
+  [840, 600],
+  [420, 800],
+] as const
+
+const pull = ({ repo, number }: { repo: string; number: number }): string =>
+  `#/pull/${repo}/${number}`
+
+/**
+ * What breaks the rule on the page as it stands. A scroller of its own is allowed only for the side menu as a whole, an
+ * open dialog, menu or the owl's panel, and a text field; a box that only scrolls sideways is not counted.
+ */
+export const PROBLEMS_OF_SCROLL = `(() => {
+  const name = (e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') +
+    [...e.classList].slice(0, 3).map((c) => '.' + c).join('')
+  const free = (e) => e.matches('textarea, input, .side, dialog, dialog *, .menu-pop, .menu-pop *, .owl-panel, .side.lists-open #side-lists')
+  const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden' &&
+    e.closest('.sr, .skip') === null && e.clientWidth !== 1 && getComputedStyle(e).clipPath === 'none'
+  const scrolls = (e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1
+  const out = new Set()
+  const root = document.scrollingElement
+  if (root.scrollHeight > innerHeight + 1) out.add('the page itself scrolls: ' + root.scrollHeight + ' > ' + innerHeight)
+  if (root.scrollWidth > innerWidth + 1) out.add('the page is wider than the window')
+  const main = document.getElementById('screen')
+  if (main.scrollWidth > main.clientWidth + 1) out.add('main scrolls sideways: ' + main.scrollWidth + ' > ' + main.clientWidth)
+  for (const e of document.querySelectorAll('body *')) {
+    if (e.ownerSVGElement || !shown(e)) continue
+    const style = getComputedStyle(e)
+    if (scrolls(e) && e !== main && !free(e)) out.add('scrolls by itself: ' + name(e))
+    if (scrolls(e) && !e.matches('textarea, input')) {
+      for (let p = e.parentElement; p !== null; p = p.parentElement)
+        if (scrolls(p) && !e.matches('dialog, .menu-pop, .owl-panel')) out.add('a scroller in a scroller: ' + name(e) + ' in ' + name(p))
+    }
+    const ellipsis = style.textOverflow === 'ellipsis' && style.whiteSpace.startsWith('nowrap')
+    // a box that clips and holds more than it shows, where nothing scrolls it
+    if (/hidden|clip/.test(style.overflowY) && e.scrollHeight > e.clientHeight + 1 && !ellipsis)
+      out.add('cut off below: ' + name(e) + ' ' + e.scrollHeight + ' > ' + e.clientHeight)
+    if (/hidden|clip/.test(style.overflowX) && e.scrollWidth > e.clientWidth + 1 && !ellipsis &&
+        !e.matches('.edge, .rhead, .tabbar'))
+      out.add('cut off at the side: ' + name(e) + ' ' + e.scrollWidth + ' > ' + e.clientWidth)
+    // a box squeezed lower than what it holds: what runs out of it is drawn over what follows
+    if (e.matches('.card, .strip, .columns, .column-main, .column-side') && style.overflowY === 'visible' &&
+        e.scrollHeight > e.clientHeight + 2)
+      out.add('spills out of its box: ' + name(e) + ' ' + e.scrollHeight + ' > ' + e.clientHeight)
+  }
+  return [...out]
+})()`
+
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+
+async function show(page: Page, to: string): Promise<void> {
+  await page.eval(`location.hash = ${JSON.stringify(to)}`)
+  await page.waitFor(
+    `location.hash === ${JSON.stringify(to)} && !!document.querySelector('#title') && !/\\bLoading\\b/.test(document.getElementById('screen').innerText)`,
+    `${to} to draw`,
+  )
+  await sleep(250)
+}
+
+const OPEN_FOLDS = `document.querySelectorAll('#screen details').forEach((d) => { if (!d.querySelector('.menu-pop')) d.open = true }), true`
+const click = (page: Page, selector: string): Promise<boolean> =>
+  page.eval<boolean>(
+    `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.click(); return true })()`,
+  )
+
+type State = {
+  name: string
+  open(page: Page, width: number): Promise<void>
+  close?(page: Page): Promise<void>
+}
+
+const at = (name: string, hash: string, then?: (page: Page) => Promise<void>): State => ({
+  name,
+  async open(page) {
+    await show(page, hash)
+    await then?.(page)
+    await sleep(100)
+  },
+})
+
+const folds = async (page: Page): Promise<void> => {
+  await page.eval(OPEN_FOLDS)
+}
+
+export const SCROLL_STATES: State[] = [
+  at('home', '#/'),
+  at('home, needs you with the groups open', '#/', async (page) => {
+    await click(page, '#screen [data-key="list-needs"]')
+    await sleep(200)
+    await page.eval(
+      `document.querySelectorAll('#screen button[aria-expanded="false"]').forEach((b) => b.click()), true`,
+    )
+  }),
+  at('home, commented', '#/', async (page) => {
+    await click(page, '#screen [data-key="list-commented"]')
+  }),
+  at('needs you', '#/needs-you'),
+  at('drafts', '#/needs-you/drafts'),
+  at('your call', '#/needs-you/your-call'),
+  at('blockers', '#/needs-you/blockers'),
+  at('majors', '#/needs-you/majors'),
+  at('one repository', '#/needs-you/repo/acme/api'),
+  at('backlog', '#/backlog'),
+  at('commented', '#/posted/comments'),
+  at('approved', '#/posted/approved'),
+  at('changes asked', '#/posted/requested'),
+  at('no findings', '#/posted/no-findings'),
+  at('failed', '#/posted/failed'),
+  at('activity', '#/activity', folds),
+  at('usage', '#/usage'),
+  at('memory', '#/memory'),
+  at('memory of a repository', '#/memory/acme/api'),
+  at('settings', '#/settings'),
+  at('a long review', pull(SCROLL_PULLS.asked), folds),
+  at('a long draft', pull(SCROLL_PULLS.draft), folds),
+  at('an approved pull request', '#/pull/acme/api/121', folds),
+  at('a failed review', '#/pull/acme/api/126', folds),
+  at('under review', '#/pull/acme/web/131'),
+  at('in line', '#/pull/acme/api/132'),
+  at('a long conversation', pull(SCROLL_PULLS.asked), async (page) => {
+    await page.clickText('#screen [role=tab]', 'Ask')
+    await page.waitFor(
+      "document.getElementById('screen').innerText.includes('12. Why can')",
+      'the conversation',
+    )
+  }),
+  at('no conversation yet', pull(SCROLL_PULLS.draft), async (page) => {
+    await page.clickText('#screen [role=tab]', 'Ask')
+    await sleep(300)
+  }),
+  {
+    name: 'a row menu',
+    async open(page) {
+      await show(page, '#/needs-you')
+      await click(page, '#screen details summary')
+    },
+    async close(page) {
+      await page.press('Escape')
+    },
+  },
+  {
+    name: 'the palette',
+    async open(page) {
+      await show(page, '#/activity')
+      await page.press('k', { meta: true })
+      await page.waitFor("document.getElementById('palette').open", 'the search')
+    },
+    async close(page) {
+      await page.press('Escape')
+    },
+  },
+  {
+    name: 'a question',
+    async open(page) {
+      await show(page, '#/memory/acme/api')
+      await click(page, '#screen button[data-action="remove-note"]')
+      await page.waitFor("document.getElementById('confirm').open", 'the question')
+    },
+    async close(page) {
+      await page.press('Escape')
+    },
+  },
+  {
+    name: "the owl's states",
+    async open(page) {
+      await show(page, '#/')
+      await click(page, '#owl summary')
+    },
+    async close(page) {
+      await page.press('Escape')
+    },
+  },
+  {
+    name: 'the lists of a narrow window',
+    async open(page, width) {
+      await show(page, '#/')
+      if (width < 900) await click(page, '.lists-toggle')
+    },
+    async close(page) {
+      await page.press('Escape')
+    },
+  },
+]
+
+export async function problemsAt(page: Page, width: number, height: number): Promise<string[]> {
+  await page.viewport(width, height)
+  const out: string[] = []
+  for (const state of SCROLL_STATES) {
+    await state.open(page, width)
+    await sleep(100)
+    for (const problem of await page.eval<string[]>(PROBLEMS_OF_SCROLL))
+      out.push(`${state.name}: ${problem}`)
+    await state.close?.(page)
+  }
+  return out
+}
+
+export async function scrollServer(): Promise<Server> {
+  return startServer({ day: { seed: seedScroll, drafts: SCROLL_DRAFTS, budgetUsd: 3 } })
+}
+
+async function signIn(page: Page, server: Server): Promise<void> {
+  await page.goto('about:blank')
+  await page.goto(`${server.url}/#c=${await server.mintCode()}`)
+  await page.waitFor("document.getElementById('statusbar')?.innerText.length > 5", 'the page')
+}
+
+export function scrollFlows(flow: Register): void {
+  flow('one scroll for the whole page', async ({ page, server }, step) => {
+    const full = await scrollServer()
+    try {
+      await signIn(page, full)
+      await step("only the page's main part scrolls, at five window sizes", async () => {
+        const found: string[] = []
+        for (const [width, height] of SCROLL_SIZES)
+          for (const problem of await problemsAt(page, width, height))
+            found.push(`${width}x${height} ${problem}`)
+        if (found.length > 0) console.log(found.map((f) => `      ${f}`).join('\n'))
+        assert.equal(found.length, 0, `${found.length} problems, the first: ${found[0]}`)
+      })
+    } finally {
+      // the session cookie is one for every port: sign in to the flows' own server again
+      await page.viewport(1280)
+      await signIn(page, server)
+      await full.close()
+    }
+  })
+}

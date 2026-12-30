@@ -6,8 +6,6 @@ main > .home {
   flex-direction: column;
   gap: 10px;
   max-width: none;
-  height: 100%;
-  min-height: 480px;
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -47,24 +45,20 @@ main > .home {
   font-weight: 600;
 }
 
-/* Two columns that fill the height; each scrolls by itself */
+/* Two columns that reach the foot of the window, and grow with what they hold */
 .home > .columns {
-  flex: 1;
-  grid-template-rows: minmax(0, 1fr);
+  flex: 1 0 auto;
 }
 .home .hm-card {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
+  flex: none;
   container: hm-list / inline-size;
 }
 .home .column-main > .hm-card {
-  flex: 1;
+  flex: 1 0 auto;
 }
 .home .column-side {
-  overflow-y: auto;
   padding-bottom: 1px;
 }
 .home .column-side > * {
@@ -109,9 +103,7 @@ main > .home {
 }
 .home .hm-scroll {
   position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+  flex: 1 0 auto;
 }
 .home .hm-note,
 .home .hm-scroll > .panel-text {
@@ -726,28 +718,6 @@ main > .home {
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
-  }
-}
-
-/* narrow window: one column, and the screen scrolls as a whole */
-@media (max-width: 899px) {
-  main > .home {
-    height: auto;
-    min-height: 0;
-  }
-  .home > .columns {
-    flex: none;
-    grid-template-rows: none;
-  }
-  .home .hm-scroll,
-  .home .column-side {
-    overflow: visible;
-  }
-  .home .hm-card {
-    overflow: visible;
-  }
-  .home .hm-table thead {
-    position: static;
   }
 }
 

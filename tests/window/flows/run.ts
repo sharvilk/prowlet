@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 import { ASK_PROBLEMS, askFlows } from './askFlows.js'
 import { frameFlows } from './frameFlows.js'
+import { scrollFlows } from './scrollFlows.js'
 import { storedTurn } from './asks.js'
 import { SESSION_COOKIE } from '../../../src/core/localApi.js'
 import { engineReason } from '../../../src/core/history.js'
@@ -4719,6 +4720,7 @@ flow(
 
 frameFlows(flow)
 askFlows(flow)
+scrollFlows(flow)
 
 async function main(): Promise<number> {
   await mkdir(SHOTS_ROOT, { recursive: true })

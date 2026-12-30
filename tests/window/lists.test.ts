@@ -1624,9 +1624,7 @@ describe('the figures over a list', () => {
       )
   })
 
-  it("keeps the place of a group's rows and preview over a redraw, and names each reason's links apart", () => {
-    const split = byClass(lists.groupPageView(pageDoc(), NOW), 'split')[0]
-    assert.equal(split?.attrs['data-scroll'], 'split')
+  it("names each reason's links apart", () => {
     const reason = (sentence: string) => ({ sentence, count: 1, pulls: ['acme/api#3'] })
     const held = { count: 1, cut: false, reasonCount: 2, reasons: [reason('One'), reason('Two')] }
     const keys = byClass(finished('approved', [], { held }), 'held-pull').map(

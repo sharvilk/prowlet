@@ -17,7 +17,6 @@ export function safeHref(text) {
 }
 const ATTRIBUTES = new Set([
   'type',
-  'data-scroll',
   'data-section',
   'colspan',
   'data-action',
@@ -2230,6 +2229,25 @@ export function newScrollMemory() {
     // an entry of the history the page has been on before is reached by Back or Forward; a click makes a new one
     arrive: (hash, state) => (state?.seen === true ? (kept.get(hash) ?? 0) : 0),
   }
+}
+
+/**
+ * How far a key moves the page, as a browser would move a scroller it has focus in: pixels, negative upwards, very far
+ * for Home and End; null for any other key.
+ */
+export function scrollKey(key, shift, height) {
+  const page = Math.round(height * 0.875)
+  const far = 10_000_000
+  const by = {
+    ArrowDown: 40,
+    ArrowUp: -40,
+    PageDown: page,
+    PageUp: -page,
+    ' ': shift ? -page : page,
+    Home: -far,
+    End: far,
+  }
+  return by[key] ?? null
 }
 
 /** What the page writes on a history entry it has shown. */

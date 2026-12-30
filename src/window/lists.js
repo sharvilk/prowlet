@@ -368,7 +368,7 @@ const listCard = (label, scroll, tools, body, notes = []) =>
     'section',
     { class: 'card lcard', 'aria-label': label },
     tools,
-    h('div', { class: 'lscroll', 'data-scroll': scroll }, body),
+    h('div', { class: 'lscroll' }, body),
     notes,
   )
 
@@ -789,7 +789,7 @@ function previewPanel(row, now) {
     { class: 'card preview', 'aria-labelledby': 'pv-h' },
     h(
       'div',
-      { class: 'pv-body', 'data-scroll': `preview-${name}` },
+      { class: 'pv-body' },
       h(
         'div',
         { class: 'pv-top' },
@@ -825,6 +825,7 @@ function previewPanel(row, now) {
         ? h('p', { class: 'quiet' }, `${plural(p.more, 'more finding', 'more findings')} not shown`)
         : null,
     ),
+    h('p', { class: 'pv-rest' }, 'The rest is on the pull request page.'),
     h(
       'div',
       { class: 'pv-links' },
@@ -926,7 +927,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
     ),
     h(
       'div',
-      { class: 'lscroll', 'data-scroll': 'group' },
+      { class: 'lscroll' },
       rows.length === 0
         ? note('Nothing matches this filter.')
         : h(
@@ -955,7 +956,7 @@ export function groupPageView(doc, now, ui = newListsUi(null)) {
             repoChips(doc, ui),
           ),
         ),
-        h('div', { class: 'split', 'data-scroll': 'split' }, list, previewPanel(on, now)),
+        h('div', { class: 'split' }, list, previewPanel(on, now)),
       ),
       twoKinds(),
     ),

@@ -196,5 +196,5 @@ export const columns = (main, side, label = 'More about this list') =>
     'div',
     { class: 'columns' },
     h('div', { class: 'column-main' }, main),
-    h('aside', { class: 'column-side', 'aria-label': label, 'data-scroll': 'side' }, side),
+    h('aside', { class: 'column-side', 'aria-label': label }, side),
   )

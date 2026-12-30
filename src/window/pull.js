@@ -1368,7 +1368,7 @@ function detailPanels(doc, now, empty, waiting, inbox) {
           )
   const main = h(
     'div',
-    { class: 'card pr-main', 'data-scroll': 'main', tabindex: '0', 'data-key': 'pr-main' },
+    { class: 'card pr-main' },
     top,
     asking.length > 0 && detail === null && !reading && doc.story?.pending
       ? h('p', { class: 'panel-text' }, doc.story.pending)

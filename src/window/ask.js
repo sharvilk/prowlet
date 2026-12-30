@@ -724,35 +724,40 @@ export function askPanel(doc, now, state = newAskState()) {
     h('div', { class: 'ask-notes' }, notes),
     log,
     h('div', { class: 'ask-starters' }, askStarters(state)),
+    // the writing field and what is said about it stay together at the foot of the page
     h(
       'div',
-      { class: 'ask-box' },
+      { class: 'ask-foot' },
       h(
-        'textarea',
-        {
-          id: 'ask-input',
-          rows: '1',
-          'data-key': 'ask-input',
-          'aria-label': ASK_PLACEHOLDER,
-          placeholder: ASK_PLACEHOLDER,
-        },
-        state.draft,
+        'div',
+        { class: 'ask-box' },
+        h(
+          'textarea',
+          {
+            id: 'ask-input',
+            rows: '1',
+            'data-key': 'ask-input',
+            'aria-label': ASK_PLACEHOLDER,
+            placeholder: ASK_PLACEHOLDER,
+          },
+          state.draft,
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn small pri ask-send',
+            title: 'Send',
+            'data-ask': 'send',
+            'data-key': 'ask-send',
+            'aria-disabled': canSend(state) ? 'false' : 'true',
+          },
+          h('span', { class: 'arrow', 'aria-hidden': 'true' }, '↑'),
+          h('span', { class: 'sr' }, 'Send'),
+        ),
       ),
-      h(
-        'button',
-        {
-          type: 'button',
-          class: 'btn small pri ask-send',
-          title: 'Send',
-          'data-ask': 'send',
-          'data-key': 'ask-send',
-          'aria-disabled': canSend(state) ? 'false' : 'true',
-        },
-        h('span', { class: 'arrow', 'aria-hidden': 'true' }, '↑'),
-        h('span', { class: 'sr' }, 'Send'),
-      ),
+      h('div', { class: 'ask-status' }, askStatus(state)),
     ),
-    h('div', { class: 'ask-status' }, askStatus(state)),
   )
 }
 

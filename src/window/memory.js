@@ -86,7 +86,7 @@ function reposCard(repos) {
     { class: 'card table-card scr', 'aria-label': 'Repositories' },
     h(
       'div',
-      { class: 'table-scroll', 'data-scroll': 'table' },
+      { class: 'table-scroll' },
       h(
         'table',
         { class: 'grid mem-repos' },
@@ -497,7 +497,7 @@ export function memoryRepoView(doc, now, ui = {}) {
           { class: 'card table-card notes-card scr', 'aria-label': 'Notes of this repository' },
           h(
             'div',
-            { class: 'table-scroll', 'data-scroll': 'table' },
+            { class: 'table-scroll' },
             noteForm(doc, ui.noteDraft ?? ''),
             notesPart(doc, now),
           ),
