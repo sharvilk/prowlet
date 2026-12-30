@@ -833,6 +833,36 @@ describe('prowlet start', () => {
     assert.equal(store.listJobs()[0]?.state, 'done')
   })
 
+  it('gives up a review the process was gone during three times in a row, and says so', async () => {
+    const r = rig()
+    enqueue(1)
+    for (const at of [3, 2]) {
+      store.claimNext(T0 - at * MIN)
+      store.releaseInterrupted(T0 - at * MIN)
+    }
+    store.claimNext(T0 - MIN)
+    r.state.reviewer = () => Promise.reject(new Error('no review may run'))
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.failure]),
+      [['failed', 'interrupted']],
+    )
+    assert.ok(
+      store
+        .listEvents(50)
+        .some(
+          (e) =>
+            e.detail ===
+            'review failed, left to you: PRowlet stopped unexpectedly three times in a row while reviewing it, so it gave up on it; run `prowlet review` to try again',
+        ),
+    )
+    assert.deepEqual(
+      r.sent.map((e) => [e.kind, e.number]),
+      [['failed', 1]],
+    )
+  })
+
   it('a crashed review does not count against the day: the cap is given back at boot', async () => {
     const r = rig()
     enqueue(1)

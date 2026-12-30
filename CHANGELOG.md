@@ -59,6 +59,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A pull request whose review the service keeps dying during (a crash, a forced kill) is no longer reviewed again at every
+  start: after three in a row it is left as failed, and you are told. A restart or an upgrade in the middle of a review
+  does not count.
+
 - A commit that was just pushed, with no check reported on it yet, is no longer approved as needing none where the base
   branch has checks: the approval is held until a check appears, or for ten minutes. Repositories without checks are not
   delayed.

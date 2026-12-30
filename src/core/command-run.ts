@@ -68,7 +68,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
 
   forgetIdentity(state)
   const held = await reclaimKilledPasses(state)
-  releaseInterruptedReviews(state, held)
+  releaseInterruptedReviews(state, held, dry)
   requeueDryReviews(state, dry)
   requeueBudgetFailures(state, dry)
   // Under the lock no service runs, so a saved hold was left by one that was killed: it must not hold this review back.

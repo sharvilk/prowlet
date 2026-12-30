@@ -23,7 +23,7 @@ import type {
   TurnState,
 } from '../core/chatTurns.js'
 import { SEVERITIES } from '../core/findings.js'
-import { droppedSentence } from '../core/history.js'
+import { droppedSentence, INTERRUPTED_GIVE_UP, INTERRUPTED_REASON } from '../core/history.js'
 import type { ReviewVerdict } from '../core/publication-types.js'
 import { MODEL_NAME_MAX, byPassName } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
@@ -2191,7 +2191,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       transaction(() => {
         const changed = run(
-          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ?, failure = COALESCE(?, failure) WHERE id = ? AND state = 'reviewing'`,
+          // a review that ended ends the run of interrupted ones
+          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ?,
+             failure = COALESCE(?, CASE WHEN failure LIKE '${INTERRUPTED_REASON}:%' THEN NULL ELSE failure END)
+           WHERE id = ? AND state = 'reviewing'`,
           state,
           findings ?? null,
           dry === true ? 1 : 0,
@@ -4013,7 +4016,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
-    releaseInterrupted(now, dayOf, keep = []) {
+    releaseInterrupted(now, dayOf, keep = [], gaveUp) {
       for (const id of keep) {
         if (!Number.isSafeInteger(id)) throw new StoreError('a kept job id must be an integer')
       }
@@ -4030,10 +4033,31 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             )
           }
         }
-        return run(
-          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'${except}`,
-          now,
-        )
+        let back = 0
+        for (const row of all(
+          `SELECT * FROM jobs WHERE state = 'reviewing'${except} ORDER BY id`,
+        )) {
+          const job = toJob(row)
+          const before = job.failure?.startsWith(`${INTERRUPTED_REASON}:`)
+            ? Number(job.failure.slice(INTERRUPTED_REASON.length + 1))
+            : 0
+          const times = (Number.isSafeInteger(before) && before > 0 ? before : 0) + 1
+          const given = times >= INTERRUPTED_GIVE_UP
+          run(
+            'UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ?',
+            given ? 'failed' : 'queued',
+            given ? INTERRUPTED_REASON : `${INTERRUPTED_REASON}:${times}`,
+            now,
+            job.id,
+          )
+          if (!given) {
+            back++
+            continue
+          }
+          const notification = gaveUp?.(job)
+          if (notification !== undefined) insertNotification(notification, null)
+        }
+        return back
       })
     },
 

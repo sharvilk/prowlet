@@ -9408,6 +9408,23 @@ There are no leases with an expiry: a claimed job is `reviewing` until its own p
 `run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
+**A review the process keeps dying during.** A planned stop (Ctrl-C, `SIGTERM`, a restart or an upgrade) ends the
+review and puts its job back itself, so what a start finds `reviewing` is a process that was gone: a crash, a forced
+kill, a power cut. Without a bound, a pull request that brings the service down would be reviewed again at every start.
+The job keeps how many times in a row this happened, in `failure` (`interrupted:<n>`); a review that ends any other way
+clears it, and a planned stop neither counts nor clears. The third makes the job `failed` with the reason `interrupted`,
+tells the owner and writes a history line: "PRowlet stopped unexpectedly three times in a row while reviewing it, so it
+gave up on it; run `prowlet review` to try again". With two or more reviews at once, every one under way counts.
+
+| One job's reviews ended, in turn | Job | Reason |
+| --- | --- | --- |
+| process gone | queued | `interrupted:1` |
+| gone, gone | queued | `interrupted:2` |
+| gone, gone, gone | failed | `interrupted` |
+| gone, gone, planned stop, gone | failed | `interrupted` |
+| gone, gone, failed with an error, gone | queued | `interrupted:1` |
+| gone, gone, finished, asked again, gone | queued | `interrupted:1` |
+
 An approval is the one case where the restart does more than put the job back. The approval record is committed before
 the approval is posted, so a job found `reviewing` whose head has a record may have its approval on GitHub, and a job
 put back in the queue would be dropped at the claim (GitHub removed the owner from the requested reviewers when their

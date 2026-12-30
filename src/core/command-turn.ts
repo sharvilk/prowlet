@@ -42,6 +42,7 @@ import {
   budgetReason,
   engineReason,
   failureSentence,
+  INTERRUPTED_REASON,
   shortSha,
   watchFailureDetail,
 } from './history.js'
@@ -54,6 +55,7 @@ import {
   budgetNotification,
   conditionNotification,
   failedNotification,
+  interruptedNotification,
   needsYouNotification,
   outsideReadNotification,
   promptTooLargeNotification,
@@ -94,7 +96,7 @@ import type { StopSignal, UnrecordedApproval } from './ports.js'
 import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo, ownPullRequestsFor } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
-import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
+import type { FailureKind, HistoryEvent, QueuedJob, WatchFailure } from './watch-types.js'
 import { MAY_BE_SOONER } from './usageLimit.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import { EXIT_FAILED, EXIT_OK, lockFailureSentence, stopCode, withState } from './command-common.js'
@@ -584,6 +586,7 @@ export function releaseInterruptedReviews(
   },
   /** Jobs whose `claude` run a killed service left may still be going: they stay as they are, so a second review never runs beside it. */
   held: readonly number[] = [],
+  dry = false,
 ): UnrecordedApproval[] {
   const { config, store, context } = state
   const now = context.ports.clock.now()
@@ -592,11 +595,25 @@ export function releaseInterruptedReviews(
   const { finished: requesting, keep } = finishLoggedRequests(state, now)
   const unrecorded = [...late, ...fresh]
   const stuck = [...unrecorded.filter((u) => !u.closed).map((u) => u.jobId), ...keep, ...held]
+  const givenUp: QueuedJob[] = []
   const interrupted = store.releaseInterrupted(
     now,
     (at) => localDay(at, config.schedule.timeZone),
     stuck,
+    (job) => {
+      givenUp.push(job)
+      return interruptedNotification({ ...job, jobId: job.id }, now, dry)
+    },
   )
+  for (const job of givenUp) {
+    logEvent(state, {
+      kind: 'review_failed',
+      repo: job.repo.toLowerCase(),
+      number: job.number,
+      headSha: job.headSha,
+      detail: `review failed, left to you: ${failureSentence(INTERRUPTED_REASON)}`,
+    })
+  }
   if (unconfirmed > 0) {
     logEvent(state, {
       kind: 'review_requeued',
