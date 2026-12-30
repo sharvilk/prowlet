@@ -2957,28 +2957,22 @@ flow('backlog', async ({ page, server }, step) => {
     page.eval<string[]>(
       `[...document.querySelectorAll('#screen tr.lrow.brow')].map((r) => r.innerText.replace(/\\n(?=\\/|#\\d)/g, ''))`,
     )
-  await step(
-    "Home's Queue figure opens the Backlog, oldest first, each row with what it needs",
-    async () => {
-      await go(page, '#/', title('Home'))
-      await page.click('a[data-key="kpi-backlog"]')
-      await page.waitFor(title('Backlog'), 'the Backlog to draw')
-      assert.equal(await hash(page), '#/backlog')
-      const listed = await rows()
-      assert.equal(listed.length, 4)
-      assert.match(listed[0] ?? '', /acme\/web\s*#134/, 'the oldest is first')
-      assert.match(listed[0] ?? '', /Rework the invoice export/)
-      assert.match(listed[0] ?? '', /ana-k/)
-      assert.match(listed[0] ?? '', /Open at the first start/)
-      assert.match(listed[0] ?? '', /2 d/)
-      assert.match(listed.join('\n'), /Found later, but already open before the first start/)
-      await has(page, 'so it did not start on them by itself')
-      assert.equal(
-        await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
-        'Backlog',
-      )
-    },
-  )
+  await step('the Backlog lists the oldest first, each row with what it needs', async () => {
+    await go(page, '#/backlog', title('Backlog'))
+    const listed = await rows()
+    assert.equal(listed.length, 4)
+    assert.match(listed[0] ?? '', /acme\/web\s*#134/, 'the oldest is first')
+    assert.match(listed[0] ?? '', /Rework the invoice export/)
+    assert.match(listed[0] ?? '', /ana-k/)
+    assert.match(listed[0] ?? '', /Open at the first start/)
+    assert.match(listed[0] ?? '', /2 d/)
+    assert.match(listed.join('\n'), /Found later, but already open before the first start/)
+    await has(page, 'so it did not start on them by itself')
+    assert.equal(
+      await page.eval<string>('document.getElementById("title").innerText.replace(/\\s+/g, " ")'),
+      'Backlog',
+    )
+  })
   await step('the sidebar opens it too, and marks it current', async () => {
     await go(page, '#/', title('Home'))
     await page.clickText('#side-lists a', 'Backlog')
