@@ -7,9 +7,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { parseDiff } from '../../src/core/diffParse.js'
-import { validateFindings } from '../../src/core/findings.js'
+import { scrubText, validateFindings } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
+import { createNoteGuard } from '../../src/core/noteQuotes.js'
 import { STATE_UNREAD_NOTE } from '../../src/core/prState.js'
 import { RETRY_AFTER_MS } from '../../src/core/publishFacts.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
@@ -85,6 +86,28 @@ function assertKeptAsDraft(t: ReturnType<typeof build>, step: PublishStepResult,
 }
 
 describe('a repository that posts', () => {
+  it('posts a review with a quote of a note, or a note id, taken out of any field', async () => {
+    const note = 'the ledger export is retried by the night job'
+    const guard = createNoteGuard([note], [])
+    for (const field of ['title', 'body', 'fix', 'diagram'] as const) {
+      for (const held of [
+        note,
+        'the `ledger export` is **retried by the** night job',
+        'm-3f9a1c20',
+      ]) {
+        const text = scrubText(
+          `It loses rows: ${held}, twice.`,
+          field === 'title' ? 'line' : 'prose',
+        )!.text
+        const { findings } = guard([finding('b1', { severity: 'blocker', [field]: text })])
+        const t = build({ ...POST, outcome: outcomeOf({ kept: findings }) })
+        const step = await t.step()
+        assert.equal(step.notification?.kind, 'posted', `${field}: ${text}`)
+        assert.doesNotMatch(JSON.stringify(t.w.commented()), /night job|m-3f9a1c20/)
+      }
+    }
+  })
+
   it('findings above a nit and a disputed one: a single Comment request, announced as posted', async () => {
     const t = build({
       ...POST,

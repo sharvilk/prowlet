@@ -138,7 +138,7 @@ export const NOTES_CAPPED =
   'your notes about this repository are more than 50, so this review was given only the newest 50'
 /** What a review's history line says when a finding repeated one of the owner's notes. */
 export const NOTE_QUOTED =
-  'a finding repeated one of your notes word for word; the repeated text was removed before anything was posted'
+  'a finding repeated a part of one of your notes; the repeated text was removed before anything was posted'
 export const DRY_NOTE = 'dry run: nothing posted'
 /** Added to the history line of a review that started while a big one stood aside. */
 export const BESIDE_A_BIG_ONE = 'while a large review stands aside'

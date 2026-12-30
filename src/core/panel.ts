@@ -167,7 +167,7 @@ import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ShownNote } from './noteAside.js'
 import type { RepoMemory } from './repoMemory.js'
-import { withoutQuotedNotes } from './noteQuotes.js'
+import { createNoteGuard } from './noteQuotes.js'
 import type { ReviewMd } from './watch-types.js'
 
 const COMMIT = /^[0-9a-f]{40}$/
@@ -289,7 +289,7 @@ export type PanelOptions = {
    * They are not asked about; they are set aside in `noteAside` when this review did not report them again.
    */
   noteAsideEarlier?: readonly NoteAsideFinding[]
-  /** Called once for each finding whose text held a note word for word; the note was taken out of the finding first. */
+  /** Called with the number of findings that held a part of a note; it was taken out of them first. */
   onNoteQuoted?: (findings: number) => void
   /** The owner's notes for this review; see `PanelNotes`. */
   notes?: PanelNotes
@@ -1385,12 +1385,23 @@ async function runPasses(
 
   const memoryText = request.repoMemory?.files ?? []
   const noteFacts = (options.notes?.list ?? []).map((n) => ({ id: n.id, fact: n.fact }))
-  const quotable = noteFacts.map((n) => n.fact)
+  const knownBefore = new Set([
+    ...(options.dismissed?.keys() ?? []),
+    ...(options.earlier ?? []).map((one) => one.key),
+    ...(options.noteAsideEarlier ?? []).map(({ finding: f }) =>
+      fingerprintOf(f.path, f.category, f.title),
+    ),
+  ])
+  const withoutNotes = createNoteGuard(
+    noteFacts.map((n) => n.fact),
+    [request.diff, request.title, request.body, ...request.commitMessages],
+    (finding) => knownBefore.has(fingerprintOf(finding.path, finding.category, finding.title)),
+  )
   /** A finder's findings, with any note they repeated taken out (the notes are private to the owner). */
   const keepNotesPrivate = (findings: readonly Finding[]): Finding[] => {
     // With no notes there is nothing to cite: whatever a finder wrote in `note` is dropped.
     if (noteFacts.length === 0) return findings.map((finding) => withoutNote(finding) as Finding)
-    const cleaned = withoutQuotedNotes(findings, quotable)
+    const cleaned = withoutNotes(findings)
     if (cleaned.changed > 0) options.onNoteQuoted?.(cleaned.changed)
     return cleaned.findings
   }
