@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.29] - 2026-12-29
+
 ### Added
 
 - `prowlet doctor --share` prints the doctor report with your account, repository names, paths, process ids and your
