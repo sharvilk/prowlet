@@ -4012,21 +4012,27 @@ decision for your own pull request
 
 | Notice | When |
 | --- | --- |
-| `Fix before merging: 2 findings.` | the review has findings on its fix-first list |
+| `Fix before merging: 2 fixes and 1 question.` | the review has findings on its fix-first list; fixes and questions are counted apart, in the words of a posted review's title |
+| `To answer before merging: 1 question.` | the fix-first list holds only questions |
 | `The safety scan found a match in this pull request.` | the scan matched |
 | `The change adds invisible characters to code.` | hidden characters in added lines |
 | `Redacted in the review: ...` | a value that looked like a secret or a local path was replaced |
-| `The review attempted a forbidden tool call ...` | a tool call was steered |
+| `The review tried a tool call it was not allowed, ...` | a tool call was steered |
 | `PRowlet could not check this pull request in full.` | no usable verdict, a STOP, a change too big, gate reasons, or text the scan could not read |
-| `PRowlet posted nothing on your own pull request.` | `post`, and the decision was not a Comment (paused, nothing to show in one, a review that cannot be trusted) |
-| `PRowlet did not post its review of your own pull request: <why>.` | `post`, and the last look said no |
+| `PRowlet did not post its review of your own pull request: new commits arrived while it was being read.` | `post`, and the head moved |
+| `PRowlet did not post its review of your own pull request: <why>.` | `post`, and PRowlet is paused, the review had nothing above a nit where it would have been a draft, or the last look said no |
+| `PRowlet posted nothing on your own pull request. <why>` | `post`, and the review was left to you for another reason: its sentence follows, in the words of a needs-you notice. Where one of the warnings above already says why, the first sentence stands alone |
 
-A merged one says `Fix first: 2 findings.` instead, as the posted review does: there is nothing left to merge.
+A merged one says `Fix first:` and `To answer first:` instead, as the posted review does: there is nothing left to merge.
+A notice that says only that nothing was posted waits on nobody (`ownWords.ts`, `OWN_IDLE_SUMMARIES`). Notices stored
+by earlier versions (`Fix before merging: 2 findings.`, the bare "posted nothing") are read as before.
+
+The history line of an unposted one says `nothing posted; it is your own pull request`, and under `post` also why:
+`... and new commits arrived while it was being read`.
 
 Nobody else reviews the owner's own pull request, so no sentence about one sends them to. A failure that says no review
 can be made as things stand (too big, a budget, the safety checks) reads `PRowlet could not review it: <why>`, with what
-to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`). The history line
-of an unposted one reads `nothing on GitHub: your own pull request`.
+to do about the reason; the publisher's sentences lose "so it needs your own review" (`ownWords.ts`).
 
 A notice that only says nothing was posted (no finding to fix and no warning) is sent once and then left to nobody: it
 does not show under Needs you, gets no reminder, and is not counted in "Left to you" (`OWN_IDLE_SUMMARIES`).

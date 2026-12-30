@@ -59,6 +59,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A notice about your own pull request counts fixes and questions apart ("2 fixes and 1 question").
+- Under `own_pull_requests = "post"`, a notice and its line in `prowlet log` say why nothing was posted, for example
+  that new commits arrived while the pull request was being read.
 - The owl on an empty list has its eyes.
 - An approved pull request with new commits, or one PRowlet has not looked at again, counts as still open over the
   Approved list.

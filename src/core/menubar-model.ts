@@ -164,6 +164,8 @@ const SHORT_BY_OPENING: readonly (readonly [string, string])[] = [
   ['Merged while PRowlet was reading it', 'Merged meanwhile'],
   ['Fix before merging', 'Fix before merging'],
   ['Fix first', 'Fix before merging'],
+  ['To answer before merging', 'Answer before merging'],
+  ['To answer first', 'Answer before merging'],
   ['PRowlet could not review it', 'Could not review it'],
   ['PRowlet did not post its review of your own', 'Your review not posted'],
   ['PRowlet posted nothing on your own', 'Nothing posted on yours'],

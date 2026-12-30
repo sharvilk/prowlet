@@ -67,7 +67,7 @@ describe('a pull request of yours that merged while PRowlet was reading it', () 
     const step = await t.step()
     assert.equal(
       step.notification?.summary,
-      'Merged while PRowlet was reading it. Fix first: 1 finding.',
+      'Merged while PRowlet was reading it. Fix first: 1 fix.',
     )
     assert.equal(step.note, 'nothing posted; it is your own pull request')
   })
@@ -75,7 +75,7 @@ describe('a pull request of yours that merged while PRowlet was reading it', () 
   it('says it in the notice of the posted Comment too', async () => {
     const t = build(own({ ownPulls: 'post', pull: merged }))
     const step = await t.step()
-    assert.match(step.notification?.summary ?? '', /posted\. Fix first: 1 finding\./)
+    assert.match(step.notification?.summary ?? '', /posted\. Fix first: 1 fix\./)
   })
 
   it('"Fix first" has a short menu bar line', () => {

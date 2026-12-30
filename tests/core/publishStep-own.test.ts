@@ -5,13 +5,27 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { publish } from '../../src/core/publisher.js'
 import type { PublishInput } from '../../src/core/publisher.js'
-import { OWN_IDLE_SUMMARIES } from '../../src/core/ownWords.js'
+import {
+  OWN_IDLE_SUMMARIES,
+  isIdleOwnNotice,
+  onlySaysFixFirst,
+  ownHeldNotice,
+  saysFixFirst,
+} from '../../src/core/ownWords.js'
 import { readLivePull } from '../../src/core/publishFacts.js'
-import { wouldApprove } from '../../src/core/publishStep.js'
+import { OWN_SCAN_NOTICE, wouldApprove } from '../../src/core/publishStep.js'
 import type { StoredChangeRequest } from '../../src/core/watch-ports.js'
 import { finding } from '../findingFixtures.js'
 import { OWNER, sha } from '../fixtures/github.js'
-import { blocker, build, HEAD, major, nit, outcomeOf } from '../publishStepRig.js'
+import {
+  blocker,
+  build,
+  HEAD,
+  major,
+  nit,
+  NOT_ORDINARY_DIFF,
+  outcomeOf,
+} from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 
 const own = (over: Setup = {}): Setup => ({
@@ -75,7 +89,10 @@ describe('the owner’s own pull request, posted', () => {
     const t = build(own({ ownPulls: 'post', paused: true }))
     const step = await t.step()
     assert.deepEqual(methods(t), [])
-    assert.match(step.notification?.summary ?? '', /posted nothing on your own pull request/)
+    assert.match(
+      step.notification?.summary ?? '',
+      /did not post its review of your own pull request: it is paused\./,
+    )
   })
 
   for (const [name, after, why] of [
@@ -111,7 +128,7 @@ describe('the owner’s own pull request, kept private', () => {
       const t = build(own({ ownPulls, publish: 'post' }))
       const step = await t.step()
       assert.equal(t.built.writers, 0)
-      assert.equal(step.notification?.summary, 'Fix before merging: 1 finding.')
+      assert.equal(step.notification?.summary, 'Fix before merging: 1 fix.')
       assert.deepEqual([step.outcome?.kind, step.outcome?.reviewId], ['needs_you', null])
     })
   }
@@ -271,5 +288,73 @@ describe('somebody else’s pull request', () => {
     })
     await t.step()
     assert.deepEqual(methods(t), ['createCommentReview'])
+  })
+})
+
+describe('why nothing was posted on your own pull request', () => {
+  const summaryOf = async (over: Setup) => {
+    const t = build(own({ ownPulls: 'post', ...over }))
+    const step = await t.step()
+    assert.deepEqual(methods(t), [])
+    return { step, summary: step.notification?.summary ?? '' }
+  }
+  const moved = { after: { author: OWNER, head: sha(9) }, pull: { author: OWNER, head: sha(9) } }
+
+  it('says new commits arrived, and still how many there are to fix', async () => {
+    const { step, summary } = await summaryOf(moved)
+    assert.equal(
+      summary,
+      'PRowlet did not post its review of your own pull request: new commits arrived while it was being read. Fix before merging: 1 fix.',
+    )
+    assert.equal(
+      step.note,
+      'nothing posted; it is your own pull request and new commits arrived while it was being read',
+    )
+  })
+
+  it('waits on nobody when new commits arrived and there is nothing to fix', async () => {
+    const { summary } = await summaryOf({ ...moved, outcome: outcomeOf() })
+    assert.equal(
+      summary,
+      'PRowlet did not post its review of your own pull request: new commits arrived while it was being read.',
+    )
+    assert.ok(isIdleOwnNotice({ kind: 'needs_you', summary }))
+  })
+
+  it('adds the sentence of any other reason it was left to you', async () => {
+    const outcome = outcomeOf({ diff: NOT_ORDINARY_DIFF })
+    const t = build(own({ ownPulls: 'post', unusualFiles: 'hold', outcome }))
+    const step = await t.step()
+    const summary = step.notification?.summary ?? ''
+    assert.equal(summary, ownHeldNotice('files_not_ordinary'))
+    assert.ok(isIdleOwnNotice({ kind: 'needs_you', summary }))
+    assert.match(step.note, /; it is your own pull request and it changes files outside/)
+  })
+
+  it('counts a question apart from a fix', async () => {
+    const outcome = outcomeOf({ kept: [blocker()] })
+    const question = { ...finding('q1'), verdict: 'unsure' as const }
+    const asked = outcomeOf({ kept: [blocker()], disputed: [question] })
+    for (const [over, said] of [
+      [outcome, 'Fix before merging: 1 fix.'],
+      [asked, 'Fix before merging: 1 fix and 1 question.'],
+      [
+        outcomeOf({ disputed: [{ ...question, severity: 'major' }] }),
+        'To answer before merging: 1 question.',
+      ],
+    ] as const) {
+      const t = build(own({ ownPulls: 'private', outcome: over }))
+      const step = await t.step()
+      assert.equal(step.notification?.summary, said)
+      assert.ok(saysFixFirst(said) && onlySaysFixFirst(said))
+    }
+  })
+
+  it('still reads the sentences of earlier versions', () => {
+    const bare = 'PRowlet posted nothing on your own pull request.'
+    assert.ok(OWN_IDLE_SUMMARIES.includes(bare))
+    assert.ok(onlySaysFixFirst(`${bare} Fix before merging: 2 findings.`))
+    assert.ok(onlySaysFixFirst(`${ownHeldNotice('sensitive_files')} Fix before merging: 2 fixes.`))
+    assert.ok(!onlySaysFixFirst(`${bare} Fix before merging: 1 fix. ${OWN_SCAN_NOTICE}`))
   })
 })

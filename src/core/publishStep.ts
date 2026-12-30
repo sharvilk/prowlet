@@ -112,6 +112,10 @@ import {
   OWN_NOTHING_POSTED_NOTICE,
   OWN_NOT_POSTED_PREFIX,
   OWN_NOT_POSTED_WHY,
+  OWN_ASK_FIRST_MERGED_PREFIX,
+  OWN_ASK_FIRST_PREFIX,
+  OWN_SAID_BY_WARNINGS,
+  ownHeldNotice,
   ownWording,
   saysFixFirst,
 } from './ownWords.js'
@@ -129,6 +133,7 @@ import type { HowRead } from './publisher.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, countLine, publish, sinceCounts } from './publisher.js'
 import { DECISION_WORDS, NOT_POSTED_WORDS, WRITE_FAILURE_WORDS } from './history.js'
 import type { FooterStyle, NitDetail } from './publishingSettings.js'
+import { fixesAndQuestions } from './reviewText.js'
 import { riskFiles } from './fileKinds.js'
 import type { FileKind } from './fileKinds.js'
 import type { RedactionKinds } from './redact.js'
@@ -1358,12 +1363,29 @@ export const OWN_STEERED_NOTICE =
   'The review tried a tool call it was not allowed, which can mean the pull request steered it.'
 export const OWN_REDACTED_PREFIX = 'Redacted in the review: '
 
+/** How many fixes and questions come before the merge, counted apart; nothing when there are none. */
+function ownFirst(p: Plan): string {
+  const first = new Set(p.findings.fixFirst ?? [])
+  const asked = p.findings.questions.filter((question) => first.has(question.id)).length
+  const fixes = first.size - asked
+  if (first.size === 0) return ''
+  const merged = p.merged === true
+  const prefix =
+    fixes > 0
+      ? merged
+        ? OWN_FIX_FIRST_MERGED_PREFIX
+        : OWN_FIX_FIRST_PREFIX
+      : merged
+        ? OWN_ASK_FIRST_MERGED_PREFIX
+        : OWN_ASK_FIRST_PREFIX
+  return `${prefix}${fixesAndQuestions(fixes, asked, String)}.`
+}
+
 /**
  * What the owner has to hear about their own pull request: findings to fix before merging, and what the safety rules
  * met. A review that could not cover the change counts too, so that silence never reads as clean.
  */
 function ownMatters(p: Plan): string[] {
-  const fix = p.findings.fixFirst?.length ?? 0
   const { verdict } = p
   const steered = verdict?.reasons.includes(FORBIDDEN_TOOL_REASON) === true
   const unfinished =
@@ -1373,9 +1395,7 @@ function ownMatters(p: Plan): string[] {
     verdict.tooBig ||
     (!steered && verdict.reasons.length > 0)
   return [
-    fix === 0
-      ? ''
-      : `${p.merged === true ? OWN_FIX_FIRST_MERGED_PREFIX : OWN_FIX_FIRST_PREFIX}${fix} ${fix === 1 ? 'finding' : 'findings'}.`,
+    ownFirst(p),
     p.scanHold === undefined ? '' : OWN_SCAN_NOTICE,
     p.hidden === null ? '' : OWN_HIDDEN_NOTICE,
     steered ? OWN_STEERED_NOTICE : '',
@@ -1412,10 +1432,41 @@ function ownNotice(
 /** A review of the owner's own pull request that is not to be posted: kept private, or nothing GitHub would be sent. */
 function ownUnposted(input: PublishStepInput, p: Plan, dry: boolean): PublishStepResult {
   const matters = ownMatters(p)
-  // under "post" the owner expects a Comment, so its absence is always told
-  const said = input.ownPulls === 'post' ? [OWN_NOTHING_POSTED_NOTICE, ...matters] : matters
-  const note = `${dry ? 'would post nothing' : 'nothing posted'}; it is your own pull request`
-  return ownNotice(input, p, said, note, dry)
+  const did = dry ? 'would post nothing' : 'nothing posted'
+  // under "post" the owner expects a Comment, so its absence is always told, with why
+  if (input.ownPulls !== 'post') {
+    return ownNotice(input, p, matters, `${did}; it is your own pull request`, dry)
+  }
+  const { said, why } = ownWhyNot(input, p)
+  const note = `${did}; it is your own pull request${why === '' ? '' : ` and ${why}`}`
+  return ownNotice(input, p, [...said, ...matters], note, dry)
+}
+
+/** Why no Comment went to the owner's own pull request under "post": the notice's words and the history's. */
+function ownWhyNot(input: PublishStepInput, p: Plan): { said: string[]; why: string } {
+  const notPosted = (why: string): string => `${OWN_NOT_POSTED_PREFIX}${why}.`
+  const { decision } = p
+  if (decision.kind === 'needs-you') {
+    if (decision.reason === 'head_moved') {
+      const why = OWN_NOT_POSTED_WHY.head_moved
+      return { said: [notPosted(why)], why }
+    }
+    return {
+      said: [
+        OWN_SAID_BY_WARNINGS.has(decision.reason)
+          ? OWN_NOTHING_POSTED_NOTICE
+          : ownHeldNotice(decision.reason),
+      ],
+      why: DECISION_WORDS[decision.reason],
+    }
+  }
+  if (decision.kind !== 'silent') return { said: [OWN_NOTHING_POSTED_NOTICE], why: '' }
+  // what is silent here would have been a draft: a paused PRowlet posts nothing, and a review with nothing above a nit
+  if (input.state.paused) {
+    return { said: [notPosted(OWN_NOT_POSTED_WHY.paused)], why: NOT_POSTED_WORDS.paused }
+  }
+  const why = OWN_NOT_POSTED_WHY.nothing_to_post
+  return { said: [notPosted(why)], why }
 }
 
 /** A needs-you notice with no review to point at, and its outcome row when the repository id is known. */

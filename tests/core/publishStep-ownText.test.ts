@@ -156,7 +156,7 @@ describe('a posted review of your own pull request', () => {
     const step = await t.step()
     assert.equal(
       step.notification?.summary,
-      'PRowlet posted its review of your own pull request. Fix before merging: 1 finding.',
+      'PRowlet posted its review of your own pull request. Fix before merging: 1 fix.',
     )
   })
 
