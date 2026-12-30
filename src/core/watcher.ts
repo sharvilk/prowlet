@@ -33,7 +33,7 @@ import { SERVER_CLAIM_REASON } from './history.js'
 import { DEFAULT_POLL_SECONDS } from './pacing.js'
 import type { Clock } from './ports.js'
 import { claimFailedNotification } from './notifications.js'
-import { decisionFingerprint, needsCheck } from './recheck.js'
+import { decisionFingerprint, needsCheck, onlyTheRuleChanged } from './recheck.js'
 import type { GithubHttp, WatchStore } from './watch-ports.js'
 import {
   ownCountsFrom,
@@ -435,8 +435,9 @@ async function searchStage(
       repo: h.repo,
       number: h.number,
       source: 'search',
-      // Everything open when the first search runs was requested before the first start.
-      listed: !s.baselineDone,
+      // Everything open when the first search runs was requested before the first start; what only a rule had left
+      // out waits in the backlog the same way.
+      listed: !s.baselineDone || onlyTheRuleChanged(known, h.updatedAt),
       requestAt: null,
       eventAt: null,
       seenUpdatedAt: h.updatedAt,

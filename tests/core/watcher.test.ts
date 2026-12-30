@@ -2039,23 +2039,41 @@ describe('pull requests left alone because a bot opened them, after PRowlet star
     return e
   }
 
-  it('reads each once more, one request each, backlogs the old ones and queues the newer', async () => {
+  it('reads each once more, one request each, and puts them all in the backlog', async () => {
     const e = await earlierVersion()
     e.clock.set(T0 + 60 * MIN)
     await watchOnce(e.deps)
     assert.equal(e.gh.paths('/repos/acme/api/pulls/').length, 100)
-    assert.equal(store.listJobs(['backlog']).length, 90)
-    assert.deepEqual(
-      store
-        .listJobs(['queued'])
-        .map((j) => j.number)
-        .sort((a, b) => a - b),
-      [91, 92, 93, 94, 95, 96, 97, 98, 99, 100],
-    )
+    assert.equal(store.listJobs(['backlog']).length, 100)
+    assert.deepEqual(store.listJobs(['queued']), [], 'no review of an old one starts by itself')
     e.gh.clear()
     e.clock.set(T0 + 120 * MIN)
     await watchOnce(e.deps)
     assert.deepEqual(e.gh.paths('/repos/acme/api/pulls/'), [], 'decided once, then it holds')
+  })
+
+  it('queues one that something happened on since', async () => {
+    const e = await earlierVersion()
+    e.hits[94] = { number: 95, updatedAt: '2026-11-25T08:30:00Z' }
+    e.clock.set(T0 + 60 * MIN)
+    await watchOnce(e.deps)
+    assert.deepEqual(
+      store.listJobs(['queued']).map((j) => j.number),
+      [95],
+    )
+    assert.equal(store.listJobs(['backlog']).length, 99)
+  })
+
+  it('does the same when the owner lifts a skip of theirs', async () => {
+    const skipping = { ...ALL, skipAuthors: ['dependabot[bot]'] }
+    const e = env(skipping)
+    await watchOnce(e.deps)
+    e.hits.push({ number: 1, updatedAt: asked })
+    e.gh.on('/repos/acme/api/pulls/1$', bot(1))
+    e.clock.set(T0 + 60 * MIN)
+    assert.deepEqual(outcomes(await watchOnce(e.deps)), ['acme/api#1 skipped author_skipped'])
+    e.clock.set(T0 + 120 * MIN)
+    assert.deepEqual(outcomes(await watchOnce({ ...e.deps, config: ALL })), ['acme/api#1 backlog'])
   })
 
   it('spreads those reads over passes under confirmations_per_pass', async () => {
